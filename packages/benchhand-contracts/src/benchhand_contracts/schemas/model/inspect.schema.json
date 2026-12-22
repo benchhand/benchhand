@@ -210,7 +210,7 @@
       ]
     },
     "OccurrencePair": {
-      "description": "Two placed occurrences, by their occurrence ids",
+      "description": "Two placed occurrences, by their instance paths",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -219,10 +219,10 @@
       ],
       "properties": {
         "a": {
-          "$ref": "../provider/protocol.schema.json#/$defs/KernelSlug"
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelInstancePath"
         },
         "b": {
-          "$ref": "../provider/protocol.schema.json#/$defs/KernelSlug"
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelInstancePath"
         }
       }
     },
@@ -445,7 +445,7 @@
       ]
     },
     "InterferencePayload": {
-      "description": "model.interference's payload: per pair its overlap volume, in mm³",
+      "description": "model.interference's payload: per pair its overlap volume, in mm³, and the pair's components, each disjoint overlap with its volume and world bounds",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -465,18 +465,42 @@
             "required": [
               "a",
               "b",
-              "overlap_mm3"
+              "overlap_mm3",
+              "components"
             ],
             "properties": {
               "a": {
-                "$ref": "../provider/protocol.schema.json#/$defs/KernelSlug"
+                "$ref": "../provider/protocol.schema.json#/$defs/KernelInstancePath"
               },
               "b": {
-                "$ref": "../provider/protocol.schema.json#/$defs/KernelSlug"
+                "$ref": "../provider/protocol.schema.json#/$defs/KernelInstancePath"
               },
               "overlap_mm3": {
+                "description": "The volume of every component together",
                 "type": "number",
                 "minimum": 0
+              },
+              "components": {
+                "description": "One entry for each disjoint solid of the pair's common part, largest volume first, empty when the pair doesn't overlap. A bbox is the component's axis-aligned bounds in world coordinates, in mm",
+                "type": "array",
+                "maxItems": 256,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "volume_mm3",
+                    "bbox"
+                  ],
+                  "properties": {
+                    "volume_mm3": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "bbox": {
+                      "$ref": "#/$defs/InspectBounds"
+                    }
+                  }
+                }
               }
             }
           }
@@ -489,7 +513,24 @@
             {
               "a": "arm",
               "b": "base",
-              "overlap_mm3": 0
+              "overlap_mm3": 3.75,
+              "components": [
+                {
+                  "volume_mm3": 3.75,
+                  "bbox": {
+                    "min": [
+                      9,
+                      -1,
+                      118
+                    ],
+                    "max": [
+                      11,
+                      1,
+                      120
+                    ]
+                  }
+                }
+              ]
             }
           ]
         }

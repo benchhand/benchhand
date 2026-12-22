@@ -6,7 +6,7 @@ Message shapes of the benchhand provider protocol. Prose rules: docs/contract/pr
 
 ## Diagrams
 
-110 types in 13 diagrams.
+112 types in 13 diagrams.
 
 ### 1. `protocol`
 
@@ -91,10 +91,10 @@ Relationships in diagram 4:
 | KernelSectionOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelSectionOutput | composition via `values` | KernelSectionOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelSectionOutput | — |
+| KernelMassPropsOutput | composition via `kernel` | KernelIdentity | 1 |
+| KernelMassPropsOutput.values | composition via `parts` | KernelMassPropsOutput.values.parts | 0..5000 |
+| KernelMassPropsOutput | composition via `values` | KernelMassPropsOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
-| KernelInterferenceOutput | composition via `kernel` | KernelIdentity | 1 |
-| KernelInterferenceOutput.values | composition via `pairs` | KernelInterferenceOutput.values.pairs | 0..10000 |
-| KernelInterferenceOutput | composition via `values` | KernelInterferenceOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInterferenceOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInspectPartsOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelStepQueryOutput | — |
@@ -179,11 +179,26 @@ Relationships in diagram 8:
 | InitializeResult | composition via `needs` | Needs | 1 |
 | InitializeResult | association via `runtime` | RuntimeReport (common/runtime) | 0..1 |
 
-### 9. `KernelInspectPartsOutput`
+### 9. `KernelInterferenceOutput`
 
-![Diagram 9 of provider/protocol, KernelInspectPartsOutput: the table below lists its relationships](protocol/09-kernelinspectpartsoutput.svg)
+![Diagram 9 of provider/protocol, KernelInterferenceOutput: the table below lists its relationships](protocol/09-kernelinterferenceoutput.svg)
 
 Relationships in diagram 9:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelInterferenceOutput | composition via `kernel` | KernelIdentity | 1 |
+| KernelInterferenceOutput.values.pairs.components | composition via `bbox` | KernelInterferenceOutput.values.pairs.components.bbox | 1 |
+| KernelInterferenceOutput.values.pairs | composition via `components` | KernelInterferenceOutput.values.pairs.components | 0..256 |
+| KernelInterferenceOutput.values | composition via `pairs` | KernelInterferenceOutput.values.pairs | 0..10000 |
+| KernelInterferenceOutput | composition via `values` | KernelInterferenceOutput.values | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelInterferenceOutput | — |
+
+### 10. `KernelInspectPartsOutput`
+
+![Diagram 10 of provider/protocol, KernelInspectPartsOutput: the table below lists its relationships](protocol/10-kernelinspectpartsoutput.svg)
+
+Relationships in diagram 10:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -194,11 +209,11 @@ Relationships in diagram 9:
 | KernelInspectPartsOutput | composition via `values` | KernelInspectPartsOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInspectPartsOutput | — |
 
-### 10. `CadAppUnfoldOutput`
+### 11. `CadAppUnfoldOutput`
 
-![Diagram 10 of provider/protocol, CadAppUnfoldOutput: the table below lists its relationships](protocol/10-cadappunfoldoutput.svg)
+![Diagram 11 of provider/protocol, CadAppUnfoldOutput: the table below lists its relationships](protocol/11-cadappunfoldoutput.svg)
 
-Relationships in diagram 10:
+Relationships in diagram 11:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -206,11 +221,11 @@ Relationships in diagram 10:
 | CadAppUnfoldOutput | composition via `bends` | CadAppUnfoldBend | 0..* |
 | CadAppUnfoldOutput | composition via `warnings` | CadAppUnfoldWarning | 0..* |
 
-### 11. `HookResultBase`
+### 12. `HookResultBase`
 
-![Diagram 11 of provider/protocol, HookResultBase: the table below lists its relationships](protocol/11-hookresultbase.svg)
+![Diagram 12 of provider/protocol, HookResultBase: the table below lists its relationships](protocol/12-hookresultbase.svg)
 
-Relationships in diagram 11:
+Relationships in diagram 12:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -227,26 +242,16 @@ Relationships in diagram 11:
 | KernelExportOutput | composition via `files` | KernelExportOutput.files | 0..10000 |
 | KernelExportOutput | composition via `checks` | KernelExportOutput.checks | 0..10000 |
 
-### 12. `KernelMassPropsOutput`
+### 13. `KernelPartDiagnostics`
 
-![Diagram 12 of provider/protocol, KernelMassPropsOutput: the table below lists its relationships](protocol/12-kernelmasspropsoutput.svg)
+![Diagram 13 of provider/protocol, KernelPartDiagnostics: the table below lists its relationships](protocol/13-kernelpartdiagnostics.svg)
 
-Relationships in diagram 12:
+Relationships in diagram 13:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | KernelPartDiagnostics | composition via `error` | KernelPartDiagnostics.error | 0..1 |
-| KernelMassPropsOutput | composition via `kernel` | KernelIdentity | 1 |
-| KernelMassPropsOutput.values | composition via `parts` | KernelMassPropsOutput.values.parts | 0..5000 |
-| KernelMassPropsOutput | composition via `values` | KernelMassPropsOutput.values | 1 |
-| KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
-
-### 13. `KernelBuildPartResult`
-
-![Diagram 13 of provider/protocol, KernelBuildPartResult: the table below lists its relationships](protocol/13-kernelbuildpartresult.svg)
-
-Diagram 13 has no relationships.
 
 Types of other contracts, drawn as stubs: [`common/runtime`](../common/runtime.md), [`model/diff`](../model/diff.md), [`provider/freecad-job`](freecad-job.md).
 
@@ -534,11 +539,11 @@ In diagram 3.
 
 In diagram 3.
 
-One placed occurrence to check for interference: an ExportTreeLeaf whose occurrence is a KernelSlug, as the pairs of the request and of its result name it. Instance paths reach interference with overlap components (design-v8 §14, M3.3b)
+One placed occurrence to check for interference: an ExportTreeLeaf, whose occurrence is an instance path, as the pairs of the request and of its result name it. A subassembly placed twice gives each of its occurrences its own path, so no two occurrences of a request share a name (design-v8 §2, instance paths)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `occurrence` | `KernelSlug` | yes |  |
+| `occurrence` | `KernelInstancePath` | yes |  |
 | `pn` | `KernelPartNumber` | yes |  |
 | `placement` | `number[16]` | yes | A 4×4 row-major matrix, in mm |
 
@@ -548,8 +553,8 @@ In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `a` | `KernelSlug` | yes |  |
-| `b` | `KernelSlug` | yes |  |
+| `a` | `KernelInstancePath` | yes |  |
+| `b` | `KernelInstancePath` | yes |  |
 
 ### `KernelInspectPartsInput`
 
@@ -645,33 +650,34 @@ In diagram 4.
 | `perimeter_mm` | `number` | yes |  |
 | `svg` | `KernelAbsPath` | no | The section drawing at the request's svg, also listed as an artifact |
 
-### `KernelInterferenceOutput`
+### `KernelMassPropsOutput`
 
 In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `operation` | `const interference` | yes |  |
+| `operation` | `const mass_props` | yes |  |
 | `kernel` | `KernelIdentity` | yes |  |
 | `values` | `object` | yes |  |
 
-### `KernelInterferenceOutput.values`
+### `KernelMassPropsOutput.values`
 
 In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `pairs` | `object[0..10000]` | yes | Each requested pair, or each overlapping pair when the request named none; at most 10,000 |
+| `parts` | `object[0..5000]` | yes |  |
 
-### `KernelInterferenceOutput.values.pairs`
+### `KernelMassPropsOutput.values.parts`
 
 In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `a` | `KernelSlug` | yes |  |
-| `b` | `KernelSlug` | yes |  |
-| `overlap_mm3` | `number` | yes |  |
+| `pn` | `KernelPartNumber` | yes |  |
+| `volume_mm3` | `number` | yes |  |
+| `mass_g` | `number` | no | Absent when the part has no density |
+| `centre_mm` | `number[3]` | yes |  |
 
 ### `KernelDiffOutput`
 
@@ -1015,9 +1021,56 @@ In diagram 8.
 | `maxMessageBytes` | `integer` | no |  |
 | `maxInFlight` | `integer` | no |  |
 
-### `KernelInspectPartsOutput`
+### `KernelInterferenceOutput`
 
 In diagram 9.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const interference` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelInterferenceOutput.values`
+
+In diagram 9.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pairs` | `object[0..10000]` | yes | Each requested pair, or each overlapping pair when the request named none; at most 10,000 |
+
+### `KernelInterferenceOutput.values.pairs`
+
+In diagram 9.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `a` | `KernelInstancePath` | yes |  |
+| `b` | `KernelInstancePath` | yes |  |
+| `overlap_mm3` | `number` | yes | The volume of every component together |
+| `components` | `object[0..256]` | yes | The pair's overlap, one entry for each disjoint solid of the common part, largest volume first, empty when the pair doesn't overlap; at most 256. A bbox is the component's axis-aligned bounds in world coordinates, in mm (design-v8 §14, M3.3b) |
+
+### `KernelInterferenceOutput.values.pairs.components`
+
+In diagram 9.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `volume_mm3` | `number` | yes |  |
+| `bbox` | `object` | yes | Axis-aligned bounds, in mm |
+
+### `KernelInterferenceOutput.values.pairs.components.bbox`
+
+In diagram 9.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `min` | `number[3]` | yes |  |
+| `max` | `number[3]` | yes |  |
+
+### `KernelInspectPartsOutput`
+
+In diagram 10.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1027,7 +1080,7 @@ In diagram 9.
 
 ### `KernelInspectPartsOutput.values`
 
-In diagram 9.
+In diagram 10.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1035,7 +1088,7 @@ In diagram 9.
 
 ### `KernelInspectPartsOutput.values.parts`
 
-In diagram 9.
+In diagram 10.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1048,7 +1101,7 @@ In diagram 9.
 
 ### `KernelInspectPartsOutput.values.parts.strict_boolean`
 
-In diagram 9.
+In diagram 10.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1057,7 +1110,7 @@ In diagram 9.
 
 ### `KernelInspectPartsOutput.values.parts.bounds_mm`
 
-In diagram 9.
+In diagram 10.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1066,7 +1119,7 @@ In diagram 9.
 
 ### `CadAppUnfoldFlatSize`
 
-In diagram 10.
+In diagram 11.
 
 The flat pattern's bounding box in its own plane, in mm: flatmat's `FlatPattern.size`.
 
@@ -1077,7 +1130,7 @@ The flat pattern's bounding box in its own plane, in mm: flatmat's `FlatPattern.
 
 ### `CadAppUnfoldBend`
 
-In diagram 10.
+In diagram 11.
 
 One row of the bend table, from flatmat's bend table.
 
@@ -1094,7 +1147,7 @@ One row of the bend table, from flatmat's bend table.
 
 ### `CadAppUnfoldWarning`
 
-In diagram 10.
+In diagram 11.
 
 A warning flatmat gave with the flat pattern.
 
@@ -1105,7 +1158,7 @@ A warning flatmat gave with the flat pattern.
 
 ### `CadAppUnfoldOutput`
 
-In diagram 10.
+In diagram 11.
 
 What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so floating-point noise doesn't change the record. The host checks `output` against this definition, and holds three rules the schema can't, because they join `coverage` with `output` and the artifacts: a `pass` has an `output`, a `pass` has no warnings, and a `pass` lists a verified artifact at the input's `dxf` with role `dxf`, and at its `flatStep`, when given, with role `flat-step`. A part flatmat refuses, such as one that isn't sheet metal, is a `fail` with no `output`.
 
@@ -1119,7 +1172,7 @@ What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6
 
 ### `Artifact`
 
-In diagram 11.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1131,7 +1184,7 @@ In diagram 11.
 
 ### `HookResultBase`
 
-In diagram 11.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1142,7 +1195,7 @@ In diagram 11.
 
 ### `Coverage`
 
-In diagram 11.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1151,7 +1204,7 @@ In diagram 11.
 
 ### `InitializeParams`
 
-In diagram 11.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1164,7 +1217,7 @@ In diagram 11.
 
 ### `InitializeParams.host`
 
-In diagram 11.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1173,7 +1226,7 @@ In diagram 11.
 
 ### `InitializeParams.capabilities`
 
-In diagram 11.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1182,7 +1235,7 @@ In diagram 11.
 
 ### `KernelExportInput`
 
-In diagram 11.
+In diagram 12.
 
 What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
 
@@ -1195,7 +1248,7 @@ What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): th
 
 ### `KernelExportInput.parts`
 
-In diagram 11.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1205,7 +1258,7 @@ In diagram 11.
 
 ### `KernelExportInput.outputs`
 
-In diagram 11.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1215,7 +1268,7 @@ In diagram 11.
 
 ### `KernelExportOutput`
 
-In diagram 11.
+In diagram 12.
 
 What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, and each mesh check (FR-033)
 
@@ -1227,7 +1280,7 @@ What a `kernel/export` result carries in `output`: each file at its destination,
 
 ### `KernelExportOutput.files`
 
-In diagram 11.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1239,7 +1292,7 @@ In diagram 11.
 
 ### `KernelExportOutput.checks`
 
-In diagram 11.
+In diagram 12.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1249,38 +1302,9 @@ In diagram 11.
 | `outward` | `boolean` | yes |  |
 | `crack` | `string` | no | The crack found, when the mesh has one |
 
-### `KernelMassPropsOutput`
-
-In diagram 12.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const mass_props` | yes |  |
-| `kernel` | `KernelIdentity` | yes |  |
-| `values` | `object` | yes |  |
-
-### `KernelMassPropsOutput.values`
-
-In diagram 12.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `parts` | `object[0..5000]` | yes |  |
-
-### `KernelMassPropsOutput.values.parts`
-
-In diagram 12.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `pn` | `KernelPartNumber` | yes |  |
-| `volume_mm3` | `number` | yes |  |
-| `mass_g` | `number` | no | Absent when the part has no density |
-| `centre_mm` | `number[3]` | yes |  |
-
 ### `KernelPartDiagnostics`
 
-In diagram 12.
+In diagram 13.
 
 What one part's build says of itself, apart from the file it wrote: its part number, its status, the time it took, a failure and its location, and the kernel's warnings. A provider's KernelPartResult adds the record's path to it, and a build child job's result (kernel/build-jobs) states it without any path (FR-003, FR-060)
 
@@ -1294,7 +1318,7 @@ What one part's build says of itself, apart from the file it wrote: its part num
 
 ### `KernelPartDiagnostics.error`
 
-In diagram 12.
+In diagram 13.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1305,7 +1329,7 @@ In diagram 12.
 
 ### `CliRunInput`
 
-In diagram 12.
+In diagram 13.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1314,7 +1338,7 @@ In diagram 12.
 
 ### `CliRunParams`
 
-In diagram 12.
+In diagram 13.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1324,7 +1348,7 @@ In diagram 12.
 
 ### `HookParamsBase`
 
-In diagram 12.
+In diagram 13.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1334,7 +1358,7 @@ In diagram 12.
 
 ### `CancelParams`
 
-In diagram 12.
+In diagram 13.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1342,7 +1366,7 @@ In diagram 12.
 
 ### `ProgressParams`
 
-In diagram 12.
+In diagram 13.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1353,7 +1377,7 @@ In diagram 12.
 
 ### `LogParams`
 
-In diagram 12.
+In diagram 13.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1363,7 +1387,7 @@ In diagram 12.
 
 ### `KernelBuildPart`
 
-In diagram 12.
+In diagram 13.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

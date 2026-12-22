@@ -1,33 +1,6 @@
 ...@../../classes
 direction: right
 
-"aggregate__provider_protocol__KernelMassPropsOutput": {
-  class: aggregate
-  label: "KernelMassPropsOutput"
-  "provider_protocol__KernelMassPropsOutput": {
-    class: owned
-    label: "KernelMassPropsOutput  «type»"
-    shape: sql_table
-    "operation": "const mass_props" { constraint: "req" }
-    "kernel": "KernelIdentity" { constraint: "req" }
-    "values": "object" { constraint: "req" }
-  }
-  "provider_protocol__KernelMassPropsOutput__values": {
-    class: owned
-    label: "KernelMassPropsOutput.values  «type»"
-    shape: sql_table
-    "parts": "object[0..5000]" { constraint: "req" }
-  }
-  "provider_protocol__KernelMassPropsOutput__values__parts": {
-    class: owned
-    label: "KernelMassPropsOutput.values.parts  «type»"
-    shape: sql_table
-    "pn": "KernelPartNumber" { constraint: "req" }
-    "volume_mm3": "number" { constraint: "req" }
-    "mass_g": "number"
-    "centre_mm": "number[3]" { constraint: "req" }
-  }
-}
 "aggregate__provider_protocol__KernelPartDiagnostics": {
   class: aggregate
   label: "KernelPartDiagnostics"
@@ -112,20 +85,24 @@ direction: right
   "step": "AbsPath" { constraint: "req" }
   "manufactureStep": "AbsPath"
 }
-"stub__provider_protocol__KernelIdentity": {
-  class: stub
-  label: "KernelIdentity"
-  link: "./04-kernelinspectoutput.svg"
+"provider_protocol__KernelBuildPartResult": {
+  class: owned
+  label: "KernelBuildPartResult  «type»"
+  shape: sql_table
+  "pn": "string" { constraint: "req" }
+  "status": "enum pass|fail" { constraint: "req" }
+  "error": "string"
+  "seconds": "number"
 }
-"stub__provider_protocol__KernelInspectOutput": {
-  class: stub
-  label: "KernelInspectOutput"
-  link: "./04-kernelinspectoutput.svg"
+"provider_protocol__CadAppUnfoldInput": {
+  class: owned
+  label: "CadAppUnfoldInput  «type»"
+  shape: sql_table
+  "step": "AbsPath" { constraint: "req" }
+  "kFactor": "number" { constraint: "req" }
+  "dxf": "AbsPath" { constraint: "req" }
+  "flatStep": "AbsPath"
 }
 
-"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics"."error" -> "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics__error": "error [0..1]" { class: composition }
-"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
-"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values"."parts" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values__parts": "parts [0..5000]" { class: composition }
-"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }
 "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

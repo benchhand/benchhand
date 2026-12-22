@@ -95,7 +95,7 @@ export interface MassPropsPayload {
   }[];
 }
 /**
- * model.interference's payload: per pair its overlap volume, in mm³
+ * model.interference's payload: per pair its overlap volume, in mm³, and the pair's components, each disjoint overlap with its volume and world bounds
  */
 export interface InterferencePayload {
   operation: "interference";
@@ -104,14 +104,26 @@ export interface InterferencePayload {
    */
   pairs: {
     /**
-     * A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+     * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
      */
     a: string;
     /**
-     * A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+     * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
      */
     b: string;
+    /**
+     * The volume of every component together
+     */
     overlap_mm3: number;
+    /**
+     * One entry for each disjoint solid of the pair's common part, largest volume first, empty when the pair doesn't overlap. A bbox is the component's axis-aligned bounds in world coordinates, in mm
+     *
+     * @maxItems 256
+     */
+    components: {
+      volume_mm3: number;
+      bbox: InspectBounds;
+    }[];
   }[];
 }
 /**
@@ -291,15 +303,15 @@ export interface InterferenceInput {
   pairs?: [OccurrencePair, ...OccurrencePair[]];
 }
 /**
- * Two placed occurrences, by their occurrence ids
+ * Two placed occurrences, by their instance paths
  */
 export interface OccurrencePair {
   /**
-   * A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+   * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
    */
   a: string;
   /**
-   * A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+   * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
    */
   b: string;
 }

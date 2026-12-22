@@ -101,21 +101,30 @@ class InspectBounds(ContractModel):
 
 class OccurrencePair(ContractModel):
     """
-    Two placed occurrences, by their occurrence ids
+    Two placed occurrences, by their instance paths
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    a: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    a: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
     """
-    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
     """
-    b: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    b: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
     """
-    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
     """
+
+
+class Component(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    volume_mm3: Annotated[float, Field(ge=0.0)]
+    bbox: InspectBounds
 
 
 class Pair(ContractModel):
@@ -123,20 +132,27 @@ class Pair(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    a: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    a: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
     """
-    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
     """
-    b: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    b: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
     """
-    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
     """
     overlap_mm3: Annotated[float, Field(ge=0.0)]
+    """
+    The volume of every component together
+    """
+    components: Annotated[list[Component], Field(max_length=256)]
+    """
+    One entry for each disjoint solid of the pair's common part, largest volume first, empty when the pair doesn't overlap. A bbox is the component's axis-aligned bounds in world coordinates, in mm
+    """
 
 
 class InterferencePayload(ContractModel):
     """
-    model.interference's payload: per pair its overlap volume, in mm³
+    model.interference's payload: per pair its overlap volume, in mm³, and the pair's components, each disjoint overlap with its volume and world bounds
     """
 
     model_config = ConfigDict(

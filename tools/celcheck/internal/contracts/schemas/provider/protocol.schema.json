@@ -2777,11 +2777,11 @@
       ]
     },
     "KernelInterferenceOccurrence": {
-      "description": "One placed occurrence to check for interference: an ExportTreeLeaf whose occurrence is a KernelSlug, as the pairs of the request and of its result name it. Instance paths reach interference with overlap components (design-v8 §14, M3.3b)",
+      "description": "One placed occurrence to check for interference: an ExportTreeLeaf, whose occurrence is an instance path, as the pairs of the request and of its result name it. A subassembly placed twice gives each of its occurrences its own path, so no two occurrences of a request share a name (design-v8 §2, instance paths)",
       "type": "object",
       "properties": {
         "occurrence": {
-          "$ref": "#/$defs/KernelSlug"
+          "$ref": "#/$defs/KernelInstancePath"
         },
         "pn": {
           "$ref": "#/$defs/KernelPartNumber"
@@ -2858,10 +2858,10 @@
             "type": "object",
             "properties": {
               "a": {
-                "$ref": "#/$defs/KernelSlug"
+                "$ref": "#/$defs/KernelInstancePath"
               },
               "b": {
-                "$ref": "#/$defs/KernelSlug"
+                "$ref": "#/$defs/KernelInstancePath"
               }
             },
             "required": [
@@ -3547,20 +3547,68 @@
                 "type": "object",
                 "properties": {
                   "a": {
-                    "$ref": "#/$defs/KernelSlug"
+                    "$ref": "#/$defs/KernelInstancePath"
                   },
                   "b": {
-                    "$ref": "#/$defs/KernelSlug"
+                    "$ref": "#/$defs/KernelInstancePath"
                   },
                   "overlap_mm3": {
+                    "description": "The volume of every component together",
                     "type": "number",
                     "minimum": 0
+                  },
+                  "components": {
+                    "description": "The pair's overlap, one entry for each disjoint solid of the common part, largest volume first, empty when the pair doesn't overlap; at most 256. A bbox is the component's axis-aligned bounds in world coordinates, in mm (design-v8 §14, M3.3b)",
+                    "type": "array",
+                    "maxItems": 256,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "volume_mm3": {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        "bbox": {
+                          "description": "Axis-aligned bounds, in mm",
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "array",
+                              "items": {
+                                "type": "number"
+                              },
+                              "maxItems": 3,
+                              "minItems": 3
+                            },
+                            "max": {
+                              "type": "array",
+                              "items": {
+                                "type": "number"
+                              },
+                              "maxItems": 3,
+                              "minItems": 3
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "volume_mm3",
+                        "bbox"
+                      ],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [
                   "a",
                   "b",
-                  "overlap_mm3"
+                  "overlap_mm3",
+                  "components"
                 ],
                 "additionalProperties": false
               }
@@ -3590,7 +3638,24 @@
               {
                 "a": "arm-lower",
                 "b": "arm-upper",
-                "overlap_mm3": 3.75
+                "overlap_mm3": 3.75,
+                "components": [
+                  {
+                    "volume_mm3": 3.75,
+                    "bbox": {
+                      "min": [
+                        9,
+                        -1,
+                        118
+                      ],
+                      "max": [
+                        11,
+                        1,
+                        120
+                      ]
+                    }
+                  }
+                ]
               }
             ]
           }

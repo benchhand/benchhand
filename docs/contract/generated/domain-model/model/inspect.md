@@ -6,7 +6,7 @@ Provisional: the inspect tools' arguments and payloads (spec 016, FR-034 to FR-0
 
 ## Diagrams
 
-19 types in 2 diagrams.
+20 types in 3 diagrams.
 
 ### 1. `inspect`
 
@@ -20,8 +20,20 @@ Relationships in diagram 1:
 | inspect | inheritance (the source is the parent) | SectionPayload | — |
 | MassPropsPayload | composition via `parts` | MassPropsPayload.parts | 0..5000 |
 | inspect | inheritance (the source is the parent) | MassPropsPayload | — |
+| InterferencePayload.pairs.components | composition via `bbox` | InspectBounds | 1 |
+| InterferencePayload.pairs | composition via `components` | InterferencePayload.pairs.components | 0..256 |
 | InterferencePayload | composition via `pairs` | InterferencePayload.pairs | 0..10000 |
 | inspect | inheritance (the source is the parent) | InterferencePayload | — |
+| inspect | inheritance (the source is the parent) | InspectPartsPayload | — |
+
+### 2. `InspectPartsPayload`
+
+![Diagram 2 of model/inspect, InspectPartsPayload: the table below lists its relationships](inspect/02-inspectpartspayload.svg)
+
+Relationships in diagram 2:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
 | InspectPartsPayload.parts | composition via `strict_boolean` | InspectPartsPayload.parts.strict_boolean | 1 |
 | InspectPartsPayload.parts | composition via `bounds_mm` | InspectBounds | 1 |
 | InspectPartsPayload.parts | composition via `process_checks` | InspectProcessNotApplicable | 0..1 |
@@ -29,11 +41,11 @@ Relationships in diagram 1:
 | InspectPartsPayload | association via `step` | KernelStepQueryValues (provider/protocol) | 0..1 |
 | inspect | inheritance (the source is the parent) | InspectPartsPayload | — |
 
-### 2. `SectionInput`
+### 3. `SectionInput`
 
-![Diagram 2 of model/inspect, SectionInput: the table below lists its relationships](inspect/02-sectioninput.svg)
+![Diagram 3 of model/inspect, SectionInput: the table below lists its relationships](inspect/03-sectioninput.svg)
 
-Relationships in diagram 2:
+Relationships in diagram 3:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -111,7 +123,7 @@ In diagram 1.
 
 In diagram 1.
 
-model.interference's payload: per pair its overlap volume, in mm³
+model.interference's payload: per pair its overlap volume, in mm³, and the pair's components, each disjoint overlap with its volume and world bounds
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -124,13 +136,34 @@ In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `a` | `KernelSlug` | yes |  |
-| `b` | `KernelSlug` | yes |  |
-| `overlap_mm3` | `number` | yes |  |
+| `a` | `KernelInstancePath` | yes |  |
+| `b` | `KernelInstancePath` | yes |  |
+| `overlap_mm3` | `number` | yes | The volume of every component together |
+| `components` | `object[0..256]` | yes | One entry for each disjoint solid of the pair's common part, largest volume first, empty when the pair doesn't overlap. A bbox is the component's axis-aligned bounds in world coordinates, in mm |
+
+### `InterferencePayload.pairs.components`
+
+In diagram 1.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `volume_mm3` | `number` | yes |  |
+| `bbox` | `InspectBounds` | yes |  |
+
+### `InspectBounds`
+
+In diagram 2.
+
+Axis-aligned bounds, in mm
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `min` | `number[3]` | yes |  |
+| `max` | `number[3]` | yes |  |
 
 ### `InspectPartsPayload`
 
-In diagram 1.
+In diagram 2.
 
 model.inspect's payload: per part its static inspection, or, for a STEP query, the answer to its select. strict_boolean is a report, never a gate (FR-036)
 
@@ -142,7 +175,7 @@ model.inspect's payload: per part its static inspection, or, for a STEP query, t
 
 ### `InspectPartsPayload.parts`
 
-In diagram 1.
+In diagram 2.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -156,27 +189,16 @@ In diagram 1.
 
 ### `InspectPartsPayload.parts.strict_boolean`
 
-In diagram 1.
+In diagram 2.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `status` | `KernelStrictBooleanStatus = pass\|fail\|not_run` | yes |  |
 | `failures` | `KernelText[0..64]` | yes |  |
 
-### `InspectBounds`
-
-In diagram 1.
-
-Axis-aligned bounds, in mm
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `min` | `number[3]` | yes |  |
-| `max` | `number[3]` | yes |  |
-
 ### `InspectProcessNotApplicable`
 
-In diagram 1.
+In diagram 2.
 
 A process with no process checks, and the reason no check applies
 
@@ -188,7 +210,7 @@ A process with no process checks, and the reason no check applies
 
 ### `SectionInput`
 
-In diagram 2.
+In diagram 3.
 
 The arguments of model.section: a version, the cutting plane, and the parts to cut; absent cuts every part
 
@@ -200,7 +222,7 @@ The arguments of model.section: a version, the cutting plane, and the parts to c
 
 ### `SectionPlane`
 
-In diagram 2.
+In diagram 3.
 
 A plane through origin with its normal, in mm
 
@@ -211,7 +233,7 @@ A plane through origin with its normal, in mm
 
 ### `InterferenceInput`
 
-In diagram 2.
+In diagram 3.
 
 The arguments of model.interference: a version and the pairs of occurrences to check; absent checks every pair
 
@@ -222,18 +244,18 @@ The arguments of model.interference: a version and the pairs of occurrences to c
 
 ### `OccurrencePair`
 
-In diagram 2.
+In diagram 3.
 
-Two placed occurrences, by their occurrence ids
+Two placed occurrences, by their instance paths
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `a` | `KernelSlug` | yes |  |
-| `b` | `KernelSlug` | yes |  |
+| `a` | `KernelInstancePath` | yes |  |
+| `b` | `KernelInstancePath` | yes |  |
 
 ### `MeasureInput`
 
-In diagram 2.
+In diagram 3.
 
 The arguments of model.measure: a version and two references, each a part, a face of a part or a point
 
@@ -245,7 +267,7 @@ The arguments of model.measure: a version and two references, each a part, a fac
 
 ### `MassPropsInput`
 
-In diagram 2.
+In diagram 3.
 
 The arguments of model.mass_props: a version and the parts to measure; absent measures every part
 
@@ -256,7 +278,7 @@ The arguments of model.mass_props: a version and the parts to measure; absent me
 
 ### `InspectInput`
 
-In diagram 2.
+In diagram 3.
 
 The arguments of model.inspect: a version and the parts to inspect (absent inspects every part), or a STEP file in the project with its select (FR-035). Exactly one of version and step: step needs select, select needs step, and parts needs version
 

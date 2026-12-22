@@ -76,6 +76,8 @@ SVG_MEDIA_TYPE = "image/svg+xml"
 NO_ARTIFACTS = "the section drawing was not written: the host did not negotiate the artifacts feature"
 MAX_PAIRS = 10_000
 """The most pairs the result lists."""
+MAX_COMPONENTS = 256
+"""The most components one pair lists."""
 
 
 class Refusal(Exception):
@@ -313,6 +315,17 @@ def _pairs(request: KernelInterferenceInput, names: Sequence[str]) -> list[tuple
     return pairs
 
 
+def _row(one: str, other: str, components: Sequence[measure.Component]) -> dict[str, Any]:
+    return {
+        "a": one,
+        "b": other,
+        "overlap_mm3": sum(each.volume_mm3 for each in components),
+        "components": [
+            {"volume_mm3": each.volume_mm3, "bbox": _bounds_value(each.bounds)} for each in components
+        ],
+    }
+
+
 def op_interference(request: KernelInterferenceInput, work: Path) -> Outcome:
     parts = Parts(request.geometry, work)
     leaves = {each.occurrence: each for each in request.occurrences}
@@ -331,9 +344,14 @@ def op_interference(request: KernelInterferenceInput, work: Path) -> Outcome:
 
     rows = []
     for one, other in _pairs(request, list(leaves)):
-        volume = measure.overlap_mm3(where(one), where(other))
-        if volume > 0.0 or request.pairs is not None:
-            rows.append({"a": one, "b": other, "overlap_mm3": volume})
+        components = measure.overlap_components(where(one), where(other))
+        if len(components) > MAX_COMPONENTS:
+            raise Refusal(
+                QUERY_INVALID,
+                f"{one} and {other} overlap in {len(components)} components, more than the {MAX_COMPONENTS} a pair lists",
+            )
+        if components or request.pairs is not None:
+            rows.append(_row(one, other, components))
     if len(rows) > MAX_PAIRS:
         raise Refusal(QUERY_INVALID, f"{len(rows)} pairs overlap, more than the {MAX_PAIRS} a result lists")
     return Outcome({"pairs": rows})

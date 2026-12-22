@@ -554,7 +554,7 @@
       "descriptor": {
         "name": "model.interference",
         "title": "Interference between occurrences",
-        "description": "Returns the overlap volume in mm³ of each pair of placed occurrences of a built version, the pairs named or every pair. Measures only: the interference verdict belongs to the checks. Writes nothing.",
+        "description": "Returns the overlap volume in mm³ of each pair of placed occurrences of a built version, the pairs named or every pair, and each disjoint component of an overlap with its world bounds. Measures only: the interference verdict belongs to the checks. Writes nothing.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync-or-job",

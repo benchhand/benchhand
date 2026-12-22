@@ -170,23 +170,38 @@ def placed(shape: Any, matrix: Sequence[float]) -> Any:
     return shape.Moved(TopLoc_Location(transform))
 
 
-def overlap_mm3(one: Any, other: Any) -> float:
-    """The volume the two shapes share: 0 when their bounds are apart or their common part holds no solid, as for
-    two shapes that only touch, and otherwise the common solid's volume, however small."""
+@dataclass(frozen=True)
+class Component:
+    """One disjoint solid of an overlap: its volume and its tight axis-aligned bounds, in the shapes' own frame."""
+
+    volume_mm3: float
+    bounds: Bounds
+
+
+def overlap_components(one: Any, other: Any) -> list[Component]:
+    """The solids the two shapes share, the largest first: none when their bounds are apart or their common part
+    holds no solid, as for two shapes that only touch. A shape inside the other's material gives itself, and one in
+    the other's void gives none, as the Boolean decides. Only disjoint bounds clear a pair without it (design-v8.7 §6,
+    C-02): a mesh distance can't prove two solids disjoint. A component's volume is never rounded away, however small."""
     from OCP.Bnd import Bnd_Box  # noqa: PLC0415
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common  # noqa: PLC0415
     from OCP.BRepBndLib import BRepBndLib  # noqa: PLC0415
+    from OCP.TopAbs import TopAbs_SOLID  # noqa: PLC0415
 
     boxes = (Bnd_Box(), Bnd_Box())
     for box, shape in zip(boxes, (one, other), strict=True):
         BRepBndLib.Add_s(shape, box)
     if boxes[0].IsOut(boxes[1]):
-        return 0.0
+        return []
     common = BRepAlgoAPI_Common(one, other)
     if not common.IsDone():
         raise MeasureError("OCCT couldn't intersect the two shapes")
-    shared = common.Shape()
-    return mass_of(shared).volume_mm3 if count_solids(shared) else 0.0
+    solids = _sub_shapes(common.Shape(), TopAbs_SOLID)
+    found = [
+        Component(mass_of(solid).volume_mm3, bounds_of(solid))
+        for solid in (solids.FindKey(index) for index in range(1, int(solids.Extent()) + 1))
+    ]
+    return sorted(found, key=lambda each: -each.volume_mm3)
 
 
 def _boolean_volume(kind: str, one: Any, other: Any) -> float:

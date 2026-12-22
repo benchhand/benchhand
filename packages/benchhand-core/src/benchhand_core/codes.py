@@ -57,6 +57,7 @@ _OWN: Mapping[str, str] = {
     "check.not_applicable_undeclared": "a check reported not_applicable where the check registry declares no such exemption, so its result is unknown",
     "check.not_built": "an applicable check, or one flow.toml lists, isn't built in this benchhand yet, so its result is unknown",
     "check.not_run": "an expected check gave no result for a subject, so its result is unknown",
+    "interference.fit_unlocalized": "two parts overlap and a fit interface that names them states no region, so the overlap can't be told from a collision and the result is unknown",
     "output.missing": "a planned output of a build has no bytes in the build tree",
     "process.unsupported": "a made part's process has no plugin, so its process checks are unknown",
     # cli: the CLI's own findings about providers (spec 009, FR-053)
