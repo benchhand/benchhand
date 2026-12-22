@@ -1,0 +1,41 @@
+...@../../classes
+direction: right
+
+"aggregate__store_intent": {
+  class: aggregate
+  label: "intent"
+  "store_intent": {
+    class: document
+    label: "intent  «document»"
+    shape: sql_table
+    "format": "const benchhand.intent/1" { constraint: "req" }
+    "kind": "PlanKind = restore|decision.rename|flow.loop_back" { constraint: "req" }
+    "op_id": "Ulid" { constraint: "req" }
+    "plan_id": "Ulid" { constraint: "req" }
+    "project_path": "ProjectFolderPath or const ." { constraint: "req" }
+    "from": "ObjectId" { constraint: "req" }
+    "to": "ObjectId" { constraint: "req" }
+    "git_head": "GitHead" { constraint: "req" }
+    "plan": "PlanPath[1..*]" { constraint: "req" }
+  }
+  "store_intent__GitHead": {
+    class: owned
+    label: "GitHead  «type»"
+    shape: sql_table
+    "ref": "string or null" { constraint: "req" }
+    "oid": "ObjectId or null" { constraint: "req" }
+  }
+  "store_intent__PlanPath": {
+    class: owned
+    label: "PlanPath  «type»"
+    shape: sql_table
+    "path": "PlanFilePath" { constraint: "req" }
+    "expect": "Side" { constraint: "req" }
+    "target": "Side" { constraint: "req" }
+    "expect_mode": "Mode or null" { constraint: "req" }
+    "target_mode": "Mode or null" { constraint: "req" }
+  }
+}
+
+"aggregate__store_intent"."store_intent"."git_head" -> "aggregate__store_intent"."store_intent__GitHead": "git_head [1]" { class: composition }
+"aggregate__store_intent"."store_intent"."plan" -> "aggregate__store_intent"."store_intent__PlanPath": "plan [1..*]" { class: composition }

@@ -1,0 +1,13 @@
+...@../../classes
+direction: right
+
+"store_slot_check": {
+  class: document
+  label: "slot-check  «document»"
+  shape: sql_table
+  "format": "const benchhand.slot-check/1" { constraint: "req" }
+  "sha256": "string" { constraint: "req" }
+  "equals_start": "boolean" { constraint: "req" }
+  "put_back": "enum linked|path_taken|none" { constraint: "req" }
+}
+

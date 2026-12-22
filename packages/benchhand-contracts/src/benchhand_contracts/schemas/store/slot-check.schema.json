@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/slot-check.schema.json",
+  "title": "SlotCheckRecord",
+  "description": "Provisional: the check of one slot. sha256 is the digest of the bytes the slot held when they were hashed, and equals_start whether they were the slot record's start. put_back says what a mismatch did: linked, the slot's file was linked back to the path and the slot keeps its name; path_taken, something was at the path, so both files stay; none, the bytes equalled start and nothing was linked. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "sha256",
+    "equals_start",
+    "put_back"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.slot-check/1"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "equals_start": {
+      "type": "boolean"
+    },
+    "put_back": {
+      "enum": [
+        "linked",
+        "path_taken",
+        "none"
+      ]
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.slot-check/1",
+      "sha256": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "equals_start": true,
+      "put_back": "none"
+    }
+  ]
+}

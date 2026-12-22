@@ -1,0 +1,17 @@
+...@../../classes
+direction: right
+
+"store_slot": {
+  class: document
+  label: "slot  «document»"
+  shape: sql_table
+  "format": "const benchhand.slot/1" { constraint: "req" }
+  "path": "SlotFilePath" { constraint: "req" }
+  "plan_kind": "SlotPlanKind = restore|decision.rename|flow.loop_back" { constraint: "req" }
+  "direction": "enum resume|abort" { constraint: "req" }
+  "start": "string" { constraint: "req" }
+  "start_mode": "SlotMode or null" { constraint: "req" }
+  "start_held_by": "HeldBy" { constraint: "req" }
+  "at": "SlotTimestamp" { constraint: "req" }
+}
+
