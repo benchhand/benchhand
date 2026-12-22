@@ -33,6 +33,11 @@ def flow(text: str) -> FlowFile:
     return loaded.model
 
 
+def lamp_flow() -> FlowFile:
+    """lamp-fdm's own flow.toml, through the production loader."""
+    return flow((LAMP_FDM / "flow.toml").read_text(encoding="utf-8"))
+
+
 def build_list(*entries: str, release: tuple[str, ...] = ("outputs_present",)) -> FlowFile:
     """A flow file with the given [build] list and [release] list."""
     quoted = ", ".join(f'"{entry}"' for entry in entries)

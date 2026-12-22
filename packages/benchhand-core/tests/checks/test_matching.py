@@ -48,6 +48,48 @@ def test_a_pair_a_list_left_out_with_no_result_is_unknown_with_check_excluded() 
     assert settled(ExpectedPair("fdm.enclosure", "LMP-0001", excluded=True)) == ("unknown", "check.excluded")
 
 
+@pytest.mark.parametrize(
+    "supplied",
+    [
+        (CheckResultStatus.pass_, None),
+        (CheckResultStatus.warn, "wall.sampled"),
+        (CheckResultStatus.unknown, "wall.indeterminate"),
+        (CheckResultStatus.not_applicable, "enclosure.not_needed"),
+    ],
+)
+def test_a_pair_a_list_left_out_is_unknown_with_check_excluded_whatever_result_would_credit_it(
+    supplied: tuple[CheckResultStatus, str | None],
+) -> None:
+    left_out = ExpectedPair("fdm.enclosure", "LMP-0001", excluded=True)
+    assert settled(left_out, given(*supplied, pair=left_out)) == ("unknown", "check.excluded")
+
+
+def test_a_fail_for_a_pair_a_list_left_out_stays_a_fail() -> None:
+    left_out = ExpectedPair("fdm.enclosure", "LMP-0001", excluded=True)
+    failed = given(CheckResultStatus.fail, "enclosure.required", left_out)
+    assert settled(left_out, failed) == ("fail", "enclosure.required")
+    assert settled(left_out, failed, given(CheckResultStatus.pass_, pair=left_out)) == (
+        "fail",
+        "enclosure.required",
+    )
+
+
+def test_a_pair_declared_inapplicable_that_a_list_left_out_is_still_not_applicable() -> None:
+    left_out = ExpectedPair("joint_sweep", "j-1/low", inapplicable="joint.fixed", excluded=True)
+    assert settled(left_out, given(CheckResultStatus.pass_, pair=left_out)) == (
+        "not_applicable",
+        "joint.fixed",
+    )
+
+
+def test_a_deferred_check_with_no_result_is_unknown_with_check_not_built() -> None:
+    assert settled(ExpectedPair("cad.document", "project", gap="not_built")) == ("unknown", "check.not_built")
+
+
+def test_a_part_whose_process_has_no_plugin_is_unknown_with_process_unsupported() -> None:
+    assert settled(ExpectedPair("fdm", "LMP-0001", gap="unsupported")) == ("unknown", "process.unsupported")
+
+
 def test_a_duplicate_is_fail_with_check_duplicate_even_when_both_pass() -> None:
     assert settled(PAIR, given(CheckResultStatus.pass_), given(CheckResultStatus.pass_)) == (
         "fail",

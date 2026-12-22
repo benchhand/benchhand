@@ -6,8 +6,13 @@
 
 Each expected pair gets exactly one result:
 
-- none: ``unknown`` with ``check.not_run``, or with ``check.excluded`` when ``[build]`` left the pair out. A pair
-  the registry declares inapplicable is recorded ``not_applicable`` with its declared reason, with no run;
+- a pair its milestone's list left out: ``unknown`` with ``check.excluded``, whatever pass, warn, unknown or
+  ``not_applicable`` arrives, so a result for a check the build wasn't asked to run can't credit it. A ``fail`` still
+  stands, because a known failure can't turn into a waivable unknown (C-09), and a pair the registry declares
+  inapplicable is still ``not_applicable``;
+- none: ``unknown`` with ``check.not_run``, with ``check.not_built`` for a deferred check, or with
+  ``process.unsupported`` for a part whose process has no plugin. A pair the registry declares inapplicable is
+  recorded ``not_applicable`` with its declared reason, with no run;
 - two or more: ``fail`` with ``check.duplicate``;
 - one ``not_applicable`` the registry didn't declare, or declared with another reason: ``unknown`` with
   ``check.not_applicable_undeclared``, so a plugin can't exempt itself;
@@ -34,7 +39,9 @@ __all__ = [
     "CHECK_DUPLICATE",
     "CHECK_EXCLUDED",
     "CHECK_NOT_APPLICABLE_UNDECLARED",
+    "CHECK_NOT_BUILT",
     "CHECK_NOT_RUN",
+    "PROCESS_UNSUPPORTED",
     "Aggregate",
     "Matched",
     "aggregate",
@@ -47,6 +54,8 @@ CHECK_NOT_RUN = "check.not_run"
 CHECK_DUPLICATE = "check.duplicate"
 CHECK_EXCLUDED = "check.excluded"
 CHECK_NOT_APPLICABLE_UNDECLARED = "check.not_applicable_undeclared"
+CHECK_NOT_BUILT = "check.not_built"
+PROCESS_UNSUPPORTED = "process.unsupported"
 
 Aggregate = Literal["fail", "not_assessed", "warn", "pass"]
 
@@ -112,8 +121,14 @@ def _absent(pair: ExpectedPair) -> CheckResult:
         message = f"{pair.check} doesn't apply to {pair.subject}: {pair.inapplicable}"
         return _record(pair, CheckResultStatus.not_applicable, pair.inapplicable, message)
     if pair.excluded:
-        message = f"[build] leaves {pair.check} out, so it wasn't run on {pair.subject}"
+        message = f"[{pair.milestone.value}] leaves {pair.check} out, so it isn't assessed on {pair.subject}"
         return result(pair, CheckResultStatus.unknown, CHECK_EXCLUDED, message)
+    if pair.gap == "not_built":
+        message = f"{pair.check} isn't built yet, so nothing assessed it on {pair.subject}"
+        return result(pair, CheckResultStatus.unknown, CHECK_NOT_BUILT, message)
+    if pair.gap == "unsupported":
+        message = f"process {pair.check} has no plugin, so none of its checks assessed {pair.subject}"
+        return result(pair, CheckResultStatus.unknown, PROCESS_UNSUPPORTED, message)
     message = f"{pair.check} gave no result for {pair.subject}"
     return result(pair, CheckResultStatus.unknown, CHECK_NOT_RUN, message)
 
@@ -127,6 +142,9 @@ def _single(pair: ExpectedPair, found: CheckResult) -> CheckResult:
 
 
 def _settle(pair: ExpectedPair, found: list[CheckResult]) -> CheckResult:
+    if pair.excluded:
+        # Only a failure counts for a pair its list left out: nothing may credit it, and a failure stays one.
+        found = [each for each in found if each.status is CheckResultStatus.fail]
     if not found:
         return _absent(pair)
     if len(found) > 1:

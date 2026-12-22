@@ -7,8 +7,14 @@ Ports the made-part cases of flow/test_record_reconcile.py: every output present
 
 from __future__ import annotations
 
+import hashlib
+import os
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
+import pytest
+from benchhand_core.checks import outputs as outputs_module
 from benchhand_core.checks.outputs import PlannedOutput, core_outputs, outputs_present
 from checks_support import lamp_parts
 
@@ -94,3 +100,47 @@ def test_an_empty_file_and_a_folder_in_place_of_a_file_are_not_bytes(tmp_path: P
     checked = outputs_present(plan, root)
     assert checked.reason == "output.missing"
     assert checked.report == {"missing": ["report/report.pdf", "env/lock.txt"]}
+
+
+def test_a_role_replaced_after_the_check_opens_it_records_the_sha256_and_size_of_the_bytes_it_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = (PlannedOutput("env/lock.txt", "project"),)
+    root = tree(tmp_path, plan)
+    role = root / "env" / "lock.txt"
+    read = role.read_bytes()
+    replacement = root / "env" / "lock.txt.new"
+    replacement.write_bytes(b"a longer replacement of the lock, swapped in atomically")
+
+    def replaced(call: Any) -> Any:
+        def once(*args: Any, **kwargs: Any) -> Any:
+            if replacement.exists():
+                os.replace(replacement, role)
+            return call(*args, **kwargs)
+
+        return once
+
+    # The check has the file open when it first hashes, so the swap lands between the open and the measurement.
+    swapping = SimpleNamespace(sha256=replaced(hashlib.sha256), file_digest=replaced(hashlib.file_digest))
+    monkeypatch.setattr(outputs_module, "hashlib", swapping)
+    checked = outputs_present(plan, root)
+    assert checked.report == {
+        "outputs": [
+            {
+                "role": "env/lock.txt",
+                "subject": "project",
+                "sha256": hashlib.sha256(read).hexdigest(),
+                "size": len(read),
+            }
+        ]
+    }
+    assert role.read_bytes() != read
+
+
+def test_a_fifo_in_place_of_a_role_is_not_bytes_and_does_not_block(tmp_path: Path) -> None:
+    plan = core_outputs(lamp_parts())
+    root = tree(tmp_path, plan)
+    (root / "env" / "lock.txt").unlink()
+    os.mkfifo(root / "env" / "lock.txt")
+    checked = outputs_present(plan, root)
+    assert checked.report == {"missing": ["env/lock.txt"]}
