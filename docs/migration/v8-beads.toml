@@ -23,6 +23,11 @@ title = "Behaviour inventory (constitution VIII)"
 ledger = "bhn-yxm1r.2"
 
 [[bead]]
+id = "M1.2b"
+title = "Inventory and bead-register follow-up (C-36)"
+ledger = "bhn-yxm1r.9"
+
+[[bead]]
 id = "M1.3"
 title = "TypeSpec for the project files, the FDM process shapes and the config tables"
 ledger = "bhn-yxm1r.3"
@@ -100,6 +105,14 @@ id = "M2.12"
 title = "`record.write_decision`"
 
 [[bead]]
+id = "M2.13"
+title = "Flow loader on TOML (§5 Flow graph)"
+
+[[bead]]
+id = "M2.14"
+title = "CEL rule lists on TOML"
+
+[[bead]]
 id = "M3.1"
 title = "Job directory with owner, materialisation, staged inputs and [inputs] bindings"
 
@@ -132,6 +145,78 @@ id = "M3.7"
 title = "Build job end to end, without attach"
 
 [[bead]]
+id = "M3.8"
+title = "Advisory flow engine (§5 Flow graph)"
+
+[[bead]]
+id = "M3.9"
+title = "Part cache, key and reuse (§9 Part cache)"
+
+[[bead]]
+id = "M3.10"
+title = "Part-cache publication and eviction (§9 Part cache)"
+
+[[bead]]
+id = "M3.11"
+title = "Kernel `joint_sweep` (§6 Motion sweeps)"
+
+[[bead]]
+id = "M3.12"
+title = "Sweep check and travel credit (§§2, 6)"
+
+[[bead]]
+id = "M3.13"
+title = "Analysis record (§6 Static analysis)"
+
+[[bead]]
+id = "M3.14"
+title = "`solver-calculix` provider (§6)"
+
+[[bead]]
+id = "M3.15"
+title = "Meshing and boundary faces (§6)"
+
+[[bead]]
+id = "M3.16"
+title = "Deck writer and result parser (§6)"
+
+[[bead]]
+id = "M3.17"
+title = "Convergence and the FEA checks (§§2, 6, 9)"
+
+[[bead]]
+id = "M3.18"
+title = "Static analysis on the lamp, from installed wheels"
+
+[[bead]]
+id = "M3.19"
+title = "Collision model and joint kinematics in the kernel (§6 Motion sweeps)"
+
+[[bead]]
+id = "M3.20"
+title = "Print-file readback (§6 FDM)"
+
+[[bead]]
+id = "M3.21"
+title = "`topopt-scikit` provider (§6 Topology optimisation)"
+
+[[bead]]
+id = "M3.22"
+title = "MCP `analysis.topopt` and the remodel loop (§6)"
+
+[[bead]]
+id = "M3.23"
+title = "Sheet record and press brakes (§§6, 7)"
+
+[[bead]]
+id = "M3.24"
+title = "`sheet-flatmat` for the plugin (§6 Sheet metal)"
+
+[[bead]]
+id = "M3.25"
+title = "Sheet plugin (§6 Sheet metal)"
+
+[[bead]]
 id = "M4.1"
 title = "`report.json`, the HTML template, the Typst PDF"
 
@@ -158,6 +243,70 @@ title = "Release composition and tag"
 [[bead]]
 id = "M4.7"
 title = "`version.verify` and `benchhand verify`"
+
+[[bead]]
+id = "M4.8"
+title = "Assembly operations in the record (§2 Assembly operations)"
+
+[[bead]]
+id = "M4.9"
+title = "Operation order and access"
+
+[[bead]]
+id = "M4.10"
+title = "Assembly instructions in the handover"
+
+[[bead]]
+id = "M4.11"
+title = "Part sheets in the kernel provider (§10 Part sheets)"
+
+[[bead]]
+id = "M4.12"
+title = "Part sheets in the build and the handover (§§2, 10)"
+
+[[bead]]
+id = "M4.13"
+title = "Section views on part sheets (§10 Part sheets)"
+
+[[bead]]
+id = "M4.14"
+title = "Detail views on part sheets (§10)"
+
+[[bead]]
+id = "M4.15"
+title = "The lamp's sheets (§10)"
+
+[[bead]]
+id = "M4.16"
+title = "Sheet parts in the handover (§10)"
+
+[[bead]]
+id = "M4.17"
+title = "`cad-app/document-export`: contract and hook (§22)"
+
+[[bead]]
+id = "M4.18"
+title = "The document builder (§22)"
+
+[[bead]]
+id = "M4.19"
+title = "Joints (§22)"
+
+[[bead]]
+id = "M4.20"
+title = "Groups and naming (§22)"
+
+[[bead]]
+id = "M4.21"
+title = "The document in the build and the handover (§§2, 10, 22)"
+
+[[bead]]
+id = "M4.22"
+title = "`mount` on fixed joints (§2 Assembly operations)"
+
+[[bead]]
+id = "M4.23"
+title = "`mates_with` in the release manifest (§§2, 10)"
 
 [[bead]]
 id = "M5.1"

@@ -327,7 +327,7 @@ reason = "the presence lint of CelHost.check stays; it reads the shared tests/fi
 [[module]]
 path = "packages/benchhand-core/tests/cel/test_shipped_rule_lists.py"
 disposition = "port"
-bead = "bhn-yxm1r.8"
+bead = "M2.14"
 reason = "the four shipped rule lists stay with the flow graph (O3 (c)); they read the shipped .celpolicy lists and a prototype fixture with PyYAML (:72, :315, :591), which the flow.toml port replaces before M5.7g"
 
 [[module]]
@@ -343,9 +343,8 @@ reason = "managed files and main-line setup steps through storage.setup; replace
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_activation_facts.py"
-disposition = "port"
-bead = "bhn-yxm1r.8"
-reason = "the findings and phase facts of the CEL activation stay: port a finding going to the activity its code routes to (:726), a finding reading its effective disposition (:748), a resolution clearing an open major requirement only on approval (:789), a stale bundle giving no findings (:826) and the phase derived from the stage (:854); the commitment, brief-currency, unconfirmed-decision, migration and sealed-version cases retire"
+disposition = "retire"
+reason = "it reads gate state, which v8 has no more (§21): M3.8's tests of the advisory flow engine are new"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_approval_scope.py"
@@ -478,13 +477,13 @@ reason = "changed-since-approval item states from fingerprints; item approvals a
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_loader.py"
 disposition = "port"
-bead = "bhn-yxm1r.8"
+bead = "M2.13"
 reason = "the flow loader reads flow.toml instead of flow.yaml; its load, refusal and merge cases port"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_merge.py"
 disposition = "port"
-bead = "bhn-yxm1r.8"
+bead = "M2.14"
 reason = "the merge of CEL rule lists stays with the flow.toml loader (O3 (c))"
 
 [[module]]
@@ -507,9 +506,8 @@ reason = "flow.migrate surface; removed with the old tools (M5.7b)"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_next_actions.py"
-disposition = "port"
-bead = "bhn-yxm1r.8"
-reason = "next actions from gate state stay under O3 (c) and M1.6's flow.guide serves them: port each gate state naming its next actions, a refusal naming its action, a hand-edited stage's only action and an open failing finding asking the owner after the step; the provisional, full-check and void cases retire with seals"
+disposition = "retire"
+reason = "it reads gate state, which v8 has no more (§21): M3.8's tests of the advisory flow engine are new"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_obligations.py"
@@ -525,9 +523,8 @@ reason = "the phase of a stage stays with the stage graph: port each stage showi
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_policy.py"
-disposition = "port"
-bead = "bhn-yxm1r.8"
-reason = "the policy service and its advisory gates stay under O3 (c); the gate modes of the old flow retire inside the module"
+disposition = "retire"
+reason = "gate modes go with every gate advisory (O3): v8 has no gate mode, and the flow graph's advisory conditions are M3.8's new tests"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_policy_scope.py"
@@ -543,13 +540,13 @@ reason = "the answers of the profile check credited from decisions; the profile 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_project_lists.py"
 disposition = "port"
-bead = "bhn-yxm1r.8"
+bead = "M2.14"
 reason = "project rule lists for the flow loader stay under O3 (c)"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_prototype_expressions.py"
 disposition = "port"
-bead = "bhn-yxm1r.8"
+bead = "M2.13"
 reason = "the CEL expressions of the prototype flow port to the flow.toml conditions (O3 (c))"
 
 [[module]]
@@ -604,13 +601,13 @@ reason = "sealed-version upgrade of an approval; seals are gone"
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_shipped_flow.py"
 disposition = "port"
-bead = "bhn-yxm1r.8"
+bead = "M2.13"
 reason = "the shipped flow profile becomes flow.toml with CEL conditions and loop-back (O3 (c))"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_shipped_scopes.py"
 disposition = "port"
-bead = "bhn-yxm1r.8"
+bead = "M2.13"
 reason = "the CEL scopes of the shipped flow stay with flow.toml (O3 (c))"
 
 [[module]]
@@ -993,8 +990,9 @@ reason = "assembly size bounds survive as assembly_lint (split and depth, N = 40
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_assembly_order.py"
-disposition = "retire"
-reason = "assembly step order is ADR-0021's operations, deferred by O13 (a)"
+disposition = "port"
+bead = "M4.9"
+reason = "assembly step order is ADR-0021's operations, which the owner chose under O13 (b): `sequence`, `check_order` and `access_plan` as the `assembly_order` save check, with bench sub-builds and `hold`"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_assembly_roles.py"
@@ -1004,8 +1002,9 @@ reason = "occurrence resolver, roles and default role survive (§2); M3.3a check
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_assembly_steps.py"
-disposition = "retire"
-reason = "assembly steps and bench state are ADR-0021's operations, deferred by O13 (a)"
+disposition = "port"
+bead = "M4.8"
+reason = "assembly steps and bench state are ADR-0021's operations, which the owner chose under O13 (b): M4.8 ports `normalize` and the `assembly_operations` save check, and M4.9 ports the order and access cases"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_assembly_structure.py"
@@ -1037,9 +1036,8 @@ reason = "reads capabilities YAML through the record store; machines are TOML (M
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_decision_citations.py"
-disposition = "port"
-bead = "bhn-yxm1r.8"
-reason = "validate on the citations of a gate decision stays with gate decisions under O3 (c): port a citation of no decision as one decision.reference finding, a cited decision that does not approve as one decision.not_approving finding, a relaxation citing an accepted design decision, and a gate or design decision whose status never approves; the intervals_version cases retire with unproved intervals"
+disposition = "retire"
+reason = "validate on the citations of a gate decision retires with gate decisions: no gate decision exists in v8, and a decision's approval is checked by record.approve_decision (M2.12) and release.approve (O3, O18)"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_existing_parts.py"
@@ -1255,8 +1253,9 @@ reason = "selection file; record/selection/ is dropped"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_step_state_budget.py"
-disposition = "retire"
-reason = "order walk of assembly steps; deferred by O13 (a)"
+disposition = "port"
+bead = "M4.9"
+reason = "the order walk of assembly steps and its state budget are ADR-0021's operations, which the owner chose under O13 (b): M4.9 ports it with the `assembly_order` save check"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_units.py"
@@ -1663,7 +1662,6 @@ reason = "the decision cell (:104-124, :194-202) ports to M1.4's TOML loader: va
 [[module]]
 path = "tests/fuzz/test_f04_cel.py"
 disposition = "keep"
-bead = "bhn-yxm1r.8"
 reason = "CEL fuzz; cel/ stays under O3 (c)"
 
 [[module]]
@@ -1794,13 +1792,11 @@ reason = "tools/specs front-matter checks; not in §13"
 [[module]]
 path = "tests/test_cel_contracts.py"
 disposition = "keep"
-bead = "bhn-yxm1r.8"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
 path = "tests/test_cel_crosscheck.py"
 disposition = "keep"
-bead = "bhn-yxm1r.8"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
@@ -1812,14 +1808,13 @@ reason = "the CEL rules smoke runs the flow activation, item state and obligatio
 [[module]]
 path = "tests/test_cel_spec.py"
 disposition = "keep"
-bead = "bhn-yxm1r.8"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
 path = "tests/test_celcheck_findings.py"
-disposition = "keep"
-bead = "bhn-yxm1r.8"
-reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
+disposition = "port"
+bead = "M2.14"
+reason = "`tools/celcheck` reads `<name>.cel.toml`, so each finding of a bad rule list names its TOML line (O3, M2.14)"
 
 [[module]]
 path = "tests/test_chain_run.py"
@@ -1883,7 +1878,6 @@ reason = "the bundled input and output schemas of each tool stay (ADR-0017); cel
 [[module]]
 path = "tests/test_contracts_gen_cel.py"
 disposition = "keep"
-bead = "bhn-yxm1r.8"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
@@ -1904,7 +1898,6 @@ reason = "contract generator tooling (ADR-0017); M1.3 regenerates through it"
 [[module]]
 path = "tests/test_contracts_gen_go.py"
 disposition = "keep"
-bead = "bhn-yxm1r.8"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
