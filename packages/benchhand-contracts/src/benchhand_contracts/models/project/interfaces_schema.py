@@ -9,6 +9,29 @@ from enum import Enum
 from benchhand_contracts.base import ContractModel
 
 
+class ProjectFitEnd(Enum):
+    """
+    An end of an interface
+    """
+
+    a = "a"
+    b = "b"
+
+
+class ProjectFitSide(ContractModel):
+    """
+    One side's size and limit deviations, in millimetres
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    size_mm: float
+    lower_mm: float
+    upper_mm: float
+
+
 class ProjectInterfaceKind(Enum):
     """
     How the ends meet: fit, fastened or contact
@@ -17,6 +40,19 @@ class ProjectInterfaceKind(Enum):
     fit = "fit"
     fastened = "fastened"
     contact = "contact"
+
+
+class ProjectFitLimits(ContractModel):
+    """
+    The limits of each side of a fit
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    a: ProjectFitSide | None = None
+    b: ProjectFitSide | None = None
 
 
 class ProjectRegion(ContractModel):
@@ -36,6 +72,23 @@ class ProjectRegion(ContractModel):
     """
     A point or direction [x, y, z], in project units
     """
+
+
+class ProjectFit(ContractModel):
+    """
+    A declared fit: which end is the hole, an ISO 286 designation such as H7/g6, and the limits of each side. A fit is declared, never assessed by a save check (design-v8.7 §2, C-20)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    hole: ProjectFitEnd
+    """
+    The end that is the hole: a or b
+    """
+    designation: Annotated[str | None, Field(min_length=1)] = None
+    limits: ProjectFitLimits | None = None
 
 
 class ProjectInterfaceEnd(ContractModel):
@@ -70,9 +123,9 @@ class ProjectInterface(ContractModel):
     kind: ProjectInterfaceKind
     a: ProjectInterfaceEnd
     b: ProjectInterfaceEnd
-    fit: Annotated[str | None, Field(min_length=1)] = None
+    fit: ProjectFit | None = None
     """
-    The fit designation, such as H7/g6
+    The declared fit of a fit interface
     """
     clearance_mm: float | None = None
     """
@@ -100,7 +153,7 @@ class InterfacesFile(
                             "region": {"min": [-5, -5, 0], "max": [5, 5, 12]},
                         },
                         "b": {"occ": "LMP-0008", "feature": "outer_diameter"},
-                        "fit": "H7/p6",
+                        "fit": {"hole": "a", "designation": "H7/p6"},
                     }
                 }
             ],

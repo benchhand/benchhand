@@ -140,6 +140,13 @@ export interface ProjectJoint {
    * @maxItems 2
    */
   range: [number, number];
+  mount?: ProjectMount;
+}
+/**
+ * Where the child is mounted on the parent, for a fixed joint. Any other joint type, or a mount without point, is refused by the schema save check (design-v8.7 §2, O28)
+ */
+export interface ProjectMount {
+  point?: ProjectVec31;
 }
 /**
  * An unplaced item that ships, such as a spare; a placed kit item is an occurrence instead
@@ -151,4 +158,10 @@ export interface ProjectKitLine {
   pn: string;
   qty: number;
   note?: string;
+}
+/**
+ * The point of a mount, in the parent occurrence's frame
+ */
+export interface ProjectMount1 {
+  point?: ProjectVec31;
 }

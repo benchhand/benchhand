@@ -8,5 +8,6 @@ export declare const validateProjectRole: ValidateFunction;
 export declare const validateProjectSubassembly: ValidateFunction;
 export declare const validateProjectOccurrence: ValidateFunction;
 export declare const validateProjectJoint: ValidateFunction;
+export declare const validateProjectMount: ValidateFunction;
 export declare const validateProjectKitLine: ValidateFunction;
 export declare const validateProjectJointType: ValidateFunction;

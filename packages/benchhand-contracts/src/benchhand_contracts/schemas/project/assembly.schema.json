@@ -193,6 +193,20 @@
           "items": {
             "type": "number"
           }
+        },
+        "mount": {
+          "description": "Where the child is mounted on the parent, for a fixed joint. Any other joint type, or a mount without point, is refused by the schema save check (design-v8.7 §2, O28)",
+          "$ref": "#/$defs/ProjectMount"
+        }
+      }
+    },
+    "ProjectMount": {
+      "description": "The point of a mount, in the parent occurrence's frame",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "point": {
+          "$ref": "shared.schema.json#/$defs/ProjectVec3"
         }
       }
     },

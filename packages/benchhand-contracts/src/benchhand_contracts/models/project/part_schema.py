@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Annotated, Any, Dict
-from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
+from pydantic import ConfigDict, Field, RootModel, StringConstraints
+from typing import Annotated, Any, Dict
+from ..common import quantity_schema
 from ..process import fdm_schema
 
 
@@ -18,6 +19,25 @@ class PartSupply(Enum):
     make = "make"
     buy = "buy"
     existing = "existing"
+
+
+class PartSourcingStatus(Enum):
+    """
+    unresolved: nothing is ordered yet. to_drawing: the part is ordered against its own [drawing] table
+    """
+
+    unresolved = "unresolved"
+    to_drawing = "to_drawing"
+
+
+class PartDrawing(ContractModel):
+    """
+    The part's drawing table. Its fields are M4.11's: until then the table is kept as it is
+    """
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
 
 
 class PartParameterVector(RootModel[list[float]]):
@@ -45,6 +65,48 @@ class PartParameterRange(ContractModel):
     max: float | None = None
 
 
+class PartSourcing(ContractModel):
+    """
+    How a bought part is sourced when it has no supplier, mpn or eligible designation: unresolved, or to_drawing, ordered against its own drawing
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    status: PartSourcingStatus
+    reason: Annotated[str | None, Field(min_length=1)] = None
+    """
+    Why it is unresolved, such as "no catalogue M10x1 heat-set insert found"
+    """
+    requirement: Annotated[str | None, Field(pattern="^REQ-[0-9]{3}$")] = None
+    """
+    The requirement the part serves, if any
+    """
+
+
+class PartFurnishedRange(ContractModel):
+    """
+    One range of customer-furnished equipment, with where the figures come from
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    dimension: Annotated[str, Field(min_length=1)]
+    """
+    What the range measures, such as hole_pitch
+    """
+    min: float
+    max: float
+    unit: quantity_schema.Units
+    basis: Annotated[str, Field(min_length=1)]
+    """
+    Where the range comes from, such as the customer's drawing
+    """
+
+
 class PartHints(ContractModel):
     """
     The part's process hints, one table per process plugin and typed by it. A table for a process that has no plugin is kept as it is (design-v8.3 §§2, 6)
@@ -58,6 +120,19 @@ class PartHints(ContractModel):
         "__pydantic_extra__": Dict[str, dict[str, Any]],
     }
     fdm: fdm_schema.FdmHints | None = None
+
+
+class PartFurnished(ContractModel):
+    """
+    The equipment a customer furnishes for an existing part, with the ranges the product is modelled over. The ranges are authored and never checked (design-v8.7 §2)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    description: Annotated[str | None, Field(min_length=1)] = None
+    ranges: list[PartFurnishedRange] | None = None
 
 
 class PartFile(ContractModel):
@@ -116,6 +191,18 @@ class PartFile(ContractModel):
     designation: Annotated[str | None, Field(min_length=1)] = None
     """
     A commodity designation, such as DIN 471 5x0.6
+    """
+    sourcing: PartSourcing | None = None
+    """
+    Why a bought part has no supplier, mpn or eligible designation yet, or that it is ordered against its own drawing (design-v8.7 §2, C-10)
+    """
+    furnished: PartFurnished | None = None
+    """
+    The customer-furnished ranges of an existing part: authored, never checked (design-v8.7 §2, Q3 (c))
+    """
+    drawing: PartDrawing | None = None
+    """
+    The part's drawing table, typed by M4.11. The save checks read only whether it is there, as a to_drawing part needs it
     """
     parameters: (
         dict[

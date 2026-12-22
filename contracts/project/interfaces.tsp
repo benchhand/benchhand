@@ -32,15 +32,44 @@ model ProjectInterface {
   a: ProjectInterfaceEnd;
   b: ProjectInterfaceEnd;
 
-  /** The fit designation, such as H7/g6 */
-  @minLength(1)
-  fit?: string;
+  /** The declared fit of a fit interface */
+  fit?: ProjectFit;
 
   /** The intended clearance, in millimetres */
   clearance_mm?: float64;
 
   /** The occurrence ids of the fasteners that join it */
   fasteners?: Project.Shared.ProjectEntityId[];
+}
+
+/** A declared fit: which end is the hole, an ISO 286 designation such as H7/g6, and the limits of each side. A fit is declared, never assessed by a save check (design-v8.7 §2, C-20) */
+model ProjectFit {
+  /** The end that is the hole: a or b */
+  hole: ProjectFitEnd;
+
+  @minLength(1)
+  designation?: string;
+
+  limits?: ProjectFitLimits;
+}
+
+/** An end of an interface */
+union ProjectFitEnd {
+  "a",
+  "b",
+}
+
+/** The limits of each side of a fit */
+model ProjectFitLimits {
+  a?: ProjectFitSide;
+  b?: ProjectFitSide;
+}
+
+/** One side's size and limit deviations, in millimetres */
+model ProjectFitSide {
+  size_mm: float64;
+  lower_mm: float64;
+  upper_mm: float64;
 }
 
 /** One end of an interface: an occurrence, or a part by its PN, the feature it meets at, and optionally the region of that occurrence's frame where an intended overlap lies */
@@ -80,7 +109,7 @@ union ProjectInterfaceKind {
         region: #{ min: #[-5, -5, 0], max: #[5, 5, 12] },
       },
       b: #{ occ: "LMP-0008", feature: "outer_diameter" },
-      fit: "H7/p6",
+      fit: #{ hole: "a", designation: "H7/p6" },
     },
   }
 );

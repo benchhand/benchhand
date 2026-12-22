@@ -27,7 +27,10 @@
               "occ": "LMP-0008",
               "feature": "outer_diameter"
             },
-            "fit": "H7/p6"
+            "fit": {
+              "hole": "a",
+              "designation": "H7/p6"
+            }
           }
         }
       ],
@@ -59,7 +62,10 @@
                 "occ": "LMP-0008",
                 "feature": "outer_diameter"
               },
-              "fit": "H7/p6"
+              "fit": {
+                "hole": "a",
+                "designation": "H7/p6"
+              }
             },
             "x-conformance-unknown": true
           }

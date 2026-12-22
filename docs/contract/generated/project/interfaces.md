@@ -39,7 +39,10 @@ Example:
       "occ": "LMP-0008",
       "feature": "outer_diameter"
     },
-    "fit": "H7/p6"
+    "fit": {
+      "hole": "a",
+      "designation": "H7/p6"
+    }
   }
 }
 ```
@@ -65,9 +68,56 @@ Type: object
 | `kind` | [`ProjectInterfaceKind`](#projectinterfacekind) | yes |  |
 | `a` | [`ProjectInterfaceEnd`](#projectinterfaceend) | yes |  |
 | `b` | [`ProjectInterfaceEnd`](#projectinterfaceend) | yes |  |
-| `fit` | string | no | The fit designation, such as H7/g6 `minLength: 1` |
+| `fit` | [`ProjectFit`](#projectfit) | no | The declared fit of a fit interface |
 | `clearance_mm` | number | no | The intended clearance, in millimetres |
 | `fasteners` | array of [`ProjectEntityId`](shared.md#projectentityid) | no | The occurrence ids of the fasteners that join it |
+
+No other properties are allowed.
+
+### `ProjectFit`
+
+A declared fit: which end is the hole, an ISO 286 designation such as H7/g6, and the limits of each side. A fit is declared, never assessed by a save check (design-v8.7 §2, C-20)
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `hole` | [`ProjectFitEnd`](#projectfitend) | yes | The end that is the hole: a or b |
+| `designation` | string | no | `minLength: 1` |
+| `limits` | [`ProjectFitLimits`](#projectfitlimits) | no |  |
+
+No other properties are allowed.
+
+### `ProjectFitEnd`
+
+An end of an interface
+
+Type: one of `"a"`, `"b"`
+
+### `ProjectFitLimits`
+
+The limits of each side of a fit
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `a` | [`ProjectFitSide`](#projectfitside) | no |  |
+| `b` | [`ProjectFitSide`](#projectfitside) | no |  |
+
+No other properties are allowed.
+
+### `ProjectFitSide`
+
+One side's size and limit deviations, in millimetres
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `size_mm` | number | yes |  |
+| `lower_mm` | number | yes |  |
+| `upper_mm` | number | yes |  |
 
 No other properties are allowed.
 

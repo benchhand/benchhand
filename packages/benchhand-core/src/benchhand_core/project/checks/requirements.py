@@ -1,0 +1,115 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A requirement's bindings, under the ``references`` save check (design-v8.7 §2, Requirements [RC-3, VC-RC3, V7-5]).
+
+Every check declares the quantities it establishes, each a scalar or a predicate. The table below is the set that
+§2 names. A check of a plugin's own that isn't in it establishes a quantity nobody has declared here, so a pair
+that names it is ``unknown``, never a pass and never a mismatch."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from benchhand_contracts.models.project.part_schema import PartFile
+from benchhand_contracts.models.project.requirements_schema import ProjectRequirement, RequirementsFile
+from benchhand_contracts.quantity import unit_entry
+
+from benchhand_core.project.checks.status import FAIL, UNKNOWN, WARN, Issue, issue
+from benchhand_core.project.load import REQUIREMENTS_FILE
+from benchhand_core.record.finding import FindingFields, pointer
+
+# The quantity each check establishes.
+ESTABLISHES = {
+    "mass_target": "mass",
+    "no_interference": "interference",
+    "fdm.fits_build_volume": "print_volume",
+    "joint_sweep": "travel",
+    "fea.strength": "safety_factor",
+    "fea.stiffness": "displacement",
+}
+# The checks that establish no quantity.
+ESTABLISHES_NOTHING = frozenset({"readback", "features_present", "drawing.sheet", "cad.document"})
+# The scalar quantities, with the dimensions their limit's unit may have. The others are predicates: the check's own
+# pass is the criterion, and a limit has nothing to bound.
+SCALAR_DIMENSIONS = {
+    "mass": {"mass"},
+    "travel": {"plane_angle", "length"},
+    "safety_factor": {"ratio"},
+    "displacement": {"length"},
+}
+# A check whose scalar is an upper bound for a part that models infill below 100 %: the nominal solid mass.
+UPPER_BOUND_CHECKS = frozenset({"mass_target"})
+
+
+def requirement_issues(requirements: RequirementsFile, parts: Mapping[str, PartFile]) -> list[Issue]:
+    """What the bindings of each requirement get wrong."""
+    found: list[Issue] = []
+    for req_id, requirement in requirements.root.items():
+        found.extend(_pair_issues(req_id, requirement))
+        found.extend(_limit_issues(req_id, requirement, parts))
+    return found
+
+
+def _at(req_id: str, *steps: str | int) -> FindingFields:
+    return FindingFields(pointer=pointer(req_id, *steps), subject=req_id)
+
+
+def _pair_issues(req_id: str, requirement: ProjectRequirement) -> list[Issue]:
+    """A pair whose check doesn't establish the requirement's quantity is a mismatch."""
+    if requirement.quantity is None:
+        return []
+    found: list[Issue] = []
+    for index, pair in enumerate(requirement.verified_by or []):
+        at = _at(req_id, "verified_by", index)
+        if pair.check in ESTABLISHES_NOTHING or pair.check in ESTABLISHES:
+            if ESTABLISHES.get(pair.check) != requirement.quantity:
+                message = f"{req_id}: {pair.check} doesn't establish {requirement.quantity}"
+                found.append(issue(FAIL, "requirement.check_mismatch", REQUIREMENTS_FILE, message, **at))
+        else:
+            message = f"{req_id}: no declared quantity for {pair.check}, so its link to {requirement.quantity} is unproven"
+            found.append(issue(UNKNOWN, "requirement.check_unknown", REQUIREMENTS_FILE, message, **at))
+    return found
+
+
+def _limit_issues(req_id: str, requirement: ProjectRequirement, parts: Mapping[str, PartFile]) -> list[Issue]:
+    """A scalar quantity needs a limit whose unit has its dimension, and a lower limit on a bound that is only an
+    upper one is one-sided."""
+    allowed = SCALAR_DIMENSIONS.get(requirement.quantity or "")
+    if allowed is None:
+        return []
+    limit = requirement.limit
+    if limit is None:
+        message = (
+            f"{req_id}: {requirement.quantity} is a scalar, and the requirement has no limit to judge it by"
+        )
+        return [issue(WARN, "requirement.no_limit", REQUIREMENTS_FILE, message, **_at(req_id))]
+    entry = unit_entry(limit.unit.value)
+    if entry is None or entry.dimension not in allowed:
+        dimension = "an unknown dimension" if entry is None else entry.dimension
+        message = f"{req_id}: a limit in {limit.unit.value} ({dimension}) can't bound {requirement.quantity}"
+        return [
+            issue(
+                FAIL, "requirement.unit_mismatch", REQUIREMENTS_FILE, message, **_at(req_id, "limit", "unit")
+            )
+        ]
+    if limit.min is not None and _upper_bound_only(requirement, parts):
+        message = f"{req_id}: a minimum on {requirement.quantity} is one-sided, because the check reports only an upper bound"
+        return [
+            issue(
+                WARN, "requirement.bound_one_sided", REQUIREMENTS_FILE, message, **_at(req_id, "limit", "min")
+            )
+        ]
+    return []
+
+
+def _upper_bound_only(requirement: ProjectRequirement, parts: Mapping[str, PartFile]) -> bool:
+    """Whether a pair reports ``mass`` of an FDM part with infill below 100 %: the nominal solid mass, an upper bound."""
+    for pair in requirement.verified_by or []:
+        part = parts.get(pair.subject)
+        if pair.check in UPPER_BOUND_CHECKS and part is not None and part.process == "fdm":
+            infill = part.hints.fdm.infill_pct if part.hints and part.hints.fdm else None
+            if infill != 100:
+                return True
+    return False

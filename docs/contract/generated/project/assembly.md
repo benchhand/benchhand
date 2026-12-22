@@ -100,6 +100,19 @@ Type: object
 | `origin` | [`ProjectVec3`](shared.md#projectvec3) | yes | The axis origin, in the parent's frame |
 | `nominal` | number | yes | The pose the scene is built in: degrees for a revolute joint, project units for a prismatic one |
 | `range` | array of number | yes | The travel, [min, max] `minItems: 2`, `maxItems: 2` |
+| `mount` | [`ProjectMount`](#projectmount) | no | Where the child is mounted on the parent, for a fixed joint. Any other joint type, or a mount without point, is refused by the schema save check (design-v8.7 §2, O28) |
+
+No other properties are allowed.
+
+### `ProjectMount`
+
+The point of a mount, in the parent occurrence's frame
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `point` | [`ProjectVec3`](shared.md#projectvec3) | no |  |
 
 No other properties are allowed.
 

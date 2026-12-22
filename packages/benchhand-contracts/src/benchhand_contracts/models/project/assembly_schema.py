@@ -121,6 +121,38 @@ class ProjectOccurrence2(ContractModel):
     """
 
 
+class ProjectMount(ContractModel):
+    """
+    The point of a mount, in the parent occurrence's frame
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    point: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
+    """
+    A point or direction [x, y, z], in project units
+    """
+
+
+class ProjectKitLine(ContractModel):
+    """
+    An unplaced item that ships, such as a spare; a placed kit item is an occurrence instead
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number, such as LMP-0001
+    """
+    qty: Annotated[int, Field(ge=1)]
+    note: str | None = None
+
+
 class ProjectJoint(ContractModel):
     """
     A joint between two instance paths. Every field is required (design-v8.3 §2): nominal is the pose the scene is built in, and range is only its travel
@@ -155,23 +187,10 @@ class ProjectJoint(ContractModel):
     """
     The travel, [min, max]
     """
-
-
-class ProjectKitLine(ContractModel):
+    mount: ProjectMount | None = None
     """
-    An unplaced item that ships, such as a spare; a placed kit item is an occurrence instead
+    Where the child is mounted on the parent, for a fixed joint. Any other joint type, or a mount without point, is refused by the schema save check (design-v8.7 §2, O28)
     """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    pn: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
-    """
-    A part number, such as LMP-0001
-    """
-    qty: Annotated[int, Field(ge=1)]
-    note: str | None = None
 
 
 class AssemblyFile(ContractModel):
