@@ -670,7 +670,9 @@ def _bottom_ray_length(slab: Any) -> float | None:
 def test_a_ray_start_is_never_taken_across_a_cavity_into_the_material_beyond(world: World) -> None:
     slab = _micro_cavity_slab()
     length = _bottom_ray_length(slab)
-    assert length is None or length == pytest.approx(4e-6, abs=1e-7), "the first exit is at 4e-6, not the roof's 6e-5"
+    assert length is None or length == pytest.approx(4e-6, abs=1e-7), (
+        "the first exit is at 4e-6, not the roof's 6e-5"
+    )
     row = walls(world, {FOIL: slab})[FOIL]
     assert row["sampled_min_mm"] == pytest.approx(4e-6, abs=1e-7)
 
