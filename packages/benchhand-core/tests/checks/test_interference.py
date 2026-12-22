@@ -90,7 +90,7 @@ def test_the_same_pair_with_a_second_overlap_outside_the_region_fails() -> None:
 
 
 def test_a_fit_with_no_region_gives_unknown_with_fit_unlocalized() -> None:
-    result = run([INSIDE], {"IF-001": fit(fit="H7/p6")})
+    result = run([INSIDE], {"IF-001": fit()})
     assert result.status is CheckResultStatus.unknown
     assert result.reason == "interference.fit_unlocalized"
     assert result.report is not None
@@ -171,7 +171,9 @@ def test_an_interface_names_the_pair_by_part_number_or_instance_path_in_either_o
 
 def test_a_declared_fit_or_clearance_is_reported_as_declared_not_assessed_whatever_the_status() -> None:
     interfaces = {
-        "IF-001": fit(PRESS_REGION, fit="H7/p6"),
+        "IF-001": fit(PRESS_REGION).model_copy(
+            update={"fit": "H7/p6"}
+        ),  # a designation; the record's typed fit dumps whole
         "IF-002": ProjectInterface.model_validate(
             {
                 "kind": "contact",

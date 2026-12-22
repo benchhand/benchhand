@@ -47,6 +47,7 @@ from benchhand_contracts.models.project.interfaces_schema import (
     ProjectInterfaceKind,
     ProjectRegion,
 )
+from pydantic import BaseModel
 
 __all__ = [
     "CHECK",
@@ -154,6 +155,11 @@ def _verdict(
     return (_UNLOCALIZED if unlocalized else _UNINTENDED), None
 
 
+def _plain(value: Any) -> Any:
+    """A declared value as JSON: a fit is a designation or, once the record types it, a model."""
+    return value.model_dump(mode="json", exclude_none=True) if isinstance(value, BaseModel) else value
+
+
 def declared_not_assessed(interfaces: Mapping[str, ProjectInterface]) -> list[dict[str, Any]]:
     """Each interface that declares a ``fit`` or a ``clearance_mm``, by id: no check assesses either, so each is
     "declared, not assessed" (C-20)."""
@@ -161,7 +167,7 @@ def declared_not_assessed(interfaces: Mapping[str, ProjectInterface]) -> list[di
     for ident in sorted(interfaces):
         interface = interfaces[ident]
         declared = {"fit": interface.fit, "clearance_mm": interface.clearance_mm}
-        stated = {name: value for name, value in declared.items() if value is not None}
+        stated = {name: _plain(value) for name, value in declared.items() if value is not None}
         if stated:
             found.append({"interface": ident, "declared": stated, "status": "declared, not assessed"})
     return found
