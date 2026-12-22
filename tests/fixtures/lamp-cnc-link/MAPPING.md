@@ -130,8 +130,8 @@ REQ-007's `priority: could` becomes `priority = "may"`. A v8 requirement's prior
 
 The geometry scripts import the kernel's `cadquery`, which the workspace environment lacks, and keep the
 reference's code. So `pyproject.toml` leaves `tests/fixtures/lamp-*/parts/*/model.py` out of ruff
-(`[tool.ruff] extend-exclude`) and out of pyright (`[tool.pyright] exclude`), each with a comment saying why. Nothing
-else in the fixture is excluded.
+(`[tool.ruff] extend-exclude`) and out of pyright (`[tool.pyright] exclude`), each with a comment saying why. The
+exclusion covers only those scripts.
 
 ## Parameters
 
