@@ -33,6 +33,7 @@ from checks_support import LAMP_FDM, PARTS, build_list, lamp_parts, lamp_record
 from pydantic import BaseModel
 
 LAMP_CNC_LINK = LAMP_FDM.parent / "lamp-cnc-link"
+PETG = FdmMaterial.model_validate({"nozzle_c": [230, 250], "bed_c": [70, 90], "enclosure": "none"})
 
 
 @dataclass
@@ -47,7 +48,7 @@ class StubFdm:
     machine_model: type[BaseModel] = FdmMachine
     material_model: type[BaseModel] = FdmMaterial
     hints_model: type[BaseModel] = FdmHints
-    builtin_materials: Mapping[str, BaseModel] = field(default_factory=dict)
+    builtin_materials: Mapping[str, BaseModel] = field(default_factory=lambda: {"petg": PETG})
     establishes: Mapping[str, Sequence[str]] = field(default_factory=lambda: {"fdm.stub_wall": ["wall"]})
 
     def expected(self, part: Part) -> Sequence[str]:
@@ -83,7 +84,12 @@ class StubFdm:
     def bom_columns(
         self, part: Part, material: BaseModel | None, machine: BaseModel | None, measured: PartMeasurements
     ) -> Mapping[str, str | float]:
-        return {"machine": type(machine).__name__, "wall_mm": measured["wall"]["sampled_min_mm"]}
+        chosen = "built-in" if material is PETG else type(material).__name__
+        return {
+            "machine": type(machine).__name__,
+            "material": chosen,
+            "wall_mm": measured["wall"]["sampled_min_mm"],
+        }
 
     def report_section(
         self, parts: Sequence[Part], machine: BaseModel | None, results: Sequence[CheckResult]
@@ -149,8 +155,8 @@ def test_a_stub_plugin_runs_through_expected_required_outputs_check_outputs_and_
     assert (tmp_path / "print/LMP-0004.stl").read_bytes() == b"mesh of LMP-0004"
     assert run.unplanned == ()
     assert run.bom == {
-        "LMP-0001": {"machine": "FdmMachine", "wall_mm": 2.4},
-        "LMP-0004": {"machine": "FdmMachine", "wall_mm": 2.4},
+        "LMP-0001": {"machine": "FdmMachine", "material": "built-in", "wall_mm": 2.4},
+        "LMP-0004": {"machine": "FdmMachine", "material": "built-in", "wall_mm": 2.4},
     }
     assert run.reports == {"fdm": {"parts": ["LMP-0001", "LMP-0004"], "results": 2}}
 
@@ -275,3 +281,21 @@ def test_a_planned_role_outside_the_build_tree_is_refused(role: str) -> None:
 
     with pytest.raises(ValueError, match="isn't a path inside the build tree"):
         planned_outputs(ProcessRegistry.of(Escaping()), lamp_parts())
+
+
+def test_a_part_s_resolved_material_comes_before_the_plugin_s_built_in(tmp_path: Path) -> None:
+    kernel = Kernel()
+    own = PETG.model_copy(update={"enclosure": "recommended"})
+    context = BuildContext(kernel.measure, kernel.produce, {"fdm": MACHINE}, {"LMP-0004": own})
+    run = run_processes(ProcessRegistry.of(StubFdm()), lamp_parts(), context, tmp_path)
+    assert {pn: columns["material"] for pn, columns in run.bom.items()} == {
+        "LMP-0001": "built-in",
+        "LMP-0004": "FdmMaterial",
+    }
+
+
+def test_a_machine_of_another_model_than_the_plugin_s_is_refused(tmp_path: Path) -> None:
+    kernel = Kernel()
+    context = BuildContext(kernel.measure, kernel.produce, {"fdm": PETG})
+    with pytest.raises(ValueError, match="takes its machine as FdmMachine, not FdmMaterial"):
+        run_processes(ProcessRegistry.of(StubFdm()), lamp_parts(), context, tmp_path)

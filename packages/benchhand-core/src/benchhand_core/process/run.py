@@ -13,7 +13,8 @@ A planned role the plugin returns nothing for holds no bytes, so ``outputs_prese
 
 The run records each plugin's ``id`` and ``version`` as the receipt's ``recipe.runtime.processes``. How the core
 runs a request, and the machine and materials it resolved from the version's snapshot, are the build's to give, in
-:class:`BuildContext`."""
+:class:`BuildContext`. A part with no resolved material gets the plugin's built-in material of its ``material`` id.
+Hints, a machine or a material of another model than the plugin's is refused before the plugin sees it."""
 
 from __future__ import annotations
 
@@ -79,10 +80,28 @@ def _role(plugin: ProcessPlugin, role: str) -> str:
     return str(path)
 
 
+def _typed(plugin: ProcessPlugin, what: str, found: object, model: type[BaseModel]) -> BaseModel | None:
+    """``found``, when it is None or of the plugin's ``model``; one of another model is refused."""
+    if found is not None and not isinstance(found, model):
+        raise ValueError(
+            f"process plugin {plugin.id} takes its {what} as {model.__name__}, not {type(found).__name__}"
+        )
+    return found
+
+
 def _hints(plugin: ProcessPlugin, part: Part) -> BaseModel | None:
     """The part's ``[hints.<id>]`` table for the plugin, None when it has none."""
     found = getattr(part.file.hints, plugin.id, None) if part.file.hints is not None else None
-    return found if isinstance(found, BaseModel) else None
+    return _typed(plugin, "hints", found, plugin.hints_model)
+
+
+def _material(plugin: ProcessPlugin, part: Part, context: BuildContext) -> BaseModel | None:
+    """The part's resolved material sub-table, else the plugin's built-in material of the part's ``material``, else
+    None."""
+    found = context.materials.get(part.pn)
+    if found is None:
+        found = plugin.builtin_materials.get(part.file.material or "")
+    return _typed(plugin, "material", found, plugin.material_model)
 
 
 def _required(plugin: ProcessPlugin, part: Part) -> list[str]:
@@ -128,7 +147,8 @@ def _write(root: Path, role: str, data: bytes) -> None:
 def _run_part(plugin: ProcessPlugin, part: Part, context: BuildContext, root: Path, into: _Collected) -> None:
     pending = set(_required(plugin, part))
     measured = context.measure(part, plugin.measurements(part, _hints(plugin, part)))
-    material, machine = context.materials.get(part.pn), context.machines.get(plugin.id)
+    material = _material(plugin, part, context)
+    machine = _typed(plugin, "machine", context.machines.get(plugin.id), plugin.machine_model)
     checked = list(plugin.check(part, material, machine, measured))
     into.results.extend(checked)
     into.checked[plugin.id].extend(checked)
