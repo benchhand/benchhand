@@ -19,9 +19,10 @@ that the M1.7 launcher test opens, that M2.4 derives entity goldens from, and th
 LMP-0010 has no manufacturer, MPN or supplier. The reference says no catalogue part meets its requirement (an
 M10x1-6H heat-set insert, 12.7 mm long, 12.6 mm over the knurl): `hw/parts/LMP-0010/part.yaml:9-22` and
 `hw/parts/LMP-0010/sources/lampholder-insert-requirement.md`. The fixture copies that gap and invents neither a
-maker nor a number. Its `designation` is the reference's own text, "no catalogue part identified" included.
-That text names no standard, so the bought-part save check (M2.7) refuses it. The owner must pick a part before
-`lamp-fdm` can be released.
+maker nor a number. Its `designation` is the reference's own text, "no catalogue part identified" included, and
+`sourcing = { status = "unresolved", reason }` states the gap in the reference's words. The bought-part save check
+(M2.7) is then `unknown` with `part.sourcing_unresolved`, never a pass, and a release needs a waiver for it. The
+owner must pick a part, or waive it, before `lamp-fdm` can be released.
 
 ## The font
 

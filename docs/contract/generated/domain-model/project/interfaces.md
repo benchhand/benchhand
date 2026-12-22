@@ -6,7 +6,7 @@ Provisional: interfaces.toml, the interfaces by id. The object is closed (design
 
 ## Diagrams
 
-3 types in 1 diagrams.
+6 types in 1 diagrams.
 
 ### 1. `ProjectInterface`
 
@@ -19,6 +19,10 @@ Relationships in diagram 1:
 | ProjectInterfaceEnd | composition via `region` | ProjectRegion | 0..1 |
 | ProjectInterface | composition via `a` | ProjectInterfaceEnd | 1 |
 | ProjectInterface | composition via `b` | ProjectInterfaceEnd | 1 |
+| ProjectFitLimits | composition via `a` | ProjectFitSide | 0..1 |
+| ProjectFitLimits | composition via `b` | ProjectFitSide | 0..1 |
+| ProjectFit | composition via `limits` | ProjectFitLimits | 0..1 |
+| ProjectInterface | composition via `fit` | ProjectFit | 0..1 |
 
 ## Types
 
@@ -31,7 +35,7 @@ One interface between ends a and b
 | `kind` | `ProjectInterfaceKind = fit\|fastened\|contact` | yes |  |
 | `a` | `ProjectInterfaceEnd` | yes |  |
 | `b` | `ProjectInterfaceEnd` | yes |  |
-| `fit` | `string` | no | The fit designation, such as H7/g6 |
+| `fit` | `ProjectFit` | no | The declared fit of a fit interface |
 | `clearance_mm` | `number` | no | The intended clearance, in millimetres |
 | `fasteners` | `ProjectEntityId[]` | no | The occurrence ids of the fasteners that join it |
 
@@ -54,10 +58,40 @@ A box in the occurrence's frame, from min to max
 | `min` | `ProjectVec3` | yes |  |
 | `max` | `ProjectVec3` | yes |  |
 
+### `ProjectFit`
+
+A declared fit: which end is the hole, an ISO 286 designation such as H7/g6, and the limits of each side. A fit is declared, never assessed by a save check (design-v8.7 §2, C-20)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `hole` | `ProjectFitEnd = a\|b` | yes | The end that is the hole: a or b |
+| `designation` | `string` | no |  |
+| `limits` | `ProjectFitLimits` | no |  |
+
+### `ProjectFitLimits`
+
+The limits of each side of a fit
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `a` | `ProjectFitSide` | no |  |
+| `b` | `ProjectFitSide` | no |  |
+
+### `ProjectFitSide`
+
+One side's size and limit deviations, in millimetres
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `size_mm` | `number` | yes |  |
+| `lower_mm` | `number` | yes |  |
+| `upper_mm` | `number` | yes |  |
+
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
 
 | Enum | Values | Description |
 |---|---|---|
+| `ProjectFitEnd` | `a`, `b` | An end of an interface |
 | `ProjectInterfaceKind` | `fit`, `fastened`, `contact` | How the ends meet: fit, fastened or contact |

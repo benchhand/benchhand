@@ -6,7 +6,7 @@ Provisional: one part.toml. model and step are exclusive, and an mpn needs its m
 
 ## Diagrams
 
-3 types in 1 diagrams.
+6 types in 1 diagrams.
 
 ### 1. `part`
 
@@ -16,6 +16,9 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| part | composition via `sourcing` | PartSourcing | 0..1 |
+| PartFurnished | composition via `ranges` | PartFurnishedRange | 0..* |
+| part | composition via `furnished` | PartFurnished | 0..1 |
 | part | composition via `parameters` | PartParameterRange | 0..* |
 | PartHints | association via `fdm` | FdmHints (process/fdm) | 0..1 |
 | part | composition via `hints` | PartHints | 0..1 |
@@ -42,9 +45,43 @@ Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md).
 | `mpn` | `string` | no | The manufacturer's part number; it needs manufacturer |
 | `supplier` | `string` | no | The supplier the part is bought from, which may be its manufacturer or a distributor. It is independent of manufacturer and mpn, and omitted while no supplier is selected. A supplier's own order number is out of scope in v1 |
 | `designation` | `string` | no | A commodity designation, such as DIN 471 5x0.6 |
+| `sourcing` | `PartSourcing` | no | Why a bought part has no supplier, mpn or eligible designation yet, or that it is ordered against its own drawing (design-v8.7 §2, C-10) |
+| `furnished` | `PartFurnished` | no | The customer-furnished ranges of an existing part: authored, never checked (design-v8.7 §2, Q3 (c)) |
+| `drawing` | `PartDrawing` | no | The part's drawing table, typed by M4.11. The save checks read only whether it is there, as a to_drawing part needs it |
 | `parameters` | `PartParameter by key` | no | The build parameters, by the name the model reads; TOML is authoritative (design-v8.3 §2) |
 | `inputs` | `PartInputName by key` | no | The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml |
 | `hints` | `PartHints` | no |  |
+
+### `PartSourcing`
+
+How a bought part is sourced when it has no supplier, mpn or eligible designation: unresolved, or to_drawing, ordered against its own drawing
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `status` | `PartSourcingStatus = unresolved\|to_drawing` | yes |  |
+| `reason` | `string` | no | Why it is unresolved, such as "no catalogue M10x1 heat-set insert found" |
+| `requirement` | `string` | no | The requirement the part serves, if any |
+
+### `PartFurnished`
+
+The equipment a customer furnishes for an existing part, with the ranges the product is modelled over. The ranges are authored and never checked (design-v8.7 §2)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `description` | `string` | no |  |
+| `ranges` | `PartFurnishedRange[]` | no |  |
+
+### `PartFurnishedRange`
+
+One range of customer-furnished equipment, with where the figures come from
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `dimension` | `string` | yes | What the range measures, such as hole_pitch |
+| `min` | `number` | yes |  |
+| `max` | `number` | yes |  |
+| `unit` | `units` | yes |  |
+| `basis` | `string` | yes | Where the range comes from, such as the customer's drawing |
 
 ### `PartParameterRange`
 
@@ -72,3 +109,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | Enum | Values | Description |
 |---|---|---|
 | `PartSupply` | `make`, `buy`, `existing` | Where a part comes from: make, buy, or existing, a part that is there already and is checked but never bought or shipped (design-v8.3 §2; OA-9) |
+| `PartSourcingStatus` | `unresolved`, `to_drawing` | unresolved: nothing is ordered yet. to_drawing: the part is ordered against its own [drawing] table |

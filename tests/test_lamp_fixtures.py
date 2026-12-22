@@ -216,6 +216,7 @@ def test_the_lampholder_insert_stays_unsourced_as_the_reference_has_it(lamp: str
     assert {"manufacturer", "manufacturer_part_number"}.isdisjoint(procurement)
     assert "no catalogue" in procurement["open"]["manufacturer"]
     assert part["designation"] == procurement["designation"]
+    assert part["sourcing"] == {"status": "unresolved", "reason": procurement["open"]["manufacturer"]}
 
 
 def test_the_joints_keep_the_reference_numbers_in_lower_case(assembly: dict[str, Any]) -> None:

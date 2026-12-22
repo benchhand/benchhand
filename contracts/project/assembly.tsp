@@ -106,6 +106,14 @@ model ProjectJoint {
   @minItems(2)
   @maxItems(2)
   range: float64[];
+
+  /** Where the child is mounted on the parent, for a fixed joint. Any other joint type, or a mount without point, is refused by the schema save check (design-v8.7 §2, O28) */
+  mount?: ProjectMount;
+}
+
+/** The point of a mount, in the parent occurrence's frame */
+model ProjectMount {
+  point?: Project.Shared.ProjectVec3;
 }
 
 /** An unplaced item that ships, such as a spare; a placed kit item is an occurrence instead */
