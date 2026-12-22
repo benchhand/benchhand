@@ -152,6 +152,44 @@ def test_a_failed_process_listing_still_kills_the_group_and_stops_the_lane(
         lane.start([sys.executable, "-c", "pass"], placement, ChildLimits(CAP))
 
 
+def test_a_process_census_that_times_out_costs_one_sample_not_the_call(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = runner.process_table
+    calls = itertools.count()
+
+    def slow_once() -> list[runner.Process]:
+        if next(calls) == 0:
+            raise subprocess.TimeoutExpired(["ps"], 5.0)
+        return real()
+
+    monkeypatch.setattr(runner, "process_table", slow_once)
+
+    with Lane().start([sys.executable, "-c", "import time; time.sleep(60)"], placement, ChildLimits(CAP)) as child:
+        run = child.run(deadline_seconds=0.5)
+
+    assert run.breach is Breach.deadline
+    assert run.peak_rss_bytes > 0
+
+
+def test_a_process_census_that_never_answers_still_fails_the_cleanup_closed(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lane = Lane()
+    child = lane.start([sys.executable, "-c", "import time; time.sleep(60)"], placement, ChildLimits(CAP))
+
+    def never_answers() -> list[runner.Process]:
+        raise subprocess.TimeoutExpired(["ps"], 5.0)
+
+    monkeypatch.setattr(runner, "process_table", never_answers)
+    with pytest.raises(CleanupFailedError, match="ps failed"):
+        child.run(deadline_seconds=0.3)
+    monkeypatch.undo()
+
+    assert child.process.poll() is not None
+    assert lane.stopped is not None
+
+
 def test_a_request_to_a_child_that_stops_reading_meets_its_deadline(placement: Placement) -> None:
     started = time.monotonic()
     with Lane().start(

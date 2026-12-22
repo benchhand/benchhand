@@ -271,7 +271,12 @@ class _Watch:
     def breach(self, now: float, end: float) -> Breach | None:
         if now >= end:
             return Breach.deadline
-        launched = launched_processes(process_table(), self.group)
+        try:
+            launched = launched_processes(process_table(), self.group)
+        except (OSError, subprocess.SubprocessError):
+            # A census the host couldn't give in time is a missed sample, not a failed call: the deadline still
+            # holds and the next sample tries again. Cleanup (`reap`) verifies through ps too and fails closed.
+            return None
         self.live = len(launched)
         rss = sum(process.rss_bytes for process in launched)
         self.peak_rss_bytes = max(self.peak_rss_bytes, rss)
