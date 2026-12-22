@@ -494,6 +494,8 @@ def test_a_refused_open_drops_its_audit_entry_when_the_audit_folder_leads_into_t
 
     result = _sent(_call(chain_for(ServerSession()), "project.open", {"folder": str(folder)}))
 
-    assert [finding["code"] for finding in result["findings"]] == ["project.old_layout", "chain.audit.not_written"]
+    assert [finding["code"] for finding in result["findings"]] == [
+        "project.old_layout",
+        "chain.audit.not_written",
+    ]
     assert snapshot(folder) == before
-
