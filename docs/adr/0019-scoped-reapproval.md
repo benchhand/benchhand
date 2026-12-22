@@ -1,6 +1,6 @@
 # ADR-0019: A design change reopens the approvals it touches, not the stage
 
-Status: accepted. Source: the owner, 2026-11-26. It refines [ADR-0014](0014-flow-rules-cel.md) and section 5 of [the plan](../design-plan.md). Amended 2026-11-27: a migrated decision without a scope needs confirmation at the next gate ("Amendment, 2026-11-27").
+Status: superseded by [ADR-0032](0032-git-store-and-project-format.md) on 2026-12-22; it was accepted. Source: the owner, 2026-11-26. It refines [ADR-0014](0014-flow-rules-cel.md) and section 5 of [the plan](../design-plan.md). Amended 2026-11-27: a migrated decision without a scope needs confirmation at the next gate ("Amendment, 2026-11-27").
 
 ## Context
 
@@ -43,3 +43,13 @@ The owner answered both questions that the first amendment left to Phase 2 desig
 
 - At the next human gate, the gate card lists the migrated decisions. The user's approval through `flow.transition` confirms them, and the decision it writes records which migrated decisions it confirmed.
 - Freeze and release are refused until the migrated decisions are confirmed, and the refusal names them.
+
+## Superseded, 2026-12-22
+
+Owner-decided, 2026-12-22 (design v8.3, O1 (a) and O3). [ADR-0032](0032-git-store-and-project-format.md) replaces this record. Item-scoped reapproval goes:
+
+- No gate blocks and no gate decision exists, so there is no approval scope to reopen and no `changed_since_approval` status.
+- There is one approval per release, bound to the version and build it releases. A design decision is `accepted` or `rejected` only with the user's approval bound to that decision's bytes, and an edit after the approval reads it as `proposed` again.
+- The amendments of 2026-11-27 and 2026-11-28 lapse with it: there is no importer, so there are no migrated decisions to confirm.
+
+The text above is kept as history.

@@ -20,6 +20,11 @@ direction: right
     "server": "ServerSettings"
     "freecad": "FreecadSettings"
     "kernel": "settings"
+    "project": "ProjectSettings"
+    "machines": "MachineId by key"
+    "source": "SourceSettings"
+    "build": "BuildSettings"
+    "git": "GitSettings"
   }
   "config_benchhand__FlowSettings": {
     class: owned
@@ -29,6 +34,7 @@ direction: right
     "excerpt_max_chars": "integer"
     "escalate_after_attempts": "integer"
     "max_view_packets": "integer"
+    "stage": "string"
   }
   "config_benchhand__AssemblySettings": {
     class: owned
@@ -75,6 +81,38 @@ direction: right
     "probe_timeout_s": "integer"
     "addon_fetch_timeout_s": "integer"
   }
+  "config_benchhand__ProjectSettings": {
+    class: owned
+    label: "ProjectSettings  «type»"
+    shape: sql_table
+    "id": "string"
+    "units": "ProjectUnits = mm"
+    "title": "string"
+    "maker": "string"
+    "contact": "string"
+    "licensor": "string"
+  }
+  "config_benchhand__SourceSettings": {
+    class: owned
+    label: "SourceSettings  «type»"
+    shape: sql_table
+    "extra": "ProjectGlob[]"
+    "no_redistribute": "ProjectGlob[]"
+  }
+  "config_benchhand__BuildSettings": {
+    class: owned
+    label: "BuildSettings  «type»"
+    shape: sql_table
+    "kernel": "string"
+    "inputs": "ProjectRelativePath by key"
+  }
+  "config_benchhand__GitSettings": {
+    class: owned
+    label: "GitSettings  «type»"
+    shape: sql_table
+    "branch": "GitBranchMode = ask|always|never"
+    "tag_prefix": "string"
+  }
 }
 "stub__envelope_envelope__EnvelopeSettings": {
   class: stub
@@ -114,3 +152,7 @@ direction: right
 "aggregate__config_benchhand"."config_benchhand"."server" -> "aggregate__config_benchhand"."config_benchhand__ServerSettings": "server [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."freecad" -> "aggregate__config_benchhand"."config_benchhand__FreecadSettings": "freecad [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."kernel" -> "stub__kernel_settings": "kernel [0..1]" { class: association }
+"aggregate__config_benchhand"."config_benchhand"."project" -> "aggregate__config_benchhand"."config_benchhand__ProjectSettings": "project [0..1]" { class: composition }
+"aggregate__config_benchhand"."config_benchhand"."source" -> "aggregate__config_benchhand"."config_benchhand__SourceSettings": "source [0..1]" { class: composition }
+"aggregate__config_benchhand"."config_benchhand"."build" -> "aggregate__config_benchhand"."config_benchhand__BuildSettings": "build [0..1]" { class: composition }
+"aggregate__config_benchhand"."config_benchhand"."git" -> "aggregate__config_benchhand"."config_benchhand__GitSettings": "git [0..1]" { class: composition }

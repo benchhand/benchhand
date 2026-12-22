@@ -6,7 +6,7 @@ Provisional: one benchhand.toml, the user's or the project's, and their merge. E
 
 ## Diagrams
 
-8 types in 1 diagrams.
+12 types in 1 diagrams.
 
 ### 1. `benchhand`
 
@@ -28,6 +28,10 @@ Relationships in diagram 1:
 | benchhand | composition via `server` | ServerSettings | 0..1 |
 | benchhand | composition via `freecad` | FreecadSettings | 0..1 |
 | benchhand | association via `kernel` | settings (kernel/settings) | 0..1 |
+| benchhand | composition via `project` | ProjectSettings | 0..1 |
+| benchhand | composition via `source` | SourceSettings | 0..1 |
+| benchhand | composition via `build` | BuildSettings | 0..1 |
+| benchhand | composition via `git` | GitSettings | 0..1 |
 
 Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/envelope.md), [`jobs/job`](../jobs/job.md), [`kernel/settings`](../kernel/settings.md), [`provider/settings`](../provider/settings.md), [`tool/audit`](../tool/audit.md).
 
@@ -49,6 +53,11 @@ Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/enve
 | `server` | `ServerSettings` | no | The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040) |
 | `freecad` | `FreecadSettings` | no | The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026) |
 | `kernel` | `settings` | no | The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026) |
+| `project` | `ProjectSettings` | no | The project table of a project's benchhand.toml: its id and units, and the product identity the report shows (design-v8.3 §§1, 2) |
+| `machines` | `MachineId by key` | no | The machines table: the machine id each process uses, one per process, such as fdm = "h2d" (design-v8.3 §7) |
+| `source` | `SourceSettings` | no | The source table: what a version captures beyond the authored files, and what the handover zip leaves out (design-v8.3 §§1, 10) |
+| `build` | `BuildSettings` | no | The build table: the default kernel, and the input files a model opens while it builds (design-v8.3 §§1, 2) |
+| `git` | `GitSettings` | no | The git table: whether a named save moves the branch, and the prefix of version tags (design-v8.3 §§1, 4, 12) |
 
 ### `FlowSettings`
 
@@ -60,6 +69,7 @@ The flow table of benchhand.toml. Each field is a limit in spec 009's limit regi
 | `excerpt_max_chars` | `integer` | no | The most characters of a finding's excerpt (spec 001, FR-064) |
 | `escalate_after_attempts` | `integer` | no | How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070) |
 | `max_view_packets` | `integer` | no | The most packets the issue view holds (spec 001, FR-067) |
+| `stage` | `string` | no | The project's current stage in its flow.toml, which flow.advance and flow.loop_back write; omitted, the first stage. It is not a limit (design-v8.3 §5 Flow graph) |
 
 ### `AssemblySettings`
 
@@ -117,3 +127,52 @@ The freecad table of benchhand.toml. Each field is a limit in spec 009's limit r
 | `version_read_timeout_s` | `integer` | no | How long reading a FreeCAD candidate's version may take, in seconds (spec 015, FR-007) |
 | `probe_timeout_s` | `integer` | no | How long the FreeCAD probe may take, in seconds (spec 015, FR-036 to FR-038) |
 | `addon_fetch_timeout_s` | `integer` | no | How long fetching one addon's commit archive may take, in seconds (spec 015, FR-021) |
+
+### `ProjectSettings`
+
+The project table of benchhand.toml. project.open(init=true) writes id; a blank identity field counts as unknown, and the reader never gives a placeholder (design-v8.3 §§1, 2)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | no | The project id, a ULID; it names the private refs and the lock, so renaming the folder keeps its history |
+| `units` | `ProjectUnits = mm` | no | The length unit of parameters and placements; v1 takes mm only |
+| `title` | `string` | no | The product's title |
+| `maker` | `string` | no | Who makes the product |
+| `contact` | `string` | no | How to reach the maker |
+| `licensor` | `string` | no | Who licenses the design |
+
+### `SourceSettings`
+
+The source table of benchhand.toml (design-v8.3 §§1, 10)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `extra` | `ProjectGlob[]` | no | Globs of more files a version captures, beyond the authored files, lib/** and assets/** |
+| `no_redistribute` | `ProjectGlob[]` | no | Globs of source that is committed but left out of the handover zip |
+
+### `BuildSettings`
+
+The build table of benchhand.toml (design-v8.3 §§1, 2)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kernel` | `string` | no | The kernel a part builds on when its part.toml names none |
+| `inputs` | `ProjectRelativePath by key` | no | The files a model opens while it builds, by input name. Each is source; a part binds a model parameter to one in its [inputs] table, and the build hands the kernel a staged copy |
+
+### `GitSettings`
+
+The git table of benchhand.toml (design-v8.3 §§1, 4, 12)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `branch` | `GitBranchMode = ask\|always\|never` | no | Whether a named save moves the checked-out branch: ask once, always, or never (tag only). A repo benchhand creates gets always |
+| `tag_prefix` | `string` | no | The prefix of version tags, \<prefix>\<semver>; it holds no /, and is fixed after the first version |
+
+## Enums
+
+Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
+
+| Enum | Values | Description |
+|---|---|---|
+| `ProjectUnits` | `mm` | The length unit of a project's parameters and placements; v1 takes mm only |
+| `GitBranchMode` | `ask`, `always`, `never` | Whether a named save moves the checked-out branch: ask once, always, or never |

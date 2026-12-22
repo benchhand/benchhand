@@ -743,7 +743,8 @@ def test_residency_close_kills_the_group_of_a_supervisor_that_stalls_before_it_r
     managed = ManagedProvider(declared, start)
     leases: list[ProviderLease] = []
     taker = in_thread(lambda: leases.append(managed.lease()))
-    assert wait_until(pid_file.exists, WAIT_SECONDS)
+    # The wrapper creates the file before it writes the pid, so an existing file may still be empty.
+    assert wait_until(lambda: pid_file.exists() and pid_file.read_text() != "", WAIT_SECONDS)
     supervisor = int(pid_file.read_text())
     closer = in_thread(managed.close)
     closer.join(CLOSE_BOUND_SECONDS)

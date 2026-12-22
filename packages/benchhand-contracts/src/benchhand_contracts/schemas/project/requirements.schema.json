@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/project/requirements.schema.json",
+  "title": "RequirementsFile",
+  "description": "Provisional: requirements.toml, the requirements by id. The object is closed (design-v8.3 §2)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "propertyNames": {
+    "$ref": "#/$defs/ProjectRequirementId"
+  },
+  "additionalProperties": {
+    "$ref": "#/$defs/ProjectRequirement"
+  },
+  "examples": [
+    {
+      "REQ-007": {
+        "text": "The head weighs at most 50 g",
+        "priority": "must",
+        "quantity": "mass",
+        "limit": {
+          "max": 50,
+          "unit": "g"
+        },
+        "verified_by": [
+          {
+            "check": "mass_target",
+            "subject": "LMP-0004"
+          }
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "ProjectRequirementId": {
+      "description": "A requirement id, REQ- and three digits",
+      "type": "string",
+      "pattern": "^REQ-[0-9]{3}$"
+    },
+    "ProjectRequirement": {
+      "description": "One requirement. status = \"met\" is the author's assertion; credit comes only from verified_by and limit (design-v8.3 §2 Requirements)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "priority"
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rationale": {
+          "description": "Why the requirement exists",
+          "type": "string",
+          "minLength": 1
+        },
+        "priority": {
+          "$ref": "#/$defs/ProjectRequirementPriority"
+        },
+        "status": {
+          "description": "The author's status; omitted, open",
+          "$ref": "#/$defs/ProjectRequirementStatus",
+          "default": "open"
+        },
+        "quantity": {
+          "description": "What a check would measure, such as mass",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "limit": {
+          "$ref": "#/$defs/ProjectRequirementLimit"
+        },
+        "verified_by": {
+          "description": "The (check, subject) pairs that verify it",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProjectCheckSubject"
+          }
+        },
+        "criteria": {
+          "description": "The acceptance criteria, in prose",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ProjectRequirementLimit": {
+      "description": "The bound a measured value must lie within: max, min or both, in unit",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "max"
+          ]
+        },
+        {
+          "required": [
+            "min"
+          ]
+        }
+      ],
+      "properties": {
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "unit": {
+          "$ref": "../common/quantity.schema.json#/$defs/units"
+        }
+      }
+    },
+    "ProjectCheckSubject": {
+      "description": "A check and the subject it ran on",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check",
+        "subject"
+      ],
+      "properties": {
+        "check": {
+          "description": "The check id, such as mass_target or fdm.enclosure",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$"
+        },
+        "subject": {
+          "description": "The subject, such as a part number",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ProjectRequirementPriority": {
+      "description": "A requirement's priority: must, should or may",
+      "enum": [
+        "must",
+        "should",
+        "may"
+      ]
+    },
+    "ProjectRequirementStatus": {
+      "description": "The author's status of a requirement: open, met or not-met",
+      "enum": [
+        "open",
+        "met",
+        "not-met"
+      ]
+    }
+  }
+}

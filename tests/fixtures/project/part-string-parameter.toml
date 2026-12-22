@@ -1,0 +1,14 @@
+# The lamp base, parts/LMP-0001/part.toml: design-v8.3 §2's [parameters] and [inputs] lines, with the fields a
+# part needs around them.
+title = "Lamp base"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+engraving = "LMP"
+text_size = 8.0
+
+[inputs]
+font_path = "font"

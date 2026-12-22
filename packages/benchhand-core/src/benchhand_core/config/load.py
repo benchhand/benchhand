@@ -31,7 +31,7 @@ from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_contracts.validation import root_schema_id
 
-from benchhand_core.config.lines import KeyPath, Position, key_positions, locate
+from benchhand_core.config.lines import KeyPath, Position, key_positions, locate, parse_error_position
 from benchhand_core.config.oserror import errno_name
 from benchhand_core.config.providers import (
     SELECT,
@@ -129,8 +129,6 @@ USER_CONFIG_LABEL = "<user-config>"
 """How a finding names the user configuration directory when the file isn't below the home folder, since a
 finding never shows a full host path (FR-065)."""
 
-_FINAL_POSITION = re.compile(r"\(at line (\d+), column (\d+)\)\Z")
-_END_OF_DOCUMENT = "(at end of document)"
 _INDEX = re.compile(r"0|[1-9][0-9]*")
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 _TYPE_NAMES = {
@@ -485,7 +483,7 @@ def _load_source(
         RecursionError,
     ) as error:  # TOMLDecodeError is a ValueError, as is an overlong integer.
         # The parser's message can quote the source, so only its position is kept.
-        line, column = _error_position(error, text)
+        line, column = parse_error_position(error, text)
         return {}, [_finding(source, SETTINGS_PARSE_ERROR, "isn't valid TOML", _Place(line, column))], None
     try:
         positions = key_positions(text)
@@ -588,33 +586,6 @@ def _restore_limit(
         return False
     parent[problem.parts[-1]] = raw
     return True
-
-
-def _error_position(error: ValueError | RecursionError, text: str) -> tuple[int | None, int | None]:
-    """A parse error's 1-based line and column, from the error's own fields (Python 3.14 has ``lineno`` and
-    ``colno``) or from the suffix that ends the message. Text earlier in the message, such as a quoted key, is
-    never read. An error at the end of the document is on the last line."""
-    if not isinstance(error, tomllib.TOMLDecodeError):
-        return None, None
-    line, column = getattr(error, "lineno", None), getattr(error, "colno", None)
-    if isinstance(line, int) and isinstance(column, int) and line >= 1 and column >= 1:
-        return line, column
-    message = str(error)
-    match = _FINAL_POSITION.search(message)
-    if match is not None and int(match.group(1)) >= 1 and int(match.group(2)) >= 1:
-        return int(match.group(1)), int(match.group(2))
-    if message.endswith(_END_OF_DOCUMENT):
-        return _end_position(text)
-    return None, None
-
-
-def _end_position(text: str) -> tuple[int, int]:
-    """The line and column just after the last character, counting only TOML's newlines, LF and CRLF, so a
-    character such as U+2028 in a comment starts no line. A final newline ends the last line rather than
-    starting one."""
-    normal = text.replace("\r\n", "\n").removesuffix("\n")
-    last_line = normal.rpartition("\n")[2]
-    return normal.count("\n") + 1, len(last_line) + 1
 
 
 @dataclass

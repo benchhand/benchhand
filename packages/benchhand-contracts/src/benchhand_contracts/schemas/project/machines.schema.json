@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/project/machines.schema.json",
+  "title": "ProjectMachines",
+  "description": "Provisional: a project's machines.toml, its overrides of library machines by id. The object is closed (design-v8.3 §7)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "propertyNames": {
+    "pattern": "^[a-z0-9][a-z0-9_-]*$"
+  },
+  "additionalProperties": {
+    "$ref": "../process/fdm.schema.json#/$defs/FdmMachineOverride"
+  },
+  "examples": [
+    {
+      "h2d": {
+        "nozzle_mm": [
+          0.4,
+          0.6
+        ]
+      }
+    }
+  ]
+}

@@ -22,7 +22,8 @@ repos:
       - id: check-yaml
         exclude: ^reference/
       - id: check-toml
-        exclude: ^(reference/|research/)
+        # part-process-table.toml is v4's part shape, kept as the TOML that tomllib refuses (design-v8.3 §2).
+        exclude: ^(reference/|research/|tests/fixtures/project/part-process-table\.toml$)
       - id: check-json
         exclude: ^(reference/|research/|tools/probe/runs/)
       # The fixers rewrite a file and fail once. Files written by a tool, or kept verbatim, are left out: a

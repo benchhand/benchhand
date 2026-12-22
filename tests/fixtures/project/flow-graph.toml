@@ -1,0 +1,14 @@
+[[stages]]
+id = "specify"
+title = "Specify"
+guides = { lead = "guides/specify.md" }
+outputs = ["requirements.toml", "interfaces.toml"]
+
+[[transitions]]
+from = "specify"
+to = "concept"
+
+[[transitions.when]]
+cel = "record.requirements.size() > 0"
+message = "no requirement is written yet"
+next = "record.edit(requirements.toml)"

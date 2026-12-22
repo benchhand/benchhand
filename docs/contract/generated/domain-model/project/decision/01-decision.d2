@@ -1,0 +1,31 @@
+...@../../classes
+direction: right
+
+"aggregate__project_decision": {
+  class: aggregate
+  label: "decision"
+  "project_decision": {
+    class: document
+    label: "decision  «document»"
+    shape: sql_table
+    "id": "ProjectDecisionId" { constraint: "req" }
+    "title": "ProjectNonblankText" { constraint: "req" }
+    "status": "ProjectDecisionStatus = proposed|accepted|rejected" { constraint: "req" }
+    "date": "string" { constraint: "req" }
+    "supersedes": "ProjectDecisionId[]"
+    "affects": "ProjectDecisionAffects[]"
+    "approval": "ProjectDecisionApproval"
+  }
+  "project_decision__ProjectDecisionApproval": {
+    class: owned
+    label: "ProjectDecisionApproval  «type»"
+    shape: sql_table
+    "by": "ProjectNonblankText" { constraint: "req" }
+    "channel": "ProjectApprovalChannel = chat|app" { constraint: "req" }
+    "quote": "ProjectNonblankText" { constraint: "req" }
+    "at": "string" { constraint: "req" }
+    "decision_sha256": "string" { constraint: "req" }
+  }
+}
+
+"aggregate__project_decision"."project_decision"."approval" -> "aggregate__project_decision"."project_decision__ProjectDecisionApproval": "approval [0..1]" { class: composition }

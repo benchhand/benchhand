@@ -1,0 +1,7 @@
+[h2d]
+process = "fdm"
+build_volume_mm = [325, 320, 325]
+nozzle_mm = [0.4]
+hotend_max_c = 350
+bed_max_c = 120
+notes = "Bambu Lab H2D; values from the vendor tech specs page, accessed 2026-11-18"

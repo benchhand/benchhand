@@ -1,11 +1,11 @@
 # Architecture decision records
 
-- [ADR-0001: MCP is the only workflow interface; `benchhand` is a thin CLI](0001-mcp-only-interface.md), amended 2026-11-27 for read-only subcommands
+- [ADR-0001: MCP is the only workflow interface; `benchhand` is a thin CLI](0001-mcp-only-interface.md), amended 2026-11-27 for read-only subcommands; a CLI amendment is pending on O4
 - [ADR-0002: Install through `uvx`, with an optional container](0002-install-uvx-and-container.md)
 - [ADR-0003: Gates guide the standard process; they are not a security control](0003-gates-guide.md)
 - [ADR-0004: The MCP server process is the runner](0004-server-is-runner.md)
 - [ADR-0005: FreeCAD: an explicit supported-version list and a managed download](0005-freecad-supported-versions.md)
-- [ADR-0006: Every integration is a provider](0006-providers-everywhere.md)
+- [ADR-0006: Every integration is a provider](0006-providers-everywhere.md), amended 2026-12-22 by ADR-0032: storage and process checks are core modules
 - [ADR-0007: A high-level build API around agent-written part scripts](0007-build-api.md)
 - [ADR-0008: Interaction adapts to client capabilities](0008-adaptive-interaction.md)
 - [ADR-0009: Hosts tested and supported at release](0009-first-class-hosts.md)
@@ -13,20 +13,22 @@
 - [ADR-0011: Guidance comes from the server](0011-guidance-from-server.md)
 - [ADR-0012: Python host and core, TypeScript UIs, rewrite rather than port](0012-python-host-rewrite.md)
 - [ADR-0013: The provider protocol is JSON-RPC 2.0 over stdio, after slopvac 3.0](0013-provider-protocol.md)
-- [ADR-0014: The flow is data, the rules are CEL](0014-flow-rules-cel.md), superseded in part by ADR-0020
+- [ADR-0014: The flow is data, the rules are CEL](0014-flow-rules-cel.md), superseded in part by ADR-0020, amended 2026-12-22 by ADR-0032
 - [ADR-0015: Temporary repo `benchhand/benchhand-next`, swapped later](0015-temporary-repo.md)
 - [ADR-0016: The capability probe is dev-only](0016-dev-only-probe.md)
 - [ADR-0017: Contracts are generated from one TypeSpec source and enforced](0017-contracts.md)
 - [ADR-0018: Plain tool calls are the baseline; forms are dropped from v1](0018-baseline-and-no-forms.md)
-- [ADR-0019: A design change reopens the approvals it touches, not the stage](0019-scoped-reapproval.md)
-- [ADR-0020: The CEL rule pipeline](0020-cel-rule-pipeline.md), superseded in part by ADR-0026
-- [ADR-0021: Assembly operation kinds](0021-assembly-operation-kinds.md)
+- [ADR-0019: A design change reopens the approvals it touches, not the stage](0019-scoped-reapproval.md), superseded by ADR-0032
+- [ADR-0020: The CEL rule pipeline](0020-cel-rule-pipeline.md), superseded in part by ADR-0026, amended 2026-12-22 by ADR-0032
+- [ADR-0021: Assembly operation kinds](0021-assembly-operation-kinds.md), amended 2026-12-22 by ADR-0032
 - [ADR-0022: A hazards and risk-assessment contract](0022-hazards-risk-assessment.md)
-- [ADR-0023: The project storage layout](0023-storage-layout.md), superseded in part by ADR-0026
+- [ADR-0023: The project storage layout](0023-storage-layout.md), superseded by ADR-0032
 - [ADR-0024: Settings and tunable limits](0024-settings-tunable-limits.md), superseded in part by ADR-0026
-- [ADR-0026: Threat model: honest mistakes, crashes, bugs and ordinary concurrent edits](0026-threat-model.md), amended 2026-12-16 to re-hash sealed gate inputs at read time
+- [ADR-0026: Threat model: honest mistakes, crashes, bugs and ordinary concurrent edits](0026-threat-model.md), amended 2026-12-16 to re-hash sealed gate inputs at read time, and 2026-12-22 by ADR-0032 for the lock, writes and reads
 - [ADR-0027: release-please cuts the release candidates](0027-release-please.md)
 - [ADR-0028: Kernel providers stay resident and fork a worker per job](0028-resident-kernels-fork-a-worker-per-job.md), accepted 2026-12-13 with the owner's retry rule of 2026-12-14; its Proposed choices are open
 - [ADR-0029: benchhand draws part drawings with its own layer; TechDraw keeps sections, details and bind](0029-own-drawing-layer.md)
 - [ADR-0030: The concept overlay is a scene transform in core; render and viewer only show it](0030-concept-overlay.md), proposed
 - [ADR-0031: The release question is answered by journeys, agent runs and fuzzing; the eval inventory is dropped](0031-release-question-without-inventory.md), amends spec 017
+
+- [ADR-0032: The project is TOML and Markdown in a folder, and its git repo is the version store](0032-git-store-and-project-format.md)

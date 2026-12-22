@@ -19,9 +19,10 @@ import sys
 import tomllib
 import typing
 from pathlib import Path
+from typing import Any
 
 import pytest
-from benchhand_contracts import Finding
+from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.settings_schema import (
@@ -29,6 +30,7 @@ from benchhand_contracts.models.provider.settings_schema import (
     ProviderSettings,
 )
 from benchhand_core.config import (
+    BENCHHAND_CONFIG_SCHEMA_ID,
     REGISTRY,
     SETTINGS_INVALID_VALUE,
     SETTINGS_OUTSIDE_ROOTS,
@@ -44,6 +46,8 @@ from benchhand_core.config import (
     resolve_limits,
 )
 from benchhand_core.record.formats import MAX_TEXT_BYTES
+from benchhand_core.storage.inside import PathOutsideRootError, inside
+from pydantic import BaseModel
 
 SETTINGS_ID = "https://benchhand.dev/contracts/provider/settings.schema.json"
 SECRET = "sk-live-4f9c2a7e1b8d3f60"  # gitleaks:allow (a seeded fake secret the findings must never copy)
@@ -212,15 +216,168 @@ def test_a_compile_tool_named_in_the_cel_table_is_an_unknown_table(tmp_path: Pat
     assert loaded.config == BenchhandConfig()
 
 
+# The tables of a v8 project's benchhand.toml (design-v8.3 §§1, 2) that hold text, by kind. A path is a file or glob
+# relative to the project; an id is a fixed token; display text is shown in the report and never opened, run or
+# fetched. No field holds a command or a URL that benchhand acts on. ("machines", "*") is each value of the keyed map.
+PATH_FIELDS = {("build", "inputs"), ("source", "extra"), ("source", "no_redistribute")}
+ID_FIELDS = {
+    ("flow", "stage"),
+    ("project", "id"),
+    ("project", "units"),
+    ("build", "kernel"),
+    ("git", "branch"),
+    ("git", "tag_prefix"),
+    ("machines", "*"),
+}
+DISPLAY_FIELDS = {("project", "title"), ("project", "maker"), ("project", "contact"), ("project", "licensor")}
+CLOSED_TABLES = sorted(
+    name
+    for name, field in BenchhandConfig.model_fields.items()
+    if any(isinstance(arg, type) and issubclass(arg, BaseModel) for arg in typing.get_args(field.annotation))
+)
+
+
+def _text_fields(name: str, annotation: object) -> set[tuple[str, str]]:
+    """The fields of one top-level table that hold something other than an integer: each field of a table model,
+    or ``*`` for the values of a keyed map such as [machines]."""
+    for arg in typing.get_args(annotation):
+        if isinstance(arg, type) and issubclass(arg, BaseModel):
+            return {(name, key) for key, inner in arg.model_fields.items() if inner.annotation is not int}
+        if typing.get_origin(arg) is dict:
+            return {(name, "*")}
+    raise AssertionError(f"[{name}] is neither a table nor a keyed map")
+
+
 def test_a_composed_table_brings_no_path_command_or_url_into_benchhand_toml() -> None:
-    """Every table but ``providers`` holds integer limits alone. ``providers.manifests`` is a location, which a
-    project's file can't start without the user's file (FR-061, ``without_project_manifests``)."""
-    tables = {
-        name: field.annotation for name, field in BenchhandConfig.model_fields.items() if name != "providers"
-    }
-    for name, annotation in tables.items():
-        model = next(arg for arg in typing.get_args(annotation) if isinstance(arg, type))
-        assert {field.annotation for field in model.model_fields.values()} == {int}, name
+    """Every table but ``providers`` holds integer limits, ids, display text, or, in ``[build.inputs]`` and
+    ``[source]`` alone, paths inside the project. ``providers.manifests`` is a location, which a project's file
+    can't start without the user's file (FR-061, ``without_project_manifests``). A field of another kind fails
+    here until it is classified."""
+    text_fields: set[tuple[str, str]] = set()
+    for name, field in BenchhandConfig.model_fields.items():
+        if name != "providers":
+            text_fields |= _text_fields(name, field.annotation)
+
+    assert text_fields == PATH_FIELDS | ID_FIELDS | DISPLAY_FIELDS
+
+
+def _instance(field: tuple[str, str], value: str) -> tuple[dict[str, Any], str]:
+    """A benchhand.toml document that sets ``field`` to ``value``, and the pointer of the value in it."""
+    table, key = field
+    if field in {("source", "extra"), ("source", "no_redistribute")}:
+        return {table: {key: [value]}}, f"/{table}/{key}/0"
+    if field == ("build", "inputs"):
+        return {table: {key: {"font": value}}}, f"/{table}/{key}/font"
+    if key == "*":
+        return {table: {"fdm": value}}, f"/{table}/fdm"
+    return {table: {key: value}}, f"/{table}/{key}"
+
+
+def _pointers(instance: dict[str, Any]) -> list[str]:
+    return [violation.pointer for violation in violations(BENCHHAND_CONFIG_SCHEMA_ID, instance)]
+
+
+@pytest.mark.parametrize("table", CLOSED_TABLES)
+def test_each_table_of_benchhand_toml_refuses_an_unknown_key(table: str) -> None:
+    assert _pointers({table: {"run_on_load": "sh -c 'touch x'"}}) == [f"/{table}"]
+
+
+@pytest.mark.parametrize("value", ["sh -c 'touch x'", "https://example.com/x", "$(touch x)"])
+@pytest.mark.parametrize("field", sorted(ID_FIELDS), ids="-".join)
+def test_an_id_in_benchhand_toml_can_t_hold_a_command_or_a_url(field: tuple[str, str], value: str) -> None:
+    instance, pointer = _instance(field, value)
+
+    assert _pointers(instance) == [pointer]
+
+
+@pytest.mark.parametrize(
+    "value", ["", "https://example.com/about", "sh -c 'touch x'", "Ada <ada@example.com>"]
+)
+@pytest.mark.parametrize("field", sorted(DISPLAY_FIELDS), ids="-".join)
+def test_display_text_in_benchhand_toml_is_any_text(field: tuple[str, str], value: str) -> None:
+    """Display text is shown in the report and never opened, run or fetched, so it isn't restricted."""
+    instance, _ = _instance(field, value)
+
+    assert _pointers(instance) == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/etc/passwd",
+        "../outside.ttf",
+        "assets/../../outside.ttf",
+        "./font.ttf",
+        "https://example.com/f.ttf",
+        "C:\\f.ttf",
+    ],
+)
+@pytest.mark.parametrize("field", sorted(PATH_FIELDS), ids="-".join)
+def test_a_path_in_benchhand_toml_can_t_be_absolute_a_url_or_leave_the_project(
+    field: tuple[str, str], value: str
+) -> None:
+    instance, pointer = _instance(field, value)
+
+    assert _pointers(instance) == [pointer]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        (field, value)
+        for field in sorted(PATH_FIELDS)
+        for value in ["assets/fonts/base-engraving.ttf", "jigs/**", "lib/x.py", ".hidden/a"]
+        if not (field == ("build", "inputs") and "*" in value)  # an input is one file, never a glob
+    ],
+)
+def test_a_path_the_contract_accepts_is_inside_the_project(
+    tmp_path: Path, field: tuple[str, str], value: str
+) -> None:
+    instance, _ = _instance(field, value)
+
+    assert _pointers(instance) == []
+    inside(tmp_path, value)
+
+
+@pytest.mark.parametrize("field", sorted(PATH_FIELDS), ids="-".join)
+def test_a_path_through_a_link_that_leads_out_is_refused_where_the_file_is_used(
+    tmp_path: Path, field: tuple[str, str]
+) -> None:
+    """The schema reads a path's text only, so ``shared/font.ttf`` passes it; resolving it below the project,
+    as every reader of a project file does (``inside``), refuses the link that leads out."""
+    project, outside = tmp_path / "project", tmp_path / "outside"
+    project.mkdir()
+    outside.mkdir()
+    (outside / "font.ttf").write_bytes(b"font")
+    (project / "shared").symlink_to(outside, target_is_directory=True)
+    instance, _ = _instance(field, "shared/font.ttf")
+
+    assert _pointers(instance) == []
+    with pytest.raises(PathOutsideRootError) as refused:
+        inside(project, "shared/font.ttf")
+    assert refused.value.relative == "shared/font.ttf"
+
+
+@pytest.mark.parametrize("field", sorted(PATH_FIELDS), ids="-".join)
+def test_the_loader_drops_a_path_that_leaves_the_project_and_keeps_the_rest(
+    tmp_path: Path, field: tuple[str, str]
+) -> None:
+    table, key = field
+    if field == ("build", "inputs"):
+        project, pointer = (
+            '[build.inputs]\nfont = "../outside.ttf"\nlogo = "assets/logo.svg"\n',
+            "/build/inputs/font",
+        )
+        kept: object = {"logo": "assets/logo.svg"}
+    else:
+        project, pointer = f'[{table}]\n{key} = ["../outside/**", "jigs/**"]\n', f"/{table}/{key}/0"
+        kept = ["jigs/**"]
+
+    loaded = load_config(_paths(tmp_path, project=project))
+
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.line, finding.pointer) == (SETTINGS_INVALID_VALUE, 2, pointer)
+    assert getattr(getattr(loaded.config, table), key) == kept
 
 
 def test_a_value_in_an_array_of_tables_gives_the_line_of_its_element(tmp_path: Path) -> None:
