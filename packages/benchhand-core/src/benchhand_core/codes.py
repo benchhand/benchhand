@@ -151,6 +151,7 @@ _OWN: Mapping[str, str] = {
     "record.commit_unconfirmed": "an update is in place, but its commit isn't known to be on disk",
     "record.csv_columns": "a CSV header lacks a required column, or names an unknown or repeated one",
     "record.csv_row_width": "a CSV row has more or fewer fields than its header",
+    "record.empty": "a project file has no bytes: it was emptied or never written",
     "record.error": "a record document can't be read or written, with no more specific code",
     "record.evidence_anchor": "a record's evidence anchor doesn't match the evidence it names",
     "record.evidence_anchor_unassessed": "a record's evidence anchor has no assessment to compare with",

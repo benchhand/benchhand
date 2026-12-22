@@ -1,0 +1,144 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The tomlkit writer edits one key and leaves the rest of the file byte-identical (design-v8.4 §1, Formats; bead
+bhn-yxm1r.4, M1.4). Each case gives the file's text literally and the exact text that the edit has to give, so a
+change in tomlkit's round trip fails the case rather than moving its expectation."""
+
+from __future__ import annotations
+
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts import Finding
+from benchhand_core.project.edit import set_key
+
+FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "project"
+
+PART = """\
+# Lamp head housing: edited by hand and by benchhand
+title = "Lamp head housing"   # shown in the BOM
+supply = "make"
+material = "petg"
+process = "fdm"
+mass_target_g = 60    # grams
+model = "model.py"
+
+[parameters]
+wall = { value = 2.4, min = 1.6, max = 4.0 }  # mm
+engraving   =   "LMP"
+
+# Print settings
+[hints.fdm]
+nozzle_mm = 0.4
+walls = 3
+"""
+
+
+def edit(text: str, *keys: str | int, value: Any) -> str:
+    edited = set_key("parts/LMP-0004/part.toml", text, list(keys), value)
+    assert isinstance(edited, str), edited
+    return edited
+
+
+def test_the_fixture_part_with_one_key_changed_differs_in_that_line_alone() -> None:
+    text = (FIXTURES / "part-fdm.toml").read_text(encoding="utf-8")
+
+    edited = edit(text, "mass_target_g", value=61)
+
+    assert edited == text.replace("mass_target_g = 60", "mass_target_g = 61")
+
+
+@pytest.mark.parametrize(
+    ("keys", "value", "was", "now"),
+    [
+        (("mass_target_g",), 61, "mass_target_g = 60    # grams", "mass_target_g = 61    # grams"),
+        (("title",), "Head", 'title = "Lamp head housing"   # shown', 'title = "Head"   # shown'),
+        (("parameters", "engraving"), "ABC", 'engraving   =   "LMP"', 'engraving   =   "ABC"'),
+        (
+            ("parameters", "wall", "value"),
+            2.6,
+            "wall = { value = 2.4, min = 1.6, max = 4.0 }  # mm",
+            "wall = { value = 2.6, min = 1.6, max = 4.0 }  # mm",
+        ),
+        (("hints", "fdm", "walls"), 4, "walls = 3", "walls = 4"),
+    ],
+    ids=["comment-kept", "string-and-comment", "odd-spacing", "inline-table", "nested-table"],
+)
+def test_an_existing_key_changes_in_place_and_every_other_byte_stays(
+    keys: tuple[str, ...], value: Any, was: str, now: str
+) -> None:
+    assert edit(PART, *keys, value=value) == PART.replace(was, now)
+
+
+def test_a_new_key_goes_at_the_end_of_its_table() -> None:
+    assert edit(PART, "hints", "fdm", "infill_pct", value=25) == PART + "infill_pct = 25\n"
+    assert edit(PART, "parameters", "text_size", value=8.0) == PART.replace(
+        'engraving   =   "LMP"\n', 'engraving   =   "LMP"\ntext_size = 8.0\n'
+    )
+
+
+def test_a_new_key_stays_above_the_comment_that_belongs_to_the_next_table() -> None:
+    text = "[p]\na = 1\n\n# next\n[q]\nb = 2\n"
+
+    assert edit(text, "p", "c", value=3) == "[p]\na = 1\nc = 3\n\n# next\n[q]\nb = 2\n"
+
+
+def test_a_table_the_file_lacks_is_added_at_the_end() -> None:
+    assert edit(PART, "inputs", "font_path", value="font") == PART + '\n[inputs]\nfont_path = "font"\n'
+
+
+def test_a_file_without_a_final_newline_and_a_crlf_file_keep_their_endings() -> None:
+    assert edit("a = 1\nb = 2", "a", value=3) == "a = 3\nb = 2"
+    assert edit("a = 1\r\nb = 2\r\n", "b", value=3) == "a = 1\r\nb = 3\r\n"
+
+
+def test_an_index_reaches_into_an_array_of_tables() -> None:
+    text = '[[load_case]]\nid = "a"\nfixed = ["f1"]\n\n[[load_case]]\nid = "b"\nfixed = ["f2"]\n'
+
+    assert edit(text, "load_case", 1, "id", value="c") == text.replace('id = "b"', 'id = "c"')
+
+
+@pytest.mark.parametrize("value", [True, 2.5, "text", [1, 2], {"x": 1}])
+def test_a_value_of_each_toml_type_round_trips(value: Any) -> None:
+    assert tomllib.loads(edit("a = 1\n", "a", value=value)) == {"a": value}
+
+
+@pytest.mark.parametrize(
+    ("text", "keys", "value"),
+    [
+        ('a = "x"\n', ("a", "b"), 1),
+        ("a = 1\n", ("a", 0), 1),
+        ("[[t]]\nx = 1\n", ("t", 3, "x"), 1),
+        ("[[t]]\nx = 1\n", ("t", "x"), 1),
+        ("a = 1\n", (), 1),
+        ("a = 1\n", ("a",), None),
+        ("a = [\n", ("a",), 1),
+    ],
+    ids=[
+        "scalar-as-table",
+        "index-into-scalar",
+        "index-past-the-end",
+        "key-into-array",
+        "no-key",
+        "null",
+        "bad-toml",
+    ],
+)
+def test_an_edit_that_would_not_be_representable_is_save_invalid_and_names_the_file(
+    text: str, keys: tuple[str | int, ...], value: Any
+) -> None:
+    refusal = set_key("parts/LMP-0004/part.toml", text, list(keys), value)
+
+    assert isinstance(refusal, Finding)
+    assert (refusal.code, refusal.path) == ("save.invalid", "parts/LMP-0004/part.toml")
+
+
+def test_a_file_that_does_not_parse_gives_its_parse_position() -> None:
+    refusal = set_key("part.toml", "a = 1\nb = [\n", ["a"], 2)
+
+    assert isinstance(refusal, Finding)
+    assert (refusal.code, refusal.line, refusal.column) == ("save.invalid", 2, 6)

@@ -1,0 +1,245 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The assembly across ``assembly.toml`` and ``assembly/*.toml`` (design-v8.4 §2, assembly files; bead
+bhn-yxm1r.4, M1.4): a split assembly loads like the single file, and an id defined twice or a nesting cycle is
+``save.invalid`` with a finding at each place. Ports the nesting and cycle cases of test_assembly_structure.py
+that survive: an assembly cycle is unrepresentable."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_core.project.assembly import load_assembly
+from benchhand_core.project.load import Loaded
+
+ARM_SUB = '[subassembly.arm]\ntitle = "Arm"\nparent = "lamp"\n'
+LAMP_SUB = '[subassembly.lamp]\ntitle = "Lamp"\n'
+RING = '[occurrence.ring-elbow]\npn = "LMP-0011"\nparent = "arm"\nat = [160, -11.005, 40]\n'
+BASE = '[occurrence.base]\npn = "LMP-0001"\nparent = "lamp"\n'
+JOINT = (
+    '[joint.elbow]\ntype = "revolute"\nparent = "lamp/base"\nchild = "arm/ring-elbow"\n'
+    "axis = [0, 0, 1]\norigin = [0, 0, 0]\nnominal = 0\nrange = [-90, 90]\n"
+)
+KIT = '[kit.spare-ring]\npn = "LMP-0011"\nqty = 2\n'
+
+
+def shape(loaded: Loaded[Any]) -> list[tuple[str, str, int | None, int | None, str | None]]:
+    return [(each.code, each.path or "", each.line, each.column, each.subject) for each in loaded.findings]
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    root = tmp_path / "project"
+    (root / "assembly").mkdir(parents=True)
+    return root
+
+
+def write(project: Path, name: str, *tables: str) -> None:
+    (project / name).write_text("\n".join(tables), encoding="utf-8")
+
+
+def test_a_split_assembly_loads_like_the_single_file(tmp_path: Path, project: Path) -> None:
+    single = tmp_path / "single"
+    single.mkdir()
+    write(single, "assembly.toml", LAMP_SUB, ARM_SUB, BASE, RING, JOINT, KIT)
+    write(project, "assembly.toml", LAMP_SUB, BASE, KIT)
+    write(project, "assembly/arm.toml", ARM_SUB, RING)
+    write(project, "assembly/elbow.toml", JOINT)
+
+    whole = load_assembly(single)
+    split = load_assembly(project)
+
+    assert whole.findings == split.findings == ()
+    assert whole.model is not None
+    assert split.model == whole.model
+    assert split.document == whole.document
+    assert sorted(whole.model.occurrence or {}) == ["base", "ring-elbow"]
+
+
+def test_the_split_files_are_read_in_name_order_whatever_the_folder_lists_first(project: Path) -> None:
+    write(project, "assembly.toml", LAMP_SUB)
+    write(project, "assembly/b.toml", '[occurrence.b]\npn = "LMP-0002"\nparent = "lamp"\n')
+    write(project, "assembly/a.toml", '[occurrence.a]\npn = "LMP-0001"\nparent = "lamp"\n')
+
+    loaded = load_assembly(project)
+
+    assert loaded.document is not None
+    assert list(loaded.document["occurrence"]) == ["a", "b"]
+
+
+def test_an_assembly_that_is_only_split_files_loads(project: Path) -> None:
+    write(project, "assembly/lamp.toml", LAMP_SUB, BASE)
+
+    loaded = load_assembly(project)
+
+    assert loaded.findings == ()
+    assert loaded.model is not None and sorted(loaded.model.subassembly or {}) == ["lamp"]
+
+
+def test_no_assembly_file_at_all_is_record_missing_for_assembly_toml(project: Path) -> None:
+    assert shape(load_assembly(project)) == [("record.missing", "assembly.toml", None, None, None)]
+
+
+def test_a_file_in_the_folder_that_is_not_a_plain_id_and_toml_is_not_an_assembly_file(project: Path) -> None:
+    write(project, "assembly.toml", LAMP_SUB)
+    write(project, "assembly/notes.md", "not toml {")
+    write(project, "assembly/.hidden.toml", "not toml {")
+
+    assert load_assembly(project).findings == ()
+
+
+def test_an_id_defined_in_two_files_is_save_invalid_at_each_place(project: Path) -> None:
+    write(project, "assembly.toml", LAMP_SUB, BASE)
+    write(project, "assembly/arm.toml", ARM_SUB, '[occurrence.base]\npn = "LMP-0002"\nparent = "arm"\n')
+
+    loaded = load_assembly(project)
+
+    assert (loaded.document, loaded.model) == (None, None)
+    assert shape(loaded) == [
+        ("save.invalid", "assembly.toml", 4, 13, "base"),
+        ("save.invalid", "assembly/arm.toml", 5, 13, "base"),
+    ]
+    assert {each.message for each in loaded.findings} == {
+        "occurrence base is defined in assembly.toml:4 and in assembly/arm.toml:5"
+    }
+
+
+def test_an_id_in_three_files_names_all_three_places(project: Path) -> None:
+    for name in ("assembly.toml", "assembly/a.toml", "assembly/b.toml"):
+        write(project, name, KIT)
+
+    loaded = load_assembly(project)
+
+    assert [(each.path, each.line) for each in loaded.findings] == [
+        ("assembly.toml", 1),
+        ("assembly/a.toml", 1),
+        ("assembly/b.toml", 1),
+    ]
+    assert {each.message for each in loaded.findings} == {
+        "kit line spare-ring is defined in assembly.toml:1 and in assembly/a.toml:1 and in assembly/b.toml:1"
+    }
+
+
+def test_the_same_id_in_different_tables_is_not_a_repeat(project: Path) -> None:
+    write(
+        project, "assembly.toml", '[subassembly.arm]\ntitle = "Arm"\n', '[occurrence.arm]\npn = "LMP-0011"\n'
+    )
+
+    assert load_assembly(project).findings == ()
+
+
+def test_a_cycle_through_parent_is_save_invalid_at_each_parent_across_files(project: Path) -> None:
+    write(project, "assembly.toml", '[subassembly.arm]\ntitle = "Arm"\nparent = "hand"\n')
+    write(project, "assembly/hand.toml", '[subassembly.hand]\ntitle = "Hand"\nparent = "arm"\n')
+
+    loaded = load_assembly(project)
+
+    assert (loaded.document, loaded.model) == (None, None)
+    assert shape(loaded) == [
+        ("save.invalid", "assembly.toml", 3, 1, "arm"),
+        ("save.invalid", "assembly/hand.toml", 3, 1, "hand"),
+    ]
+    assert {each.message for each in loaded.findings} == {
+        "subassemblies arm, hand nest in a cycle, closed at assembly.toml:3, assembly/hand.toml:3"
+    }
+
+
+def test_a_subassembly_placed_below_itself_is_a_cycle(project: Path) -> None:
+    write(
+        project,
+        "assembly.toml",
+        '[subassembly.arm]\ntitle = "Arm"\n',
+        '[occurrence.arm-in-arm]\nsub = "arm"\nparent = "arm"\n',
+    )
+
+    assert shape(load_assembly(project)) == [("save.invalid", "assembly.toml", 4, 13, "arm")]
+
+
+def test_a_subassembly_placed_twice_in_different_parents_is_no_cycle(project: Path) -> None:
+    write(
+        project,
+        "assembly.toml",
+        LAMP_SUB,
+        '[subassembly.arm]\ntitle = "Arm"\nparent = "lamp"\n',
+        '[occurrence.arm-l]\nsub = "arm"\nparent = "lamp"\n',
+        '[occurrence.arm-r]\nsub = "arm"\nparent = "lamp"\n',
+    )
+
+    assert load_assembly(project).findings == ()
+
+
+def test_a_cycle_inside_a_longer_chain_names_only_the_nestings_on_the_cycle(project: Path) -> None:
+    write(
+        project,
+        "assembly.toml",
+        '[subassembly.top]\ntitle = "T"\n',
+        '[subassembly.a]\ntitle = "A"\nparent = "top"\n',
+        '[subassembly.b]\ntitle = "B"\nparent = "c"\n',
+        '[subassembly.c]\ntitle = "C"\nparent = "b"\n',
+        '[subassembly.d]\ntitle = "D"\nparent = "b"\n',
+    )
+
+    assert [(each.line, each.subject) for each in load_assembly(project).findings] == [(10, "b"), (14, "c")]
+
+
+def test_a_chain_of_thousands_of_subassemblies_is_no_cycle_and_no_recursion_error(project: Path) -> None:
+    tables = ['[subassembly.s0]\ntitle = "S"\n']
+    tables += [f'[subassembly.s{n}]\ntitle = "S"\nparent = "s{n - 1}"\n' for n in range(1, 3000)]
+    write(project, "assembly.toml", *tables)
+
+    assert load_assembly(project).findings == ()
+
+
+def test_a_reference_to_an_id_no_file_defines_is_not_this_loader_s_finding(project: Path) -> None:
+    write(project, "assembly.toml", ARM_SUB)
+
+    loaded = load_assembly(project)
+
+    assert loaded.findings == ()
+    assert loaded.model is not None
+
+
+def test_a_file_that_breaks_the_contract_is_named_and_its_tables_stay_in_the_document(project: Path) -> None:
+    write(project, "assembly.toml", LAMP_SUB)
+    write(project, "assembly/arm.toml", '[occurrence.ring]\npn = "LMP-0011"\nsub = "arm"\n', KIT)
+
+    loaded = load_assembly(project)
+
+    assert loaded.model is None
+    assert loaded.document is not None and sorted(loaded.document["occurrence"]) == ["ring"]
+    assert [(each.code, each.path, each.pointer) for each in loaded.findings] == [
+        ("record.schema", "assembly/arm.toml", "/occurrence/ring")
+    ]
+
+
+def test_a_toml_error_in_a_split_file_names_that_file_and_the_others_still_load(project: Path) -> None:
+    write(project, "assembly.toml", LAMP_SUB)
+    write(project, "assembly/arm.toml", '[subassembly.arm\ntitle = "Arm"\n')
+
+    loaded = load_assembly(project)
+
+    assert (loaded.document, loaded.model) == (None, None)
+    assert shape(loaded) == [("save.invalid", "assembly/arm.toml", 1, 17, None)]
+
+
+def test_an_assembly_folder_that_is_a_file_is_refused(project: Path, tmp_path: Path) -> None:
+    (project / "assembly").rmdir()
+    (project / "assembly").write_text("x", encoding="utf-8")
+    write(project, "assembly.toml", LAMP_SUB)
+
+    assert shape(load_assembly(project)) == [("record.path_refused", "assembly", None, None, None)]
+
+
+def test_an_assembly_folder_linked_out_of_the_project_is_refused(project: Path, tmp_path: Path) -> None:
+    (project / "assembly").rmdir()
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "x.toml").write_text(LAMP_SUB, encoding="utf-8")
+    (project / "assembly").symlink_to(outside, target_is_directory=True)
+    write(project, "assembly.toml", LAMP_SUB)
+
+    assert shape(load_assembly(project)) == [("record.path_refused", "assembly", None, None, None)]
