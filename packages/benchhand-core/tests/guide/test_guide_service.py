@@ -233,6 +233,11 @@ def test_every_stage_and_role(stage: Stage, role: str) -> None:
     assert payload["fragment"] == guides.get(role, guides["lead"])
     assert payload["goal"] == first_paragraph(guides["lead"].partition("#")[0]).removeprefix("Goal: ")
     assert payload["steps"].strip() != ""
+    assert payload["steps"] == render_fragment(
+        stage, role
+    )  # one render path: the guide serves the fragment as is
+    assert payload["steps"] == payload["steps"].lstrip()
+    assert not payload["steps"].startswith("<!--")
     assert payload["tools"] != []
     for tool in payload["tools"]:
         assert tool["note"] == note_of(tool["tool"])
@@ -428,15 +433,6 @@ def test_diagnostic_text_is_data() -> None:
     assert tainted.payload["tools"] == plain.payload["tools"]
     assert tainted.envelope.next_actions == plain.envelope.next_actions
     assert "record.write_decision" not in [item.tool for item in tainted.envelope.next_actions]
-
-
-@pytest.mark.parametrize("role", ROLES)
-@pytest.mark.parametrize("stage", STAGES)
-def test_single_render_path(stage: Stage, role: str) -> None:
-    payload = call(stage_state(stage), role=role).payload
-    assert payload["steps"] == render_fragment(stage, role)
-    assert payload["steps"] == render_fragment(stage, role).lstrip()
-    assert not payload["steps"].startswith("<!--")
 
 
 def test_guide_reads_state_once() -> None:
