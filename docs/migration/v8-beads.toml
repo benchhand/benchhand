@@ -1,0 +1,273 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The beads a `port` or `keep` row of `behaviour-inventory.toml` may name, and the slice ids its `[[deleted]]` entries
+# use. Kept apart from the inventory so that a row cannot name a bead only because the same table declares it
+# (design-v8.2 section 14, M1.2: a port row's bead must exist).
+#
+#   id      a milestone of design-v8.2 section 14 (M2.7, M5.7e), or a bead of the task ledger (bhn-yxm1r.8)
+#   title   what the bead does
+#   ledger  the task-ledger bead for the milestone, once the ledger has one; the check validates its form only
+#
+# Add a bead here when the ledger gets it. A placeholder that is neither form fails the check.
+
+[[bead]]
+id = "M1.1"
+title = "Amendments"
+ledger = "bhn-yxm1r.1"
+
+[[bead]]
+id = "M1.2"
+title = "Behaviour inventory (constitution VIII)"
+ledger = "bhn-yxm1r.2"
+
+[[bead]]
+id = "M1.3"
+title = "TypeSpec for the project files, the FDM process shapes and the config tables"
+ledger = "bhn-yxm1r.3"
+
+[[bead]]
+id = "M1.4"
+title = "TOML loaders and writer"
+ledger = "bhn-yxm1r.4"
+
+[[bead]]
+id = "M1.5"
+title = "Fixtures, hand-authored TOML from the public lamp"
+ledger = "bhn-yxm1r.5"
+
+[[bead]]
+id = "M1.6"
+title = "Project open and init"
+ledger = "bhn-yxm1r.6"
+
+[[bead]]
+id = "M1.7"
+title = "benchhand mcp launcher, generated tool descriptors and read tools"
+ledger = "bhn-yxm1r.7"
+
+[[bead]]
+id = "M2.1"
+title = "Store core"
+
+[[bead]]
+id = "M2.2a"
+title = "Write-plan engine for multi-file plans (§5)"
+
+[[bead]]
+id = "M2.2b"
+title = "One-path write and `plan.json` recovery (§5)"
+
+[[bead]]
+id = "M2.3"
+title = "Capture and explicit drafts"
+
+[[bead]]
+id = "M2.4"
+title = "Entity derivation, manifest v2, part revisions, RFC 8785"
+
+[[bead]]
+id = "M2.5"
+title = "Machines"
+
+[[bead]]
+id = "M2.6"
+title = "Suggester for the mainline (§4), with the source and snapshot comparison"
+
+[[bead]]
+id = "M2.7"
+title = "Save checks with the five statuses"
+
+[[bead]]
+id = "M2.8"
+title = "Named save, tag only"
+
+[[bead]]
+id = "M2.9"
+title = "Branch, worktree files and index (§12)"
+
+[[bead]]
+id = "M2.10"
+title = "Restore over write plans, without autosave"
+
+[[bead]]
+id = "M2.11"
+title = "MCP version.save, list, diff and restore, and record.edit"
+
+[[bead]]
+id = "M2.12"
+title = "`record.write_decision`"
+
+[[bead]]
+id = "M3.1"
+title = "Job directory with owner, materialisation, staged inputs and [inputs] bindings"
+
+[[bead]]
+id = "M3.2"
+title = "Expected set, result matching, planned core outputs"
+
+[[bead]]
+id = "M3.3a"
+title = "Product and scene trees"
+
+[[bead]]
+id = "M3.3b"
+title = "Overlap components in the kernel interference, and declared-fit localisation"
+
+[[bead]]
+id = "M3.4"
+title = "Kernel `wall_thickness` operation"
+
+[[bead]]
+id = "M3.5"
+title = "Process plugin contract, registry, required_outputs, establishes and fdm.* expansion"
+
+[[bead]]
+id = "M3.6"
+title = "FDM plugin"
+
+[[bead]]
+id = "M3.7"
+title = "Build job end to end, without attach"
+
+[[bead]]
+id = "M4.1"
+title = "`report.json`, the HTML template, the Typst PDF"
+
+[[bead]]
+id = "M4.2"
+title = "Offline viewer in the build tree"
+
+[[bead]]
+id = "M4.3"
+title = "Attach, `build-failed`, retry (moved from v5's M3.7)"
+
+[[bead]]
+id = "M4.4"
+title = "Minimal drift, and the geometry diff from `builds/`"
+
+[[bead]]
+id = "M4.5"
+title = "`release.prepare` and `release.approve`"
+
+[[bead]]
+id = "M4.6"
+title = "Release composition and tag"
+
+[[bead]]
+id = "M4.7"
+title = "`version.verify` and `benchhand verify`"
+
+[[bead]]
+id = "M5.1"
+title = "Automatic drafts, with retention"
+
+[[bead]]
+id = "M5.2"
+title = "GC ownership (§9)"
+
+[[bead]]
+id = "M5.3"
+title = "Delete, tombstones and `release.withdraw`"
+
+[[bead]]
+id = "M5.4"
+title = "Two worktrees, two projects"
+
+[[bead]]
+id = "M5.5"
+title = "Fault injection for release, delete and GC"
+
+[[bead]]
+id = "M5.6"
+title = "Installed-wheel journey on macOS and Linux; backup and large-file docs"
+
+[[bead]]
+id = "M5.7a"
+title = "Deletion slice (a): the provenance stamp"
+
+[[bead]]
+id = "M5.7b"
+title = "Deletion slice (b): the old tools version_seal, evidence_*, recheck_*, flow_migrate and selection_confirmation"
+
+[[bead]]
+id = "M5.7c"
+title = "Deletion slice (c): recheck/"
+
+[[bead]]
+id = "M5.7d"
+title = "Deletion slice (d): record/migrate/, after record/profile/ drops its import"
+
+[[bead]]
+id = "M5.7e"
+title = "Deletion slice (e): flow/, record/evidence/, record/impact/ and record/selection/ together, plus cel/ and the policy gates unless O3 (c)"
+
+[[bead]]
+id = "M5.7f"
+title = "Deletion slice (f): the record store and old storage, once kernel/build.py, env/steps.py, record/validate.py, guide/ and record/rules/ no longer import them"
+
+[[bead]]
+id = "M5.7g"
+title = "Deletion slice (g): YAML and PyYAML after flags.json"
+
+[[bead]]
+id = "M5.7h"
+title = "Deletion slice (h): dead contracts"
+
+[[bead]]
+id = "M6.1"
+title = "Fetch rules; push of version tags and their build refs (§12)"
+
+[[bead]]
+id = "M6.2"
+title = "Exact-build release push"
+
+[[bead]]
+id = "M6.3"
+title = "Offline name collision and `version.republish` (needs O16)"
+
+[[bead]]
+id = "M6.4"
+title = "Variant names (needs O17)"
+
+[[bead]]
+id = "M6.5"
+title = "Recoverable `variant.switch`"
+
+[[bead]]
+id = "M6.6"
+title = "Merge of named versions"
+
+[[bead]]
+id = "M6.7"
+title = "`protect` rulesets"
+
+[[bead]]
+id = "M6.8"
+title = "LFS for large outputs"
+
+[[bead]]
+id = "M6.9"
+title = "Full subassembly lint; move lists as write plans"
+
+[[bead]]
+id = "M6.10"
+title = "Deep and draft geometry diff"
+
+[[bead]]
+id = "M6.11"
+title = "`/diff` UI"
+
+[[bead]]
+id = "M6.12"
+title = "Cache tuning and repacking"
+
+[[bead]]
+id = "M6.13"
+title = "Machine seeds"
+
+[[bead]]
+id = "bhn-yxm1r.8"
+title = "Flow graph port (O3 (c)): flow.toml stages, CEL guards, transition and gate checks on the v8 layout; design-v8.3 gives it a milestone number"
+ledger = "bhn-yxm1r.8"

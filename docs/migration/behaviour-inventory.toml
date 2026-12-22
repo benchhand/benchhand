@@ -12,11 +12,18 @@
 #                retire  the behaviour is deleted, and `reason` says why; `bead` stays empty
 #                keep    the module tests code v8 leaves alone; `bead` names the bead that consumes that code, if one does
 #
-# A `keep` row may not import code that M5.7 deletes (the `deleted` entries below). A `port` row's `bead` must be a
-# `bead` entry below, which lists the milestone ids of design-v8.2 section 14 and one placeholder for the flow port
-# that design-v8.3 will number. The owner answered O3 (c): the CEL flow graph stays (flow.toml, CEL conditions on the
-# existing engine, advisory gates and loop-back), so cel/ and the flow loader are not deleted and no row waits on O3. Counts per disposition are in the
-# check's output, not here.
+#   slice        optional: the slice of M5.7 a row's module depends on by a route no scan sees (a subprocess, a docs page);
+#                a string or a list. Import and asset hits are found by the check, so a row names only what it can't see.
+#
+# A `keep` row may not depend on code M5.7 deletes or an asset it changes (the `deleted` entries below). A row's `bead`
+# must be an entry of `v8-beads.toml`, which is kept apart from this table. The owner answered O3 (c): the CEL flow
+# graph stays (flow.toml, CEL conditions on the existing engine, advisory gates and loop-back), so cel/ and the flow
+# loader are not deleted and no row waits on O3. Counts per disposition are in the check's output, not here.
+#
+# A `deleted` entry lists the module prefixes a slice removes. A prefix outside the project's packages (`yaml`) is an
+# external package; `import_roots` limits the entry's imports to the test modules under those folders, so dev tooling
+# that keeps PyYAML (tests of CI workflows under tests/) isn't hit. `assets` lists files the slice changes, found by name
+# in a test module or in a helper it imports.
 
 [[deleted]]
 slice = "M5.7a"
@@ -129,6 +136,13 @@ modules = [
 ]
 
 [[deleted]]
+slice = "M5.7g"
+source = "YAML and PyYAML after flags.json (section 13: flag_provider.py and flags.yaml read flags.json; middleware/descriptors.py drops yaml); `rg -n \"import yaml\" packages/` finds nothing afterwards, while reference/, GitHub Actions and tool configs keep their YAML"
+modules = ["yaml"]
+import_roots = ["packages", "providers"]
+assets = ["flags.yaml"]
+
+[[deleted]]
 slice = "M5.7h"
 source = "the seal, evidence, provenance and flow contracts (section 13 packages/benchhand-contracts); the cel, rules and flow/flow, flow/rules and flow/activation contracts stay under O3 (c)"
 modules = [
@@ -155,258 +169,6 @@ modules = [
   "benchhand_contracts.models.flow.view_schema",
 ]
 
-[[bead]]
-id = "M1.1"
-title = "Amendments"
-
-[[bead]]
-id = "M1.2"
-title = "Behaviour inventory (constitution VIII)"
-
-[[bead]]
-id = "M1.3"
-title = "TypeSpec for the project files, the FDM process shapes and the config tables"
-
-[[bead]]
-id = "M1.4"
-title = "TOML loaders and writer"
-
-[[bead]]
-id = "M1.5"
-title = "Fixtures, hand-authored TOML from the public lamp"
-
-[[bead]]
-id = "M1.6"
-title = "Project open and init"
-
-[[bead]]
-id = "M1.7"
-title = "benchhand mcp launcher, generated tool descriptors and read tools"
-
-[[bead]]
-id = "M2.1"
-title = "Store core"
-
-[[bead]]
-id = "M2.2a"
-title = "Write-plan engine for multi-file plans (§5)"
-
-[[bead]]
-id = "M2.2b"
-title = "One-path write and `plan.json` recovery (§5)"
-
-[[bead]]
-id = "M2.3"
-title = "Capture and explicit drafts"
-
-[[bead]]
-id = "M2.4"
-title = "Entity derivation, manifest v2, part revisions, RFC 8785"
-
-[[bead]]
-id = "M2.5"
-title = "Machines"
-
-[[bead]]
-id = "M2.6"
-title = "Suggester for the mainline (§4), with the source and snapshot comparison"
-
-[[bead]]
-id = "M2.7"
-title = "Save checks with the five statuses"
-
-[[bead]]
-id = "M2.8"
-title = "Named save, tag only"
-
-[[bead]]
-id = "M2.9"
-title = "Branch, worktree files and index (§12)"
-
-[[bead]]
-id = "M2.10"
-title = "Restore over write plans, without autosave"
-
-[[bead]]
-id = "M2.11"
-title = "MCP version.save, list, diff and restore, and record.edit"
-
-[[bead]]
-id = "M2.12"
-title = "`record.write_decision`"
-
-[[bead]]
-id = "M3.1"
-title = "Job directory with owner, materialisation, staged inputs and [inputs] bindings"
-
-[[bead]]
-id = "M3.2"
-title = "Expected set, result matching, planned core outputs"
-
-[[bead]]
-id = "M3.3a"
-title = "Product and scene trees"
-
-[[bead]]
-id = "M3.3b"
-title = "Overlap components in the kernel interference, and declared-fit localisation"
-
-[[bead]]
-id = "M3.4"
-title = "Kernel `wall_thickness` operation"
-
-[[bead]]
-id = "M3.5"
-title = "Process plugin contract, registry, required_outputs, establishes and fdm.* expansion"
-
-[[bead]]
-id = "M3.6"
-title = "FDM plugin"
-
-[[bead]]
-id = "M3.7"
-title = "Build job end to end, without attach"
-
-[[bead]]
-id = "M4.1"
-title = "`report.json`, the HTML template, the Typst PDF"
-
-[[bead]]
-id = "M4.2"
-title = "Offline viewer in the build tree"
-
-[[bead]]
-id = "M4.3"
-title = "Attach, `build-failed`, retry (moved from v5's M3.7)"
-
-[[bead]]
-id = "M4.4"
-title = "Minimal drift, and the geometry diff from `builds/`"
-
-[[bead]]
-id = "M4.5"
-title = "`release.prepare` and `release.approve`"
-
-[[bead]]
-id = "M4.6"
-title = "Release composition and tag"
-
-[[bead]]
-id = "M4.7"
-title = "`version.verify` and `benchhand verify`"
-
-[[bead]]
-id = "M5.1"
-title = "Automatic drafts, with retention"
-
-[[bead]]
-id = "M5.2"
-title = "GC ownership (§9)"
-
-[[bead]]
-id = "M5.3"
-title = "Delete, tombstones and `release.withdraw`"
-
-[[bead]]
-id = "M5.4"
-title = "Two worktrees, two projects"
-
-[[bead]]
-id = "M5.5"
-title = "Fault injection for release, delete and GC"
-
-[[bead]]
-id = "M5.6"
-title = "Installed-wheel journey on macOS and Linux; backup and large-file docs"
-
-[[bead]]
-id = "M5.7a"
-title = "Deletion slice (a): the provenance stamp"
-
-[[bead]]
-id = "M5.7b"
-title = "Deletion slice (b): the old tools version_seal, evidence_*, recheck_*, flow_migrate and selection_confirmation"
-
-[[bead]]
-id = "M5.7c"
-title = "Deletion slice (c): recheck/"
-
-[[bead]]
-id = "M5.7d"
-title = "Deletion slice (d): record/migrate/, after record/profile/ drops its import"
-
-[[bead]]
-id = "M5.7e"
-title = "Deletion slice (e): flow/, record/evidence/, record/impact/ and record/selection/ together, plus cel/ and the policy gates unless O3 (c)"
-
-[[bead]]
-id = "M5.7f"
-title = "Deletion slice (f): the record store and old storage, once kernel/build.py, env/steps.py, record/validate.py, guide/ and record/rules/ no longer import them"
-
-[[bead]]
-id = "M5.7g"
-title = "Deletion slice (g): YAML and PyYAML after flags.json"
-
-[[bead]]
-id = "M5.7h"
-title = "Deletion slice (h): dead contracts"
-
-[[bead]]
-id = "M6.1"
-title = "Fetch rules; push of version tags and their build refs (§12)"
-
-[[bead]]
-id = "M6.2"
-title = "Exact-build release push"
-
-[[bead]]
-id = "M6.3"
-title = "Offline name collision and `version.republish` (needs O16)"
-
-[[bead]]
-id = "M6.4"
-title = "Variant names (needs O17)"
-
-[[bead]]
-id = "M6.5"
-title = "Recoverable `variant.switch`"
-
-[[bead]]
-id = "M6.6"
-title = "Merge of named versions"
-
-[[bead]]
-id = "M6.7"
-title = "`protect` rulesets"
-
-[[bead]]
-id = "M6.8"
-title = "LFS for large outputs"
-
-[[bead]]
-id = "M6.9"
-title = "Full subassembly lint; move lists as write plans"
-
-[[bead]]
-id = "M6.10"
-title = "Deep and draft geometry diff"
-
-[[bead]]
-id = "M6.11"
-title = "`/diff` UI"
-
-[[bead]]
-id = "M6.12"
-title = "Cache tuning and repacking"
-
-[[bead]]
-id = "M6.13"
-title = "Machine seeds"
-
-[[bead]]
-id = "M2 or M3 flow port (design-v8.3, number to follow)"
-title = "The flow.toml port of the CEL flow graph (O3 (c)); design-v8.3 gives it a number"
-
 [[module]]
 path = "packages/benchhand-contracts/tests/test_checked.py"
 disposition = "port"
@@ -418,6 +180,12 @@ path = "packages/benchhand-contracts/tests/test_nested_findings.py"
 disposition = "port"
 bead = "M5.7h"
 reason = "a nested finding in an Envelope stays held to the finding schema; the EvidenceAssessment case goes with the evidence contract"
+
+[[module]]
+path = "packages/benchhand-contracts/tests/test_validation.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the I-JSON walk stays (a container that holds itself, a shared node, deep nesting, a set, bytes, a key that is no string); the cases at :345-415 build their input with yaml.safe_load, so M5.7g builds it in Python"
 
 [[module]]
 path = "packages/benchhand-contracts/tests/test_wheel.py"
@@ -457,12 +225,14 @@ reason = "jobs.result serving a kept result stays (M3.7 owns the body); the prov
 path = "packages/benchhand-core/tests/api/test_model_tools.py"
 disposition = "port"
 bead = "M5.7b"
+slice = "M5.7b"
 reason = "the kernel tools through the chain stay; the module reaches flow.migration_surface through middleware/test_build.py, which M5.7b edits"
 
 [[module]]
 path = "packages/benchhand-core/tests/api/test_profile_tools.py"
-disposition = "retire"
-reason = "spec 005 profile tools project.questions, record_profile and check_profile write the old design/ record; M1.7 ships project.open, flow.guide, record.read and env.doctor"
+disposition = "port"
+bead = "M1.6"
+reason = "the start questions are served by flow.guide (O3 (c)): port project.questions answering every question in order, saying why a question does not apply and reporting the files it read; record_profile and check_profile write the old design/ record and retire"
 
 [[module]]
 path = "packages/benchhand-core/tests/api/test_provider_discovery.py"
@@ -485,6 +255,7 @@ reason = "residency, leases and the restart rule stay; the providers-used report
 [[module]]
 path = "packages/benchhand-core/tests/api/test_record_confirm_selection.py"
 disposition = "retire"
+slice = "M5.7b"
 reason = "record.write_decision confirm of a selection candidate is removed with record/selection and selection_confirmation (M5.7b, M5.7e)"
 
 [[module]]
@@ -503,12 +274,14 @@ reason = "a cut result and its retrieval stay; the cut-after-provenance cases go
 path = "packages/benchhand-core/tests/api/test_result_retrieve_binding.py"
 disposition = "port"
 bead = "M5.7b"
+slice = "M5.7b"
 reason = "result.retrieve binding in the registry stays; the module reaches flow.migration_surface through middleware/test_build.py"
 
 [[module]]
 path = "packages/benchhand-core/tests/api/test_retrieve_dispatch.py"
 disposition = "port"
 bead = "M5.7b"
+slice = "M5.7b"
 reason = "a handle the chain issues is retrieved through the same chain; reaches flow.migration_surface through middleware/test_build.py and the stamp"
 
 [[module]]
@@ -527,6 +300,30 @@ disposition = "retire"
 reason = "version.seal and version.parts are old tools (M5.7b); named save (M2.8) and version.verify (M4.7) replace them"
 
 [[module]]
+path = "packages/benchhand-core/tests/cel/test_conformance.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the host's half of the CEL conformance run stays (cel/ is kept under O3 (c)); it reads the case files shared with the Go half and contracts/cel/scopes.yaml with PyYAML (:45, :52, :57), so M5.7g chooses its reader"
+
+[[module]]
+path = "packages/benchhand-core/tests/cel/test_eval.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "CelHost.eval stays; its scope declarations are read from contracts/cel/scopes.yaml with PyYAML (:77), so M5.7g chooses the reader"
+
+[[module]]
+path = "packages/benchhand-core/tests/cel/test_presence.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the presence lint of CelHost.check stays; it reads the shared tests/fixtures/cel/presence/cases.yaml with PyYAML (:106), so M5.7g chooses the reader"
+
+[[module]]
+path = "packages/benchhand-core/tests/cel/test_shipped_rule_lists.py"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "the four shipped rule lists stay with the flow graph (O3 (c)); they read the shipped .celpolicy lists and a prototype fixture with PyYAML (:72, :315, :591), which the flow.toml port replaces before M5.7g"
+
+[[module]]
 path = "packages/benchhand-core/tests/env/test_doctor.py"
 disposition = "port"
 bead = "M5.7d"
@@ -539,23 +336,25 @@ reason = "managed files and main-line setup steps through storage.setup; replace
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_activation_facts.py"
-disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "the findings and phase facts of the CEL activation stay: port a finding going to the activity its code routes to (:726), a finding reading its effective disposition (:748), a resolution clearing an open major requirement only on approval (:789), a stale bundle giving no findings (:826) and the phase derived from the stage (:854); the commitment, brief-currency, unconfirmed-decision, migration and sealed-version cases retire"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_approval_scope.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "item scopes of an approval with fingerprints of the relied-on files; v8 binds the release approval to a digest (M4.5), so item scopes have no v8 entity"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_basis.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "the basis items of a commitment fingerprinted with the shared digest; commitments are dropped, and a stale digest refused is ported from test_evidence_binding"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_decision_citations.py"
-disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "a gate whose mode is relaxed cites the decision that set it, and a release still needs the approval under a chat mode (policy service, O3 (c)): port the relaxation cases; the interval and acceptance citations retire with unproved intervals and seals"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_decision_index.py"
@@ -576,8 +375,9 @@ reason = "INV-1: a rewrite keeps its number and a retitle renames the file and r
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_decision_transitions.py"
-disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "a gate decision is valid only for an edge the loaded flow declares, and validate reports one that isn't (O3 (c) keeps gate decisions): port the undeclared transition refused, one edge's decision never authorising another, the edgeless release decision, a transition built around the schema, and a cited decision that does not approve blocking; the 2.0.0-shape case retires"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_decision_update.py"
@@ -593,8 +393,9 @@ reason = "INV-1: DR-nnn numbering, a taken number refused and front matter round
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_escalation_regressions.py"
-disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "the owner is asked once per distinct open failing or unknown finding (FR-070): port the once-per-finding, the refusal and the write listing the question, and a request naming a version asking about that version only; the bundle and oversized-label cases retire"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_evidence_binding.py"
@@ -610,13 +411,15 @@ reason = "only the cases that keep an unknown or unevaluated check expected and 
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_files.py"
-disposition = "retire"
-reason = "YAML size cap of flow files; the 4 MiB TOML cap is tested in storage/test_inside.py (kept) and M1.4"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "flow/files.py stays with the loader: port the contained read, a flow file past the limit refused and one under a raised limit read, now under the 4 MiB TOML cap"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_findings_catalogue.py"
-disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "flow/findings.py stays with the loader: port the catalogue rules (each flow.* code defined once with one fixed summary, constants imported, no code built at run time, every entry used); entries of deleted flow modules leave with them"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_flow_write.py"
@@ -627,127 +430,137 @@ reason = "kill at each step leaves both or neither, and an editor save gives wri
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_freeze_check.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "the freeze refusal after the entries a freeze decision confirms; the freeze is dropped"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_freeze_storage_first.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "the freeze's storage precondition on a sealed version's binaries; the freeze and seals are dropped"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_frozen_marker.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "the frozen marker read through the sealed-version reader; both are dropped"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_gate_input_rehash.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "a gate re-hashing the sealed inputs it cites at decision time; sealed bundles are dropped (build checks, M3.2)"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_gate_view.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "the confirmation view of changed items against the sealed approved version; seals and item confirmation have no v8 entity"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_invariant.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "the invariant of freeze and issue over a sealed version's typed facts; both are dropped"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_item_attribution.py"
-disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "a gate or next action naming the record item it concerns, or none for the project, stays for the guide's units: port the project-wide gate naming no item, each item's actions listed once and a refusal giving each prerequisite the items of its own gate; the cases that read a sealed version's parts retire"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_item_states.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "changed-since-approval item states from fingerprints; item approvals are dropped, and the release approval binds a digest (M4.5)"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_loader.py"
 disposition = "port"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "the flow loader reads flow.toml instead of flow.yaml; its load, refusal and merge cases port"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_merge.py"
 disposition = "port"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "the merge of CEL rule lists stays with the flow.toml loader (O3 (c))"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_migrated_confirmation.py"
 disposition = "retire"
+slice = "M5.7b"
 reason = "confirming a migrated gate approval; migration is removed (M5.7b)"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_migration.py"
 disposition = "retire"
+slice = "M5.7b"
 reason = "flow.migrate (move to the hybrid profile) is removed with the old tools (M5.7b)"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_migration_surface.py"
 disposition = "retire"
+slice = "M5.7b"
 reason = "flow.migrate surface; removed with the old tools (M5.7b)"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_next_actions.py"
-disposition = "retire"
-reason = "next actions from gate state; flow.guide in v8 derives the next action from project state (M1.6 writes new tests)"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "next actions from gate state stay under O3 (c) and M1.6's flow.guide serves them: port each gate state naming its next actions, a refusal naming its action, a hand-edited stage's only action and an open failing finding asking the owner after the step; the provisional, full-check and void cases retire with seals"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_obligations.py"
-disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+disposition = "port"
+bead = "M3.2"
+reason = "an unknown or unresolved obligation never passes, the order fail > unknown > not_assessed > pass, and no stage gate blocking on a not_assessed obligation port to the build check statuses; waivers bound to a bundle manifest retire with bundles"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_phase.py"
-disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "the phase of a stage stays with the stage graph: port each stage showing its shipped phase (:89, :93), the stage lookup skipping the optional phase (:161), the phase a copy of the profile (:173), the record holding no phase (:180) and the view documents (:187, :193); the freeze, issue and make-and-test cases retire with the freeze"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_policy.py"
 disposition = "port"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "the policy service and its advisory gates stay under O3 (c); the gate modes of the old flow retire inside the module"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_policy_scope.py"
-disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "a policy change is a design decision that records the sha256 of the policy file before and after (policy service, O3 (c)): port the chain of changes, a refused change writing no decision, a hand edit after the latest change as one finding and an unreadable scope as one finding; the file moves with the flow.toml port"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_profile_settings.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "the answers of the profile check credited from decisions; the profile check writes the old design/ record and retires with it"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_project_lists.py"
 disposition = "port"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "project rule lists for the flow loader stay under O3 (c)"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_prototype_expressions.py"
 disposition = "port"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "the CEL expressions of the prototype flow port to the flow.toml conditions (O3 (c))"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_provisional_step.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "the provisional step of a staged gate rests on fast and full check seals; staged gates are dropped"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_recheck_gate_credit.py"
-disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "a relaxation or auto mode needs a decision that approves, and one that approves nothing gives no credit (policy service, O3 (c)): port the policy load ignoring such a relaxation, the writer taking a relaxation that cites an approving decision, auto mode waiving no approval and a rejected override resolving to ask; the recheck-record cases retire with recheck/"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_recheck_threshold.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+slice = "M5.7c"
+reason = "the lowered recheck threshold a transition applies; recheck is dropped (M5.7c)"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_record_reconcile.py"
@@ -758,22 +571,23 @@ reason = "the made-part cases (outputs complete, a changed output makes the part
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_req16_flow.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "REQ-16 end to end over approval scope, item states, the freeze and provisional steps; each part retires in its own row"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_routing.py"
-disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "finding routing and the owner's questions stay with the flow graph: port the route table giving the owning activity (:75), first match in profile order (:86), every open failing or unknown finding going to chat (:98), only those escalating (:118), the published activation schema (:125) and routing copying the findings (:143); the legacy profile and escalation-ceiling cases retire"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_scope_version.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "an approval's scope against the sealed snapshot of its version; seals are dropped"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_sealed_bundles.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "sealed check bundles read as gate facts; bundles are dropped and build checks (M3.2) replace them"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_sealed_upgrade_approval.py"
@@ -783,44 +597,49 @@ reason = "sealed-version upgrade of an approval; seals are gone"
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_shipped_flow.py"
 disposition = "port"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "the shipped flow profile becomes flow.toml with CEL conditions and loop-back (O3 (c))"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_shipped_scopes.py"
 disposition = "port"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "the CEL scopes of the shipped flow stay with flow.toml (O3 (c))"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_transition.py"
-disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "the running graph stays under O3 (c): port the plain edge that moves at once and writes no decision (:1523), the skipped gate refused naming the missing step (:1540), a human gate without approval refused (:1578), a valid approval writing one decision (:1677), an undeclared target refused (:1707), a plain edge whose guard fails refused with the stage and project unchanged (:1745), the decision cases that approve an edge (:326-437, :3583-3605), a gate on two edges (:3738-3767), a hand-edited stage (:3535, :3790) and an alternate edge that cannot skip an open gate (:2795); the sealed, provisional, pending-void, recheck-window, unproved-interval and selection-refresh cases retire"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_unconfirmed.py"
 disposition = "retire"
-reason = "flow/ is dropped after M5 (§13, M5.7e): stage gates, approval scope, freeze, seals and recheck credit have no v8 entity"
+reason = "the unconfirmed-items service over migrated decisions and item states; both are dropped"
 
 [[module]]
 path = "packages/benchhand-core/tests/guide/test_guide_content.py"
-disposition = "retire"
-reason = "the stage guides' content follows the stage graph (O1, O3); flow.guide returns the next action from project state"
+disposition = "port"
+bead = "M1.6"
+reason = "guide/ is kept (§13) and flow.guide serves the stage guides under O3 (c): port the fragments resolving, the examples validating, the start questions, the gate-section paths and the no-host-path rules; cases that name seals or removed profile fields retire"
 
 [[module]]
 path = "packages/benchhand-core/tests/guide/test_guide_service.py"
-disposition = "retire"
-reason = "the guide service serves per stage and gate state; flow.guide returns the next action (M1.6)"
+disposition = "port"
+bead = "M1.6"
+reason = "the guide service serving every stage and role, the open gates equal to the engine state and the no-project variant stay under O3 (c); the cases that suppress checks by profile retire"
 
 [[module]]
 path = "packages/benchhand-core/tests/guide/test_guide_stage.py"
-disposition = "retire"
-reason = "the stage argument and its reference marker follow the stage graph, which v8 drops"
+disposition = "port"
+bead = "M1.6"
+reason = "the stage argument and its reference marker stay with the stage graph (O3 (c)): port any stage served, a non-current stage carrying the marker and no gate advice, and the unit check"
 
 [[module]]
 path = "packages/benchhand-core/tests/guide/test_guide_units.py"
-disposition = "retire"
-reason = "guide units narrow by gate state, which v8 drops"
+disposition = "port"
+bead = "M1.6"
+reason = "a unit narrowing the guide to the engine's items stays under O3 (c): port part_unit_narrows, an unknown or ambiguous unit refused, an unrelated global blocker excluded and a shared gate listed"
 
 [[module]]
 path = "packages/benchhand-core/tests/kernel/test_build.py"
@@ -861,6 +680,7 @@ reason = "a body result that carries the cut's marks is withheld; the chain fixt
 path = "packages/benchhand-core/tests/middleware/test_build.py"
 disposition = "port"
 bead = "M5.7b"
+slice = "M5.7b"
 reason = "build_chain binding of the wiring's body factories stays; its flow.migrate factory case goes with the tool"
 
 [[module]]
@@ -876,6 +696,12 @@ bead = "M5.7a"
 reason = "the seam between the chain and the cut stays; its provenance step and stamp assertions go"
 
 [[module]]
+path = "packages/benchhand-core/tests/middleware/test_descriptors.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the descriptor checks stay; defined_flags reads the keys of flags.yaml (:160-161, :254), which become flags.json"
+
+[[module]]
 path = "packages/benchhand-core/tests/middleware/test_final_bound.py"
 disposition = "port"
 bead = "M5.7a"
@@ -885,12 +711,19 @@ reason = "the bound on the envelope that leaves the chain stays; its provenance 
 path = "packages/benchhand-core/tests/middleware/test_ports.py"
 disposition = "port"
 bead = "M5.7b"
+slice = "M5.7b"
 reason = "tool ports carried on RunInputs stay; the module reaches flow.migration_surface through middleware/test_build.py"
 
 [[module]]
 path = "packages/benchhand-core/tests/middleware/test_provenance_step.py"
 disposition = "retire"
 reason = "the provenance step and its stamp are dropped after M5 (§13, M5.7a)"
+
+[[module]]
+path = "packages/benchhand-core/tests/middleware/test_registry.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the runtime registry stays; the registry is checked against the flags file (:32), which becomes flags.json"
 
 [[module]]
 path = "packages/benchhand-core/tests/middleware/test_validation_step.py"
@@ -1053,7 +886,7 @@ reason = "profile check, conflicts and recording write the old design/ record; o
 path = "packages/benchhand-core/tests/record/profile/test_questions.py"
 disposition = "port"
 bead = "M1.6"
-reason = "§13 keeps the start questions that flow.guide serves, if O3 keeps them (O3 recommends (b)); M1.6's check names flow.guide only"
+reason = "O3 (c) keeps the start questions that flow.guide serves (§13); M1.6's check names flow.guide only"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/profile/test_record.py"
@@ -1197,8 +1030,9 @@ reason = "reads capabilities YAML through the record store; machines are TOML (M
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_decision_citations.py"
-disposition = "retire"
-reason = "citation rules of gate decisions; gate decisions are gone (O3)"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "validate on the citations of a gate decision stays with gate decisions under O3 (c): port a citation of no decision as one decision.reference finding, a cited decision that does not approve as one decision.not_approving finding, a relaxation citing an accepted design decision, and a gate or design decision whose status never approves; the intervals_version cases retire with unproved intervals"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_existing_parts.py"
@@ -1442,6 +1276,12 @@ reason = "spec 006's review-gate run on old record copies; replaced by M1.5 fixt
 path = "packages/benchhand-core/tests/record/test_work_limits.py"
 disposition = "retire"
 reason = "work limits of the profile check and annotation rules, both dropped"
+
+[[module]]
+path = "packages/benchhand-core/tests/rules/test_rules_compile.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the rules.compile body stays with cel/ (O3 (c)); its registry fixture reads flags.yaml (:678), which becomes flags.json"
 
 [[module]]
 path = "packages/benchhand-core/tests/storage/test_atomic.py"
@@ -1717,6 +1557,18 @@ bead = "M5.7f"
 reason = "the edge's project discovery and flag decisions stay; the fixture opens a project through the record store and state database"
 
 [[module]]
+path = "packages/benchhand/tests/test_cli_readonly.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the read-only subcommands stay; the shipped flags file is copied with kernel-tools turned on (:76-80), which becomes flags.json"
+
+[[module]]
+path = "packages/benchhand/tests/test_flags.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the flag provider cases stay over flags.json: the shipped file defining each flag with its default variant and deciding every flag off, a flag the file turns on that FLAGS lacks never enabled, an enabled flag serving on or off, each way the file cannot serve a flag giving the caller's default with an error code (missing, malformed, disabled, no state, unknown variant, non-boolean), and another type giving a type mismatch; the PyYAML reads and the flags.yaml text edits change to JSON"
+
+[[module]]
 path = "providers/freecad/tests/test_runtime_stamp.py"
 disposition = "retire"
 reason = "the runtime report reaching the provenance stamp; the stamp is dropped after M5 (M5.7a), and RuntimeReport itself is tested in tests/test_runtime_contract.py"
@@ -1741,13 +1593,14 @@ reason = "INV-9: random bytes into the record files; M1.4 owns this target over 
 
 [[module]]
 path = "tests/fuzz/test_f03_decision_policy.py"
-disposition = "retire"
-reason = "decision and policy YAML parsing; both drop"
+disposition = "port"
+bead = "M1.4"
+reason = "the decision cell (:104-124, :194-202) ports to M1.4's TOML loader: valid front matter reads, malformed input gets a named refusal and structure-aware mutations are handled; the policy cell covers design/policy.yaml, which becomes gates.toml, one of the file kinds of test_f02's M1.4 port"
 
 [[module]]
 path = "tests/fuzz/test_f04_cel.py"
 disposition = "keep"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "CEL fuzz; cel/ stays under O3 (c)"
 
 [[module]]
@@ -1873,31 +1726,31 @@ reason = "tools/specs front-matter checks; not in §13"
 [[module]]
 path = "tests/test_cel_contracts.py"
 disposition = "keep"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
 path = "tests/test_cel_crosscheck.py"
 disposition = "keep"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
 path = "tests/test_cel_smoke.py"
 disposition = "port"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "the CEL rules smoke runs the flow activation, item state and obligation modules, which go; it ports to the flow.toml conditions (O3 (c))"
 
 [[module]]
 path = "tests/test_cel_spec.py"
 disposition = "keep"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
 path = "tests/test_celcheck_findings.py"
 disposition = "keep"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
@@ -1962,7 +1815,7 @@ reason = "the bundled input and output schemas of each tool stay (ADR-0017); cel
 [[module]]
 path = "tests/test_contracts_gen_cel.py"
 disposition = "keep"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
@@ -1983,7 +1836,7 @@ reason = "contract generator tooling (ADR-0017); M1.3 regenerates through it"
 [[module]]
 path = "tests/test_contracts_gen_go.py"
 disposition = "keep"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
@@ -2008,13 +1861,15 @@ reason = "jobs contract bounds; kept"
 
 [[module]]
 path = "tests/test_decision_contract.py"
-disposition = "retire"
-reason = "gate-decision commitment and owner approval schema; v8 decisions are DR-nnn front matter (§2)"
+disposition = "port"
+bead = "M1.3"
+reason = "the decision front matter shape stays in the generated models: port the owner approval rules (approver, channel and quote refused when blank or auto without a person), a gate decision unable to accept and a design decision unable to commit; the commitment scopes, provisional, void, bundle acceptance and migrated-decision cases retire"
 
 [[module]]
 path = "tests/test_decision_records.py"
-disposition = "retire"
-reason = "validates old YAML decision records through the store; no importer, and v8 decisions are new TOML front matter"
+disposition = "port"
+bead = "M1.4"
+reason = "every committed decision file and example validates through the reader; v8 decisions are TOML front matter, so the reader is M1.4's loader and the set is found the same way"
 
 [[module]]
 path = "tests/test_env_contracts.py"
@@ -2054,24 +1909,25 @@ reason = "common/finding contract; kept"
 [[module]]
 path = "tests/test_flow_activation_contract.py"
 disposition = "port"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "flow/flow, flow/rules and flow/activation contracts stay for flow.toml under O3 (c); the stage and gate-mode cases are rewritten"
 
 [[module]]
 path = "tests/test_flow_citations.py"
-disposition = "retire"
-reason = "no document cites docs/contract/flow.md by line; the flow contract page goes"
+disposition = "keep"
+bead = "bhn-yxm1r.8"
+reason = "a docs check that no document cites docs/contract/flow.md by line; the flow contract page stays and is rewritten for flow.toml under O3 (c)"
 
 [[module]]
 path = "tests/test_flow_contract.py"
 disposition = "port"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "flow/flow, flow/rules and flow/activation contracts stay for flow.toml under O3 (c); the stage and gate-mode cases are rewritten"
 
 [[module]]
 path = "tests/test_flow_gate_state_contract.py"
 disposition = "retire"
-reason = "gate state contract; flow contracts retire after M5"
+reason = "the gate-state contract is deleted in M5.7h with the seal-based gate states (provisional, full_passed, void); the activation contract stays and is ported by test_flow_activation_contract"
 
 [[module]]
 path = "tests/test_flow_guide_contract.py"
@@ -2088,18 +1944,19 @@ reason = "flow.guide descriptor is among M1.7's generated descriptors"
 [[module]]
 path = "tests/test_flow_hybrid_contract.py"
 disposition = "port"
-bead = "M2 or M3 flow port (design-v8.3, number to follow)"
+bead = "bhn-yxm1r.8"
 reason = "flow/flow, flow/rules and flow/activation contracts stay for flow.toml under O3 (c); the stage and gate-mode cases are rewritten"
 
 [[module]]
 path = "tests/test_flow_migration_contract.py"
 disposition = "retire"
+slice = "M5.7b"
 reason = "flow.migrate contract; removed with flow_migrate (M5.7b)"
 
 [[module]]
 path = "tests/test_flow_view_contract.py"
 disposition = "retire"
-reason = "PhaseView contract; flow contracts retire after M5"
+reason = "the PhaseView contract (flow/view) is deleted in M5.7h; the phase stays a field of the stage graph and is ported from flow/test_phase.py"
 
 [[module]]
 path = "tests/test_freecad_contracts.py"
@@ -2186,7 +2043,7 @@ reason = "merge queue ruleset"
 [[module]]
 path = "tests/test_manufacturing_findings_contract.py"
 disposition = "retire"
-reason = "hybrid-flow finding routing; flow dropped"
+reason = "the accepted_not_verified disposition names a sealed result bundle and its manifest sha256; seals and bundles are dropped"
 
 [[module]]
 path = "tests/test_mcp_pin.py"
@@ -2212,7 +2069,7 @@ reason = "a bought part by identity or designation survives in the generated par
 [[module]]
 path = "tests/test_phase_replay.py"
 disposition = "retire"
-reason = "tools/replay under the pinned legacy flow and hybrid profile; flow dropped"
+reason = "tools/replay replays freezes and issues over sealed versions; both are dropped"
 
 [[module]]
 path = "tests/test_pins.py"
@@ -2221,8 +2078,9 @@ reason = "pin and renovate checks"
 
 [[module]]
 path = "tests/test_policy_contract.py"
-disposition = "retire"
-reason = "rigor and commitment gates schema; gates live in gates.toml (§2)"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "the policy service stays under O3 (c): port the rigor values, a default or gate of auto needing its decision and a contribution adding rule lists and gate requirements; a commitment gate set to auto retires with commitments"
 
 [[module]]
 path = "tests/test_product_contract.py"

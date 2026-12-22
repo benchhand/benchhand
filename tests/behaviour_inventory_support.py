@@ -7,12 +7,20 @@
 The inventory table (`docs/migration/behaviour-inventory.toml`) gives every test module of the v8 migration one of
 three dispositions. `tests/test_behaviour_inventory.py` checks the table against what this module finds in the tree.
 Nothing here imports a test module or the code it tests; it reads source text with `ast` and walks the files.
+`docs/migration/v8-beads.toml` lists the beads a `port` row may name, apart from the table, so a row can't name a bead
+that exists only because the table declares it.
 
 What an import is. A test module imports a module when an `import` or `from ... import` statement of it, or of a
 helper module it imports from the test tree (`job_support.py`), names that module, or names a symbol that the
 package's `__init__.py` re-exports from it, or when a string constant in it is a dotted module path (a patch
 target, `importlib.import_module("...")`). Only explicit edges count, as in import-linter's contracts: a package
 initialiser that imports a deleted submodule does not make every user of the package a user of that submodule.
+
+What a deletion is. A `[[deleted]]` entry names the modules a slice of M5.7 removes. A name outside the project's
+packages (`yaml`) is an external package the slice drops; the entry's `import_roots` limit it to the test modules under
+those folders, because the dev tooling that parses CI workflows keeps PyYAML. An `assets` entry names a file the slice
+changes (`flags.yaml`): a test module whose text, or a helper's, names it depends on the slice. A row may also carry
+`slice` for a dependency no scan sees, such as a subprocess or a docs page.
 """
 
 from __future__ import annotations
@@ -210,10 +218,16 @@ PROJECT_PACKAGES = frozenset(
 
 @dataclass(frozen=True)
 class FileFacts:
-    """What one file says about its imports: the source modules it uses and the test-tree helpers it pulls in."""
+    """What one file says about its imports: the source modules it uses and the test-tree helpers it pulls in.
+
+    `externals` are the dotted names it imports from outside the project (`yaml`), and `text` is its source, which
+    the asset check searches.
+    """
 
     modules: frozenset[str]
     helpers: tuple[Path, ...]
+    externals: frozenset[str] = frozenset()
+    text: str = field(default="", compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -226,6 +240,7 @@ class Resolver:
     _reexports: dict[str, dict[str, str]] = field(default_factory=dict, compare=False, hash=False)
     _helpers: dict[tuple[Path, str], Path | None] = field(default_factory=dict, compare=False, hash=False)
     _files: dict[Path, FileFacts] = field(default_factory=dict, compare=False, hash=False)
+    _folders: dict[Path, tuple[Path, ...]] = field(default_factory=dict, compare=False, hash=False)
 
     def reexports(self, package: str) -> dict[str, str]:
         """`name -> dotted module` for every `from .sub import name` or `from pkg.sub import name` in an `__init__`."""
@@ -268,6 +283,10 @@ class Resolver:
                     break
         return found
 
+    def is_tool(self, path: Path) -> bool:
+        """Whether a helper sits in a folder of the pytest `pythonpath` (`tools/`), outside the test tree."""
+        return any(folder in path.parents for folder in self.helper_dirs)
+
     def helper_file(self, importer: Path, dotted: str) -> Path | None:
         """The test-tree helper (`job_support.py`) a name means: found beside the importer, above it or on pythonpath.
 
@@ -279,11 +298,22 @@ class Resolver:
         found = self._helpers[key]
         return None if found == importer else found
 
+    def _search_folders(self, folder: Path) -> tuple[Path, ...]:
+        """The folders a helper is looked for in from a folder: it and the folders above it up to the repo, then `pythonpath`."""
+        if folder not in self._folders:
+            above: list[Path] = []
+            current = folder
+            while self.repo == current or self.repo in current.parents:
+                above.append(current)
+                current = current.parent
+            self._folders[folder] = (*above, *self.helper_dirs)
+        return self._folders[folder]
+
     def _find_helper(self, importer: Path, parts: list[str]) -> Path | None:
         if parts[0] in PROJECT_PACKAGES:
             return None
-        for folder in (*importer.parents, *self.helper_dirs):
-            if self.repo not in (folder, *folder.parents) or parts[0] not in _entries(folder):
+        for folder in self._search_folders(importer.parent):
+            if parts[0] not in _entries(folder):
                 continue
             for end in range(len(parts), 0, -1):
                 rel = Path(*parts[:end])
@@ -318,16 +348,18 @@ def file_facts(resolver: Resolver, path: Path) -> FileFacts:
     """The facts of one file, read once."""
     cache = resolver._files
     if path not in cache:
-        names = mentioned_names(path.read_text(encoding="utf-8"), path)
+        text = path.read_text(encoding="utf-8")
+        names = mentioned_names(text, path)
         helpers = {h for n in names if (h := resolver.helper_file(path, n)) is not None}
-        cache[path] = FileFacts(frozenset(resolver.source_modules(names)), tuple(sorted(helpers)))
+        externals = {n for n in names if n.split(".")[0] not in PROJECT_PACKAGES}
+        modules = frozenset(resolver.source_modules(names))
+        cache[path] = FileFacts(modules, tuple(sorted(helpers)), frozenset(externals), text)
     return cache[path]
 
 
-def imported_modules(resolver: Resolver, path: Path) -> set[str]:
-    """Every source module a test file imports, through the helpers of the test tree it imports from."""
+def closure(resolver: Resolver, path: Path) -> Iterator[tuple[Path, FileFacts]]:
+    """A test file and every helper it imports from, each once, with its facts."""
     seen: set[Path] = set()
-    found: set[str] = set()
     pending = [path]
     while pending:
         current = pending.pop()
@@ -335,31 +367,111 @@ def imported_modules(resolver: Resolver, path: Path) -> set[str]:
             continue
         seen.add(current)
         facts = file_facts(resolver, current)
-        found |= facts.modules
+        yield current, facts
         pending.extend(facts.helpers)
-    return found
 
 
-def matches(module: str, prefixes: Iterable[str]) -> str | None:
-    """The first prefix that is the module or one of its parents, or `None`."""
-    for prefix in prefixes:
-        if module == prefix or module.startswith(prefix + "."):
-            return prefix
-    return None
+def imported_modules(resolver: Resolver, path: Path) -> set[str]:
+    """Every source module a test file imports, through the helpers of the test tree it imports from."""
+    return {module for _, facts in closure(resolver, path) for module in facts.modules}
 
 
-def deleted_imports(modules: Iterable[str], deleted: Iterable[str]) -> dict[str, str]:
-    """`module -> the deleted prefix it falls under` for each module of the iterable that code M5.7 deletes."""
-    prefixes = list(deleted)
-    hits = {m: p for m in modules if (p := matches(m, prefixes)) is not None}
-    return dict(sorted(hits.items()))
+# --- what M5.7 deletes --------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Deletion:
+    """One `[[deleted]]` entry: a slice of M5.7, the modules and assets it removes, and where a package import counts."""
+
+    slice: str
+    modules: tuple[str, ...]
+    assets: tuple[str, ...] = ()
+    import_roots: tuple[str, ...] = ()
+
+    def covers(self, relative: str) -> bool:
+        """Whether an import in this repo-relative file counts: in any file, or only in those under the named folders."""
+        return not self.import_roots or any(relative.startswith(root + "/") for root in self.import_roots)
+
+
+@dataclass(frozen=True, order=True)
+class Hit:
+    """A test module's dependence on a slice: what it imports or names, and the prefix or asset that ties it there."""
+
+    slice: str
+    subject: str
+    via: str
+    kind: str
+
+    def describe(self) -> str:
+        return (
+            f"{self.subject} (under {self.via})"
+            if self.kind == "import"
+            else f"{self.subject} (asset of {self.slice})"
+        )
+
+
+class DeletionIndex:
+    """The deletions of a table, looked up by a module name through its parents instead of a scan of every prefix."""
+
+    def __init__(self, deletions: Iterable[Deletion]) -> None:
+        self.deletions = tuple(deletions)
+        self._by_prefix = {module: d for d in self.deletions for module in d.modules}
+        self._assets = tuple((asset, d) for d in self.deletions for asset in d.assets)
+        self._owners: dict[str, tuple[str, Deletion] | None] = {}
+
+    def owner(self, module: str) -> tuple[str, Deletion] | None:
+        """The deleted prefix that is the module or one of its parents, with its entry, or `None`."""
+        if module not in self._owners:
+            self._owners[module] = self._find(module)
+        return self._owners[module]
+
+    def _find(self, module: str) -> tuple[str, Deletion] | None:
+        parts = module.split(".")
+        for end in range(len(parts), 0, -1):
+            prefix = ".".join(parts[:end])
+            if prefix in self._by_prefix:
+                return prefix, self._by_prefix[prefix]
+        return None
+
+    def hits(self, resolver: Resolver, relative: str) -> Iterator[Hit]:
+        """Each dependence of a test module, through its helpers, on a deleted module or a changed asset.
+
+        An import counts where the file that holds it is under the entry's `import_roots`: a generator under `tools/`
+        that keeps PyYAML is not a use of it by the tests that run the generator. An asset counts only in the test
+        module and in helpers of the test tree, not in the tools on `pythonpath`: a tool that reads the file changes
+        with the slice, and the tests that run it don't.
+        """
+        for helper, facts in closure(resolver, resolver.repo / relative):
+            where = helper.relative_to(resolver.repo).as_posix()
+            for name in sorted(facts.modules | facts.externals):
+                found = self.owner(name)
+                if found is not None and found[1].covers(where):
+                    yield Hit(found[1].slice, name, found[0], "import")
+            if resolver.is_tool(helper):
+                continue
+            for asset, deletion in self._assets:
+                if asset in facts.text:
+                    yield Hit(deletion.slice, asset, asset, "asset")
+
+    def touches(self, resolver: Resolver, relative: str) -> bool:
+        """Whether the module depends on any deletion; stops at the first."""
+        return next(self.hits(resolver, relative), None) is not None
+
+    def hit_set(self, resolver: Resolver, relative: str) -> list[Hit]:
+        return sorted(set(self.hits(resolver, relative)))
 
 
 # --- the table and its check ----------------------------------------------------------------------------------------
 
 TABLE_PATH = REPO_ROOT / "docs" / "migration" / "behaviour-inventory.toml"
+BEADS_PATH = REPO_ROOT / "docs" / "migration" / "v8-beads.toml"
 DISPOSITIONS = ("port", "retire", "keep")
-ROW_KEYS = frozenset({"path", "disposition", "bead", "reason"})
+ROW_KEYS = frozenset({"path", "disposition", "bead", "reason", "slice"})
+
+# A bead a row may name is a milestone of design-v8.2 section 14 (`M2.7`, `M5.7e`) or a bead of the task ledger
+# (`bhn-yxm1r.8`); a placeholder such as "number to follow" is neither.
+BEAD_ID = re.compile(r"M\d+\.\d+[a-z]?|bhn-[a-z0-9]+(?:\.[a-z0-9]+)*")
+LEDGER_ID = re.compile(r"bhn-[a-z0-9]+(?:\.[a-z0-9]+)*")
 
 
 @dataclass(frozen=True, order=True)
@@ -376,22 +488,59 @@ def load_table(path: Path = TABLE_PATH) -> dict[str, Any]:
         return tomllib.load(handle)
 
 
-def deleted_prefixes(table: dict[str, Any]) -> list[str]:
-    """Every module prefix the table lists as deleted by an M5.7 slice."""
-    return [m for entry in table.get("deleted", []) for m in entry["modules"]]
+def load_beads(path: Path = BEADS_PATH) -> dict[str, Any]:
+    return load_table(path)
 
 
-def derive_scope(repo: Path, resolver: Resolver, deleted: Iterable[str]) -> dict[str, str]:
-    """`test module -> why it is in scope`: `path` for the folders M1.2 names, `imports` for an import of deleted code."""
+def deletions(table: dict[str, Any]) -> list[Deletion]:
+    """The `[[deleted]]` entries of the table."""
+    return [
+        Deletion(
+            entry["slice"],
+            tuple(entry["modules"]),
+            tuple(entry.get("assets", ())),
+            tuple(entry.get("import_roots", ())),
+        )
+        for entry in table.get("deleted", [])
+    ]
+
+
+def derive_scope(repo: Path, resolver: Resolver, index: DeletionIndex) -> dict[str, str]:
+    """`test module -> why it is in scope`: `path` for the folders M1.2 names, `imports` for a dependence on a deletion."""
     scope = {path: "path" for path in path_scope(repo)}
-    prefixes = list(deleted)
     for path in test_modules_under(repo, IMPORT_SCOPE_ROOTS):
-        if path not in scope and deleted_imports(imported_modules(resolver, repo / path), prefixes):
+        if path not in scope and index.touches(resolver, path):
             scope[path] = "imports"
     return scope
 
 
-def _row_shape_problems(row: dict[str, Any], bead_ids: set[str]) -> Iterator[Problem]:
+def explicit_slices(row: dict[str, Any]) -> list[str]:
+    """The slices a row names itself, for a dependence no scan sees: a subprocess, a docs page."""
+    named = row.get("slice", [])
+    return [named] if isinstance(named, str) else list(named)
+
+
+def row_slices(index: DeletionIndex, resolver: Resolver, row: dict[str, Any]) -> list[str]:
+    """Every slice of M5.7 a row's module depends on: by import or asset, and by the row's own `slice`."""
+    found = (
+        {hit.slice for hit in index.hit_set(resolver, row["path"])}
+        if (resolver.repo / row["path"]).is_file()
+        else set()
+    )
+    return sorted(found | set(explicit_slices(row)))
+
+
+def slice_rows(repo: Path, table: dict[str, Any]) -> dict[str, list[str]]:
+    """`slice -> the rows' paths` the slice must port or retire before it deletes: what M5.7 reads to select its rows."""
+    resolver, index = make_resolver(repo), DeletionIndex(deletions(table))
+    selected: dict[str, list[str]] = {d.slice: [] for d in index.deletions}
+    for row in table.get("module", []):
+        for name in row_slices(index, resolver, row):
+            selected.setdefault(name, []).append(row["path"])
+    return {name: sorted(paths) for name, paths in selected.items()}
+
+
+def _row_shape_problems(row: dict[str, Any], bead_ids: set[str], slices: set[str]) -> Iterator[Problem]:
     path = row.get("path", "?")
     for key in sorted(set(row) - ROW_KEYS):
         yield Problem("row.unknown_key", path, key)
@@ -407,22 +556,25 @@ def _row_shape_problems(row: dict[str, Any], bead_ids: set[str]) -> Iterator[Pro
         yield Problem("retire.has_bead", path, bead)
     if bead and bead not in bead_ids:
         yield Problem("bead.unknown", path, bead)
+    for name in explicit_slices(row):
+        if name not in slices:
+            yield Problem("row.bad_slice", path, name)
 
 
 def _keep_problems(
-    repo: Path, resolver: Resolver, row: dict[str, Any], deleted: list[str]
+    repo: Path, resolver: Resolver, index: DeletionIndex, row: dict[str, Any]
 ) -> Iterator[Problem]:
-    """A keep row that imports a module M5.7 deletes: the module tests code v8 does not leave alone."""
+    """A keep row that imports a module M5.7 deletes: it tests code v8 does not leave alone.
+
+    A keep row that only names an asset a slice changes (`flags.yaml`) stays a keep row: the slice edits its path, and
+    `slice_rows` lists the row for that slice.
+    """
     path = row["path"]
     if row.get("disposition") != "keep" or not (repo / path).is_file():
         return
-    hits = deleted_imports(imported_modules(resolver, repo / path), deleted)
+    hits = [hit for hit in index.hit_set(resolver, path) if hit.kind == "import"]
     if hits:
-        yield Problem(
-            "keep.imports_deleted",
-            path,
-            "; ".join(f"{module} (under {prefix})" for module, prefix in hits.items()),
-        )
+        yield Problem("keep.imports_deleted", path, "; ".join(hit.describe() for hit in hits))
 
 
 def _coverage_problems(repo: Path, rows: list[dict[str, Any]], scope: dict[str, str]) -> Iterator[Problem]:
@@ -438,28 +590,45 @@ def _coverage_problems(repo: Path, rows: list[dict[str, Any]], scope: dict[str, 
         yield Problem("row.out_of_scope" if (repo / path).is_file() else "row.no_such_module", path)
 
 
-def _registry_problems(table: dict[str, Any], repo: Path, roots: list[Path]) -> Iterator[Problem]:
-    ids = [bead["id"] for bead in table.get("bead", [])]
+def _bead_problems(beads: dict[str, Any]) -> Iterator[Problem]:
+    entries = beads.get("bead", [])
+    ids = [bead["id"] for bead in entries]
     for dup in sorted({i for i in ids if ids.count(i) > 1}):
         yield Problem("bead.duplicate", dup)
+    for bead in entries:
+        if not BEAD_ID.fullmatch(bead["id"]):
+            yield Problem(
+                "bead.bad_id", bead["id"], "a milestone such as M2.7 or a ledger id such as bhn-yxm1r.8"
+            )
+        ledger = bead.get("ledger")
+        if ledger is not None and not LEDGER_ID.fullmatch(ledger):
+            yield Problem("bead.bad_ledger", bead["id"], ledger)
+
+
+def _deleted_problems(table: dict[str, Any], roots: list[Path], bead_ids: set[str]) -> Iterator[Problem]:
     for entry in table.get("deleted", []):
         for module in entry["modules"]:
-            if module_file(roots, module) is None:
+            external = module.split(".")[0] not in PROJECT_PACKAGES
+            if not external and module_file(roots, module) is None:
                 yield Problem("deleted.no_such_module", module, entry["slice"])
-        if entry["slice"] not in ids:
+        if entry["slice"] not in bead_ids:
             yield Problem("bead.unknown", entry["slice"], "deleted entry")
 
 
-def check_inventory(repo: Path, table: dict[str, Any]) -> list[Problem]:
-    """Every way the table disagrees with the tree under `repo`; an empty list means they agree."""
+def check_inventory(repo: Path, table: dict[str, Any], beads: dict[str, Any]) -> list[Problem]:
+    """Every way the table disagrees with the tree under `repo`; an empty list means they agree.
+
+    `beads` is the separate mapping of the beads a row may name (`v8-beads.toml`).
+    """
     resolver = make_resolver(repo)
-    deleted = deleted_prefixes(table)
+    index = DeletionIndex(deletions(table))
     rows = table.get("module", [])
-    bead_ids = {bead["id"] for bead in table.get("bead", [])}
-    scope = derive_scope(repo, resolver, deleted)
-    problems = list(_registry_problems(table, repo, list(resolver.roots)))
+    bead_ids = {bead["id"] for bead in beads.get("bead", [])}
+    slices = {d.slice for d in index.deletions}
+    scope = derive_scope(repo, resolver, index)
+    problems = [*_bead_problems(beads), *_deleted_problems(table, list(resolver.roots), bead_ids)]
     for row in rows:
-        problems.extend(_row_shape_problems(row, bead_ids))
-        problems.extend(_keep_problems(repo, resolver, row, deleted))
+        problems.extend(_row_shape_problems(row, bead_ids, slices))
+        problems.extend(_keep_problems(repo, resolver, index, row))
     problems.extend(_coverage_problems(repo, rows, scope))
     return sorted(problems)
