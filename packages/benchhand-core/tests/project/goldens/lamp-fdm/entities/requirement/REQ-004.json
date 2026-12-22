@@ -1,0 +1,1 @@
+{"criteria":"Static analysis at worst-case pose shows required margin per project review.","key":"REQ-004","priority":"must","rationale":"Avoid excessive sag or structural failure in normal use.","schema":"benchhand.requirement/1","text":"The structure shall support a 0.8 kg head at full horizontal reach."}

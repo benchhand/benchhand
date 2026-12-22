@@ -57,6 +57,8 @@ WriteableBuffer = "WriteableBuffer"
 PN = "PN"
 Pn = "Pn"
 pn = "pn"
+# `BA` is the part revision after `AZ` (project/manifest.py, next_rev).
+BA = "BA"
 # `loca` is a TrueType table tag (providers/kernel/tests/kernel/_font.py).
 loca = "loca"
 # `ded` is a process code in contracts/record/product.tsp.
