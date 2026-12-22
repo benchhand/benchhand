@@ -1,0 +1,1 @@
+{"axis":[0,1,0],"child":"head","key":"j-003","nominal":0,"origin":[360,0,40],"parent":"upper-link","range":[-45,45],"schema":"benchhand.joint/1","type":"revolute"}

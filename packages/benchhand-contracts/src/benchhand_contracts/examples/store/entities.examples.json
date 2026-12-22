@@ -5,23 +5,218 @@
       "schema_id": "https://benchhand.dev/contracts/store/entities.schema.json",
       "valid": [
         {
-          "LMP-0001/engraving": "LMP",
-          "LMP-0001/text_size": 8,
-          "LMP-0004/wall": {
-            "value": 2.4,
-            "min": 1.6,
-            "max": 4
+          "schema": "benchhand.parameter/1",
+          "key": "LMP-0004/wall",
+          "value": 2.4,
+          "min": 1.6,
+          "max": 4
+        },
+        {
+          "schema": "benchhand.input/1",
+          "key": "LMP-0001/font_path",
+          "input": "font"
+        },
+        {
+          "schema": "benchhand.hints.fdm/1",
+          "key": "LMP-0001/fdm",
+          "orientation": "as-modelled"
+        },
+        {
+          "schema": "benchhand.stage/1",
+          "key": "concept",
+          "order": 1,
+          "id": "concept",
+          "title": "Concept",
+          "guides": {},
+          "outputs": []
+        },
+        {
+          "schema": "benchhand.requirement/1",
+          "key": "REQ-009",
+          "raw": "not a table"
+        },
+        {
+          "schema": "benchhand.material/1",
+          "key": "petg",
+          "name": "PETG",
+          "density_g_cm3": 1.27,
+          "fdm": {
+            "schema": "benchhand.material.fdm/1",
+            "nozzle_c": [
+              230,
+              250
+            ],
+            "bed_c": [
+              70,
+              90
+            ],
+            "enclosure": "none"
           }
         }
       ],
       "invalid": [
         {
           "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/schema",
+          "instance": {
+            "key": "LMP-0004/wall",
+            "value": 2.4,
+            "min": 1.6,
+            "max": 4
+          }
+        },
+        {
+          "example": 0,
           "mutation": "wrong-type",
-          "pointer": "",
-          "instance": [
-            "not-an-object"
-          ]
+          "pointer": "/schema",
+          "instance": {
+            "schema": 12345,
+            "key": "LMP-0004/wall",
+            "value": 2.4,
+            "min": 1.6,
+            "max": 4
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/schema",
+          "instance": {
+            "key": "LMP-0001/font_path",
+            "input": "font"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/schema",
+          "instance": {
+            "schema": 12345,
+            "key": "LMP-0001/font_path",
+            "input": "font"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/schema",
+          "instance": {
+            "key": "LMP-0001/fdm",
+            "orientation": "as-modelled"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/schema",
+          "instance": {
+            "schema": 12345,
+            "key": "LMP-0001/fdm",
+            "orientation": "as-modelled"
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/schema",
+          "instance": {
+            "key": "concept",
+            "order": 1,
+            "id": "concept",
+            "title": "Concept",
+            "guides": {},
+            "outputs": []
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/schema",
+          "instance": {
+            "schema": 12345,
+            "key": "concept",
+            "order": 1,
+            "id": "concept",
+            "title": "Concept",
+            "guides": {},
+            "outputs": []
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "remove-property",
+          "pointer": "/schema",
+          "instance": {
+            "key": "REQ-009",
+            "raw": "not a table"
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "schema": "benchhand.requirement/1",
+            "key": "REQ-009",
+            "raw": "not a table",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "wrong-type",
+          "pointer": "/schema",
+          "instance": {
+            "schema": 12345,
+            "key": "REQ-009",
+            "raw": "not a table"
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "remove-property",
+          "pointer": "/schema",
+          "instance": {
+            "key": "petg",
+            "name": "PETG",
+            "density_g_cm3": 1.27,
+            "fdm": {
+              "schema": "benchhand.material.fdm/1",
+              "nozzle_c": [
+                230,
+                250
+              ],
+              "bed_c": [
+                70,
+                90
+              ],
+              "enclosure": "none"
+            }
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "wrong-type",
+          "pointer": "/schema",
+          "instance": {
+            "schema": 12345,
+            "key": "petg",
+            "name": "PETG",
+            "density_g_cm3": 1.27,
+            "fdm": {
+              "schema": "benchhand.material.fdm/1",
+              "nozzle_c": [
+                230,
+                250
+              ],
+              "bed_c": [
+                70,
+                90
+              ],
+              "enclosure": "none"
+            }
+          }
         }
       ]
     }

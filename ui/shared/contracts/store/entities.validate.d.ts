@@ -4,3 +4,10 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validateEntityKindSchema: ValidateFunction;
+export declare const validateEntityHintsSchema: ValidateFunction;
+export declare const validateEntityMaterialProcessSchema: ValidateFunction;
+export declare const validateEntityKey: ValidateFunction;
+export declare const validateEntityFields: ValidateFunction;
+export declare const validateEntityRaw: ValidateFunction;
+export declare const validateEntityMaterialProcess: ValidateFunction;

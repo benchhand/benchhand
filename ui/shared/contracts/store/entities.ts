@@ -2,8 +2,102 @@
 // Source: contracts/store/entities.tsp
 
 /**
- * Provisional: one kind's entities, by id, each as its project file holds it. Its bytes are RFC 8785 canonical JSON. The kinds and their ids: requirements (REQ-nnn), decisions (DR-nnn, the front matter with body), parts (PN, the part.toml keys less the tables split out below), parameters (PN/name), inputs (PN/param, the input name it binds), hints (PN/process), drawings (PN/drawing), load_cases (PN/id), subassemblies, occurrences, joints and kit_lines (their ids), materials, machines, interfaces (IF-nnn), stages (their id, with order, the 1-based place of the stage in flow.toml), transitions (from→to) and flow (the other top-level tables of flow.toml, by name). A table that isn't a table, or an array whose items aren't tables with an id, stays whole in its parent entity. A value is kept as the file holds it, whether or not it meets its project contract: the save checks judge it (design-v8.7 §2, representable or not)
+ * Provisional: one entity document, in RFC 8785 bytes. schema names the entity's kind, benchhand.<kind>/1, and key its id; the path is entities/<kind>/<key>.json. The fields are the entity's table as its project file holds it, whether or not the table meets its project contract: a representable but wrong file still saves, and the save checks judge it (design-v8.7 §2, representable or not). A value the fields can't carry, one that isn't a table or a table that holds a name the document reserves (schema, key, raw, and order for a stage or body for a decision), is whole under raw instead. A process's data has a schema id of its own: a part's [hints.<process>] is the hints entity PN/<process>, benchhand.hints.<process>/1, and a material's [<id>.<process>] sub-table nests in the material as {schema: benchhand.material.<process>/1, ...fields}, or {schema, raw} for one the fields can't carry
  */
-export interface EntityDocument {
+export type EntityDocument = EntityFields | EntityRaw;
+/**
+ * An entity whose table the document carries as its fields, so it holds no raw. A stage has order, its place, and a decision body, its Markdown; an input binding has input
+ */
+export type EntityFields = {
+  schema: EntityKindSchema | EntityHintsSchema;
+  key: EntityKey;
+  /**
+   * Never here, as the model's not says: a value under raw is an EntityRaw
+   */
+  raw?: {
+    [k: string]: unknown;
+  };
+  /**
+   * A stage's 1-based place in flow.toml; for any other kind, a field of its table
+   */
+  order?: {
+    [k: string]: unknown;
+  };
+  /**
+   * A decision's Markdown, below its front matter; for any other kind, a field of its table
+   */
+  body?: {
+    [k: string]: unknown;
+  };
+  /**
+   * The [build.inputs] name an input binding binds, as the file holds it; for any other kind, a field of its table
+   */
+  input?: {
+    [k: string]: unknown;
+  };
+  [k: string]: unknown;
+};
+/**
+ * The schema id of every entity kind but hints, by its key: requirement (REQ-nnn) and decision (DR-nnn, its front matter with body, the Markdown below it); part (PN, the part.toml keys less the tables split out as entities of their own), parameter (PN/name; value holds a short form, and the long form's value, min and max are fields), input (PN/param, with input, the [build.inputs] name it binds), drawing (PN/drawing) and load_case (PN/id); subassembly, occurrence, joint and kit_line (their ids), and assembly (each other top-level name of assembly.toml and assembly/*.toml, by name); material and machine (their ids); interface (IF-nnn); stage (its id, with order, its 1-based place in flow.toml), transition (from→to) and flow (each other top-level table of flow.toml, by name). What can't be split stays whole where it is: a part's parameters, inputs, hints or drawing that isn't a table, and a hints table under a name that isn't a process id, stay in the part; a [[load_case]] array whose items aren't all tables with a string id stays in the part, a [[stages]] or [[transitions]] array whose items aren't all tables with string ids (id; from and to) is the flow entity of its name, and an assembly table of entries that isn't a table is the assembly entity of its name
+ */
+export type EntityKindSchema =
+  | "benchhand.requirement/1"
+  | "benchhand.decision/1"
+  | "benchhand.part/1"
+  | "benchhand.parameter/1"
+  | "benchhand.input/1"
+  | "benchhand.drawing/1"
+  | "benchhand.load_case/1"
+  | "benchhand.subassembly/1"
+  | "benchhand.occurrence/1"
+  | "benchhand.joint/1"
+  | "benchhand.kit_line/1"
+  | "benchhand.assembly/1"
+  | "benchhand.material/1"
+  | "benchhand.machine/1"
+  | "benchhand.interface/1"
+  | "benchhand.stage/1"
+  | "benchhand.transition/1"
+  | "benchhand.flow/1";
+/**
+ * The schema id of a hints entity, PN/<process>: the part's hints for one process, typed by that process's plugin. A process with no plugin keeps its table as the file holds it
+ */
+export type EntityHintsSchema = string;
+/**
+ * An entity's id, which names its document's path below entities/<kind>/ with .json added. Each /-separated segment is a file or folder name: not empty, not . or .., not .git in any case, and no NUL. A key that can't be one is save.invalid
+ */
+export type EntityKey = string;
+/**
+ * An entity whose value the fields can't carry: raw holds it whole. A stage keeps its order and a decision its body beside it
+ */
+export type EntityRaw = {
+  schema: EntityKindSchema | EntityHintsSchema;
+  key: EntityKey;
+  raw: unknown;
+  /**
+   * A stage's 1-based place in flow.toml
+   */
+  order?: number;
+  /**
+   * A decision's Markdown, below its front matter
+   */
+  body?: string;
+};
+/**
+ * The schema id of a material's process sub-table, [<id>.<process>], typed by that process's plugin
+ */
+export type EntityMaterialProcessSchema = string;
+export type EntityMaterialProcess = {
+  [k: string]: unknown;
+};
+
+export interface EntityMaterialProcess1 {
+  schema: EntityMaterialProcessSchema;
+  /**
+   * The sub-table whole, when its fields can't be carried beside schema
+   */
+  raw?: {
+    [k: string]: unknown;
+  };
   [k: string]: unknown;
 }

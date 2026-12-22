@@ -2,22 +2,30 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Entity derivation: the project files of a capture as one canonical JSON document per entity kind, keyed by entity
-id (design-v8.7 §§2, 3; contract ``store/entities``; bead bhn-gp6tx.5).
+"""Entity derivation: a capture's project files as one entity document each (design-v8.7 §§2, 3; design-v4 §3;
+contract ``store/entities``; bead bhn-gp6tx.5). The documents' shape is
+:mod:`benchhand_core.project.entity_documents`.
 
-The loaders of M1.4 read and judge each file. A file the loader can't give a document for is unrepresentable, and so
-is a value that RFC 8785 can't hold exactly: an integer beyond ±(2^53 - 1), a NaN or an infinity, or a TOML date or
-time, which JSON has no form for [C-58]. Two entities that share a kind and an id are unrepresentable too. Each is a
+A capture maps each captured project-relative path to its bytes, the blobs the save took. Derivation reads only
+those bytes: the loaders of M1.4 run on a private folder that holds just the captured project files, so a file on
+disk that the capture left out, a split assembly file included, is never read.
+
+The loaders read and judge each file. A file the loader can't give a document for is unrepresentable, and so is a
+value RFC 8785 can't hold exactly: an integer beyond ±(2^53 - 1), a NaN or an infinity, or a TOML date or time,
+which JSON has no form for [C-58]. So are two entities with one path and a key that can't be a path. Each is a
 ``save.invalid`` finding at the file, and nothing is derived. A file that parses but breaks its contract is
 representable: its entities are kept as the file holds them, and its findings are returned for the save to record.
 
-The value check runs over every parsed document before any entity is derived, so nothing is hashed for a project
-that holds such a value."""
+A preflight parses every captured project file, ``benchhand.toml`` included, and checks every value before any
+loader runs. The settings loader fingerprints ``benchhand.toml`` with a sha256 as it reads it, so nothing is hashed
+for a capture that fails the preflight."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Collection, Iterator
+import tempfile
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -25,7 +33,18 @@ from typing import Any
 from benchhand_contracts import Finding
 
 from benchhand_core.config.lines import KeyPath, key_positions, locate
-from benchhand_core.project.assembly import ASSEMBLY_DIR, ASSEMBLY_FILE, load_assembly
+from benchhand_core.project.assembly import is_assembly_file, load_assembly
+from benchhand_core.project.entity_documents import (
+    KINDS,
+    Collector,
+    Entity,
+    envelope,
+    hints,
+    input_binding,
+    is_process_id,
+    material,
+    parameter,
+)
 from benchhand_core.project.load import (
     DECISIONS_DIR,
     FLOW_FILE,
@@ -43,86 +62,59 @@ from benchhand_core.project.load import (
     load_part,
     load_requirements,
 )
-from benchhand_core.project.read import read_text
-from benchhand_core.project.settings import load_project_settings
-from benchhand_core.project.toml import SAVE_INVALID
+from benchhand_core.project.read import TOML_CAP_BYTES, decode, read_text
+from benchhand_core.project.settings import CONFIG_FILE, load_project_settings
+from benchhand_core.project.toml import SAVE_INVALID, parse_toml
 from benchhand_core.record.finding import error
 
 MAX_EXACT_INTEGER = 2**53 - 1
 """The largest integer magnitude RFC 8785 holds exactly: its numbers are IEEE 754 doubles (I-JSON)."""
 
-KINDS = (
-    "requirements",
-    "decisions",
-    "parts",
-    "parameters",
-    "inputs",
-    "hints",
-    "drawings",
-    "load_cases",
-    "subassemblies",
-    "occurrences",
-    "joints",
-    "kit_lines",
-    "materials",
-    "machines",
-    "interfaces",
-    "stages",
-    "transitions",
-    "flow",
-)
-"""Every entity kind, one document each; a kind with no entity is an empty document."""
-
 _KEYED_FILES = {
-    REQUIREMENTS_FILE: ("requirements", load_requirements),
-    MATERIALS_FILE: ("materials", load_materials),
-    INTERFACES_FILE: ("interfaces", load_interfaces),
-    MACHINES_FILE: ("machines", load_machines),
+    REQUIREMENTS_FILE: ("requirement", load_requirements),
+    MATERIALS_FILE: ("material", load_materials),
+    INTERFACES_FILE: ("interface", load_interfaces),
+    MACHINES_FILE: ("machine", load_machines),
 }
-_PART_TABLES = {"parameters": "parameters", "inputs": "inputs", "hints": "hints"}
+_PART_TABLES = {"parameters": ("parameter", parameter), "inputs": ("input", input_binding)}
 _ASSEMBLY_TABLES = {
-    "subassembly": "subassemblies",
-    "occurrence": "occurrences",
-    "joint": "joints",
-    "kit": "kit_lines",
+    "subassembly": "subassembly",
+    "occurrence": "occurrence",
+    "joint": "joint",
+    "kit": "kit_line",
 }
 
 
 @dataclass(frozen=True)
 class Entities:
-    """A capture's entities: ``kinds`` maps each of ``KINDS`` to its entities by id. ``settings`` is what
-    ``benchhand.toml`` parsed to, ``parts`` every part's PN, and ``findings`` the contract failures of files that
-    parsed, which the save records."""
+    """A capture's entities, by their path below ``entities/``. ``settings`` is what ``benchhand.toml`` parsed to,
+    every value as the file holds it, and ``findings`` the contract failures of files that parsed, which the save records."""
 
-    kinds: dict[str, dict[str, Any]]
+    entities: dict[str, Entity]
     settings: dict[str, Any]
     findings: tuple[Finding, ...]
 
+    def of_kind(self, kind: str) -> dict[str, dict[str, Any]]:
+        """The documents of ``kind``, by key."""
+        return {entity.key: entity.document for entity in self.entities.values() if entity.kind == kind}
+
     @property
     def parts(self) -> list[str]:
-        return sorted(self.kinds["parts"])
+        return sorted(self.of_kind("part"))
 
 
 @dataclass(frozen=True)
 class Unrepresentable:
-    """A capture that can't be one document per key: each finding says where, and nothing was derived or hashed."""
+    """A capture that can't be a version: each finding says where, and nothing was derived. When the preflight
+    refused it, a parse error or a value RFC 8785 can't hold, nothing was hashed either."""
 
     findings: tuple[Finding, ...]
 
 
-@dataclass(frozen=True)
-class _Parsed:
-    """One project file as it parsed: its path and document."""
-
-    path: str
-    document: dict[str, Any]
-
-
 @dataclass
 class _Loads:
-    """What the loaders gave for a capture: the documents by file, and every finding of a file that parsed."""
+    """What the loaders gave: the documents by file, the refusals, and every finding of a file that parsed."""
 
-    parsed: list[_Parsed] = field(default_factory=list)
     refusals: list[Finding] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     bodies: dict[str, str] = field(default_factory=dict)
@@ -134,45 +126,83 @@ class _Loads:
         self.findings.extend(loaded.findings)
         if loaded.body is not None:
             self.bodies[loaded.path] = loaded.body
-        documents = loaded.documents or {loaded.path: loaded.document}
-        self.parsed.extend(_Parsed(path, document) for path, document in documents.items())
         return loaded.document
 
 
-def derive_entities(root: Path, sources: Collection[str]) -> Entities | Unrepresentable:
-    """The entities of the project at ``root``, read from the files of ``sources``, the capture's project-relative
-    paths. A file the capture doesn't hold is absent, so its entities are none."""
+def derive_entities(capture: Mapping[str, bytes]) -> Entities | Unrepresentable:
+    """The entities of the capture: each captured project-relative path with its bytes. A path the capture doesn't
+    hold is absent, so its entities are none. A path that isn't a normalised relative one is a caller's error."""
+    project_files = {path: capture[path] for path in sorted(capture) if _is_project_file(path)}
+    checked = {path: _preflight(path, data) for path, data in project_files.items()}
+    refusals = [finding for found, _ in checked.values() for finding in found]
+    if refusals:
+        return Unrepresentable(tuple(refusals))
+    settings = checked[CONFIG_FILE][1] if CONFIG_FILE in checked else None
+    with _view(project_files) as root:
+        return _derive(root, list(project_files), settings or {})
+
+
+def _is_project_file(relative: str) -> bool:
+    """Whether a loader reads the project file ``relative``."""
+    return relative == CONFIG_FILE or is_assembly_file(relative) or _loader(relative) is not None
+
+
+@contextmanager
+def _view(files: Mapping[str, bytes]) -> Iterator[Path]:
+    """A private folder that holds exactly ``files``, for the loaders to read, removed afterwards."""
+    with tempfile.TemporaryDirectory(prefix="benchhand-entities-") as folder:
+        root = Path(folder)
+        for relative, data in files.items():
+            target = root.joinpath(*_segments(relative))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        yield root
+
+
+def _segments(relative: str) -> tuple[str, ...]:
+    """The folder names and file name of ``relative``. A capture holds only paths of files below the project
+    folder, so one that can't be is the caller's error."""
+    parts = tuple(relative.split("/"))
+    if any(part in ("", ".", "..") or "\0" in part for part in parts):
+        raise ValueError(f"{relative!r} isn't a normalised project-relative path")
+    return parts
+
+
+def _derive(root: Path, sources: list[str], settings: dict[str, Any]) -> Entities | Unrepresentable:
     loads = _Loads()
-    settings = loads.take(load_project_settings(root))
     documents = _documents(root, sources, loads)
     if loads.refusals:
         return Unrepresentable(tuple(loads.refusals))
-    out_of_domain = [finding for parsed in loads.parsed for finding in _domain_findings(root, parsed)]
-    if out_of_domain:
-        return Unrepresentable(tuple(out_of_domain))
-    collector = _Collector(root, loads.bodies)
+    loads.take(load_project_settings(root))
+    if loads.refusals:
+        return Unrepresentable(tuple(loads.refusals))
+    collector = Collector(lambda path, keys: _line(root, path, keys))
     for path, document in documents:
-        _derive(collector, path, document)
-    if collector.repeats:
-        return Unrepresentable(tuple(collector.repeats))
-    return Entities(collector.kinds, settings or {}, tuple(loads.findings))
+        _derive_file(collector, loads, path, document)
+    collector.check_folders()
+    if collector.refusals:
+        return Unrepresentable(tuple(collector.refusals))
+    return Entities(dict(sorted(collector.entities.items())), settings, tuple(loads.findings))
 
 
-def _documents(root: Path, sources: Collection[str], loads: _Loads) -> list[tuple[str, dict[str, Any]]]:
-    """Each captured project file's document, by the path the derivation keys its kind by: the assembly's files load
-    as one, under ``assembly.toml``."""
+def _documents(root: Path, sources: list[str], loads: _Loads) -> list[tuple[str, dict[str, Any]]]:
+    """Each project file's document, by its path. The assembly's files load as one, so the loader refuses an id
+    two of them define, and each file's own document gives its entities."""
     documents: list[tuple[str, dict[str, Any] | None]] = []
-    for relative in sorted(sources):
+    for relative in sources:
         loader = _loader(relative)
         if loader is not None:
             documents.append((relative, loads.take(loader(root))))
-    if any(_is_assembly(relative) for relative in sources):
-        documents.append((ASSEMBLY_FILE, loads.take(load_assembly(root))))
+    if any(is_assembly_file(relative) for relative in sources):
+        assembly = load_assembly(root)
+        if loads.take(assembly) is not None:
+            documents.extend(sorted(assembly.documents.items()))
     return [(path, document) for path, document in documents if document is not None]
 
 
 def _loader(relative: str) -> Callable[[Path], Loaded[Any]] | None:
-    """The loader of the project file ``relative``, or ``None`` for a file that holds no entity."""
+    """The loader of the project file ``relative``, or ``None`` for a file that holds no entity. The assembly's
+    files load together."""
     if relative in _KEYED_FILES:
         return _KEYED_FILES[relative][1]
     if relative == FLOW_FILE:
@@ -193,78 +223,99 @@ def _part_number(relative: str) -> str | None:
     return None
 
 
-def _is_assembly(relative: str) -> bool:
-    parts = PurePosixPath(relative).parts
-    return relative == ASSEMBLY_FILE or (
-        len(parts) == 2 and parts[0] == ASSEMBLY_DIR and relative.endswith(".toml")
-    )
-
-
-def _derive(collector: _Collector, path: str, document: dict[str, Any]) -> None:
+def _derive_file(collector: Collector, loads: _Loads, path: str, document: dict[str, Any]) -> None:
     if path in _KEYED_FILES:
         kind = _KEYED_FILES[path][0]
         for key, value in document.items():
-            collector.add(kind, key, value, path, (key,))
+            built = material(key, value) if kind == "material" else envelope(kind, key, value)
+            collector.add(Entity(kind, key, built), path, (key,))
         return
     pn = _part_number(path)
     if pn is not None:
         _derive_part(collector, path, pn, document)
     elif path == FLOW_FILE:
         _derive_flow(collector, document)
-    elif path == ASSEMBLY_FILE:
-        _derive_assembly(collector, document)
+    elif is_assembly_file(path):
+        _derive_assembly(collector, path, document)
     else:
-        _derive_decision(collector, path, document)
+        _derive_decision(collector, path, document, loads.bodies.get(path, ""))
 
 
-def _derive_part(collector: _Collector, path: str, pn: str, document: dict[str, Any]) -> None:
-    """A part's own keys as its ``parts`` entity, less the tables that are entities of their own, ``PN/<key>``."""
+def _derive_part(collector: Collector, path: str, pn: str, document: dict[str, Any]) -> None:
+    """A part's own keys as its ``part`` entity, less the tables that are entities of their own, ``PN/<name>``."""
     part: dict[str, Any] = {}
     for key, value in document.items():
         if key in _PART_TABLES and isinstance(value, dict):
+            kind, build = _PART_TABLES[key]
             for name, entry in value.items():
-                collector.add(_PART_TABLES[key], f"{pn}/{name}", entry, path, (key, name))
+                collector.add(Entity(kind, f"{pn}/{name}", build(f"{pn}/{name}", entry)), path, (key, name))
+        elif key == "hints" and isinstance(value, dict):
+            kept = _derive_hints(collector, path, pn, value)
+            if kept:
+                part[key] = kept
         elif key == "drawing" and isinstance(value, dict):
-            collector.add("drawings", f"{pn}/drawing", value, path, (key,))
+            collector.add(
+                Entity("drawing", f"{pn}/drawing", envelope("drawing", f"{pn}/drawing", value)), path, (key,)
+            )
         elif key == "load_case" and _with_ids(value, "id"):
             for index, entry in enumerate(value):
-                collector.add("load_cases", f"{pn}/{entry['id']}", entry, path, (key, index))
+                case = f"{pn}/{entry['id']}"
+                collector.add(
+                    Entity("load_case", case, envelope("load_case", case, entry)), path, (key, index)
+                )
         else:
             part[key] = value
-    collector.add("parts", pn, part, path, ())
+    collector.add(Entity("part", pn, envelope("part", pn, part)), path, ())
 
 
-def _derive_flow(collector: _Collector, document: dict[str, Any]) -> None:
-    """``[[stages]]`` by id with ``order``, its 1-based place; ``[[transitions]]`` by ``from→to``; the other tables
-    of ``flow.toml`` by name."""
+def _derive_hints(collector: Collector, path: str, pn: str, tables: dict[str, Any]) -> dict[str, Any]:
+    """Each hints table under a process id as the entity ``PN/<process>``; the others, kept for the part."""
+    kept: dict[str, Any] = {}
+    for process, value in tables.items():
+        if is_process_id(process):
+            key = f"{pn}/{process}"
+            collector.add(Entity("hints", key, hints(key, process, value)), path, ("hints", process))
+        else:
+            kept[process] = value
+    return kept
+
+
+def _derive_flow(collector: Collector, document: dict[str, Any]) -> None:
+    """``[[stages]]`` by id with ``order``, its 1-based place; ``[[transitions]]`` by ``from→to``; the other
+    top-level names of ``flow.toml`` by name."""
     for key, value in document.items():
         if key == "stages" and _with_ids(value, "id"):
             for index, stage in enumerate(value):
-                collector.add("stages", stage["id"], stage | {"order": index + 1}, FLOW_FILE, (key, index))
+                built = envelope("stage", stage["id"], stage, order=index + 1)
+                collector.add(Entity("stage", stage["id"], built), FLOW_FILE, (key, index))
         elif key == "transitions" and _with_ids(value, "from", "to"):
             for index, move in enumerate(value):
-                collector.add("transitions", f"{move['from']}→{move['to']}", move, FLOW_FILE, (key, index))
+                name = f"{move['from']}→{move['to']}"
+                collector.add(
+                    Entity("transition", name, envelope("transition", name, move)), FLOW_FILE, (key, index)
+                )
         else:
-            collector.add("flow", key, value, FLOW_FILE, (key,))
+            collector.add(Entity("flow", key, envelope("flow", key, value)), FLOW_FILE, (key,))
 
 
-def _derive_assembly(collector: _Collector, document: dict[str, Any]) -> None:
-    """The keyed tables of the merged assembly. The loader refuses an id two files define, so each is one entity."""
-    for table, kind in _ASSEMBLY_TABLES.items():
-        entries = document.get(table)
-        if isinstance(entries, dict):
-            for key, value in entries.items():
-                collector.add(kind, key, value, ASSEMBLY_FILE, (table, key))
+def _derive_assembly(collector: Collector, path: str, document: dict[str, Any]) -> None:
+    """The keyed tables of one assembly file, and each other top-level name as an ``assembly`` entity."""
+    for table, value in document.items():
+        kind = _ASSEMBLY_TABLES.get(table)
+        if kind is not None and isinstance(value, dict):
+            for key, entry in value.items():
+                collector.add(Entity(kind, key, envelope(kind, key, entry)), path, (table, key))
+        else:
+            collector.add(Entity("assembly", table, envelope("assembly", table, value)), path, (table,))
 
 
-def _derive_decision(collector: _Collector, path: str, document: dict[str, Any]) -> None:
+def _derive_decision(collector: Collector, path: str, document: dict[str, Any], body: str) -> None:
     decision_id = document.get("id")
     if not isinstance(decision_id, str):
         collector.refuse(path, ("id",), f"{path} names no decision id, so its decision can't be keyed")
         return
-    collector.add(
-        "decisions", decision_id, document | {"body": collector.bodies.get(path, "")}, path, ("id",)
-    )
+    built = envelope("decision", decision_id, document, body=body)
+    collector.add(Entity("decision", decision_id, built), path, ("id",))
 
 
 def _with_ids(value: Any, *names: str) -> bool:
@@ -274,42 +325,43 @@ def _with_ids(value: Any, *names: str) -> bool:
     )
 
 
-class _Collector:
-    """The entities by kind, and a ``save.invalid`` finding at each place that repeats a kind's id."""
-
-    def __init__(self, root: Path, bodies: dict[str, str]) -> None:
-        self.root = root
-        self.bodies = bodies
-        self.kinds: dict[str, dict[str, Any]] = {kind: {} for kind in KINDS}
-        self.repeats: list[Finding] = []
-        self._origins: dict[tuple[str, str], str] = {}
-
-    def add(self, kind: str, key: str, value: Any, path: str, keys: KeyPath) -> None:
-        first = self._origins.setdefault((kind, key), path)
-        if key in self.kinds[kind]:
-            message = (
-                f"{path} defines {kind} entity {key} again (first in {first}), so it can't be one document"
-            )
-            self.refuse(path, keys, message, subject=key)
-            return
-        self.kinds[kind][key] = value
-
-    def refuse(self, path: str, keys: KeyPath, message: str, *, subject: str | None = None) -> None:
-        line = _line(self.root, path, keys)
-        self.repeats.append(error(SAVE_INVALID, path, message, line=line, subject=subject))
+def _preflight(path: str, data: bytes) -> tuple[list[Finding], dict[str, Any] | None]:
+    """The project file ``path`` parsed from its captured bytes, with a ``save.invalid`` finding for a parse error
+    or for each value RFC 8785 can't hold. A file the loader refuses before it parses, past the cap, empty, or a
+    decision with no front matter, is the loader's to name."""
+    if not data or len(data) > TOML_CAP_BYTES:
+        return [], None
+    text = decode(path, data)
+    if isinstance(text, Finding):
+        return [text], None
+    offset = 0
+    if path.endswith(".md"):
+        match = FRONT_MATTER.match(text)
+        if match is None:
+            return [], None
+        text, offset = match["front"], 1
+    parsed = parse_toml(path, text, line_offset=offset)
+    if isinstance(parsed, Finding):
+        return [parsed], None
+    return _domain_findings(path, text, offset, parsed), parsed
 
 
-def _domain_findings(root: Path, parsed: _Parsed) -> Iterator[Finding]:
-    """A ``save.invalid`` finding for each value of ``parsed`` that RFC 8785 can't hold."""
-    for keys, reason in _out_of_domain(parsed.document, ()):
-        key = _toml_key(keys)
-        yield error(
+def _domain_findings(path: str, text: str, offset: int, parsed: dict[str, Any]) -> list[Finding]:
+    """A ``save.invalid`` finding for each value of ``parsed`` that RFC 8785 can't hold, at its line."""
+    out_of_domain = list(_out_of_domain(parsed, ()))
+    if not out_of_domain:
+        return []
+    positions = key_positions(text)
+    return [
+        error(
             SAVE_INVALID,
-            parsed.path,
-            f"{key} in {parsed.path} is {reason}, so no version can be saved",
-            line=_line(root, parsed.path, keys),
-            subject=_subject(parsed.path, keys),
+            path,
+            f"{_toml_key(keys)} in {path} is {reason}, so no version can be saved",
+            line=None if (found := locate(positions, keys)) is None else found.line + offset,
+            subject=_subject(path, keys),
         )
+        for keys, reason in out_of_domain
+    ]
 
 
 def _out_of_domain(node: Any, keys: KeyPath) -> Iterator[tuple[KeyPath, str]]:
@@ -351,7 +403,7 @@ def _subject(path: str, keys: KeyPath) -> str | None:
     binding or hints, the part's PN for its other keys, and the id of a keyed file's entry."""
     pn = _part_number(path)
     if pn is not None:
-        if len(keys) >= 2 and keys[0] in _PART_TABLES:
+        if len(keys) >= 2 and keys[0] in (*_PART_TABLES, "hints"):
             return f"{pn}/{keys[1]}"
         return pn
     if path in _KEYED_FILES and keys:
@@ -374,4 +426,4 @@ def _line(root: Path, path: str, keys: KeyPath) -> int | None:
     return None if found is None else found.line + offset
 
 
-__all__ = ["KINDS", "Entities", "Unrepresentable", "derive_entities"]
+__all__ = ["KINDS", "Entities", "Entity", "Unrepresentable", "derive_entities"]

@@ -742,12 +742,6 @@ bead = "M5.7h"
 reason = "the validation step through the chain stays; its seal contract fixtures go with the dead contracts"
 
 [[module]]
-path = "packages/benchhand-core/tests/project/test_version_documents.py"
-disposition = "keep"
-bead = "M2.4"
-reason = "new v8 test module: lamp-fdm's entity goldens, the manifest's parser and input hashes, part revisions, and save.invalid for a value RFC 8785 can't hold"
-
-[[module]]
 path = "packages/benchhand-core/tests/recheck/test_git.py"
 disposition = "retire"
 reason = "recheck/ is dropped after M5 (§13, M5.7c): the seal stamp has no v8 entity"

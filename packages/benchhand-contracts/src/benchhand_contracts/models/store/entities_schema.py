@@ -3,16 +3,184 @@
 
 from __future__ import annotations
 
+from enum import Enum
+from typing import Annotated, Any
+from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
-from pydantic import ConfigDict
 
 
-class EntityDocument(ContractModel):
+class EntityKindSchema(Enum):
     """
-    Provisional: one kind's entities, by id, each as its project file holds it. Its bytes are RFC 8785 canonical JSON. The kinds and their ids: requirements (REQ-nnn), decisions (DR-nnn, the front matter with body), parts (PN, the part.toml keys less the tables split out below), parameters (PN/name), inputs (PN/param, the input name it binds), hints (PN/process), drawings (PN/drawing), load_cases (PN/id), subassemblies, occurrences, joints and kit_lines (their ids), materials, machines, interfaces (IF-nnn), stages (their id, with order, the 1-based place of the stage in flow.toml), transitions (from→to) and flow (the other top-level tables of flow.toml, by name). A table that isn't a table, or an array whose items aren't tables with an id, stays whole in its parent entity. A value is kept as the file holds it, whether or not it meets its project contract: the save checks judge it (design-v8.7 §2, representable or not)
+    The schema id of every entity kind but hints, by its key: requirement (REQ-nnn) and decision (DR-nnn, its front matter with body, the Markdown below it); part (PN, the part.toml keys less the tables split out as entities of their own), parameter (PN/name; value holds a short form, and the long form's value, min and max are fields), input (PN/param, with input, the [build.inputs] name it binds), drawing (PN/drawing) and load_case (PN/id); subassembly, occurrence, joint and kit_line (their ids), and assembly (each other top-level name of assembly.toml and assembly/*.toml, by name); material and machine (their ids); interface (IF-nnn); stage (its id, with order, its 1-based place in flow.toml), transition (from→to) and flow (each other top-level table of flow.toml, by name). What can't be split stays whole where it is: a part's parameters, inputs, hints or drawing that isn't a table, and a hints table under a name that isn't a process id, stay in the part; a [[load_case]] array whose items aren't all tables with a string id stays in the part, a [[stages]] or [[transitions]] array whose items aren't all tables with string ids (id; from and to) is the flow entity of its name, and an assembly table of entries that isn't a table is the assembly entity of its name
+    """
+
+    benchhand_requirement_1 = "benchhand.requirement/1"
+    benchhand_decision_1 = "benchhand.decision/1"
+    benchhand_part_1 = "benchhand.part/1"
+    benchhand_parameter_1 = "benchhand.parameter/1"
+    benchhand_input_1 = "benchhand.input/1"
+    benchhand_drawing_1 = "benchhand.drawing/1"
+    benchhand_load_case_1 = "benchhand.load_case/1"
+    benchhand_subassembly_1 = "benchhand.subassembly/1"
+    benchhand_occurrence_1 = "benchhand.occurrence/1"
+    benchhand_joint_1 = "benchhand.joint/1"
+    benchhand_kit_line_1 = "benchhand.kit_line/1"
+    benchhand_assembly_1 = "benchhand.assembly/1"
+    benchhand_material_1 = "benchhand.material/1"
+    benchhand_machine_1 = "benchhand.machine/1"
+    benchhand_interface_1 = "benchhand.interface/1"
+    benchhand_stage_1 = "benchhand.stage/1"
+    benchhand_transition_1 = "benchhand.transition/1"
+    benchhand_flow_1 = "benchhand.flow/1"
+
+
+class EntityFields(ContractModel):
+    """
+    An entity whose table the document carries as its fields, so it holds no raw. A stage has order, its place, and a decision body, its Markdown; an input binding has input
     """
 
     model_config = ConfigDict(
-        title="EntityDocument",
         populate_by_name=True,
     )
+    schema_: Annotated[
+        EntityKindSchema
+        | Annotated[str, StringConstraints(pattern=r"^benchhand\.hints\.[a-z][a-z0-9_]*/1$")],
+        Field(alias="schema"),
+    ]
+    key: Annotated[str, Field(pattern="^[^/\\u0000]+(/[^/\\u0000]+)*$")]
+    """
+    An entity's id, which names its document's path below entities/<kind>/ with .json added. Each /-separated segment is a file or folder name: not empty, not . or .., not .git in any case, and no NUL. A key that can't be one is save.invalid
+    """
+    raw: Any | None = None
+    """
+    Never here, as the model's not says: a value under raw is an EntityRaw
+    """
+    order: Any | None = None
+    """
+    A stage's 1-based place in flow.toml; for any other kind, a field of its table
+    """
+    body: Any | None = None
+    """
+    A decision's Markdown, below its front matter; for any other kind, a field of its table
+    """
+    input: Any | None = None
+    """
+    The [build.inputs] name an input binding binds, as the file holds it; for any other kind, a field of its table
+    """
+
+
+class EntityRaw(ContractModel):
+    """
+    An entity whose value the fields can't carry: raw holds it whole. A stage keeps its order and a decision its body beside it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    schema_: Annotated[
+        EntityKindSchema
+        | Annotated[str, StringConstraints(pattern=r"^benchhand\.hints\.[a-z][a-z0-9_]*/1$")],
+        Field(alias="schema"),
+    ]
+    key: Annotated[str, Field(pattern="^[^/\\u0000]+(/[^/\\u0000]+)*$")]
+    """
+    An entity's id, which names its document's path below entities/<kind>/ with .json added. Each /-separated segment is a file or folder name: not empty, not . or .., not .git in any case, and no NUL. A key that can't be one is save.invalid
+    """
+    raw: Any
+    order: Annotated[int | None, Field(ge=1, le=2147483647)] = None
+    """
+    A stage's 1-based place in flow.toml
+    """
+    body: str | None = None
+    """
+    A decision's Markdown, below its front matter
+    """
+
+
+class EntityMaterialProcess1(ContractModel):
+    """
+    A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw when they can't be carried
+    """
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    schema_: Annotated[str, Field(alias="schema", pattern="^benchhand\\.material\\.[a-z][a-z0-9_]*/1$")]
+    """
+    The schema id of a material's process sub-table, [<id>.<process>], typed by that process's plugin
+    """
+    raw: Any | None = None
+    """
+    The sub-table whole, when its fields can't be carried beside schema
+    """
+
+
+class EntityMaterialProcess2(ContractModel):
+    """
+    A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw when they can't be carried
+    """
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    schema_: Annotated[str, Field(alias="schema", pattern="^benchhand\\.material\\.[a-z][a-z0-9_]*/1$")]
+    """
+    The schema id of a material's process sub-table, [<id>.<process>], typed by that process's plugin
+    """
+    raw: Any
+    """
+    The sub-table whole, when its fields can't be carried beside schema
+    """
+
+
+class EntityMaterialProcess(RootModel[EntityMaterialProcess1 | EntityMaterialProcess2]):
+    root: EntityMaterialProcess1 | EntityMaterialProcess2
+    """
+    A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw when they can't be carried
+    """
+
+
+class EntityDocument(RootModel[EntityFields | EntityRaw]):
+    root: Annotated[
+        EntityFields | EntityRaw,
+        Field(
+            examples=[
+                {
+                    "schema": "benchhand.parameter/1",
+                    "key": "LMP-0004/wall",
+                    "value": 2.4,
+                    "min": 1.6,
+                    "max": 4,
+                },
+                {"schema": "benchhand.input/1", "key": "LMP-0001/font_path", "input": "font"},
+                {"schema": "benchhand.hints.fdm/1", "key": "LMP-0001/fdm", "orientation": "as-modelled"},
+                {
+                    "schema": "benchhand.stage/1",
+                    "key": "concept",
+                    "order": 1,
+                    "id": "concept",
+                    "title": "Concept",
+                    "guides": {},
+                    "outputs": [],
+                },
+                {"schema": "benchhand.requirement/1", "key": "REQ-009", "raw": "not a table"},
+                {
+                    "schema": "benchhand.material/1",
+                    "key": "petg",
+                    "name": "PETG",
+                    "density_g_cm3": 1.27,
+                    "fdm": {
+                        "schema": "benchhand.material.fdm/1",
+                        "nozzle_c": [230, 250],
+                        "bed_c": [70, 90],
+                        "enclosure": "none",
+                    },
+                },
+            ],
+            title="EntityDocument",
+        ),
+    ]
+    """
+    Provisional: one entity document, in RFC 8785 bytes. schema names the entity's kind, benchhand.<kind>/1, and key its id; the path is entities/<kind>/<key>.json. The fields are the entity's table as its project file holds it, whether or not the table meets its project contract: a representable but wrong file still saves, and the save checks judge it (design-v8.7 §2, representable or not). A value the fields can't carry, one that isn't a table or a table that holds a name the document reserves (schema, key, raw, and order for a stage or body for a decision), is whole under raw instead. A process's data has a schema id of its own: a part's [hints.<process>] is the hints entity PN/<process>, benchhand.hints.<process>/1, and a material's [<id>.<process>] sub-table nests in the material as {schema: benchhand.material.<process>/1, ...fields}, or {schema, raw} for one the fields can't carry
+    """

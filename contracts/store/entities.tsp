@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The entity documents, .benchhand/version/entities/<kind>.json in every version commit (design-v8.7 §§2, 3;
-// bead bhn-gp6tx.5). A named save derives one document per entity kind from the project files, keyed by entity id.
+// The entity documents, .benchhand/version/entities/<kind>/<key>.json in every version commit (design-v8.7 §§2, 3;
+// design-v4 §3, Entity JSON; bead bhn-gp6tx.5). A named save derives one document per entity from the captured
+// project files; a key with / becomes a path, so the parameter LMP-0001/radius is entities/parameter/LMP-0001/radius.json.
 
 import "@typespec/json-schema";
 
@@ -13,18 +14,209 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.dev/contracts/store/entities/")
 namespace Store.Entities;
 
-/** Provisional: one kind's entities, by id, each as its project file holds it. Its bytes are RFC 8785 canonical JSON. The kinds and their ids: requirements (REQ-nnn), decisions (DR-nnn, the front matter with body), parts (PN, the part.toml keys less the tables split out below), parameters (PN/name), inputs (PN/param, the input name it binds), hints (PN/process), drawings (PN/drawing), load_cases (PN/id), subassemblies, occurrences, joints and kit_lines (their ids), materials, machines, interfaces (IF-nnn), stages (their id, with order, the 1-based place of the stage in flow.toml), transitions (from→to) and flow (the other top-level tables of flow.toml, by name). A table that isn't a table, or an array whose items aren't tables with an id, stays whole in its parent entity. A value is kept as the file holds it, whether or not it meets its project contract: the save checks judge it (design-v8.7 §2, representable or not) */
+/** Provisional: one entity document, in RFC 8785 bytes. schema names the entity's kind, benchhand.<kind>/1, and key its id; the path is entities/<kind>/<key>.json. The fields are the entity's table as its project file holds it, whether or not the table meets its project contract: a representable but wrong file still saves, and the save checks judge it (design-v8.7 §2, representable or not). A value the fields can't carry, one that isn't a table or a table that holds a name the document reserves (schema, key, raw, and order for a stage or body for a decision), is whole under raw instead. A process's data has a schema id of its own: a part's [hints.<process>] is the hints entity PN/<process>, benchhand.hints.<process>/1, and a material's [<id>.<process>] sub-table nests in the material as {schema: benchhand.material.<process>/1, ...fields}, or {schema, raw} for one the fields can't carry */
 @summary("EntityDocument")
 @id("https://benchhand.dev/contracts/store/entities.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
-model EntityDocument is Record<unknown>;
+union EntityDocument {
+  EntityFields,
+  EntityRaw,
+}
+
+/** The schema id of every entity kind but hints, by its key: requirement (REQ-nnn) and decision (DR-nnn, its front matter with body, the Markdown below it); part (PN, the part.toml keys less the tables split out as entities of their own), parameter (PN/name; value holds a short form, and the long form's value, min and max are fields), input (PN/param, with input, the [build.inputs] name it binds), drawing (PN/drawing) and load_case (PN/id); subassembly, occurrence, joint and kit_line (their ids), and assembly (each other top-level name of assembly.toml and assembly/*.toml, by name); material and machine (their ids); interface (IF-nnn); stage (its id, with order, its 1-based place in flow.toml), transition (from→to) and flow (each other top-level table of flow.toml, by name). What can't be split stays whole where it is: a part's parameters, inputs, hints or drawing that isn't a table, and a hints table under a name that isn't a process id, stay in the part; a [[load_case]] array whose items aren't all tables with a string id stays in the part, a [[stages]] or [[transitions]] array whose items aren't all tables with string ids (id; from and to) is the flow entity of its name, and an assembly table of entries that isn't a table is the assembly entity of its name */
+union EntityKindSchema {
+  "benchhand.requirement/1",
+  "benchhand.decision/1",
+  "benchhand.part/1",
+  "benchhand.parameter/1",
+  "benchhand.input/1",
+  "benchhand.drawing/1",
+  "benchhand.load_case/1",
+  "benchhand.subassembly/1",
+  "benchhand.occurrence/1",
+  "benchhand.joint/1",
+  "benchhand.kit_line/1",
+  "benchhand.assembly/1",
+  "benchhand.material/1",
+  "benchhand.machine/1",
+  "benchhand.interface/1",
+  "benchhand.stage/1",
+  "benchhand.transition/1",
+  "benchhand.flow/1",
+}
+
+/** The schema id of a hints entity, PN/<process>: the part's hints for one process, typed by that process's plugin. A process with no plugin keeps its table as the file holds it */
+@pattern("^benchhand\\.hints\\.[a-z][a-z0-9_]*/1$")
+scalar EntityHintsSchema extends string;
+
+/** The schema id of a material's process sub-table, [<id>.<process>], typed by that process's plugin */
+@pattern("^benchhand\\.material\\.[a-z][a-z0-9_]*/1$")
+scalar EntityMaterialProcessSchema extends string;
+
+/** An entity's id, which names its document's path below entities/<kind>/ with .json added. Each /-separated segment is a file or folder name: not empty, not . or .., not .git in any case, and no NUL. A key that can't be one is save.invalid */
+@pattern("^[^/\\u0000]+(/[^/\\u0000]+)*$")
+@extension("not", #{ pattern: "(^|/)(\\.{1,2}|[.][Gg][Ii][Tt])(/|$)" })
+scalar EntityKey extends string;
+
+/** An entity whose table the document carries as its fields, so it holds no raw. A stage has order, its place, and a decision body, its Markdown; an input binding has input */
+@extension("not", #{ required: #["raw"] })
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ properties: #{ schema: #{ `const`: "benchhand.stage/1" } } },
+      then: #{
+        required: #["order"],
+        properties: #{ order: #{ type: "integer", minimum: 1 } },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ schema: #{ `const`: "benchhand.decision/1" } } },
+      then: #{
+        required: #["body"],
+        properties: #{ body: #{ type: "string" } },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ schema: #{ `const`: "benchhand.input/1" } } },
+      then: #{ required: #["input"] },
+    },
+    #{
+      `if`: #{ properties: #{ schema: #{ `const`: "benchhand.material/1" } } },
+      then: #{
+        patternProperties: #{
+          `^[a-z][a-z0-9_]*$`: #{
+            `if`: #{ type: "object" },
+            then: #{
+              $ref: "entities.schema.json#/$defs/EntityMaterialProcess",
+            },
+          },
+        },
+      },
+    }
+  ]
+)
+model EntityFields {
+  schema: EntityKindSchema | EntityHintsSchema;
+  key: EntityKey;
+
+  /** Never here, as the model's not says: a value under raw is an EntityRaw */
+  raw?: unknown;
+
+  /** A stage's 1-based place in flow.toml; for any other kind, a field of its table */
+  order?: unknown;
+
+  /** A decision's Markdown, below its front matter; for any other kind, a field of its table */
+  body?: unknown;
+
+  /** The [build.inputs] name an input binding binds, as the file holds it; for any other kind, a field of its table */
+  input?: unknown;
+
+  ...Record<unknown>;
+}
+
+/** An entity whose value the fields can't carry: raw holds it whole. A stage keeps its order and a decision its body beside it */
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ properties: #{ schema: #{ `const`: "benchhand.stage/1" } } },
+      then: #{ required: #["order"] },
+      `else`: #{ not: #{ required: #["order"] } },
+    },
+    #{
+      `if`: #{ properties: #{ schema: #{ `const`: "benchhand.decision/1" } } },
+      then: #{ required: #["body"] },
+      `else`: #{ not: #{ required: #["body"] } },
+    }
+  ]
+)
+model EntityRaw {
+  schema: EntityKindSchema | EntityHintsSchema;
+  key: EntityKey;
+  raw: unknown;
+
+  /** A stage's 1-based place in flow.toml */
+  @minValue(1)
+  order?: int32;
+
+  /** A decision's Markdown, below its front matter */
+  body?: string;
+}
+
+/** A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw when they can't be carried */
+@extension(
+  "oneOf",
+  #[
+    #{ not: #{ required: #["raw"] } },
+    #{ required: #["raw"], maxProperties: 2 }
+  ]
+)
+model EntityMaterialProcess {
+  schema: EntityMaterialProcessSchema;
+
+  /** The sub-table whole, when its fields can't be carried beside schema */
+  raw?: unknown;
+
+  ...Record<unknown>;
+}
 
 @@example(
   EntityDocument,
   #{
-    `LMP-0001/engraving`: "LMP",
-    `LMP-0001/text_size`: 8,
-    `LMP-0004/wall`: #{ value: 2.4, min: 1.6, max: 4 },
+    schema: "benchhand.parameter/1",
+    key: "LMP-0004/wall",
+    value: 2.4,
+    min: 1.6,
+    max: 4,
+  }
+);
+
+@@example(
+  EntityDocument,
+  #{ schema: "benchhand.input/1", key: "LMP-0001/font_path", input: "font" }
+);
+
+@@example(
+  EntityDocument,
+  #{
+    schema: "benchhand.hints.fdm/1",
+    key: "LMP-0001/fdm",
+    orientation: "as-modelled",
+  }
+);
+
+@@example(
+  EntityDocument,
+  #{
+    schema: "benchhand.stage/1",
+    key: "concept",
+    order: 1,
+    id: "concept",
+    title: "Concept",
+    guides: #{},
+    outputs: #[],
+  }
+);
+
+@@example(
+  EntityDocument,
+  #{ schema: "benchhand.requirement/1", key: "REQ-009", raw: "not a table" }
+);
+
+@@example(
+  EntityDocument,
+  #{
+    schema: "benchhand.material/1",
+    key: "petg",
+    name: "PETG",
+    density_g_cm3: 1.27,
+    fdm: #{
+      schema: "benchhand.material.fdm/1",
+      nozzle_c: #[230, 250],
+      bed_c: #[70, 90],
+      enclosure: "none",
+    },
   }
 );
