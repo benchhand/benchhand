@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 114 (59 planned, 49 proposed, 6 dropped). CLI commands: 35 (6 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
+MCP tools: 114 (59 planned, 49 proposed, 6 dropped). CLI commands: 37 (8 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -86,7 +86,7 @@ MCP tools: 114 (59 planned, 49 proposed, 6 dropped). CLI commands: 35 (6 built, 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
 | [mcp-server](#mcp-server) | MCP server | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 3 |
-| [cli-app](#cli-app) | The benchhand CLI | cli | `containers.md:cli` | partial | baseline | `packages/benchhand` | 0 | 4 |
+| [cli-app](#cli-app) | The benchhand CLI | cli | `containers.md:cli` | partial | baseline | `packages/benchhand` | 0 | 6 |
 | [project-session](#project-session) | Project session | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 0 |
 | [env-doctor](#env-doctor) | Environment doctor | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 1 | 2 |
 | [setup](#setup) | Setup and the managed FreeCAD install | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 0 | 1 |
@@ -662,6 +662,8 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand config list` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py#config_list` |
 | `benchhand config get` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py#config_get` |
 | `benchhand config set` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py#config_set` |
+| `benchhand recovered list` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/recovered.py#recovered_list` |
+| `benchhand recovered clear` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/recovered.py#recovered_clear` |
 | `benchhand policy get` | [gate-policy](#gate-policy) | planned | P3 | `policy.get` | read | admin | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md#7-cli-d1` |
@@ -1699,7 +1701,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand`
 - Contracts: –
 - MCP tools: –
-- CLI: `benchhand version`, `benchhand config list`, `benchhand config get`, `benchhand config set`
+- CLI: `benchhand version`, `benchhand config list`, `benchhand config get`, `benchhand config set`, `benchhand recovered list`, `benchhand recovered clear`
 - Depends on: –
 - ADRs: ADR-0001
 - Evidence: `packages/benchhand/src/benchhand/cli/app.py`

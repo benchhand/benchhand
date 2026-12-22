@@ -102,6 +102,14 @@ EXCLUDED: dict[str, str] = {
     "benchhand-contracts/src/benchhand_contracts/models/tool/audit_schema.py": (
         "generated from the audit tool's contract, which quotes a flow code in its own text; spec 001 doesn't own it"
     ),
+    **dict.fromkeys(
+        (
+            "benchhand-contracts/src/benchhand_contracts/models/store/intent_schema.py",
+            "benchhand-contracts/src/benchhand_contracts/models/store/slot_schema.py",
+            "benchhand-contracts/src/benchhand_contracts/models/store/recovered_schema.py",
+        ),
+        "generated from a write plan's store contract, whose plan kind flow.loop_back names the operation, not a code",
+    ),
 }
 
 EMITTERS = (SOURCE / "flow", SOURCE / "tools" / "flow_migrate.py")

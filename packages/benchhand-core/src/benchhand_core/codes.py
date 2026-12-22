@@ -203,7 +203,17 @@ _OWN: Mapping[str, str] = {
     # store: the version store's records and worktree state (design-v8.7 §§3, 9)
     "gc.root_unreadable": "a root of the store, the worktree list, a live worktree's id file or a ref, can't be read, so the sweep deleted nothing",
     "store.format_unknown": "a record declares a format version this benchhand doesn't read, so nothing was changed",
+    "store.record_invalid": "a record of benchhand's own declares a known format and breaks its shape, so nothing was changed",
     "worktree.gone_cleared": "git no longer has a worktree, so benchhand cleared that worktree's state refs",
+    # write plans: multi-file writes with their slots under .benchhand/recovered/ (design-v8.7 §5 Write plans)
+    "recovered.target_missing": "recovered clear names neither one plan nor --all, or both, so nothing is deleted",
+    "write.checkout_changed": "git's HEAD names another ref or commit than when the plan started, so --resume moves nothing; --abort still runs",
+    "write.conflict": "a path holds bytes that are neither the plan's start nor its goal, so it isn't moved, and the plan stays interrupted",
+    "write.cross_device": "a path is on another filesystem than .benchhand/, so it can't be moved aside, and nothing moved",
+    "write.interrupted": "a write plan was interrupted in this worktree; it is finished with --resume or --abort, and nothing else writes until then",
+    "write.not_interrupted": "no write plan is interrupted in this worktree, so there is nothing to replay",
+    "write.recovered": "a slot holds bytes an editor wrote through a file it had open before benchhand moved it, and it is kept",
+    "write.result_recorded": "the interrupted plan already stored its reply, so it is only finished with --resume, and --abort changes nothing",
     # codes of other families
     "evidence.version_unbuilt": "a version is not built, or its manifest can't be read",
     "freecad.absent": "no supported FreeCAD is found: no override, no managed install and none on PATH",
