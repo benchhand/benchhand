@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Shared setup of the build-check tests: the lamp-fdm fixture's parts through the production loaders, a flow file
-from TOML text, and a stub FDM process that expects two checks of each of its parts."""
+"""Shared setup of the build-check tests: the lamp-fdm fixture's parts and assembly through the production loaders, a
+flow file from TOML text, and a stub FDM process that expects two checks of each of its parts."""
 
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ from pathlib import Path
 
 from benchhand_contracts.models.project.flow_schema import FlowFile
 from benchhand_contracts.models.project.part_schema import PartFile
-from benchhand_core.checks.expected import CheckRegistry
+from benchhand_core.checks.expected import CheckRegistry, Record
+from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.load import FLOW, judge, load_part
 
 LAMP_FDM = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "lamp-fdm"
@@ -27,15 +28,28 @@ def lamp_parts() -> dict[str, PartFile]:
     return {pn: each.model for pn, each in loaded.items() if each.model is not None}
 
 
+def lamp_record() -> Record:
+    """lamp-fdm's parts and its assembly, with the revolute head tilt J-003 and six occurrences."""
+    assembly = load_assembly(LAMP_FDM)
+    assert assembly.model is not None, assembly.findings
+    return Record(lamp_parts(), assembly.model)
+
+
 def flow(text: str) -> FlowFile:
     loaded = judge("flow.toml", text, FLOW)
     assert loaded.model is not None, loaded.findings
     return loaded.model
 
 
-def lamp_flow() -> FlowFile:
-    """lamp-fdm's own flow.toml, through the production loader."""
-    return flow((LAMP_FDM / "flow.toml").read_text(encoding="utf-8"))
+def lamp_flow(*, leave: str | None = None) -> FlowFile:
+    """lamp-fdm's own flow.toml, through the production loader, with the entry ``leave`` taken out of its
+    ``[build]`` list."""
+    text = (LAMP_FDM / "flow.toml").read_text(encoding="utf-8")
+    if leave is not None:
+        entry = f'  "{leave}",\n'
+        assert entry in text
+        text = text.replace(entry, "")
+    return flow(text)
 
 
 def build_list(*entries: str, release: tuple[str, ...] = ("outputs_present",)) -> FlowFile:

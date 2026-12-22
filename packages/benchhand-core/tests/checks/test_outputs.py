@@ -8,7 +8,9 @@ Ports the made-part cases of flow/test_record_reconcile.py: every output present
 from __future__ import annotations
 
 import hashlib
+import io
 import os
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -91,15 +93,51 @@ def test_a_build_whose_step_for_one_part_is_removed_fails_outputs_present_with_o
     assert checked.report == {"missing": ["step/LMP-0004.step"]}
 
 
-def test_an_empty_file_and_a_folder_in_place_of_a_file_are_not_bytes(tmp_path: Path) -> None:
+def around_open(
+    monkeypatch: pytest.MonkeyPatch, role: Path, before: Callable[[], None], after: Callable[[], None]
+) -> None:
+    """Runs ``before`` just before the check opens ``role`` and ``after`` just after, whichever open it calls."""
+    real = {"os": os.open, "io": io.open}
+
+    def hooked(kind: str) -> Callable[..., Any]:
+        def call(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if isinstance(path, int) or Path(path) != role:
+                return real[kind](path, *args, **kwargs)
+            before()
+            try:
+                return real[kind](path, *args, **kwargs)
+            finally:
+                after()
+
+        return call
+
+    monkeypatch.setattr(os, "open", hooked("os"))
+    monkeypatch.setattr(io, "open", hooked("io"))
+
+
+def test_a_folder_in_place_of_a_file_is_not_bytes(tmp_path: Path) -> None:
     plan = core_outputs(lamp_parts())
     root = tree(tmp_path, plan)
-    (root / "report" / "report.pdf").write_bytes(b"")
     (root / "env" / "lock.txt").unlink()
     (root / "env" / "lock.txt").mkdir()
     checked = outputs_present(plan, root)
     assert checked.reason == "output.missing"
-    assert checked.report == {"missing": ["report/report.pdf", "env/lock.txt"]}
+    assert checked.report == {"missing": ["env/lock.txt"]}
+
+
+def test_an_empty_file_is_not_bytes_though_bytes_replace_it_once_the_check_has_it_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = (PlannedOutput("report/report.pdf", "project"),)
+    root = tree(tmp_path, plan)
+    role = root / "report" / "report.pdf"
+    role.write_bytes(b"")
+    replacement = root / "report" / "report.pdf.new"
+    replacement.write_bytes(b"a report written after the check opened the empty one")
+    around_open(monkeypatch, role, lambda: None, lambda: os.replace(replacement, role))
+    checked = outputs_present(plan, root)
+    assert checked.report == {"missing": ["report/report.pdf"]}
+    assert role.stat().st_size > 0
 
 
 def test_a_role_replaced_after_the_check_opens_it_records_the_sha256_and_size_of_the_bytes_it_read(
@@ -137,10 +175,29 @@ def test_a_role_replaced_after_the_check_opens_it_records_the_sha256_and_size_of
     assert role.read_bytes() != read
 
 
-def test_a_fifo_in_place_of_a_role_is_not_bytes_and_does_not_block(tmp_path: Path) -> None:
-    plan = core_outputs(lamp_parts())
+def test_a_fifo_swapped_in_after_the_role_was_a_file_is_not_bytes_though_a_file_is_back_once_it_is_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = (PlannedOutput("env/lock.txt", "project"),)
     root = tree(tmp_path, plan)
-    (root / "env" / "lock.txt").unlink()
-    os.mkfifo(root / "env" / "lock.txt")
+    role = root / "env" / "lock.txt"
+    replacement = root / "env" / "lock.txt.new"
+    writer: list[int] = []
+    real_open = os.open
+
+    def to_fifo() -> None:
+        # A writer holds the FIFO while the check opens it, so an open that blocks returns rather than hangs.
+        role.unlink()
+        os.mkfifo(role)
+        writer.append(real_open(role, os.O_RDWR | os.O_NONBLOCK))
+        os.write(writer[0], b"bytes through the fifo")
+
+    def back_to_a_file() -> None:
+        os.close(writer[0])
+        replacement.write_bytes(b"a lock file put back after the open")
+        os.replace(replacement, role)
+
+    around_open(monkeypatch, role, to_fifo, back_to_a_file)
     checked = outputs_present(plan, root)
     assert checked.report == {"missing": ["env/lock.txt"]}
+    assert role.is_file()

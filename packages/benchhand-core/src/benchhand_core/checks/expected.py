@@ -13,10 +13,14 @@ A pair may be declared inapplicable, with the reason. Only such a pair may end `
 matching in :mod:`benchhand_core.checks.matching` turns any other ``not_applicable`` into ``unknown``.
 
 A check whose implementation is deferred to a later bead is still expected, so it can't drop out of the aggregate in
-silence. Each one in :data:`DEFERRED` gives one pair on :data:`PROJECT` when the design declares it applicable to
-every build (``cad.document``, §22) or its milestone's list names it; with no result it is ``unknown`` with
-``check.not_built``. A made part whose process has no registered plugin gives one pair named after the process, such
-as ``fdm`` on the part, which ``fdm.*`` names; with no result it is ``unknown`` with ``process.unsupported`` (§2).
+silence. Each one in :data:`DEFERRED` gives one pair on :data:`PROJECT` when the loaded record makes it applicable, as
+§2 Expected set derives it, whatever the lists say: ``joint_sweep`` for a revolute or prismatic joint,
+``no_interference`` for two or more placed solids, ``fea.*`` for a made part with load cases, ``drawing.sheet`` for
+one with a ``[drawing]`` table, and ``cad.document`` and the release's own checks for every build. A list may still
+add one the record doesn't make applicable. With no result the pair is ``unknown`` with ``check.not_built``, or with
+``check.excluded`` when its list leaves it out. A made part whose process has no registered plugin gives one pair named
+after the process, such as ``fdm`` on the part, which an entry of that process's family, such as ``fdm.*``, names;
+with no result it is ``unknown`` with ``process.unsupported`` (§2).
 
 Later beads add their checks to :data:`CORE` (a scene pair, a joint's side), take them out of :data:`DEFERRED`, and
 register process plugins in ``processes``; the expected set needs no other change."""
@@ -28,6 +32,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from benchhand_contracts.models.process.check_result_schema import CheckResultMilestone
+from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectJointType
 from benchhand_contracts.models.project.flow_schema import FlowFile
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
 
@@ -37,6 +42,7 @@ __all__ = [
     "OUTPUTS_PRESENT",
     "PROJECT",
     "Parts",
+    "Record",
     "CheckRegistry",
     "Deferred",
     "ExpectedPair",
@@ -52,6 +58,17 @@ PROJECT = "project"
 OUTPUTS_PRESENT = "outputs_present"
 
 Parts = Mapping[str, PartFile]
+
+
+@dataclass(frozen=True)
+class Record:
+    """The loaded record a build plans from: its ``parts`` by part number and its merged ``assembly``, None when the
+    project has no assembly file."""
+
+    parts: Parts
+    assembly: AssemblyFile | None
+
+
 # What a process plugin expects of one made part, before dispatch: its check ids (design-v8.7 §6, ``expected``).
 ProcessChecks = Callable[[PartFile], Sequence[str]]
 # Why a pair can't get a result from this build: its check isn't built yet, or its part's process has no plugin.
@@ -116,33 +133,67 @@ def _outputs_present(parts: Parts) -> list[ExpectedPair]:
 CORE: tuple[Callable[[Parts], list[ExpectedPair]], ...] = (_readback, _mass_target, _outputs_present)
 
 
+# Whether the loaded record makes a deferred check applicable (design-v8.7 §2 Expected set).
+Applies = Callable[[Record], bool]
+
+
+def _every_build(record: Record) -> bool:
+    return True
+
+
+def _moving_joint(record: Record) -> bool:
+    """A revolute or prismatic joint: ``joint_sweep`` sweeps each side of it; a fixed joint has nothing to sweep."""
+    joints = (record.assembly.joint or {}) if record.assembly is not None else {}
+    return any(joint.type is not ProjectJointType.fixed for joint in joints.values())
+
+
+def _placed_solids(record: Record) -> bool:
+    """Two or more placements, so the scene has a pair for ``no_interference``. Each occurrence that places a part or
+    a subassembly counts once: a count above the scene's only expects a pair that then reads unknown."""
+    placed = (record.assembly.occurrence or {}) if record.assembly is not None else {}
+    return len(placed) >= 2
+
+
+def _made_part_with(table: str) -> Applies:
+    """Whether a made part holds ``table``. The part contract is closed and holds neither ``[drawing]`` nor
+    ``[[load_case]]`` yet, so no record makes these checks applicable today. When their beads add the table to
+    ``contracts/project/part.tsp``, the generated field answers here with no change."""
+
+    def applies(record: Record) -> bool:
+        return any(getattr(part, table, None) for _, part in made_parts(record.parts))
+
+    return applies
+
+
 @dataclass(frozen=True)
 class Deferred:
-    """A check the design declares and a later bead builds. ``always`` is true when it applies to every build, so
-    it is expected whatever the lists say; otherwise it is expected when its ``milestone``'s list names it."""
+    """A check the design declares and a later bead builds. ``applies`` says whether the loaded record makes it
+    applicable, so it is expected whatever the lists say; None when the record can't, and then it is expected only
+    when its ``milestone``'s list names it."""
 
     check: str
     milestone: CheckResultMilestone = CheckResultMilestone.build
-    always: bool = False
+    applies: Applies | None = None
 
 
 _RELEASE = CheckResultMilestone.release
+_LOAD_CASES = _made_part_with("load_case")
 
 # The checks of design-v8.7 §§2, 5, 6, 10 and 22 that no bead has built yet. Each stands for all its subjects, on
 # PROJECT, until its bead expands it per subject and takes it out of this table.
 DEFERRED: tuple[Deferred, ...] = (
     Deferred("features_present"),
-    Deferred("no_interference"),
-    Deferred("joint_sweep"),
+    Deferred("no_interference", applies=_placed_solids),
+    Deferred("joint_sweep", applies=_moving_joint),
     Deferred("mount"),
-    Deferred("drawing.sheet"),
+    Deferred("drawing.sheet", applies=_made_part_with("drawing")),
     Deferred("drawing.limit_source"),
-    Deferred("fea.strength"),
-    Deferred("fea.stiffness"),
-    Deferred("cad.document", always=True),
-    Deferred("save_checks", _RELEASE, always=True),
-    Deferred("build_checks", _RELEASE, always=True),
-    Deferred("requirements_met", _RELEASE, always=True),
+    Deferred("fea.strength", applies=_LOAD_CASES),
+    Deferred("fea.stiffness", applies=_LOAD_CASES),
+    Deferred("cad.document", applies=_every_build),
+    Deferred("save_checks", _RELEASE, _every_build),
+    Deferred("build_checks", _RELEASE, _every_build),
+    Deferred("requirements_met", _RELEASE, _every_build),
     Deferred("drift_accepted", _RELEASE),
     Deferred("machine_resolved", _RELEASE),
 )
@@ -178,10 +229,19 @@ def _unique(found: Iterable[ExpectedPair]) -> tuple[ExpectedPair, ...]:
 
 
 def names(entry: str, check: str) -> bool:
-    """Whether a list entry names ``check``: the id itself, or ``<family>.*`` for the family and any of its checks."""
+    """Whether a list entry names ``check``: the id itself, or ``<family>.*`` for each process check of the family,
+    such as ``fdm.enclosure``. A wildcard never names a bare id, its family's own included, so ``outputs_present.*``
+    doesn't name ``outputs_present``."""
     if entry.endswith(".*"):
-        return check == entry[:-2] or check.startswith(entry[:-1])
+        return check.startswith(entry[:-1])
     return entry == check
+
+
+def _names_pair(entry: str, pair: ExpectedPair) -> bool:
+    # The pair of a process with no plugin stands for that process's checks, so an entry of its family names it.
+    if pair.gap == "unsupported":
+        return entry.startswith(f"{pair.check}.")
+    return names(entry, pair.check)
 
 
 def _entries(flow: FlowFile | None, milestone: CheckResultMilestone) -> list[str]:
@@ -190,27 +250,24 @@ def _entries(flow: FlowFile | None, milestone: CheckResultMilestone) -> list[str
 
 
 def _listed(flow: FlowFile | None, pair: ExpectedPair) -> bool:
-    return any(names(entry, pair.check) for entry in _entries(flow, pair.milestone))
+    return any(_names_pair(entry, pair) for entry in _entries(flow, pair.milestone))
 
 
-def _deferred(registry: CheckRegistry, flow: FlowFile | None) -> list[ExpectedPair]:
-    """One pair on PROJECT for each deferred check that applies to every build or that its list names."""
-    pairs = [
-        ExpectedPair(each.check, PROJECT, milestone=each.milestone, gap="not_built")
-        for each in registry.deferred
-    ]
-    return [
-        pair
-        for pair, each in zip(pairs, registry.deferred, strict=True)
-        if each.always or _listed(flow, pair)
-    ]
+def _deferred(registry: CheckRegistry, record: Record, flow: FlowFile | None) -> list[ExpectedPair]:
+    """One pair on PROJECT for each deferred check that the record makes applicable or that its list names."""
+    found: list[ExpectedPair] = []
+    for each in registry.deferred:
+        pair = ExpectedPair(each.check, PROJECT, milestone=each.milestone, gap="not_built")
+        if (each.applies is not None and each.applies(record)) or _listed(flow, pair):
+            found.append(pair)
+    return found
 
 
-def expected_set(registry: CheckRegistry, parts: Parts, flow: FlowFile | None) -> ExpectedSet:
-    """The pairs the build expects of ``parts``: every applicable pair of the registry, whatever the lists say, and
-    each deferred check that applies or that a list names.
+def expected_set(registry: CheckRegistry, record: Record, flow: FlowFile | None) -> ExpectedSet:
+    """The pairs the build expects of ``record``: every applicable pair of the registry and each deferred check the
+    record makes applicable, whatever the lists say, and each other deferred check a list names.
 
     A pair no entry of its milestone's list in ``flow`` names is marked excluded. An entry that names no registry
     check adds nothing here: the flow loader reports it as ``check.unknown_id``."""
-    found = _unique([*registry.pairs(parts), *_deferred(registry, flow)])
+    found = _unique([*registry.pairs(record.parts), *_deferred(registry, record, flow)])
     return ExpectedSet(tuple(replace(pair, excluded=not _listed(flow, pair)) for pair in found))
