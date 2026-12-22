@@ -161,7 +161,7 @@ export type KernelInspectOutput =
   | KernelDiffOutput
   | KernelQueryInvalidOutput;
 /**
- * Whether a part's sampled thickness is a measurement: sampled when at least 95 % of the rays hit an opposite face, indeterminate below that. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14)
+ * Whether a part's sampled thickness is a measurement: sampled when every face of the part belongs to a valid closed solid and has a sample point, and at least 95 % of the rays hit an opposite face; indeterminate otherwise. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14)
  */
 export type KernelWallThicknessStatus = "sampled" | "indeterminate";
 /**
@@ -1037,7 +1037,7 @@ export interface KernelWallThicknessOutput {
   };
 }
 /**
- * One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast and `coverage` is the fraction of them that hit an opposite face, from 0 to 1. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it
+ * One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it
  */
 export interface KernelWallThicknessPart {
   pn: KernelPartNumber;

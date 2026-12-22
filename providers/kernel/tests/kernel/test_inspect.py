@@ -585,6 +585,11 @@ WALL = "TST-0020"
 FIN = "TST-0021"
 OPEN_BOX = "TST-0022"
 SHEET = "TST-0023"
+WASHER = "TST-0024"
+GAP = "TST-0025"
+FOIL = "TST-0026"
+PAIR = "TST-0027"
+MIXED = "TST-0028"
 
 
 def hollow_box() -> Any:
@@ -612,6 +617,53 @@ def walls(world: World, shapes: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {row["pn"]: row for row in values["parts"]}
 
 
+def washer() -> Any:
+    """A washer 0.3 mm thick, outer radius 20 and inner radius 19: no point of a 5 by 5 grid over an annular face's
+    40 mm square lies on the 1 mm ring."""
+    outer = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 20.0, 0.3).Shape()
+    inner = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -1), gp_Dir(0, 0, 1)), 19.0, 2.3).Shape()
+    return BRepAlgoAPI_Cut(outer, inner).Shape()
+
+
+def facing_sheets(z: float = 0.0) -> Any:
+    """Two loose 10 mm square faces 1 mm apart from height ``z``, the lower facing down and the upper up: a ray inward
+    from each meets the other where its normal points along the ray, as if it left material, across an air gap."""
+    lower, upper = (
+        BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0, 0, height), gp_Dir(0, 0, 1)), 0, 10, 0, 10).Face()
+        for height in (z, z + 1)
+    )
+    return measure.compound([lower.Reversed(), upper])
+
+
+def test_a_washer_s_0_3_mm_faces_are_sampled_and_its_1_mm_ring_is_not_the_minimum(world: World) -> None:
+    row = walls(world, {WASHER: washer()})[WASHER]
+    assert row["status"] == "sampled"
+    assert row["sampled_min_mm"] == pytest.approx(0.3, abs=0.01)
+
+
+def test_an_air_gap_between_loose_faces_is_no_wall(world: World) -> None:
+    found = walls(world, {GAP: facing_sheets()})
+    assert found[GAP] == {"pn": GAP, "status": "indeterminate", "samples": 0, "coverage": 0.0}
+
+
+def test_a_wall_thinner_than_the_first_ray_start_is_still_measured(world: World) -> None:
+    row = walls(world, {FOIL: box((0, 0, 0), (10, 10, 5e-5))})[FOIL]
+    assert row["status"] == "sampled"
+    assert row["sampled_min_mm"] == pytest.approx(5e-5, abs=1e-6)
+
+
+def test_each_solid_of_a_disjoint_compound_is_measured_against_its_own_boundary(world: World) -> None:
+    pair = measure.compound([box((0, 0, 0), (10, 10, 2)), box((0, 0, 3), (10, 10, 5))])
+    mixed = measure.compound([box((0, 0, 0), (10, 10, 2)), facing_sheets(5)])
+    found = walls(world, {PAIR: pair, MIXED: mixed})
+    assert (found[PAIR]["status"], found[PAIR]["coverage"]) == ("sampled", 1.0)
+    assert found[PAIR]["sampled_min_mm"] == pytest.approx(2.0, abs=1e-6)
+    assert found[MIXED]["status"] == "indeterminate", "a loose face beside a solid is unsupported"
+    assert found[MIXED]["sampled_min_mm"] == pytest.approx(2.0, abs=1e-6), (
+        "the solid's own wall is still shown"
+    )
+
+
 def test_the_sampled_minimum_of_a_2_4_mm_box_is_within_0_05_mm_of_its_wall(world: World) -> None:
     row = walls(world, {WALL: hollow_box()})[WALL]
     assert row["status"] == "sampled"
@@ -632,11 +684,10 @@ def test_a_0_3_mm_fin_is_found_and_located(world: World) -> None:
 def test_a_shape_with_no_opposite_face_to_hit_gives_indeterminate_and_never_a_pass(world: World) -> None:
     sheet = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 0, 10, 0, 10).Face()
     found = walls(world, {OPEN_BOX: open_box(), SHEET: sheet})
-    assert found[OPEN_BOX]["status"] == "indeterminate"
-    assert (found[OPEN_BOX]["samples"], found[OPEN_BOX]["coverage"]) == (125, 0.8)
-    assert found[SHEET] == {"pn": SHEET, "status": "indeterminate", "samples": 25, "coverage": 0.0}, (
-        "a ray that hit nothing leaves no minimum"
-    )
+    for pn in (OPEN_BOX, SHEET):
+        assert found[pn] == {"pn": pn, "status": "indeterminate", "samples": 0, "coverage": 0.0}, (
+            "a face of no closed solid casts no ray and leaves no minimum"
+        )
     result = world.inspect({"operation": "wall_thickness", "geometry": [world.part(SHEET, sheet)]}).result
     assert result["coverage"]["status"] == "unknown"
     assert SHEET in result["coverage"]["reason"]
@@ -659,6 +710,15 @@ def test_a_wall_sample_is_read_only_when_95_percent_of_its_rays_hit(
     hits: int, samples: int, status: str
 ) -> None:
     assert measure.wall_status(hits, samples) == status
+
+
+@pytest.mark.parametrize(("loose", "unsampled"), [(1, 0), (0, 1)])
+def test_a_face_missing_from_the_sample_makes_it_indeterminate_whatever_its_coverage(
+    loose: int, unsampled: int
+) -> None:
+    wall = measure.Wall(100, 100, 2.4, (0.0, 0.0, 0.0), loose_faces=loose, unsampled_faces=unsampled)
+    assert (wall.status, wall.coverage) == ("indeterminate", 1.0)
+    assert wall.problem is not None
 
 
 class StepFile:

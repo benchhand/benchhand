@@ -362,16 +362,20 @@ def op_wall_thickness(request: KernelWallThicknessInput, work: Path) -> Outcome:
     rows, unread = [], []
     for pn in parts.select(request.parts):
         wall = measure.wall_thickness(parts.shape(pn))
-        status = measure.wall_status(wall.hits, wall.samples)
-        row: dict[str, Any] = {"pn": pn, "status": status, "samples": wall.samples, "coverage": wall.coverage}
+        row: dict[str, Any] = {
+            "pn": pn,
+            "status": wall.status,
+            "samples": wall.samples,
+            "coverage": wall.coverage,
+        }
         if wall.min_mm is not None and wall.at is not None:
             row |= {"sampled_min_mm": wall.min_mm, "at": list(wall.at)}
-        if status == "indeterminate":
-            unread.append(pn)
+        if wall.problem is not None:
+            unread.append(f"{pn} ({wall.problem})")
         rows.append(row)
     if not unread:
         return Outcome({"parts": rows})
-    reason = f"the wall sample of {', '.join(unread)} is indeterminate: under {measure.WALL_MIN_HIT_PERCENT} % of its rays hit an opposite face"
+    reason = f"the wall sample of {'; '.join(unread)} is indeterminate"
     return Outcome({"parts": rows}, reason=reason, status=Status.unknown)
 
 

@@ -6894,7 +6894,7 @@
         {
           "pn": "LMP-0004",
           "status": "indeterminate",
-          "samples": 25,
+          "samples": 0,
           "coverage": 0
         }
       ],
@@ -6956,7 +6956,7 @@
           "pointer": "/pn",
           "instance": {
             "status": "indeterminate",
-            "samples": 25,
+            "samples": 0,
             "coverage": 0
           }
         },
@@ -6967,7 +6967,7 @@
           "instance": {
             "pn": "LMP-0004",
             "status": "indeterminate",
-            "samples": 25,
+            "samples": 0,
             "coverage": 0,
             "x-conformance-unknown": true
           }
@@ -6979,7 +6979,7 @@
           "instance": {
             "pn": 12345,
             "status": "indeterminate",
-            "samples": 25,
+            "samples": 0,
             "coverage": 0
           }
         }
@@ -7011,7 +7011,7 @@
               {
                 "pn": "LMP-0004",
                 "status": "indeterminate",
-                "samples": 25,
+                "samples": 0,
                 "coverage": 0
               }
             ]
@@ -7045,7 +7045,7 @@
                 {
                   "pn": "LMP-0004",
                   "status": "indeterminate",
-                  "samples": 25,
+                  "samples": 0,
                   "coverage": 0
                 }
               ]
@@ -7079,7 +7079,7 @@
                 {
                   "pn": "LMP-0004",
                   "status": "indeterminate",
-                  "samples": 25,
+                  "samples": 0,
                   "coverage": 0
                 }
               ]
@@ -7114,7 +7114,7 @@
                 {
                   "pn": "LMP-0004",
                   "status": "indeterminate",
-                  "samples": 25,
+                  "samples": 0,
                   "coverage": 0
                 }
               ]
