@@ -154,6 +154,21 @@ def test_a_shell_wound_against_its_nesting_breaks_outward(outer_inward: bool, ca
     assert mesh.broken_conditions(report) == ("outward",)
 
 
+@pytest.mark.parametrize("z", [4.0, 5.0], ids=["rounded-below-0", "rounded-above-0"])
+def test_a_closed_inner_shell_of_no_volume_breaks_outward(z: float) -> None:
+    """A tetrahedron folded flat inside the box: its edges pair and its winding is consistent, but at its odd depth
+    it encloses no void. Its signed volume is 0, which the sum rounds to about 1e-16 of either sign, not negative."""
+    flat = [(4.0, 4.0, z), (6.0, 4.0, z), (4.0, 6.0, z), (4.5, 4.5, z)]
+    folded = [(8, 10, 9), (8, 9, 11), (9, 10, 11), (8, 11, 10)]
+
+    report = mesh.measure([*CUBE_VERTICES, *flat], [*CUBE_TRIANGLES, *folded])
+
+    assert (report.shells, report.closed, report.winding_consistent) == (2, True, True)
+    assert report.volume_mm3 == pytest.approx(1000.0)
+    assert report.outward is False
+    assert mesh.broken_conditions(report) == ("outward",)
+
+
 def test_a_vertex_duplicated_in_place_leaves_the_mesh_open() -> None:
     vertices = [*CUBE_VERTICES, CUBE_VERTICES[0]]
     triangles = [(8, 2, 1), *CUBE_TRIANGLES[1:]]  # the first triangle uses a copy of vertex 0

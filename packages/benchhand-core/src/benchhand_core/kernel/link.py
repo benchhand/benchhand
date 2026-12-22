@@ -14,6 +14,10 @@ with its finding first, never a result.
 one lease for the one request. Which kernel serves is a fixed order, so the same inputs give the same bytes: both
 kernels read a part as STEP through OCCT (research R17), so either serves any version.
 
+A call runs within spec 011's 30 s long-call threshold (FR-011): the tool estimated its work under it before sending,
+and ``HostLink`` waits for the provider only for what is left of the 30 s since the call began. A provider that is
+still working then is cancelled, and the call ends with ``infra.provider.timeout``, never a result.
+
 ``request_root`` makes the fresh folder a request's destinations lie under, below ``.benchhand/work/``, and removes
 it afterwards. The tool prepares each destination before it sends (``kernel.staging.prepare_destinations``)."""
 
@@ -21,15 +25,18 @@ from __future__ import annotations
 
 import contextlib
 import shutil
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from benchhand_core.kernel import estimate
 from benchhand_core.kernel.staging import new_request_root
 from benchhand_core.middleware.step import CallState
 from benchhand_core.providers import ProviderFailure, ProviderHost, ProviderUse
-from benchhand_core.providers.calls import HookOutcome, failed, missing_hook
+from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook
+from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT, host_failure
 from benchhand_core.storage.atomic import make_dirs
 from benchhand_core.storage.layout import ProjectLayout
 
@@ -71,6 +78,20 @@ def request_root(layout: ProjectLayout) -> Iterator[Path]:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def _within_budget(call: CallState, pending: PendingCall) -> HookOutcome:
+    """The outcome of ``pending`` by the end of the call's synchronous budget, ``LONG_CALL_S`` since it began; a call
+    still running then is cancelled, and ends with ``infra.provider.timeout``."""
+    left = estimate.LONG_CALL_S - (time.monotonic() - call.facts.started)
+    try:
+        return pending.result(max(left, 0.0))
+    except TimeoutError:
+        if not pending.cancel():  # it ended meanwhile
+            return pending.result()
+        pending.result()  # the cancel's own end: the provider stops, or is killed after the cancel grace
+    message = f"the kernel call ran past the {estimate.LONG_CALL_S:.0f} s a call may run, so it was cancelled"
+    return failed(host_failure(PROVIDER_TIMEOUT, message))
+
+
 class HostLink:
     """The link over ``host``."""
 
@@ -97,7 +118,7 @@ class HostLink:
         params = {"projectRoot": str(self._host.project_root), "outDir": str(out_dir), "input": input_value}
         with lease:
             pending = lease.call(f"{KERNEL}/{hook_id}", params)
-            outcome = pending.result()
+            outcome = _within_budget(call, pending)
         self._host.record_uses(call.context.call_id, pending.uses)
         for use in pending.uses:
             call.report.provider(use.name)

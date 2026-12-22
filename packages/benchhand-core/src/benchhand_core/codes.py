@@ -727,7 +727,6 @@ UNEMITTED: frozenset[str] = frozenset(
         "kernel.model_failed",
         "kernel.part_stopped",
         "kernel.part_unreached",
-        "kernel.query_invalid",
         "kernel.scratch_failed",
         "kernel.step_invalid",
         "kernel.worker_died",

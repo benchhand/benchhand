@@ -56,38 +56,48 @@ _DENSITY_YAML = """    properties:
 
 
 _ONE_TRIANGLE = struct.pack("<12fH", 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0)
-_MODEL = (
-    '<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="fake">{text}</metadata>'
-    '<resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/>'
-    '<vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>'
-    "</resources></model>"
+_CONTENT_TYPES = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'
 )
-_MODEL_PART = "3D/3dmodel.model"
+_RELATIONSHIPS = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    '<Relationship Target="/3D/3dmodel.model" Id="rel0" '
+    'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'
+)
+_MODEL = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" '
+    'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="fake">{text}</metadata>'
+    '<resources><object id="1" name="fake" type="model"><mesh><vertices><vertex x="0" y="0" z="0"/>'
+    '<vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/>'
+    '</triangles></mesh></object></resources><build><item objectid="1"/></build></model>'
+)
 
 
 def mesh_bytes(fmt: str, text: str) -> bytes:
-    """A fake export of one triangle that says ``text``: a binary STL whose header holds it, or a 3MF whose model
-    part's metadata does."""
+    """A fake export of one triangle that says ``text``: a binary STL whose header holds it, or a complete 3MF
+    package (its content types, its relationships and a model with one object and its build item) whose model
+    metadata does. The same ``fmt`` and ``text`` give the same bytes."""
     if fmt == "stl":
         return text.encode().ljust(80, b" ")[:80] + struct.pack("<I", 1) + _ONE_TRIANGLE
     return package_of(_MODEL.format(text=text))
 
 
-def package_of(model: str) -> bytes:
-    """A 3MF package, a zip, whose one model part holds ``model``."""
+def package_of(model: str, relationships: str = _RELATIONSHIPS) -> bytes:
+    """A 3MF package, a zip of stored entries with fixed dates, whose model part holds ``model``."""
     buffer = io.BytesIO()
+    entries = (
+        ("[Content_Types].xml", _CONTENT_TYPES),
+        ("_rels/.rels", relationships),
+        ("3D/3dmodel.model", model),
+    )
     with zipfile.ZipFile(buffer, "w") as package:
-        package.writestr(zipfile.ZipInfo(_MODEL_PART, (2026, 1, 1, 0, 0, 0)), model)
+        for name, text in entries:
+            info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+            package.writestr(info, text.encode("utf-8"))
     return buffer.getvalue()
-
-
-def said(data: bytes, fmt: str) -> str:
-    """What a fake export of ``fmt`` says: the text ``mesh_bytes`` put in it."""
-    if fmt == "stl":
-        return data[:80].decode().rstrip()
-    with zipfile.ZipFile(io.BytesIO(data)) as package:
-        model = package.read(_MODEL_PART).decode()
-    return model.split('<metadata name="fake">')[1].split("</metadata>")[0]
 
 
 def step_bytes(volume: float) -> bytes:
@@ -175,13 +185,18 @@ def stage(root: Path, job_id: str, volumes: Mapping[str, float] = VOLUMES) -> No
     writer.complete(inputs, {pn: VersionPart.model_validate(row) for pn, row in rows.items()})
 
 
+RING = {"LMP-0011": 500.0}
+"""The volume of the retaining ring, the one part whose occurrences the assembly places away from the origin. A build
+that holds its geometry puts its placements in an interference's request."""
+
+
 def move_occurrence(root: Path) -> None:
-    """Turn the elbow joint J-002 of the working assembly to another nominal angle, which moves every occurrence
-    beyond it."""
+    """Move the ring occurrence ``ring-elbow`` of the working assembly 5 mm along z, which changes its placement."""
     path = root / "design" / "assembly.yaml"
     text = path.read_text(encoding="utf-8")
-    assert text.count("nominal: -30") == 1, "the assembly holds no single J-002 nominal of -30"
-    path.write_text(text.replace("nominal: -30", "nominal: -20"), encoding="utf-8")
+    placed = "translation_mm: [160, -11.005, 40]"
+    assert text.count(placed) == 1, "the assembly doesn't place ring-elbow once at [160, -11.005, 40]"
+    path.write_text(text.replace(placed, "translation_mm: [160, -11.005, 45]"), encoding="utf-8")
 
 
 def set_process(root: Path, pn: str, process: str) -> None:
@@ -350,6 +365,7 @@ def copy_of(root: Path, destination: Path) -> Path:
 __all__ = [
     "DENSITY",
     "PARTS",
+    "RING",
     "VOLUMES",
     "FakeKernel",
     "copy_of",
@@ -359,7 +375,6 @@ __all__ = [
     "package_of",
     "publish",
     "record_snapshot",
-    "said",
     "set_colour",
     "set_density",
     "set_process",

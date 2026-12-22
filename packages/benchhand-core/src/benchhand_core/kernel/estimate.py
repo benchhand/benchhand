@@ -18,7 +18,12 @@ OCCT on one core, so a long call is refused rather than run past the hosts' 60 s
   with its strict Boolean check (``CHECK_BYTES_PER_S``), and an export's tessellation and writes for each format
   (``MESH_BYTES_PER_S``);
 - one Boolean common per interference pair, ``PAIR_S`` and the two placed shapes' bytes at ``PAIR_BYTES_PER_S``. An
-  interference of every pair of ``n`` occurrences checks ``n (n - 1) / 2`` pairs."""
+  interference of every pair of ``n`` occurrences checks ``n (n - 1) / 2`` pairs;
+- the host's own hashing of a sealed version's files as it verifies them, ``HASH_BYTES_PER_S``.
+
+The decision comes before the work it weighs: a sealed version decides before its files are hashed
+(``kernel.versions.Preflight``), and a STEP query before the file is read. A call under the threshold still runs
+within it: ``kernel.link`` waits for the provider only for what is left of the 30 s since the call began."""
 
 from __future__ import annotations
 
@@ -33,6 +38,7 @@ from benchhand_core.record.finding import Severity
 __all__ = [
     "JOB_REQUIRED",
     "LONG_CALL_S",
+    "hash_seconds",
     "interference_seconds",
     "job_required",
     "pass_seconds",
@@ -48,6 +54,7 @@ CHECK_BYTES_PER_S = 5e6
 MESH_BYTES_PER_S = 4e6
 PAIR_S = 0.005
 PAIR_BYTES_PER_S = 10e6
+HASH_BYTES_PER_S = 100e6
 RATES = {"measure": PASS_BYTES_PER_S, "section": PASS_BYTES_PER_S, "mass_props": PASS_BYTES_PER_S}
 RATES |= {"inspect": CHECK_BYTES_PER_S, "step_query": CHECK_BYTES_PER_S, "export": MESH_BYTES_PER_S}
 
@@ -58,6 +65,11 @@ def step_bytes(path: Path) -> int:
         return os.stat(path).st_size
     except OSError:
         return 0
+
+
+def hash_seconds(size: int) -> float:
+    """The seconds of hashing ``size`` bytes from disk."""
+    return size / HASH_BYTES_PER_S
 
 
 def pass_seconds(operation: str, sizes: Iterable[int], passes: int = 1) -> float:

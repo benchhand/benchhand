@@ -20,7 +20,7 @@ from benchhand_contracts.models.provider.protocol_schema import KernelFileRef, P
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
-from benchhand_core.kernel.versions import PartFiles, ResolvedVersion, VersionRefused, resolve
+from benchhand_core.kernel.versions import PartFiles, Preflight, ResolvedVersion, VersionRefused, resolve
 from benchhand_core.middleware import CallState, Envelope
 from benchhand_core.providers import ProviderUse
 from benchhand_core.record import documents
@@ -64,14 +64,16 @@ def geometry_of(files: Sequence[PartFiles]) -> list[PartGeometry]:
     ]
 
 
-def resolved(call: CallState, selector: str | Mapping[str, str]) -> ResolvedVersion | Envelope:
+def resolved(
+    call: CallState, selector: str | Mapping[str, str], preflight: Preflight | None = None
+) -> ResolvedVersion | Envelope:
     """The version ``selector`` names, resolved once, with the files its read took in reported to the call. A
-    refusal is the ``error`` envelope of its findings."""
+    refusal, ``preflight``'s among them, is the ``error`` envelope of its findings."""
     root = call.context.project_root
     if root is None:
         return no_project()
     try:
-        found = resolve(root, selector, storage_choice(call, ProjectLayout(root)))
+        found = resolve(root, selector, storage_choice(call, ProjectLayout(root)), preflight)
     except RecordError as failure:
         return error_envelope(failure.findings())
     except VersionRefused as refused:

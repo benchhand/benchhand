@@ -15,24 +15,26 @@ is written under ``.benchhand/exports/<version>/`` (``<version>`` is the label, 
 atomically, and never into the record, staging or ``.benchhand/sealed/`` (FR-055, FR-065). A file whose mesh is open,
 wound inward or cracked, or that has no check, is not kept, and the call ends in an ``error`` with one finding for it
 that names the part, the format and the condition; its check is still in the payload, and so are the files that were
-kept. A file that is empty, 0 bytes or a mesh with no triangle, is not kept either, whatever its check says, with
-``kernel.export_empty``. Nothing is written for a call the provider answered with no output.
+kept. A file that is empty is not kept either, whatever its check says, with ``kernel.export_empty``: 0 bytes, a
+binary STL whose triangle count is 0 or whose length isn't the 84 + 50 bytes a triangle its count says, or a 3MF whose
+model, the part its ``_rels/.rels`` relates the package to, parsed as XML, holds no ``triangle`` element of a mesh.
+Nothing is written for a call the provider answered with no output.
 
 Before anything is sent, the export is estimated (``kernel.estimate``, spec 011 FR-011): over 30 s it is refused with
-``kernel.job_required``, as no job service runs yet.
+``kernel.job_required``, as no job service runs yet. A sealed version is estimated before its files are hashed.
 
 The files can be rebuilt byte for byte from the version, and no evidence credits them: they are machine data."""
 
 from __future__ import annotations
 
 import io
-import re
 import struct
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
+from xml.etree import ElementTree
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -46,7 +48,7 @@ from benchhand_contracts.models.provider.protocol_schema import Check as ExportC
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.kernel.common import error_envelope, geometry_of, no_project, resolved, selector_of
-from benchhand_core.kernel.estimate import job_required, pass_seconds, step_bytes
+from benchhand_core.kernel.estimate import hash_seconds, job_required, pass_seconds, step_bytes
 from benchhand_core.kernel.link import KernelLink, KernelReply, request_root
 from benchhand_core.kernel.replies import answer_export, finding_of
 from benchhand_core.kernel.staging import (
@@ -55,7 +57,7 @@ from benchhand_core.kernel.staging import (
     match_outputs,
     prepare_destinations,
 )
-from benchhand_core.kernel.versions import GEOMETRY_MISSING, ResolvedVersion
+from benchhand_core.kernel.versions import GEOMETRY_MISSING, Preflight, ResolvedVersion
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import Severity
@@ -68,10 +70,17 @@ TOOL = "model.export"
 EXPORT_MESH_FAILED = "kernel.export_mesh_failed"
 EXPORT_EMPTY = "kernel.export_empty"
 _STL_HEAD = 80
-_TRIANGLE = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?triangle[\s/>]")
+_STL_TRIANGLE = 50
 _CHUNK = 1 << 20
 _MODEL_READ = 1 << 30
 """The most bytes of a 3MF's model part the emptiness check inflates, 1 GiB, the bound of a staged copy."""
+_RELS_READ = 1 << 20
+_RELS_PART = "_rels/.rels"
+_RELATIONSHIPS = "{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"
+_MODEL_RELATIONSHIP = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
+_CORE = "{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}"
+_MESH_TRIANGLE = (f"{_CORE}mesh", f"{_CORE}triangles", f"{_CORE}triangle")
+"""Where a 3MF core model holds a triangle: in an object's mesh, under its ``triangles``."""
 _FORMAT_ORDER = {"stl": 0, "3mf": 1}
 MEDIA_TYPES = {"stl": "model/stl", "3mf": "model/3mf"}
 
@@ -106,6 +115,7 @@ def _parts_of(arguments: ExportInput, version: ResolvedVersion) -> list[str]:
 
 
 def _request(arguments: ExportInput, version: ResolvedVersion, out_dir: Path) -> Request:
+    """The request of the call, with no side effect: the destinations are prepared once the call is decided."""
     pns = _parts_of(arguments, version)
     formats = sorted((fmt.value for fmt in arguments.formats), key=_FORMAT_ORDER.__getitem__)
     expected = [
@@ -113,7 +123,6 @@ def _request(arguments: ExportInput, version: ResolvedVersion, out_dir: Path) ->
         for pn in pns
         for fmt in formats
     ]
-    prepare_destinations(str(out_dir), expected)
     declared = []
     for pn in pns:
         found = version.declarations.get(pn)
@@ -137,7 +146,8 @@ def _request(arguments: ExportInput, version: ResolvedVersion, out_dir: Path) ->
             ],
         }
     )
-    seconds = pass_seconds("export", [step_bytes(version.geometry[pn].step) for pn in pns], len(formats))
+    sizes = [step_bytes(version.geometry[pn].step) for pn in pns]
+    seconds = pass_seconds("export", sizes, len(formats)) + hash_seconds(version.hashed_bytes)
     return Request(pns, formats, expected, model, seconds)
 
 
@@ -158,32 +168,73 @@ def _failure(pn: str, fmt: str, check: ExportCheck | None) -> Finding:
     return finding_of(EXPORT_MESH_FAILED, Severity.error, pn, message)
 
 
+def _model_part(package: zipfile.ZipFile) -> str | None:
+    """The model part ``_rels/.rels`` relates the package to, as a name in the package, or None."""
+    with package.open(_RELS_PART) as stream:
+        rels = ElementTree.fromstring(stream.read(_RELS_READ))
+    for each in rels.iter(_RELATIONSHIPS):
+        if each.get("Type") == _MODEL_RELATIONSHIP and each.get("Target"):
+            return str(each.get("Target")).lstrip("/")
+    return None
+
+
+def _elements(stream: IO[bytes]) -> Iterator[tuple[str, str]]:
+    """Each start and end of an element of the XML in ``stream``, read in chunks up to ``_MODEL_READ`` bytes: a
+    comment or text is no element."""
+    parser = ElementTree.XMLPullParser(events=("start", "end"))
+    read = 0
+    while read < _MODEL_READ and (chunk := stream.read(min(_CHUNK, _MODEL_READ - read))):
+        read += len(chunk)
+        parser.feed(chunk)
+        for found in parser.read_events():
+            event, element = found[0], found[-1]
+            if isinstance(element, ElementTree.Element):
+                yield str(event), element.tag
+
+
 def _model_has_triangle(package: zipfile.ZipFile, name: str) -> bool:
-    """Whether the model part ``name`` holds a triangle element, read in chunks up to ``_MODEL_READ`` bytes."""
-    tail, read = b"", 0
+    """Whether the model part ``name``, parsed as XML, holds a mesh's triangle."""
+    path: list[str] = []
     with package.open(name) as stream:
-        while read < _MODEL_READ and (chunk := stream.read(_CHUNK)):
-            read += len(chunk)
-            if _TRIANGLE.search(tail + chunk):
+        for event, tag in _elements(stream):
+            if event == "end":
+                path.pop()
+                continue
+            path.append(tag)
+            if tuple(path[-3:]) == _MESH_TRIANGLE:
                 return True
-            tail = chunk[-64:]
     return False
 
 
+def _stl_emptiness(data: bytes) -> str | None:
+    if len(data) < _STL_HEAD + 4 or (count := struct.unpack_from("<I", data, _STL_HEAD)[0]) == 0:
+        return "holds no triangle"
+    size = _STL_HEAD + 4 + _STL_TRIANGLE * count
+    if len(data) != size:
+        return f"is {len(data)} bytes, and the triangle count {count} its header gives takes {size}"
+    return None
+
+
 def _emptiness(fmt: str, data: bytes) -> str | None:
-    """Why a file holds no mesh, or None when it holds a triangle: 0 bytes, an STL whose count is 0, or a 3MF whose
-    model parts hold no triangle element."""
+    """Why a file holds no mesh, or None when it holds a triangle: 0 bytes, a binary STL that holds no triangle
+    record, or a 3MF whose related model holds no mesh triangle."""
     if not data:
         return "is empty, 0 bytes"
     if fmt == "stl":
-        if len(data) < _STL_HEAD + 4 or struct.unpack_from("<I", data, _STL_HEAD)[0] == 0:
-            return "holds no triangle"
-        return None
+        return _stl_emptiness(data)
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as package:
-            models = [each for each in package.namelist() if each.lower().endswith(".model")]
-            found = any(_model_has_triangle(package, name) for name in models)
-    except (zipfile.BadZipFile, OSError, RuntimeError, EOFError, ValueError):
+            model = _model_part(package)
+            found = model is not None and _model_has_triangle(package, model)
+    except (
+        zipfile.BadZipFile,
+        KeyError,
+        ElementTree.ParseError,
+        OSError,
+        RuntimeError,
+        EOFError,
+        ValueError,
+    ):
         return "isn't a 3MF package that reads"
     return None if found else "holds no triangle"
 
@@ -282,18 +333,31 @@ def _finish(
     )
 
 
+def _preflight(arguments: ExportInput, out_dir: Path) -> Preflight:
+    """The decision on a sealed version before its files are hashed; a request refused is left to that refusal."""
+
+    def decide(version: ResolvedVersion) -> Finding | None:
+        try:
+            return job_required(TOOL, _request(arguments, version, out_dir).seconds)
+        except KernelStagingError:
+            return None
+
+    return decide
+
+
 def _planned(
     call: CallState, arguments: ExportInput, out_dir: Path
 ) -> tuple[ResolvedVersion, Request] | Envelope:
-    version = resolved(call, selector_of(arguments.version))
+    version = resolved(call, selector_of(arguments.version), _preflight(arguments, out_dir))
     if isinstance(version, Envelope):
         return version
     try:
         request = _request(arguments, version, out_dir)
+        if refused_call := job_required(TOOL, request.seconds):
+            return error_envelope([refused_call, *version.findings])
+        prepare_destinations(str(out_dir), request.expected)
     except KernelStagingError as refused:
         return error_envelope([finding_of(refused.code, Severity.error, TOOL, refused.message)])
-    if refused_call := job_required(TOOL, request.seconds):
-        return error_envelope([refused_call, *version.findings])
     return version, request
 
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import os
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -190,6 +191,11 @@ class InputHandle(BufferedIOBase):
 
     def readable(self) -> bool:
         return True
+
+    def size(self) -> int:
+        """The size of the opened file as it stands, from its metadata: no byte is read, so the digest is unchanged.
+        A body that weighs a file before it reads it reads this."""
+        return os.fstat(self._inner.fileno()).st_size
 
     def read(self, size: int | None = -1, /) -> bytes:
         data = self._seen(self._inner.read(size))

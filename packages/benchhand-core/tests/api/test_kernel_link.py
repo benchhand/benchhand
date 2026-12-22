@@ -19,12 +19,13 @@ from typing import Any
 
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_core.kernel import estimate
 from benchhand_core.middleware import CallContext, ChainSlots, Surface
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.discovery import discover
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 
-from api.kernel_support import lamp_arm, publish, said
+from api.kernel_support import lamp_arm, mesh_bytes, publish
 from api.test_provider_discovery import listed, load, write_manifest
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_kernel_provider.py"
@@ -117,9 +118,25 @@ def test_model_export_keeps_the_provider_s_verified_files_under_the_versions_exp
     assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
     folder = tmp_path / "project" / ".benchhand" / "exports" / "v1"
     assert sorted(path.name for path in folder.iterdir()) == ["LMP-0001.3mf", "LMP-0001.stl"]
-    assert said((folder / "LMP-0001.stl").read_bytes(), "stl") == "stl of LMP-0001"
-    assert said((folder / "LMP-0001.3mf").read_bytes(), "3mf") == "3mf of LMP-0001"
+    assert (folder / "LMP-0001.stl").read_bytes() == mesh_bytes("stl", "stl of LMP-0001")
+    assert (folder / "LMP-0001.3mf").read_bytes() == mesh_bytes("3mf", "3mf of LMP-0001")
     assert not list((tmp_path / "project" / ".benchhand" / "work" / "kernel").iterdir())
+
+
+def test_a_provider_still_working_when_the_calls_budget_ends_is_cancelled_and_the_call_ends_in_a_timeout(
+    host: ProviderHost, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 011 FR-011: a call estimated under the threshold still runs within it. The fixture's mass properties work
+    until they are cancelled; with the budget cut to 2 s the link cancels them and the call ends in an error."""
+    monkeypatch.setattr(estimate, "LONG_CALL_S", 2.0)
+
+    result = call(host, tmp_path, "model.mass_props", {"version": "v1", "parts": ["LMP-0001"]})
+
+    assert result.status is EnvelopeStatus.error
+    assert [(finding.code, finding.message) for finding in result.findings] == [
+        ("infra.provider.timeout", "the kernel call ran past the 2 s a call may run, so it was cancelled")
+    ]
+    assert result.payload is None
 
 
 def test_a_host_with_no_kernel_provider_ends_the_call_in_an_error_with_the_missing_hook(

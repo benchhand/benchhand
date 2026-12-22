@@ -87,6 +87,11 @@ def _describe(edges: list[tuple[int, int]], vertices: Sequence[Sequence[float]])
     return f"{len(edges)} {noun} shared by two triangles, the first from {corner(first[0])} to {corner(first[1])}"
 
 
+_FLAT = 1e-9
+"""The volume, as a share of a shell's area to the power 1.5, under which a shell encloses nothing: a sphere's is about
+0.094, a cube's 0.068, and the rounding of a flat shell's sum is about 1e-16."""
+
+
 def _volume_and_area(
     vertices: Sequence[Sequence[float]], triangles: Sequence[Triangle]
 ) -> tuple[float, float]:
@@ -177,8 +182,9 @@ def _winding(point: Vertex, vertices: Sequence[Sequence[float]], shell: Sequence
 
 
 def _wound_as_nested(vertices: Sequence[Sequence[float]], shells: Sequence[Sequence[Triangle]]) -> bool:
-    """Whether each shell's signed volume has the sign its nesting depth asks: positive at an even depth, negative
-    at an odd one."""
+    """Whether each shell's signed volume has the sign its nesting depth asks: strictly positive at an even depth,
+    strictly negative at an odd one. A shell of no volume, flat or folded on itself, encloses nothing at any depth:
+    its volume is within ``_FLAT`` of its area's cube, the rounding of the sum, of either sign."""
     boxes = [_box(vertices, shell) for shell in shells]
     for position, shell in enumerate(shells):
         probe: Vertex | None = None
@@ -188,8 +194,9 @@ def _wound_as_nested(vertices: Sequence[Sequence[float]], shells: Sequence[Seque
                 continue
             probe = probe or _probe(vertices, shell)
             depth += abs(_winding(probe, vertices, around)) > 0.5
-        volume = _volume_and_area(vertices, shell)[0]
-        if (volume > 0.0) != (depth % 2 == 0):
+        volume, area = _volume_and_area(vertices, shell)
+        enclosed = abs(volume) > _FLAT * area**1.5
+        if not (enclosed and (volume > 0.0) == (depth % 2 == 0)):
             return False
     return True
 

@@ -30,11 +30,13 @@ What each operation reads of the version:
   Boolean report (FR-038).
 
 Before anything is sent, the call's work is estimated (``kernel.estimate``, spec 011 FR-011): over 30 s it is refused
-with ``kernel.job_required``, as no job service runs yet."""
+with ``kernel.job_required``, as no job service runs yet. The estimate is from metadata and comes before the bulk
+reads it weighs: a sealed version is estimated before its files are hashed, and a STEP file from its size before it
+is read. An interference's explicit pairs are checked first, as the provider checks them, so a malformed query gets
+its own ``kernel.query_invalid`` and never the estimate's refusal."""
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -67,7 +69,13 @@ from pydantic import BaseModel
 
 from benchhand_core.envelope.builder import LeftOut, ResultParts, build
 from benchhand_core.kernel.common import error_envelope, geometry_of, no_project, resolved, selector_of
-from benchhand_core.kernel.estimate import interference_seconds, job_required, pass_seconds, step_bytes
+from benchhand_core.kernel.estimate import (
+    hash_seconds,
+    interference_seconds,
+    job_required,
+    pass_seconds,
+    step_bytes,
+)
 from benchhand_core.kernel.link import KernelLink, KernelReply, request_root
 from benchhand_core.kernel.replies import Answer, answer_inspect, finding_of
 from benchhand_core.kernel.staging import (
@@ -77,7 +85,7 @@ from benchhand_core.kernel.staging import (
     prepare_destinations,
 )
 from benchhand_core.kernel.trees import TreeRefusedError, assembly_tree
-from benchhand_core.kernel.versions import GEOMETRY_MISSING, PartFiles, ResolvedVersion
+from benchhand_core.kernel.versions import GEOMETRY_MISSING, PartFiles, Preflight, ResolvedVersion
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.evidence.obligations import PROCESS_CHECKS
@@ -94,6 +102,8 @@ SVG_NAME, SVG_ROLE, SVG_MEDIA_TYPE = "section.svg", "section", "image/svg+xml"
 STEP_READ_CAP = 1 << 30
 """The most bytes of a STEP file a query reads, 1 GiB (FR-070)."""
 STEP_INVALID = "kernel.step_unreadable"
+QUERY_INVALID = "kernel.query_invalid"
+_CHUNK = 1 << 20
 _INSPECT = "inspect"
 _TREE_MODEL = "interference"
 """The model name of the tree an interference reads its leaves from: a fixed slug, as a staged build's job id isn't
@@ -211,6 +221,21 @@ def _occurrences(version: ResolvedVersion) -> tuple[list[ExportTreeLeaf], list[s
     return kept, [leaf.occurrence for leaf in leaves if leaf.pn not in version.geometry]
 
 
+def _check_pairs(arguments: InterferenceInput, held: set[str]) -> None:
+    """Refuse an explicit pair the provider would refuse, with its message: one that names an occurrence the request
+    doesn't hold, or one occurrence twice."""
+    for each in arguments.pairs or []:
+        for name in (each.a, each.b):
+            if name not in held:
+                raise _refuse(
+                    QUERY_INVALID,
+                    "model.interference",
+                    f"a pair names the occurrence {name}, which the request doesn't hold",
+                )
+        if each.a == each.b:
+            raise _refuse(QUERY_INVALID, "model.interference", f"a pair names the occurrence {each.a} twice")
+
+
 def _interference(arguments: InterferenceInput, version: ResolvedVersion, _out: Path) -> Plan:
     kept, dropped = _occurrences(version)
     if len(kept) < 2:
@@ -219,6 +244,7 @@ def _interference(arguments: InterferenceInput, version: ResolvedVersion, _out: 
             "model.interference",
             f"{version.key} has fewer than two placed occurrences with built geometry to check",
         )
+    _check_pairs(arguments, {leaf.occurrence for leaf in kept})
     pairs = None if arguments.pairs is None else [{"a": each.a, "b": each.b} for each in arguments.pairs]
     files = [version.geometry[pn] for pn in dict.fromkeys(leaf.pn for leaf in kept)]
     seconds = interference_seconds(
@@ -262,23 +288,28 @@ _BUILDERS: Mapping[str, Callable[[Any, ResolvedVersion, Path], Plan]] = {
 INSPECT_TOOLS = frozenset(_BUILDERS)
 
 
-def _step_file(call: CallState, relative: str) -> tuple[KernelFileRef, int]:
-    """The STEP file ``relative``, opened through the call's step interface and hashed as read, and its size."""
+def _step_file(call: CallState, tool: str, relative: str) -> tuple[KernelFileRef, int]:
+    """The STEP file ``relative``, opened through the call's step interface, weighed from its size before it is read
+    (a file over 1 GiB, or over the long-call estimate, is refused unread), then hashed as read, and its size."""
     try:
         handle = call.report.open_input(relative)
     except InputOutsideRoots as refused:
         raise RequestRefused(refused.finding) from None
     except OSError as failure:
         raise _refuse(STEP_INVALID, relative, f"the STEP file can't be opened ({failure.strerror})") from None
-    digest = hashlib.sha256()
     with handle:
-        data = handle.read(STEP_READ_CAP + 1)
-        digest.update(data)
-    if len(data) > STEP_READ_CAP:
+        if handle.size() > STEP_READ_CAP:
+            raise _refuse(STEP_INVALID, relative, "the STEP file is over 1 GiB, so it isn't read")
+        if refused_call := job_required(tool, pass_seconds("step_query", [handle.size()])):
+            raise RequestRefused(refused_call)
+        size = 0
+        while size <= STEP_READ_CAP and (chunk := handle.read(_CHUNK)):
+            size += len(chunk)
+    if size > STEP_READ_CAP:
         raise _refuse(STEP_INVALID, relative, "the STEP file is over 1 GiB, so it isn't read")
     root = call.context.project_root
     assert root is not None  # an opened input needs a project root
-    return KernelFileRef(path=str(root / relative), sha256=digest.hexdigest()), len(data)
+    return KernelFileRef(path=str(root / relative), sha256=handle.hexdigest()), size
 
 
 # --------------------------------------------------------------------------- the reply
@@ -374,12 +405,30 @@ def _finish(
 # --------------------------------------------------------------------------- the bodies
 
 
-def _step_plan(call: CallState, arguments: InspectInput) -> Plan:
+def _step_plan(call: CallState, tool: str, arguments: InspectInput) -> Plan:
     root = arguments.root
     assert root.step is not None and root.select is not None  # the contract holds step and select together
-    step, size = _step_file(call, root.step)
+    step, size = _step_file(call, tool, root.step)
     request = KernelStepQueryInput(operation="step_query", step=step, select=root.select)
     return Plan("inspect", request, pass_seconds("step_query", [size]), asked="step_query")
+
+
+def _over(tool: str, plan: Plan, version: ResolvedVersion) -> Finding | None:
+    """The estimate's refusal of ``plan`` on ``version``: the operation and the hashing of the version's files."""
+    return job_required(tool, plan.seconds + hash_seconds(version.hashed_bytes))
+
+
+def _preflight(tool: str, named: Any, out_dir: Path) -> Preflight:
+    """The decision on a sealed version before its files are hashed. A request the builder refuses is left to that
+    refusal, once the version is read."""
+
+    def decide(version: ResolvedVersion) -> Finding | None:
+        try:
+            return _over(tool, _BUILDERS[tool](named, version, out_dir), version)
+        except RequestRefused:
+            return None
+
+    return decide
 
 
 def _planned(call: CallState, tool: str, out_dir: Path) -> tuple[ResolvedVersion | None, Plan] | Envelope:
@@ -387,16 +436,13 @@ def _planned(call: CallState, tool: str, out_dir: Path) -> tuple[ResolvedVersion
     arguments = call.input
     try:
         if isinstance(arguments, InspectInput) and arguments.root.step is not None:
-            step = _step_plan(call, arguments)
-            if refused := job_required(tool, step.seconds):
-                return error_envelope([refused])
-            return None, step
+            return None, _step_plan(call, tool, arguments)
         named = arguments.root if isinstance(arguments, InspectInput) else arguments
-        version = resolved(call, selector_of(named.version))  # type: ignore[attr-defined]
+        version = resolved(call, selector_of(named.version), _preflight(tool, named, out_dir))  # type: ignore[attr-defined]
         if isinstance(version, Envelope):
             return version
         prepared = _BUILDERS[tool](named, version, out_dir)
-        if refused := job_required(tool, prepared.seconds):
+        if refused := _over(tool, prepared, version):
             return error_envelope([refused, *version.findings])
         if prepared.svg is not None:
             prepare_destinations(str(out_dir), [ExpectedOutput(SVG_ROLE, SVG_ROLE, str(prepared.svg))])

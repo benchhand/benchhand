@@ -15,8 +15,10 @@ their own volume, so a request that reaches the wrong file gives the wrong answe
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import sys
+import zipfile
 from importlib import metadata
 from pathlib import Path
 from types import MappingProxyType
@@ -27,14 +29,18 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.model.export_schema import ExportPayload
 from benchhand_contracts.models.model.inspect_schema import InspectPayload
 from benchhand_contracts.models.sdk.describe_schema import SdkDescription
+from benchhand_core.kernel import versions
 from benchhand_core.kernel.tools import export_body, inspect_body
 from benchhand_core.middleware import CallContext, Envelope, Surface
+from benchhand_core.middleware.step import InputHandle
+from benchhand_core.storage import parts
 from benchhand_core.tools import wiring
 from benchhand_sdk import describe
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 
 from api.kernel_support import (
     DENSITY,
+    RING,
     VOLUMES,
     FakeKernel,
     lamp_arm,
@@ -42,7 +48,6 @@ from api.kernel_support import (
     move_occurrence,
     package_of,
     publish,
-    said,
     set_density,
     set_process,
     stage,
@@ -271,8 +276,8 @@ def test_a_staged_interference_after_an_occurrence_moved_is_refused_and_sends_no
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """FR-037, FR-065: a staged build's placements are the working assembly's only while it hashes as the build read
-    it. Once a joint moves after the build, the same job id never measures the moved placements."""
-    stage(project, "build-01JDQ4")
+    it. Once an occurrence moves after the build, the same job id never measures the moved placements."""
+    stage(project, "build-01JDQ4", {**VOLUMES, **RING})
     staged = {"version": {"staged": "build-01JDQ4"}}
     before = FakeKernel()
     kept = call_tool(project, "model.interference", staged, before, monkeypatch)
@@ -298,28 +303,72 @@ def test_a_staged_interference_after_an_occurrence_moved_is_refused_and_sends_no
     assert moved.payload is None and after.requests == []
 
 
-def test_a_sealed_interference_after_an_occurrence_moved_sends_the_versions_own_placements(
+def test_a_staged_interference_places_occurrences_from_the_bytes_it_hashed(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    before, after = FakeKernel(), FakeKernel()
-    call_tool(project, "model.interference", INTERFERENCE, before, monkeypatch)
+    """The working record is read with the joint moved, then the editor restores assembly.yaml before the staged
+    check hashes it: the placements sent are those of the restored bytes, the build's, never the moved read's."""
+    stage(project, "build-01JDQ4", {**VOLUMES, **RING})
+    staged = {"version": {"staged": "build-01JDQ4"}}
+    before = FakeKernel()
+    call_tool(project, "model.interference", staged, before, monkeypatch)
+    assembly = project / "design" / "assembly.yaml"
+    built = assembly.read_bytes()
     move_occurrence(project)
+    load = versions.load_record
 
-    result = call_tool(project, "model.interference", INTERFERENCE, after, monkeypatch)
+    def load_then_restore(root: Path) -> Any:
+        record = load(root)
+        assembly.write_bytes(built)
+        return record
+
+    monkeypatch.setattr(versions, "load_record", load_then_restore)
+    after = FakeKernel()
+
+    result = call_tool(project, "model.interference", staged, after, monkeypatch)
 
     assert result.status is EnvelopeStatus.ok
     assert after.requests == before.requests
 
 
-def test_an_interference_estimated_over_30_s_is_refused_with_job_required_and_sends_nothing(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_sealed_interference_after_an_occurrence_moved_sends_the_versions_own_placements(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Spec 011 FR-011: a sync-or-job tool decides before it starts from its own estimate. 10,000 Boolean commons
-    are over the threshold, and with no job service the call is refused rather than run in the call."""
+    root = lamp_arm(tmp_path, tmp_path_factory)
+    publish(root, volumes={**VOLUMES, **RING})
+    before, after = FakeKernel(), FakeKernel()
+    call_tool(root, "model.interference", INTERFERENCE, before, monkeypatch)
+    move_occurrence(root)
+
+    result = call_tool(root, "model.interference", INTERFERENCE, after, monkeypatch)
+
+    assert result.status is EnvelopeStatus.ok
+    assert after.requests == before.requests
+    ((_hook, request),) = before.requests
+    assert "ring-elbow" in {each["occurrence"] for each in request["occurrences"]}
+
+
+def _occurrence_pair(project: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
+    """Two placed occurrences of v1, from the request of a plain interference."""
     probe = FakeKernel()
     call_tool(project, "model.interference", INTERFERENCE, probe, monkeypatch)
     ((_hook, request),) = probe.requests
     first, second = (each["occurrence"] for each in request["occurrences"][:2])
+    return first, second
+
+
+def test_an_interference_estimated_over_30_s_is_refused_with_job_required_before_v1_is_hashed(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 011 FR-011: a sync-or-job tool decides before it starts from its own estimate. 10,000 Boolean commons
+    are over the threshold, and with no job service the call is refused rather than run in the call: before the
+    verification hashes v1's files, and with nothing sent."""
+    first, second = _occurrence_pair(project, monkeypatch)
+    hashed: list[str] = []
+    verify = parts.verify_bundle_hashing
+    monkeypatch.setattr(
+        parts, "verify_bundle_hashing", lambda *a, **k: hashed.append(a[1]) or verify(*a, **k)
+    )
     kernel = FakeKernel()
 
     result = call_tool(
@@ -335,7 +384,56 @@ def test_an_interference_estimated_over_30_s_is_refused_with_job_required_and_se
         ("kernel.job_required", "model.interference")
     ]
     assert "over the 30 s a call may run" in result.findings[0].message
+    assert kernel.requests == [] and hashed == []
+
+
+def test_a_malformed_pair_is_refused_by_name_whatever_the_estimate(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A self-pair repeated 10,000 times is the query the provider refuses, not a long call."""
+    first, _second = _occurrence_pair(project, monkeypatch)
+    kernel = FakeKernel()
+
+    result = call_tool(
+        project,
+        "model.interference",
+        {**INTERFERENCE, "pairs": [{"a": first, "b": first}] * 10000},
+        kernel,
+        monkeypatch,
+    )
+
+    assert result.status is EnvelopeStatus.error
+    assert [(finding.code, finding.message) for finding in result.findings] == [
+        ("kernel.query_invalid", f"a pair names the occurrence {first} twice")
+    ]
     assert kernel.requests == []
+
+
+def test_a_step_query_estimated_over_30_s_is_refused_before_the_file_is_read(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The estimate of a STEP query is from the file's size: a 400 MB file is 120 s of reading and checking, so it
+    is refused with no byte of it read."""
+    (project / "design" / "studies").mkdir()
+    study = project / "design" / "studies" / "large.step"
+    with study.open("wb") as handle:
+        handle.truncate(400_000_000)  # sparse: no disk is used
+    reads: list[int | None] = []
+    read = InputHandle.read
+    monkeypatch.setattr(InputHandle, "read", lambda self, size=-1: reads.append(size) or read(self, size))
+    kernel = FakeKernel()
+
+    result = call_tool(
+        project,
+        "model.inspect",
+        {"step": "design/studies/large.step", "select": {"kind": "faces"}},
+        kernel,
+        monkeypatch,
+    )
+
+    assert result.status is EnvelopeStatus.error
+    assert [finding.code for finding in result.findings] == ["kernel.job_required"]
+    assert kernel.requests == [] and reads == []
 
 
 def test_a_part_whose_process_has_no_checks_is_inspected_with_a_not_applicable_reason(
@@ -497,8 +595,11 @@ def test_an_export_writes_the_verified_files_under_the_versions_exports_and_retu
     for each in payload.files:
         data = (project / each.path).read_bytes()
         assert (each.sha256, each.bytes) == (hashlib.sha256(data).hexdigest(), len(data))
-    assert said((project / EXPORTS / "v1" / "LMP-0001.3mf").read_bytes(), "3mf") == (
-        "3mf LMP-0001 volume=1000.0 #336699 PETG"
+    assert (project / EXPORTS / "v1" / "LMP-0001.3mf").read_bytes() == mesh_bytes(
+        "3mf", "3mf LMP-0001 volume=1000.0 #336699 PETG"
+    )
+    assert (project / EXPORTS / "v1" / "LMP-0004.stl").read_bytes() == mesh_bytes(
+        "stl", "stl LMP-0004 volume=4000.0 None PETG"
     )
     assert sorted(path.name for path in (project / EXPORTS / "v1").iterdir()) == sorted(
         f"{pn}.{fmt}" for pn in ("LMP-0001", "LMP-0004") for fmt in ("stl", "3mf")
@@ -555,8 +656,8 @@ def test_an_old_version_exports_its_own_geometry_after_a_working_tree_change(
     result = call_tool(project, "model.export", {**EXPORT, "parts": ["LMP-0001"]}, kernel, monkeypatch)
 
     assert result.status is EnvelopeStatus.ok
-    assert said((project / EXPORTS / "v1" / "LMP-0001.3mf").read_bytes(), "3mf") == (
-        "3mf LMP-0001 volume=1000.0 #336699 PETG"
+    assert (project / EXPORTS / "v1" / "LMP-0001.3mf").read_bytes() == mesh_bytes(
+        "3mf", "3mf LMP-0001 volume=1000.0 #336699 PETG"
     )
     ((_hook, request),) = kernel.requests
     assert request["parts"] == [{"pn": "LMP-0001", "colour": "#336699", "material": "PETG"}]
@@ -578,9 +679,8 @@ def test_a_staged_build_exports_by_its_job_id(project: Path, monkeypatch: pytest
     assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
     payload = ExportPayload.model_validate(result.payload)
     assert [each.path for each in payload.files] == [f"{EXPORTS}/build-01JDQ4/LMP-0001.stl"]
-    assert (
-        said((project / payload.files[0].path).read_bytes(), "stl")
-        == "stl LMP-0001 volume=1500.0 #336699 PETG"
+    assert (project / payload.files[0].path).read_bytes() == mesh_bytes(
+        "stl", "stl LMP-0001 volume=1500.0 #336699 PETG"
     )
     assert (tree_digest(project, ".benchhand/staging"), tree_digest(project, ".benchhand/sealed")) == (
         staging,
@@ -627,15 +727,52 @@ def test_a_part_the_version_holds_no_geometry_for_is_refused_by_name_and_sends_n
     assert not (project / EXPORTS).exists()
 
 
+_CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+COMMENTED_TRIANGLE = (
+    f'<model unit="millimeter" xmlns="{_CORE}"><resources><object id="1" type="model"><mesh><vertices>'
+    '<vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles>'
+    '<!-- <triangle v1="0" v2="1" v3="2"/> --></triangles></mesh></object></resources>'
+    '<build><item objectid="1"/></build></model>'
+)
+"""A model whose one triangle is inside a comment: text that reads as a triangle, and no triangle element."""
+NO_MODEL_RELATIONSHIP = (
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    '<Relationship Target="/Metadata/thumbnail.png" Id="rel0" '
+    'Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail"/></Relationships>'
+)
+"""Relationships that relate the package to no model: its triangles are of no part the package names."""
+
+
+def mesh_bytes_model() -> str:
+    """The model part of a fake 3MF export of one triangle."""
+    with zipfile.ZipFile(io.BytesIO(mesh_bytes("3mf", "a model"))) as package:
+        return package.read("3D/3dmodel.model").decode()
+
+
 @pytest.mark.parametrize(
     ("fmt", "data", "condition"),
     [
         ("stl", b"", "is empty, 0 bytes"),
         ("stl", mesh_bytes("stl", "no triangles")[:80] + b"\0\0\0\0", "holds no triangle"),
+        (
+            "stl",
+            mesh_bytes("stl", "one counted")[:84],
+            "is 84 bytes, and the triangle count 1 its header gives takes 134",
+        ),
         ("3mf", b"", "is empty, 0 bytes"),
         ("3mf", package_of("<model><resources/></model>"), "holds no triangle"),
+        ("3mf", package_of(COMMENTED_TRIANGLE), "holds no triangle"),
+        ("3mf", package_of(mesh_bytes_model(), relationships=NO_MODEL_RELATIONSHIP), "holds no triangle"),
     ],
-    ids=["stl-0-bytes", "stl-0-triangles", "3mf-0-bytes", "3mf-0-triangles"],
+    ids=[
+        "stl-0-bytes",
+        "stl-0-triangles",
+        "stl-counted-triangle-missing",
+        "3mf-0-bytes",
+        "3mf-0-triangles",
+        "3mf-triangle-in-a-comment",
+        "3mf-model-not-related",
+    ],
 )
 def test_an_empty_mesh_with_a_passing_check_is_not_kept_and_gives_one_finding(
     project: Path, monkeypatch: pytest.MonkeyPatch, fmt: str, data: bytes, condition: str
@@ -654,3 +791,24 @@ def test_an_empty_mesh_with_a_passing_check_is_not_kept_and_gives_one_finding(
     other = {"stl": "3mf", "3mf": "stl"}[fmt]
     assert [(each.pn, each.format.value) for each in payload.files] == [("LMP-0001", other)]
     assert not (project / EXPORTS / "v1" / f"LMP-0001.{fmt}").exists()
+
+
+def test_a_3mf_package_as_the_kernel_providers_writer_writes_it_is_kept_byte_for_byte(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The host's emptiness check reads the package the providers write: its relationships name the model, whose
+    mesh holds the triangles."""
+    from benchhand_kernel import threemf  # noqa: PLC0415  # the providers' writer, on the standard library only
+
+    vertices = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
+    data = threemf.dumps(
+        vertices, [(0, 2, 1), (0, 1, 3), (1, 2, 3), (0, 3, 2)], name="LMP-0001", color="#336699"
+    )
+    kernel = FakeKernel(written={("LMP-0001", "3mf"): data})
+
+    result = call_tool(
+        project, "model.export", {**EXPORT, "parts": ["LMP-0001"], "formats": ["3mf"]}, kernel, monkeypatch
+    )
+
+    assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
+    assert (project / EXPORTS / "v1" / "LMP-0001.3mf").read_bytes() == data

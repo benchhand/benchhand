@@ -17,8 +17,15 @@ part's declarations come from the working record only while the part's ``part.ya
 warning names it. Its placements come from the working record only while ``assembly.yaml`` and every part's
 ``part.yaml`` hash as the build read them, as the product tree reads them all; else, or when the build read none of
 them, ``placements`` is the ``kernel.placements_moved`` finding, and a tool that places occurrences refuses with it.
-Nothing is guessed (never a wrong pass). The staged selectors and every record-file lookup stay here, so no tool body
-reads a record file's path.
+Each of those files is read once, and the document used is parsed from the bytes that were hashed, so a save between
+two reads can't pair one file's hash with another's content. Nothing is guessed (never a wrong pass). The staged
+selectors and every record-file lookup stay here, so no tool body reads a record file's path.
+
+A tool decides whether its call fits a synchronous call before it reads in bulk (spec 011, FR-011). A sealed
+version's files are hashed as they are verified, so ``resolve`` takes the tool's ``preflight``: it is given the
+version as its manifest and record snapshot describe it, and ``hashed_bytes``, the size on disk of what the
+verification is about to hash, before any of it is read. A finding it returns refuses the call there. A staged build
+hashes only its record files, so its tool decides once it is resolved.
 
 The refusals are ``VersionRefused`` with the findings of the call: spec 003's own for a sealed version that doesn't
 read, ``kernel.geometry_missing`` for a part with no built geometry, ``kernel.version_unknown`` for a staged build
@@ -27,21 +34,23 @@ that isn't complete. Nothing is written."""
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.quantity_schema import Quantity
 from benchhand_contracts.models.record.manufacturing_materials_schema import ManufacturingMaterials
 from benchhand_contracts.models.record.product_schema import SealedBinaries
+from benchhand_contracts.models.version.parts_schema import VersionPartsPayload
 
 from benchhand_core.flow.snapshot import sealed_record
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import Severity, error
 from benchhand_core.record.model import Assembly, Part, Record
-from benchhand_core.record.store import load_record
+from benchhand_core.record.store import decoded_text, document_from_text, load_record
 from benchhand_core.record.units import Unknown, to_canonical
 from benchhand_core.storage.inside import read_regular
 from benchhand_core.storage.layout import ProjectLayout
@@ -55,6 +64,7 @@ __all__ = [
     "Declaration",
     "PartFiles",
     "Placements",
+    "Preflight",
     "ResolvedVersion",
     "VersionRefused",
     "resolve",
@@ -120,7 +130,7 @@ class Placements:
 class ResolvedVersion:
     """A version as one call reads it. ``key`` names the label, or the job id of a staged build, and ``exports`` its
     folder under ``.benchhand/exports/``. ``placements`` is what its occurrences are placed from, or the finding that
-    says why they can't be known."""
+    says why they can't be known. ``hashed_bytes`` is the size on disk of the files its resolution hashes."""
 
     key: str
     exports: Path
@@ -129,6 +139,11 @@ class ResolvedVersion:
     placements: Placements | Finding
     reads: Mapping[str, str] = field(default_factory=dict)
     findings: tuple[Finding, ...] = ()
+    hashed_bytes: int = 0
+
+
+Preflight = Callable[[ResolvedVersion], Finding | None]
+"""A tool's decision on a version before its files are hashed: the finding that refuses the call, or None."""
 
 
 def _refusal(code: str, subject: str, message: str, action: str) -> VersionRefused:
@@ -156,12 +171,11 @@ def _files(
     return PartFiles(pn, folder / f"{prefix}{pn}{_STEP}", step[0], folder / f"{prefix}{pn}{_GLB}", glb[0])
 
 
-def _density(record: Record, part: Part) -> float | None:
-    """The density of the part's material profile in g/cm3, when the profile names exactly one density that is a
-    single known value."""
+def _density(document: object, part: Part) -> float | None:
+    """The density of the part's material profile in g/cm3, from the materials ``document``, when the profile names
+    exactly one density that is a single known value."""
     intent = part.intent
     profile_id = None if intent is None else intent.material_profile
-    document = record.manufacturing.get("materials")
     if not isinstance(profile_id, str) or not isinstance(document, ManufacturingMaterials):
         return None
     profile = next((each for each in document.profiles if each.id == profile_id), None)
@@ -178,14 +192,15 @@ def _density(record: Record, part: Part) -> float | None:
     return canonical.value / _KG_M3_PER_G_CM3
 
 
-def _declaration(record: Record, part: Part) -> Declaration:
+def _declaration(materials: object, part: Part) -> Declaration:
     intent = part.intent
     colour = None if intent is None or intent.color is None else intent.color.upper()
-    return Declaration(colour, part.material, _density(record, part), str(part.process.value))
+    return Declaration(colour, part.material, _density(materials, part), str(part.process.value))
 
 
 def _declarations(record: Record, pns: Mapping[str, PartFiles]) -> dict[str, Declaration]:
-    return {pn: _declaration(record, record.parts[pn]) for pn in pns if pn in record.parts}
+    materials = record.manufacturing.get("materials")
+    return {pn: _declaration(materials, record.parts[pn]) for pn in pns if pn in record.parts}
 
 
 def _current(root: Path) -> Record:
@@ -195,22 +210,65 @@ def _current(root: Path) -> Record:
         raise VersionRefused(failure.findings()) from None
 
 
-def _sealed(root: Path, label: str, choice: SealedBinaries | None) -> ResolvedVersion:
-    layout = ProjectLayout(root)
-    try:
-        read = read_version_parts(layout, version=label, sealed_binaries=choice)
-    except PartsRefusedError as refused:
-        raise VersionRefused(list(refused.findings), refused.files_read) from None
-    folder = root / read.payload.path / BUILD_FOLDER
+def _geometry(payload: VersionPartsPayload, folder: Path, label: str) -> dict[str, PartFiles]:
     geometry: dict[str, PartFiles] = {}
-    for part in read.payload.parts:
+    for part in payload.parts:
         outputs = {
             output.path.removeprefix("build/"): (output.sha256, output.present) for output in part.outputs
         }
         files = _files(part.pn, outputs, folder, "parts/", label)
         if files is not None:
             geometry[part.pn] = files
-    record = sealed_record(root, _current(root), label)
+    return geometry
+
+
+def _snapshot(root: Path, label: str) -> Record | None:
+    """The record snapshot of ``label``, or None when it doesn't read."""
+    return sealed_record(root, _current(root), label)
+
+
+def _sealed_version(
+    root: Path, label: str, payload: VersionPartsPayload, record: Record, hashed: int
+) -> ResolvedVersion:
+    folder = root / payload.path / BUILD_FOLDER
+    geometry = _geometry(payload, folder, label)
+    placements = Placements(record.assembly, record.parts)
+    exports = ProjectLayout(root).export(label)
+    return ResolvedVersion(
+        label, exports, geometry, _declarations(record, geometry), placements, hashed_bytes=hashed
+    )
+
+
+def _before_hashing(
+    root: Path, label: str, preflight: Preflight
+) -> Callable[[VersionPartsPayload, int], None]:
+    """The hook ``read_version_parts`` calls before it hashes the version's files: the tool's ``preflight`` of the
+    version as its manifest and snapshot describe it. A version that can't be described is left to the read's own
+    refusal, after the hashing."""
+
+    def hook(payload: VersionPartsPayload, hashed: int) -> None:
+        try:
+            record = _snapshot(root, label)
+            version = None if record is None else _sealed_version(root, label, payload, record, hashed)
+        except VersionRefused:
+            return
+        refused = None if version is None else preflight(version)
+        if refused is not None:
+            raise PartsRefusedError(refused)
+
+    return hook
+
+
+def _sealed(
+    root: Path, label: str, choice: SealedBinaries | None, preflight: Preflight | None
+) -> ResolvedVersion:
+    layout = ProjectLayout(root)
+    hook = None if preflight is None else _before_hashing(root, label, preflight)
+    try:
+        read = read_version_parts(layout, version=label, sealed_binaries=choice, before_hashing=hook)
+    except PartsRefusedError as refused:
+        raise VersionRefused(list(refused.findings), refused.files_read) from None
+    record = _snapshot(root, label)
     if record is None:
         raise VersionRefused(
             [
@@ -222,10 +280,8 @@ def _sealed(root: Path, label: str, choice: SealedBinaries | None) -> ResolvedVe
             ],
             read.files_read,
         )
-    placements = Placements(record.assembly, record.parts)
-    return ResolvedVersion(
-        label, layout.export(label), geometry, _declarations(record, geometry), placements, read.files_read
-    )
+    version = _sealed_version(root, label, read.payload, record, read.hashed_bytes)
+    return replace(version, reads=read.files_read)
 
 
 def _staged_build(root: Path, job_id: str) -> CompletedBuild:
@@ -244,36 +300,51 @@ def _staged_build(root: Path, job_id: str) -> CompletedBuild:
     return build
 
 
-def _sha256_of(path: Path) -> str | None:
+def _kept(root: Path, key: str, inputs: Mapping[str, str], spec: documents.DocumentSpec) -> Any:
+    """The document ``design/<key>``, parsed from the bytes that were hashed, when they hash as the build read them
+    (``inputs``); else None. The file is read once."""
+    expected = inputs.get(key)
+    if expected is None:
+        return None
     try:
-        return hashlib.sha256(read_regular(path, _RECORD_READ)).hexdigest()
+        data = read_regular(root / documents.DESIGN / key, _RECORD_READ)
     except OSError:
+        return None
+    if hashlib.sha256(data).hexdigest() != expected:
+        return None
+    try:
+        return document_from_text(spec, decoded_text(spec.path, data))
+    except RecordError:
         return None
 
 
+_MATERIALS_KEY = "manufacturing/materials.yaml"
+
+
+def _part_key(pn: str) -> str:
+    return f"parts/{pn}/part.yaml"
+
+
+def _kept_part(root: Path, pn: str, inputs: Mapping[str, str]) -> Part | None:
+    part = _kept(root, _part_key(pn), inputs, documents.part(pn))
+    return part if isinstance(part, Part) and part.pn == pn else None
+
+
 def _staged_declarations(
-    root: Path, build: CompletedBuild, record: Record, geometry: Mapping[str, PartFiles]
+    root: Path, build: CompletedBuild, geometry: Mapping[str, PartFiles]
 ) -> tuple[dict[str, Declaration], tuple[Finding, ...]]:
-    """The declarations of the parts whose record file still hashes as the build read it, and the one warning that
-    names each part that moved."""
-    design = root / documents.DESIGN
+    """The declarations of the parts whose record file still hashes as the build read it, each parsed from the bytes
+    hashed, and the one warning that names each part that moved."""
     inputs = build.manifest.inputs
-    materials_kept = _sha256_of(design / "manufacturing" / "materials.yaml") == inputs.get(
-        "manufacturing/materials.yaml"
-    )
+    materials = _kept(root, _MATERIALS_KEY, inputs, documents.manufacturing("materials"))
     found: dict[str, Declaration] = {}
     moved: list[str] = []
     for pn in geometry:
-        key = f"parts/{pn}/part.yaml"
-        if pn not in record.parts or _sha256_of(design / key) != inputs.get(key):
+        part = _kept_part(root, pn, inputs)
+        if part is None:
             moved.append(pn)
             continue
-        declaration = _declaration(record, record.parts[pn])
-        found[pn] = (
-            declaration
-            if materials_kept
-            else Declaration(declaration.colour, declaration.material, process=declaration.process)
-        )
+        found[pn] = _declaration(materials, part)
     if not moved:
         return found, ()
     warning = Finding.model_validate(
@@ -298,15 +369,23 @@ def _named(keys: list[str]) -> str:
 
 def _staged_placements(root: Path, build: CompletedBuild, record: Record) -> Placements | Finding:
     """The working record's assembly and parts, when ``assembly.yaml`` and every part's ``part.yaml``, those of the
-    working record and those the build read, hash as the build read them; else the finding that names the files."""
-    design = root / documents.DESIGN
+    working record and those the build read, hash as the build read them, each parsed from the bytes hashed; else
+    the finding that names the files."""
     inputs = build.manifest.inputs
-    read_parts = {key for key in inputs if key.startswith("parts/") and key.endswith("/part.yaml")}
-    keys = sorted({_ASSEMBLY_KEY, *(f"parts/{pn}/part.yaml" for pn in record.parts), *read_parts})
+    read_parts = {
+        key.removeprefix("parts/").removesuffix("/part.yaml")
+        for key in inputs
+        if key.startswith("parts/") and key.endswith("/part.yaml")
+    }
+    pns = sorted({*record.parts, *read_parts})
+    keys = sorted({_ASSEMBLY_KEY, *map(_part_key, pns)})
+    assembly = _kept(root, _ASSEMBLY_KEY, inputs, documents.ASSEMBLY)
+    parts = {pn: _kept_part(root, pn, inputs) for pn in pns}
+    kept = {_ASSEMBLY_KEY: assembly, **{_part_key(pn): part for pn, part in parts.items()}}
     unread = [key for key in keys if key not in inputs]
-    moved = [key for key in keys if key in inputs and _sha256_of(design / key) != inputs[key]]
-    if not unread and not moved:
-        return Placements(record.assembly, record.parts)
+    moved = [key for key in keys if key in inputs and kept[key] is None]
+    if not unread and not moved and isinstance(assembly, Assembly):
+        return Placements(assembly, {pn: part for pn, part in parts.items() if part is not None})
     why = []
     if unread:
         why.append(f"the build read no {_named(unread)}")
@@ -337,7 +416,7 @@ def _staged(root: Path, job_id: str) -> ResolvedVersion:
         if files is not None:
             geometry[pn] = files
     record = _current(root)
-    found, findings = _staged_declarations(root, build, record, geometry)
+    found, findings = _staged_declarations(root, build, geometry)
     try:
         exports = ProjectLayout(root).staged_export(job_id)
     except ValueError:
@@ -352,10 +431,16 @@ def _staged(root: Path, job_id: str) -> ResolvedVersion:
     return ResolvedVersion(job_id, exports, geometry, found, placements, reads, findings)
 
 
-def resolve(root: Path, selector: str | Mapping[str, str], choice: SealedBinaries | None) -> ResolvedVersion:
+def resolve(
+    root: Path,
+    selector: str | Mapping[str, str],
+    choice: SealedBinaries | None,
+    preflight: Preflight | None = None,
+) -> ResolvedVersion:
     """The version ``selector`` names, in the project at ``root``: a sealed label, or a mapping with the job id of a
     staged build under ``staged``. ``choice`` is the storage choice of ``design/product.yaml``, which says whether
-    a sealed version's binaries are kept in this clone."""
+    a sealed version's binaries are kept in this clone. ``preflight`` decides on a sealed version before its files
+    are hashed; its finding is the call's ``VersionRefused``."""
     if isinstance(selector, str):
-        return _sealed(root, selector, choice)
+        return _sealed(root, selector, choice, preflight)
     return _staged(root, selector["staged"])
