@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/tools/model.interference.input.schema.json",
-  "x-version": "0.1.0",
+  "$id": "https://benchhand.dev/contracts/tools/model.interference.input.schema.json",
+  "x-version": "0.2.0",
   "x-contract": {
-    "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/InterferenceInput",
-    "version": "0.1.0"
+    "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/InterferenceInput",
+    "version": "0.2.0"
   },
   "description": "The arguments of model.interference: a version and the pairs of occurrences to check; absent checks every pair",
   "type": "object",

@@ -26,7 +26,7 @@ A change to a part, a material or an interface makes the earlier checks stale. A
 
 The light review checks the rules that a check can miss at this stage: every torque path and every axial retainer, the anchorage of covers and mounts, and each made part's walls against its process minimum. It is not the final critique.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/part.schema.json
+```yaml https://benchhand.dev/contracts/record/part.schema.json
 PN: LMP-0002
 rev: X1
 title: Lower link

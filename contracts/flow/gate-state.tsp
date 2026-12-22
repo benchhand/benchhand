@@ -13,13 +13,13 @@ import "../record/common.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/flow/gate-state/")
+@baseUri("https://benchhand.dev/contracts/flow/gate-state/")
 namespace Flow.GateState;
 
 /** Provisional: the state of one flow gate. The object is closed */
 @summary("benchhand gate state, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/flow/gate-state.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/flow/gate-state.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model GateState {
   /** The gate id */

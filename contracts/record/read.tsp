@@ -11,7 +11,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/record/read/")
+@baseUri("https://benchhand.dev/contracts/record/read/")
 namespace Records.Read;
 
 const recordReadTool: Tool.Descriptor.ToolDescriptor = #{
@@ -38,8 +38,8 @@ scalar record_path extends string;
 
 /** Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside design/ is a tool rule: a design/ that is itself a link, or a path that a link leads out of design/, is an error with record.path_outside, and is never read */
 @summary("benchhand record.read arguments, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/record/read.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/record/read.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordReadTool)
 @extension("x-tool-payload", RecordReadPayload)

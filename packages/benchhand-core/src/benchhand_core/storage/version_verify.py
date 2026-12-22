@@ -77,9 +77,7 @@ SEAL_INCOMPLETE = "version.seal_incomplete"
 _SEALED_VERSIONS = ".benchhand/sealed/versions"
 _LEGACY_VERSIONS = "hw/versions"
 _LEGACY_CHECKS = "hw/checks"
-_CARRIED_SCHEMA = (
-    "https://benchhand.github.io/benchhand/contracts/record/bundle-manifest.schema.json#/properties/carried"
-)
+_CARRIED_SCHEMA = "https://benchhand.dev/contracts/record/bundle-manifest.schema.json#/properties/carried"
 
 
 def _not_sealed(version: str | None) -> Finding:

@@ -62,7 +62,7 @@ from benchhand_core.storage.state import (
     TableSchema,
 )
 
-JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
+JOB_CONTRACT = "https://benchhand.dev/contracts/jobs/job.schema.json"
 _ENTRY_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobJournalEntry"
 _JOB_ID_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobId"
 

@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/record/selection-assessment.schema.json",
+  "$id": "https://benchhand.dev/contracts/record/selection-assessment.schema.json",
   "title": "benchhand selection assessment (selection.assess payload), provisional",
   "description": "Provisional: the payload of selection.assess, computed from the record and never stored (spec 013, FR-007, FR-008, FR-050). One decision per part, each candidate's result per hard constraint and requirement, the use-case facts still missing with their questions, the recommendation and the findings. input_sha256 is the digest of the record values the assessment read; report_sha256 is the digest of this payload with report_sha256 left out, which a confirmation takes as the reviewed digest. Decisions are sorted by part, candidates by id and evaluations by subject id: a tool rule, not a schema rule",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [

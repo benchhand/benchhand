@@ -16,7 +16,7 @@ from benchhand_contracts import violations
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from pydantic import ValidationError
 
-CONFIG_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
+CONFIG_ID = "https://benchhand.dev/contracts/config/benchhand.schema.json"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_SCHEMA = Path(benchhand_contracts.__file__).parent / "schemas" / "config" / "benchhand.schema.json"
 

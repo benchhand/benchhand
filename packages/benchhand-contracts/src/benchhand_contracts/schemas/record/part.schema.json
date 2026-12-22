@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/record/part.schema.json",
+  "$id": "https://benchhand.dev/contracts/record/part.schema.json",
   "title": "benchhand part record (design/parts/<PN>/part.yaml)",
   "description": "One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.",
-  "x-version": "2.1.0",
+  "x-version": "3.0.0",
   "type": "object",
   "additionalProperties": false,
   "required": [

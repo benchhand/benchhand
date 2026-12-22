@@ -19,7 +19,7 @@ from benchhand_contracts.models.record import evidence_assessment_schema
 BASE = {"code": "record.schema", "severity": "error", "message": "bad value"}
 ARGUMENT = {
     "pointer": "/PN",
-    "schema_path": "https://benchhand.github.io/benchhand/contracts/x.schema.json#/a",
+    "schema_path": "https://benchhand.dev/contracts/x.schema.json#/a",
 }
 VALID_FINDING = BASE | {"path": "hw/product.yaml", "line": 2}
 

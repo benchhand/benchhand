@@ -57,7 +57,7 @@ GUIDE_PATHS = tuple(
     f"packages/benchhand-core/src/benchhand_core/flow/data/{guide_file(stage)}" for stage in COVERED
 )
 
-REQUIREMENTS = "https://benchhand.github.io/benchhand/contracts/record/requirements.schema.json"
+REQUIREMENTS = "https://benchhand.dev/contracts/record/requirements.schema.json"
 
 # The nine project-start questions, ported by hand from reference/skills/cad-flow/tests/test_flow_profile.py:39 to :50.
 QUESTIONS = [

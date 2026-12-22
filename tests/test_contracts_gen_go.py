@@ -124,7 +124,7 @@ def test_golangci_lint_on_path_is_the_pinned_version() -> None:
 
 # === the generated Go types ==================================================================================
 
-BASE = "https://benchhand.github.io/benchhand/contracts/"
+BASE = "https://benchhand.dev/contracts/"
 ROOTS = {"x/widget.schema.json": "Widget"}
 
 

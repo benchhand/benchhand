@@ -27,7 +27,7 @@ class ScopeVariable(ContractModel):
         str,
         Field(
             alias="schema",
-            pattern="^https://benchhand\\.github\\.io/benchhand/contracts/([a-z0-9-]+/)+[a-z0-9-]+\\.schema\\.json$",
+            pattern="^https://benchhand\\.dev/contracts/([a-z0-9-]+/)+[a-z0-9-]+\\.schema\\.json$",
         ),
     ]
     """

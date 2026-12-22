@@ -23,13 +23,13 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/tool/descriptor/")
+@baseUri("https://benchhand.dev/contracts/tool/descriptor/")
 namespace Tool.Descriptor;
 
 /** Provisional: what a benchhand tool declares about itself. Every MCP tool and every admin command has exactly one. The descriptor sits on the tool's input model as the x-tool extension, beside x-tool-payload, which names the payload contract; the generator lifts both into the tool registry. annotations are the MCP hints, and must agree with access: a read tool is read-only, not destructive and idempotent, and a write tool is not read-only */
 @summary("benchhand tool descriptor, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json")
-@extension("x-version", "0.2.0")
+@id("https://benchhand.dev/contracts/tool/descriptor.schema.json")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model ToolDescriptor {
   name: ToolName;

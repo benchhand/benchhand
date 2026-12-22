@@ -50,9 +50,7 @@ class EvaluationRecord:
     findings: tuple[Finding, ...]
 
 
-_PROJECT_PATH = (
-    "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
-)
+_PROJECT_PATH = "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/ProjectPath"
 
 
 def safe_path(path: str) -> str:

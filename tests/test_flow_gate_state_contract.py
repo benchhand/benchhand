@@ -16,7 +16,7 @@ from benchhand_contracts import violations
 from benchhand_contracts.models.flow.gate_state_schema import GateState
 from pydantic import ValidationError
 
-GATE_STATE_ID = "https://benchhand.github.io/benchhand/contracts/flow/gate-state.schema.json"
+GATE_STATE_ID = "https://benchhand.dev/contracts/flow/gate-state.schema.json"
 STATES = ["open", "provisional", "full_passed", "approved", "void"]
 
 
@@ -27,7 +27,7 @@ def _schema() -> dict[str, Any]:
 def test_the_gate_state_contract_is_provisional_at_0_1_0() -> None:
     schema = _schema()
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GATE_STATE_ID, "0.1.0", "provisional")
+    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GATE_STATE_ID, "0.2.0", "provisional")
 
 
 @pytest.mark.parametrize("state", STATES)

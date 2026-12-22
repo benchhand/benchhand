@@ -33,7 +33,7 @@ The checker also resolves every reference in the file:
 - capability ids, tool names and open questions;
 - reference-map paths and published contract `$id` values;
 - ADR numbers and architecture-page nodes;
-- every `path:line` or `path#anchor` pointer: the file must exist, and so must an anchor's heading. The checker doesn't read or validate a line number, so a stale one passes. A tool or command sourced by heading anchor must be named in that section. Each capability with status `planned` cites, by line or anchor, the requirement or phase that plans it;
+- every `path` or `path#anchor` pointer: the file must exist, and so must the anchor. A Markdown anchor is a heading. Any other file takes a symbol (`Class.method`, a constant, a TypeSpec model, or the id or path that keys a YAML or JSON entry), which must appear in the file. A pointer with a line number is a problem. A tool or command sourced by heading anchor must be named in that section. Each capability with status `planned` cites, by anchor, the requirement or phase that plans it;
 - every prototype command against `prototype-inventory.json`, both ways: each command line the pin can run has an entry, and each entry is a command line, or a flag-only mode of one, that the pin declares.
 
 ## Legend

@@ -22,7 +22,7 @@ from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_contracts.models.tool.descriptor_schema import ToolDescriptor
 from pydantic import ValidationError
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 DESCRIPTOR_ID = f"{BASE}/tool/descriptor.schema.json"
 REGISTRY_ID = f"{BASE}/tool/registry.schema.json"
 PROVENANCE_ID = f"{BASE}/tool/provenance.schema.json"
@@ -104,7 +104,7 @@ def test_an_admin_descriptor_may_name_its_command_line() -> None:
     # bhn-mol-rk7c.11: tool/descriptor 0.2.0 adds the optional cli_command.
     descriptor = {**_descriptor("admin"), "cli_command": "benchhand <provider> <admin-cmd>"}
 
-    assert _schema("tool/descriptor")["x-version"] == "0.2.0"
+    assert _schema("tool/descriptor")["x-version"] == "0.3.0"
     assert violations(DESCRIPTOR_ID, descriptor) == []
     model = ToolDescriptor.model_validate(descriptor)
     assert model.cli_command == "benchhand <provider> <admin-cmd>"

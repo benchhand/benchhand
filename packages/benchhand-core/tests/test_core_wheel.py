@@ -96,7 +96,7 @@ from benchhand_core.flow.loader import load_flow
 from cel_expr_python import cel
 
 assert not benchhand_core.__file__.startswith(sys.argv[1]), benchhand_core.__file__
-ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
+ACTIVATION = "https://benchhand.dev/contracts/flow/activation.schema.json"
 MODELS = {
     "gate_requirement": "GateActivation",
     "edge_guard": "EdgeActivation",

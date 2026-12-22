@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json",
+  "$id": "https://benchhand.dev/contracts/provider/cli.schema.json",
   "title": "benchhand provider CLI arguments, provisional",
   "description": "Provisional: what the caller of `benchhand <provider> <cmd>` gives, which both input models spread (lead decision 010-Q1). The host chooses the cli/run request's projectRoot and outDir, so the object is closed and names no path",
   "x-status": "provisional",
-  "x-version": "0.1.1",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [

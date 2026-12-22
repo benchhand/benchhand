@@ -40,7 +40,7 @@ SHORT_ARGV = [
 LONG_ARGV = [sys.executable, "-c", "import time; time.sleep(600)"]
 WAIT_SECONDS = 60.0
 """How long the owner waits for a job to reach the status the smoke needs, before it gives up."""
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 INPUT_ID = f"{CONTRACTS}jobs/tools.schema.json#/$defs/JobStartInput"
 NO_PAYLOAD_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoPayload"
 _CALLS = itertools.count(1)

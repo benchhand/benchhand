@@ -21,7 +21,7 @@ class ContractReference(ContractModel):
     id: Annotated[
         str,
         Field(
-            pattern="^https://benchhand\\.github\\.io/benchhand/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json(#/\\$defs/[A-Za-z0-9_]+)?$"
+            pattern="^https://benchhand\\.dev/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json(#/\\$defs/[A-Za-z0-9_]+)?$"
         ),
     ]
     """

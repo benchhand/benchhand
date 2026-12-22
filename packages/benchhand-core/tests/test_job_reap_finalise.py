@@ -26,7 +26,14 @@ from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.finalise import FinishedJob
 from benchhand_core.middleware.digest import canonical_json
 from conftest import Pids
-from job_support import EMPTY_RESULT, STARTUP_SECONDS, python, rows, running, wait_until
+from job_support import (
+    EMPTY_RESULT,
+    STARTUP_SECONDS,
+    python,
+    rows,
+    running,
+)
+from wait_support import wait_until
 
 WRITES_OUTPUT = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{\"answer\": 42}')"
 ARGUMENTS = {"kind": "kernel/build", "idempotency_key": "build-1", "nested": {"depth": [1, 2]}}
@@ -62,7 +69,11 @@ def start_of(code: str, finaliser: object, *, arguments: dict | None = None) -> 
 
 
 def finished(service: JobService, job_id: str) -> JobHandle:
-    assert wait_until(lambda: service.status(job_id).status in service_module.TERMINAL, STARTUP_SECONDS)
+    wait_until(
+        lambda: service.status(job_id).status in service_module.TERMINAL,
+        STARTUP_SECONDS,
+        what="service.status(job_id).status in service_module.TERMINAL",
+    )
     return service.status(job_id)
 
 
@@ -183,7 +194,7 @@ def test_a_job_whose_owner_went_is_never_finalised(project: Path, pids: Pids) ->
     finally:
         owner.wait()
         owner.stdout.close()
-    assert wait_until(lambda: not running(supervisor), STARTUP_SECONDS)
+    wait_until(lambda: not running(supervisor), STARTUP_SECONDS, what="not running(supervisor)")
     assert JobService(project).cancel(job_id).status is JobStatus.interrupted
     row = rows(project)[job_id]
     assert (row["resultPath"], row["resultSha256"]) == (None, None)

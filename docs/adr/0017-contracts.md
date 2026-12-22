@@ -60,3 +60,11 @@ The spike's scores, of 29 fixtures, are the evidence for the routes, now and lat
 - The hand-written JSON Schema moved to TypeSpec in Phase 1 without a shape change, apart from the `Timestamp` pattern. The generated models kept their public names, so the record service and tests didn't change. `tools/equiv/` holds the evidence: a decoded comparison with the hand-written schemas, and a replay of the tests' instances, the fixtures and their mutations in Python and Ajv.
 - The record additions of plan sections 12a and 12b are Phase 2 work, in the design plan's Phase 2 list. They are not deferred past it.
 - Rust and Go have no consumer in benchhand yet. If one appears, the spike's routes above are where to start.
+
+## Amendment, 2026-12-21
+
+Owner-decided, 2026-12-21 (bead `bhn-vtytl`), before 0.3.0 stable. It supersedes the owner decision of 2026-11-27 that kept the `$id`s at the prototype's host.
+
+- Every published schema's `$id` is `https://benchhand.dev/contracts/<name>`, on a domain the project owns. The normaliser's `BASE_URI` (`tools/gen/contracts_gen/normalise.py`) and each contract's `@id` and `@baseUri` hold the prefix, and `just contracts` writes it into every generated file. The site's `schemaIdPrefix` (`site/site-url.mjs`) is the same prefix, and the site published at `https://benchhand.dev/` serves each schema at its `$id`.
+- The old `$id` is a published name that disappears, so `docs/contract/versioning.md` counts the move as a breaking change: each released contract took a major bump from 1.0 and a minor bump at 0.x, recorded under "Version bumps". `x-protocol-version` stays. An instance that carries no schema id is unaffected. A field that carries one (the contracts-describe response, the CEL scope, the tool registry) now takes only the new prefix and refuses an id at the old host. A caller with stored ids must rewrite the prefix.
+- History: from 2026-11-27 to 2026-12-21 the prefix was `https://benchhand.github.io/benchhand/contracts/`. Those URLs redirect to `https://benchhand.dev/`.

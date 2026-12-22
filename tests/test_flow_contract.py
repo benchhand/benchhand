@@ -17,7 +17,7 @@ import pytest
 import yaml
 from benchhand_contracts import violations
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 FLOW_ID = f"{CONTRACTS}flow/flow.schema.json"
 RULES_ID = f"{CONTRACTS}flow/rules.schema.json"
 REQUEST_ID = f"{FLOW_ID}#/$defs/TransitionRequest"

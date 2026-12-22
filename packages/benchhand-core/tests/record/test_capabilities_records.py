@@ -27,7 +27,7 @@ EXAMPLES = (
     REPO
     / "packages/benchhand-contracts/src/benchhand_contracts/examples/record/manufacturing-capabilities.examples.json"
 )
-CONTRACT_ID = "https://benchhand.github.io/benchhand/contracts/record/manufacturing-capabilities.schema.json"
+CONTRACT_ID = "https://benchhand.dev/contracts/record/manufacturing-capabilities.schema.json"
 
 # Where committed records and fixtures live; each is searched for `*capabilit*.yaml`.
 RECORD_ROOTS = ("reference", "packages", "tests", "examples")

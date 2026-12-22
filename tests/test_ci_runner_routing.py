@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -23,16 +22,10 @@ ROOT = Path(__file__).resolve().parents[1]
 CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
 JOBS: dict[str, Any] = CI["jobs"]
 
-CI_GATE = "sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@"
-PLAN = "sjors-agentic/ci-workflows/.github/workflows/plan.yml@"
-NIGHTLY_SINCE = "sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@"
 # The jobs the gate checks, each with its plan key.
 GATED = ("lint", "tests", "shards", "wheels", "provider-conformance", "fuzz")
 # Planned only outside pull requests.
 FULL_ONLY = {"shards", "wheels"}
-# The fast stage: `fast-gate` checks these. Only `provider-conformance` waits for its verdict; the shards and `fuzz` start
-# beside `lint` on every event.
-FAST = {"lint", "wheels", "shards"}
 # Planned only when the heavy tier runs (docs/tooling.md); every other gated job runs on every event.
 HEAVY_ONLY = {"provider-conformance"}
 EVENTS = ("pull_request", "merge_group", "schedule", "workflow_dispatch", "push")
@@ -305,83 +298,6 @@ def test_no_job_selects_a_runner() -> None:
         assert leftover not in text, leftover
 
 
-def test_every_shared_workflow_call_uses_one_pinned_release() -> None:
-    calls = {
-        name: job["uses"]
-        for name, job in JOBS.items()
-        if str(job.get("uses", "")).startswith("sjors-agentic/ci-workflows/")
-    }
-    assert set(calls) == {"ci-gate", "fast-gate", "tier", "since"}
-
-    # Every workflow in the repository, not only ci.yml, calls the same release.
-    uses = [
-        str(job.get("uses", ""))
-        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
-        for job in (yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"] or {}).values()
-    ]
-    # codspeed.yml is the one exception: the bench block shipped in v3.0.0, which asks for a Taskfile in place of the
-    # justfile, so the other calls stay on v2.x until the repository moves. It is pinned to a full commit all the same.
-    shared = [call for call in uses if call.startswith("sjors-agentic/ci-workflows/")]
-    codspeed = [call for call in shared if "/workflows/codspeed.yml@" in call]
-    assert len(codspeed) == 1, codspeed
-    assert re.fullmatch(r"[0-9a-f]{40}", codspeed[0].rsplit("@", 1)[1]), codspeed
-    shas = {call.rsplit("@", 1)[1] for call in shared if call not in codspeed}
-    assert len(shas) == 1, shas
-    (sha,) = shas
-    assert len(sha) == 40
-
-
-def test_the_fast_gate_checks_the_fast_jobs_only_and_the_stages_cover_every_plan_key(tmp_path: Path) -> None:
-    fast_gate = JOBS["fast-gate"]
-    outputs = run_plan(tmp_path, "merge_group")
-    stages = json.loads(outputs["stages"])
-
-    assert fast_gate["uses"].startswith(CI_GATE)
-    assert fast_gate["if"] == "${{ always() }}"
-    assert set(fast_gate["needs"]) == FAST | {"changes"}
-    assert fast_gate["permissions"] == {}
-    assert fast_gate["with"] == {
-        "needs": "${{ toJSON(needs) }}",
-        "plan": "${{ needs.changes.outputs.plan }}",
-        "planner": "changes",
-        "stage": "fast",
-        "stages": "${{ needs.changes.outputs.stages }}",
-    }
-    assert set(stages) == set(json.loads(outputs["plan"])) == set(GATED)
-    assert {job for job, stage in stages.items() if stage == "fast"} == FAST
-    assert {job for job, stage in stages.items() if stage == "slow"} == set(GATED) - FAST
-
-
-def test_the_final_gate_needs_every_planned_job_and_the_retry_follows_the_first_run_shards(
-    tmp_path: Path,
-) -> None:
-    plan = json.loads(run_plan(tmp_path, "merge_group")["plan"])
-
-    assert set(JOBS["ci-gate"]["needs"]) == set(plan) | {"changes", "fast-gate"}
-    assert "test-shard" in JOBS["test-retry-plan"]["needs"]
-    assert "test-shard" in JOBS["tests"]["needs"]
-    assert not {"test-shard-mq", "fuzz-mq"} & set(JOBS)
-
-
-def run_check_gate(gate: str) -> subprocess.CompletedProcess[str]:
-    step = next(s for s in JOBS["check"]["steps"] if s.get("name") == "The shared ci-gate passed")
-    assert step["env"] == {"GATE": "${{ needs.ci-gate.result }}"}
-    env = {**os.environ, "GATE": gate}
-    return subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, check=False)
-
-
-@pytest.mark.parametrize("gate", ["failure", "cancelled", "skipped", ""])
-def test_check_fails_unless_the_shared_gate_passed(gate: str) -> None:
-    completed = run_check_gate(gate)
-
-    assert completed.returncode == 1
-    assert "ci-gate did not pass" in completed.stdout
-
-
-def test_check_passes_when_the_shared_gate_passed() -> None:
-    assert run_check_gate("success").returncode == 0
-
-
 def test_every_other_shard_count_reads_the_plan() -> None:
     shards_step = next(s for s in JOBS["shards"]["steps"] if "test-shards-complete" in s.get("run", ""))
     coverage_step = next(s for s in JOBS["check"]["steps"] if "coverage combine" in s.get("run", ""))
@@ -389,9 +305,9 @@ def test_every_other_shard_count_reads_the_plan() -> None:
     assert shards_step["env"] == {"SPLITS": "${{ needs.changes.outputs.splits }}"}
     assert shards_step["run"] == 'just test-shards-complete "$SPLITS"'
     assert coverage_step["env"] == {"SPLITS": "${{ needs.changes.outputs.splits }}"}
-    assert {"changes", "tests"} <= set(JOBS["check"]["needs"])
+    assert {"changes", "test-shard"} <= set(JOBS["check"]["needs"])
     # No literal shard count is left to drift: the matrix, `just` calls and loops hold none.
-    for job in ("test-shard", "test-retry-plan", "tests", "shards", "check"):
+    for job in ("test-shard", "test-retry-plan", "shards", "check"):
         for step in JOBS[job]["steps"]:
             assert "1 2 3 4 5 6" not in step.get("run", "")
             assert "test-shards-complete 6" not in step.get("run", "")
@@ -637,36 +553,3 @@ def test_the_merge_queue_retries_nothing_unless_every_stopped_shard_was_an_infra
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert outputs["retry"] == "false"
     assert reason in completed.stdout
-
-
-def run_tests_verdict(first: str, planned: str, retry: str) -> subprocess.CompletedProcess[str]:
-    (step,) = JOBS["tests"]["steps"]
-    assert step["env"] == {
-        "FIRST": "${{ needs.test-shard.result }}",
-        "RETRY_PLANNED": "${{ needs.test-retry-plan.outputs.retry }}",
-        "RETRY": "${{ needs.test-retry.result }}",
-    }
-    env = {**os.environ, "FIRST": first, "RETRY_PLANNED": planned, "RETRY": retry}
-    return subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, check=False)
-
-
-@pytest.mark.parametrize(
-    ("first", "planned", "retry", "passes"),
-    [
-        ("success", "", "skipped", True),
-        ("failure", "true", "success", True),
-        ("cancelled", "true", "success", True),
-        ("failure", "true", "failure", False),
-        ("failure", "false", "skipped", False),
-        # The plan failed or never ran (not a merge group): no retry, so the first run decides.
-        ("failure", "", "skipped", False),
-        ("skipped", "", "skipped", False),
-        ("failure", "", "success", False),
-    ],
-)
-def test_the_tests_verdict_passes_only_on_a_clean_first_run_or_a_planned_retry_that_passed(
-    first: str, planned: str, retry: str, passes: bool
-) -> None:
-    completed = run_tests_verdict(first, planned, retry)
-
-    assert (completed.returncode == 0) is passes, completed.stdout

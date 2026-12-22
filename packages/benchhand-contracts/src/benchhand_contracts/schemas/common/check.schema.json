@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/common/check.schema.json",
+  "$id": "https://benchhand.dev/contracts/common/check.schema.json",
   "title": "benchhand check shapes",
   "description": "The check shapes every benchhand contract shares. Flow.Activation.CheckId is a bare reference to check_id, and record/bundle-manifest's check refers to it",
-  "x-version": "1.0.0",
+  "x-version": "2.0.0",
   "examples": [
     "sweep.full"
   ],

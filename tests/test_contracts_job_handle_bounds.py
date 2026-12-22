@@ -10,7 +10,6 @@ covers it, so nothing here sizes one."""
 from __future__ import annotations
 
 import sys
-import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -24,8 +23,9 @@ from benchhand_core.jobs import JobService, JobSpec, JobStart
 from benchhand_core.jobs.finalise import FinishedJob
 from benchhand_core.jobs.limits import JOB_HANDLE_MAX_BYTES
 from pydantic import ValidationError
+from wait_support import wait_until
 
-JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
+JOB_CONTRACT = "https://benchhand.dev/contracts/jobs/job.schema.json"
 HANDLE_ID = f"{JOB_CONTRACT}#/$defs/JobHandle"
 
 # Characters in falling order of their RFC 8785 size: a C0 control is escaped as \u00XX (6 bytes), a character
@@ -220,10 +220,11 @@ def _unkeyed(spec: JobSpec) -> JobStart:
 
 
 def _finished(service: JobService, job_id: str) -> JobHandle:
-    deadline = time.monotonic() + STARTUP_SECONDS
-    while service.status(job_id).status in (JobStatus.queued, JobStatus.running):
-        assert time.monotonic() < deadline, f"job {job_id} did not finish"
-        time.sleep(0.02)
+    wait_until(
+        lambda: service.status(job_id).status not in (JobStatus.queued, JobStatus.running),
+        STARTUP_SECONDS,
+        what=f"job {job_id} to finish",
+    )
     return service.status(job_id)
 
 

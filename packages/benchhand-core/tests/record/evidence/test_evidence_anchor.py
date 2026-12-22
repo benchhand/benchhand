@@ -79,11 +79,21 @@ def _freeze(root: Path, anchor: str, version: str = "v1") -> None:
     _edit_yaml(root / "design" / "product.yaml", lambda product: product["flow"].update(frozen=frozen))
 
 
-def _frozen(lamp_arm: Path) -> Path:
+@pytest.fixture(scope="module")
+def frozen_template(tmp_path_factory: pytest.TempPathFactory, migrated_trees: dict[str, Path]) -> Path:
     """The lamp-arm project with a ledger, sources, a sealed v1 and a packet bound to it, frozen at v1 with the
-    assessment's anchor."""
-    write_case(lamp_arm, built_as=3)
-    _freeze(lamp_arm, _assessed_anchor(lamp_arm))
+    assessment's anchor: built once for the module; `frozen` copies it."""
+    root = tmp_path_factory.mktemp("frozen") / "lamp-arm"
+    shutil.copytree(migrated_trees["lamp-arm"], root / "design")
+    write_case(root, built_as=3)
+    _freeze(root, _assessed_anchor(root))
+    return root
+
+
+@pytest.fixture
+def frozen(lamp_arm: Path, frozen_template: Path) -> Path:
+    """The `lamp_arm` project root, as the frozen template holds it."""
+    shutil.copytree(frozen_template, lamp_arm, dirs_exist_ok=True)
     return lamp_arm
 
 
@@ -97,12 +107,12 @@ def _append_late_plan(root: Path) -> None:
     )
 
 
-def test_an_unchanged_freeze_gives_no_anchor_finding(lamp_arm: Path) -> None:
-    assert _anchor_findings(_frozen(lamp_arm)) == []
+def test_an_unchanged_freeze_gives_no_anchor_finding(frozen: Path) -> None:
+    assert _anchor_findings(frozen) == []
 
 
-def test_evidence_accepted_after_the_freeze_needs_a_new_anchor(lamp_arm: Path) -> None:
-    root = _frozen(lamp_arm)
+def test_evidence_accepted_after_the_freeze_needs_a_new_anchor(frozen: Path) -> None:
+    root = frozen
     anchor = yaml.safe_load((root / "design" / "product.yaml").read_text())["flow"]["frozen"][
         "evidence_sha256"
     ]
@@ -122,15 +132,15 @@ def test_evidence_accepted_after_the_freeze_needs_a_new_anchor(lamp_arm: Path) -
     assert _anchor_findings(root) == []
 
 
-def test_a_source_added_after_the_freeze_needs_a_new_anchor(lamp_arm: Path) -> None:
-    root = _frozen(lamp_arm)
+def test_a_source_added_after_the_freeze_needs_a_new_anchor(frozen: Path) -> None:
+    root = frozen
     (root / "design" / "manufacturing" / "sources" / "late.txt").write_text("late\n", encoding="utf-8")
     assert [f.code for f in _anchor_findings(root)] == [EVIDENCE_ANCHOR]
 
 
-def test_a_missing_cited_file_on_a_frozen_record_is_named(lamp_arm: Path) -> None:
+def test_a_missing_cited_file_on_a_frozen_record_is_named(frozen: Path) -> None:
     """FR-046: the inventory cannot form without a cited file; the finding gives that file's project path."""
-    root = _frozen(lamp_arm)
+    root = frozen
     os.remove(root / "design" / "docs" / "readback.txt")  # an artifact the ledger entry cites
     [finding] = _anchor_findings(root)
     assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
@@ -145,8 +155,8 @@ def test_an_unfrozen_record_is_skipped_with_no_anchor_finding(lamp_arm: Path) ->
     assert _anchor_findings(lamp_arm) == []
 
 
-def test_a_linked_source_is_an_anchor_finding_that_names_no_path(lamp_arm: Path, tmp_path: Path) -> None:
-    root = _frozen(lamp_arm)
+def test_a_linked_source_is_an_anchor_finding_that_names_no_path(frozen: Path, tmp_path: Path) -> None:
+    root = frozen
     outside = tmp_path / "outside.txt"
     outside.write_text("outside\n", encoding="utf-8")
     (root / "design" / "manufacturing" / "sources" / "linked.txt").symlink_to(outside)
@@ -155,8 +165,8 @@ def test_a_linked_source_is_an_anchor_finding_that_names_no_path(lamp_arm: Path,
     assert str(tmp_path) not in finding.message and "linked" not in finding.message
 
 
-def test_a_frozen_version_that_is_not_built_is_an_anchor_finding(lamp_arm: Path) -> None:
-    root = _frozen(lamp_arm)
+def test_a_frozen_version_that_is_not_built_is_an_anchor_finding(frozen: Path) -> None:
+    root = frozen
     _freeze(root, _assessed_anchor(root), version="v2")
     [finding] = _anchor_findings(root)
     assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
@@ -169,12 +179,12 @@ def test_a_frozen_version_that_is_not_built_is_an_anchor_finding(lamp_arm: Path)
     ids=["version", "packet"],
 )
 def test_a_manifest_nested_too_deep_is_an_anchor_finding_and_no_exception(
-    lamp_arm: Path, manifest: str
+    frozen: Path, manifest: str
 ) -> None:
     """FR-026: input past the parser's depth bound gives a named finding and no partial digest. The C JSON
     decoder's bound does not follow sys.setrecursionlimit, so the input is a real 40 KB manifest nested
     20,000 deep, past CPython 3.12's bound."""
-    root = _frozen(lamp_arm)
+    root = frozen
     depth = 20_000
     (root / SEALED / manifest).write_text("[" * depth + "]" * depth, encoding="utf-8")
     [finding] = _anchor_findings(root)
@@ -199,12 +209,12 @@ MALFORMED = "does not parse"
     ids=["invalid-json", "no-packet", "breaks-contract", "another-build", "no-result"],
 )
 def test_a_check_bundle_that_collection_refuses_is_an_anchor_finding(
-    lamp_arm: Path, files: dict[str, str], bound: bool, shown: str
+    frozen: Path, files: dict[str, str], bound: bool, shown: str
 ) -> None:
     """A sealed check bundle added after the freeze that packet collection refuses never enters the inventory,
     so the digest alone would not show it: the refusal itself is the finding, with no digest (FR-046). No seal
     carried it, so one whose result.json parses is refused as unsealed, whatever it holds (audit G2)."""
-    root = _frozen(lamp_arm)
+    root = frozen
     bundle = root / SEALED / "checks" / "v1" / "late"
     bundle.mkdir()
     for name, text in files.items():
@@ -243,8 +253,8 @@ def test_a_bundle_citation_that_does_not_match_is_refused_by_assess_and_the_anch
     assert "does not read as" in finding.message and "bench" not in finding.message
 
 
-def test_a_checks_folder_that_is_no_directory_is_an_anchor_finding(lamp_arm: Path) -> None:
-    root = _frozen(lamp_arm)
+def test_a_checks_folder_that_is_no_directory_is_an_anchor_finding(frozen: Path) -> None:
+    root = frozen
     checks = root / SEALED / "checks" / "v1"
     shutil.rmtree(checks)
     checks.write_text("not a folder\n", encoding="utf-8")
@@ -258,10 +268,10 @@ def test_a_checks_folder_that_is_no_directory_is_an_anchor_finding(lamp_arm: Pat
 
 
 def test_a_checks_folder_that_fails_to_list_is_refused_and_assess_does_not_crash(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+    frozen: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A concurrent rename between opening the checks folder and listing it: a refusal, never an exception."""
-    root = _frozen(lamp_arm)
+    root = frozen
     listing = WorkingTree.names
 
     def gone(self: WorkingTree, rel: str) -> list[str]:
@@ -278,9 +288,9 @@ def test_a_checks_folder_that_fails_to_list_is_refused_and_assess_does_not_crash
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
-def test_a_sources_folder_that_does_not_read_is_an_anchor_finding(lamp_arm: Path) -> None:
+def test_a_sources_folder_that_does_not_read_is_an_anchor_finding(frozen: Path) -> None:
     """The assessment's walk skips a folder that does not read; the anchor's fails closed instead."""
-    root = _frozen(lamp_arm)
+    root = frozen
     curves = root / "design" / "manufacturing" / "sources" / "curves"
     curves.chmod(0)
     try:
@@ -355,11 +365,11 @@ def test_a_packet_manifest_that_vanishes_after_the_probe_is_named_as_missing(
     ids=["packet-result", "packet-manifest", "cited-manifest"],
 )
 def test_a_file_past_the_text_cap_is_refused_by_assess_and_validate_with_no_digest(
-    lamp_arm: Path, file: str
+    frozen: Path, file: str
 ) -> None:
     """Every manifest and result.json is read through the one text cap, a ledger-cited one included: past it, the
     assessment forms no acceptance digest and the anchor finding is the refusal."""
-    root = _frozen(lamp_arm)
+    root = frozen
     path = root / (LEGACY_ROOT if file.startswith("captures/") else SEALED) / file
     text = path.read_text(encoding="utf-8")
     path.write_text(text + " " * (MAX_TEXT_BYTES + 1 - len(text.encode())), encoding="utf-8")
@@ -392,9 +402,9 @@ def test_a_snapshot_that_links_out_of_the_project_is_not_read(lamp_arm: Path, tm
 
 
 def test_a_checks_folder_that_links_out_of_the_project_is_refused_and_not_listed(
-    lamp_arm: Path, tmp_path: Path
+    frozen: Path, tmp_path: Path
 ) -> None:
-    root = _frozen(lamp_arm)
+    root = frozen
     checks = root / SEALED / "checks" / "v1"
     outside = tmp_path / "outside-checks"
     shutil.move(checks, outside)
@@ -430,10 +440,10 @@ def test_each_module_imports_first_in_a_fresh_interpreter(module: str) -> None:
     assert done.returncode == 0, done.stderr
 
 
-def test_a_freeze_whose_record_does_not_read_in_full_is_unassessed_not_stale(lamp_arm: Path) -> None:
+def test_a_freeze_whose_record_does_not_read_in_full_is_unassessed_not_stale(frozen: Path) -> None:
     """bhn-5k7 (prototype benchhand-98ve): a missing required input makes the record incomplete, and an
     incomplete record's anchor is unassessed. The evidence changed too, yet no stale finding is given."""
-    root = _frozen(lamp_arm)
+    root = frozen
     _append_late_plan(root)
     (root / "design" / "requirements.yaml").write_text("requirements: [unclosed\n", encoding="utf-8")
     [finding] = _anchor_findings(root)
@@ -444,10 +454,10 @@ def test_a_freeze_whose_record_does_not_read_in_full_is_unassessed_not_stale(lam
     )
 
 
-def test_a_product_without_its_use_case_is_refused_by_its_contract_and_never_stale(lamp_arm: Path) -> None:
+def test_a_product_without_its_use_case_is_refused_by_its_contract_and_never_stale(frozen: Path) -> None:
     """bhn-5k7: the prototype read a product.yaml without use_case as complete; record_version 3's contract
     requires the key, so product.yaml does not read and the anchor rule, whose input did not read, is silent."""
-    root = _frozen(lamp_arm)
+    root = frozen
     _append_late_plan(root)
     _edit_yaml(root / "design" / "product.yaml", lambda product: product.pop("use_case"))
     codes = [finding.code for finding in validate(root, legacy_record=True)]
@@ -455,9 +465,9 @@ def test_a_product_without_its_use_case_is_refused_by_its_contract_and_never_sta
     assert not set(ANCHOR_CODES) & set(codes)
 
 
-def test_a_freeze_without_an_anchor_gives_no_anchor_finding(lamp_arm: Path) -> None:
+def test_a_freeze_without_an_anchor_gives_no_anchor_finding(frozen: Path) -> None:
     """The release refuses a freeze with no evidence_sha256; validate reads it (test_release.py:1363)."""
-    root = _frozen(lamp_arm)
+    root = frozen
     _edit_yaml(
         root / "design" / "product.yaml", lambda product: product["flow"]["frozen"].pop("evidence_sha256")
     )
@@ -482,10 +492,10 @@ def test_a_link_loop_the_ledger_cites_cannot_be_resolved_and_assess_does_not_cra
     assert _acceptance(lamp_arm)["status"] == "refused"
 
 
-def test_a_frozen_version_whose_snapshot_was_edited_is_reported_as_a_changed_seal(lamp_arm: Path) -> None:
+def test_a_frozen_version_whose_snapshot_was_edited_is_reported_as_a_changed_seal(frozen: Path) -> None:
     """The seal check refuses the frozen version as changed, naming the file, never as a version that is not
     built (ADR-0026, amendment of 2026-12-16)."""
-    root = _frozen(lamp_arm)
+    root = frozen
     requirements = root / SEALED / "versions/v1/record/requirements.yaml"
     requirements.write_text(requirements.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
 
@@ -506,10 +516,10 @@ def _manifest_as_folder(root: Path) -> None:
     manifest.mkdir()
 
 
-def test_an_oversized_assembly_is_unassessed_though_the_frozen_folder_does_not_read(lamp_arm: Path) -> None:
+def test_an_oversized_assembly_is_unassessed_though_the_frozen_folder_does_not_read(frozen: Path) -> None:
     """FR-055: the size bound is checked before the frozen folder is read, so an oversized assembly whose folder
     read also fails (v2 is not built) is unassessed, not the not-built refusal."""
-    root = _frozen(lamp_arm)
+    root = frozen
     _freeze(root, _assessed_anchor(root), version="v2")
     edit_assembly(
         root,
@@ -532,12 +542,12 @@ def test_an_oversized_assembly_is_unassessed_though_the_frozen_folder_does_not_r
 
 
 def test_an_over_nested_assembly_is_unassessed_even_when_the_sealed_folder_is_unreadable(
-    lamp_arm: Path,
+    frozen: Path,
 ) -> None:
     """bhn-tfwoa: the nesting-depth bound (not the step count) is also checked before the sealed folder is read,
     and a folder that exists but cannot be read (an OSError, not a missing build) does not turn it into an anchor
     error about the folder."""
-    root = _frozen(lamp_arm)
+    root = frozen
     nest_a_deep_chain(root)
     _manifest_as_folder(root)
     [finding] = _anchor_findings(root)

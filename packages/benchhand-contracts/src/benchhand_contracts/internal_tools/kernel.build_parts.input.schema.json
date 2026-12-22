@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/tools/kernel.build_parts.input.schema.json",
-  "x-version": "0.1.0",
+  "$id": "https://benchhand.dev/contracts/tools/kernel.build_parts.input.schema.json",
+  "x-version": "0.2.0",
   "x-contract": {
-    "id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json#/$defs/PartsJobInput",
-    "version": "0.1.0"
+    "id": "https://benchhand.dev/contracts/kernel/build-jobs.schema.json#/$defs/PartsJobInput",
+    "version": "0.2.0"
   },
   "description": "A parts child's arguments: its parent build job, its provider and the parts stage's params, which name the parts that provider builds (FR-057, FR-061). The coordinator checks before the start that the parent is running and this server's, and that the provider is a kernel provider, and refuses a mismatch with kernel.build_job_mismatch",
   "type": "object",

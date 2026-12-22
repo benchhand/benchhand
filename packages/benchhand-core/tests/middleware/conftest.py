@@ -22,7 +22,7 @@ from benchhand_contracts.models.tool.descriptor_schema import (
 from benchhand_contracts.models.tool.registry_schema import ContractReference
 from benchhand_core.middleware.registry import ToolSchemas
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 FINDING_ID = f"{CONTRACTS}common/finding.schema.json"
 NO_ARGUMENTS_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoArguments"
 NO_PAYLOAD_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoPayload"

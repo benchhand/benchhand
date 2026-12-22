@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/cel/scope.schema.json",
+  "$id": "https://benchhand.dev/contracts/cel/scope.schema.json",
   "title": "benchhand CEL rule-scope file, provisional",
   "description": "Provisional: the rule-scope file, contracts/cel/scopes.yaml (ADR-0020). It declares every rule scope: the variables a CEL expression of the scope sees, each typed by one node of a published schema, and the fields the scope leaves out. The generator validates the file against this contract before it reads any scope, and writes each scope's descriptor set and environment profile manifest from it. profile holds the settings every scope shares. Each scope name appears once",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -68,7 +68,7 @@
           "variables": [
             {
               "name": "part",
-              "schema": "https://benchhand.github.io/benchhand/contracts/record/part.schema.json",
+              "schema": "https://benchhand.dev/contracts/record/part.schema.json",
               "pointer": ""
             }
           ],
@@ -89,7 +89,7 @@
           "variables": [
             {
               "name": "decision",
-              "schema": "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json",
+              "schema": "https://benchhand.dev/contracts/record/decision.schema.json",
               "pointer": "/$defs/gate_decision"
             }
           ],
@@ -181,7 +181,7 @@
         "schema": {
           "description": "The published schema's $id",
           "type": "string",
-          "pattern": "^https://benchhand\\.github\\.io/benchhand/contracts/([a-z0-9-]+/)+[a-z0-9-]+\\.schema\\.json$",
+          "pattern": "^https://benchhand\\.dev/contracts/([a-z0-9-]+/)+[a-z0-9-]+\\.schema\\.json$",
           "not": {
             "pattern": "[\\u0000-\\u001f\\u007f]"
           }

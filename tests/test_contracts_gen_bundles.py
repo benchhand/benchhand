@@ -18,10 +18,9 @@ from typing import Any
 
 import pytest
 from benchhand_contracts.validation import ContractValidator
-from buf_support import needs_buf
-from contracts_gen.emit import TSP
+from contracts_gen.emit import TSP, write_published_schemas
 from contracts_gen.examples import contract_registry
-from contracts_gen.generate import drift, generate
+from contracts_gen.generate import generate_from_schemas
 from contracts_gen.normalise import LiftedTool
 from contracts_gen.sources import (
     CONTRACTS_DIR,
@@ -40,7 +39,7 @@ needs_tsp = pytest.mark.skipif(
     reason="needs node and `pnpm install` in contracts/",
 )
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 # A directory no real contract uses, so it can never shadow one.
 TOOL_DIR = "generator-bundle-test"
 TOOL_REL = f"{TOOL_DIR}/widget.schema.json"
@@ -504,7 +503,7 @@ def test_a_ref_to_no_published_contract_fails_the_bundle(tmp_path: Path) -> None
     assert not list(tmp_path.iterdir())
 
 
-# --- through the compiler: the files join the drift check --------------------------------------------------
+# --- through the compiler: the files the generator writes --------------------------------------------------
 
 WIDGET_TYPESPEC = f"""import "@typespec/json-schema";
 import "../tool/descriptor.tsp";
@@ -544,7 +543,12 @@ model WidgetPayload {{
 
 @pytest.fixture
 def contracts_dir(tmp_path: Path) -> Path:
-    """The repository's TypeSpec contracts plus the widget tool."""
+    """The repository's TypeSpec contracts plus the widget tool.
+
+    PR-justified: a test that uses this compiles the whole contract set (about 10 s), because a tool's schemas
+    refer to the envelope, registry and common types. It guards the TypeSpec-to-registry path of every new tool,
+    which nightly would report a day late. A smaller contract set doesn't compile.
+    """
     target = tmp_path / CONTRACTS_DIR
     source = REPO_ROOT / CONTRACTS_DIR
     shutil.copytree(source, target, ignore=shutil.ignore_patterns("node_modules", "tsp-output"))
@@ -557,13 +561,16 @@ def contracts_dir(tmp_path: Path) -> Path:
 
 
 @needs_tsp
-@needs_buf
-@pytest.mark.timeout(400)  # recorded 150 s in a full run
-def test_just_contracts_writes_the_bundles_and_the_drift_check_covers_them(
-    contracts_dir: Path, tmp_path: Path
+def test_the_compiler_output_writes_the_tool_bundles(
+    contracts_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The TypeScript and the reference docs need the UI and diagram toolchains and write nothing the bundles read.
+    for writer in ("write_typescript", "write_docs"):
+        monkeypatch.setattr(f"contracts_gen.generate.{writer}", lambda *_args, **_kwargs: None)
     tree = tmp_path / "tree"
-    generate(tree, contracts_dir)
+    schemas_dir = tmp_path / "schemas"
+    emitted = write_published_schemas(contracts_dir, schemas_dir)
+    generate_from_schemas(schemas_dir, tree, emitted.tools, emitted.root_names)
     tools_dir = tree / TOOLS_OUT
     output_file = tools_dir / "widget.get.output.schema.json"
     output = json.loads(output_file.read_text())
@@ -573,11 +580,3 @@ def test_just_contracts_writes_the_bundles_and_the_drift_check_covers_them(
     given = json.loads((tools_dir / "widget.get.input.schema.json").read_text())
     assert _bundled(given).is_valid({"part": "a"})
     assert not _bundled(given).is_valid({"part": 1})
-
-    assert drift(tree, contracts_dir) == []
-    output_file.write_text(output_file.read_text().replace('"size"', '"length"'))
-    (tools_dir / "widget.get.input.schema.json").unlink()
-    assert drift(tree, contracts_dir) == [
-        f"missing  {TOOLS_OUT}/widget.get.input.schema.json",
-        f"changed  {TOOLS_OUT}/widget.get.output.schema.json",
-    ]

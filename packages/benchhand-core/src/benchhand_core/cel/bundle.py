@@ -83,7 +83,7 @@ from benchhand_core.storage.inside import (
     read_regular,
 )
 
-BUNDLE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/bundle.schema.json"
+BUNDLE_SCHEMA_ID = "https://benchhand.dev/contracts/cel/bundle.schema.json"
 LIST_SUFFIX: Final = ".celpolicy"
 BUNDLE_SUFFIX: Final = ".celbundle.json"
 PROJECT_LISTS: Final = "design/rules"

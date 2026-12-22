@@ -32,7 +32,7 @@ from urllib.parse import urljoin
 
 from benchhand_contracts import schema_at
 
-PRODUCT_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
+PRODUCT_SCHEMA_ID = "https://benchhand.dev/contracts/record/product.schema.json"
 FDM = "fdm"
 
 

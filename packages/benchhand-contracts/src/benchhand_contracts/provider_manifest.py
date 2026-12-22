@@ -19,7 +19,7 @@ from typing import ClassVar
 from .checked import SchemaCheckedModel
 from .models.provider.manifest_schema import Manifest
 
-PROVIDER_MANIFEST_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/provider/manifest.schema.json"
+PROVIDER_MANIFEST_SCHEMA_ID = "https://benchhand.dev/contracts/provider/manifest.schema.json"
 
 
 class ProviderManifest(SchemaCheckedModel, Manifest):

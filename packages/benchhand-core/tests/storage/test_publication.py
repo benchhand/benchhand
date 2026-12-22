@@ -1177,13 +1177,19 @@ def test_recovery_reads_nothing_after_its_plan_so_an_eio_on_any_reread_never_sto
     build_json = hashlib.sha256((layout.staged_build("job-1") / "build.json").read_bytes()).hexdigest()
     fired: list[Path] = []
     reported: dict[str, str] = {}
+    at_act: dict[str, str] = {}
 
+    def act(*args: Any, **kwargs: Any) -> Any:
+        at_act.update(reported)  # what recovery's plan had reported when it began to act
+        return real_act(*args, **kwargs)
+
+    real_act = recovery._act
     with _rereads_failing(_watched(layout), fired) as switch:
-        with mock.patch.object(recovery, "_act", _switched_on(switch, recovery._act)):
+        with mock.patch.object(recovery, "_act", _switched_on(switch, act)):
             outcome = seal.seal(layout, reads=reported.update)
 
     assert fired == []
-    assert {path: reported[path] for path in reported if path.startswith(".benchhand/")} == {
+    assert {path: at_act[path] for path in at_act if path.startswith(".benchhand/")} == {
         ".benchhand/staging/job-1/build.json": build_json,
         ".benchhand/.gitignore": hashlib.sha256(STALE).hexdigest(),
         ".benchhand/.gitattributes": hashlib.sha256(STALE).hexdigest(),

@@ -199,8 +199,7 @@ uv run pytest packages/benchhand-core/tests/api/test_version_lifecycle.py
 Expected: one test stages, checks, seals, changes the record, verifies, clones, collects and deletes the
 database on a copy of the lamp-arm fixture, with a supplier STEP added to the record, and every step's outcome
 matches scenarios 2 to 9. Across setup and ten seals, the top-level `.gitignore` is byte-identical and `git
-status --porcelain` offers only sealed text, record snapshot files and the two managed files (SC-003). It
-reports the seal and verify timings for the phase doc.
+status --porcelain` offers only sealed text, record snapshot files and the two managed files (SC-003).
 
 ## 11. The phase-gate run
 

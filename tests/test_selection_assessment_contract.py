@@ -22,9 +22,7 @@ from benchhand_contracts.models.record.selection_assessment_schema import (
     SelectionAssessment,
 )
 
-SELECTION_ASSESSMENT_ID = (
-    "https://benchhand.github.io/benchhand/contracts/record/selection-assessment.schema.json"
-)
+SELECTION_ASSESSMENT_ID = "https://benchhand.dev/contracts/record/selection-assessment.schema.json"
 SELECTION_ASSESSMENT_VALIDATOR = (
     Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/selection-assessment.validate.js"
 )

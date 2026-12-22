@@ -17,7 +17,7 @@ import "../tool/provenance.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/envelope/retrieve/")
+@baseUri("https://benchhand.dev/contracts/envelope/retrieve/")
 namespace Envelope.Retrieve;
 
 const resultRetrieveTool: Tool.Descriptor.ToolDescriptor = #{
@@ -38,8 +38,8 @@ const resultRetrieveTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of result.retrieve. The object is closed. The payload is RetrievedPart */
 @summary("benchhand retrieve request, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/envelope/retrieve.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/envelope/retrieve.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", resultRetrieveTool)
 @extension("x-tool-payload", RetrievedPart)
@@ -148,11 +148,11 @@ model RetrievedPart {
       benchhand_version: "0.3.0",
       contracts: #{
         input: #{
-          id: "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json",
+          id: "https://benchhand.dev/contracts/version/seal.schema.json",
           version: "0.3.0",
         },
         payload: #{
-          id: "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json#/$defs/VersionSealPayload",
+          id: "https://benchhand.dev/contracts/version/seal.schema.json#/$defs/VersionSealPayload",
           version: "0.3.0",
         },
       },

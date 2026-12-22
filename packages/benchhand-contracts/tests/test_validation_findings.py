@@ -17,7 +17,7 @@ import pytest
 from benchhand_contracts import violations
 from referencing import Registry, Resource
 
-SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/test/findings.schema.json"
+SCHEMA_ID = "https://benchhand.dev/contracts/test/findings.schema.json"
 _BODY: dict[str, Any] = {
     "type": "object",
     "properties": {

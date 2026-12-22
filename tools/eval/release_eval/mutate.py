@@ -27,7 +27,7 @@ from benchhand_core.record.contracts import schema as record_schema
 from benchhand_core.record.formats import FormatError, parse_csv, parse_csv_by_header
 from hypothesis import strategies as st
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 HUGE_LIST = 2000
 """The length of a huge list."""
 DEEP_NESTING = (64, 256)

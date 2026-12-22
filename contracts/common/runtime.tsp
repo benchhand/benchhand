@@ -12,13 +12,13 @@ import "./url.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/common/runtime/")
+@baseUri("https://benchhand.dev/contracts/common/runtime/")
 namespace Common.Runtime;
 
 /** Provisional: the runtime shapes every benchhand contract shares. tool/provenance's ProvenanceProvider.runtime refers to RuntimeReport, and spec 010's initialize result will too */
 @summary("benchhand runtime shapes, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/common/runtime.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 union Runtime {
   unknown,

@@ -19,7 +19,7 @@ import pytest
 from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 
-ANNOTATIONS_ID = "https://benchhand.github.io/benchhand/contracts/record/annotations.schema.json"
+ANNOTATIONS_ID = "https://benchhand.dev/contracts/record/annotations.schema.json"
 SET_ID = f"{ANNOTATIONS_ID}#/$defs/AnnotationSet"
 VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/annotations.validate.js"
 LABEL = {"PN": "LMP-0002", "name": "Lower link", "material": "Aluminum 6061-T6", "finish": "As machined"}

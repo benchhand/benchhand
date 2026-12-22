@@ -19,7 +19,7 @@ from benchhand_contracts import violations
 from benchhand_contracts.models.server import contracts_describe_schema, project_open_schema
 from benchhand_core.record.evidence.fingerprints import digest
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 PACKAGE = files("benchhand_contracts")
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_OPEN = f"{CONTRACTS}server/project-open.schema.json"
@@ -76,8 +76,8 @@ def test_the_registry_holds_each_tool_as_a_read_sync_phase_3_tool_with_no_flag(
     assert "flag" not in descriptor
     assert "idempotency_key" not in descriptor
     assert descriptor["annotations"] == READ_HINTS
-    assert entry["input"] == {"id": input_id, "version": "0.1.0"}
-    assert entry["payload"] == {"id": payload_id, "version": "0.1.0"}
+    assert entry["input"] == {"id": input_id, "version": "0.2.0"}
+    assert entry["payload"] == {"id": payload_id, "version": "0.2.0"}
     assert (entry["input_schema"], entry["output_schema"]) == (
         f"{tool}.input.schema.json",
         f"{tool}.output.schema.json",
@@ -87,7 +87,7 @@ def test_the_registry_holds_each_tool_as_a_read_sync_phase_3_tool_with_no_flag(
 @pytest.mark.parametrize("path", ["project-open.schema.json", "contracts-describe.schema.json"])
 def test_each_contract_is_new_at_0_1_0_and_provisional(path: str) -> None:
     schema = _published(path)
-    assert (schema["x-version"], schema["x-status"]) == ("0.1.0", "provisional")
+    assert (schema["x-version"], schema["x-status"]) == ("0.2.0", "provisional")
 
 
 # C1: project.open

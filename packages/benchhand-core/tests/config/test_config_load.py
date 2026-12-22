@@ -45,7 +45,7 @@ from benchhand_core.config import (
 )
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 
-SETTINGS_ID = "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json"
+SETTINGS_ID = "https://benchhand.dev/contracts/provider/settings.schema.json"
 SECRET = "sk-live-4f9c2a7e1b8d3f60"  # gitleaks:allow (a seeded fake secret the findings must never copy)
 
 

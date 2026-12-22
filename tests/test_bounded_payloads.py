@@ -196,7 +196,7 @@ def _shipped() -> tuple[Registry, list[str]]:
 
 
 SHIPPED_REGISTRY, SHIPPED_ROOTS = _shipped()
-FLOW = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
+FLOW = "https://benchhand.dev/contracts/flow/flow.schema.json"
 
 
 def _shipped_marks() -> list[str]:

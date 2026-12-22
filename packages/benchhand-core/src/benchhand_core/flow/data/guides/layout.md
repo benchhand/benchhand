@@ -23,7 +23,7 @@ The lead does this stage itself, as one unit, and asks no analyst or designer fo
 
 A change to the layout makes the earlier checks stale. Recheck from the earliest stage that the change affects.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json
+```yaml https://benchhand.dev/contracts/record/assembly.schema.json
 subassemblies:
   - id: base_sub
     title: Base subassembly, base plate and pivot boss

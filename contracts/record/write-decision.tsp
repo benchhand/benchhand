@@ -12,7 +12,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/record/write-decision/")
+@baseUri("https://benchhand.dev/contracts/record/write-decision/")
 namespace Records.WriteDecision;
 
 const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
@@ -33,8 +33,8 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of record.write_decision (spec 012, FR-005, FR-013 and FR-050). Without decision_id the call writes a new design decision, which needs a title and a status of proposed, accepted or rejected, takes today's date and the next number, and takes no slug or superseded_by. With decision_id it updates that decision, and needs at least one of title, status, superseded_by, slug and body. A new slug is the file name's, lowercase words joined by -; a title without a slug takes the slug of the new title. The status superseded needs superseded_by, and any other status drops it. With confirm, the call writes a new decision whose status is accepted, and takes no decision_id, slug or superseded_by. The payload is RecordWriteDecisionPayload */
 @summary("benchhand record.write_decision arguments, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/record/write-decision.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/record/write-decision.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordWriteDecisionTool)
 @extension("x-tool-payload", RecordWriteDecisionPayload)

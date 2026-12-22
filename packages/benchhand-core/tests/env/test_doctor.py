@@ -348,7 +348,7 @@ def test_invalid_provider_name_fails_closed() -> None:
     assert report_of(Source("uv"), provider_names=["Bad Name"]).status is DoctorStatus.fail
 
 
-_DOCTOR_SCHEMA = "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json"
+_DOCTOR_SCHEMA = "https://benchhand.dev/contracts/env/doctor.schema.json"
 _ENV_ID = "provider.environment.kernel_cadquery"
 
 
@@ -369,7 +369,7 @@ def test_doctor_check_warm_is_an_optional_ref_to_the_warm_state_contract() -> No
     check = schema["$defs"]["DoctorCheck"]
     assert check["properties"]["warm"]["$ref"] == "../provider/warm-state.schema.json"
     assert "warm" not in check["required"]
-    assert schema["x-version"] == "0.2.0"
+    assert schema["x-version"] == "0.3.0"
     assert validation.violations(f"{_DOCTOR_SCHEMA}#/$defs/DoctorCheck", _wire_check()) == []
     ok = _wire_check(warm={"state": "running", "progress": "resolving"})
     assert validation.violations(f"{_DOCTOR_SCHEMA}#/$defs/DoctorCheck", ok) == []

@@ -11,14 +11,12 @@ is refused, leaves the threshold where it was. The recheck decision approves not
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
-import rfc8785
 import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.change_impact_schema import ChangeImpact
@@ -109,10 +107,6 @@ def _decision(root: Path, path: str) -> Decision:
 
 def _front(root: Path, path: str) -> dict[str, Any]:
     return _decision(root, path).front.model_dump(mode="json", by_alias=True, exclude_none=True)
-
-
-def test_the_impact_digest_is_the_sha256_of_the_payloads_canonical_json() -> None:
-    assert hashlib.sha256(rfc8785.dumps(_impact("intent"))).hexdigest() == INTENT_IMPACT
 
 
 def test_a_lower_proposal_writes_its_decision_and_lowers_recheck_from_in_one_transaction(

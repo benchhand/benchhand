@@ -42,7 +42,14 @@ from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
-from job_support import EMPTY_RESULT, STARTUP_SECONDS, python, rows, unkeyed, wait_until
+from job_support import (
+    EMPTY_RESULT,
+    STARTUP_SECONDS,
+    python,
+    rows,
+    unkeyed,
+)
+from wait_support import wait_until
 
 SLEEP = python("import time; time.sleep(600)")
 WRITER_WAIT_MS = 300
@@ -165,7 +172,7 @@ def test_a_job_that_has_ended_no_longer_counts_toward_max_running_jobs(
     """The limit is on jobs that run, not on jobs started: nothing reaped the ended one before this start asks."""
     service = open_service(project, services, max_running_jobs=1)
     assert isinstance(start_job(service, unkeyed(JobSpec("kernel/build", python("pass")))), Started)
-    assert wait_until(spawns[0].exited, STARTUP_SECONDS)
+    wait_until(spawns[0].exited, STARTUP_SECONDS, what="spawns[0].exited")
     assert isinstance(start_job(service, sleeper()), Started)
 
 
@@ -207,27 +214,24 @@ def test_a_start_that_waits_past_writer_wait_ms_answers_busy_and_spawns_nothing(
     project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: list[Any]
 ) -> None:
     writer_limits(monkeypatch, writer_wait_ms=WRITER_WAIT_MS)
-    waits: list[int] = []
+    waits: list[tuple[int, int]] = []
 
     class RecordingDatabase(JobsStateDatabase):
         def connect(self, wait_ms: int) -> sqlite3.Connection:
-            waits.append(wait_ms)
-            return super().connect(wait_ms)
+            connection = super().connect(wait_ms)
+            waits.append((wait_ms, connection.execute("PRAGMA busy_timeout").fetchone()[0]))
+            return connection
 
     monkeypatch.setattr(service_module, "JobsStateDatabase", RecordingDatabase)
     service = open_service(project, services)
     with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as other:
         other.execute("BEGIN IMMEDIATE")  # another connection holds the writer
-        started = time.monotonic()
         busy = refusal_of(start_job(service, keyed(SLEEP)))
-        waited = time.monotonic() - started
         other.execute("ROLLBACK")
 
     assert (busy.code, busy.status) == ("jobs.journal_busy", EnvelopeStatus.error)
-    # The configured wait was used, not the 5,000 ms default: the journal asked SQLite to wait for it, and the start
-    # did wait. A load can only lengthen the wait, so only its lower bound is a fact of the code.
-    assert waits == [WRITER_WAIT_MS]
-    assert WRITER_WAIT_MS / 1000 * 0.8 <= waited
+    # The configured wait was used, not the 5,000 ms default: the journal asked for it, and SQLite holds it.
+    assert waits == [(WRITER_WAIT_MS, WRITER_WAIT_MS)]
     assert (spawns, rows(project), service.list_jobs()) == ([], {}, [])
     assert service.journal_off_reason is None  # a lock is contention, not a failure
     retried = start_job(service, keyed(SLEEP))  # the same call, once the writer is free

@@ -41,7 +41,7 @@ from benchhand_contracts.models.provider.protocol_schema import HookResultBase
 
 JOB_SPEC_VARIABLE = "BENCHHAND_FREECAD_JOB_SPEC"
 """The variable that names the job spec's file."""
-JOB_SCHEMA = "https://benchhand.github.io/benchhand/contracts/provider/freecad-job.schema.json"
+JOB_SCHEMA = "https://benchhand.dev/contracts/provider/freecad-job.schema.json"
 SPEC_ID = f"{JOB_SCHEMA}#/$defs/JobSpec"
 RESULT_ID = f"{JOB_SCHEMA}#/$defs/JobResult"
 SPEC_MAX_BYTES = 16 * 1024 * 1024

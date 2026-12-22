@@ -4,42 +4,42 @@
   "variables": [
     {
       "name": "iteration",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/ChecksByIterationActivation/properties/iteration"
     },
     {
       "name": "stage",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/ChecksByIterationActivation/properties/stage"
     },
     {
       "name": "stage_order",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/ChecksByIterationActivation/properties/stage_order"
     },
     {
       "name": "gates",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/ChecksByIterationActivation/properties/gates"
     },
     {
       "name": "version",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/ChecksByIterationActivation/properties/version"
     },
     {
       "name": "unit",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/ChecksByIterationActivation/properties/unit"
     },
     {
       "name": "stale",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/ChecksByIterationActivation/properties/stale"
     },
     {
       "name": "record",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/ChecksByIterationActivation/properties/record"
     }
   ],

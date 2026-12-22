@@ -65,7 +65,7 @@ from release_eval.oracles import (
 )
 from release_eval.runner import ContainedRun
 
-BUNDLE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/bundle.schema.json"
+BUNDLE_SCHEMA_ID = "https://benchhand.dev/contracts/cel/bundle.schema.json"
 DOCUMENTED_EXIT_CODES = (0,)
 CEL_CODE = re.compile(r"^cel\.[a-z_]+(?:\.[a-z_]+)*$")
 EXPECTATIONS = ("accept", "refuse", "either")

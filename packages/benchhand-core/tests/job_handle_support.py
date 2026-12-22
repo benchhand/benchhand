@@ -17,7 +17,7 @@ import rfc8785
 from benchhand_contracts import schema_at, violations
 from benchhand_contracts.models.jobs.job_schema import JobHandle
 
-JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
+JOB_CONTRACT = "https://benchhand.dev/contracts/jobs/job.schema.json"
 HANDLE_ID = f"{JOB_CONTRACT}#/$defs/JobHandle"
 
 # Characters in falling order of their RFC 8785 size: a C0 control is escaped as \u00XX (6 bytes), a character

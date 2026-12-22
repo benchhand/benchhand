@@ -52,7 +52,7 @@ Keep these four apart:
 
 Resolve a question that is critical for safety or for the material before a final recommendation. Otherwise give conditional alternatives, with clear limits.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/requirements.schema.json
+```yaml https://benchhand.dev/contracts/record/requirements.schema.json
 requirements:
   - id: REQ-001
     text: The lamp head pivots at least 45 degrees in each direction relative to the upper link.

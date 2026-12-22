@@ -40,8 +40,8 @@ from job_support import (
     running,
     service_child,
     unkeyed,
-    wait_until,
 )
+from wait_support import wait_until
 
 
 def test_a_row_whose_ids_were_reused_is_interrupted_and_never_signalled(project: Path, pids: Pids) -> None:
@@ -74,7 +74,7 @@ def test_a_supervisor_that_ended_but_was_not_reaped_does_not_keep_its_job_orphan
 ) -> None:
     zombie = subprocess.Popen([sys.executable, "-c", "pass"])  # ended, and nobody reaps it
     try:
-        assert wait_until(lambda: not running(zombie.pid), 30)
+        wait_until(lambda: not running(zombie.pid), 30, what="not running(zombie.pid)")
         identity = process_identity(zombie.pid)
         assert identity is not None  # a zombie keeps its identity ...
         journal_row(project, pids, process={"pid": zombie.pid, "identity": identity})

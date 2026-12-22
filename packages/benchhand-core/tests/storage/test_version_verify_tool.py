@@ -149,7 +149,7 @@ def changed(bundle: str, key: str) -> dict[str, str]:
 def test_the_registry_carries_version_verify_with_its_arguments_and_its_payload() -> None:
     registry = json.loads((CONTRACTS / "tools/registry.json").read_text())
     [entry] = [tool for tool in registry["tools"] if tool["descriptor"]["name"] == "version.verify"]
-    base = "https://benchhand.github.io/benchhand/contracts/version/verify.schema.json"
+    base = "https://benchhand.dev/contracts/version/verify.schema.json"
     arguments = json.loads((CONTRACTS / "tools/version.verify.input.schema.json").read_text())
 
     assert {key: value for key, value in entry["descriptor"].items() if key != "description"} == {

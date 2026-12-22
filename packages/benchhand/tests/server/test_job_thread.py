@@ -12,7 +12,6 @@ import ast
 import sqlite3
 import sys
 import threading
-import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -37,6 +36,7 @@ from benchhand_core.jobs import (
 )
 from benchhand_core.jobs.finalise import FinishedJob
 from benchhand_core.middleware import JobServicePort, JobServiceShuttingDown, JobServiceUnavailable
+from wait_support import wait_until
 
 IN_FLIGHT = ServerSettings().max_in_flight_calls
 """``server.max_in_flight_calls``' default, 8."""
@@ -207,10 +207,7 @@ def test_at_the_first_end_signal_the_queue_closes_and_an_operation_not_yet_start
     first.start()
     assert active.wait(WAIT_S)
     (second,) = on_workers_started(lambda: jobs.run(queued))
-    deadline = time.monotonic() + WAIT_S
-    while jobs.waiting != 1 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert jobs.waiting == 1
+    wait_until(lambda: jobs.waiting == 1, WAIT_S, what="the second call to queue behind the first")
 
     service_closed = jobs.close()
     second.join(WAIT_S)

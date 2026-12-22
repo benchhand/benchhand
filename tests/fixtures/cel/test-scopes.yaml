@@ -16,7 +16,7 @@ scopes:
     slot: checks_by_iteration
     variables:
       - name: part
-        schema: "https://benchhand.github.io/benchhand/contracts/\
+        schema: "https://benchhand.dev/contracts/\
           record/part.schema.json"
         pointer: ""
     omit:
@@ -30,11 +30,11 @@ scopes:
     slot: rigor
     variables:
       - name: row
-        schema: "https://benchhand.github.io/benchhand/contracts/\
+        schema: "https://benchhand.dev/contracts/\
           record/verification-row.schema.json"
         pointer: ""
       - name: bom
-        schema: "https://benchhand.github.io/benchhand/contracts/\
+        schema: "https://benchhand.dev/contracts/\
           record/bom-row.schema.json"
         pointer: ""
     omit:
@@ -49,7 +49,7 @@ scopes:
     slot: gate_requirement
     variables:
       - name: part
-        schema: "https://benchhand.github.io/benchhand/contracts/\
+        schema: "https://benchhand.dev/contracts/\
           record/part.schema.json"
         pointer: ""
     omit:

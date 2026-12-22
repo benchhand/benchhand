@@ -9,13 +9,13 @@ import "./bundle-manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/record/part-build/")
+@baseUri("https://benchhand.dev/contracts/record/part-build/")
 namespace Records.PartBuild;
 
 /** Provisional: one part's build record, parts/<PN>.build.json in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). The kernel provider writes it under the request's outDir, and model.build copies it into the staged build as an ordinary output that build.json lists with its sha256. It holds the kernel and its version, the part key, each output with its sha256 and, for a STEP file, its data-section sha256, the metrics, the build-time read-back, the GLB layout the viewer reads (its face count and edge-layer node), the SDK report hook's values and the kernel warnings. A staged record only exists for a part that passed, so its read-back agreement is agree or unknown: a GLB that disagrees with its STEP fails the part, and no record is staged for it. part_key is absent when the environment key doesn't cover the provider's code, and such a record never stands in for a build. report is an open map of at most 102,400 UTF-8 bytes of canonical JSON, with a bounded shape */
 @summary("benchhand part build record, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/record/part-build.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/record/part-build.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model PartBuildRecord {
   pn: Records.Common.pn;

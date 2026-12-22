@@ -34,7 +34,7 @@ from benchhand_core.cel.rule_lists import evaluate_rule_list, load_rule_list
 from .conftest import PROTOTYPE_FLOW, REPOSITORY
 from .test_shipped_flow import LEGACY, _contract, _edge_activation, _gate_activation, _load
 
-ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
+ACTIVATION = "https://benchhand.dev/contracts/flow/activation.schema.json"
 SCOPES = {
     ScopeSlot.gate_requirement: "flow.gate",
     ScopeSlot.edge_guard: "flow.edge",

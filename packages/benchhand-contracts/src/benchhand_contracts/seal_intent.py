@@ -18,7 +18,7 @@ from typing import ClassVar
 from .checked import SchemaCheckedModel
 from .models.record import seal_intent_schema
 
-SEAL_INTENT_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/record/seal-intent.schema.json"
+SEAL_INTENT_SCHEMA_ID = "https://benchhand.dev/contracts/record/seal-intent.schema.json"
 
 
 class SealIntent(SchemaCheckedModel, seal_intent_schema.SealIntent):

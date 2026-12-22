@@ -18,12 +18,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json#/$defs/AssembleJobInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/kernel/build-jobs.schema.json#/$defs/AssembleJobInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/kernel/build-jobs.schema.json",
+        "version": "0.2.0"
       },
       "input_schema": "kernel.build_assemble.input.schema.json",
       "output_schema": "kernel.build_assemble.output.schema.json"
@@ -46,12 +46,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json#/$defs/PartsJobInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/kernel/build-jobs.schema.json#/$defs/PartsJobInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/kernel/build-jobs.schema.json",
+        "version": "0.2.0"
       },
       "input_schema": "kernel.build_parts.input.schema.json",
       "output_schema": "kernel.build_parts.output.schema.json"

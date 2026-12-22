@@ -24,7 +24,7 @@ from benchhand_contracts.models.record.label_claim_schema import (
 )
 from pydantic import ValidationError
 
-LABEL_CLAIM_ID = "https://benchhand.github.io/benchhand/contracts/record/label-claim.schema.json"
+LABEL_CLAIM_ID = "https://benchhand.dev/contracts/record/label-claim.schema.json"
 LABEL_CLAIM_VALIDATOR = (
     Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/label-claim.validate.js"
 )

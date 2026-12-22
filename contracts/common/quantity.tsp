@@ -7,13 +7,13 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/common/quantity/")
+@baseUri("https://benchhand.dev/contracts/common/quantity/")
 namespace Common.Quantity;
 
 /** The one quantity type of every benchhand contract: a value or a closed interval, in a unit of one closed list. Each unit has one dimension and an exact conversion to its dimension's canonical unit, which the x-units table of units gives. The record service adds the checks a schema cannot state: finite numbers, ordered intervals and unit dimensions */
 @summary("benchhand quantity and unit table")
-@id("https://benchhand.github.io/benchhand/contracts/common/quantity.schema.json")
-@extension("x-version", "1.0.0")
+@id("https://benchhand.dev/contracts/common/quantity.schema.json")
+@extension("x-version", "2.0.0")
 union QuantityTable {
   unknown,
 }

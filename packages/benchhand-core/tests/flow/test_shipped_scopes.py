@@ -33,7 +33,7 @@ SHIPPED = files("benchhand_core.flow") / "data"
 PROFILES = ("flow.yaml", "hybrid.yaml", "hybrid-2.yaml")
 PROTOTYPE = REPO_ROOT / "tests" / "fixtures" / "flow" / "prototype-412b5d9"
 CONTRACTS = files("benchhand_contracts")
-CONTRACTS_BASE = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS_BASE = "https://benchhand.dev/contracts/"
 CONTRIBUTION_SCHEMA = f"{CONTRACTS_BASE}policy/contribution.schema.json"
 SCOPES = {
     ScopeSlot.gate_requirement: "flow.gate",

@@ -48,12 +48,12 @@ A branch or a separate Pages or hosting project for each version, with the main 
 
 ## What the schema `$id`s need
 
-The `$id`s are `https://benchhand.github.io/benchhand/contracts/<dir>/<name>.schema.json`, with no version in them (owner decision, 2026-11-27). Each contract has its own `x-version`, a semver, in the schema.
+The `$id`s are `https://benchhand.dev/contracts/<dir>/<name>.schema.json`, with no version in them (owner decisions, 2026-11-27 for the unversioned path and 2026-12-21 for the `benchhand.dev` host; ADR-0017). Each contract has its own `x-version`, a semver, in the schema.
 
 - A site version, such as 1.0, doesn't map to one contract version. A contract page should show its `x-version`, and the versioned site shows the `x-version` that the tag carried.
 - A `$id` names one schema, so it can only resolve to one build. It should resolve to the latest, at `/contracts/<name>` on the site root. A versioned copy at `/1.0/contracts/<name>` is not at the `$id`, and a tool that loads both under one `$id` would see two different documents with one identifier.
 - Putting the major version into the `$id` (for example `.../contracts/v2/record/part.schema.json`) would give each major its own resolvable address. It also changes every identifier that `validate(schema_id, ...)` and stored data use, and the base that each file-relative `$ref` resolves against; the `$ref` strings in the schemas may stay as they are (`docs/adr/0017-contracts.md` describes the file-relative layout), so it is a contract decision to take once, at the first major bump, not a docs change.
-- The `$id`s don't resolve today, because the site isn't at the `$id` host (`README.md`, "The schema `$id`s"). Versioning doesn't change that.
+- The `$id`s resolve once the site is published at the `$id` host, `https://benchhand.dev/` (`README.md`, "The schema `$id`s"). Versioning doesn't change that.
 - The per-release tarball keeps each tag's schemas by version, whatever the site shows.
 
 ## Pages size and build limits

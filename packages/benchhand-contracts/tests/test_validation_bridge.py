@@ -35,7 +35,7 @@ from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
 MANIFEST_SCHEMA = Path(benchhand_contracts.__file__).parent / "schemas/provider/manifest.schema.json"
-MANIFEST_ID = "https://benchhand.github.io/benchhand/contracts/provider/manifest.schema.json"
+MANIFEST_ID = "https://benchhand.dev/contracts/provider/manifest.schema.json"
 
 
 class AlwaysEqualDict(dict[Any, Any]):

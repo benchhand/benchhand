@@ -4,12 +4,12 @@
   "variables": [
     {
       "name": "item",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/ReapprovalScopeActivation/properties/item"
     },
     {
       "name": "change",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/ReapprovalScopeActivation/properties/change"
     }
   ],

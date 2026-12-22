@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json",
+  "$id": "https://benchhand.dev/contracts/jobs/job.schema.json",
   "title": "benchhand job",
   "description": "A long-running job of the job service. JobJournalEntry is the entry of one row of the jobs table in the state database; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent.",
-  "x-version": "4.1.0",
+  "x-version": "5.0.0",
   "oneOf": [
     {
       "$ref": "#/$defs/JobJournalEntry"

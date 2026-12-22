@@ -8,13 +8,13 @@ import "../provider/protocol.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/cel/profile/")
+@baseUri("https://benchhand.dev/contracts/cel/profile/")
 namespace Cel.Profile;
 
 /** Provisional: one rule scope's environment profile manifest, benchhand_contracts/cel/<scope>.profile.json (ADR-0020). The generator writes it from the published schemas and the scope file, beside the scope's descriptor set, and nobody writes it by hand. Every engine's adapter builds its CEL environment from it. The profile digest is the SHA-256 of the manifest's RFC 8785 canonical bytes; it isn't stored here, and the generator refuses a manifest with a float, a non-ASCII string or an integer beyond 2^53 - 1 in either sign. Each variable name appears once */
 @summary("benchhand CEL environment profile manifest, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/cel/profile.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/cel/profile.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model EnvironmentProfile {
   /** The version of the manifest format */

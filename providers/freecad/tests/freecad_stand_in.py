@@ -32,7 +32,6 @@ import subprocess
 import sys
 import tarfile
 import threading
-import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,6 +56,7 @@ from benchhand_core.providers.environments.freecad import FreeCADInterpreter, Fr
 from benchhand_core.providers.environments.key import EnvironmentKey
 from benchhand_core.providers.environments.store import write_marker
 from benchhand_core.providers.residency import ProviderLease
+from wait_support import wait_until as wait_until_deadline
 
 TESTS = Path(__file__).resolve().parent
 CAD_APP = TESTS / "cad_app"
@@ -349,11 +349,8 @@ def is_alive(pid: int) -> bool:
 
 
 def wait_until(condition: Callable[[], bool], what: str, timeout: float = WAIT) -> None:
-    deadline = time.monotonic() + timeout
-    while not condition():
-        if time.monotonic() > deadline:
-            pytest.fail(f"timed out after {timeout} s waiting for {what}")
-        time.sleep(0.02)
+    """The stand-in's argument order for the shared poll, which `test_runner_host.py` calls."""
+    wait_until_deadline(condition, timeout, what=what)
 
 
 def assert_gone(pids: Iterable[int], within: float = GONE_WITHIN) -> None:

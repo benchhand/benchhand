@@ -53,7 +53,7 @@ CHECKS = "rule_list.checks_by_iteration"
 GATE_TYPE = "benchhand.contracts.flow.activation.GateFacts"
 PART_TYPE = "benchhand.contracts.record.part.Part"
 SELECTOR = "flow.reapproval_scope"
-PART_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/part.schema.json"
+PART_SCHEMA = "https://benchhand.dev/contracts/record/part.schema.json"
 SCOPES = {
     ScopeSlot.gate_requirement: GATE,
     ScopeSlot.checks_by_iteration: CHECKS,
@@ -177,7 +177,7 @@ def test_a_selector_expression_that_reads_an_undeclared_field_fails_the_check(ho
 
 
 def test_slot_output_types_agree_with_the_bundle_contract() -> None:
-    bundle = "https://benchhand.github.io/benchhand/contracts/cel/bundle.schema.json"
+    bundle = "https://benchhand.dev/contracts/cel/bundle.schema.json"
     rule_list = schema_at(bundle)["$defs"]["CompiledRuleList"]
     list_kinds = set(rule_list["if"]["properties"]["kind"]["enum"])
     kinds = rule_list["properties"]["kind"]
@@ -762,7 +762,7 @@ class Test_design_parameters:  # named so that `-k design_parameters` selects th
 
     def test_part_rules_contract(self) -> None:
         part = schema_at(PART_SCHEMA)
-        assert part["x-version"] == "2.1.0"
+        assert part["x-version"] == "3.0.0"
         assert part["properties"]["parameter_rules"] == {
             "type": "object",
             "additionalProperties": {"$ref": "#/$defs/parameter_rule"},

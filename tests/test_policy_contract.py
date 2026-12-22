@@ -15,7 +15,7 @@ from ajv_support import ajv_verdicts
 from benchhand_contracts import schema_at, violations
 from contracts_gen.sources import REPO_ROOT, TYPESCRIPT_OUT
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 POLICY_ID = f"{CONTRACTS}record/policy.schema.json"
 CONTRIBUTION_ID = f"{CONTRACTS}policy/contribution.schema.json"
 

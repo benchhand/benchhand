@@ -52,6 +52,7 @@ from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
 from benchhand_core.storage.staging import (
     CompletedBuild,
+    StagingError,
     build_json_reads,
     is_complete,
     staged_builds_in_order,
@@ -104,6 +105,18 @@ def _cleanup_failed(left: Sequence[str], error: OSError) -> Finding:
         f"The cleanup of staging stopped ({_errno_name(error)}), but the version is published.{named}",
         "Remove the staged builds by hand, or leave them: the next seal removes them.",
     )
+
+
+def _cleanup_refused(left: Sequence[str], refused: StagingError) -> Finding:
+    """The warning for a listing or removal that refused a path: the cleanup stopped and the version stays published,
+    and the path the refusal named stays in the finding (FR-060, FR-063)."""
+    named = f" Left in staging: {', '.join(left)}." if left else ""
+    return _warning(
+        CLEANUP_FAILED,
+        "staging",
+        f"The cleanup of staging stopped ({refused.code}: {refused.message}), but the version is published.{named}",
+        refused.action,
+    ).model_copy(update={"path": refused.path})
 
 
 def _make_durable(claim: Path, bundles: Sequence[Path]) -> None:
@@ -206,6 +219,13 @@ def clean_staging(  # noqa: PLR0913 - the seal's build, claim and bundles, its p
             if planned is not None
             else _retained_bytes(layout, [build for build in ordered if build.job_id not in removed])
         )
+    except StagingError as refused:
+        if reads is not None:
+            reads(
+                build_json_reads(layout, refused.completed)
+            )  # the manifests read before it refused were read
+        findings.append(_cleanup_refused([job_id for job_id in doomed if job_id not in removed], refused))
+        retained = None
     except OSError as error:
         left = [job_id for job_id in doomed if job_id not in removed]
         findings.append(_cleanup_failed(left, error))

@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from file_symbols import names_symbol
 from md_anchors import anchors
 
 from .specs import (
@@ -28,12 +29,20 @@ from .specs import (
 )
 
 _SPAN = re.compile(r"`([^`\s]+)`")
-_POINTER = re.compile(r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*):(?P<first>[0-9]+)(?:-(?P<last>[0-9]+))?$")
 _ANCHOR_POINTER = re.compile(r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*\.md)#(?P<anchor>[A-Za-z0-9_-]+)$")
 """A pointer to a heading of a Markdown file: `path.md#anchor`. It survives edits that move lines."""
-_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[A-Za-z0-9_.][A-Za-z0-9_./-]*\.md#")
-"""A span that reads as a pointer, a path then a colon and a digit, or a Markdown path then `#`, whether or not
-it is a well-formed one."""
+_SYMBOL_POINTER = re.compile(
+    r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*\.(?!md#)[A-Za-z]+)#(?P<anchor>[A-Za-z0-9_][A-Za-z0-9_./-]*)$"
+)
+"""A pointer to a symbol of a file that is not Markdown: `path.py#Class.method` (see `file_symbols`)."""
+_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[^\s:#]+\.md#|^[^\s:#]+\.[A-Za-z]+#(?:[A-Za-z0-9_.]|$)")
+"""A span that reads as a pointer, a path then a colon and a digit, a Markdown path then `#` (whatever follows),
+or a path with another extension then `#` and a symbol (one that starts with a dot included) or nothing, whether or not it is a well-formed one."""
+_ORACLE_PATH = re.compile(r"^reference/[A-Za-z0-9_./-]+\.[A-Za-z]+$")
+"""A whole-file citation of a prototype oracle: a literal path under `reference/`, with no `#`."""
+_BARE_FILE = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_./-]*/[A-Za-z0-9_.-]+\.[A-Za-z]+$")
+"""A whole-file citation after `Source:`: a repository path with a directory and an extension, and no `#`. It cites the
+file, not a place in it."""
 _ID = re.compile(r"\b(?:IR|RULE)-[0-9]+\b")
 PROPOSAL = "**Proposal**"
 QUESTION = "question:"
@@ -228,7 +237,7 @@ def _requirements(specs: list[Spec], sources: Sources, repo_root: Path) -> Itera
             if not _sourced(requirement.text, sources, repo_root):
                 yield (
                     f"{spec.path}:{requirement.line}: {requirement.id} cites no source "
-                    "(a `path:line` that resolves, an IR or RULE id of the register, or **Proposal**)"
+                    "(a `path#anchor` that resolves, an IR or RULE id of the register, or **Proposal**)"
                 )
         claimed = {req for block in spec.blocks for req in block["requirements"]}
         for block in spec.blocks:
@@ -245,9 +254,23 @@ def _sourced(text: str, sources: Sources, repo_root: Path) -> bool:
     if PROPOSAL in text or any(_known_id(token, sources) for token in _ID.findall(text)):
         return True
     return any(
-        (_POINTER.match(span) or _ANCHOR_POINTER.match(span)) and pointer_problem(repo_root, span) is None
+        (_SYMBOL_POINTER.match(span) or _ANCHOR_POINTER.match(span))
+        and pointer_problem(repo_root, span) is None
         for span in _SPAN.findall(text)
+    ) or any(
+        _BARE_FILE.match(span) and _source_file_problem(repo_root, span) is None
+        for span in _SPAN.findall(text.partition("Source:")[2])
     )
+
+
+def _source_file_problem(repo_root: Path, span: str) -> str | None:
+    """Why `span`, a whole-file citation after `Source:`, isn't an existing file of the repository; None when it is,
+    or when it isn't shaped like a file path."""
+    if not _BARE_FILE.match(span) or _ORACLE_PATH.match(span):
+        return None
+    if ".." in Path(span).parts:
+        return f"{span}: a pointer stays inside the repository"
+    return None if (repo_root / span).is_file() else f"{span}: no file {span}"
 
 
 def _known_id(token: str, sources: Sources) -> bool:
@@ -336,12 +359,23 @@ def _joined_issues(specs: list[Spec], sources: Sources) -> Iterator[str]:
 
 
 def _pointers(specs: list[Spec], repo_root: Path) -> Iterator[str]:
-    """Every span in a spec's body that reads as a pointer is a `path:line` or `path:first-last` that names a
-    file of the repository. The line numbers aren't checked against the file, so a moved line can't fail it."""
+    """Every span in a spec's body that reads as a pointer is a `path.md#anchor` to a heading, or a `path#symbol`
+    to a symbol of another file, that exists in the repository. A pointer has no line number. A whole-file citation
+    after `Source:` exists too, on the line of `Source:` and on the lines the list wraps onto."""
     for spec in specs:
+        in_source_list = False
         for offset, line in enumerate(spec.body):
             for span in _SPAN.findall(line):
                 problem = pointer_problem(repo_root, span)
+                if problem:
+                    yield f"{spec.path}:{spec.body_line + offset}: {problem}"
+            if "Source:" in line:
+                in_source_list, cited = True, line.partition("Source:")[2]
+            else:
+                in_source_list = in_source_list and bool(line.strip()) and not line.startswith(("- ", "#"))
+                cited = line if in_source_list else ""
+            for span in _SPAN.findall(cited):
+                problem = _source_file_problem(repo_root, span)
                 if problem:
                     yield f"{spec.path}:{spec.body_line + offset}: {problem}"
 
@@ -378,6 +412,10 @@ def _deferrals(specs: list[Spec]) -> Iterator[str]:
 
 def pointer_problem(repo_root: Path, span: str) -> str | None:
     """Why `span`, when it reads as a pointer, doesn't resolve; None when it does or doesn't read as one."""
+    if _ORACLE_PATH.match(span):
+        if ".." in Path(span).parts:
+            return f"{span}: a pointer stays inside the repository"
+        return None if (repo_root / span).is_file() else f"{span}: no file {span}"
     if not _CITATION_SHAPED.match(span):
         return None
     if span.startswith(("/", "~")):
@@ -385,19 +423,24 @@ def pointer_problem(repo_root: Path, span: str) -> str | None:
     anchored = _ANCHOR_POINTER.match(span)
     if anchored:
         return _anchor_problem(repo_root, span, anchored["path"], anchored["anchor"])
+    symbolic = _SYMBOL_POINTER.match(span)
+    if symbolic:
+        return _symbol_problem(repo_root, span, symbolic["path"], symbolic["anchor"])
     if ".md#" in span:
         return f"{span}: an anchor is letters, digits, `-` and `_`"
-    found = _POINTER.match(span)
-    if not found:
-        return f"{span}: not a `path:line` or `path:first-last` pointer"
-    relative = Path(found["path"])
-    if ".." in relative.parts:
+    if "#" in span:
+        return f"{span}: a symbol is letters, digits, `.`, `/`, `-` and `_`"
+    return f"{span}: a pointer has no line number; cite a heading (`path.md#anchor`) or a symbol (`path.py#name`)"
+
+
+def _symbol_problem(repo_root: Path, span: str, path: str, symbol: str) -> str | None:
+    if ".." in Path(path).parts:
         return f"{span}: a pointer stays inside the repository"
-    target = repo_root / relative
+    target = repo_root / path
     if not target.is_file():
-        return f"{span}: no file {found['path']}"
-    if found["last"] is not None and int(found["first"]) > int(found["last"]):
-        return f"{span}: the range runs backwards"
+        return f"{span}: no file {path}"
+    if not names_symbol(target, symbol):
+        return f"{span}: {path} has no symbol {symbol}"
     return None
 
 

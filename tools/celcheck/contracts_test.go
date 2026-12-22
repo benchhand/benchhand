@@ -22,7 +22,7 @@ const contractsPackage = "../../packages/benchhand-contracts/src/benchhand_contr
 // celPackageData holds each rule scope's generated manifest and descriptor set.
 var celPackageData = filepath.Join(contractsPackage, "cel")
 
-const schemaBase = "https://benchhand.github.io/benchhand/contracts/"
+const schemaBase = "https://benchhand.dev/contracts/"
 
 // The Go type of each schema id whose valid examples the tests decode.
 var exampleTypes = map[string]func() any{

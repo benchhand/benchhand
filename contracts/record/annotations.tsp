@@ -11,13 +11,13 @@ import "./part.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/record/annotations/")
+@baseUri("https://benchhand.dev/contracts/record/annotations/")
 namespace Records.Annotations;
 
 /** Provisional: the user's annotation edits, design/annotations.yaml (spec 005, FR-034 to FR-042 and FR-084). The file is optional, and a record without it is valid. It holds only what the user edited, per subject: a part number or a subassembly id. The tools derive the annotation set (AnnotationSet) and never store it here. Each edit carries an id, unique in its subject's set, and an op: add keeps a new entry on every derivation, replace replaces the derived entry that its key names, and remove hides it. A note is added only. Validation checks that each edit id appears once in its set, which the schema can't */
 @summary("benchhand annotation edits (design/annotations.yaml), provisional")
-@id("https://benchhand.github.io/benchhand/contracts/record/annotations.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/record/annotations.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model AnnotationEdits {
   record_version: Common.record_version;

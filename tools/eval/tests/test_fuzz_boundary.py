@@ -161,7 +161,7 @@ def test_a_csv_file_is_judged_by_the_record_s_own_decoder_and_its_row_contracts(
 
     assert csv_problems("bom-row", text, None) == []
     assert csv_problems("bom-row", text.replace(",1,Base", ",many,Base"), None) == [
-        "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /qty: 'many' is not of type 'integer'"
+        "https://benchhand.dev/contracts/record/bom-row.schema.json: /qty: 'many' is not of type 'integer'"
     ]
     assert csv_problems("bom-row", "level,PN\n1\n", None)[0].startswith("unreadable: ")
     assert csv_problems("verification-row", verification, VERIFICATION_COLUMNS) == []

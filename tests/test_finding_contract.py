@@ -22,8 +22,8 @@ from ajv_support import ajv_verdicts
 from benchhand_contracts import ContractRefusal, Finding, violations
 from contracts_gen.sources import REPO_ROOT, TYPESCRIPT_OUT
 
-FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
-SCHEMA_PATH = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/pn/pattern"
+FINDING_ID = "https://benchhand.dev/contracts/common/finding.schema.json"
+SCHEMA_PATH = "https://benchhand.dev/contracts/record/common.schema.json#/$defs/pn/pattern"
 FILE_FINDING = {
     "code": "record.schema",
     "severity": "error",
@@ -163,7 +163,7 @@ def _schema() -> dict[str, Any]:
 
 def test_path_references_the_project_path_scalar() -> None:
     schema = _schema()
-    assert schema["x-version"] == "1.3.0"
+    assert schema["x-version"] == "2.0.0"
     assert schema["properties"]["path"]["$ref"] == "#/$defs/ProjectPath"
     assert "path" not in schema["required"]
     assert violations(f"{FINDING_ID}#/$defs/ProjectPath", "hw/parts/LMP-0001/part.yaml") == []

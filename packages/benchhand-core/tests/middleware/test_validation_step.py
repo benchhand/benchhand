@@ -1259,7 +1259,7 @@ def test_every_registry_input_root_resolves_to_the_class_of_its_typespec_name() 
 
 def test_a_contract_with_a_one_of_definition_resolves_to_its_root_not_the_parametrised_root_model() -> None:
     # flow/guide's GuidePayload is a RootModel of a union; pydantic adds RootModel[...] to the module too.
-    guide = "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json"
+    guide = "https://benchhand.dev/contracts/flow/guide.schema.json"
     assert input_model(guide).__name__ == "GuideRequest"
     assert input_model(f"{guide}#/$defs/GuidePayload").__name__ == "GuidePayload"
 

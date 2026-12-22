@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json",
+  "$id": "https://benchhand.dev/contracts/common/runtime.schema.json",
   "title": "benchhand runtime shapes, provisional",
   "description": "Provisional: the runtime shapes every benchhand contract shares. tool/provenance's ProvenanceProvider.runtime refers to RuntimeReport, and spec 010's initialize result will too",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "examples": [
     "freecad"
   ],

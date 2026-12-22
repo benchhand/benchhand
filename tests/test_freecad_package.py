@@ -46,7 +46,7 @@ MANIFEST = BUILTIN / "freecad" / "benchhand-provider.toml"
 LOCK = BUILTIN / "freecad" / "requirements.lock"
 LOCK_PROJECT = PACKAGE / "lock"
 UV = shutil.which("uv")
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts"
+CONTRACTS = "https://benchhand.dev/contracts"
 WORKSPACE = {
     "benchhand-contracts": REPO / "packages" / "benchhand-contracts",
     "benchhand-freecad": PACKAGE,

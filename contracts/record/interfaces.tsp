@@ -7,13 +7,13 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/record/interfaces/")
+@baseUri("https://benchhand.dev/contracts/record/interfaces/")
 namespace Records.Interfaces;
 
 /** The interfaces record, design/interfaces.yaml: each interface between two parts, from one to the other, with its type and description. */
 @summary("benchhand interfaces record (design/interfaces.yaml)")
-@id("https://benchhand.github.io/benchhand/contracts/record/interfaces.schema.json")
-@extension("x-version", "1.1.0")
+@id("https://benchhand.dev/contracts/record/interfaces.schema.json")
+@extension("x-version", "2.0.0")
 model Interfaces {
   interfaces: InterfacesInterfacesItem[];
 }

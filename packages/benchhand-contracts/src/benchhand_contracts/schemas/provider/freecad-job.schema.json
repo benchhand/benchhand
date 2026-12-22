@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/provider/freecad-job.schema.json",
+  "$id": "https://benchhand.dev/contracts/provider/freecad-job.schema.json",
   "title": "benchhand FreeCAD job shapes, provisional",
   "description": "Provisional: the two files that pass between the FreeCAD provider's job runner and a FreeCAD job, a separate freecadcmd process (spec 015, FR-027 to FR-029, FR-048). The runner writes a JobSpec and the job writes a JobResult back, both in the call's scratch folder, and the root is either file. params and result refer to the params and result models that each hook's own spec adds to provider/protocol; this contract adds no hook payload",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "anyOf": [
     {
       "$ref": "#/$defs/JobSpec"

@@ -5,7 +5,7 @@
 """Runtime validation against the packaged contracts (ADR-0017).
 
 Schema ids are the ``$id`` of a contract, optionally with a JSON pointer fragment into it, e.g.
-``https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/InitializeParams``.
+``https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/InitializeParams``.
 
 The Python and the generated TypeScript (Ajv) validators agree: ``format`` is an annotation in both,
 ``pattern`` is an ECMAScript regular expression in both, NaN and Infinity are never valid numbers, and a string or
@@ -752,8 +752,8 @@ def _violation(schema_id: str, error: ValidationError, catalog: _Catalog) -> Con
 
 
 _URL_SCHEMAS = (
-    "https://benchhand.github.io/benchhand/contracts/common/url.schema.json#/",
-    "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/url/",
+    "https://benchhand.dev/contracts/common/url.schema.json#/",
+    "https://benchhand.dev/contracts/record/common.schema.json#/$defs/url/",
 )
 """The starts of the ``schema_path`` of a violation of a URL type, which refuses userinfo: the shared type
 (``contracts/common/url.tsp``), which every URL field of every contract but a record's ``Common.source`` refers

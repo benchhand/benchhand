@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/tools/jobs.status.input.schema.json",
-  "x-version": "0.1.0",
+  "$id": "https://benchhand.dev/contracts/tools/jobs.status.input.schema.json",
+  "x-version": "0.2.0",
   "x-contract": {
-    "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobStatusInput",
-    "version": "0.1.0"
+    "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobStatusInput",
+    "version": "0.2.0"
   },
   "description": "The arguments of jobs.status, whose payload is the job's handle",
   "type": "object",

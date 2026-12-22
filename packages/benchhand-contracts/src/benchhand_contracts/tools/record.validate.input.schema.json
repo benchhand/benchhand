@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/tools/record.validate.input.schema.json",
-  "x-version": "0.1.0",
+  "$id": "https://benchhand.dev/contracts/tools/record.validate.input.schema.json",
+  "x-version": "0.2.0",
   "x-contract": {
-    "id": "https://benchhand.github.io/benchhand/contracts/validation/tools.schema.json#/$defs/RecordValidateInput",
-    "version": "0.1.0"
+    "id": "https://benchhand.dev/contracts/validation/tools.schema.json#/$defs/RecordValidateInput",
+    "version": "0.2.0"
   },
   "description": "The arguments of record.validate, which takes none. Its payload is NoPayload: the findings are the envelope's",
   "type": "object",

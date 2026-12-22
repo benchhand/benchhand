@@ -106,6 +106,7 @@ from benchhand_core.storage.staging import (
     CompletedBuild,
     build_json_path,
     build_json_reads,
+    build_json_refused,
     completed_build_from,
     hand_back,
 )
@@ -361,12 +362,15 @@ def _is(path: Path, kind: int) -> bool:
 
 def _read_build(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
     """The completed build `job_id`, its `build.json` read at the path it resolves to inside the project; None when
-    it is confirmed absent, resolves outside the project or isn't a valid `build.json` of its own job."""
+    it is confirmed absent or isn't a valid `build.json` of its own job. One that resolves outside the project refuses
+    the seal by name, `storage.path_refused` (FR-063), before anything is changed."""
     given = layout.staged_build_manifest(job_id)
     try:
         path = strictly("stat", given, functools.partial(build_json_path, layout, job_id))
-    except (Absent, PathOutsideRootError):
+    except Absent:
         return None
+    except PathOutsideRootError:
+        raise RecoveryRefusedError(build_json_refused(layout, job_id).finding()) from None
     raw = _read(path, MANIFEST_CAP)
     return None if raw is None else completed_build_from(layout, job_id, path, raw)
 
@@ -389,8 +393,9 @@ def _kind(path: Path) -> int | None:
         return None
 
 
-def _jobs(layout: ProjectLayout) -> list[_Job]:
-    """Each job folder in staging, by job id."""
+def _jobs(layout: ProjectLayout, read: list[CompletedBuild]) -> list[_Job]:
+    """Each job folder in staging, by job id. Each completed build it reads is added to `read` as it is read, so a
+    refusal of a later folder leaves the earlier reads for the caller to report (FR-051)."""
     jobs: list[_Job] = []
     for name in names_strict(layout.staging):
         try:
@@ -398,7 +403,10 @@ def _jobs(layout: ProjectLayout) -> list[_Job]:
         except ValueError:
             continue
         if _is(folder, stat.S_IFDIR):
-            build, intent = _read_build(layout, name), _read_intent(layout, name)
+            build = _read_build(layout, name)
+            if build is not None:
+                read.append(build)
+            intent = _read_intent(layout, name)
             taken, results = _kind(layout.taken_results(name)), exists_strict(folder / _RESULTS)
             hand_back = taken == stat.S_IFDIR and not results
             jobs.append(_Job(name, build, intent, taken is not None, results, hand_back))
@@ -696,9 +704,10 @@ def _claimed(layout: ProjectLayout, item: _Intent) -> bool:
     return exists_strict(layout.label_claim(item.intent.version, item.intent.manifest_sha256[:12]))
 
 
-def _plan(layout: ProjectLayout, choice: SealedBinaries | None) -> _Plan:
-    """Judge every input with strict reads; nothing is written. `Indeterminate` or `RecoveryRefusedError` refuse."""
-    jobs = _jobs(layout)
+def _plan(layout: ProjectLayout, choice: SealedBinaries | None, read: list[CompletedBuild]) -> _Plan:
+    """Judge every input with strict reads; nothing is written. `Indeterminate` or `RecoveryRefusedError` refuse.
+    The completed builds read so far are added to `read`, a refusal included."""
+    jobs = _jobs(layout, read)
     intents = sorted(
         (job.intent for job in jobs if job.intent is not None),
         key=lambda item: (int(item.intent.version[1:]), item.job_id),
@@ -959,9 +968,14 @@ def recover(
     `RecoveryRefusedError`: before any write, for an intent that conflicts or can't be read, or any input whose read
     is indeterminate; after the rest of the recovery, for an intent whose staged build is gone."""
     lock.check(layout.root)
+    read: list[CompletedBuild] = []
     try:
-        plan = _plan(layout, choice)
+        plan = _plan(layout, choice, read)
     except Indeterminate as error:
+        reads(build_json_reads(layout, read))
         raise indeterminate(layout, error) from None
+    except RecoveryRefusedError:
+        reads(build_json_reads(layout, read))  # a refusal of a later folder keeps the builds read before it
+        raise
     reads(plan.reads)
     return _act(layout, lock, plan, choice)

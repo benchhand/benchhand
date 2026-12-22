@@ -32,7 +32,7 @@ from benchhand_core.recheck.stamp import (
 from benchhand_core.recheck.verify import verify
 from benchhand_core.record import documents
 from benchhand_core.storage.lock import ProjectLock
-from recheck_support import APPROVING, DAY, SEALED_ASSESSMENT_SHA256, git, make_sealed_project
+from recheck_support import APPROVING, DAY, SEALED_ASSESSMENT_SHA256, git
 
 _INTERFACES = f"{documents.DESIGN}/interfaces.yaml"
 _REQUIREMENTS = f"{documents.DESIGN}/requirements.yaml"
@@ -63,9 +63,9 @@ def _outcome(root: Path, assessor: Assessor = pinned_assessment) -> tuple[str, l
 
 
 @pytest.fixture
-def sealed(tmp_path: Path, template_design: Path) -> Path:
+def sealed(sealed_project: Path) -> Path:
     """The sealed project of recheck_support, stamped by its default assessment, whose stamp verifies."""
-    root = make_sealed_project(tmp_path, template_design)
+    root = sealed_project
     with ProjectLock.hold(root) as lock:
         assert isinstance(stamp(root, lock, today=DAY), RecheckStamp)
     assert _outcome(root) == ("pass", [])

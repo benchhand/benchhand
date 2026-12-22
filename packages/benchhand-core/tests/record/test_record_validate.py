@@ -46,8 +46,8 @@ from benchhand_core.record.validate import validate
 from .evidence.conftest import build
 from .test_existing_parts import interface
 
-FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
-FLOW_ID = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
+FINDING_ID = "https://benchhand.dev/contracts/common/finding.schema.json"
+FLOW_ID = "https://benchhand.dev/contracts/flow/flow.schema.json"
 
 
 def edit(root: Path, path: str, change: Callable[[Any], None]) -> None:

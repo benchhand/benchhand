@@ -83,12 +83,14 @@ Expected: for every synthetic test tool:
 - a refused call shows the later inbound steps and the body not running, while audit, provenance and telemetry
   still act.
 
-After B5, the final-chain acceptance test runs the same tools through the real steps and reports the chain's
-overhead per call, the plan's under-5-ms goal:
+After B5, the final-chain acceptance test runs the same tools through the real steps and checks the stamp and the
+audit entry of each call:
 
 ```sh
 uv run pytest packages/benchhand-core/tests/api/test_chain_acceptance.py
 ```
+
+The chain's overhead per call, against the plan's goal, is measured by `tools/chain_run`, not by a test.
 
 ## 5. Bad input gives a named finding (B3; US2; FR-035 to FR-037; SC-002)
 

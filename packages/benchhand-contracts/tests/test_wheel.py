@@ -32,7 +32,7 @@ from benchhand_contracts import ContractViolation, Finding, validate
 from benchhand_contracts.models.provider import protocol_schema
 
 assert not benchhand_contracts.__file__.startswith(sys.argv[1]), benchhand_contracts.__file__
-contracts = "https://benchhand.github.io/benchhand/contracts"
+contracts = "https://benchhand.dev/contracts"
 schemas = files("benchhand_contracts") / "schemas"
 
 finding = json.loads((schemas / "common" / "finding.schema.json").read_text())["examples"][0]

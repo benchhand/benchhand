@@ -952,7 +952,7 @@ def test_a_refused_project_select_selects_none_under_the_canonical_id(
 UNRECOGNISED = {
     "a-part-of-the-config": (BENCHHAND_CONFIG_SCHEMA_ID + "#/properties/providers", BenchhandConfig),
     "another-contract": (
-        "https://benchhand.github.io/benchhand/contracts/provider/manifest.schema.json",
+        "https://benchhand.dev/contracts/provider/manifest.schema.json",
         BenchhandConfig,
     ),
     "the-config-with-the-settings-model": (

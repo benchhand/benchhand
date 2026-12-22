@@ -24,7 +24,7 @@ from benchhand_core.storage.project_setup import SetupIntent
 
 _MANAGED = (".gitignore", ".gitattributes")
 
-_PRODUCT_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
+_PRODUCT_SCHEMA = "https://benchhand.dev/contracts/record/product.schema.json"
 _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
 
 

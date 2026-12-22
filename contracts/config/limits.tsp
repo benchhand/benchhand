@@ -12,7 +12,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/config/limits/")
+@baseUri("https://benchhand.dev/contracts/config/limits/")
 namespace Config.Limits;
 
 const configListTool: Tool.Descriptor.ToolDescriptor = #{
@@ -65,8 +65,8 @@ const configSetTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name */
 @summary("benchhand limit list, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/config/limits.schema.json")
-@extension("x-version", "0.3.1")
+@id("https://benchhand.dev/contracts/config/limits.schema.json")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model LimitList {
   /** One entry per limit, sorted by name */

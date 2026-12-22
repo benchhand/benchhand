@@ -18,7 +18,7 @@ import "./export.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/model/inspect/")
+@baseUri("https://benchhand.dev/contracts/model/inspect/")
 namespace Models.Inspect;
 
 const ModelMeasureTool: Tool.Descriptor.ToolDescriptor = #{
@@ -108,8 +108,8 @@ const ModelInspectTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the inspect tools' arguments and payloads (spec 016, FR-034 to FR-038). The root is InspectPayload, the payload any of the five tools gives, one member per tool; each tool's input is a $defs entry that carries its descriptor and names its own member as its payload. Each version is a Models.Export VersionSelector, which the host resolves once per call (FR-065) */
 @summary("Inspect tools' arguments and payloads, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/model/inspect.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @oneOf
 union InspectPayload {

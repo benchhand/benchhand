@@ -85,11 +85,11 @@ class RetrievedPart(ContractModel):
                     "benchhand_version": "0.3.0",
                     "contracts": {
                         "input": {
-                            "id": "https://benchhand.github.io/benchhand/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
+                            "id": "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
                             "version": "0.1.0",
                         },
                         "payload": {
-                            "id": "https://benchhand.github.io/benchhand/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
+                            "id": "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
                             "version": "0.1.0",
                         },
                     },

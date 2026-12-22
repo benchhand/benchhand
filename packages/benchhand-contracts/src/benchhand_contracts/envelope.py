@@ -18,7 +18,7 @@ from typing import ClassVar
 from .checked import SchemaCheckedModel
 from .models.envelope import envelope_schema
 
-ENVELOPE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json"
+ENVELOPE_SCHEMA_ID = "https://benchhand.dev/contracts/envelope/envelope.schema.json"
 
 
 class Envelope(SchemaCheckedModel, envelope_schema.Envelope):

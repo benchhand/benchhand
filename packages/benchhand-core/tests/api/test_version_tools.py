@@ -41,17 +41,19 @@ from benchhand_core.middleware import (
     NoJobService,
     Surface,
     build_chain,
+    containment,
 )
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.storage import bundles
+from benchhand_core.storage import bundles, recovery
 from benchhand_core.storage import seal as seal_module
 from benchhand_core.storage.bundles import bundles_naming
 from benchhand_core.storage.ignores import render_gitattributes
 from benchhand_core.storage.labels import write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
+from benchhand_core.storage.strict_read import Indeterminate
 from benchhand_core.tools import version_parts, version_seal
 from benchhand_core.tools.thread_work import ThreadWork
 from job_support import EMPTY_RESULT, wait_until
@@ -367,6 +369,67 @@ def _older_manifest_only_build(layout: ProjectLayout) -> bytes:
     layout.staged_build("job-0").mkdir()
     (layout.staged_build("job-0") / "build.json").write_bytes(raw)
     return raw
+
+
+def test_an_unkeyed_seal_of_a_build_json_linked_outside_the_project_is_refused_by_name(
+    project: ProjectLayout, tmp_path: Path, seal_runs: list[object]
+) -> None:
+    """FR-063: the estimate the tool makes before the seal meets the link, and leaves the decision to the seal, which
+    names the path; the call isn't a `chain.tool.failed`."""
+    link = project.staged_build("job-1") / "build.json"
+    outside = tmp_path / "outside.json"
+    link.rename(outside)
+    link.symlink_to(outside)
+
+    shown = call(project.root, SEAL)
+
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.error
+    assert [(f["code"], f["path"]) for f in wire["findings"]] == [
+        ("storage.path_refused", ".benchhand/staging/job-1/build.json")
+    ]
+    assert len(seal_runs) == 1
+    assert "payload" not in wire
+    assert versions(project.root) == []
+    conforms(SEAL, wire)
+
+
+def test_a_reporting_reopen_that_fails_after_a_failed_intent_lookup_keeps_the_recovery_refusal(
+    project: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-051, FR-052: staging turns unreadable after recovery read job-1's `build.json`, so its intent lookup fails
+    and so does the reopen that reports the `build.json`. The call keeps recovery's `version.seal_incomplete`, which
+    names the intent, and goes out unstamped; the report's own fault is never the outcome."""
+    intent = project.seal_intent("job-1")
+    faulted: list[Path] = []
+    real_read, real_open = recovery.read_strict, containment._open_for_read
+
+    def read(path: Path, cap: int) -> bytes:
+        if path == intent:
+            faulted.append(path)
+            raise Indeterminate(path, PermissionError(errno.EACCES, "Permission denied"))
+        return real_read(path, cap)
+
+    def reopen(path: Path) -> int:
+        if faulted and path.name == "build.json":
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real_open(path)
+
+    monkeypatch.setattr(recovery, "read_strict", read)
+    monkeypatch.setattr(containment, "_open_for_read", reopen)
+
+    shown = call(project.root, SEAL)
+
+    wire = shown.to_wire()
+    assert faulted
+    assert shown.status is EnvelopeStatus.error
+    assert [(f["code"], f.get("path")) for f in wire["findings"]] == [
+        ("version.seal_incomplete", intent.relative_to(project.root).as_posix()),
+        ("chain.provenance.not_stamped", None),
+    ]
+    assert "provenance" not in wire
+    assert versions(project.root) == []
+    conforms(SEAL, wire)
 
 
 def test_the_seal_stamp_lists_every_file_the_seal_read_with_the_sha256_of_its_bytes(

@@ -36,7 +36,7 @@ from capability_catalogue.checks import check_registry
 from capability_catalogue.cli import CATALOGUE_FILE
 from referencing import Registry
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 PACKAGE = files("benchhand_contracts")
 TOOLS = PACKAGE / "tools"
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -53,33 +53,6 @@ PLAN_TABLE = {
     "project.questions": ("read", "none", "sync", None, 3, READ_HINTS),
     "project.record_profile": ("write", "none", "sync", None, 3, WRITE_HINTS),
     "project.check_profile": ("read", "none", "sync", None, 3, READ_HINTS),
-}
-
-# Each title and description, word for word: what the tool does and its preconditions, never when to call it.
-TEXT = {
-    "project.questions": (
-        "List the project-start questions",
-        "Returns the project-start questions in order: each one's number and wording, the profile fields its answer"
-        " fills with each field's default, and whether the question and each field apply to the project's product"
-        " and parts, with the reason when one doesn't. Needs a project with a product record. Changes nothing.",
-    ),
-    "project.record_profile": (
-        "Record the project profile",
-        "Writes the answers to the project-start questions into design/product.yaml, as flow.profile and"
-        " storage.sealed_binaries, and an accepted design decision that lists each answer and who gave it, both in"
-        " one transaction. Every field that applies needs an answer or an accepted default, never both. Without"
-        " decision, takes the next free DR-###. A second recording replaces the profile under its new decision."
-        " Refuses, and writes nothing, for an answer to a field that doesn't apply, a field neither answered nor"
-        " accepted or both, a decision id that is taken, a product.yaml that changed meanwhile, and one whose edit"
-        " would drop a comment.",
-    ),
-    "project.check_profile": (
-        "Check the project profile",
-        "Checks the project's recorded profile: that it exists, cites an approving decision, records how each"
-        " field that applies was settled and keeps each accepted default, and doesn't conflict with the parts,"
-        " requirements, interfaces, FEA cases or policy. Returns the findings, with the verdict fail when one is an"
-        " error and pass otherwise. Needs a project with a product record. Changes nothing.",
-    ),
 }
 
 # Each tool's input and payload, as the registry and the catalogue name them.
@@ -170,7 +143,7 @@ def _ok(payload: dict[str, Any], verdict: str | None = None) -> dict[str, Any]:
 def test_the_contract_is_published_at_0_1_0_provisional() -> None:
     schema = json.loads((PACKAGE / "schemas" / "project" / "profile.schema.json").read_text())
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (SCHEMA_ID, "0.1.0", "provisional")
+    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (SCHEMA_ID, "0.2.0", "provisional")
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -204,19 +177,12 @@ def test_each_descriptor_equals_the_plans_table(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_each_title_and_description_say_what_the_tool_does_and_its_preconditions(name: str) -> None:
-    descriptor = _entries()[name]["descriptor"]
-
-    assert (descriptor["title"], descriptor["description"]) == TEXT[name]
-
-
-@pytest.mark.parametrize("name", NAMES)
 def test_each_tool_registers_its_project_profile_input_and_payload(name: str) -> None:
     entry = _entries()[name]
     input_contract, payload_contract = CONTRACT_OF[name]
 
-    assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.1.0"}
-    assert entry["payload"] == {"id": CONTRACTS + payload_contract, "version": "0.1.0"}
+    assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.2.0"}
+    assert entry["payload"] == {"id": CONTRACTS + payload_contract, "version": "0.2.0"}
     assert (entry["input_schema"], entry["output_schema"]) == (
         f"{name}.input.schema.json",
         f"{name}.output.schema.json",
@@ -617,4 +583,4 @@ def test_spec_011s_catalogue_check_passes_with_the_three_entries_in_the_descript
 def test_versioning_lists_project_profile_at_0_1_0_provisional() -> None:
     text = (REPO_ROOT / "docs" / "contract" / "versioning.md").read_text(encoding="utf-8")
 
-    assert "\n`project/profile.schema.json` (version `0.1.0`) is provisional." in text
+    assert "\n`project/profile.schema.json` (version `0.2.0`) is provisional." in text

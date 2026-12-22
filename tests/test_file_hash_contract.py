@@ -21,7 +21,7 @@ from benchhand_contracts.models.record.common_schema import FileHash
 from pydantic import ValidationError
 
 REPO = Path(__file__).resolve().parents[1]
-LEDGER_ID = "https://benchhand.github.io/benchhand/contracts/record/manufacturing-evidence.schema.json"
+LEDGER_ID = "https://benchhand.dev/contracts/record/manufacturing-evidence.schema.json"
 LEDGER_VALIDATOR = REPO / "ui/shared/contracts/record/manufacturing-evidence.validate.js"
 SHA = "b" * 64
 SEALED_RESULT = ".benchhand/sealed/checks/v1/route/result.json"

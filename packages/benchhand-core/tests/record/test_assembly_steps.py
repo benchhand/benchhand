@@ -14,7 +14,6 @@ step."""
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -39,9 +38,7 @@ from .test_record_validate import edit, us4_record
 
 # --------------------------------------------------------------------------- builds (FR-021 to FR-023)
 
-ASSEMBLY_OPERATION = (
-    "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json#/$defs/assembly_operation"
-)
+ASSEMBLY_OPERATION = "https://benchhand.dev/contracts/record/assembly.schema.json#/$defs/assembly_operation"
 # #334 SubBuildTests' part numbers: the housing, the hanger and its magnets; and a tab and a lid beside them.
 HOUSING, HANGER, MAGNET, TAB, LID = "TST-0101", "TST-0102", "TST-0103", "TST-0104", "TST-0105"
 BENCH: dict[str, Any] = {"id": "bench-hanger", "kind": "bench", "part": HANGER, "sub_build": "hanger"}
@@ -522,17 +519,14 @@ def hundred_steps(assembly: dict[str, Any]) -> list[dict[str, Any]]:
     return [*steps, *looks]
 
 
-def test_validate_on_a_hundred_step_record_is_timed(lamp_arm: Path) -> None:
-    """plan.md, Performance Goals: validate on the synthetic 100-step fixture, measured and printed, not bounded."""
+def test_validate_on_a_hundred_step_record_finds_nothing_in_its_operations(lamp_arm: Path) -> None:
+    """A synthetic 100-step assembly (plan.md, Performance Goals) validates with no finding on its operations."""
     path = lamp_arm / documents.ASSEMBLY.path
     assembly = yaml.safe_load(path.read_text(encoding="utf-8"))
     assembly["operations"] = hundred_steps(assembly)
     assert len(assembly["operations"]) == 100
     path.write_text(yaml.safe_dump(assembly, sort_keys=False), encoding="utf-8")
-    start = time.perf_counter()
     found = validate(lamp_arm)
-    elapsed = time.perf_counter() - start
-    print(f"\nvalidate on the 100-step fixture: {elapsed * 1000:.1f} ms")
     assert not [item for item in found if (item.pointer or "").startswith("/operations")]
 
 

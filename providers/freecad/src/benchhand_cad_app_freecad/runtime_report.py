@@ -36,10 +36,10 @@ from benchhand_contracts.models.common.runtime_schema import RuntimeAddon, Runti
 from benchhand_contracts.models.provider.environment_record_schema import AddonsRecord
 
 NAME = "freecad"
-REPORT_ID = "https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json#/$defs/RuntimeReport"
+REPORT_ID = "https://benchhand.dev/contracts/common/runtime.schema.json#/$defs/RuntimeReport"
 """The published schema of the report. The generated model's patterns don't carry every rule of the contract, such
 as a URL's ban on control characters, so the report is checked against the schema itself."""
-RECORD_ID = "https://benchhand.github.io/benchhand/contracts/provider/environment-record.schema.json"
+RECORD_ID = "https://benchhand.dev/contracts/provider/environment-record.schema.json"
 ADDONS_FILE = "addons.json"
 """The record of an environment's key and addons at its root, an ``AddonsRecord``:
 ``{"key": <digest>, "addons": [RuntimeAddon, ...]}``."""

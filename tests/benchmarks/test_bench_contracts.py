@@ -14,7 +14,7 @@ from benchhand_contracts import violations
 from benchhand_contracts.validation import _registry
 from pytest_codspeed import BenchmarkFixture
 
-PROTOCOL = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json"
+PROTOCOL = "https://benchhand.dev/contracts/provider/protocol.schema.json"
 
 Message = tuple[str, Any]
 

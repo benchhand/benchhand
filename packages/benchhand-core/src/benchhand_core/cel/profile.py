@@ -54,7 +54,7 @@ from benchhand_core.middleware.digest import canonical_json, canonical_sha256
 from benchhand_core.middleware.parse import nests_deeper_than
 from benchhand_core.record.finding import Finding, error
 
-PROFILE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/profile.schema.json"
+PROFILE_SCHEMA_ID = "https://benchhand.dev/contracts/cel/profile.schema.json"
 MAX_PROFILE_INTEGER = 2**53 - 1
 """The largest magnitude of an integer in a manifest: I-JSON's safe range, which RFC 8785 (Appendix B, note 1)
 recommends and ``middleware.digest`` enforces. 2^53 itself is refused, since a double can't tell it from
@@ -215,9 +215,7 @@ def _pointer(member: _Member) -> str:
 PROFILE_SUFFIX = ".profile.json"
 DECLARATION_SUFFIX = ".declaration.json"
 """The suffix of a scope's packaged ``Cel.Scope.ScopeDeclaration``, beside its manifest."""
-SCOPE_DECLARATION_SCHEMA_ID = (
-    "https://benchhand.github.io/benchhand/contracts/cel/scope.schema.json#/$defs/ScopeDeclaration"
-)
+SCOPE_DECLARATION_SCHEMA_ID = "https://benchhand.dev/contracts/cel/scope.schema.json#/$defs/ScopeDeclaration"
 
 EXTENSION_INVENTORY: Mapping[str, frozenset[int]] = MappingProxyType(
     {

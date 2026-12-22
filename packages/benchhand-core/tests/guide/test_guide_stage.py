@@ -53,7 +53,7 @@ from .test_guide_service import (
     stage_state,
 )
 
-REQUEST_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json"
+REQUEST_SCHEMA = "https://benchhand.dev/contracts/flow/guide.schema.json"
 
 
 @pytest.mark.parametrize("stage", STAGES)

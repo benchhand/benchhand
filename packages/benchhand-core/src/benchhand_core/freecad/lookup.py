@@ -66,7 +66,7 @@ from benchhand_core.storage.inside import PathOutsideRootError, inside, read_reg
 
 FREECADCMD_VARIABLE = "FREECADCMD"
 INSTALL_RECORD = "install.json"
-INSTALL_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/env/freecad-install.schema.json"
+INSTALL_SCHEMA_ID = "https://benchhand.dev/contracts/env/freecad-install.schema.json"
 PATH_NAMES = ("freecadcmd", "FreeCADCmd")
 MACOS_APP_COMMAND = Path("FreeCAD.app/Contents/Resources/bin/freecadcmd")
 APPIMAGE_LINK = Path(".local/bin/freecadcmd")

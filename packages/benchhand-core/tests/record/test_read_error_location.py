@@ -18,7 +18,7 @@ from benchhand_core.record import store
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import FormatError, parse_yaml, split_front_matter
 
-FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
+FINDING_ID = "https://benchhand.dev/contracts/common/finding.schema.json"
 PRODUCT = "design/product.yaml"
 
 

@@ -50,15 +50,17 @@ from job_support import (
     rows,
     running,
     unkeyed,
-    wait_until,
 )
+from wait_support import wait_until
 
 STARTUP_SECONDS = 120.0
 
 
 def finished(service: JobService, job_id: str) -> JobHandle:
-    assert wait_until(
-        lambda: service.status(job_id).status not in (JobStatus.queued, JobStatus.running), STARTUP_SECONDS
+    wait_until(
+        lambda: service.status(job_id).status not in (JobStatus.queued, JobStatus.running),
+        STARTUP_SECONDS,
+        what="service.status(job_id).status not in (JobStatus.queued, JobStatus.running)",
     )
     return service.status(job_id)
 
@@ -183,7 +185,11 @@ def test_a_group_that_outlives_its_command_is_killed_on_cancel(
 def test_reap_finishes_ended_jobs_without_being_asked_about_them(service: JobService) -> None:
     handle = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))
     reaped: list[JobHandle] = []
-    assert wait_until(lambda: reaped.extend(service.reap()) or reaped, STARTUP_SECONDS)
+    wait_until(
+        lambda: reaped.extend(service.reap()) or reaped,
+        STARTUP_SECONDS,
+        what="reaped.extend(service.reap()) or reaped",
+    )
     assert [(h.job_id, h.status) for h in reaped] == [(handle.job_id, JobStatus.succeeded)]
 
 
@@ -387,7 +393,7 @@ def test_progress_after_the_command_exited_is_dropped_even_if_nobody_reaped_it(
 ) -> None:
     handle = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))
     supervisor = rows(project)[handle.job_id]["process"]["pid"]
-    assert wait_until(lambda: not running(supervisor), STARTUP_SECONDS)
+    wait_until(lambda: not running(supervisor), STARTUP_SECONDS, what="not running(supervisor)")
     after = service.report_progress(handle.job_id, fraction=0.9)
     assert (after.status, after.progress.fraction) == (JobStatus.succeeded, None)
 
@@ -570,8 +576,10 @@ def test_a_log_is_bounded_while_the_job_still_runs(project: Path) -> None:
     with JobService(project, grace_seconds=0.5, log_max_bytes=bound) as service:
         handle = service.start(unkeyed(JobSpec("kernel/build", python(code))))
         log = Path(handle.log_path)
-        assert wait_until(marker.exists, 120)  # the worker has written everything and is still alive
-        assert wait_until(lambda: log.read_bytes().endswith(notice), 60)
+        wait_until(
+            marker.exists, 120, what="marker.exists"
+        )  # the worker has written everything and is still alive
+        wait_until(lambda: log.read_bytes().endswith(notice), 60, what="log.read_bytes().endswith(notice)")
         assert service.status(handle.job_id).status is JobStatus.running
         assert log.read_bytes() == expected
         assert log.read_bytes().count(b"truncated") == 1

@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_cad_app_freecad import job_guard
+from wait_support import wait_until
 
 GUARD = Path(job_guard.__file__)
 WAIT = 10.0
@@ -122,14 +123,6 @@ def is_alive(pid: int) -> bool:
     return bool(state.stdout.strip()) and not state.stdout.strip().startswith("Z")
 
 
-def wait_until(condition: Callable[[], bool], what: str, timeout: float = WAIT) -> None:
-    deadline = time.monotonic() + timeout
-    while not condition():
-        if time.monotonic() > deadline:
-            pytest.fail(f"timed out after {timeout} s waiting for {what}")
-        time.sleep(0.02)
-
-
 @dataclass
 class Job:
     """One watchdog and the folder its stand-in writes to."""
@@ -145,7 +138,7 @@ class Job:
         return (self.folder / name).read_text()
 
     def wait_ready(self) -> None:
-        wait_until((self.folder / "ready").exists, "the stand-in freecadcmd to be ready")
+        wait_until((self.folder / "ready").exists, WAIT, what="the stand-in freecadcmd to be ready")
         self.pids |= {int(self.note(name)) for name in ("pid", "helper") if (self.folder / name).exists()}
 
     def close_writer(self) -> None:
@@ -165,8 +158,8 @@ class Job:
     def assert_group_gone(self) -> None:
         wait_until(
             lambda: not self.survivors(),
-            f"every process of the job's group to end ({self.survivors()})",
             GONE_WITHIN,
+            what=f"every process of the job's group to end ({self.survivors()})",
         )
 
 

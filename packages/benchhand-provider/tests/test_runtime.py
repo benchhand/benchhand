@@ -50,7 +50,6 @@ WAIT = 10.0
 EXIT_MARGIN_SECONDS = 1.0
 """How long past ``AT_EXIT_SECONDS`` a provider may take to exit: it still ends within the host's 2 s exit timer."""
 PACKAGE = Path(__file__).resolve().parents[1]
-REPO = PACKAGE.parents[1]
 FIXTURE = Path(__file__).parent / "fixtures" / "runtime_provider.py"
 
 
@@ -1399,8 +1398,3 @@ def test_the_only_runtime_dependencies_are_benchhand_contracts_and_the_json_code
     project = tomllib.loads((PACKAGE / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert project["dependencies"] == ["benchhand-contracts", "msgspec>=0.23"]
     assert project["requires-python"] == ">=3.11"
-
-
-def test_the_rust_echo_provider_is_not_merged() -> None:
-    assert (REPO / "packages" / "benchhand-provider").is_dir()
-    assert not (REPO / "research" / "rust-echo-provider").exists()

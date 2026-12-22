@@ -25,7 +25,7 @@ from benchhand_core.middleware.descriptors import (
 )
 from registry_bodies import shipped_bodies
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 DOCTOR_ID = f"{BASE}/env/doctor.schema.json"
 SETUP_ID = f"{BASE}/env/setup.schema.json"
 COMPILE_ID = f"{BASE}/rules/compile.schema.json"
@@ -51,7 +51,7 @@ CONFORMANCE = {
         "access": "read",
         "input": DOCTOR_ID,
         "payload": REPORT_ID,
-        "version": "0.2.0",
+        "version": "0.3.0",
         "phase": 3,
         "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
     },
@@ -60,7 +60,7 @@ CONFORMANCE = {
         "access": "admin",
         "input": SETUP_ID,
         "payload": RESULT_ID,
-        "version": "0.1.3",
+        "version": "0.2.0",
         "phase": 3,
         "annotations": {"read_only": False, "destructive": False, "idempotent": True, "open_world": True},
     },
@@ -69,7 +69,7 @@ CONFORMANCE = {
         "access": "admin",
         "input": COMPILE_ID,
         "payload": PAYLOAD_ID,
-        "version": "0.1.0",
+        "version": "0.2.0",
         "phase": 3,
         "annotations": {"read_only": False, "destructive": False, "idempotent": True, "open_world": False},
     },
@@ -78,7 +78,7 @@ CONFORMANCE = {
         "access": "admin",
         "input": WARM_ID,
         "payload": WARM_REPORT_ID,
-        "version": "0.1.0",
+        "version": "0.2.0",
         "phase": 4,
         "annotations": {"read_only": False, "destructive": False, "idempotent": True, "open_world": True},
     },
@@ -506,4 +506,4 @@ def test_the_admin_tools_are_offered_on_the_cli_only_and_doctor_everywhere() -> 
 def test_versioning_lists_env_warm_at_0_1_0_provisional() -> None:
     text = (REPO_ROOT / "docs" / "contract" / "versioning.md").read_text(encoding="utf-8")
 
-    assert "`env/warm.schema.json` (version `0.1.0`) is provisional" in text
+    assert "`env/warm.schema.json` (version `0.2.0`) is provisional" in text

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	schemaBase = "https://benchhand.github.io/benchhand/contracts/"
+	schemaBase = "https://benchhand.dev/contracts/"
 	// profileSchema is the published schema of a manifest.
 	profileSchema = schemaBase + "cel/profile.schema.json"
 )

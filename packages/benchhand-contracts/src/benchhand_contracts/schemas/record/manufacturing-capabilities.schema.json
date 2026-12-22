@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/record/manufacturing-capabilities.schema.json",
+  "$id": "https://benchhand.dev/contracts/record/manufacturing-capabilities.schema.json",
   "title": "benchhand manufacturing capability profiles (design/manufacturing/capabilities.yaml)",
   "description": "What the user's actual machines, operators and suppliers can do, kept apart from design requirements. Nominal resolution, machine specifications and drawing labels are parameters that describe the machine, never its achieved accuracy: achievable dimensional performance comes only from calibrations, each scoped to a material, feature, orientation, setup and tool, with its evidence. The plugin's capability templates carry template: true and hold no machine numbers; a template is never a capability. Parameter names per process kind are manufacturing_intent.CAPABILITY_PARAMETERS",
-  "x-version": "2.0.0",
+  "x-version": "3.0.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
