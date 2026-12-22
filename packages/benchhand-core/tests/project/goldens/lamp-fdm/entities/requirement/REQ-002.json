@@ -1,0 +1,1 @@
+{"criteria":"Sweep the elbow joint and verify both endpoints.","key":"REQ-002","priority":"must","rationale":"Provide a compact folded position and useful reach.","schema":"benchhand.requirement/1","text":"The elbow shall fold to 0 degrees and extend to at least -120 degrees."}

@@ -234,7 +234,9 @@ _OWN: Mapping[str, str] = {
     "kernel.reply_too_large": "a kernel reply advertises an artifact over 1 GiB or artifacts over 4 GiB together, or a staged copy is over 1 GiB",
     "kernel.tree_refused": "a model's product and scene trees can't be built from its record, so nothing is dispatched",
     "obligation.id_collision": "two evidence policy obligations have the same id",
-    "save.invalid": "a project file is unrepresentable: it isn't valid TOML, or it repeats an id or closes an assembly cycle",
+    "save.input_outside": "a [build.inputs] path is absolute or leads out of the project folder, so no version can bind it",
+    "save.invalid": "a project file is unrepresentable: it isn't valid TOML, holds a value RFC 8785 can't, repeats an id, gives a key that can't name a file, or closes an assembly cycle",
+    "save.path_alias": "two captured project paths differ only in case or Unicode normalisation, so a case-insensitive volume would hold one and no version can be saved",
     "trial.identity_unverified": "a trial binds to a seal that can't be read, so the trial doesn't count",
     "trial.seal_integrity": "a trial binds to a seal that fails verification, so the trial doesn't count",
     # The codes below were registered when the registry took in every emission site. Their summaries were written from

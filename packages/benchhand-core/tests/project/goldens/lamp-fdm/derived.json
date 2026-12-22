@@ -1,0 +1,41 @@
+{
+  "entities_sha256": "6b4aed9ee1dc3380042c552c71f54d70d4ab92b70c7b23937684deac758c593d",
+  "inputs": {
+    "font": {
+      "path": "assets/fonts/base-engraving.ttf",
+      "sha256": "2f529a3e60c007979d95d29794c3660694217fb882429fb33919d2245fe969e9"
+    }
+  },
+  "part_sources": {
+    "LMP-0001": "e069ce406780ce042d9c72076b9205ef69c25d0bef664b3a69393441d8c8b589",
+    "LMP-0003": "7a191e1ddc52c37c4d0c37a86523ce15419c9b8e4d4b8a03b41292d76ad3da39",
+    "LMP-0004": "b94c6140ca7a38817e7d7fe302447f1a9055f2570fcea4a150e27edc4c52fd23",
+    "LMP-0008": "f8b990accd8d5fb31642a21b0ec4038ffa23b418e02d9dfddba824d1ec16a24a",
+    "LMP-0009": "916f21161413590b77efbd1bb23550db54eeebda79f15d72de62896f29159297",
+    "LMP-0010": "c96fedb6535799ecd556c5f631ed1aa07d61f2f82c6cf0e1e6ea6c2d6030936a"
+  },
+  "source": {
+    "MAPPING.md": "9172720946bfcb364e38f2606777018fab6775dbd74b56637acaca23dec37fda",
+    "README.md": "44e52c2c6ee2cab54e7a8ebd8958fd6b45bc24723ae993b7069fe3700ebf3d4a",
+    "assembly.toml": "e097ec4164e9e2adb0c91462d1ee17deb91d6700aed056e05d1ffc53664ce8a9",
+    "assets/fonts/base-engraving.ttf": "2f529a3e60c007979d95d29794c3660694217fb882429fb33919d2245fe969e9",
+    "benchhand.toml": "4573873bd7e92ceaea78d039b6bbf68527a8932ea003df4f74872e96cd924aed",
+    "flow.toml": "6291295823d98feefce67526b1643c538611ff0689c734d3dfb52537141515d0",
+    "interfaces.toml": "dcc06bdb0cc60017eb6836b53efc70cf16241ccd06551422112cf856570571b3",
+    "materials.toml": "a435faf3770a56d233fddbab2567490a71f1a69f148d7a724455f8cb17282642",
+    "parts/LMP-0001/model.py": "1488124d65cef53c4c5ae81ece469b087f48c7dcec9a2d2349832bb4ca249b8a",
+    "parts/LMP-0001/part.toml": "a64736cecfb90db77f6b48b09ea5ba9567afcbff30b68db7f6492fafd2560319",
+    "parts/LMP-0003/model.py": "fe489f6e1d4af8c821d71725d518f7e7a6fe90600d4128ec2b18b2e70297c173",
+    "parts/LMP-0003/part.toml": "7e03a646f6cc76936630c6de5ae6af7ddccede3b3cdf83a0875f7667d3a16771",
+    "parts/LMP-0004/model.py": "11030eb864293658956893c334f317195d2d4ef78ca682efd4411e1f51581b72",
+    "parts/LMP-0004/part.toml": "a7a3cc83ba346b7a0aac03e1627851c09b3c43ee73744be6076e448d0532149e",
+    "parts/LMP-0008/model.py": "f06247e973d7cbc3ac302f7ea0163e86c570601ece8bd34e5bff5764b44ef194",
+    "parts/LMP-0008/part.toml": "6c80520fbb76982a44697f126e38f02616f8a1910459c6c7cfb6935bc06de77e",
+    "parts/LMP-0009/model.py": "35be467bce109ba0e5c99be5611cbcdee4bce5c64d08d523a2e27010b36aafe4",
+    "parts/LMP-0009/part.toml": "1b415f7aff2d980741997bd25bffb192c237178a435442ebe844bd44b90ccbe9",
+    "parts/LMP-0010/model.py": "dd340fd83b6d7c093af8276a0b805b7809e23584d649174fc3e0cbb55e2c5599",
+    "parts/LMP-0010/part.toml": "3666c8ea6f82249b633b479c9074e1345f8fbb6990cd761bb3dd83f1ce19e41d",
+    "requirements.toml": "d116f0450c4e60e79101049b8e0797e58680f12459e91abda73052fe2ac5a308",
+    "spec.md": "cab87129d5a54974875302b07ef6ff4d9b34c16982c42fcd9b30096b685691d1"
+  }
+}

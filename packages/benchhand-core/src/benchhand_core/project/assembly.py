@@ -55,6 +55,13 @@ MAX_SPLIT_ENTRIES = 1024
 _SPLIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.toml\Z")
 
 
+def is_assembly_file(relative: str) -> bool:
+    """Whether the project path ``relative`` is a file :func:`load_assembly` reads: ``assembly.toml``, or an
+    ``assembly/<sub>.toml`` whose name is a plain id followed by ``.toml``."""
+    folder, _, name = relative.rpartition("/")
+    return relative == ASSEMBLY_FILE or (folder == ASSEMBLY_DIR and _SPLIT_NAME.match(name) is not None)
+
+
 @dataclass(frozen=True)
 class Place:
     """Where a source names an entity: the file and the 1-based line and column."""

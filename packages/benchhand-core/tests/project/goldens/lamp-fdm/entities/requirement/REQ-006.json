@@ -1,0 +1,1 @@
+{"criteria":"Inspect and deburr every user-accessible edge.","key":"REQ-006","priority":"should","rationale":"Prevent injury during assembly and adjustment.","schema":"benchhand.requirement/1","text":"User-accessible edges shall not have sharp burrs."}
