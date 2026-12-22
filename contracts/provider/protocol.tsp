@@ -2069,6 +2069,32 @@ union ErrorCodes {
 );
 
 @@example(
+  KernelInterferenceOccurrence,
+  #{
+    occurrence: "arm-upper",
+    pn: "LMP-0003",
+    placement: #[
+      0.0,
+      -1.0,
+      0.0,
+      10.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      120.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+  }
+);
+
+@@example(
   KernelBuildOutput,
   #{
     stage: "parts",

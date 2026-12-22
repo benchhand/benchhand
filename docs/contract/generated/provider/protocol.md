@@ -2114,6 +2114,33 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "occurrence": "arm-upper",
+  "pn": "LMP-0003",
+  "placement": [
+    0,
+    -1,
+    0,
+    10,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    120,
+    0,
+    0,
+    0,
+    1
+  ]
+}
+```
+
 ### `KernelInterferenceInput`
 
 Type: object
