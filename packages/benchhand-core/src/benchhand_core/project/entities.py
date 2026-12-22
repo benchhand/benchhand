@@ -8,7 +8,10 @@ contract ``store/entities``; bead bhn-gp6tx.5). The documents' shape is
 
 A capture maps each captured project-relative path to its bytes, the blobs the save took. Derivation reads only
 those bytes: the loaders of M1.4 run on a private folder that holds just the captured project files, so a file on
-disk that the capture left out, a split assembly file included, is never read.
+disk that the capture left out, a split assembly file included, is never read. Each file is created there anew
+(``O_EXCL``), so no blob can replace another. Two captured paths that differ only in case or Unicode normalisation
+would be one file on a case- or normalisation-insensitive volume, and the loaders would read one of them while the
+manifest hashed both, so they are ``save.path_alias``, found before a byte is written.
 
 The loaders read and judge each file. A file the loader can't give a document for is unrepresentable, and so is a
 value RFC 8785 can't hold exactly: an integer beyond ±(2^53 - 1), a NaN or an infinity, or a TOML date or time,
@@ -17,14 +20,17 @@ which JSON has no form for [C-58]. So are two entities with one path and a key t
 representable: its entities are kept as the file holds them, and its findings are returned for the save to record.
 
 A preflight parses every captured project file, ``benchhand.toml`` included, and checks every value before any
-loader runs. The settings loader fingerprints ``benchhand.toml`` with a sha256 as it reads it, so nothing is hashed
+loader runs. A file past ``TOML_CAP_BYTES`` is ``record.too_large`` there, so it is never copied to the private
+folder. The settings loader fingerprints ``benchhand.toml`` with a sha256 as it reads it, so nothing is hashed
 for a capture that fails the preflight."""
 
 from __future__ import annotations
 
 import math
+import os
 import tempfile
-from collections.abc import Callable, Iterator, Mapping
+import unicodedata
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -62,13 +68,14 @@ from benchhand_core.project.load import (
     load_part,
     load_requirements,
 )
-from benchhand_core.project.read import TOML_CAP_BYTES, decode, read_text
+from benchhand_core.project.read import TOML_CAP_BYTES, decode, read_text, too_large_finding
 from benchhand_core.project.settings import CONFIG_FILE, load_project_settings
 from benchhand_core.project.toml import SAVE_INVALID, parse_toml
 from benchhand_core.record.finding import error
 
 MAX_EXACT_INTEGER = 2**53 - 1
 """The largest integer magnitude RFC 8785 holds exactly: its numbers are IEEE 754 doubles (I-JSON)."""
+PATH_ALIAS = "save.path_alias"
 
 _KEYED_FILES = {
     REQUIREMENTS_FILE: ("requirement", load_requirements),
@@ -133,12 +140,15 @@ def derive_entities(capture: Mapping[str, bytes]) -> Entities | Unrepresentable:
     """The entities of the capture: each captured project-relative path with its bytes. A path the capture doesn't
     hold is absent, so its entities are none. A path that isn't a normalised relative one is a caller's error."""
     project_files = {path: capture[path] for path in sorted(capture) if _is_project_file(path)}
+    aliases = _aliases(project_files)
     checked = {path: _preflight(path, data) for path, data in project_files.items()}
-    refusals = [finding for found, _ in checked.values() for finding in found]
+    refusals = [*aliases, *(finding for found, _ in checked.values() for finding in found)]
     if refusals:
         return Unrepresentable(tuple(refusals))
     settings = checked[CONFIG_FILE][1] if CONFIG_FILE in checked else None
     with _view(project_files) as root:
+        if isinstance(root, Unrepresentable):
+            return root
         return _derive(root, list(project_files), settings or {})
 
 
@@ -147,16 +157,64 @@ def _is_project_file(relative: str) -> bool:
     return relative == CONFIG_FILE or is_assembly_file(relative) or _loader(relative) is not None
 
 
+def _aliases(paths: Iterable[str]) -> list[Finding]:
+    """A ``save.path_alias`` finding for each path that names, folder by folder, the same file or folder as an
+    earlier one once case and Unicode normalisation are set aside, as a case- or normalisation-insensitive volume
+    does. Such a pair holds two blobs where the private folder would hold one."""
+    seen: dict[tuple[str, ...], tuple[str, ...]] = {}
+    findings: list[Finding] = []
+    for relative in paths:
+        parts = _segments(relative)
+        for depth in range(1, len(parts) + 1):
+            named = parts[:depth]
+            first = seen.setdefault(tuple(_fold(part) for part in named), named)
+            if first != named:
+                findings.append(_alias_finding(relative, "/".join(named), "/".join(first)))
+                break
+    return findings
+
+
+def _fold(name: str) -> str:
+    """``name`` for a canonical caseless match (the Unicode Standard, §3.13, D145): NFD(casefold(NFD(name)))."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
+
+
+def _alias_finding(relative: str, named: str, first: str) -> Finding:
+    return error(
+        PATH_ALIAS,
+        relative,
+        f"{named} and {first} differ only in case or Unicode normalisation, so a case-insensitive volume "
+        "would hold one of them, and no version can be saved",
+    )
+
+
 @contextmanager
-def _view(files: Mapping[str, bytes]) -> Iterator[Path]:
-    """A private folder that holds exactly ``files``, for the loaders to read, removed afterwards."""
+def _view(files: Mapping[str, bytes]) -> Iterator[Path | Unrepresentable]:
+    """A private folder that holds exactly ``files``, for the loaders to read, removed afterwards. Each file is
+    created anew, so one the volume takes for another already written is ``save.path_alias``, not a replacement."""
     with tempfile.TemporaryDirectory(prefix="benchhand-entities-") as folder:
         root = Path(folder)
         for relative, data in files.items():
-            target = root.joinpath(*_segments(relative))
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+            if not _create(root.joinpath(*_segments(relative)), data):
+                message = (
+                    f"{relative} names a file or folder this volume already holds for another captured path, "
+                    "so it would hold one of them, and no version can be saved"
+                )
+                yield Unrepresentable((error(PATH_ALIAS, relative, message),))
+                return
         yield root
+
+
+def _create(target: Path, data: bytes) -> bool:
+    """Write ``data`` to the new file ``target``, or ``False`` when a file or folder already has its name."""
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    except (FileExistsError, NotADirectoryError):
+        return False
+    with os.fdopen(descriptor, "wb") as out:
+        out.write(data)
+    return True
 
 
 def _segments(relative: str) -> tuple[str, ...]:
@@ -327,9 +385,12 @@ def _with_ids(value: Any, *names: str) -> bool:
 
 def _preflight(path: str, data: bytes) -> tuple[list[Finding], dict[str, Any] | None]:
     """The project file ``path`` parsed from its captured bytes, with a ``save.invalid`` finding for a parse error
-    or for each value RFC 8785 can't hold. A file the loader refuses before it parses, past the cap, empty, or a
-    decision with no front matter, is the loader's to name."""
-    if not data or len(data) > TOML_CAP_BYTES:
+    or for each value RFC 8785 can't hold, and ``record.too_large`` for one past the cap, before a byte of it is
+    copied anywhere. A file the loader refuses before it parses, empty or a decision with no front matter, is the
+    loader's to name."""
+    if len(data) > TOML_CAP_BYTES:
+        return [too_large_finding(path)], None
+    if not data:
         return [], None
     text = decode(path, data)
     if isinstance(text, Finding):

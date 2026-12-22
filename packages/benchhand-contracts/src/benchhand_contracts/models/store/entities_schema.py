@@ -36,7 +36,7 @@ class EntityKindSchema(Enum):
 
 class EntityFields(ContractModel):
     """
-    An entity whose table the document carries as its fields, so it holds no raw. A stage has order, its place, and a decision body, its Markdown; an input binding has input
+    An entity whose table the document carries as its fields, so it holds no raw (the model's not refuses one: a value under raw is an EntityRaw). A stage has order, its 1-based place in flow.toml, and a decision body, its Markdown below its front matter; an input binding has input, the [build.inputs] name it binds, as the file holds it. For any other kind, order, body and input are fields of its table like any other, of any JSON type. The four are declared without a description, so each is any JSON value in every generated type (an annotated property types as an object in TypeScript)
     """
 
     model_config = ConfigDict(
@@ -52,21 +52,9 @@ class EntityFields(ContractModel):
     An entity's id, which names its document's path below entities/<kind>/ with .json added. Each /-separated segment is a file or folder name: not empty, not . or .., not .git in any case, and no NUL. A key that can't be one is save.invalid
     """
     raw: Any | None = None
-    """
-    Never here, as the model's not says: a value under raw is an EntityRaw
-    """
     order: Any | None = None
-    """
-    A stage's 1-based place in flow.toml; for any other kind, a field of its table
-    """
     body: Any | None = None
-    """
-    A decision's Markdown, below its front matter; for any other kind, a field of its table
-    """
     input: Any | None = None
-    """
-    The [build.inputs] name an input binding binds, as the file holds it; for any other kind, a field of its table
-    """
 
 
 class EntityRaw(ContractModel):
@@ -100,7 +88,7 @@ class EntityRaw(ContractModel):
 
 class EntityMaterialProcess1(ContractModel):
     """
-    A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw when they can't be carried
+    A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw, the sub-table whole, of any JSON type, when they can't be carried beside schema
     """
 
     model_config = ConfigDict(
@@ -111,14 +99,11 @@ class EntityMaterialProcess1(ContractModel):
     The schema id of a material's process sub-table, [<id>.<process>], typed by that process's plugin
     """
     raw: Any | None = None
-    """
-    The sub-table whole, when its fields can't be carried beside schema
-    """
 
 
 class EntityMaterialProcess2(ContractModel):
     """
-    A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw when they can't be carried
+    A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw, the sub-table whole, of any JSON type, when they can't be carried beside schema
     """
 
     model_config = ConfigDict(
@@ -129,15 +114,12 @@ class EntityMaterialProcess2(ContractModel):
     The schema id of a material's process sub-table, [<id>.<process>], typed by that process's plugin
     """
     raw: Any
-    """
-    The sub-table whole, when its fields can't be carried beside schema
-    """
 
 
 class EntityMaterialProcess(RootModel[EntityMaterialProcess1 | EntityMaterialProcess2]):
     root: EntityMaterialProcess1 | EntityMaterialProcess2
     """
-    A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw when they can't be carried
+    A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw, the sub-table whole, of any JSON type, when they can't be carried beside schema
     """
 
 

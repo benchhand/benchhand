@@ -6,35 +6,15 @@
  */
 export type EntityDocument = EntityFields | EntityRaw;
 /**
- * An entity whose table the document carries as its fields, so it holds no raw. A stage has order, its place, and a decision body, its Markdown; an input binding has input
+ * An entity whose table the document carries as its fields, so it holds no raw (the model's not refuses one: a value under raw is an EntityRaw). A stage has order, its 1-based place in flow.toml, and a decision body, its Markdown below its front matter; an input binding has input, the [build.inputs] name it binds, as the file holds it. For any other kind, order, body and input are fields of its table like any other, of any JSON type. The four are declared without a description, so each is any JSON value in every generated type (an annotated property types as an object in TypeScript)
  */
 export type EntityFields = {
   schema: EntityKindSchema | EntityHintsSchema;
   key: EntityKey;
-  /**
-   * Never here, as the model's not says: a value under raw is an EntityRaw
-   */
-  raw?: {
-    [k: string]: unknown;
-  };
-  /**
-   * A stage's 1-based place in flow.toml; for any other kind, a field of its table
-   */
-  order?: {
-    [k: string]: unknown;
-  };
-  /**
-   * A decision's Markdown, below its front matter; for any other kind, a field of its table
-   */
-  body?: {
-    [k: string]: unknown;
-  };
-  /**
-   * The [build.inputs] name an input binding binds, as the file holds it; for any other kind, a field of its table
-   */
-  input?: {
-    [k: string]: unknown;
-  };
+  raw?: unknown;
+  order?: unknown;
+  body?: unknown;
+  input?: unknown;
   [k: string]: unknown;
 };
 /**
@@ -93,11 +73,6 @@ export type EntityMaterialProcess = {
 
 export interface EntityMaterialProcess1 {
   schema: EntityMaterialProcessSchema;
-  /**
-   * The sub-table whole, when its fields can't be carried beside schema
-   */
-  raw?: {
-    [k: string]: unknown;
-  };
+  raw?: unknown;
   [k: string]: unknown;
 }

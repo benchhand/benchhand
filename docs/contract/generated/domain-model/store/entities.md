@@ -27,16 +27,16 @@ No fields of its own.
 
 ### `EntityFields`
 
-An entity whose table the document carries as its fields, so it holds no raw. A stage has order, its place, and a decision body, its Markdown; an input binding has input
+An entity whose table the document carries as its fields, so it holds no raw (the model's not refuses one: a value under raw is an EntityRaw). A stage has order, its 1-based place in flow.toml, and a decision body, its Markdown below its front matter; an input binding has input, the [build.inputs] name it binds, as the file holds it. For any other kind, order, body and input are fields of its table like any other, of any JSON type. The four are declared without a description, so each is any JSON value in every generated type (an annotated property types as an object in TypeScript)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `schema` | `EntityKindSchema or EntityHintsSchema` | yes |  |
 | `key` | `EntityKey` | yes |  |
-| `raw` | `any` | no | Never here, as the model's not says: a value under raw is an EntityRaw |
-| `order` | `any` | no | A stage's 1-based place in flow.toml; for any other kind, a field of its table |
-| `body` | `any` | no | A decision's Markdown, below its front matter; for any other kind, a field of its table |
-| `input` | `any` | no | The [build.inputs] name an input binding binds, as the file holds it; for any other kind, a field of its table |
+| `raw` | `any` | no |  |
+| `order` | `any` | no |  |
+| `body` | `any` | no |  |
+| `input` | `any` | no |  |
 
 ### `EntityRaw`
 
@@ -52,12 +52,12 @@ An entity whose value the fields can't carry: raw holds it whole. A stage keeps 
 
 ### `EntityMaterialProcess`
 
-A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw when they can't be carried
+A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw, the sub-table whole, of any JSON type, when they can't be carried beside schema
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `schema` | `EntityMaterialProcessSchema` | yes |  |
-| `raw` | `any` | no | The sub-table whole, when its fields can't be carried beside schema |
+| `raw` | `any` | no |  |
 
 ## Enums
 

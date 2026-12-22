@@ -17,6 +17,8 @@ import hashlib
 import json
 import platform
 import shutil
+import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,7 @@ from benchhand_core.project.manifest import (
     next_rev,
     version_manifest,
 )
+from benchhand_core.project.read import TOML_CAP_BYTES
 
 LAMP_FDM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm"
 GOLDENS = Path(__file__).resolve().parent / "goldens" / "lamp-fdm"
@@ -119,10 +122,11 @@ def test_lamp_fdm_derives_the_golden_bytes_one_file_per_entity(lamp_version: Der
     assert lamp_version.findings == ()
 
 
-def test_every_lamp_fdm_document_meets_the_entities_contract(lamp_version: DerivedVersion) -> None:
-    broken = {
-        path: violations(ENTITIES_SCHEMA, json.loads(data)) for path, data in lamp_version.documents.items()
-    }
+def test_every_committed_golden_entity_meets_the_entities_contract() -> None:
+    goldens = sorted((GOLDENS / "entities").rglob("*.json"))
+    broken = {path: violations(ENTITIES_SCHEMA, json.loads(path.read_bytes())) for path in goldens}
+
+    assert GOLDENS / "entities" / "input" / "LMP-0001" / "font_path.json" in goldens
     assert {path: found for path, found in broken.items() if found} == {}
 
 
@@ -405,3 +409,60 @@ def test_hints_under_a_process_id_are_an_entity_and_others_stay_in_the_part() ->
         "fixture": "vice",
     }
     assert document(result, "part/P-0001.json")["hints"] == {"Not a process": {"k": 1}}
+
+
+def no_staging(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail the test when derivation makes its private folder, so a refusal is shown to come before any write."""
+
+    def refuse(*_: object, **__: object) -> None:
+        raise AssertionError("a private folder was made")
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", refuse)
+
+
+OCCURRENCE = '[occurrence.{0}]\npn = "P-0001"\n'
+NFC_NAME = unicodedata.normalize("NFC", "café")
+NFD_NAME = unicodedata.normalize("NFD", "café")
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "named"),
+    [
+        ("assembly/A.toml", "assembly/a.toml", "assembly/a.toml and assembly/A.toml"),
+        ("parts/P-0001/part.toml", "parts/p-0001/part.toml", "parts/p-0001 and parts/P-0001"),
+        (
+            f"decisions/{NFD_NAME}.md",
+            f"decisions/{NFC_NAME}.md",
+            f"decisions/{NFC_NAME}.md and decisions/{NFD_NAME}.md",
+        ),
+    ],
+)
+def test_two_captured_paths_one_volume_would_merge_are_refused_before_a_write(
+    monkeypatch: pytest.MonkeyPatch, first: str, second: str, named: str
+) -> None:
+    """Two paths a case- or normalisation-insensitive volume holds as one: both blobs can't be staged, so the
+    capture is refused, naming the pair, and the second blob never replaces the first."""
+    bodies = {
+        "assembly": [OCCURRENCE.format("one"), OCCURRENCE.format("two")],
+        "parts": ['title = "x"\n', 'title = "y"\n'],
+        "decisions": ['+++\nid = "DR-001"\n+++\n', '+++\nid = "DR-002"\n+++\n'],
+    }[first.split("/")[0]]
+    capture = {first: bodies[0].encode(), second: bodies[1].encode()}
+    no_staging(monkeypatch)
+
+    result = derive_entities(capture)
+
+    assert isinstance(result, Unrepresentable)
+    assert [(each.code, each.path) for each in result.findings] == [("save.path_alias", second)]
+    assert result.findings[0].message.startswith(named)
+
+
+def test_a_file_past_the_cap_is_record_too_large_before_a_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    part = "parts/P-0001/part.toml"
+    capture = {part: b"#" * (TOML_CAP_BYTES + 1), "requirements.toml": b'[REQ-001]\ntext = "x"\n'}
+    no_staging(monkeypatch)
+
+    result = derive_entities(capture)
+
+    assert isinstance(result, Unrepresentable)
+    assert [(each.code, each.path) for each in result.findings] == [("record.too_large", part)]
