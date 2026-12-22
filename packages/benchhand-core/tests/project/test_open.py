@@ -106,6 +106,21 @@ def test_a_reopen_writes_nothing_and_gives_the_same_ids(tmp_path: Path) -> None:
     assert snapshot(tmp_path) == before
 
 
+def test_a_worktree_id_file_that_holds_no_id_is_worktree_id_invalid_and_nothing_is_written(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "lamp"
+    folder.mkdir()
+    _opened(open_project(folder, init=True))
+    (folder / ".git" / "benchhand" / "worktree-id").write_text("edited by hand\n")
+    before = snapshot(tmp_path)
+
+    refused = _refused(open_project(folder), "project.worktree_id_invalid")
+
+    assert refused.finding.host_path == str((folder / ".git" / "benchhand" / "worktree-id").resolve())
+    assert snapshot(tmp_path) == before
+
+
 def test_a_folder_with_no_project_is_not_found_with_the_init_call_and_nothing_is_written(
     tmp_path: Path,
 ) -> None:
