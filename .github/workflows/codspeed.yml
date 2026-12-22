@@ -1,0 +1,80 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in sjors-agentic/ci-workflows.
+#
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Uploads the benchmarks of tests/benchmarks to CodSpeed (docs/testing.md, "CodSpeed benchmarks"). It is report-only:
+# keep it out of the ruleset, ci-gate's needs and every required list. The owner's decision of 2026-12-22 sets when
+# each mode runs:
+#   pull request  CPU simulation on x64 only, Memory off, and only when a benchmarked file changed (`pr-mode`, `pr-arch`
+#                 and `paths` below), without the benchmarks marked `not_on_pr`. CodSpeed compares it with the baseline
+#                 a push to main recorded.
+#   push to main, nightly, release candidate
+#                 the full simulation set (the `not_on_pr` benchmarks too) on the CPU simulation and Memory instruments,
+#                 on x64 and arm64.
+#   dispatch      the full simulation set on the CPU simulation instrument only, Memory off, on x64 and arm64.
+#   walltime      the set in tests/benchmarks/walltime (each test with a `walltime-justified:` line) runs on a Gen 1 macro
+#                 runner on the nightly schedule, on a release-candidate tag and on a dispatch with `macro_test`. The
+#                 shared workflow (v3.1.0) never starts it on a pull request, so the `bench:macro` label has no effect and
+#                 a walltime run on a pull request is started by hand, by a dispatch with `macro_test`. The opt-in is
+#                 raised upstream (PR body, "Known gaps").
+# It never runs in the merge queue: CodSpeed rejects `merge_group`. The shared workflow stays on its fixed hosted and
+# CodSpeed runners (the upload authenticates with OIDC), so no runner-routing job precedes it.
+name: codspeed
+
+on:
+  push:
+    branches: [main]
+    tags: ["rc/v[0-9]*"]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      macro_test:
+        description: Run the wall-time benchmarks on the CodSpeed macro runners too
+        type: boolean
+        default: false
+      gen:
+        description: Macro runner generation for a dispatch with macro_test, gen2 being x64
+        type: choice
+        options: [gen1, gen2]
+        default: gen1
+
+# A pull request's run is replaced by its next push. A push to main is the baseline and runs to its end.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('codspeed-pr-{0}', github.event.pull_request.number) || format('codspeed-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  codspeed:
+    uses: sjors-agentic/ci-workflows/.github/workflows/codspeed.yml@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      setup: '{"tools": "uv", "install-args": "--all-packages"}'
+      python-version-file: .python-version
+      # A pull request leaves out the benchmarks marked `not_on_pr` (the 50-part comparison, which has no hosted timing
+      # yet); every other event runs the full set.
+      command: uv run pytest tests/benchmarks --ignore=tests/benchmarks/walltime --codspeed ${{ github.event_name == 'pull_request' && '-m "not not_on_pr"' || '' }}
+      # Push to main, nightly and release candidates: both instruments. A dispatch runs simulation only, so a manual run
+      # never starts Memory. On a pull request `pr-mode` (simulation) and `pr-arch` (x64) apply.
+      mode: ${{ github.event_name == 'workflow_dispatch' && 'simulation' || 'simulation,memory' }}
+      arch: '["x64","arm64"]'
+      pr-mode: simulation
+      pr-arch: '["x64"]'
+      # A pull request that changes none of these starts no benchmark job. Pushes, the schedule and release candidates
+      # always run the full set, so the baseline stays complete.
+      paths: '[".github/workflows/codspeed.yml", ".python-version", "pyproject.toml", "uv.lock", "packages/**", "reference/examples/lamp-arm/**", "tests/benchmarks/**"]'
+      macro: ${{ inputs.gen || 'gen1' }}
+      macro-schedule: "17 3 * * *"
+      # Three pytest processes, one per CAD environment (the script's header says why).
+      macro-command: bash tests/benchmarks/walltime/run.sh
+      timeout-minutes: 60
+      macro-test: ${{ inputs.macro_test || false }}
+      release: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/rc/') }}
