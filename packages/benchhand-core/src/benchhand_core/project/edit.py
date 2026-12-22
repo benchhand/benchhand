@@ -11,10 +11,14 @@ the end of its table, so a diff of the two texts shows the one key. A table that
 is added at the end of the file. A new key goes above the blank lines and comments that follow its table's last
 key, so a comment above the next table stays with it.
 
+A mapping that replaces an existing assignment (``wall = 2.4  # mm`` to ``wall = {value = 2.4, min = 1.6}``) is
+written inline, so the key stays where it is and keeps its trailing comment. An edit that sets a key to the value it
+already holds returns the text as it was, so ``+60`` stays ``+60``.
+
 An edit that would leave the file unrepresentable is refused with ``save.invalid``, naming the file, and the text
 stays as it was: the file doesn't parse, a step of the path is a value where a table is needed, an index is past
-the end of an array, or the value is one TOML can't hold, such as ``None`` (TOML has no null, so an optional field
-is omitted)."""
+the end of an array, the value is one TOML can't hold, such as ``None`` (TOML has no null, so an optional field
+is omitted), or the path and the value together nest deeper than ``MAX_DEPTH`` levels."""
 
 from __future__ import annotations
 
@@ -26,10 +30,12 @@ from benchhand_contracts import Finding
 from tomlkit.exceptions import TOMLKitError
 from tomlkit.items import AoT, Array, InlineTable, Table
 
-from benchhand_core.project.toml import SAVE_INVALID, parse_toml
+from benchhand_core.project.toml import MAX_DEPTH, SAVE_INVALID, depth_over, parse_toml
 from benchhand_core.record.finding import error
 
 type Step = str | int
+
+_MISSING = object()
 
 
 def set_key(path: str, text: str, keys: Sequence[Step], value: Any) -> str | Finding:
@@ -40,12 +46,40 @@ def set_key(path: str, text: str, keys: Sequence[Step], value: Any) -> str | Fin
     parsed = parse_toml(path, text)
     if isinstance(parsed, Finding):
         return parsed
+    if len(keys) + depth_over(value, MAX_DEPTH) > MAX_DEPTH:
+        return error(
+            SAVE_INVALID, path, f"{path} can't take {_named(keys)}: it nests deeper than {MAX_DEPTH} levels"
+        )
+    if keys and _same(_current(parsed, keys), value):
+        return text
     try:
         document = tomlkit.parse(text)
         _assign(document, list(keys), value)
         return tomlkit.dumps(document)
-    except (TOMLKitError, TypeError, ValueError, KeyError, IndexError) as refusal:
+    except (TOMLKitError, TypeError, ValueError, KeyError, IndexError, RecursionError) as refusal:
         return error(SAVE_INVALID, path, f"{path} can't take {_named(keys)}: {_reason(refusal)}")
+
+
+def _current(document: Any, keys: Sequence[Step]) -> Any:
+    """The value the parsed ``document`` holds at ``keys``, or ``_MISSING``."""
+    node = document
+    for step in keys:
+        try:
+            node = node[step]
+        except (KeyError, IndexError, TypeError):
+            return _MISSING
+    return node
+
+
+def _same(held: Any, new: Any) -> bool:
+    """Whether ``new`` is what the file holds already, down to each value's type: ``1`` isn't ``True`` or ``1.0``."""
+    if held is _MISSING or type(held) is not type(new):
+        return False
+    if isinstance(held, dict):
+        return held.keys() == new.keys() and all(_same(held[key], new[key]) for key in held)
+    if isinstance(held, list):
+        return len(held) == len(new) and all(_same(one, other) for one, other in zip(held, new, strict=True))
+    return bool(held == new)
 
 
 def _named(keys: Sequence[Step]) -> str:
@@ -67,9 +101,33 @@ def _assign(document: Any, keys: list[Step], value: Any) -> None:
     for step in keys[:-1]:
         holder = _step_into(holder, step)
     new = _adds(holder, keys[-1])
-    holder[keys[-1]] = _plain(value)
+    holder[keys[-1]] = _plain(value) if _is_block(holder, keys[-1]) else _inline(_plain(value))
     if new and isinstance(holder, Table):
         _above_trailing_trivia(holder)
+
+
+def _is_block(holder: Any, step: Step) -> bool:
+    """Whether ``step`` of ``holder`` is, or would be, a table of its own (a ``[header]``) rather than an assignment:
+    a new key of a table, or an existing one that is a table or an array of tables."""
+    if not isinstance(holder, (Table, dict)) or isinstance(holder, InlineTable):
+        return False
+    members: Any = holder
+    return step not in members or isinstance(members[step], (Table, AoT))
+
+
+def _inline(value: Any) -> Any:
+    """``value`` with each mapping an inline table, so an assignment stays on its line."""
+    if isinstance(value, dict):
+        table = tomlkit.inline_table()
+        for key, each in value.items():
+            table[key] = _inline(each)
+        return table
+    if isinstance(value, (list, tuple)):
+        array = tomlkit.array()
+        for each in value:
+            array.append(_inline(each))
+        return array
+    return value
 
 
 def _adds(holder: Any, step: Step) -> bool:

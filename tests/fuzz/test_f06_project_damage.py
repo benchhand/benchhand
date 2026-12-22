@@ -110,9 +110,10 @@ def test_f06_matrix_names_the_damage_in_the_one_damaged_file_and_writes_nothing(
     for name, result in loaded.items():
         check_loaded(result)
         damaged = name == spec.name or (name == "assembly" and spec.name == "assembly-split")
-        if damaged:
+        code = spec.code_for(how, CODE_OF[how])
+        if damaged and code is not None:
             assert result.model is None
-            assert {finding.code for finding in result.findings} == {CODE_OF[how]}, (name, result.findings)
+            assert {finding.code for finding in result.findings} == {code}, (name, result.findings)
             assert {finding.path for finding in result.findings} == {spec.relative}
         else:
             assert result.findings == ()
@@ -129,7 +130,7 @@ def test_f06_a_kind_with_its_file_absent_is_record_missing(seed: Path, tmp_path:
     result = spec.load(root)
 
     check_loaded(result)
-    assert {finding.code for finding in result.findings} == {"record.missing"}
+    assert {finding.code for finding in result.findings} == ({spec.missing_code} - {None})
 
 
 @pytest.mark.fuzz_generation
@@ -163,5 +164,6 @@ def test_the_matrix_lists_every_kind_and_every_damage() -> None:
         "flow",
         "assembly",
         "decision",
+        "config",
     ]
     assert DAMAGES == ["truncate", "empty", "directory", "link-out", "fifo"]

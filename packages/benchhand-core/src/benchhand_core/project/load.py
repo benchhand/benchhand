@@ -40,7 +40,7 @@ from pydantic import BaseModel, ValidationError
 
 from benchhand_core.config.lines import KeyPath, Position, key_positions, locate
 from benchhand_core.project.read import read_text
-from benchhand_core.project.toml import SAVE_INVALID, parse_toml
+from benchhand_core.project.toml import MAX_DEPTH, SAVE_INVALID, depth_over, parse_toml
 from benchhand_core.record.errors import described
 from benchhand_core.record.finding import error, pointer
 
@@ -150,6 +150,8 @@ def judge[T: BaseModel](
     parsed = parse_toml(path, text, line_offset=line_offset)
     if isinstance(parsed, Finding):
         return Loaded(path, None, None, (parsed,), body)
+    if depth_over(parsed, MAX_DEPTH) > MAX_DEPTH:
+        return Loaded(path, parsed, None, (_too_deep(path),), body)
     breaks = _contract_violations(path, kind, parsed)
     if breaks:
         positions = key_positions(text)
@@ -166,6 +168,17 @@ def judge[T: BaseModel](
         # The schema accepts what the model refuses: a gap in the contract, kept as a finding so the load goes on.
         return Loaded(path, parsed, None, _model_findings(path, refusal), body)
     return Loaded(path, parsed, model, (), body)
+
+
+def _too_deep(path: str) -> Finding:
+    """The one finding of a document nested past ``MAX_DEPTH``. It is judged no further and its keys aren't indexed
+    for lines: the index of a deep header grows with the square of its depth, which the cap on size doesn't bound."""
+    return error(
+        RECORD_SCHEMA,
+        path,
+        f"{path} nests tables or arrays deeper than {MAX_DEPTH} levels, so it isn't checked",
+        pointer="",
+    )
 
 
 def _contract_violations(

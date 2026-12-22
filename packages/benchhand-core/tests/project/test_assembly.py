@@ -13,8 +13,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.project.assembly import load_assembly
+from benchhand_core.project import assembly
+from benchhand_core.project.assembly import MAX_SPLIT_ENTRIES, load_assembly
 from benchhand_core.project.load import Loaded
+from benchhand_core.project.read import TOML_CAP_BYTES
 
 ARM_SUB = '[subassembly.arm]\ntitle = "Arm"\nparent = "lamp"\n'
 LAMP_SUB = '[subassembly.lamp]\ntitle = "Lamp"\n'
@@ -243,3 +245,120 @@ def test_an_assembly_folder_linked_out_of_the_project_is_refused(project: Path, 
     write(project, "assembly.toml", LAMP_SUB)
 
     assert shape(load_assembly(project)) == [("record.path_refused", "assembly", None, None, None)]
+
+
+def test_a_file_that_breaks_the_contract_keeps_an_unknown_table_in_the_document(project: Path) -> None:
+    write(project, "assembly.toml", LAMP_SUB, "[mystery]\nanswer = 42\n")
+    parsed = {"subassembly": {"lamp": {"title": "Lamp"}}, "mystery": {"answer": 42}}
+
+    loaded = load_assembly(project)
+
+    assert loaded.model is None
+    assert loaded.document == parsed
+    assert [(each.code, each.path) for each in loaded.findings] == [("record.schema", "assembly.toml")]
+
+
+def test_a_known_table_that_is_not_a_mapping_stays_in_the_document(project: Path) -> None:
+    write(project, "assembly.toml", "occurrence = 3\n")
+
+    loaded = load_assembly(project)
+
+    assert loaded.model is None
+    assert loaded.document == {"occurrence": 3}
+    assert [(each.code, each.pointer) for each in loaded.findings] == [("record.schema", "/occurrence")]
+
+
+def test_unknown_and_unkeyed_tables_of_split_files_stay_with_the_keyed_union(project: Path) -> None:
+    write(project, "assembly.toml", "kit = 1\n", LAMP_SUB)
+    write(project, "assembly/arm.toml", ARM_SUB, "[mystery]\nanswer = 42\n", "[other]\nx = 1\n")
+    write(project, "assembly/b.toml", "[mystery]\nanswer = 0\n", '[occurrence.base]\npn = "LMP-0001"\n')
+
+    loaded = load_assembly(project)
+
+    assert loaded.model is None
+    assert loaded.document == {
+        "subassembly": {"lamp": {"title": "Lamp"}, "arm": {"title": "Arm", "parent": "lamp"}},
+        "occurrence": {"base": {"pn": "LMP-0001"}},
+        "kit": 1,
+        "mystery": {"answer": 42},
+        "other": {"x": 1},
+    }
+    assert sorted({(each.code, each.path) for each in loaded.findings}) == [
+        ("record.schema", "assembly.toml"),
+        ("record.schema", "assembly/arm.toml"),
+        ("record.schema", "assembly/b.toml"),
+    ]
+
+
+def padded(table: str, size: int) -> str:
+    """``table`` followed by one comment line up to ``size`` bytes, so the file is valid TOML of that size."""
+    return table + "#" * (size - len(table))
+
+
+def test_a_folder_of_more_entries_than_the_cap_is_record_too_large_naming_the_folder(project: Path) -> None:
+    write(project, "assembly.toml", LAMP_SUB)
+    for number in range(MAX_SPLIT_ENTRIES + 1):
+        (project / "assembly" / f"s{number}.md").touch()
+
+    loaded = load_assembly(project)
+
+    assert shape(loaded) == [("record.too_large", "assembly", None, None, None)]
+    assert (loaded.document, loaded.model) == (None, None)
+
+
+def test_a_folder_of_exactly_the_cap_loads(project: Path) -> None:
+    write(project, "assembly.toml", LAMP_SUB)
+    for number in range(MAX_SPLIT_ENTRIES):
+        (project / "assembly" / f"s{number}.md").touch()
+
+    assert load_assembly(project).findings == ()
+
+
+def test_the_enumeration_reads_no_more_names_than_the_cap_allows(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(project, "assembly.toml", LAMP_SUB)
+    for number in range(MAX_SPLIT_ENTRIES + 50):
+        (project / "assembly" / f"s{number}.md").touch()
+    seen: list[str] = []
+    real = assembly.os.scandir
+
+    def counting(folder: Any) -> Any:
+        scan = real(folder)
+        seen.append("opened")
+        return scan
+
+    monkeypatch.setattr(assembly.os, "scandir", counting)
+
+    assert shape(load_assembly(project)) == [("record.too_large", "assembly", None, None, None)]
+    assert seen == ["opened"]
+
+
+def test_split_files_past_the_total_cap_are_record_too_large_naming_the_folder(project: Path) -> None:
+    """Each file is under the cap of one file, and together they pass it."""
+    half = TOML_CAP_BYTES // 2 + 1
+    write(project, "assembly.toml", padded(LAMP_SUB, half))
+    write(project, "assembly/a.toml", padded(ARM_SUB, half))
+
+    loaded = load_assembly(project)
+
+    assert shape(loaded) == [("record.too_large", "assembly", None, None, None)]
+    assert (loaded.document, loaded.model) == (None, None)
+
+
+def test_split_files_of_exactly_the_total_cap_load(project: Path) -> None:
+    half = TOML_CAP_BYTES // 2
+    write(project, "assembly.toml", padded(LAMP_SUB, half))
+    write(project, "assembly/a.toml", padded(ARM_SUB, half))
+
+    loaded = load_assembly(project)
+
+    assert loaded.findings == ()
+    assert loaded.model is not None
+
+
+def test_one_file_past_its_own_cap_still_names_that_file(project: Path) -> None:
+    write(project, "assembly.toml", LAMP_SUB)
+    write(project, "assembly/a.toml", padded(ARM_SUB, TOML_CAP_BYTES + 1))
+
+    assert shape(load_assembly(project)) == [("record.too_large", "assembly/a.toml", None, None, None)]

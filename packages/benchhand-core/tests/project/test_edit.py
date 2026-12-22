@@ -142,3 +142,90 @@ def test_a_file_that_does_not_parse_gives_its_parse_position() -> None:
 
     assert isinstance(refusal, Finding)
     assert (refusal.code, refusal.line, refusal.column) == ("save.invalid", 2, 6)
+
+
+COMMENTED_CRLF_PART = (
+    'title = "Lamp head housing"  # shown in the BOM\r\n'
+    "mass_target_g = +60  # grams\r\n"
+    "\r\n"
+    "[parameters]\r\n"
+    "wall = 2.4  # mm\r\n"
+    'engraving = "LMP"\r\n'
+    "\r\n"
+    "[hints.fdm]\r\n"
+    "walls = 3\r\n"
+)
+
+
+def test_a_mapping_replaces_a_commented_value_in_place_and_every_other_byte_stays() -> None:
+    """The ``{value, min}`` form of a parameter is the one-key edit that tomlkit turned into a table moved past its
+    siblings, with its trailing comment dropped."""
+    edited = edit(COMMENTED_CRLF_PART, "parameters", "wall", value={"value": 2.4, "min": 1.6})
+
+    assert edited == COMMENTED_CRLF_PART.replace("wall = 2.4  # mm", "wall = {value = 2.4, min = 1.6}  # mm")
+    assert tomllib.loads(edited)["parameters"]["wall"] == {"value": 2.4, "min": 1.6}
+
+
+def test_a_mapping_with_a_list_and_a_nested_mapping_stays_on_its_line() -> None:
+    edited = edit("a = 1  # one\nb = 2\n", "a", value={"x": [{"y": 1}], "z": {"w": [1, 2]}})
+
+    assert edited == "a = {x = [{y = 1}], z = {w = [1, 2]}}  # one\nb = 2\n"
+
+
+def test_a_mapping_for_a_key_of_an_inline_table_stays_inline() -> None:
+    assert edit("p = {a = 1, b = 2}  # c\n", "p", "a", value={"x": 1}) == "p = {a = {x = 1}, b = 2}  # c\n"
+
+
+def test_a_mapping_for_a_key_the_table_lacks_is_a_table_of_its_own() -> None:
+    assert edit("[p]\na = 1\n", "p", "q", value={"x": 1}) == "[p]\na = 1\n\n[p.q]\nx = 1\n"
+
+
+def test_an_edit_to_the_value_a_key_holds_returns_the_text_as_it_was() -> None:
+    assert edit(COMMENTED_CRLF_PART, "mass_target_g", value=60) is COMMENTED_CRLF_PART
+    assert edit(COMMENTED_CRLF_PART, "parameters", "engraving", value="LMP") is COMMENTED_CRLF_PART
+    inline = "p = {a = 1, b = [1, 2]}\n"
+    assert edit(inline, "p", value={"b": [1, 2], "a": 1}) is inline
+
+
+@pytest.mark.parametrize(("held", "value"), [("1", True), ("1", 1.0), ("1.0", 1), ("[1]", [True])])
+def test_an_edit_to_a_value_of_another_type_is_not_a_no_op(held: str, value: Any) -> None:
+    edited = edit(f"a = {held}\n", "a", value=value)
+
+    assert edited != f"a = {held}\n"
+    assert tomllib.loads(edited) == {"a": value}
+    assert type(tomllib.loads(edited)["a"]) is type(value)
+
+
+def nested(levels: int) -> dict[str, Any]:
+    """A mapping ``levels`` deep, built without recursion."""
+    value: dict[str, Any] = {}
+    for _ in range(levels):
+        value = {"k": value}
+    return value
+
+
+@pytest.mark.parametrize("levels", [100, 100_000])
+def test_a_value_nested_past_the_cap_is_save_invalid_not_a_recursion_error(levels: int) -> None:
+    refusal = set_key("part.toml", "a = 1\n", ["a"], nested(levels))
+
+    assert isinstance(refusal, Finding)
+    assert (refusal.code, refusal.path) == ("save.invalid", "part.toml")
+    assert "deeper than 64 levels" in refusal.message
+
+
+def test_a_value_that_holds_itself_is_save_invalid() -> None:
+    loop: dict[str, Any] = {}
+    loop["k"] = loop
+
+    assert isinstance(set_key("part.toml", "a = 1\n", ["a"], loop), Finding)
+
+
+def test_a_value_at_the_cap_is_written() -> None:
+    assert isinstance(edit("a = 1\n", "a", value=nested(62)), str)
+
+
+def test_a_path_and_a_value_that_together_pass_the_cap_are_refused() -> None:
+    refusal = set_key("part.toml", "a = 1\n", ["a", *["k"] * 40], nested(30))
+
+    assert isinstance(refusal, Finding)
+    assert refusal.code == "save.invalid"

@@ -6,7 +6,8 @@
 ``test_f02_record_files.py`` and the decision cell of ``test_f03_decision_policy.py``; spec 017 FR-027 to FR-030).
 
 Each file kind of a project is a cell: a part, requirements, materials, interfaces, machines, the flow, the
-assembly and a decision whose TOML front matter sits between ``+++`` lines. Its valid files are the M1.3 fixtures,
+assembly, a decision whose TOML front matter sits between ``+++`` lines, and ``benchhand.toml``, read by the settings
+loader and its capped read. Its valid files are the M1.3 fixtures,
 which stand in for ``lamp-fdm``'s until M1.5 lands it. Each generated example changes one place in a valid file,
 as a structure-aware mutation of its document or as random bytes at one place in its text, writes it into the
 cell's project folder and loads it with the kind's loader. Every changed file loads to a model or gives a named
@@ -68,7 +69,7 @@ def test_each_kind_s_invalid_variant_is_a_schema_finding_and_keeps_its_document(
 
     assert loaded.model is None
     assert loaded.document is not None
-    assert {finding.code for finding in loaded.findings} == {"record.schema"}
+    assert {finding.code for finding in loaded.findings} == {spec.invalid_code}
     assert all(finding.pointer is not None for finding in loaded.findings)
 
 

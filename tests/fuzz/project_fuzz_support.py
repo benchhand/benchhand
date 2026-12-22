@@ -21,6 +21,7 @@ from typing import Any
 import tomlkit
 from benchhand_contracts import Finding, violations
 from benchhand_core.codes import CODES
+from benchhand_core.config.load import ConfigPaths, load_config
 from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.load import (
     Loaded,
@@ -39,6 +40,20 @@ DECISION_PATH = "decisions/DR-001-print-the-head-in-petg.md"
 SPLIT_ASSEMBLY = '[subassembly.arm]\ntitle = "Arm"\n'
 
 
+CONFIG_FILE = "benchhand.toml"
+
+
+def load_benchhand_toml(root: Path) -> Loaded[Any]:
+    """The project's ``benchhand.toml`` through the settings loader, whose capped read M1.4 reuses, as one ``Loaded``:
+    the model is the merged config when no finding stands, and the document the file's own values."""
+    loaded = load_config(ConfigPaths(user_file=None, project_file=root / CONFIG_FILE))
+    document = loaded.layers[0].values if loaded.layers else None
+    if document is None and not loaded.findings:
+        document = {}
+    model = None if loaded.findings else loaded.config
+    return Loaded(CONFIG_FILE, document, model, loaded.findings)
+
+
 @dataclass(frozen=True)
 class Kind:
     """One project file kind: its place, its valid files, its loader and one way to break its contract."""
@@ -49,10 +64,21 @@ class Kind:
     load: Callable[[Path], Loaded[Any]]
     invalid: tuple[tuple[str | int, ...], Any]
     """The key path whose change makes the first valid file break its contract: ``...`` drops the key."""
+    invalid_code: str = "record.schema"
+    """The code of each finding that break gives."""
+    damage_codes: tuple[tuple[str, str | None], ...] = ()
+    """A damage whose finding this kind names otherwise, with its code, or ``None`` where the file still loads: the
+    ``benchhand.toml`` loader is the settings loader, which names a refusal ``settings.*`` and has no empty file."""
+    missing_code: str | None = "record.missing"
+    """The code of a file that isn't there, or ``None`` where it holds the defaults: ``benchhand.toml`` is optional."""
 
     @property
     def decision(self) -> bool:
         return self.relative.endswith(".md")
+
+    def code_for(self, damage: str, default: str) -> str | None:
+        """The finding code that ``damage`` gives this kind's file, or ``None`` where it still loads."""
+        return dict(self.damage_codes).get(damage, default)
 
     def valid_text(self, index: int = 0) -> str:
         return (FIXTURES / self.fixtures[index]).read_text(encoding="utf-8")
@@ -92,6 +118,22 @@ KINDS = [
         ("DR-001-print-the-head-in-petg.md",),
         lambda root: load_decision(root, DECISION_PATH),
         (("id",), ...),
+    ),
+    Kind(
+        "config",
+        CONFIG_FILE,
+        ("benchhand-build-inputs.toml",),
+        load_benchhand_toml,
+        (("build", "inputs", "font"), 5),
+        invalid_code="settings.invalid_value",
+        damage_codes=(
+            ("truncate", "settings.parse_error"),
+            ("empty", None),
+            ("directory", "settings.unreadable"),
+            ("link-out", "settings.outside_roots"),
+            ("fifo", "settings.unreadable"),
+        ),
+        missing_code=None,
     ),
 ]
 KIND_NAMES = [kind.name for kind in KINDS]

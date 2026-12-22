@@ -39,13 +39,14 @@ TOML_CAP_BYTES = 4 * 1024 * 1024
 """The most bytes of one project TOML file or decision, read before anything is parsed (ADR-0026 cut 8)."""
 
 
-def read_text(root: Path, relative: str) -> str | Finding:
+def read_text(root: Path, relative: str, *, cap: int = TOML_CAP_BYTES) -> str | Finding:
     """The text of the project file ``relative`` below ``root``, or the finding that says why it can't be read.
+    ``cap`` is the most bytes it reads, ``TOML_CAP_BYTES`` unless a caller holds a smaller budget.
 
     ``relative`` is a project path as the finding contract defines it: ``/`` separators, no leading ``/`` and no
     backslash."""
     try:
-        data = read_regular(inside(root, relative), TOML_CAP_BYTES)
+        data = read_regular(inside(root, relative), cap)
     except PathOutsideRootError:
         return error(
             "record.path_refused",
@@ -58,7 +59,7 @@ def read_text(root: Path, relative: str) -> str | Finding:
         return error(
             "record.too_large",
             relative,
-            f"{relative} is past the limit of {TOML_CAP_BYTES:,} bytes for a project file",
+            f"{relative} is past the limit of {cap:,} bytes for a project file",
         )
     except NotRegularFileError:
         return error(

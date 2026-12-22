@@ -182,6 +182,37 @@ def test_a_document_the_contract_engine_cannot_judge_is_a_finding_not_an_excepti
     assert [(each.code, each.path) for each in loaded.findings] == [("record.schema", "assembly.toml")]
 
 
+def test_a_document_nested_past_the_cap_is_one_finding_and_its_keys_are_not_indexed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The index of a deep header is quadratic in its depth, and 4 MiB of ``a.a.a.`` holds over a million levels."""
+
+    def indexed(text: str) -> Any:
+        raise AssertionError("the keys of a document nested past the cap are indexed")
+
+    monkeypatch.setattr(load, "key_positions", indexed)
+    deep = "[" + ".".join(["a"] * 500) + "]\nx = 1\n"
+
+    loaded = judge("part.toml", deep, load.PART)
+
+    assert loaded.model is None
+    assert loaded.document is not None
+    assert [(each.code, each.path, each.pointer, each.line) for each in loaded.findings] == [
+        ("record.schema", "part.toml", "", None)
+    ]
+    assert "deeper than 64 levels" in loaded.findings[0].message
+
+
+def test_a_document_at_the_depth_cap_is_judged_as_any_other() -> None:
+    at_the_cap = "[" + ".".join(["a"] * 63) + "]\nx = 1\n"
+
+    loaded = judge("part.toml", at_the_cap, load.PART)
+
+    assert loaded.model is None
+    assert all("deeper" not in each.message for each in loaded.findings)
+    assert {each.line for each in loaded.findings} <= {1, 2, None}
+
+
 # Decisions: TOML front matter between +++ lines, then Markdown.
 
 

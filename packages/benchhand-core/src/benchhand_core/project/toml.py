@@ -24,6 +24,12 @@ from benchhand_core.record.finding import Severity
 
 SAVE_INVALID = "save.invalid"
 
+MAX_DEPTH = 64
+"""The most levels of tables and arrays a project file holds or an edit builds: far past any project file, and well
+under the interpreter's recursion limit, which a deeper document meets in the contract engine, tomlkit and the
+reader of key positions. A header such as ``[a.a.a. ...]`` is deep in a few bytes, so the cap on size doesn't
+bound it."""
+
 
 def parse_toml(path: str, text: str, *, line_offset: int = 0) -> dict[str, Any] | Finding:
     """The document ``text`` holds, or a ``save.invalid`` finding at the parse error's line and column.
@@ -50,3 +56,21 @@ def parse_toml(path: str, text: str, *, line_offset: int = 0) -> dict[str, Any] 
             column=column,
             message=message,
         )
+
+
+def depth_over(value: Any, limit: int) -> int:
+    """The levels of mappings and lists ``value`` nests, counted up to ``limit + 1``: a deeper value, or one that
+    holds itself, stops the count there, and it takes no recursion."""
+    deepest = 0
+    work: list[tuple[Any, int]] = [(value, 0)]
+    while work and deepest <= limit:
+        node, level = work.pop()
+        if isinstance(node, dict):
+            children = list(node.values())
+        elif isinstance(node, (list, tuple)):
+            children = list(node)
+        else:
+            continue
+        deepest = max(deepest, level + 1)
+        work.extend((child, level + 1) for child in children)
+    return deepest
