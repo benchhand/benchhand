@@ -40,6 +40,12 @@ def plain_git(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    # No automatic maintenance: `git commit` starts `git maintenance run --auto` in the background, whose
+    # `objects/maintenance.lock` can come and go between two snapshots of one tree (a flaky diff in CI).
+    for index, (key, value) in enumerate((("maintenance.auto", "false"), ("gc.auto", "0"))):
+        monkeypatch.setenv(f"GIT_CONFIG_KEY_{index}", key)
+        monkeypatch.setenv(f"GIT_CONFIG_VALUE_{index}", value)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "2")
 
 
 def git(folder: Path, *args: str) -> str:
