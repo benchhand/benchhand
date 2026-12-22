@@ -36,8 +36,9 @@ Each candidate is one review gate. The phase summary is the file that the gate n
 | rc.2 | Phase 2a: the record core of specs 003, 005, 006 and 007, with the security cut so far | `docs/phases/phase-2a.md` | `rc2`: the installed wheels validate a `design/` copy of the reference lamp-arm record with no finding, assess its evidence, commit and roll back a record transaction, and take the project lock and create the state database |
 | rc.3 | Phase 2b: the tool chain of spec 011, the result envelope of spec 008 and the Phase 2 jobs of spec 004 | `docs/phases/phase-2b.md` | `rc3`: the installed wheels run a tool call through the middleware chain to a valid envelope and one audit line, report a job `interrupted` with its re-run call after a SIGKILL of its service, and serve a short job's kept result |
 | rc.4 | Phase 2c: the record core of specs 003, 005, 006 and 007, carried over from rc.2, with the seal service and the object store | `docs/phases/phase-2c.md` | `rc4`: the installed wheels read and validate a `design/` copy of the reference lamp-arm record, report a broken joint and a broken assembly step, run the profile tools through the chain, stage and seal a build through the seal service, and pass `version.verify` on the sealed version |
+| rc.5 | M1 of design-v8.7 §14, open one project: the v8 project files, project open and init, and `benchhand mcp` with the read tools | `docs/phases/phase-1.md` | `rc5`: from installed wheels, a scripted stdio client starts `benchhand mcp`, gets the bootstrap instructions and lists the M1 `mcp` view with the bundled schemas. It opens a copy of `lamp-fdm` through `project.open` and its `init` action, gets `env.doctor` as `flow.guide`'s next action and reads a part through `record.read`. End of input ends the server with exit 0. Its owner scenario, `gate-m1`, is the M1 gate on the owner's private `gate-test` record, which the lead runs from the installed wheels |
 
-`release-gate.toml` lists rc.1 to rc.9, each with its cut bead (rc.1 `bhn-ol7o`, rc.2 `bhn-gqey`, rc.3 `bhn-wguv`, rc.4 `bhn-bn3w.2`, rc.5 `bhn-0lyy`, rc.6 `bhn-nc2h`, rc.7 `bhn-vbr7`, rc.8 `bhn-fq6s`, rc.9 `bhn-2hx1`), all under the epic `bhn-bn3w`. From rc.5 on, the phase summary and the acceptance command are empty, which means not set yet. The gate fails every tag that covers such a candidate: its own tag, each later candidate's and `v0.3.0`. A run without a tag lists what each one lacks. The lead sets both, and adds the acceptance command to the gate, with that candidate's first work. Each later candidate is one review gate of the design plan, and a phase may hold more than one.
+`release-gate.toml` lists rc.1 to rc.9, each with its cut bead (rc.1 `bhn-ol7o`, rc.2 `bhn-gqey`, rc.3 `bhn-wguv`, rc.4 `bhn-bn3w.2`, rc.5 `bhn-0lyy`, rc.6 `bhn-nc2h`, rc.7 `bhn-vbr7`, rc.8 `bhn-fq6s`, rc.9 `bhn-2hx1`), all under the epic `bhn-bn3w`. From rc.6 on, the phase summary and the acceptance command are empty, which means not set yet. The gate fails every tag that covers such a candidate: its own tag, each later candidate's and `v0.3.0`. A run without a tag lists what each one lacks. The lead sets both, and adds the acceptance command to the gate, with that candidate's first work. Each later candidate is one review gate of the design plan, and a phase may hold more than one.
 
 ## Prerequisites
 
@@ -56,8 +57,9 @@ Before release-please tags `rc/vX.Y.Z-rc.N`, `task release-gate -- rc/vX.Y.Z-rc.
 1. Every bead labelled `release:X.Y.Z` and `rc.N` is closed, except the candidate's cut bead, "Cut X.Y.Z-rc.N".
 2. The phase summary of the candidate is merged: `docs/phases/phase-N.md`, as the design plan's Steps describe.
 3. The candidate's acceptance tests exist, carry its marker, and pass. pytest exits 5 when a marker selects no test, and the gate counts that exit as a failure.
-4. The owner signed off every earlier candidate. rc.1 needs no sign-off.
-5. The tag ruleset of [Prerequisites](#prerequisites) has the known-safe shape.
+4. The owner scenario of each candidate that names one (`owner_scenario`) passes, on the owner's record. The record is private, so the lead names it in the environment the scenario reads, such as `BENCHHAND_GATE_TEST` for rc.5.
+5. The owner signed off every earlier candidate. rc.1 needs no sign-off.
+6. The tag ruleset of [Prerequisites](#prerequisites) has the known-safe shape.
 
 ## Cut a candidate
 

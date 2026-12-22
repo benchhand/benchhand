@@ -49,6 +49,7 @@ from benchhand_core.tools.ports import (
     OneShotSession,
     ProjectBinding,
     ProjectSession,
+    ServerSession,
 )
 
 __all__ = [
@@ -79,6 +80,7 @@ __all__ = [
     "NamedRoot",
     "NoJobService",
     "OneShotSession",
+    "ServerSession",
     "PlaceholderBody",
     "PolicyStep",
     "ProjectBinding",

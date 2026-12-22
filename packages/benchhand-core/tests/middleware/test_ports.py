@@ -140,5 +140,6 @@ def test_the_ports_import_no_contract_model() -> None:
         "dataclasses",
         "os",
         "pathlib",
+        "threading",
         "typing",
     ]

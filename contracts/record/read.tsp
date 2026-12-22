@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The record.read tool (bead bhn-1co8s), the baseline tool of spec 014's record resources (FR-033, FR-052;
-// ADR-0018, readable content). It returns one file of the project's design/ record by its path.
+// ADR-0018, readable content). It returns one file of the project folder by its project-relative path, on the v8
+// layout of design-v8.7 §1 (bead bhn-yxm1r.7).
 
 import "@typespec/json-schema";
 import "../tool/descriptor.tsp";
@@ -17,11 +18,12 @@ namespace Records.Read;
 const recordReadTool: Tool.Descriptor.ToolDescriptor = #{
   name: "record.read",
   title: "Read a record file",
-  description: "Returns the text of one file of the project's record, named by its project-relative path under design/, such as design/product.yaml. Refuses a path outside design/. Gives an error, and no text, for a design/ that is itself a link, for a path that a link leads out of design/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the record's size bound. Returns the text as written and doesn't check it against its contract; record.validate does. Changes nothing.",
+  description: "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written and doesn't check it against its contract. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
+  v8_layout: true,
   annotations: #{
     read_only: true,
     destructive: false,
@@ -30,21 +32,21 @@ const recordReadTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-// A project-relative path of a file in the record: design/ and one or more segments, each neither . nor .. and
-// holding no \ or NUL.
+// A project-relative path of a file in the project folder: one or more segments, each neither . nor .. and holding
+// no \ or NUL, with no leading /.
 @extension("x-inline", true)
-@pattern("^design(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))+$")
+@pattern("^([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$")
 scalar record_path extends string;
 
-/** Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside design/ is a tool rule: a design/ that is itself a link, or a path that a link leads out of design/, is an error with record.path_outside, and is never read */
+/** Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033; bead bhn-yxm1r.7). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside the project folder and out of .git/ and of .benchhand/ other than .benchhand/version/ is a tool rule: a path that breaks it is an error with record.path_outside, and is never read */
 @summary("benchhand record.read arguments, provisional")
 @id("https://benchhand.dev/contracts/record/read.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordReadTool)
 @extension("x-tool-payload", RecordReadPayload)
 model RecordReadInput {
-  /** The file to read, such as design/product.yaml */
+  /** The file to read, such as parts/LMP-0001/part.toml */
   path: record_path;
 }
 
@@ -57,12 +59,12 @@ model RecordReadPayload {
   text: string;
 }
 
-@@example(RecordReadInput, #{ path: "design/product.yaml" });
-@@example(RecordReadInput, #{ path: "design/parts/LMP-0001/part.yaml" });
+@@example(RecordReadInput, #{ path: "benchhand.toml" });
+@@example(RecordReadInput, #{ path: "parts/LMP-0001/part.toml" });
 @@example(
   RecordReadPayload,
   #{
-    path: "design/product.yaml",
-    text: "schema_version: 1\ntitle: Desk lamp\n",
+    path: "benchhand.toml",
+    text: "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
   }
 );

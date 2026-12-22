@@ -17,7 +17,8 @@ version = "0.3.0"
 allowed_open = []
 
 # One entry per candidate, numbered from 1. A candidate is cut only when its phase summary is in the tree and its
-# acceptance command is configured (docs/release/candidates.md, "What a candidate needs").
+# acceptance command is configured (docs/release/candidates.md, "What a candidate needs"). `owner_scenario`, when
+# set, names a [[scenario]] below: the milestone gate on the owner's own record, which only the full gate runs.
 # `cut` is the bead id of "Cut 0.3.0-rc.N". The candidates of 0.3.0 belong to the epic bhn-bn3w.
 # An empty `summary` or `acceptance` is not set yet: the lead sets both with the candidate's first work. Until
 # then a run without a tag lists what the candidate lacks, and the gate fails every tag that covers it: that
@@ -48,8 +49,11 @@ cut = "bhn-bn3w.2"
 
 [[candidate]]
 n = 5
-summary = ""
-acceptance = ""
+summary = "docs/phases/phase-1.md"
+acceptance = "acceptance-rc5"
+# The M1 gate (design-v8.7 §14): the owner's gate-test record, which is private and never committed. The lead runs
+# it from installed wheels with BENCHHAND_GATE_TEST naming the record's folder; without it the scenario fails.
+owner_scenario = "gate-m1"
 cut = "bhn-0lyy"
 
 [[candidate]]
@@ -95,3 +99,16 @@ run = ["uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"]
 id = "acceptance-rc4"
 title = "rc.4 acceptance: the installed wheels validate the record, run the profile tools, seal a build and verify it"
 run = ["uv", "run", "--locked", "pytest", "-m", "rc4", "-p", "no:cacheprovider"]
+
+[[command]]
+id = "acceptance-rc5"
+title = "rc.5 acceptance: the installed wheels serve benchhand mcp, list the tools and open a copy of lamp-fdm"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"]
+
+# Owner scenarios, each run only by the full gate (`task release-gate -- TAG`) for a candidate the tag covers, and
+# pinned like a command in TRUSTED_SCENARIOS in tools/release/release_gate/gate.py. Each needs a private record that
+# the lead names in the environment, so CI's `--commands-only` run never runs one.
+[[scenario]]
+id = "gate-m1"
+title = "M1 gate: the installed wheels serve benchhand mcp on a copy of the owner's gate-test record (BENCHHAND_GATE_TEST)"
+run = ["uv", "run", "--locked", "pytest", "-m", "m1_gate", "-p", "no:cacheprovider"]

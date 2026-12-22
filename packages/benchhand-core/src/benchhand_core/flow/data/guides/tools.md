@@ -38,7 +38,7 @@ Use it to check that the profile is settled before a build, and when validation 
 
 ## record.read
 
-Use it to read the record: the requirements, the parts, the interfaces, the evidence and the decisions. Read before you write, so that you add to what is there and don't repeat it.
+Use it to read a file of the project by its path in the project folder: `spec.md`, `benchhand.toml`, `requirements.toml`, `assembly.toml`, `interfaces.toml`, `materials.toml`, a part's `parts/<PN>/part.toml` and `model.py`, and a decision under `decisions/`. Read before you write, so that you add to what is there and don't repeat it. To create a file the project doesn't have yet, such as a new part's `part.toml`, write it with your own editor: `record.edit` changes only a file that exists.
 
 ## record.validate
 

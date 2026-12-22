@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``benchhand mcp [--project DIR]``: the launcher of the MCP server on stdio (spec 009, FR-003; spec 014, FR-001;
+design-v8.7 §14, M1.7).
+
+``main()`` builds this command's edge as the server's (``build_edge(server=True)``): its session is a
+``ServerSession`` bound at start to the ``--project`` folder, or else to the working directory, when it holds a
+``benchhand.toml``; otherwise unbound until ``project.open`` binds it. A ``--project`` folder that holds none is a
+start error, exit 2 (spec 014, FR-026). Then it hands over to ``benchhand.server.serve.serve``."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from benchhand.cli.edge import PROJECT_OPTION, Edge, LimitOption
+
+ServerProjectOption = Annotated[
+    Path | None,
+    typer.Option(
+        PROJECT_OPTION,
+        metavar="DIR",
+        help="The project folder, which holds benchhand.toml; default: the working directory, when it holds one.",
+    ),
+]
+
+USAGE_EXIT = 2
+
+
+def mcp(ctx: typer.Context, project: ServerProjectOption = None, limit: LimitOption = None) -> None:
+    """Serve the benchhand tools over MCP on stdin and stdout.
+
+    An agent host such as Claude Code starts it as its MCP server."""
+    edge = ctx.find_object(Edge)
+    if edge is None:
+        raise typer.Exit(USAGE_EXIT)
+    edge.check_project_given(project)
+    from benchhand.server.serve import serve  # noqa: PLC0415  (the SDK's server loads only for this command)
+
+    raise typer.Exit(serve(edge))

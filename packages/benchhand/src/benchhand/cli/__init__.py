@@ -28,6 +28,9 @@ from benchhand.cli.edge import (
 from benchhand.cli.output import print_edge_failure, print_usage_failure
 from benchhand.cli.readonly import file_rows, registry_rows, with_read_only
 
+SERVER_COMMAND = ("mcp",)
+"""The command whose edge is the MCP server's (``build_edge(server=True)``)."""
+
 
 def _mounted(edge: Edge) -> typer.Typer:
     """The app of a built edge: the read-only subcommands of its registry, and the subcommands of the providers its
@@ -74,7 +77,12 @@ def main(args: Sequence[str] | None = None) -> None:
         return
     home = host.resolved_home()
     try:
-        edge = build_edge(invocation.project, host, parse_limit_options(invocation.limits))
+        edge = build_edge(
+            invocation.project,
+            host,
+            parse_limit_options(invocation.limits),
+            server=invocation.command == SERVER_COMMAND,
+        )
     except EdgeFailed as failed:
         raise SystemExit(_failure_exit(failed, invocation, home)) from None
     # From here on the host is the run's: every exit, a refused setting's included, closes it.

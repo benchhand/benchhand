@@ -84,6 +84,10 @@ export interface ToolDescriptor {
    * The command line of an admin tool whose form is not `benchhand` and the words of its name, such as `benchhand <provider> <admin-cmd>` for provider.cli_admin. A word in angle brackets is one the user fills in. The refusal of the admin tool on another surface names it
    */
   cli_command?: string;
+  /**
+   * True when the tool's body works on the v8 project layout, a folder with benchhand.toml (design-v8.7 §1). benchhand mcp binds only a v8 project, so it lists and dispatches only the tools that set it, besides the admin tools it refuses. Absent means the tool works only on the old layout, or isn't built (design-v8.7 §14, M1.7)
+   */
+  v8_layout?: boolean;
   annotations: ToolAnnotations;
 }
 /**

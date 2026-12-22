@@ -20,6 +20,7 @@ const envDoctorTool: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
+  v8_layout: true,
   annotations: #{
     read_only: true,
     destructive: false,

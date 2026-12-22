@@ -29,7 +29,7 @@ namespace Tool.Descriptor;
 /** Provisional: what a benchhand tool declares about itself. Every MCP tool and every admin command has exactly one. The descriptor sits on the tool's input model as the x-tool extension, beside x-tool-payload, which names the payload contract; the generator lifts both into the tool registry. annotations are the MCP hints, and must agree with access: a read tool is read-only, not destructive and idempotent, and a write tool is not read-only */
 @summary("benchhand tool descriptor, provisional")
 @id("https://benchhand.dev/contracts/tool/descriptor.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model ToolDescriptor {
   name: ToolName;
@@ -62,6 +62,9 @@ model ToolDescriptor {
   /** The command line of an admin tool whose form is not `benchhand` and the words of its name, such as `benchhand <provider> <admin-cmd>` for provider.cli_admin. A word in angle brackets is one the user fills in. The refusal of the admin tool on another surface names it */
   @pattern("^benchhand [^ \\t\\n\\v\\f\\r]+( [^ \\t\\n\\v\\f\\r]+)*$")
   cli_command?: string;
+
+  /** True when the tool's body works on the v8 project layout, a folder with benchhand.toml (design-v8.7 §1). benchhand mcp binds only a v8 project, so it lists and dispatches only the tools that set it, besides the admin tools it refuses. Absent means the tool works only on the old layout, or isn't built (design-v8.7 §14, M1.7) */
+  v8_layout?: boolean;
 
   annotations: ToolAnnotations;
 }
