@@ -1574,6 +1574,57 @@ disposition = "retire"
 reason = "the runtime report reaching the provenance stamp; the stamp is dropped after M5 (M5.7a), and RuntimeReport itself is tested in tests/test_runtime_contract.py"
 
 [[module]]
+path = "tests/benchmarks/test_bench_cel.py"
+disposition = "keep"
+bead = "bhn-yxm1r.8"
+reason = "the CEL host benchmarks run CelHost and the scope contract, which stay under O3 (c) with the flow.toml port"
+
+[[module]]
+path = "tests/benchmarks/test_bench_contracts.py"
+disposition = "keep"
+reason = "contract validation and the schema registry are kept (§13 contracts); the benchmark imports no deleted contract"
+
+[[module]]
+path = "tests/benchmarks/test_bench_record.py"
+disposition = "port"
+bead = "M2.7"
+reason = "the record rules, the assembly walk and the part-document check move to save checks over the new models; the impact compare cases retire with record/impact/"
+
+[[module]]
+path = "tests/benchmarks/walltime/test_walltime_cad.py"
+disposition = "keep"
+reason = "the FreeCAD, build123d and cadquery runner, step writer and provider context are parked or kept (§13); no import is deleted"
+
+[[module]]
+path = "tests/benchmarks/walltime/test_walltime_flow.py"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "the flow transition, CEL guards and gate decision write stay under O3 (c) and move to the flow.toml port; the boundary import goes with flow/"
+
+[[module]]
+path = "tests/benchmarks/walltime/test_walltime_middleware.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "the chain call stays; the benchmark reads the provenance stamp contract, which goes with the stamp"
+
+[[module]]
+path = "tests/benchmarks/walltime/test_walltime_provider.py"
+disposition = "keep"
+reason = "provider framing is kept (§13 provider/); the benchmark imports no deleted module"
+
+[[module]]
+path = "tests/benchmarks/walltime/test_walltime_record.py"
+disposition = "port"
+bead = "M1.4"
+reason = "the record read moves to the TOML loaders (store.py is dropped); validate becomes save checks (M2.7) and the current-side read retires with record/impact/"
+
+[[module]]
+path = "tests/benchmarks/walltime/test_walltime_storage.py"
+disposition = "port"
+bead = "M2.8"
+reason = "the seal of a staged build is replaced by the named save; the tree hash stays with M2.3, and the staging, layout and object store go"
+
+[[module]]
 path = "tests/fuzz/test_f00_replay.py"
 disposition = "port"
 bead = "M5.7f"
