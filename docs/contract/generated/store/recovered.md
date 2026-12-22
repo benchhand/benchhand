@@ -46,20 +46,25 @@ Example:
 
 ### `RecoveredListInput`
 
-The arguments of recovered.list, which benchhand recovered list runs
-
-Type: object
-
-No other properties are allowed.
-
-### `RecoveredClearInput`
-
-The arguments of recovered.clear, which benchhand recovered clear runs: plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing
+The arguments of recovered.list, which benchhand recovered list runs: folder is the project folder, the working directory or --project DIR, resolved
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
+| `folder` | [`ProjectFolder`](#projectfolder) | yes |  |
+
+No other properties are allowed.
+
+### `RecoveredClearInput`
+
+The arguments of recovered.clear, which benchhand recovered clear runs: folder is the project folder, as for recovered.list; plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `folder` | [`ProjectFolder`](#projectfolder) | yes |  |
 | `plan_id` | [`PlanUlid`](#planulid) | no |  |
 | `all` | boolean | no |  |
 
@@ -87,6 +92,14 @@ Type: object
 | `only_copy` | boolean | yes |  |
 
 No other properties are allowed.
+
+### `ProjectFolder`
+
+An absolute path: a / or a drive letter with its separator first, and no control character (U+0000 to U+001F, U+007F)
+
+Type: string
+
+Constraints: `pattern: "^(/|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f]*$"`
 
 ### `PlanUlid`
 

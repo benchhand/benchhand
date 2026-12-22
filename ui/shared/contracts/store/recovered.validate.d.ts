@@ -7,6 +7,7 @@ export declare const validate: ValidateFunction;
 export declare const validateRecoveredListInput: ValidateFunction;
 export declare const validateRecoveredClearInput: ValidateFunction;
 export declare const validateSlotReport: ValidateFunction;
+export declare const validateProjectFolder: ValidateFunction;
 export declare const validatePlanUlid: ValidateFunction;
 export declare const validateReportHeldBy: ValidateFunction;
 export declare const validateReportCommit: ValidateFunction;

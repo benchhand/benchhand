@@ -61,15 +61,18 @@ model RecoveredSlots {
   total_bytes: integer;
 }
 
-/** The arguments of recovered.list, which benchhand recovered list runs */
+/** The arguments of recovered.list, which benchhand recovered list runs: folder is the project folder, the working directory or --project DIR, resolved */
 @extension("x-tool", recoveredListTool)
 @extension("x-tool-payload", RecoveredSlots)
-model RecoveredListInput is Tool.Descriptor.NoArguments;
+model RecoveredListInput {
+  folder: ProjectFolder;
+}
 
-/** The arguments of recovered.clear, which benchhand recovered clear runs: plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing */
+/** The arguments of recovered.clear, which benchhand recovered clear runs: folder is the project folder, as for recovered.list; plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing */
 @extension("x-tool", recoveredClearTool)
 @extension("x-tool-payload", RecoveredSlots)
 model RecoveredClearInput {
+  folder: ProjectFolder;
   plan_id?: PlanUlid;
   all?: boolean;
 }
@@ -95,6 +98,10 @@ model SlotReport {
   equals_start: boolean | null;
   only_copy: boolean;
 }
+
+/** An absolute path: a / or a drive letter with its separator first, and no control character (U+0000 to U+001F, U+007F) */
+@pattern("^(/|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f]*$")
+scalar ProjectFolder extends string;
 
 /** A ULID, 26 characters of Crockford's base 32 */
 @pattern("^[0-9A-HJKMNP-TV-Z]{26}$")

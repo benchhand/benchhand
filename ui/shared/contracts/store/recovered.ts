@@ -21,6 +21,10 @@ export type ReportCommit = string;
  * A slot file's size in bytes
  */
 export type SlotSize = number;
+/**
+ * An absolute path: a / or a drive letter with its separator first, and no control character (U+0000 to U+001F, U+007F)
+ */
+export type ProjectFolder = string;
 
 /**
  * Provisional: the slots under the project's .benchhand/recovered/, the payload of recovered.list and recovered.clear. slots holds one report per slot, in plan and attempt order: for recovered.list every slot, for recovered.clear each slot it deleted. total_bytes is the sum of their sizes
@@ -47,13 +51,16 @@ export interface SlotReport {
   only_copy: boolean;
 }
 /**
- * The arguments of recovered.list, which benchhand recovered list runs
+ * The arguments of recovered.list, which benchhand recovered list runs: folder is the project folder, the working directory or --project DIR, resolved
  */
-export interface RecoveredListInput {}
+export interface RecoveredListInput {
+  folder: ProjectFolder;
+}
 /**
- * The arguments of recovered.clear, which benchhand recovered clear runs: plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing
+ * The arguments of recovered.clear, which benchhand recovered clear runs: folder is the project folder, as for recovered.list; plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing
  */
 export interface RecoveredClearInput {
+  folder: ProjectFolder;
   plan_id?: PlanUlid;
   all?: boolean;
 }

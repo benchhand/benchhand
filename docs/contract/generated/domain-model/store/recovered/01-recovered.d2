@@ -29,10 +29,17 @@ direction: right
     "only_copy": "boolean" { constraint: "req" }
   }
 }
+"store_recovered__RecoveredListInput": {
+  class: owned
+  label: "RecoveredListInput  «type»"
+  shape: sql_table
+  "folder": "ProjectFolder" { constraint: "req" }
+}
 "store_recovered__RecoveredClearInput": {
   class: owned
   label: "RecoveredClearInput  «type»"
   shape: sql_table
+  "folder": "ProjectFolder" { constraint: "req" }
   "plan_id": "PlanUlid"
   "all": "boolean"
 }

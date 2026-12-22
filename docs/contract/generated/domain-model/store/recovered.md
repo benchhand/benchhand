@@ -6,7 +6,7 @@ Provisional: the slots under the project's .benchhand/recovered/, the payload of
 
 ## Diagrams
 
-3 types in 1 diagrams.
+4 types in 1 diagrams.
 
 ### 1. `recovered`
 
@@ -46,11 +46,20 @@ One slot. plan_id and attempt name it, as .benchhand/recovered/\<plan_id>/\<atte
 | `equals_start` | `boolean or null` | yes |  |
 | `only_copy` | `boolean` | yes |  |
 
-### `RecoveredClearInput`
+### `RecoveredListInput`
 
-The arguments of recovered.clear, which benchhand recovered clear runs: plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing
+The arguments of recovered.list, which benchhand recovered list runs: folder is the project folder, the working directory or --project DIR, resolved
 
 | Field | Type | Required | Description |
 |---|---|---|---|
+| `folder` | `ProjectFolder` | yes |  |
+
+### `RecoveredClearInput`
+
+The arguments of recovered.clear, which benchhand recovered clear runs: folder is the project folder, as for recovered.list; plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `folder` | `ProjectFolder` | yes |  |
 | `plan_id` | `PlanUlid` | no |  |
 | `all` | `boolean` | no |  |

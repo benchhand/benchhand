@@ -6,7 +6,22 @@
     "id": "https://benchhand.dev/contracts/store/recovered.schema.json#/$defs/RecoveredListInput",
     "version": "0.1.0"
   },
-  "description": "The arguments of recovered.list, which benchhand recovered list runs",
+  "description": "The arguments of recovered.list, which benchhand recovered list runs: folder is the project folder, the working directory or --project DIR, resolved",
   "type": "object",
-  "additionalProperties": false
+  "additionalProperties": false,
+  "required": [
+    "folder"
+  ],
+  "properties": {
+    "folder": {
+      "$ref": "#/$defs/store.recovered.ProjectFolder"
+    }
+  },
+  "$defs": {
+    "store.recovered.ProjectFolder": {
+      "description": "An absolute path: a / or a drive letter with its separator first, and no control character (U+0000 to U+001F, U+007F)",
+      "type": "string",
+      "pattern": "^(/|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f]*$"
+    }
+  }
 }

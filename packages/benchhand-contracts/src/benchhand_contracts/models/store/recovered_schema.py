@@ -3,21 +3,10 @@
 
 from __future__ import annotations
 
-from benchhand_contracts.base import ContractModel
-from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum
 from typing import Annotated, Literal
-
-
-class RecoveredListInput(ContractModel):
-    """
-    The arguments of recovered.list, which benchhand recovered list runs
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
+from pydantic import ConfigDict, Field, RootModel, StringConstraints
+from benchhand_contracts.base import ContractModel
 
 
 class PlanKind(Enum):
@@ -38,15 +27,34 @@ class SlotSize(RootModel[int]):
     """
 
 
-class RecoveredClearInput(ContractModel):
+class RecoveredListInput(ContractModel):
     """
-    The arguments of recovered.clear, which benchhand recovered clear runs: plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing
+    The arguments of recovered.list, which benchhand recovered list runs: folder is the project folder, the working directory or --project DIR, resolved
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
+    folder: Annotated[str, Field(pattern="^(/|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f]*$")]
+    """
+    An absolute path: a / or a drive letter with its separator first, and no control character (U+0000 to U+001F, U+007F)
+    """
+
+
+class RecoveredClearInput(ContractModel):
+    """
+    The arguments of recovered.clear, which benchhand recovered clear runs: folder is the project folder, as for recovered.list; plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    folder: Annotated[str, Field(pattern="^(/|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f]*$")]
+    """
+    An absolute path: a / or a drive letter with its separator first, and no control character (U+0000 to U+001F, U+007F)
+    """
     plan_id: Annotated[str | None, Field(pattern="^[0-9A-HJKMNP-TV-Z]{26}$")] = None
     """
     A ULID, 26 characters of Crockford's base 32

@@ -46,15 +46,29 @@
   ],
   "$defs": {
     "RecoveredListInput": {
-      "description": "The arguments of recovered.list, which benchhand recovered list runs",
-      "type": "object",
-      "additionalProperties": false
-    },
-    "RecoveredClearInput": {
-      "description": "The arguments of recovered.clear, which benchhand recovered clear runs: plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing",
+      "description": "The arguments of recovered.list, which benchhand recovered list runs: folder is the project folder, the working directory or --project DIR, resolved",
       "type": "object",
       "additionalProperties": false,
+      "required": [
+        "folder"
+      ],
       "properties": {
+        "folder": {
+          "$ref": "#/$defs/ProjectFolder"
+        }
+      }
+    },
+    "RecoveredClearInput": {
+      "description": "The arguments of recovered.clear, which benchhand recovered clear runs: folder is the project folder, as for recovered.list; plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "folder"
+      ],
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/ProjectFolder"
+        },
         "plan_id": {
           "$ref": "#/$defs/PlanUlid"
         },
@@ -138,6 +152,11 @@
           "type": "boolean"
         }
       }
+    },
+    "ProjectFolder": {
+      "description": "An absolute path: a / or a drive letter with its separator first, and no control character (U+0000 to U+001F, U+007F)",
+      "type": "string",
+      "pattern": "^(/|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f]*$"
     },
     "PlanUlid": {
       "description": "A ULID, 26 characters of Crockford's base 32",
