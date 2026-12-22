@@ -20,9 +20,7 @@ from benchhand_contracts import violations
 from benchhand_contracts.models.flow.migration_schema import PreviewStatus as ContractPreviewStatus
 from benchhand_core.flow import migration as migration_module
 from benchhand_core.flow import migration_surface as surface_module
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import NOT_REGULAR
-from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import HYBRID, PREVIEW_CHANGED, SECTION_NOT_AVAILABLE, PreviewStatus
 from benchhand_core.flow.migration_surface import (
     NO_FACTS,
@@ -31,8 +29,11 @@ from benchhand_core.flow.migration_surface import (
     MigrationTarget,
     run_migration,
 )
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record import documents
 from benchhand_core.record.store import save_decision
+
+from flow.legacy_loader import load_flow
 
 from .conftest import SyntaxOnlyCel, shipped_rule_lists
 from .test_migration import (

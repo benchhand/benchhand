@@ -45,7 +45,7 @@ from benchhand_contracts.models.record.common_schema import Pn, Stage
 from benchhand_contracts.models.record.product_schema import FlowDefinition
 from pydantic import ValidationError
 
-from benchhand_core.flow.definition import Flow
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.view import items, mapping
 from benchhand_core.record.finding import Finding, error, pointer

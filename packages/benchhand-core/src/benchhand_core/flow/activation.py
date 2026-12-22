@@ -62,7 +62,6 @@ from benchhand_contracts.models.version.parts_schema import SealedPart, VersionP
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.commitment_facts import BasisHistory, commitment_facts
 from benchhand_core.flow.decision_request import IntervalAcceptance, IntervalFacts, accepting_decision
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.expected import SealedBundle, applicable_status, credited_check, failed_checks
 from benchhand_core.flow.facts import FactReader
 from benchhand_core.flow.gates import (
@@ -85,6 +84,7 @@ from benchhand_core.flow.sealed_bundles import scope_notices, version_bundles, v
 from benchhand_core.flow.snapshot import sealed_record
 from benchhand_core.flow.unconfirmed import unconfirmed_decision_ids
 from benchhand_core.flow.version_findings import version_findings
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.record.evidence.assess import replacement_evidence
 from benchhand_core.record.evidence.built import FULL_CHECK_BUNDLE, BuiltVersion, BundleKind, Packet
 from benchhand_core.record.evidence.reader import (

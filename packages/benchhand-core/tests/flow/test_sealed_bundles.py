@@ -24,17 +24,17 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.cel import CelHost
 from benchhand_core.flow import snapshot
 from benchhand_core.flow.activation import FAILED_NOT_DERIVED, read_sealed_version
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.findings import OBLIGATION_OUT_OF_SCOPE
 from benchhand_core.flow.transition import transition
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.impact.sides import Since
 from benchhand_core.record.selection.refresh import RefreshKind, RefreshPlan
 from record.evidence.conftest import build, seal, seal_check, sha256
 
+from .conftest import SCOPES
 from .test_activation_facts import _activation, _context
 from .test_obligations import ROUTE_FAIL
-from .test_prototype_expressions import SCOPES
 from .test_transition import (
     _REFRESH_FINDING,
     _approval_request,

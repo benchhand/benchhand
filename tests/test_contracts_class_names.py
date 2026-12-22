@@ -24,6 +24,7 @@ from benchhand_contracts.models.policy import contribution_schema
 from benchhand_contracts.models.record import decision_schema, product_schema
 from benchhand_contracts.models.tool import provenance_schema
 from benchhand_core.flow import definition
+from benchhand_core.gateflow import definition as gate_definition
 from benchhand_core.record import model
 from contracts_gen.emit import TSP, read_source
 from contracts_gen.sources import (
@@ -122,9 +123,9 @@ def test_each_provisional_root_keeps_x_status_and_its_class_names_no_status() ->
 
 
 def test_the_loaders_use_the_generated_classes_by_their_stable_names() -> None:
-    assert definition.Flow is flow_schema.Flow
+    assert gate_definition.Flow is flow_schema.Flow
     assert definition.RulesBundle is bundle_schema.RulesBundle
-    assert definition.PolicyContribution is contribution_schema.PolicyContribution
+    assert gate_definition.PolicyContribution is contribution_schema.PolicyContribution
     assert model.Product is product_schema.Product
     assert model.DecisionFrontMatter is decision_schema.DecisionFrontMatter
     assert issubclass(Envelope, envelope_schema.Envelope)

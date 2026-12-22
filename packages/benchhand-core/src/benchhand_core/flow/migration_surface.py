@@ -38,7 +38,6 @@ from pydantic import BaseModel
 
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.files import FlowFileError
 from benchhand_core.flow.findings import PREVIEW_CHANGED, PROFILE_UNAVAILABLE
 from benchhand_core.flow.migration import (
@@ -52,6 +51,7 @@ from benchhand_core.flow.migration import (
     preview,
     refused_preview,
 )
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordTooLargeError

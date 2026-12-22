@@ -22,9 +22,9 @@ import benchhand_core.flow as flow_package
 import pytest
 from benchhand_contracts import UnknownSchemaError, schema_at, violations
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_core.flow.loader import load_flow
 from benchhand_core.record.formats import FormatError, parse_yaml
 from flow.conftest import SyntaxOnlyCel, shipped_rule_lists
+from flow.legacy_loader import load_flow
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 SHIPPED = Path(flow_package.__file__).resolve().parent / "data"

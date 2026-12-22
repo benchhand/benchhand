@@ -43,9 +43,7 @@ from benchhand_core.flow import migration as migration_module
 from benchhand_core.flow.basis import approach_items, brief_items
 from benchhand_core.flow.boundary import CONFLICT, WriteBoundary
 from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWriter, update_decision
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import MIGRATED_GATE
-from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import (
     HYBRID,
     INVALID_RESULT,
@@ -64,6 +62,7 @@ from benchhand_core.flow.migration import (
     preview,
 )
 from benchhand_core.flow.records import read_evaluation_record
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record import documents
 from benchhand_core.record.model import Decision, Record
 from benchhand_core.record.rules import commitments as commitment_rules
@@ -71,6 +70,8 @@ from benchhand_core.record.store import read_decision, render_new_decision, save
 from benchhand_core.storage import lock as lock_module
 from process_support import expect_line
 from record_support import convert
+
+from flow.legacy_loader import load_flow
 
 from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, shipped_rule_lists
 from .test_flow_write import crash

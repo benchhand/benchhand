@@ -22,13 +22,13 @@ from benchhand_core.cel import CelHost
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.decision_writer import FlowDecisionWriter, declared_edges
-from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.transition import (
     TransitionState,
     next_actions_for,
     transition,
 )
 from flow.conftest import shipped_rule_lists  # pyright: ignore[reportMissingImports]
+from flow.legacy_loader import load_flow  # pyright: ignore[reportMissingImports]
 from pytest_codspeed import BenchmarkFixture
 
 FLOW_SCOPES = {

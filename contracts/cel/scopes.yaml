@@ -246,3 +246,37 @@ scopes:
           flow/activation.schema.json"
         pointer: /$defs/DesignParametersActivation/properties/part
     omit: []
+
+  # What a condition of flow.toml sees (design-v8.7 section 5, Flow graph).
+  - name: flow.condition
+    slot: flow_condition
+    variables:
+      - name: stage
+        schema: "https://benchhand.dev/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/FlowConditionActivation/properties/stage
+      - name: record
+        schema: "https://benchhand.dev/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/FlowConditionActivation/properties/record
+      - name: version
+        schema: "https://benchhand.dev/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/FlowConditionActivation/properties/version
+      - name: build
+        schema: "https://benchhand.dev/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/FlowConditionActivation/properties/build
+      - name: requirements
+        schema: "https://benchhand.dev/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/FlowConditionActivation/properties/requirements
+      - name: decisions
+        schema: "https://benchhand.dev/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/FlowConditionActivation/properties/decisions
+      - name: rules
+        schema: "https://benchhand.dev/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/FlowConditionActivation/properties/rules
+    omit: []

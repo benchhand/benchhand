@@ -21,10 +21,10 @@ import pytest
 from benchhand_contracts.models.record.policy_schema import Rigor
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
-from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.policy import PolicyService, RigorChange
 from benchhand_core.record import documents, store
 from flow.conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
+from flow.legacy_loader import load_flow
 from record_support import convert
 
 from .conftest import LAMP_ARM_HW

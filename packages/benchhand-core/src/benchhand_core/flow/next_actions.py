@@ -103,12 +103,12 @@ from pydantic import ValidationError
 
 from benchhand_core.flow.activation import FULL_CHECK_BUNDLE, GateContext, commitment_states
 from benchhand_core.flow.decision_request import CHECKS_TOOL, GUIDE_TOOL, TRANSITION_TOOL
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.findings import STAGE_UNAPPROVED
 from benchhand_core.flow.gates import STAGES, DerivedGate, effective_gate_decisions, judged_on
 from benchhand_core.flow.items import Membership, RecordItem
-from benchhand_core.flow.locate import YamlLocator, compose
 from benchhand_core.flow.migration import migrated_gate_approvals
+from benchhand_core.gateflow.definition import LoadedFlow
+from benchhand_core.gateflow.locate import YamlLocator, compose
 from benchhand_core.record import documents
 from benchhand_core.record.finding import error, pointer
 from benchhand_core.record.formats import FRONT_MATTER, FormatError

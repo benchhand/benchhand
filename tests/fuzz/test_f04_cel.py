@@ -77,6 +77,7 @@ def copies(tmp_path: Path, seed_project: Path) -> ProjectCopies:
 
 def test_every_packaged_scope_is_a_cell_of_its_own() -> None:
     assert sorted(SCOPES) == [
+        "flow.condition",
         "flow.edge",
         "flow.gate",
         "flow.reapproval_scope",
@@ -88,7 +89,7 @@ def test_every_packaged_scope_is_a_cell_of_its_own() -> None:
         "rule_list.fidelity",
         "rule_list.rigor",
     ]
-    assert len(set(EXPRESSION_CELLS)) == 10
+    assert len(set(EXPRESSION_CELLS)) == 11
 
 
 # Seeds: each scope's valid seed and invalid variant, and the rule lists' (FR-029)
@@ -131,7 +132,12 @@ def seed_evaluation(scope: Scope, path: str, value: str) -> tuple[str, Any]:
 
 
 def test_the_scopes_f4_evaluates_are_those_whose_contract_gives_example_activations() -> None:
-    assert sorted(EVALUATED) == ["part.design_parameters", "rule_list.dispatch", "rule_list.fidelity"]
+    assert sorted(EVALUATED) == [
+        "flow.condition",
+        "part.design_parameters",
+        "rule_list.dispatch",
+        "rule_list.fidelity",
+    ]
 
 
 @pytest.mark.parametrize("scope", EVALUATED.values(), ids=list(EVALUATED))

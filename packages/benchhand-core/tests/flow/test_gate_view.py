@@ -41,12 +41,12 @@ from benchhand_core.flow.decision_request import (
     view_for_request,
 )
 from benchhand_core.flow.decision_writer import GateDecisionError
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.gate_view import build_listing
 from benchhand_core.flow.item_states import item_states
 from benchhand_core.flow.listing import DIFF_CAP, Listing
 from benchhand_core.flow.snapshot import Sealed, mismatched_paths, sealed_snapshot
 from benchhand_core.flow.unconfirmed import current_unconfirmed_items
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record.model import Record
 from record.evidence.conftest import build_legacy as build
 from record.evidence.conftest import snapshot

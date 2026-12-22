@@ -60,7 +60,7 @@ class OmittedField(ContractModel):
 
 class ScopeSlot(Enum):
     """
-    The slot a scope types. Each standalone slot's output type is bool. Each rule-list slot, checks_by_iteration, dispatch, fidelity and rigor, has its kind's output type (flow/rules)
+    The slot a scope types. Each standalone slot's output type is bool, flow_condition (a condition of flow.toml) included. Each rule-list slot, checks_by_iteration, dispatch, fidelity and rigor, has its kind's output type (flow/rules)
     """
 
     gate_requirement = "gate_requirement"
@@ -73,6 +73,7 @@ class ScopeSlot(Enum):
     fidelity = "fidelity"
     rigor = "rigor"
     design_parameters = "design_parameters"
+    flow_condition = "flow_condition"
 
 
 class ProfileSettings(ContractModel):

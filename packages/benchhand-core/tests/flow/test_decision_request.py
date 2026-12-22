@@ -30,13 +30,14 @@ from benchhand_core.flow.decision_request import (
     view_for_request,
 )
 from benchhand_core.flow.decision_writer import FlowDecisionWriter, GateDecisionError, declared_edges
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.listing import Listing
-from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.policy import GateMode, PolicyService, Source, asks_user_by_gate
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record import documents, store
 from benchhand_core.record.model import Decision, as_json
 from benchhand_core.record.validate import validate
+
+from flow.legacy_loader import load_flow
 
 from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
 

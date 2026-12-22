@@ -51,8 +51,9 @@ type ScopeDeclaration struct {
 
 // ScopeSlot is cel/scope.schema.json#/$defs/ScopeSlot.
 //
-// The slot a scope types. Each standalone slot's output type is bool. Each rule-list slot,
-// checks_by_iteration, dispatch, fidelity and rigor, has its kind's output type (flow/rules)
+// The slot a scope types. Each standalone slot's output type is bool, flow_condition (a condition of
+// flow.toml) included. Each rule-list slot, checks_by_iteration, dispatch, fidelity and rigor, has its kind's
+// output type (flow/rules)
 type ScopeSlot string
 
 // The values of ScopeSlot.
@@ -67,6 +68,7 @@ const (
 	ScopeSlotFidelity              ScopeSlot = "fidelity"
 	ScopeSlotRigor                 ScopeSlot = "rigor"
 	ScopeSlotDesignParameters      ScopeSlot = "design_parameters"
+	ScopeSlotFlowCondition         ScopeSlot = "flow_condition"
 )
 
 // ScopeVariable is cel/scope.schema.json#/$defs/ScopeVariable.

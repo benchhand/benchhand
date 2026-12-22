@@ -20,7 +20,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
     BundleManifest,
 )
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
-from benchhand_core.flow import loader
+from benchhand_core.flow import findings
 from benchhand_core.flow.expected import (
     ISSUE_ACT,
     BundleRow,
@@ -32,7 +32,8 @@ from benchhand_core.flow.expected import (
     match_expected,
     pinned_evidence,
 )
-from benchhand_core.flow.loader import load_flow
+
+from flow.legacy_loader import load_flow
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
 
@@ -206,7 +207,7 @@ def test_a_retained_full_sweep_failure_counts_whatever_the_profile_maps(hybrid_f
     load = load_flow(
         flow_source(hybrid_folder), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(hybrid_folder)
     )
-    assert [issue.code for issue in load.issues] == [loader.FULL_SWEEP_REMAPPED]
+    assert [issue.code for issue in load.issues] == [findings.FULL_SWEEP_REMAPPED]
 
     failed = _sweep("motion/v4/sweep-1", _row(ResultOutcome.fail))
     rerun = _sweep("motion/v4/sweep-2")
