@@ -165,7 +165,15 @@ class FakeKernel:
         operation = input_value["operation"]
         if self.refuse is not None:
             return self._refused(operation)
-        values, artifacts = getattr(self, f"_{operation}")(input_value)
+        answer = {
+            "measure": self._measure,
+            "section": self._section,
+            "mass_props": self._mass_props,
+            "interference": self._interference,
+            "inspect": self._inspect,
+            "step_query": self._step_query,
+        }[operation]
+        values, artifacts = answer(input_value)
         output = {"operation": operation, "kernel": KERNEL, "values": values}
         return self._reply("pass", output, artifacts)
 
