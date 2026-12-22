@@ -5,7 +5,9 @@ material = "brass"
 finish = "Cleaned"
 mass_target_g = 6.7
 # No manufacturer, mpn or supplier: the reference found no catalogue part that meets the requirement (see README.md).
+# So the sourcing is unresolved, in the reference's words, and serves no requirement of requirements.toml.
 designation = "Heat-set insert, brass, thread M10x1-6H, L 12.7, OD 12.6 (no catalogue part identified)"
+sourcing = { status = "unresolved", reason = "no catalogue M10x1 heat-set insert found; searched In-saiL, Tappex (Bossard), KerbKonus, Böllhoff, SPIROL, PEM, McMaster-Carr, E-Z LOK, ruthex and CNC Kitchen on 2026-11-18" }
 model = "model.py"
 
 [parameters]

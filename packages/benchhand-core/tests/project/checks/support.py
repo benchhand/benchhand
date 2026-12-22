@@ -14,20 +14,32 @@ from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_core.project.checks.run import check_project
 
 LAMP = Path(__file__).resolve().parents[5] / "tests" / "fixtures" / "lamp-fdm"
+LMP_0010 = "parts/LMP-0010/part.toml"
 SOURCED = 'finish = "Cleaned"\nmanufacturer = "Acme Inserts"\nmpn = "HS-M10-12"\n'
 
 
 def lamp(tmp_path: Path) -> Path:
-    """A copy of the lamp-fdm fixture. LMP-0010 is left as the fixture has it: not orderable."""
+    """A copy of the lamp-fdm fixture. LMP-0010 is left as the fixture has it: its sourcing is unresolved."""
     root = tmp_path / "lamp"
     shutil.copytree(LAMP, root)
     return root
 
 
-def orderable_lamp(tmp_path: Path) -> Path:
-    """The lamp with LMP-0010 given a manufacturer and an mpn, so no save check has a finding."""
+def unsourced_lamp(tmp_path: Path) -> Path:
+    """The lamp with the ``sourcing`` line of LMP-0010 removed: a bought part that states nothing of its gap."""
     root = lamp(tmp_path)
-    edit(root, "parts/LMP-0010/part.toml", 'finish = "Cleaned"\n', SOURCED)
+    file = root / LMP_0010
+    lines = file.read_text(encoding="utf-8").splitlines(keepends=True)
+    stated = [line for line in lines if line.startswith("sourcing = ")]
+    assert len(stated) == 1, stated
+    file.write_text("".join(line for line in lines if line not in stated), encoding="utf-8")
+    return root
+
+
+def orderable_lamp(tmp_path: Path) -> Path:
+    """The unsourced lamp with LMP-0010 given a manufacturer and an mpn, so no save check has a finding."""
+    root = unsourced_lamp(tmp_path)
+    edit(root, LMP_0010, 'finish = "Cleaned"\n', SOURCED)
     return root
 
 

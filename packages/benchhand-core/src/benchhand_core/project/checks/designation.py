@@ -7,7 +7,7 @@
 The rules are today's eligibility rules of ``record/rules/bom.py``, read over the designation's text: a designation
 names a part standard and its size (``DIN 471 5x0.6``, ``ISO 4762 M4x20``); a feature standard alone (``ISO 965``,
 a thread or a fit) names no part; a threaded fastener's size is a thread designation; and a length is part of the
-designation, except for the nuts and washers that have none."""
+designation, except for the nuts and washers that have none, and every dimension after an ``x`` is positive."""
 
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ _DESIGNATION = re.compile(
     rf"(?<![A-Za-z])(?P<bodies>(?:{_BODY})(?:[ /]+(?:{_BODY}))*)\s+(?P<number>{_NUMBER})"
     rf"(?:(?:\s*[-\u2013\u2014]\s*|\s+)(?P<size>{_SIZE})|\s+(?:[-\u2013\u2014]\s+)?(?P<bare>{_BARE}))"
 )
-_LENGTH = re.compile(r"[x\u00d7]")
+_LENGTH = re.compile(r"[x\u00d7]\s*(\d+(?:\.\d+)?)")
 
 
 def _listed(bodies: str, number: str, entries: tuple[tuple[str, ...], ...]) -> bool:
@@ -92,6 +92,9 @@ def designation_problem(designation: str) -> str | None:
     size = match["size"] or match["bare"]
     if _listed(bodies, number, _THREADED) and _THREAD_SIZE.match(size) is None:
         return f"size {size!r} is not a thread designation for {standard}"
-    if not _listed(bodies, number, _NO_LENGTH) and _LENGTH.search(size) is None:
+    lengths = _LENGTH.findall(size)
+    if not _listed(bodies, number, _NO_LENGTH) and not lengths:
         return f"{standard} needs a length, and only nuts and washers have none"
+    if any(float(each) <= 0 for each in lengths):
+        return f"size {size!r} has a dimension that isn't positive"
     return None

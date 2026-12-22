@@ -17,15 +17,17 @@ from benchhand_core.project.load import part_file
 def sourcing_issues(pn: str, part: PartFile) -> list[Issue]:
     """What the sourcing of the bought part ``pn`` lacks. A made or existing part has none to check.
 
-    A part is orderable by its manufacturer's ``mpn``, or by a ``designation`` that names a commodity item. A part
-    that states ``sourcing`` says it is not orderable yet (``unresolved``) or is ordered against its own drawing
-    (``to_drawing``), and its designation text is then no more than a description."""
+    A part is orderable by its ``manufacturer`` with that manufacturer's ``mpn``, which any distributor sells, or by
+    a ``designation`` that names a commodity item. ``supplier`` is optional and independent of both, so it sources
+    nothing on its own, and a ``manufacturer`` without an ``mpn`` names no item (design-v8.7 §2, lead decision
+    2026-12-22). A part that states ``sourcing`` says it is not orderable yet (``unresolved``) or is ordered against
+    its own drawing (``to_drawing``), and its designation text is then no more than a description."""
     if part.supply is not PartSupply.buy:
         return []
     path = part_file(pn)
     if part.sourcing is not None:
         return _stated(pn, part, path)
-    if part.mpn:
+    if part.manufacturer and part.mpn:
         return []
     found: list[Issue] = []
     if part.designation:
@@ -41,7 +43,7 @@ def sourcing_issues(pn: str, part: PartFile) -> list[Issue]:
                 subject=pn,
             )
         )
-    message = f"{pn} is a bought part with no manufacturer part number and no eligible designation"
+    message = f"{pn} is a bought part with no manufacturer and mpn and no eligible designation"
     found.append(issue(FAIL, "part.sourcing_missing", path, message, subject=pn))
     return found
 

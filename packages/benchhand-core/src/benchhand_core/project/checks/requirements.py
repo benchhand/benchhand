@@ -57,19 +57,19 @@ def _at(req_id: str, *steps: str | int) -> FindingFields:
 
 
 def _pair_issues(req_id: str, requirement: ProjectRequirement) -> list[Issue]:
-    """A pair whose check doesn't establish the requirement's quantity is a mismatch."""
-    if requirement.quantity is None:
-        return []
+    """A pair whose check has no declared quantity is ``unknown``, with or without the requirement's quantity. A pair
+    whose check doesn't establish the requirement's quantity is a mismatch; with no quantity there is nothing to
+    mismatch, and nothing measured either."""
     found: list[Issue] = []
     for index, pair in enumerate(requirement.verified_by or []):
         at = _at(req_id, "verified_by", index)
-        if pair.check in ESTABLISHES_NOTHING or pair.check in ESTABLISHES:
-            if ESTABLISHES.get(pair.check) != requirement.quantity:
-                message = f"{req_id}: {pair.check} doesn't establish {requirement.quantity}"
-                found.append(issue(FAIL, "requirement.check_mismatch", REQUIREMENTS_FILE, message, **at))
-        else:
-            message = f"{req_id}: no declared quantity for {pair.check}, so its link to {requirement.quantity} is unproven"
+        if pair.check not in ESTABLISHES_NOTHING and pair.check not in ESTABLISHES:
+            wanted = requirement.quantity or "the requirement"
+            message = f"{req_id}: no declared quantity for {pair.check}, so its link to {wanted} is unproven"
             found.append(issue(UNKNOWN, "requirement.check_unknown", REQUIREMENTS_FILE, message, **at))
+        elif requirement.quantity is not None and ESTABLISHES.get(pair.check) != requirement.quantity:
+            message = f"{req_id}: {pair.check} doesn't establish {requirement.quantity}"
+            found.append(issue(FAIL, "requirement.check_mismatch", REQUIREMENTS_FILE, message, **at))
     return found
 
 

@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The bought-part rule of the ``references`` check (design-v8.7 §2; INV-3): a bought part needs a manufacturer part
-number or a designation that names a commodity item. Ports the cases of ``KT/record/test_record_bom_commodity.py``
+"""The bought-part rule of the ``references`` check (design-v8.7 §2; INV-3): a bought part needs a manufacturer with
+its mpn, or a designation that names a commodity item. ``supplier`` is optional and independent (lead decision
+2026-12-22), so it sources nothing on its own. Ports the cases of ``KT/record/test_record_bom_commodity.py``
 that survive, over a designation's text in place of its structured fields."""
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from .support import edit, findings, lamp, save_checks
+from .support import edit, findings, save_checks, unsourced_lamp
 
 PART = "parts/LMP-0010/part.toml"
 DESCRIPTION = 'designation = "Heat-set insert, brass, thread M10x1-6H, L 12.7, OD 12.6 (no catalogue part identified)"\n'
@@ -20,7 +21,7 @@ DESCRIPTION = 'designation = "Heat-set insert, brass, thread M10x1-6H, L 12.7, O
 
 def sourced_as(tmp_path: Path, lines: str) -> list[tuple[str, str, str | None]]:
     """The references findings of LMP-0010 once its sourcing is ``lines``."""
-    root = lamp(tmp_path)
+    root = unsourced_lamp(tmp_path)
     edit(root, PART, DESCRIPTION, lines)
     return findings(save_checks(root)["references"])
 
@@ -31,8 +32,17 @@ def test_a_bought_part_with_only_a_supplier_is_sourcing_missing(tmp_path: Path) 
     ]
 
 
-def test_a_manufacturer_and_mpn_make_a_part_orderable(tmp_path: Path) -> None:
+def test_a_manufacturer_and_mpn_make_a_part_orderable_with_no_supplier(tmp_path: Path) -> None:
     assert sourced_as(tmp_path, 'manufacturer = "Acme"\nmpn = "HS-M10-12"\n') == []
+
+
+@pytest.mark.parametrize(
+    "lines",
+    ['manufacturer = "Acme"\n', 'manufacturer = "Acme"\nsupplier = "Acme Fasteners"\n'],
+    ids=["manufacturer", "manufacturer-and-supplier"],
+)
+def test_a_manufacturer_without_an_mpn_is_sourcing_missing(tmp_path: Path, lines: str) -> None:
+    assert sourced_as(tmp_path, lines) == [("fail", "part.sourcing_missing", "LMP-0010")]
 
 
 @pytest.mark.parametrize(
@@ -56,6 +66,7 @@ def test_an_eligible_designation_passes(tmp_path: Path, designation: str) -> Non
         "DIN EN ISO 965-1 M6",
         "ISO 286-2",
         "ISO 8734 6",  # a dowel needs its length
+        "ISO 8734 6x0",  # and a length that is positive
         "ISO 4762 M4",  # so does a screw
         "ISO 4762 8.8",  # a property class is no thread size
         "Heat-set insert, brass",  # names no standard
