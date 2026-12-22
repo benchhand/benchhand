@@ -27,7 +27,7 @@ import tempfile
 import textwrap
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import IO, Any, cast
@@ -297,6 +297,19 @@ SLEEPS = [sys.executable, "-c", "import time; time.sleep(60)"]
 def params_in(folder: Path) -> HookParamsBase:
     return HookParamsBase.model_validate(
         {"projectRoot": str(folder), "outDir": str(folder / "out"), "input": {}}
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_cleanup_thread_outlives_its_test() -> Iterator[None]:
+    """``end_jobs`` leaves its cleanup thread running when a stalled removal outlasts the deadline. That thread looks up
+    the runner's ``time`` and ``remove_scratch`` when it resumes, so one left running into a later test would call that
+    test's replacements and add its own calls to the later test's record. Each test waits for its threads to end."""
+    yield
+    wait_until(
+        lambda: not any(each.name == "freecad-job-cleanup" for each in threading.enumerate()),
+        30,
+        what="the exit's cleanup thread to end",
     )
 
 
