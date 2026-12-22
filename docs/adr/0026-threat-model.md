@@ -119,7 +119,7 @@ The earlier text, kept as history:
 
 Owner-decided, 2026-12-22 (design v8.3, O1 (a)); [ADR-0032](0032-git-store-and-project-format.md) records the design. It changes decision 2's bullets on writes, reads and the lock, and cut 5:
 
-- **Writes.** Git objects and refs replace the record transaction's journal. Objects are synced before a ref names them, and each ref change is synced before the reply. Every file an editor or git may touch is written by a write plan or the one-path write, which classifies the path by its current bytes, never overwrites an editor's save, and keeps every displaced file under `.benchhand/recovered/`. `write_atomic` stays only for benchhand's own files under `.benchhand/`.
+- **Writes.** Git objects and refs replace the record transaction's journal. Objects are synced before a ref names them, and each ref change is synced before the reply. Every file an editor or git may touch is written by a write plan or the one-path write, which classifies the path by its current bytes, never overwrites an editor's save, and keeps every displaced file under `.benchhand/recovered/` (for the machine library, `~/.config/benchhand/recovered/`). `write_atomic` stays only for benchhand's own files under `.benchhand/`.
 - **Reads.** A reader resolves refs to OIDs once and reads immutable trees, so it takes no lock and needs no generation check.
 - **The lock (cut 5).** The one project lock moves to `<git-common-dir>/benchhand/<project-id>.lock`, so two worktrees of one project share it. The wait stays bounded, at 10 s. It binds benchhand processes only. Git and editors don't take it, so every write to a path they may touch goes through a write plan or the one-path write, and every ref change is create-only or a matching update.
 

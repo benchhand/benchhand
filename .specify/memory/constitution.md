@@ -4,7 +4,7 @@ Sync Impact Report (2026-12-22, bead bhn-yxm1r.1)
   them are removed). The owner approved the amendments on 2026-12-22 (design v8.3, O1 (a), with
   the answers to O3, O11 and O18). ADR-0032 records the decisions behind them.
 - Modified principles:
-  - III. Every Integration Is a Provider -> III. Kernels and the CAD Application Are Providers:
+  - III. Every Integration Is a Provider -> III. Provider Boundaries and Core Modules:
     process checks over measured data and the version store (the project's git repo through
     libgit2) are core modules, and a GPL library with a linking exception MAY be imported.
   - IV. The Flow Is Data, the Rules Are CEL, and Gates Guide: the stage graph is `flow.toml`, every
@@ -62,7 +62,7 @@ Sync Impact Report (2026-12-22, bead bhn-yxm1r.1)
 - A contract change MUST follow `docs/contract/versioning.md`, with a version bump and a
   migration note when it changes a shape.
 
-### III. Kernels and the CAD Application Are Providers
+### III. Provider Boundaries and Core Modules
 
 - Kernels, the CAD application, solvers and the renderer sit behind providers. Process checks
   over measured data, and the version store (the project's git repo through libgit2), are core
