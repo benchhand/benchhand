@@ -1,16 +1,38 @@
 <!--
-Sync Impact Report (2026-12-21, bead bhn-ci0qo)
-- Version change: 1.1.0 to 1.2.0 (MINOR: two principles materially expanded).
+Sync Impact Report (2026-12-22, bead bhn-yxm1r.1)
+- Version change: 1.2.0 to 2.0.0 (MAJOR: principles III, IV, V and VI are redefined, and parts of
+  them are removed). The owner approved the amendments on 2026-12-22 (design v8.3, O1 (a), with
+  the answers to O3, O11 and O18). ADR-0032 records the decisions behind them.
 - Modified principles:
-  - VIII. Rewrite to the Prototype's Behaviour: port the reference/ cases that guard distinct,
-    supported behaviour. A case that doesn't apply is covered by an existing test or has a recorded
-    reason.
-  - IX. Tests Test Real Behaviour: static invariants are verified by review or a static check.
-    Distinct behaviours are tested where observable, one case per distinct behaviour.
+  - III. Every Integration Is a Provider -> III. Provider Boundaries and Core Modules:
+    process checks over measured data and the version store (the project's git repo through
+    libgit2) are core modules, and a GPL library with a linking exception MAY be imported.
+  - IV. The Flow Is Data, the Rules Are CEL, and Gates Guide: the stage graph is `flow.toml`, every
+    gate is advisory, a loop back records a `proposed` decision, a decision is accepted or rejected
+    only with the user's approval, and the release approval is the only step that blocks. Removed:
+    `flow.transition` as the only move, gate decisions, the freeze gate, gate modes, the stage check
+    on tools and scoped reapproval (ADR-0019).
+  - V. Results Are Honest: the freeze rule is replaced by the release rule, with waivers per
+    (check, subject) (O11 (a)).
+  - VI. The Record Is the Truth; Derived State Is Disposable: the project folder's TOML and
+    Markdown, write-once version tags, builds keyed by their version's commit. Removed: `design/`,
+    `.benchhand/sealed/`, `releases/<REV>/`, `state.sqlite`, main-line sealing and approval
+    fingerprints (ADR-0023).
+  - VIII. Rewrite to the Prototype's Behaviour: parity is per supported behaviour, from the M1.2
+    inventory, and the golden run is the M5.6 journey on `lamp-fdm`.
+- Modified sections: Technology and Quality Constraints, feature flags: `flags.json`, in flagd JSON.
 - Added sections: none. Removed sections: none.
-- Dependent text amended on 2026-12-21 (matrix wording, history left intact): specs 001, 003, 005,
-  008, 009, 010 and 011, in each spec's own Success Criteria, requirements or scenarios.
-- Follow-up TODOs: none.
+- Pending, not approved: principle I. Only if the owner answers O4 (b), principle I gains "The CLI
+  MAY expose a mutating command only as a thin adapter over the MCP tool body, with the same checks
+  and results." O4 is open, so principle I is unchanged. ADR-0001 carries the same pending note.
+- Dependent text not amended here: specs 001 to 017 and docs/design-plan.md sections 5, 7 and the
+  storage layout still describe `flow.yaml`, gate modes, sealing and `design/`. Each bead that
+  replaces the code changes its spec text in the same PR (Development Workflow, Superseding
+  decisions). Templates: no change; the plan template reads the principles at run time.
+- Follow-up TODOs: `packages/benchhand/src/benchhand/flags.yaml` stays until the bead that moves
+  the flags to `flags.json` lands (design v8.3, section 13). The `store`, `renderer`, `solver` and
+  `collision` kinds in `contracts/provider/protocol.tsp` are removed or reserved in a later
+  contract change (ADR-0006 amendment).
 -->
 
 # benchhand Constitution
@@ -40,28 +62,32 @@ Sync Impact Report (2026-12-21, bead bhn-ci0qo)
 - A contract change MUST follow `docs/contract/versioning.md`, with a version bump and a
   migration note when it changes a shape.
 
-### III. Every Integration Is a Provider
+### III. Provider Boundaries and Core Modules
 
-- Kernels, the CAD application, solvers, the renderer, process checks, part sources, artifact
-  storage and policy MUST sit behind a provider interface (ADR-0006).
+- Kernels, the CAD application, solvers and the renderer sit behind providers. Process checks
+  over measured data, and the version store (the project's git repo through libgit2), are core
+  modules (ADR-0006, ADR-0032; owner, 2026-12-22).
 - Providers MUST run out of process over the provider protocol, JSON-RPC 2.0 over stdio, each in
   its own environment (ADR-0013).
 - The core MUST NOT import a CAD kernel or FreeCAD.
 - GPL and AGPL tools MUST run only as separate processes or containers, never imported
-  (RULE-44).
+  (RULE-44). A GPL library with a linking exception MAY be imported (owner, 2026-12-22).
 
 ### IV. The Flow Is Data, the Rules Are CEL, and Gates Guide
 
-- The stage and gate graph MUST be data in `flow.yaml`. Every condition in it MUST be CEL,
-  compiled and checked before load (ADR-0014, ADR-0020).
-- Gates steer the standard process. They are not a security control (ADR-0003).
-- A stage moves only through `flow.transition`. A gate's approval MUST be recorded in its decision
-  record, which names the transition it approves (RULE-35).
-- Design freeze and release MUST always need the user's explicit approval. A policy that sets
-  either gate to `auto` MUST be refused when it loads (owner, 2026-11-28).
-- Building and checking MAY run at any stage. Tools that seal, freeze or release MUST be
-  checked against the stage (owner, 2026-11-28).
-- A design change MUST reopen only the approvals it touches (ADR-0019).
+- The stage graph MUST be data in `flow.toml`: its stages, and its transitions with CEL conditions
+  checked before load (ADR-0014, ADR-0020). The checks per milestone (save, build, release) are
+  data in the same file.
+- Every gate is advisory. A condition that fails warns and returns the next action, and never
+  blocks a move, a save, a build or a release.
+- The agent or the user MAY move back to any earlier stage at any time, and the move MUST record
+  its reason as a `proposed` decision.
+- A decision MUST become `accepted` or `rejected` only with the user's approval, bound to that
+  decision's bytes; the agent writes only `proposed`.
+- A release always needs the user's explicit approval, bound to the version and build it
+  releases, and that approval is the only step that blocks.
+- Gates guide; they aren't a security control (ADR-0003). Written for O3 and O18 as answered on
+  2026-12-22 (ADR-0032).
 
 ### V. Results Are Honest
 
@@ -72,20 +98,19 @@ Sync Impact Report (2026-12-21, bead bhn-ci0qo)
 - An aggregate of passes and not-assessed checks MUST report not_assessed, never pass (RULE-34).
 - A result's first finding MUST be its first actionable one, with its subject and `path:line`
   (owner, 2026-11-28).
-- A freeze MUST carry the evidence digest, and MUST be refused when the evidence assessment
-  refuses (owner, 2026-11-28).
+- A release MUST carry the zip's sha256, the build commit and the approval, and MUST be refused
+  while an applicable check is unknown and not waived. A person waives an unknown per (check,
+  subject) with a reason, and the release MUST list each waiver (O11 (a), owner, 2026-12-22).
 - A gate that counts findings MUST also fail when a document it needs wasn't read or a check
   was skipped. What a gate didn't read never counts as clean (owner, 2026-12-20; spec 006 retro).
 
 ### VI. The Record Is the Truth; Derived State Is Disposable
 
-- The authored record MUST live in `design/`, sealed output in `.benchhand/sealed/`, and
-  deliverables in `releases/<REV>/` (ADR-0023).
-- `state.sqlite` and every cache MUST NOT hold the only copy of anything that matters. Deleting
-  them MUST lose no work.
-- A sealed version MUST be immutable. Versions MUST be sealed on the main line only.
-- Each sealed artifact MUST be content-addressed by its sha256, and the record MUST state each
-  approval's fingerprint.
+- The authored record is the project folder's TOML and Markdown.
+- A version is a write-once tag on a git commit; a build is a commit keyed by its version's
+  commit.
+- Caches, drafts and `jobs.sqlite` never hold the only copy of anything that matters (owner,
+  2026-12-22; ADR-0032).
 
 ### VII. STEP AP242 Is the Primary Exchange Format
 
@@ -106,7 +131,8 @@ Sync Impact Report (2026-12-21, bead bhn-ci0qo)
   register's design rules are binding product rules.
 - `release.toml` `reference_commit` MUST record the last prototype commit reflected here.
   `just reference-changes` lists what landed after it (ADR-0015).
-- The repo swap MUST wait until benchhand-next matches the prototype on the golden end-to-end run.
+- Parity is per supported behaviour, from the M1.2 inventory. The golden run is the M5.6 journey
+  on `lamp-fdm` (owner, 2026-12-22).
 
 ### IX. Tests Test Real Behaviour
 
@@ -142,7 +168,7 @@ Sync Impact Report (2026-12-21, bead bhn-ci0qo)
 - **FreeCAD:** each release lists its supported FreeCAD versions in `freecad-versions.toml`,
   and only those are supported (ADR-0005).
 - **Feature flags:** new behaviour that is not ready ships behind an OpenFeature flag in
-  `packages/benchhand/src/benchhand/flags.yaml`, off by default. Only the CLI or server edge
+  `packages/benchhand/src/benchhand/flags.json`, in flagd JSON, off by default. Only the CLI or server edge
   evaluates a flag, once per run. Each flag names its owner and removal date.
 - **The full check:** `just check` MUST pass before a commit is merged into `main`.
 
@@ -182,4 +208,4 @@ Sync Impact Report (2026-12-21, bead bhn-ci0qo)
   Complexity Tracking table.
 - Reviews check each change against these principles. A violation is a blocking finding.
 
-**Version**: 1.2.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-12-21
+**Version**: 2.0.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-12-22

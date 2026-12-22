@@ -1,6 +1,6 @@
 # ADR-0026: Threat model: honest mistakes, crashes, bugs and ordinary concurrent edits
 
-Status: accepted 2026-12-06, owner-decided. Source: the owner's direction and clarification of 2026-12-06 on the security cut (epic `bhn-5wqf`), and the lead's cut plan with its binding rulings. It applies D3 of [the plan](../design-plan.md) to storage, providers, settings and diagnostics. It supersedes parts of [ADR-0020](0020-cel-rule-pipeline.md), [ADR-0023](0023-storage-layout.md) and [ADR-0024](0024-settings-tunable-limits.md), as decision 7 lists. Amended 2026-12-16, owner-decided: a gate re-hashes the sealed inputs it credits when it reads them (see the amendment).
+Status: accepted 2026-12-06, owner-decided. Source: the owner's direction and clarification of 2026-12-06 on the security cut (epic `bhn-5wqf`), and the lead's cut plan with its binding rulings. It applies D3 of [the plan](../design-plan.md) to storage, providers, settings and diagnostics. It supersedes parts of [ADR-0020](0020-cel-rule-pipeline.md), [ADR-0023](0023-storage-layout.md) and [ADR-0024](0024-settings-tunable-limits.md), as decision 7 lists. Amended 2026-12-16, owner-decided: a gate re-hashes the sealed inputs it credits when it reads them (see the amendment). Amended 2026-12-22 by [ADR-0032](0032-git-store-and-project-format.md): decision 2's write, read and lock bullets and cut 5 (see the amendment of that date).
 
 ## Context
 
@@ -25,9 +25,9 @@ PR #207, unmerged, holds the number ADR-0025, for protected ancestry. It closes 
 
 1. **The model.** benchhand defends against honest mistakes, crashes, bugs and ordinary concurrent edits. Examples: an agent that skips a step, a process killed mid-write, a full disk, a malformed or oversized file, an editor that saves while the server writes, and two server processes on one project. It doesn't defend against other local users, files tampered with on purpose, a hostile provider, a modified git or a compromised supply chain.
 2. **What stays.** Common practice that keeps the CAD workflow resilient:
-   - atomic writes (a temp file, fsync, rename, then a folder fsync) and the record transaction's journal, so a crash leaves a save whole or absent;
-   - coherent reads: a reader of several record files checks the transaction generation before and after, and reads again once;
-   - one project lock, an exclusive `flock` on `.benchhand/lock` with a bounded wait, held by every mutating step and never by a CAD run or an ordinary reader. Superseded by security cut S26 (bead bhn-5wqf.26): there is no exception now, because the settler is deleted. History: the one exception was legacy recovery: while legacy flow state existed, the first flow read ran the locked settler first (cut 4), and if recovery couldn't run it refused rather than serve unsettled state;
+   - atomic writes (a temp file, fsync, rename, then a folder fsync) and the record transaction's journal, so a crash leaves a save whole or absent. Amended 2026-12-22 by ADR-0032: write plans and the one-path write replace the journal;
+   - coherent reads: a reader of several record files checks the transaction generation before and after, and reads again once. Amended 2026-12-22 by ADR-0032: readers read immutable git trees;
+   - one project lock, an exclusive `flock` on `.benchhand/lock` with a bounded wait, held by every mutating step and never by a CAD run or an ordinary reader. Amended 2026-12-22 by ADR-0032: the lock is in git's common dir. Superseded by security cut S26 (bead bhn-5wqf.26): there is no exception now, because the settler is deleted. History: the one exception was legacy recovery: while legacy flow state existed, the first flow read ran the locked settler first (cut 4), and if recovery couldn't run it refused rather than serve unsettled state;
    - containment of user-named paths: a path resolves inside its allowed root, or it is refused;
    - reads of regular files only, up to fixed caps, so a FIFO or a huge file can't hang a read or exhaust memory;
    - subprocesses run as argv, with no shell and with a timeout;
@@ -61,7 +61,7 @@ PR #207, unmerged, holds the number ADR-0025, for protected ancestry. It closes 
       History: Ordinary readers stay lock-free and work on read-only clones; the legacy settler of cut 4 is the one locked step a flow read can trigger.
    4. Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted. A flow read or write no longer looks at `.benchhand/flow/commits/`, and `flow.legacy_state_unresolved` and the two `flow.legacy_settled.*` notices are gone. A record with legacy `.benchhand/flow/commits/` state, or one whose settle was interrupted, must complete a successful flow write or read under `rc/v0.3.0-rc.3` before you upgrade past rc.3. Only rc.3 settles it: S13 (#263, `a7c0061b`) is in rc.3 and not in rc.2. A build after rc.3 doesn't read `.benchhand/flow/commits/` or settle anything, and it refuses an interrupted settle's journal entry as `record.transaction_unrecoverable`. The decision-id allocator no longer lists that folder either, so a leftover entry has no effect.
       History: Legacy flow state under `.benchhand/flow/commits/` is settled automatically, under the lock, on the first flow read or write. A state the settler can't decide refuses with `flow.legacy_state_unresolved` and a manual fix. The settler is deleted one release later.
-   5. The lock path is `.benchhand/lock` (decision 5).
+   5. The lock path is `.benchhand/lock` (decision 5). Amended 2026-12-22 by ADR-0032: the path is `<git-common-dir>/benchhand/<project-id>.lock`.
    6. GC skips an unreferenced object younger than 24 hours. That replaces pins and leases.
    7. A corrupt state database is moved aside, never deleted. A schema change never drops `jobs`.
    8. Fixed caps take today's defaults, with one exception: a single 4 MiB text-read cap serves record, flow and CEL source reads, in place of 1 MiB for flow files and 256 KiB for CEL sources. YAML is capped at depth 64 and 1,000 alias expansions, and a worker result at 8 MiB. `jobs.writer_wait_ms` and `jobs.writer_hold_ms` stay settings, because they bound waits.
@@ -114,3 +114,16 @@ The earlier text, kept as history:
 
 - **Decision 3, tamper and identity proofs:** "held-folder walks, inode and file-identity re-checks, digest re-checks on read, folder chains synced from the root, and `SafeRoot`, `ProjectAnchor` and `StateAnchor`."
 - **Consequences:** "A sealed file that bit-rots or is edited by hand is credited until `version.verify` runs or a release recomputes the acceptance digest. The freeze-to-release digest still catches every change to cited evidence."
+
+## Amendment, 2026-12-22
+
+Owner-decided, 2026-12-22 (design v8.3, O1 (a)); [ADR-0032](0032-git-store-and-project-format.md) records the design. It changes decision 2's bullets on writes, reads and the lock, and cut 5:
+
+- **Writes.** Git objects and refs replace the record transaction's journal. Objects are synced before a ref names them, and each ref change is synced before the reply. Every file an editor or git may touch is written by a write plan or the one-path write, which classifies the path by its current bytes, never overwrites an editor's save, and keeps every displaced file under `.benchhand/recovered/` (for the machine library, `~/.config/benchhand/recovered/`). `write_atomic` stays only for benchhand's own files under `.benchhand/`.
+- **Reads.** A reader resolves refs to OIDs once and reads immutable trees, so it takes no lock and needs no generation check.
+- **The lock (cut 5).** The one project lock moves to `<git-common-dir>/benchhand/<project-id>.lock`, so two worktrees of one project share it. The wait stays bounded, at 10 s. It binds benchhand processes only. Git and editors don't take it, so every write to a path they may touch goes through a write plan or the one-path write, and every ref change is create-only or a matching update.
+
+The one project lock, the 24-hour GC grace (cut 6) and the steering rule (decision 4) stand. The earlier text, kept as history:
+
+- **Cut 5:** "The lock path is `.benchhand/lock` (decision 5)."
+- **Decision 2:** the bullets on atomic writes with the record transaction's journal, coherent reads by the transaction generation, and one project lock on `.benchhand/lock`, as written above.

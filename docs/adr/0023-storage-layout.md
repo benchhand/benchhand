@@ -1,6 +1,6 @@
 # ADR-0023: The project storage layout
 
-Status: accepted 2026-11-27, owner-decided. Source: the owner's answers of 2026-11-27 to the storage-layout study (bead `bhn-7pg`), which decide D-37 of the [CAD-libraries decision record](../design/cad-libraries-2026-11-27.md). It adds to sections 12a and Steps of [the plan](../design-plan.md), and to gain 5 of [the edit-loop design note](../design/edit-loop-performance.md). The code still uses `hw/` until bead `bhn-aef` renames it, and the per-job JSON store until bead `bhn-5qa` replaces it. Superseded in part by [ADR-0026](0026-threat-model.md) on 2026-12-06: decisions 5 and 7 and two consequences, as the amendment below records.
+Status: superseded by [ADR-0032](0032-git-store-and-project-format.md) on 2026-12-22; it was accepted 2026-11-27, owner-decided. Source: the owner's answers of 2026-11-27 to the storage-layout study (bead `bhn-7pg`), which decide D-37 of the [CAD-libraries decision record](../design/cad-libraries-2026-11-27.md). It adds to sections 12a and Steps of [the plan](../design-plan.md), and to gain 5 of [the edit-loop design note](../design/edit-loop-performance.md). The code still uses `hw/` until bead `bhn-aef` renames it, and the per-job JSON store until bead `bhn-5qa` replaces it. Superseded in part by [ADR-0026](0026-threat-model.md) on 2026-12-06: decisions 5 and 7 and two consequences, as the amendment below records.
 
 ## Context
 
@@ -107,3 +107,13 @@ The measurements were on one Apple M4 Pro with APFS. STEP byte equality across p
 - **Decision 5, the memo note:** "The fingerprint memo maps a file's path, size, modification time and inode to its sha256, to save rehashing within a session. Such a key can miss a same-size rewrite (IR-191), so a seal, a freeze and a release always hash the bytes."
 - **Decision 7:** "On start, a stale `.partial-<PID>` staging folder whose process is gone is removed."
 - **Consequences:** Phase 2 listed the `leases` table beside `jobs` and `objects_index`, and a sync folder's torn database read: "Because nothing in the file matters alone, a torn or deleted database costs a rebuild only."
+
+## Superseded, 2026-12-22
+
+Owner-decided, 2026-12-22 (design v8.3, O1 (a)). [ADR-0032](0032-git-store-and-project-format.md) replaces this record (design v8.3, sections 1 and 3):
+
+- The authored record is the project folder's TOML and Markdown, not `design/`.
+- A version is an annotated tag on a git commit in the project's repo, and a build is a commit keyed by its version's commit. `.benchhand/sealed/`, the object store `objects/` and `releases/<REV>/` go. Release zips go to `exports/`.
+- `state.sqlite` gives way to `.benchhand/jobs.sqlite`, which holds jobs only.
+
+The text above is kept as history.

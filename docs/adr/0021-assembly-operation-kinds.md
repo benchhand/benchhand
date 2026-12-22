@@ -1,6 +1,6 @@
 # ADR-0021: Assembly operation kinds
 
-Status: accepted 2026-11-27; the owner took the recommendation on all seven questions (`docs/phases/phase-2-assembly-kinds.md`, Owner decisions). Source: the design pass the owner asked for on 2026-11-27 (`docs/phases/phase-0-1.md`, Decided, item 2). The design, its alternatives and the evidence are in [`docs/phases/phase-2-assembly-kinds.md`](../phases/phase-2-assembly-kinds.md). It refines sections 12a and 12b of [the plan](../design-plan.md).
+Status: accepted 2026-11-27; the owner took the recommendation on all seven questions (`docs/phases/phase-2-assembly-kinds.md`, Owner decisions). Source: the design pass the owner asked for on 2026-11-27 (`docs/phases/phase-0-1.md`, Decided, item 2). The design, its alternatives and the evidence are in [`docs/phases/phase-2-assembly-kinds.md`](../phases/phase-2-assembly-kinds.md). It refines sections 12a and 12b of [the plan](../design-plan.md). Amended 2026-12-22 by [ADR-0032](0032-git-store-and-project-format.md): the kinds live in `contracts/project/`, and decision 9 lapses (see the amendment).
 
 ## Context
 
@@ -37,3 +37,12 @@ Prototype #333 adds `make_buy: existing`, which may never be a step's `part`. Th
 - The pin's order checks are ported unchanged before the kinds land, so that #334's port has a base to differ from.
 - This diverges from merged #334 (`install`) and #333 (`existing.installed`). It also changes the wording of plan 12b (`retained_by` required on every `place`). The design document lists these as owner questions 1 to 3.
 - The test project needs hand edits before it migrates: 4 steps changed or removed, 2 `disassemble` steps added, and 6 parts recorded as `existing`. The design document lists them.
+
+## Amendment, 2026-12-22
+
+Owner-decided, 2026-12-22 (design v8.3, O1 (a) and O13 (b)); [ADR-0032](0032-git-store-and-project-format.md) records the design.
+
+- M4.8 to M4.10 build the 13 kinds and their instructions over the TOML layout, as `[[operation]]` tables in `assembly.toml` and `assembly/<sub>.toml`. The array order is the assembly sequence.
+- The kinds and their field rules live in `contracts/project/`. The `record/assembly` version bumps of the consequences above lapse with that contract.
+- Decision 9 lapses with the importer: there are no migrate rows and no YAML splices.
+- Decisions 1 to 8 stand. `make_buy: existing` is now `supply = "existing"`.
