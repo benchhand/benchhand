@@ -23,7 +23,7 @@ import pytest
 from benchhand_core.providers.calls import outcome_of
 from benchhand_core.providers.connection import HookRequest
 from benchhand_provider.conformance import Timers, load_manifest
-from benchhand_provider.conformance.cases import Kit
+from benchhand_provider.conformance.cases import CASES, Kit
 from benchhand_provider.conformance.session import provider_environment
 from freecad_stand_in import TEST_MANIFEST, WAIT, assert_gone, make_stand_in
 from provider_conformance.cli import run_provider
@@ -55,12 +55,17 @@ def kit_over(freecadcmd: Path, folder: Path, inputs: dict[str, Any]) -> Kit:
 
 
 @pytest.mark.usefixtures("stand_in_on_path")
-def test_provider_conformance_passes_against_the_test_manifest() -> None:
-    name, status, report = run_provider(TEST_MANIFEST, FAST_TIMERS, None)
+@pytest.mark.parametrize("case", [each.name for each in CASES])
+def test_provider_conformance_passes_against_the_test_manifest(case: str) -> None:
+    """One kit case per test, each starting its own providers: the whole kit in one test took 40 s on an idle host
+    and over the 120 s test timeout under load, so it failed in some orders and not others. The slowest case takes
+    about 8 s idle. A PR must catch a case the job runner fails: this is the only run of the kit against spec 015's
+    job runner."""
+    name, status, report = run_provider(TEST_MANIFEST, FAST_TIMERS, [case])
 
     assert name == "freecad-test"
     assert status == 0, report
-    assert "0 failed, 0 incomplete" in report
+    assert "1 passed, 0 failed, 0 incomplete, 0 not applicable" in report
 
 
 def test_result_with_listed_artifact_passes_host_verification(stand_in_on_path: Path, tmp_path: Path) -> None:

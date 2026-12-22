@@ -12,7 +12,6 @@ and the compile tool's Go types (``go_types``) from them.
 from __future__ import annotations
 
 import fcntl
-import filecmp
 import os
 import shutil
 import tempfile
@@ -125,7 +124,12 @@ def drift(tree_root: Path = REPO_ROOT, contracts_dir: Path = REPO_ROOT / CONTRAC
     with tempfile.TemporaryDirectory(prefix="contracts-check-") as scratch:
         fresh_root = Path(scratch)
         _generate_into(fresh_root, contracts_dir)
-        return [line for rel_dir in OUTPUT_DIRS for line in _compare(tree_root, fresh_root, rel_dir)]
+        return compare(tree_root, fresh_root)
+
+
+def compare(tree_root: Path, fresh_root: Path) -> list[str]:
+    """Files under ``tree_root`` that differ from the generation in ``fresh_root``, as ``<status> <path>`` lines."""
+    return [line for rel_dir in OUTPUT_DIRS for line in _compare(tree_root, fresh_root, rel_dir)]
 
 
 def _compare(repo_root: Path, fresh_root: Path, rel_dir: str) -> list[str]:
@@ -134,7 +138,8 @@ def _compare(repo_root: Path, fresh_root: Path, rel_dir: str) -> list[str]:
     lines = [f"missing  {rel_dir}/{rel}" for rel in sorted(fresh - committed)]
     lines += [f"extra    {rel_dir}/{rel}" for rel in sorted(committed - fresh)]
     for rel in sorted(committed & fresh):
-        if not filecmp.cmp(repo_root / rel_dir / rel, fresh_root / rel_dir / rel, shallow=False):
+        # the bytes are read on every call: filecmp.cmp caches its verdict by path, size and mtime
+        if (repo_root / rel_dir / rel).read_bytes() != (fresh_root / rel_dir / rel).read_bytes():
             lines.append(f"changed  {rel_dir}/{rel}")
     return lines
 
