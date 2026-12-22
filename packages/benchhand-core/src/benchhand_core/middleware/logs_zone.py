@@ -37,7 +37,8 @@ def make_dirs(context: CallContext, *private: str, refused: Path | None = None) 
     folder can't be made. A project root at or below ``refused``, a folder the call refused to open as a project
     (``CallState.refused_folder``), gets nothing: the zone is then the user state directory's. When that directory
     lies at or below ``refused`` too, such as a refused open of the home folder, nothing is made and
-    :class:`InsideRefusedError` is raised, so a refused open writes nothing into its folder."""
+    :class:`InsideRefusedError` is raised, so a refused open writes nothing into its folder. The final folder,
+    ``private`` included, is resolved before any of it is made, so a link that leads into ``refused`` is refused too."""
     root = context.project_root
     if root is not None and refused is not None and root.resolve().is_relative_to(refused):
         root = None
@@ -47,8 +48,8 @@ def make_dirs(context: CallContext, *private: str, refused: Path | None = None) 
         # STUB(bhn-mol-fvtx.5): the MCP edge still has to resolve BENCHHAND_STATE_DIR into CallContext.state_dir;
         # until it does, a no-project MCP call writes under the platform user state folder.
         folder = user_folders(context.state_dir).state / STATE_LOGS
-        if refused is not None and folder.resolve().is_relative_to(refused):
-            raise InsideRefusedError
     folder = folder.joinpath(*private)
+    if refused is not None and folder.resolve().is_relative_to(refused):
+        raise InsideRefusedError
     make_dirs_synced(folder)
     return folder

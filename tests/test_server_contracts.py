@@ -126,7 +126,6 @@ def test_project_open_takes_no_argument_or_an_absolute_folder_and_init(arguments
         {"folder": 3},
         {"folder": "/home/dev/lamp", "create": True},
         {"folder": "/home/dev/lamp", "init": "yes"},
-        {"folder": "/home/dev/lamp", "adopt_repository": "yes"},
     ],
     ids=[
         "relative",
@@ -136,11 +135,18 @@ def test_project_open_takes_no_argument_or_an_absolute_folder_and_init(arguments
         "not-a-string",
         "unknown-key",
         "init-not-boolean",
-        "adopt-not-boolean",
     ],
 )
 def test_project_open_refuses_a_relative_folder_and_any_other_key(arguments: dict[str, Any]) -> None:
     assert violations(PROJECT_OPEN, arguments) != []
+
+
+def test_project_open_refuses_adopt_repository_that_is_not_a_boolean_as_a_type_violation() -> None:
+    found = violations(PROJECT_OPEN, {"folder": "/home/dev/lamp", "adopt_repository": "yes"})
+
+    assert [(each.pointer, each.schema_path) for each in found] == [
+        ("/adopt_repository", f"{PROJECT_OPEN}#/properties/adopt_repository/type")
+    ]
 
 
 def test_project_open_payload_names_the_root_and_its_source_or_neither() -> None:
