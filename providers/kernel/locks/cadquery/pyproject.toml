@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The resolution of kernel-cadquery's environment: CPython 3.12, CadQuery on OCP 7.9, and benchhand-kernel with the
-# workspace packages it needs. `just kernel-lock` exports it to ../../manifests/locks/kernel-cadquery.txt, the
-# manifest's lock, without the workspace packages, which `just kernel-env` adds as wheels built from this checkout
+# workspace packages it needs. `task kernel-lock` exports it to ../../manifests/locks/kernel-cadquery.txt, the
+# manifest's lock, without the workspace packages, which `task kernel-env` adds as wheels built from this checkout
 # (README.md, Locks).
 [project]
 name = "kernel-cadquery-lock"

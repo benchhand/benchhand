@@ -1,11 +1,11 @@
-# Git hooks, run by prek (pinned in mise.toml). `just hooks-install` installs them. CI runs them on every file
-# (`just hooks`) except `reuse`, `gitleaks`, `contracts`, `contracts-drift` and `tests`, which CI covers another way (see `just
-# hooks`). Each hook that checks the project calls the `just` recipe CI calls, so the two can't diverge; the
+# Git hooks, run by prek (pinned in mise.toml). `task hooks-install` installs them. CI runs them on every file
+# (`task hooks`) except `reuse`, `gitleaks`, `contracts`, `contracts-drift` and `tests`, which CI covers another way (see `task
+# hooks`). Each hook that checks the project calls the task CI calls, so the two can't diverge; the
 # generic ones below are prek's built-in versions of pre-commit-hooks.
 #
 # Pre-commit stays fast (no tests, no type check, no contract regeneration). Pre-push runs pyright, vulture, the
-# unit and API tests and the contract drift check (`just contracts-drift-push`: a fresh generation against the tree). What the hooks leave to `just check` and CI: the full test suite, the
-# wheel tests, the UI type check, breaking changes (`just contracts-check`), and, in CI only, the history
+# unit and API tests and the contract drift check (`task contracts-drift-push`: a fresh generation against the tree). What the hooks leave to `task check` and CI: the full test suite, the
+# wheel tests, the UI type check, breaking changes (`task contracts-check`), and, in CI only, the history
 # secret scan and the vulnerability audit. docs/tooling.md maps each check to where it runs.
 default_install_hook_types: [pre-commit, pre-push]
 default_stages: [pre-commit]
@@ -27,7 +27,7 @@ repos:
       - id: check-json
         exclude: ^(reference/|research/|tools/probe/runs/)
       # The fixers rewrite a file and fail once. Files written by a tool, or kept verbatim, are left out: a
-      # fixed copy would differ from a fresh run and fail `just contracts-drift`, or stop matching its source.
+      # fixed copy would differ from a fresh run and fail `task contracts-drift`, or stop matching its source.
       # That includes the Spec Kit install under .specify/ (all but memory/, which this project writes) and the
       # metadata bd rewrites.
       - id: trailing-whitespace
@@ -36,7 +36,7 @@ repos:
         exclude: *verbatim
 
   # The REUSE project's own hook: `reuse lint` on the whole project. It installs its own copy of reuse, so
-  # the rev is pinned here as well as in the justfile (the recipe `just reuse`).
+  # the rev is pinned here as well as in Taskfile.yml (the task `task reuse`).
   - repo: https://github.com/fsfe/reuse-tool
     rev: v6.3.0
     hooks:
@@ -46,31 +46,31 @@ repos:
     hooks:
       - id: ruff
         name: ruff check and format
-        entry: just lint
+        entry: task lint
         language: system
         pass_filenames: false
         files: ^(.*\.py|pyproject\.toml)$
       - id: typos
         name: typos
-        entry: just spell
+        entry: task spell
         language: system
         pass_filenames: false
       - id: gitleaks
         name: gitleaks (staged changes)
-        entry: just secrets
+        entry: task secrets
         language: system
         pass_filenames: false
         # Without this a commit that stages nothing a hook matches would skip the scan.
         always_run: true
       - id: taplo
         name: taplo
-        entry: just lint-toml
+        entry: task lint-toml
         language: system
         pass_filenames: false
         files: \.toml$
       - id: workflows
         name: actionlint, zizmor and pinact (offline)
-        entry: just lint-workflows
+        entry: task lint-workflows
         language: system
         pass_filenames: false
         files: ^\.github/
@@ -78,34 +78,34 @@ repos:
       # drift is the pre-push hook below and a CI step.
       - id: contracts
         name: contracts (format, compile with warnings as errors, schema meta-validation and lint)
-        entry: just contracts-validate
+        entry: task contracts-validate
         language: system
         pass_filenames: false
         files: ^(contracts/|tools/gen/|packages/benchhand-contracts/src/benchhand_contracts/(schemas|models|examples|tools|cel)/|ui/shared/contracts/|docs/contract/generated/)
       - id: pyright
         name: pyright
-        entry: just typecheck-python
+        entry: task typecheck-python
         language: system
         pass_filenames: false
         files: ^(.*\.py|pyproject\.toml|uv\.lock)$
         stages: [pre-push]
       - id: dead-code
         name: vulture
-        entry: just dead-code
+        entry: task dead-code
         language: system
         pass_filenames: false
         files: ^(.*\.py|pyproject\.toml)$
         stages: [pre-push]
       - id: import-lint
         name: import contracts
-        entry: just import-lint
+        entry: task import-lint
         language: system
         pass_filenames: false
         files: ^(.*\.py|pyproject\.toml)$
         stages: [pre-push]
       - id: tests
         name: unit and API tests
-        entry: just test-fast
+        entry: task test-fast
         language: system
         pass_filenames: false
         files: ^(packages/|pyproject\.toml|uv\.lock)
@@ -115,7 +115,7 @@ repos:
       # working tree. It runs on push, and CI runs the same comparison in `contracts-check`.
       - id: contracts-drift
         name: contracts drift (a fresh generation against the tree)
-        entry: just contracts-drift-push
+        entry: task contracts-drift-push
         language: system
         pass_filenames: false
         # The sources, the generators (the TypeScript one is ui/shared/scripts/), their pins and the outputs.

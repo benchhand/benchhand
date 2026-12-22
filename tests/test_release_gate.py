@@ -93,7 +93,7 @@ def test_a_command_that_is_not_its_trusted_argv_fails_and_never_runs(command: di
 
 
 def test_an_extra_or_duplicate_command_fails() -> None:
-    extra = {"id": "lint", "run": ["just", "lint"]}
+    extra = {"id": "lint", "run": ["task", "lint"]}
     entry = config()["command"][0]
     for commands, problem in (([entry, extra], "not a trusted command: lint"), ([entry, entry], "duplicate")):
         result = gate.check_commands_configured(config(command=commands))
@@ -529,14 +529,14 @@ def test_the_module_runs_as_a_script() -> None:
     assert done.returncode == 0 and "version=0.3.0" in done.stdout
 
 
-# --- the just recipes ---
+# --- the tasks ---
 
-JUST = shutil.which("just")
+TASK = shutil.which("task")
 
 
-def just_with_stub_uv(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """Run a recipe with a stand-in for uv that records each argument it gets on a line, and return that argv."""
-    assert JUST is not None
+def task_with_stub_uv(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run a task with a stand-in for uv that records each argument it gets on a line, and return that argv."""
+    assert TASK is not None
     argv_file = tmp_path / "argv"
     stub = tmp_path / "bin" / "uv"
     stub.parent.mkdir()
@@ -545,7 +545,7 @@ def just_with_stub_uv(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedP
     )
     stub.chmod(0o755)
     done = subprocess.run(
-        [JUST, "--justfile", str(ROOT / "justfile"), "--working-directory", str(ROOT), *args],
+        [TASK, "--taskfile", str(ROOT / "Taskfile.yml"), "--dir", str(ROOT), *args],
         capture_output=True,
         text=True,
         check=False,
@@ -555,13 +555,13 @@ def just_with_stub_uv(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedP
     return done, argv
 
 
-@pytest.mark.skipif(JUST is None, reason="needs just")
+@pytest.mark.skipif(TASK is None, reason="needs task")
 @pytest.mark.parametrize("recipe", ["release-gate-ci", "release-gate"])
-def test_a_recipe_hands_the_tag_to_the_validator_and_never_to_the_shell(tmp_path: Path, recipe: str) -> None:
+def test_a_task_hands_the_tag_to_the_validator_and_never_to_the_shell(tmp_path: Path, recipe: str) -> None:
     """A tag with a quote reaches the gate as one argument, which the validator refuses; the shell runs none of it."""
     marker = tmp_path / "ran"
     tag = f"rc/v0.3.0-rc.1'; touch {marker}; echo '"
-    done, argv = just_with_stub_uv(tmp_path, recipe, tag)
+    done, argv = task_with_stub_uv(tmp_path, recipe, "--", tag)
     assert done.returncode == 0, done.stderr
     assert not marker.exists()
     assert argv[:5] == ["run", "--locked", "python", "-m", "release_gate"]
@@ -570,9 +570,17 @@ def test_a_recipe_hands_the_tag_to_the_validator_and_never_to_the_shell(tmp_path
         gate.parse_tag(argv[-1])
 
 
-@pytest.mark.skipif(JUST is None, reason="needs just")
+@pytest.mark.skipif(TASK is None, reason="needs task")
 def test_release_gate_ci_without_a_tag_passes_no_tag(tmp_path: Path) -> None:
-    done, argv = just_with_stub_uv(tmp_path, "release-gate-ci")
+    done, argv = task_with_stub_uv(tmp_path, "release-gate-ci")
+    assert done.returncode == 0, done.stderr
+    assert argv[-1] == "--commands-only"
+
+
+@pytest.mark.skipif(TASK is None, reason="needs task")
+def test_release_gate_ci_reads_an_empty_tag_as_none(tmp_path: Path) -> None:
+    """A pull request's run passes `-- "${GATE_TAG}"` with the tag empty; the gate must check every candidate."""
+    done, argv = task_with_stub_uv(tmp_path, "release-gate-ci", "--", "")
     assert done.returncode == 0, done.stderr
     assert argv[-1] == "--commands-only"
 

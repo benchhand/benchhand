@@ -7,7 +7,7 @@
 # providers/freecad, whose version this file's `version` is (tests/test_freecad_package.py checks that). It declares
 # only the kind `cli` and its `probe` entry until a hook spec adds the first `cad-app` hook. Not resident (FR-043).
 # requirements.lock, beside this file, is the provider's lock for FreeCAD 1.1.4's CPython 3.11, with benchhand-freecad,
-# benchhand-provider and benchhand-contracts pinned at this version; `just freecad-lock` writes it and sets the sha256
+# benchhand-provider and benchhand-contracts pinned at this version; `task freecad-lock` writes it and sets the sha256
 # below. A release stamps this version, the pins and the sha256 (tools/release/release_gate/dist.py).
 name = "freecad"
 version = "0.0.0"
@@ -29,7 +29,7 @@ kind = "freecad"
 
 [environment.lock]
 path = "requirements.lock"
-sha256 = "dd59f4edeb01c4af7342a533156abc287b0a66ea926501f5d71cfc03d750aeb3"
+sha256 = "924a150fce53483ce2603a526c40480fcc06a64e67bcdea5f215c10114a5d58a"
 
 [needs]
 freecad = true

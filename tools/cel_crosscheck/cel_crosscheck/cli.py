@@ -28,7 +28,7 @@ from .run import (
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cel_crosscheck", description=__doc__)
-    parser.add_argument("--tool", type=Path, required=True, help="the built compile tool (just cel-tool)")
+    parser.add_argument("--tool", type=Path, required=True, help="the built compile tool (task cel-tool)")
     parser.add_argument(
         "flows", type=Path, nargs="+", help="each flow whose standalone expressions are checked"
     )

@@ -6,7 +6,7 @@
 
 The six cases of the prototype's ``test_runner_parallel.py`` are ported by name, and the analyze cases of FR-066 to
 FR-068 follow. Each runs real workers through ``benchhand_kernel.pool`` with the suite's own kernel
-(``just kernel-test cadquery|build123d``), and a worker writes its part's STEP file through the kernel's adapter.
+(``task kernel-test -- cadquery|build123d``), and a worker writes its part's STEP file through the kernel's adapter.
 
 Two names keep their prototype wording and mean what the spec now says. ``test_default_is_half_the_cpus...`` holds
 the lead's ruling: the default is 4, capped by the CPU count and the parts, no longer half the CPUs. And
@@ -34,7 +34,7 @@ from worker_groups import append_to, recorded, recording_popen
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
-    pytest.fail("run this suite through `just kernel-test cadquery|build123d`", pytrace=False)
+    pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
 HERE = Path(__file__).resolve().parent
 IMPORTS = {"cadquery": "import cadquery as cq\n", "build123d": "from build123d import Box\n"}
 SHAPES = {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/tools/issue-register.schema.json",
   "title": "Migration issue register",
-  "description": "docs/migration/issue-register.yaml: every issue found in the prototype, and every bead in its ledger, with how benchhand-next addresses it. Internal tooling data, checked by tools/issues (`just issues`).",
+  "description": "docs/migration/issue-register.yaml: every issue found in the prototype, and every bead in its ledger, with how benchhand-next addresses it. Internal tooling data, checked by tools/issues (`task issues`).",
   "type": "object",
   "additionalProperties": false,
   "required": ["reference_commit", "design_rules", "issues", "bead_dispositions", "ledger_snapshot"],
@@ -197,7 +197,7 @@
       ]
     },
     "ledger_snapshot": {
-      "description": "Written by `just issues-sync --update-snapshot`; it must stay the last key in the file. Statuses and hashes only: no ledger or test-project text.",
+      "description": "Written by `task issues-sync -- --update-snapshot`; it must stay the last key in the file. Statuses and hashes only: no ledger or test-project text.",
       "type": "object",
       "additionalProperties": false,
       "required": ["date", "statuses"],

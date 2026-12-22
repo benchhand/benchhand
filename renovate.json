@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Renovate keeps every pin current: Python (pyproject.toml and uv.lock), the pnpm workspaces, the CEL compiler's Go module (tools/celcheck), mise tools, GitHub Actions SHAs, and the pins in provider manifests and freecad-versions.toml. Renovate can't recompute a pinned download's sha256 (renovatebot/renovate discussions 22183 and 26022), so `just pins-refresh` does, and `just pins-check` fails CI on a stale hash. Dependabot security alerts stay on; Dependabot version updates are not used, so there is no .github/dependabot.yml. docs/tooling.md, 'Dependency updates', explains the rules. Schedule, limits, labels, grouping, automerge and the major and 0.x rules come from the shared ci-workflows preset; this file keeps only what is specific to this repository.",
+  "description": "Renovate keeps every pin current: Python (pyproject.toml and uv.lock), the pnpm workspaces, the CEL compiler's Go module (tools/celcheck), mise tools, GitHub Actions SHAs, and the pins in provider manifests and freecad-versions.toml. Renovate can't recompute a pinned download's sha256 (renovatebot/renovate discussions 22183 and 26022), so `task pins-refresh` does, and `task pins-check` fails CI on a stale hash. Dependabot security alerts stay on; Dependabot version updates are not used, so there is no .github/dependabot.yml. docs/tooling.md, 'Dependency updates', explains the rules. Schedule, limits, labels, grouping, automerge and the major and 0.x rules come from the shared ci-workflows preset; this file keeps only what is specific to this repository.",
   "extends": [
     "github>sjors-agentic/ci-workflows//renovate/default",
     "helpers:pinGitHubActionDigestsToSemver",
@@ -43,7 +43,7 @@
     },
     {
       "customType": "regex",
-      "description": "Pinned downloads from a GitHub release: a FreeCAD archive in freecad-versions.toml, or a GPL tool's file in a provider manifest's `files`. The tag in the URL moves with the release, and the file name moves with it when it holds the tag. The entry's sha256 does not move: `just pins-refresh` rewrites it, and `just pins-check` fails a PR that leaves it stale. A download from a host with no Renovate datasource is not matched; `just pins-check` still checks its hash on every nightly run.",
+      "description": "Pinned downloads from a GitHub release: a FreeCAD archive in freecad-versions.toml, or a GPL tool's file in a provider manifest's `files`. The tag in the URL moves with the release, and the file name moves with it when it holds the tag. The entry's sha256 does not move: `task pins-refresh` rewrites it, and `task pins-check` fails a PR that leaves it stale. A download from a host with no Renovate datasource is not matched; `task pins-check` still checks its hash on every nightly run.",
       "managerFilePatterns": [
         "/(^|/)benchhand-provider\\.toml$/",
         "/(^|/)freecad-versions\\.toml$/"
@@ -82,7 +82,7 @@
       "commitMessageTopic": "FreeCAD addon {{depName}}"
     },
     {
-      "description": "A pinned download moves in its own PR, because its sha256 needs `just pins-refresh` before CI passes.",
+      "description": "A pinned download moves in its own PR, because its sha256 needs `task pins-refresh` before CI passes.",
       "matchDatasources": ["github-releases"],
       "matchFileNames": ["**/benchhand-provider.toml", "**/freecad-versions.toml"],
       "groupName": null,

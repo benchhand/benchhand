@@ -438,8 +438,8 @@ def test_a_changed_prototype_is_drift_when_the_copy_is_given(tmp_path: Path) -> 
     with pytest.raises(InventoryError) as raised:
         run(repo, prototype, write=False)
     assert raised.value.problems == [
-        f"{MARKDOWN_FILE} is out of date; run `just inventory --write` with BENCHHAND_REFERENCE_DIR set",
-        f"{JSON_FILE} is out of date; run `just inventory --write` with BENCHHAND_REFERENCE_DIR set",
+        f"{MARKDOWN_FILE} is out of date; run `task inventory -- --write` with BENCHHAND_REFERENCE_DIR set",
+        f"{JSON_FILE} is out of date; run `task inventory -- --write` with BENCHHAND_REFERENCE_DIR set",
     ]
 
 
@@ -521,6 +521,6 @@ def test_the_committed_inventory_matches_the_pinned_prototype() -> None:
     assert "read from" in run(REPO_ROOT, Path(os.environ[REFERENCE_ENV]), write=False)
 
 
-def test_the_generated_files_are_where_the_justfile_expects() -> None:
+def test_the_generated_files_are_where_the_taskfile_expects() -> None:
     assert (REPO_ROOT / MARKDOWN_FILE).is_file()
     assert (REPO_ROOT / JSON_FILE).is_file()

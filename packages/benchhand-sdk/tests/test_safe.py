@@ -5,7 +5,7 @@
 """The safe edits on a real kernel (spec 016, FR-043, FR-044): the prototype's ``test_safe_edits.py`` and
 ``test_occ_derived.py`` cases, ported by name, and the small valid intersection of IR-125.
 
-They need OCP, so they run in a kernel environment: ``just kernel-test cadquery|build123d --
+They need OCP, so they run in a kernel environment: ``task kernel-test -- cadquery|build123d
 packages/benchhand-sdk/tests/test_safe.py``. The workspace environment, which holds no kernel, skips this module;
 ``test_imports.py`` runs there. A Boolean fault is injected by replacing ``benchhand_sdk._occ.boolean``, which the
 edits look up at call time, so a bound or a result check is reached without a kernel that misbehaves.
@@ -29,7 +29,7 @@ import pytest
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in ("cadquery", "build123d"):
-    pytest.skip("needs a kernel: run it with just kernel-test cadquery|build123d", allow_module_level=True)
+    pytest.skip("needs a kernel: run it with task kernel-test -- cadquery|build123d", allow_module_level=True)
 
 from benchhand_sdk import _occ  # noqa: E402
 from benchhand_sdk import warnings as kernel_warnings  # noqa: E402

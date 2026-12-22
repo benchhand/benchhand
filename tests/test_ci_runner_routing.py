@@ -213,10 +213,10 @@ def test_only_the_plans_true_turns_the_heavy_tier_on(tmp_path: Path, heavy: str)
 @pytest.mark.parametrize(
     ("heavy", "event", "mode_and_splits", "recipes"),
     [
-        ("true", "pull_request", ("pr", "8"), ["test-shard 3 8", "test-fuzz"]),
-        ("false", "pull_request", ("pr", "8"), ["test-shard-pr 3 8", "test-fuzz-replay"]),
-        ("false", "pull_request", ("full", "8"), ["test-shard-no-cov 3 8", "test-fuzz-replay"]),
-        ("false", "merge_group", ("full", "8"), ["test-shard-no-cov 3 8", "test-fuzz-matrix"]),
+        ("true", "pull_request", ("pr", "8"), ["test-shard -- 3 8", "test-fuzz"]),
+        ("false", "pull_request", ("pr", "8"), ["test-shard-pr -- 3 8", "test-fuzz-replay"]),
+        ("false", "pull_request", ("full", "8"), ["test-shard-no-cov -- 3 8", "test-fuzz-replay"]),
+        ("false", "merge_group", ("full", "8"), ["test-shard-no-cov -- 3 8", "test-fuzz-matrix"]),
     ],
 )
 def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
@@ -226,15 +226,15 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
     fuzz = next(s for s in JOBS["fuzz"]["steps"] if "test-fuzz" in s.get("run", ""))
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    log = tmp_path / "just.log"
-    just = bin_dir / "just"
-    just.write_text('#!/bin/sh\necho "$*" >> "$JUST_LOG"\n', encoding="utf-8")
-    just.chmod(0o755)
+    log = tmp_path / "task.log"
+    task = bin_dir / "task"
+    task.write_text('#!/bin/sh\necho "$*" >> "$TASK_LOG"\n', encoding="utf-8")
+    task.chmod(0o755)
     mode, splits = mode_and_splits
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "JUST_LOG": str(log),
+        "TASK_LOG": str(log),
         "HEAVY": heavy,
         "MODE": mode,
         "EVENT": event,
@@ -304,14 +304,14 @@ def test_every_other_shard_count_reads_the_plan() -> None:
     coverage_step = next(s for s in JOBS["check"]["steps"] if "coverage combine" in s.get("run", ""))
 
     assert shards_step["env"] == {"SPLITS": "${{ needs.changes.outputs.splits }}"}
-    assert shards_step["run"] == 'just test-shards-complete "$SPLITS"'
+    assert shards_step["run"] == 'task test-shards-complete -- "$SPLITS"'
     assert coverage_step["env"] == {"SPLITS": "${{ needs.changes.outputs.splits }}"}
     assert {"changes", "test-shard"} <= set(JOBS["check"]["needs"])
-    # No literal shard count is left to drift: the matrix, `just` calls and loops hold none.
+    # No literal shard count is left to drift: the matrix, `task` calls and loops hold none.
     for job in ("test-shard", "test-retry-plan", "shards", "check"):
         for step in JOBS[job]["steps"]:
             assert "1 2 3 4 5 6" not in step.get("run", "")
-            assert "test-shards-complete 6" not in step.get("run", "")
+            assert "test-shards-complete -- 6" not in step.get("run", "")
 
 
 def run_coverage_step(tmp_path: Path, count: str, present: list[int]) -> subprocess.CompletedProcess[str]:

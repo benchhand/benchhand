@@ -97,7 +97,7 @@ def lock_bytes(suite: Suite, root: Path, *, test: bool) -> bytes:
         lock = getattr(load_manifest(manifest_path).environment, "lock", None)
         if lock is None or hashlib.sha256(data).hexdigest() != lock.sha256:
             raise LockError(
-                f"{path.name} doesn't hash to the sha256 of {manifest_path.name}: run just kernel-lock"
+                f"{path.name} doesn't hash to the sha256 of {manifest_path.name}: run task kernel-lock"
             )
     return data
 
@@ -111,7 +111,7 @@ def suite_requires_python(suite: Suite, root: Path) -> str:
         if declared != constraint:
             raise LockError(
                 f"{manifest_path.name} requires Python {declared}, but locks/{suite.name} is locked for "
-                f"{constraint}: run just kernel-lock --check"
+                f"{constraint}: run task kernel-lock -- --check"
             )
     return constraint
 

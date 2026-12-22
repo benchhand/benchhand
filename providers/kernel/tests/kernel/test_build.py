@@ -4,7 +4,7 @@
 
 """What a kernel provider does with a part's ``model.py`` (spec 016, FR-008, FR-010; bead bhn-75lt9): the kernel
 adapters load a model, call its ``build`` and return the kernel's shape, and a part whose kernel isn't the
-provider's is refused before any model or kernel runs. `just kernel-test cadquery|build123d` runs it in each
+provider's is refused before any model or kernel runs. `task kernel-test -- cadquery|build123d` runs it in each
 kernel's environment, with the other kernel absent, so the part of the other kernel is the case a mixed record
 sends to the other provider (the host splits a record by header: ``test_header.py``).
 
@@ -35,7 +35,7 @@ from provider_driver import Result, provider
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
-    pytest.fail("run this suite through `just kernel-test cadquery|build123d`", pytrace=False)
+    pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
 OTHER = next(kernel for kernel in adapters.KERNELS if kernel != SUITE)
 MANIFEST = tomllib.loads(
     (Path(__file__).resolve().parents[2] / "manifests" / f"kernel-{SUITE}.toml").read_text(encoding="utf-8")
@@ -290,7 +290,7 @@ def test_the_hashed_manifest_holds_no_volatile_field(tmp_path: Path) -> None:
 def test_kernels_produce_identical_json(tmp_path: Path) -> None:
     """Each kernel's suite builds the same box and holds the same record, apart from the kernel's own name and
     version: the expected record below is literal and the same in both suites (run through
-    ``just kernel-test cadquery`` and ``build123d``)."""
+    ``task kernel-test -- cadquery`` and ``build123d``)."""
     out, built = _build(tmp_path, {"TST-0001": _box()}, names={"TST-0001": "Base block"})
 
     record = _record(out, "TST-0001")

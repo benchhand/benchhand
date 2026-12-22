@@ -623,7 +623,7 @@ def test_the_dependency_graph_renders(tmp_path: Path) -> None:
     assert len(render_markdown(text, tmp_path)) == 1
 
 
-def test_the_catalogue_and_its_page_are_where_the_justfile_expects() -> None:
+def test_the_catalogue_and_its_page_are_where_the_taskfile_expects() -> None:
     assert (REPO_ROOT / CATALOGUE_FILE).is_file()
     assert (REPO_ROOT / OUTPUT_FILE).is_file()
 
@@ -819,7 +819,7 @@ def test_a_malformed_registry_file_is_a_problem_without_the_raw_exception(
     monkeypatch.setattr(checks, "REGISTRY_FILE", str(tmp_path / "registry.json"))
     problems = check_catalogue(Catalogue(_registry_catalogue()), REPO_ROOT)
     assert [p for p in problems if "registry.json" in p] == [
-        f"the tool registry {tmp_path / 'registry.json'} can't be read as a registry; run `just contracts`"
+        f"the tool registry {tmp_path / 'registry.json'} can't be read as a registry; run `task contracts`"
     ]
 
 

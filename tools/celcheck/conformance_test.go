@@ -25,7 +25,7 @@ import (
 )
 
 // The compile tool's half of the supported-profile conformance run (spec 002, FR-035, FR-038; SC-001, SC-006).
-// `just cel-conformance` runs it and the host's half, packages/benchhand-core/tests/cel/test_conformance.py, over the
+// `task cel-conformance` runs it and the host's half, packages/benchhand-core/tests/cel/test_conformance.py, over the
 // same case sets in tests/fixtures/cel/. Each set gives one verdict per case, as a string, and the verdicts the case
 // file expects are compared with the run's as a whole: a case the run didn't make and a case that gave another
 // verdict both fail, each by name. The host evaluates and the tool doesn't, so the evaluations of the presence and

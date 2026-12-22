@@ -22,7 +22,7 @@ as able to report at one instance path, so the check can only over-report. An or
 express is restored there; one it can't is an ``Allowed`` entry.
 
 Each intended difference is an ``Allowed`` entry with its exact old value, new value, kind and reason,
-and anything else fails, as does an entry that matches nothing. ``just contracts-equivalence`` runs it;
+and anything else fails, as does an entry that matches nothing. ``task contracts-equivalence`` runs it;
 ``tools/equiv/results/decoded.txt`` holds the output.
 """
 

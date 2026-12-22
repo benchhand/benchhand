@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # the version-bump gate (`just contracts-drift`) reads the base branch and the release tags
+          fetch-depth: 0 # the version-bump gate (`task contracts-drift`) reads the base branch and the release tags
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -63,9 +63,10 @@ jobs:
           cache-dependency-path: site/pnpm-lock.yaml
       - name: uv, for griffe in the Python API step and the contracts generator
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
-          just-version: 1.59.0
+          version: 3.55.0
+          repo-token: ${{ github.token }}
       - name: D2, buf and Go as pinned in mise.toml
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         env:
@@ -83,11 +84,11 @@ jobs:
         working-directory: ui
       # Regenerates the schemas, models, types, fixtures and docs/contract/generated, and fails
       # when any of them differs from the commit, so the site never builds from stale generated docs.
-      # A pull request skips it: `lint` in ci.yml runs the same drift check (`just contracts-check`) on every pull
+      # A pull request skips it: `lint` in ci.yml runs the same drift check (`task contracts-check`) on every pull
       # request, so this job would regenerate the whole tree a second time (about 30 s of 4 runs, bead grp-tmu.40.1).
       - name: Contracts match the commit
         if: github.event_name != 'pull_request'
-        run: just contracts-drift
+        run: task contracts-drift
       - run: pnpm install --frozen-lockfile
         working-directory: site
       - name: Sync the docs and schemas, build, and validate the links

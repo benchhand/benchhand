@@ -1,5 +1,5 @@
-# The test lock of the standalone suite, exported by `just kernel-lock` from locks/standalone/uv.lock for CPython 3.12.
-# The workspace packages are left out: `just kernel-env` adds each as a wheel built from the checkout.
+# The test lock of the standalone suite, exported by `task kernel-lock` from locks/standalone/uv.lock for CPython 3.12.
+# The workspace packages are left out: `task kernel-env` adds each as a wheel built from the checkout.
 anytree==2.13.0 \
     --hash=sha256:4cbcf10df36b1f1cba131b7e487ff3edafc9d6e932a3c70071b5b768bab901ff \
     --hash=sha256:c9d3aa6825fdd06af7ebb05b4ef291d2db63e62bb1f9b7d9b71354be9d362714

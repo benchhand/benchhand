@@ -4,6 +4,6 @@
 
 """The built-in providers' manifests, as package data: one `<provider>/benchhand-provider.toml` each.
 
-The folder is empty until the Phase 4 providers land. `just provider-conformance` runs the conformance kit against
+The folder is empty until the Phase 4 providers land. `task provider-conformance` runs the conformance kit against
 every manifest found here (spec 010 FR-060).
 """

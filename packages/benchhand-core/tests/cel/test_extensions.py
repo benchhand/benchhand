@@ -4,7 +4,7 @@
 
 """The extension proofs on cel-expr-python (spec 002, FR-042, SC-011): every enabled extension's functions check
 and evaluate through the host, or the run fails with ``cel.conformance.extension_failed`` naming the extension, its
-version and the engine. ``just cel-extensions`` runs this file and the cel-go half in ``tools/celcheck/``
+version and the engine. ``task cel-extensions`` runs this file and the cel-go half in ``tools/celcheck/``
 (``extensions_test.go``) over the same cases in ``tests/fixtures/cel/extensions/``."""
 
 from __future__ import annotations

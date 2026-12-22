@@ -4,7 +4,7 @@
 
 """The import contracts in ``pyproject.toml`` (``[tool.importlinter]``; spec 010 FR-040, spec 011 FR-022).
 
-``just import-lint`` runs them in ``just check``. Each test here runs the production config, copied unchanged, over a
+``task import-lint`` runs them in ``task check``. Each test here runs the production config, copied unchanged, over a
 scratch tree that mirrors the workspace's packages and holds one forced bad import, and expects that contract, and
 only that contract, to break. The ruff ban on dynamic imports in the command line (``TID251``) is tried the same way.
 """

@@ -7,7 +7,7 @@
 # Each entry here waits for its verdict in this order: needed at all, then simplified, then its tier. An entry that no
 # verdict keeps is a parking-lot entry; give it a verdict within 48 hours of adding it.
 #
-# First list (2026-12-21): every function with a case of 1 s or more in `just test-durations` on main at 73d0ee86,
+# First list (2026-12-21): every function with a case of 1 s or more in `task test-durations` on main at 73d0ee86,
 # run with xdist on a loaded host. The seconds are the slowest case's; they are an upper bound for a CI runner's.
 packages/benchhand-contracts/tests/test_validation.py::test_a_deep_instance_with_a_shared_leaf_is_walked_and_a_cycle_at_its_bottom_is_refused  # 2.2 s slowest of 1 case
 packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_carried_manifest_replaced_after_the_start_does_not_change_the_jobs_digest  # 2.5 s slowest of 1 case

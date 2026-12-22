@@ -4,7 +4,7 @@
 
 """The printed-thread helper (spec 016, FR-048; analyze, security review S6, task review T6).
 
-The helper exists in the build123d environment only. Its cases run there: ``just kernel-test build123d --
+The helper exists in the build123d environment only. Its cases run there: ``task kernel-test -- build123d
 packages/benchhand-sdk/tests/test_threads.py``. Under CadQuery, and in the workspace environment, which holds no
 kernel, the one case that runs shows the helper is absent and says why.
 

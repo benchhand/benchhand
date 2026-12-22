@@ -4,7 +4,7 @@
 
 """The pins of the build123d environment and bd_warehouse's row audit (spec 016, FR-009; CAD D-10, bead bhn-s63).
 
-`just kernel-test build123d -- providers/kernel/tests/kernel/test_pins.py` runs it in the environment built from
+`task kernel-test -- build123d providers/kernel/tests/kernel/test_pins.py` runs it in the environment built from
 kernel-build123d's lock. bd_warehouse 0.4.0 has two bad hex-nut rows. The audit pins what is wrong today, so a
 release that fixes a row fails here and the override for it goes, and overrides each row with the ISO 4035 value to
 check what a part gets from the corrected row. The fragment generators over bd_warehouse belong to list item 33."""

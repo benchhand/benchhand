@@ -28,7 +28,7 @@ from provider_driver import Result, provider
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
-    pytest.fail("run this suite through `just kernel-test cadquery|build123d`", pytrace=False)
+    pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
 
 HEAD = {"cadquery": "import cadquery as cq\n", "build123d": "import build123d as bd\n"}[SUITE]
 BLOCK = {"cadquery": "cq.Workplane('XY').box(10, 20, 30)", "build123d": "bd.Box(10, 20, 30)"}[SUITE]

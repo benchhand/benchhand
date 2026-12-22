@@ -92,7 +92,7 @@ _WRAPPERS = {
 _VERSION_PATTERN = re.compile(r"^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$")
 _LIMIT_ACTION = (
     "Omit fields from the scope in contracts/cel/scopes.yaml until its descriptor set fits, then run "
-    "`just contracts`."
+    "`task contracts`."
 )
 
 

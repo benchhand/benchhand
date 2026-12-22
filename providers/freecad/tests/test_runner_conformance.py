@@ -5,7 +5,7 @@
 """The test-only ``cad-app`` provider against spec 010's conformance kit, with a stand-in ``freecadcmd`` (spec 015,
 FR-056, FR-068).
 
-``just provider-conformance --manifest providers/freecad/tests/cad_app/freecad-test.toml`` runs the same kit,
+``task provider-conformance -- --manifest providers/freecad/tests/cad_app/freecad-test.toml`` runs the same kit,
 and finds ``freecadcmd`` on ``PATH`` as this test puts it there.
 
 The listed-artifact case runs through the kit, which offers the ``artifacts`` feature and checks that the call

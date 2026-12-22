@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The ``kernel/export`` hook (spec 016, FR-029 to FR-033, FR-065, FR-070; bead bhn-3bcme). Each case drives the real
-provider over the protocol with the real kernel (``just kernel-test cadquery|build123d``), on STEP files this suite
+provider over the protocol with the real kernel (``task kernel-test -- cadquery|build123d``), on STEP files this suite
 writes with the provider's own writer. The part geometry comes in the request, as the host sends it from a version's
 snapshot, with each part's colour and material from that version's record, and the provider reads nothing from the
 project.

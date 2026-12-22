@@ -120,17 +120,17 @@ LIMIT_EXCEEDED = "cel.limit.exceeded"
 UNKNOWN_TYPE = "cel.profile.unknown_type"
 
 _FILE_ACTION = (
-    f"Correct {SCOPE_FILE} against Cel.Scope.RuleScopeFile (docs/contract/cel.md), then run `just contracts`."
+    f"Correct {SCOPE_FILE} against Cel.Scope.RuleScopeFile (docs/contract/cel.md), then run `task contracts`."
 )
 _WALK_ACTION = (
     "List the field in the scope's omit entries, or make the contract structural (ADR-0020, "
-    "Structural scopes), then run `just contracts`."
+    "Structural scopes), then run `task contracts`."
 )
 _TYPE_ACTION = (
-    f"Point the variable at a scalar or a sealed object in {SCOPE_FILE}, then run `just contracts`; "
+    f"Point the variable at a scalar or a sealed object in {SCOPE_FILE}, then run `task contracts`; "
     "a manifest declares only a CEL primitive or a message."
 )
-_MANIFEST_ACTION = "Regenerate the manifest with `just contracts`; only the generator writes it."
+_MANIFEST_ACTION = "Regenerate the manifest with `task contracts`; only the generator writes it."
 
 _SCALARS = {"string": "string", "integer": "int", "number": "double", "boolean": "bool"}
 _SHAPE_KEYWORDS = frozenset(

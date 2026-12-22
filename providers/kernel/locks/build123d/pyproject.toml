@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The resolution of kernel-build123d's environment: CPython 3.12, build123d on OCP 8.0 with bd_warehouse and
-# bd_materials (CAD D-10, FR-009), and benchhand-kernel with the workspace packages it needs. `just kernel-lock`
+# bd_materials (CAD D-10, FR-009), and benchhand-kernel with the workspace packages it needs. `task kernel-lock`
 # exports it to ../../manifests/locks/kernel-build123d.txt, the manifest's lock, without the workspace packages, which
-# `just kernel-env` adds as wheels built from this checkout (README.md, Locks).
+# `task kernel-env` adds as wheels built from this checkout (README.md, Locks).
 [project]
 name = "kernel-build123d-lock"
 version = "0.0.0"

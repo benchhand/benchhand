@@ -47,7 +47,7 @@ CLASSES = sorted(ORACLE["classes"])
 RECORD_CLASSES = {member.value for member in ServiceClass} - {"unknown"}
 REPO = Path(__file__).resolve().parents[5]
 TABLE = REPO / "packages/benchhand-core/src/benchhand_core/record/evidence/data/service-scope.yaml"
-# the generated contract artifacts, which may spell the classes out (justfile `generated`)
+# the generated contract artifacts, which may spell the classes out (`generated` in the Taskfile's contracts-drift)
 GENERATED = (
     *(
         f"packages/benchhand-contracts/src/benchhand_contracts/{kind}/"

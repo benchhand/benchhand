@@ -6,7 +6,7 @@
 FR-060; task T012).
 
 These run in the workspace environment, which has no FreeCAD. The tests marked ``wheel`` build wheels and install them
-in a fresh environment, as `just test-wheel` does. The runner, the probe and the conformance run against the shipped
+in a fresh environment, as `task test-wheel` does. The runner, the probe and the conformance run against the shipped
 manifest are later tasks (T013 to T018).
 """
 
@@ -411,7 +411,7 @@ def test_the_entry_point_is_main_in_the_package_and_dunder_main_calls_it() -> No
     assert "from benchhand_cad_app_freecad import main\n\nmain()" in source
 
 
-# Wheels (just test-wheel) ---------------------------------------------------------------------------------------
+# Wheels (task test-wheel) ---------------------------------------------------------------------------------------
 
 
 def _run(*command: str | Path, cwd: Path, env: dict[str, str] | None = None) -> str:

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The reference provider and `just provider-conformance` (spec 010 B5; FR-034, FR-060, FR-061; SC-001, SC-011).
+"""The reference provider and `task provider-conformance` (spec 010 B5; FR-034, FR-060, FR-061; SC-001, SC-011).
 
 The kit runs real provider processes with shortened timers, as the kit's own tests do."""
 
@@ -19,6 +19,7 @@ from typing import Any
 
 import benchhand_core.providers.builtin as builtin_package
 import pytest
+import taskfile_support
 from benchhand_contracts import violations
 from benchhand_contracts.provider_manifest import PROVIDER_MANIFEST_SCHEMA_ID
 from benchhand_provider.conformance import Timers, load_inputs, load_manifest, run_conformance
@@ -62,7 +63,7 @@ def _built_in(root: Path, folder: str, *, name: str, script: str, inputs: bool =
 
 @pytest.fixture(scope="module")
 def echo_run() -> tuple[int, str]:
-    """`just provider-conformance` with no built-in providers: the production path to the built-in folder."""
+    """`task provider-conformance` with no built-in providers: the production path to the built-in folder."""
     lines: list[str] = []
     status = run_all(builtin_root(), timers=FAST, out=lines.append)
     return status, "\n".join(lines)
@@ -271,7 +272,7 @@ def test_the_provider_command_runs_the_current_interpreter_on_the_script_beside_
 
 
 def test_one_manifest_runs_alone_with_only_the_cases_named(capsys: pytest.CaptureFixture[str]) -> None:
-    """``--manifest`` with ``--case``: what ``just kernel-conformance`` runs inside a kernel environment."""
+    """``--manifest`` with ``--case``: what ``task kernel-conformance`` runs inside a kernel environment."""
     manifest = REFERENCE / "benchhand-provider.toml"
     assert main(["--manifest", str(manifest), "--case", "initialize", "--case", "coverage"]) == 0
     out = capsys.readouterr().out
@@ -316,17 +317,11 @@ def test_a_case_or_inputs_without_a_manifest_runs_nothing_and_exits_2(
 # The recipe and CI -----------------------------------------------------------------------------
 
 
-def test_the_justfile_recipe_runs_the_tool_and_just_check_includes_it() -> None:
-    justfile = (ROOT / "justfile").read_text(encoding="utf-8")
-    assert re.search(
-        r"^\[positional-arguments\]\nprovider-conformance \*args:\n"
-        r'    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance "\$@"$',
-        justfile,
-        re.MULTILINE,
-    )
-    checks = re.search(r'^checks := "([^"]*)"', justfile, re.MULTILINE)
-    assert checks is not None
-    assert "provider-conformance" in checks.group(1).split()
+def test_the_task_runs_the_tool_and_task_check_includes_it() -> None:
+    assert taskfile_support.commands("provider-conformance") == [
+        "PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance {{.CLI_ARGS}}"
+    ]
+    assert "provider-conformance" in taskfile_support.checks()
 
 
 # The reference provider's files ----------------------------------------------------------------

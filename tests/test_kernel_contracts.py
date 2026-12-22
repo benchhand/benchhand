@@ -234,7 +234,7 @@ FIXTURE_CASES = {
 
 
 def test_every_generated_fixture_of_the_three_new_contracts_keeps_its_verdict() -> None:
-    """The conformance fixtures `just contracts` generates for each definition with examples: every valid one is
+    """The conformance fixtures `task contracts` generates for each definition with examples: every valid one is
     accepted and every invalid one, a mutation of an example, refused."""
     assert {stem: [case["schema_id"] for case in _fixture(stem)] for stem in STANDALONE} == FIXTURE_CASES
     for case in (case for stem in STANDALONE for case in _fixture(stem)):

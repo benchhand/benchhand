@@ -4,7 +4,7 @@
 
 """A build123d model.py runs standalone (spec 016, FR-050, FR-054; SC-009; spec A-11).
 
-`just kernel-test standalone` builds a bare environment beside the test one: build123d, its dependencies and a
+`task kernel-test -- standalone` builds a bare environment beside the test one: build123d, its dependencies and a
 benchhand-sdk wheel built from this checkout, with no test tool, no benchhand package and no benchhand-kernel. Until list
 item 42 publishes the SDK to PyPI, that wheel stands in for the version the model's inline header pins (A-11); the
 install from the index replaces it then (T033). The tests run `part/model.py`, with its parameters file, in that
@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 if os.environ.get("BENCHHAND_KERNEL_SUITE") != "standalone" or not os.environ.get("BENCHHAND_STANDALONE_ENV"):
-    pytest.fail("run this suite through `just kernel-test standalone`", pytrace=False)
+    pytest.fail("run this suite through `task kernel-test -- standalone`", pytrace=False)
 
 from packaging.requirements import Requirement  # noqa: E402
 

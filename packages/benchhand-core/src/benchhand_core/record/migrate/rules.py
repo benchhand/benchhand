@@ -4,7 +4,7 @@
 
 """The migration rule table: one row per prototype change, applied in this order to each file it names.
 
-Porting a later prototype change (ADR-0015, `just reference-changes`) is one new row here plus its fixture
+Porting a later prototype change (ADR-0015, `task reference-changes`) is one new row here plus its fixture
 under packages/benchhand-core/tests/record/migrate_fixtures/<id>/ (before/ and after/ trees). The prototype at
 `release.toml` reference_commit 412b5d9 reads record_version 2 only; each row's source names the prototype
 commit or PR that introduced the form the row rewrites. docs/contract/record-migration.md lists every row.

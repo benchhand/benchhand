@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The FreeCAD provider's lock (spec 015, FR-046, FR-061; ruling D1): ``just freecad-lock``.
+"""The FreeCAD provider's lock (spec 015, FR-046, FR-061; ruling D1): ``task freecad-lock``.
 
 ``uv.lock`` beside this file pins the packages ``benchhand-provider`` and ``benchhand-contracts`` bring, for CPython
 3.11 on the three platforms, with the sha256 of every wheel. The lock the manifest names is its export,
@@ -42,7 +42,7 @@ WORKSPACE_FOLDERS = {
 }
 UNPUBLISHED_SHA256 = hashlib.sha256(b"").hexdigest()
 """The sha256 of a workspace package's entry until a release stamps its wheel's: no wheel has it."""
-HEADER = "# The lock of the FreeCAD provider, exported by `just freecad-lock` from providers/freecad/lock/uv.lock for CPython 3.11.\n"
+HEADER = "# The lock of the FreeCAD provider, exported by `task freecad-lock` from providers/freecad/lock/uv.lock for CPython 3.11.\n"
 WORKSPACE_HEADER = (
     "# The workspace packages, at benchhand's exact version (FR-060). A release stamps the version and each release wheel's\n"
     "# sha256. Until then the sha256 is the empty file's, which no wheel has, and the environment build replaces each entry\n"

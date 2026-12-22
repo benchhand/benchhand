@@ -17,6 +17,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import taskfile_support
 import yaml
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel.host import PACKAGED_PROFILES
@@ -69,14 +70,12 @@ def _run(celcheck: Path, flows: list[Path], capsys: pytest.CaptureFixture[str]) 
     return code, capsys.readouterr().out
 
 
-def test_just_check_runs_the_cross_check_on_the_shipped_flow_and_the_slot_file() -> None:
-    justfile = (REPO_ROOT / "justfile").read_text(encoding="utf-8")
-    checks = re.search(r'^checks := "(.*)"$', justfile, flags=re.MULTILINE)
-    assert checks is not None
-    assert "cel-crosscheck" in checks[1].split()
-    recipe = re.search(r'^cel-crosscheck flows="([^"]*)"', justfile, flags=re.MULTILINE)
-    assert recipe is not None
-    assert recipe[1].split() == [path.relative_to(REPO_ROOT).as_posix() for path in (FLOW, SLOTS_FILE)]
+def test_task_check_runs_the_cross_check_on_the_shipped_flow_and_the_slot_file() -> None:
+    assert "cel-crosscheck" in taskfile_support.checks()
+    script = taskfile_support.commands("cel-crosscheck")[-1]
+    flows = re.search(r"^\s*if \[ \$# -eq 0 \]; then\n\s*set -- ([^\n]*)\n", script, flags=re.MULTILINE)
+    assert flows is not None
+    assert flows[1].split() == [path.relative_to(REPO_ROOT).as_posix() for path in (FLOW, SLOTS_FILE)]
 
 
 def test_the_cases_cover_each_standalone_slot_that_has_a_scope() -> None:

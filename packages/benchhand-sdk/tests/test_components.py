@@ -5,7 +5,7 @@
 """The component binder (spec 016, FR-043): ``bind`` binds each disconnected solid of a manufacturing state once, by
 witness, locator or multiplicity, and refuses any binding it would have to guess.
 
-They need OCP, so they run in a kernel environment: ``just kernel-test cadquery|build123d --
+They need OCP, so they run in a kernel environment: ``task kernel-test -- cadquery|build123d
 packages/benchhand-sdk/tests/test_components.py``. The workspace environment, which holds no kernel, skips this module.
 
 Boxes are 10 mm cubes unless said otherwise: ``A`` at the origin, ``B`` 20 mm along X, ``C`` 40 mm along X, so A, B and
@@ -25,7 +25,7 @@ import pytest
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in ("cadquery", "build123d"):
-    pytest.skip("needs a kernel: run it with just kernel-test cadquery|build123d", allow_module_level=True)
+    pytest.skip("needs a kernel: run it with task kernel-test -- cadquery|build123d", allow_module_level=True)
 
 from benchhand_sdk import (  # noqa: E402
     BindingError,

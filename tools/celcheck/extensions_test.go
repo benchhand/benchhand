@@ -23,7 +23,7 @@ import (
 // The extension proofs on cel-go (spec 002, FR-042, SC-011): every enabled extension's functions check and
 // evaluate through the tool's own checker, or the run fails with cel.conformance.extension_failed naming the
 // extension, its version and the engine. The cases are shared with the host's half,
-// packages/benchhand-core/tests/cel/test_extensions.py, and `just cel-extensions` runs both.
+// packages/benchhand-core/tests/cel/test_extensions.py, and `task cel-extensions` runs both.
 
 const (
 	extensionFailed = "cel.conformance.extension_failed"

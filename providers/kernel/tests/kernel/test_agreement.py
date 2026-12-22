@@ -29,7 +29,7 @@ from benchhand_kernel import adapters, glb, part, quiet, readback, step
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
-    pytest.fail("run this suite through `just kernel-test cadquery|build123d`", pytrace=False)
+    pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
 quiet.install()
 
 SHAPES = {

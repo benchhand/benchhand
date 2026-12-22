@@ -16,7 +16,7 @@ built-in provider that needs its own environment is a Phase 4 concern; until the
 command in the environment it is run in.
 
 With ``--manifest`` it runs the kit against that one manifest instead, with the ``conformance-inputs.json`` beside
-it, or the file ``--inputs`` names, and with each ``--case`` only the cases named: ``just kernel-conformance`` runs it so inside a kernel provider's
+it, or the file ``--inputs`` names, and with each ``--case`` only the cases named: ``task kernel-conformance`` runs it so inside a kernel provider's
 environment, whose interpreter then starts the provider.
 
 Exit 0 when every provider passes, 1 when a case fails, 2 when a case is incomplete or a provider can't be run.

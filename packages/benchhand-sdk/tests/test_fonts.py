@@ -5,7 +5,7 @@
 """The pinned font (spec 016, FR-027; analyze, security review S6): ``font_path`` refuses a missing path and a font
 file the kernel can't load, each with a message that names the path, and never falls back to a system font.
 
-The kernel loads the font, so they run in a kernel environment: ``just kernel-test cadquery|build123d --
+The kernel loads the font, so they run in a kernel environment: ``task kernel-test -- cadquery|build123d
 packages/benchhand-sdk/tests/test_fonts.py``. The workspace environment, which holds no kernel, skips this module.
 The font under test is a one-glyph TrueType file that the test writes with fontTools, which both environments hold.
 """
@@ -23,7 +23,7 @@ import pytest
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in ("cadquery", "build123d"):
-    pytest.skip("needs a kernel: run it with just kernel-test cadquery|build123d", allow_module_level=True)
+    pytest.skip("needs a kernel: run it with task kernel-test -- cadquery|build123d", allow_module_level=True)
 
 from benchhand_sdk import FontError, font_path  # noqa: E402
 from benchhand_sdk.fonts import FONT_UNUSABLE  # noqa: E402

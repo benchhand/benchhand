@@ -5,7 +5,7 @@
 """Quiet OCCT logs (spec 016, FR-012, SC-006; research R10; bead bhn-bjed).
 
 Each kernel worker silences OCCT's default message printers before the model runs and forwards OCCT messages as
-``$/log`` lines. These cases run the real kernel in each kernel's environment (``just kernel-test cadquery|build123d``):
+``$/log`` lines. These cases run the real kernel in each kernel's environment (``task kernel-test -- cadquery|build123d``):
 a STEP write leaves no banner byte and no ANSI escape on descriptors 1 and 2 or on the provider's standard error, and
 a message the model forces through OCCT's messenger arrives as one log line with its level."""
 

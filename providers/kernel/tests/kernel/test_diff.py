@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The ``diff`` operation of ``kernel/inspect`` (spec 016, FR-039 to FR-041, FR-067; research R13; SC-008; bead
-bhn-8llvk). Each case drives the real provider over the protocol with the real kernel (``just kernel-test
+bhn-8llvk). Each case drives the real provider over the protocol with the real kernel (``task kernel-test
 cadquery|build123d``), on STEP files this suite writes with the provider's own writer, and sends the pairs the host's
 fast path would leave to it.
 

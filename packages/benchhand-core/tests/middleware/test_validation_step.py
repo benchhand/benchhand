@@ -97,7 +97,7 @@ DESCRIPTOR_ID = f"{CONTRACTS}tool/descriptor.schema.json"
 STAND_IN_INPUTS = {ENVELOPE_TOOL: ENVELOPE_ID, DESCRIPTOR_TOOL: DESCRIPTOR_ID}
 KEY_FIELD = "warm_reason"
 TYPESPEC_READY = shutil.which("node") is not None and (REPO_ROOT / CONTRACTS_DIR / TSP).is_file()
-"""Whether ``read_source`` can run: it needs Node and the TypeSpec compiler, which ``just test-fast`` may lack."""
+"""Whether ``read_source`` can run: it needs Node and the TypeSpec compiler, which ``task test-fast`` may lack."""
 SEED = "seed-5c9e"
 """A value no finding may quote (FR-026 style)."""
 VALID_ENVELOPE: JsonObject = {

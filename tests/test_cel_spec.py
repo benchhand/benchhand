@@ -4,19 +4,19 @@
 
 """The cel-spec gate (spec 002, FR-037, SC-008): the CEL specification's simple tests on cel-go through the compile
 tool and on cel-expr-python through the host, each against its committed failure baseline. Every test runs the
-gate as `just cel-spec` does, on the built tool and the committed suite, in a copy of the fixtures it alters."""
+gate as `task cel-spec` does, on the built tool and the committed suite, in a copy of the fixtures it alters."""
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import stat
 import subprocess
 from pathlib import Path
 
 import pytest
+import taskfile_support
 from benchhand_core.cel import host
 from cel_spec import engines, gate
 from cel_spec.cli import main
@@ -143,12 +143,9 @@ def test_the_cli_returns_2_when_the_tool_path_is_missing() -> None:
     assert main([]) == 2
 
 
-def test_just_check_runs_the_gate() -> None:
-    justfile = (REPO_ROOT / "justfile").read_text(encoding="utf-8")
-    checks = re.search(r'^checks := "(.*)"$', justfile, flags=re.MULTILINE)
-    assert checks is not None
-    assert "cel-spec" in checks[1].split()
-    assert re.search(r"^cel-spec:", justfile, flags=re.MULTILINE)
+def test_task_check_runs_the_gate() -> None:
+    assert "cel-spec" in taskfile_support.checks()
+    assert "python -m cel_spec" in taskfile_support.commands("cel-spec")[-1]
 
 
 @pytest.mark.parametrize(

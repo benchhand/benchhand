@@ -676,10 +676,10 @@ def test_an_activation_no_choice_names_gives_the_final_default(
 # --- stale bundles (FR-021, SC-007) -----------------------------------------------------------------------------
 
 
-def _need_just_and_go() -> None:
-    if shutil.which("just") and shutil.which("go"):
+def _need_task_and_go() -> None:
+    if shutil.which("task") and shutil.which("go"):
         return
-    message = "just and go are needed to run `just cel-bundles-check`: run `mise install`"
+    message = "task and go are needed to run `task cel-bundles-check`: run `mise install`"
     if os.environ.get("CI"):
         pytest.fail(message)
     pytest.skip(message)
@@ -704,9 +704,9 @@ def _go_caches() -> dict[str, str]:
 GO_CACHES = _go_caches()
 
 
-def _just(recipe: str, folder: Path) -> subprocess.CompletedProcess[str]:
+def _task(name: str, folder: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603
-        ["just", recipe, str(folder)],  # noqa: S607
+        ["task", name, "--", str(folder)],  # noqa: S607
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -717,18 +717,18 @@ def _just(recipe: str, folder: Path) -> subprocess.CompletedProcess[str]:
 
 
 def _check_bundles(folder: Path) -> subprocess.CompletedProcess[str]:
-    return _just("cel-bundles-check", folder)
+    return _task("cel-bundles-check", folder)
 
 
 def _recompile(folder: Path) -> subprocess.CompletedProcess[str]:
-    return _just("cel-bundles-recompile", folder)
+    return _task("cel-bundles-recompile", folder)
 
 
 @pytest.fixture(scope="module")
 def pristine_bundles(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The shipped lists and bundles in a folder of the module, which both the bundle check and the recompile
     accept: that control runs once, and each test edits its own copy."""
-    _need_just_and_go()
+    _need_task_and_go()
     folder = tmp_path_factory.mktemp("pristine")
     for stem in STEMS.values():
         for suffix in (".celpolicy", ".celbundle.json"):
@@ -772,19 +772,13 @@ def test_a_bundle_that_differs_from_a_fresh_compile_fails_the_recompile_check(
 
 def test_ci_runs_the_recompile_check() -> None:
     workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "run: just cel-bundles-recompile" in workflow
-    assert "run: just cel-bundles-check" in workflow
+    assert "run: task cel-bundles-recompile" in workflow
+    assert "run: task cel-bundles-check" in workflow
 
 
-def test_just_check_runs_the_bundle_check() -> None:
-    _need_just_and_go()
-    ran = subprocess.run(  # noqa: S603
-        ["just", "--evaluate", "checks"],  # noqa: S607
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert ran.returncode == 0
-    assert "cel-bundles-check" in ran.stdout.split()
+def test_task_check_runs_the_bundle_check() -> None:
+    taskfile = yaml.safe_load((REPO_ROOT / "Taskfile.yml").read_text(encoding="utf-8"))
+    script = taskfile["tasks"]["check"]["cmds"][0]
+    found = re.search(r'^\s*checks="([^"]+)"$', script, flags=re.MULTILINE)
+    assert found is not None
+    assert "cel-bundles-check" in found[1].split()

@@ -46,7 +46,7 @@ def run(repo_root: Path, write: bool) -> str:
     if write:
         output.write_text(rendered, encoding="utf-8")
     elif not output.is_file() or output.read_text(encoding="utf-8") != rendered:
-        raise CatalogueError([f"{OUTPUT_FILE} is out of date; run `just capabilities --write`"])
+        raise CatalogueError([f"{OUTPUT_FILE} is out of date; run `task capabilities -- --write`"])
     statuses = Counter(item["status"] for item in catalogue.capabilities)
     by_status = ", ".join(f"{statuses[status]} {status}" for status in sorted(statuses))
     return (

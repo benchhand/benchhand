@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """A part model's output in the build job's log, and the SDK's report hook (spec 016, FR-013, FR-066, IR-219; bead
-bhn-i7m). Each case builds through the real provider and the real kernel (``just kernel-test cadquery|build123d``):
+bhn-i7m). Each case builds through the real provider and the real kernel (``task kernel-test -- cadquery|build123d``):
 what a model prints, on standard output or error, reaches the job log under its part number as ``$/log`` lines, and
 never the protocol stream; ``report(...)`` values reach the part's record."""
 

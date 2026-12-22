@@ -1,6 +1,6 @@
 version = 1
 
-# Source files (.py, .tsp, .mjs, .go, .rs, .sh, workflows, justfile) carry their own SPDX header, so a new
+# Source files (.py, .tsp, .mjs, .go, .rs, .sh, workflows, Taskfile.yml) carry their own SPDX header, so a new
 # source file without one fails `reuse lint`. This file covers what cannot carry a comment, or must stay
 # byte-identical: data, documents, lockfiles, binaries, fixtures, generated output and the frozen prototype.
 # Precedence is "closest": a header inside a file wins over the table.
@@ -43,10 +43,10 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
-# Generated output. The generators (tools/gen) write these files and `just contracts-drift` compares them
+# Generated output. The generators (tools/gen) write these files and `task contracts-drift` compares them
 # byte for byte, so the licence comes from this table and not from a header the generators would have to
 # emit in Python, TypeScript, JavaScript, Go and Markdown. A hand-written file added here gets no lint error from
-# reuse, but `just contracts-check` (the CI `check` job) fails on it: `contracts_gen check` lists every file in
+# reuse, but `task contracts-check` (the CI `check` job) fails on it: `contracts_gen check` lists every file in
 # these directories that a fresh generation does not write (`extra`; tests/test_contracts_gen.py).
 [[annotations]]
 path = [

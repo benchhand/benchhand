@@ -65,7 +65,7 @@ def serial_run(request: pytest.FixtureRequest) -> None:
     bhn-ma9cz): in a pytest-xdist worker session every fuzz item fails at once. The session itself is asked, not
     the environment, which a child pytest inherits from its worker."""
     if hasattr(request.config, "workerinput"):
-        pytest.fail("the fuzz targets run serially: run them with -p no:xdist, as `just test-fuzz` does")
+        pytest.fail("the fuzz targets run serially: run them with -p no:xdist, as `task test-fuzz` does")
 
 
 @pytest.fixture(scope="session")

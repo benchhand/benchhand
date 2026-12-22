@@ -10,6 +10,7 @@ import fnmatch
 from pathlib import Path
 from typing import Any
 
+import taskfile_support
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
@@ -20,13 +21,11 @@ def call(name: str, job: str) -> dict[str, Any]:
 
 
 def test_the_local_audit_runs_in_ci_over_all_three_product_lockfiles() -> None:
-    # The shared audit passes an advisory scored CVSS 0.0; `just audit` fails on every unwaived finding.
-    assert [step.get("run") for step in call("security.yml", "audit")["steps"]][-1] == "just audit"
-    recipe = (WORKFLOWS.parents[1] / "justfile").read_text(encoding="utf-8")
-    assert (
+    # The shared audit passes an advisory scored CVSS 0.0; `task audit` fails on every unwaived finding.
+    assert [step.get("run") for step in call("security.yml", "audit")["steps"]][-1] == "task audit"
+    assert taskfile_support.commands("audit") == [
         "osv-scanner scan source --lockfile uv.lock --lockfile ui/pnpm-lock.yaml --lockfile contracts/pnpm-lock.yaml"
-        in recipe
-    )
+    ]
 
 
 def test_the_shared_dependency_audit_fails_on_an_advisory_of_any_severity() -> None:

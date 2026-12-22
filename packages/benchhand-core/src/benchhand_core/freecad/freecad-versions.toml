@@ -6,7 +6,7 @@
 # contracts/env/freecad-versions.tsp, and benchhand_core.freecad.versions reads it.
 #
 # Each url is the download of FreeCAD's GitHub release, and each sha256 is the one FreeCAD publishes for it in
-# `<file>-SHA256.txt` beside it, under the entry's checksums_url (FR-063). `just pins-check` checks the hashes
+# `<file>-SHA256.txt` beside it, under the entry's checksums_url (FR-063). `task pins-check` checks the hashes
 # against the downloads, and the freecad-compat workflow checks them against those published files. A new
 # version ships as a candidate; a change of its own promotes it to supported once its qualification run passes
 # on every platform it lists (FR-054).

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Command line: ``python -m contracts_gen {generate,check,breaking,bump,lint-allowed,fixture-scopes}``
-(`just contracts`)."""
+(`task contracts`)."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def _generate(_args: argparse.Namespace) -> int:
 def _check(_args: argparse.Namespace) -> int:
     lines = drift()
     if lines:
-        print("contracts: generated files are out of date; run `just contracts`:", file=sys.stderr)
+        print("contracts: generated files are out of date; run `task contracts`:", file=sys.stderr)
         print("\n".join(f"  {line}" for line in lines), file=sys.stderr)
         return 1
     print("contracts: generated files are up to date")

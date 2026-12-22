@@ -1,7 +1,7 @@
 # Contributing
 
 Read [AGENTS.md](AGENTS.md) and [docs/design-plan.md](docs/design-plan.md) before you change an area.
-[docs/tooling.md](docs/tooling.md) lists the checks. `just check` runs them, and the git hooks run the same recipes.
+[docs/tooling.md](docs/tooling.md) lists the checks. `task check` runs them, and the git hooks run the same recipes.
 
 ## Contributor license agreement
 
@@ -47,7 +47,7 @@ Keep the files to what the page shows, and under about 15 MB in total. Send the 
 ## Licence headers
 
 Each source file carries an SPDX header, and files that cannot carry a comment are covered by
-[REUSE.toml](REUSE.toml). `reuse lint` checks both, in `just check`, in the pre-commit hook and in CI. The
+[REUSE.toml](REUSE.toml). `reuse lint` checks both, in `task check`, in the pre-commit hook and in CI. The
 CLA grants the maintainer a licence and leaves the copyright with you, so name the rights holder of the new file,
 yourself or your employer, and the year you wrote it. Add a header to a new file with:
 

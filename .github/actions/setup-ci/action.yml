@@ -2,13 +2,13 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 ---
-# The toolchain the jobs of ci.yml share: uv, just, and on request pnpm with
+# The toolchain the jobs of ci.yml share: uv, Task, and on request pnpm with
 # Node and the tools pinned in mise.toml. The caller checks the repository out
 # first. Each job asks only for what it uses, so a job that type-checks the UI
 # does not install D2.
 name: CI toolchain
 description: >-
-  Install uv and just, and optionally pnpm with Node and the mise-pinned tools.
+  Install uv and Task, and optionally pnpm with Node and the mise-pinned tools.
 inputs:
   node:
     description: >-
@@ -28,9 +28,10 @@ runs:
     - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
       with:
         enable-cache: true
-    - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+    - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
       with:
-        just-version: 1.59.0
+        version: 3.55.0
+        repo-token: ${{ github.token }}
     - if: inputs.node == 'true'
       uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       with:

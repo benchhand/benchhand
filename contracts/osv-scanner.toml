@@ -1,4 +1,4 @@
-# osv-scanner reads this file for contracts/pnpm-lock.yaml (`just audit`).
+# osv-scanner reads this file for contracts/pnpm-lock.yaml (`task audit`).
 # Each ignore names the advisory, why the affected code is not reached, and a date it lapses on.
 #
 # Every tar ignore below rests on one fact: tar is reached only through the package download that

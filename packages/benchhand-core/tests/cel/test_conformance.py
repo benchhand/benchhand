@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The host's half of the supported-profile conformance run (spec 002, FR-035, FR-038, FR-040; SC-001, SC-005,
-SC-006). ``just cel-conformance`` runs this file and the compile tool's half, ``tools/celcheck/conformance_test.go``,
+SC-006). ``task cel-conformance`` runs this file and the compile tool's half, ``tools/celcheck/conformance_test.go``,
 over the same case sets in ``tests/fixtures/cel/`` (accept, reject, profile, presence, explanations, stale).
 
 Each set gives one verdict per case, as a string. The expected verdicts come from the case file, so an engine that
