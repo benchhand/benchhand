@@ -9,6 +9,29 @@ from benchhand_contracts.base import ContractModel
 from ..process import fdm_schema
 
 
+class MaterialMechanical(ContractModel):
+    """
+    The isotropic, linear elastic data of a material for static analysis. Every field is optional: a field a load case needs and the table lacks gives `unknown` with `fea.material_missing`, which is a check result, not a schema refusal. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    e_mpa: Annotated[float | None, Field(gt=0.0)] = None
+    """
+    Young's modulus in MPa
+    """
+    nu: Annotated[float | None, Field(ge=0.0, lt=0.5)] = None
+    """
+    Poisson's ratio, from 0 up to but not including 0.5. A value of 0.5 or more makes the solid incompressible and the stiffness matrix singular
+    """
+    strength_mpa: Annotated[float | None, Field(gt=0.0)] = None
+    """
+    The strength in MPa the safety factor is judged against: the user's figure for the part as printed, not a datasheet value for the filament
+    """
+
+
 class ProjectMaterial(ContractModel):
     """
     One material. Every other key is a [<id>.<process>] sub-table, a table: one for a process that has no plugin is kept as it is, and a scalar is refused (design-v8.3 §§2, 6)
@@ -29,6 +52,10 @@ class ProjectMaterial(ContractModel):
     The density in g/cm3
     """
     fdm: fdm_schema.FdmMaterial | None = None
+    mechanical: MaterialMechanical | None = None
+    """
+    The elastic data of static analysis, the `[<id>.mechanical]` sub-table (design-v8.7 §6 Static analysis)
+    """
 
 
 class MaterialsFile(
@@ -43,6 +70,7 @@ class MaterialsFile(
                         "name": "PETG",
                         "density_g_cm3": 1.27,
                         "fdm": {"nozzle_c": [230, 250], "bed_c": [70, 90], "enclosure": "none"},
+                        "mechanical": {"e_mpa": 2000, "nu": 0.35, "strength_mpa": 40},
                     }
                 }
             ],

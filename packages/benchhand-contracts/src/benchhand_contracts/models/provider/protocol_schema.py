@@ -1395,6 +1395,196 @@ class SolverSolveResult(RootModel[HookResultBase]):
     root: HookResultBase
 
 
+class SolverMeshParams(RootModel[HookParamsBase]):
+    root: HookParamsBase
+
+
+class SolverMeshResult(RootModel[HookResultBase]):
+    root: HookResultBase
+
+
+class SolverDensityParams(RootModel[HookParamsBase]):
+    root: HookParamsBase
+
+
+class SolverDensityResult(RootModel[HookResultBase]):
+    root: HookResultBase
+
+
+class SolverGroupId(RootModel[int]):
+    root: Annotated[int, Field(ge=1, le=2147483647)]
+    """
+    A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
+    """
+
+
+class SolverMeshId(RootModel[int]):
+    root: Annotated[int, Field(ge=1, le=9007199254740991)]
+    """
+    A node or an element of the mesh, by the id the mesh file gives it
+    """
+
+
+class SolverGroupRole(Enum):
+    """
+    What a group of faces is for. held: fixed in every direction. loaded: carries a force. keep: stays solid in the topology run
+    """
+
+    held = "held"
+    loaded = "loaded"
+    keep = "keep"
+
+
+class SolverGroupRequest(ContractModel):
+    """
+    One group to mark: the faces of one feature, under an id the core chose
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[int, Field(ge=1, le=2147483647)]
+    """
+    A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
+    """
+    role: SolverGroupRole
+    feature: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id of the part's `features.json`, as a load case names it
+    """
+
+
+class SolverGroupCount(ContractModel):
+    """
+    How many nodes and volume elements one group holds
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[int, Field(ge=1, le=2147483647)]
+    """
+    A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
+    """
+    nodes: Annotated[int, Field(ge=0)]
+    elements: Annotated[int, Field(ge=0)]
+
+
+class SolverGroup(ContractModel):
+    """
+    One group: the nodes on its faces, and the volume elements that own a face of it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[int, Field(ge=1, le=2147483647)]
+    """
+    A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
+    """
+    role: SolverGroupRole
+    feature: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id of the part's `features.json`, as a load case names it
+    """
+    nodes: list[SolverMeshId]
+    elements: list[SolverMeshId]
+
+
+class SolverElasticMaterial(ContractModel):
+    """
+    The isotropic, linear elastic data of the design space, from the part's material
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    e_mpa: Annotated[float, Field(alias="eMpa", gt=0.0)]
+    """
+    Young's modulus in MPa
+    """
+    nu: Annotated[float, Field(ge=0.0, lt=0.5)]
+    """
+    Poisson's ratio, from 0 up to but not including 0.5
+    """
+
+
+class SolverDensityLoad(ContractModel):
+    """
+    A total force on one group of nodes, spread evenly over them
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    group: Annotated[int, Field(ge=1, le=2147483647)]
+    """
+    A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
+    """
+    force_n: Annotated[list[float], Field(alias="forceN", max_length=3, min_length=3)]
+    """
+    A vector [x, y, z]
+    """
+
+
+class SolverDensityCode(Enum):
+    """
+    The code of a run that isn't a plain converged run. `topopt.not_converged` keeps its field. The other two are refusals before any iteration
+    """
+
+    topopt_not_converged = "topopt.not_converged"
+    topopt_no_support = "topopt.no_support"
+    topopt_cases_unsupported = "topopt.cases_unsupported"
+
+
+class SolverDensityOutput(ContractModel):
+    """
+    What a `solver/density` result carries in `output`. A converged run has no code. A run that reached the
+    iteration limit has `topopt.not_converged` and its field. A refusal has `topopt.no_support` or
+    `topopt.cases_unsupported` and no run figures, and no field is written. The host holds one rule the schema
+    can't, because it joins `output` with the artifacts: a run with figures lists a verified artifact at the
+    input's `field` with role `density-field`. The record beside the field, with the version, the part, the load
+    cases and the keep set, is the core's.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    converged: bool
+    """
+    The run stopped on its criteria: the largest density change under 0.01 and the compliance change under 0.1 %
+    """
+    code: SolverDensityCode | None = None
+    iterations: Annotated[int | None, Field(ge=0, le=200)] = None
+    """
+    The iterations run
+    """
+    compliance: Annotated[list[float] | None, Field(max_length=200)] = None
+    """
+    The compliance at each iteration
+    """
+    achieved_volume_fraction: Annotated[
+        float | None, Field(alias="achievedVolumeFraction", ge=0.0, le=1.0)
+    ] = None
+    """
+    The share of the design space's volume the field keeps, from 0 to 1
+    """
+    elements: Annotated[int | None, Field(ge=1)] = None
+    """
+    The values in the field, one per volume element of the mesh
+    """
+    library_version: Annotated[str, Field(alias="libraryVersion", max_length=32, min_length=1)]
+    """
+    The scikit-topt version that ran
+    """
+
+
 class CollisionCheckParams(RootModel[HookParamsBase]):
     root: HookParamsBase
 
@@ -1542,6 +1732,8 @@ class Method(Enum):
     cad_app_fem = "cad-app/fem"
     cad_app_unfold = "cad-app/unfold"
     solver_solve = "solver/solve"
+    solver_mesh = "solver/mesh"
+    solver_density = "solver/density"
     collision_check = "collision/check"
     collision_sweep = "collision/sweep"
     renderer_render = "renderer/render"
@@ -1744,6 +1936,116 @@ class KernelDiffInput(ContractModel):
     pairs: Annotated[list[KernelDiffPair1 | KernelDiffPair2], Field(max_length=10000, min_length=1)]
 
 
+class SolverMeshInput(ContractModel):
+    """
+    What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The
+    host checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap`
+    that isn't a plain path beneath the request's `outDir`. A feature that resolves to no face is a `fail` with no
+    `output`, as `fea.feature_unknown`.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    step: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    The design space's solid, as a STEP
+    """
+    features: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    The part's `features.json`, which resolves each feature id to faces
+    """
+    size_mm: Annotated[float, Field(alias="sizeMm", gt=0.0)]
+    """
+    The target element size in mm
+    """
+    order: Annotated[int, Field(ge=1, le=2)]
+    """
+    The element order: 1 for linear tetrahedra, 2 for second-order ones
+    """
+    groups: Annotated[list[SolverGroupRequest], Field(max_length=64, min_length=1)]
+    """
+    The groups to mark, one per feature and role. At least one
+    """
+    mesh: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    Where the provider writes the mesh, as a gmsh MSH 4.1 ASCII file, under `outDir`. Its artifact role is `mesh`
+    """
+    group_map: Annotated[str, Field(alias="groupMap", min_length=2, pattern="^/")]
+    """
+    Where the provider writes the group map, a `SolverGroupMap` as JSON, under `outDir`. Its artifact role is `group-map`
+    """
+
+
+class SolverMeshOutput(ContractModel):
+    """
+    What a `solver/mesh` result carries in `output`. The counts let the core refuse a group that holds no node,
+    as `fea.load_unapplied`, before it reads the group map.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    gmsh_version: Annotated[str, Field(alias="gmshVersion", max_length=32, min_length=1)]
+    """
+    The gmsh version that wrote the mesh
+    """
+    order: Annotated[int, Field(ge=1, le=2)]
+    nodes: Annotated[int, Field(ge=1)]
+    """
+    The nodes of the mesh
+    """
+    elements: Annotated[int, Field(ge=1)]
+    """
+    The volume elements of the mesh
+    """
+    groups: Annotated[list[SolverGroupCount], Field(max_length=64, min_length=1)]
+    """
+    One count per requested group, in the request's order
+    """
+
+
+class SolverGroupMap(ContractModel):
+    """
+    The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: which nodes and volume elements
+    belong to each group. The core checks it against the mesh and passes its own copy to `solver/density`.
+    `topopt-scikit` refuses a request with `invalid-params` when a group id of the request isn't in the map, when
+    a node or element id of the map isn't in the mesh, or when the mesh's digest isn't `meshSha256`.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    mesh_sha256: Annotated[str, Field(alias="meshSha256", pattern="^[0-9a-f]{64}$")]
+    """
+    The digest of the mesh file the map belongs to
+    """
+    groups: Annotated[list[SolverGroup], Field(max_length=64, min_length=1)]
+
+
+class SolverDensityCase(ContractModel):
+    """
+    One load case in terms of the group map: the groups held, and a force on each loaded group, in N and in the part's frame
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    The load case's id in the part's `[[load_case]]` tables
+    """
+    held: Annotated[list[SolverGroupId], Field(max_length=64)]
+    """
+    At least one group, or the case has no support (`topopt.no_support`)
+    """
+    loads: Annotated[list[SolverDensityLoad], Field(max_length=64, min_length=1)]
+
+
 class InitializeResult(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1839,6 +2141,57 @@ class KernelDiffOutput(ContractModel):
         ],
         Field(max_length=10000, min_length=1),
     ]
+
+
+class SolverDensityInput(ContractModel):
+    """
+    What a `solver/density` request carries in `input`: the core's own verified copy of a mesh and its group map,
+    the material, one or more load cases in terms of the map's groups, and the run's targets. The provider
+    returns a density field and never a solid or a check result. The host checks `input` against this definition
+    before it sends the request, and refuses a `field` that isn't a plain path beneath the request's `outDir`.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    mesh: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    The core's copy of the mesh
+    """
+    mesh_sha256: Annotated[str, Field(alias="meshSha256", pattern="^[0-9a-f]{64}$")]
+    """
+    The digest of that copy, which the group map's `meshSha256` must equal
+    """
+    group_map: Annotated[str, Field(alias="groupMap", min_length=2, pattern="^/")]
+    """
+    The core's copy of the group map
+    """
+    material: SolverElasticMaterial
+    cases: Annotated[list[SolverDensityCase], Field(max_length=16, min_length=1)]
+    """
+    The load cases to optimise for. More than the provider supports is `topopt.cases_unsupported`
+    """
+    keep: Annotated[list[SolverGroupId], Field(max_length=64)]
+    """
+    The groups whose elements stay solid at density 1
+    """
+    volume_fraction: Annotated[float, Field(alias="volumeFraction", gt=0.0, le=1.0)]
+    """
+    The share of the design space's volume the field may keep, above 0 and up to 1
+    """
+    filter_radius_mm: Annotated[float, Field(alias="filterRadiusMm", gt=0.0)]
+    """
+    The density filter's radius in mm
+    """
+    max_iterations: Annotated[int, Field(alias="maxIterations", ge=1, le=200)]
+    """
+    The iteration limit, at most 200
+    """
+    field: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    Where the provider writes the density field, a VTU file with one value per element, under `outDir`. Its artifact role is `density-field`
+    """
 
 
 class KernelInspectOutput(

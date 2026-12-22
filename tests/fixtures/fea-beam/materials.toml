@@ -1,0 +1,9 @@
+# The elastic data of design-v8.7 §14, M3.13: 2000 MPa and 0.35. No strength_mpa: the beam's load case needs the
+# stiffness alone, and a strength requirement would give fea.material_missing until the user states one.
+[petg]
+name = "PETG"
+density_g_cm3 = 1.27
+
+[petg.mechanical]
+e_mpa = 2000
+nu = 0.35

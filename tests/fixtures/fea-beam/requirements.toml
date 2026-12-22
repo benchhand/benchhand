@@ -1,0 +1,6 @@
+[REQ-001]
+text = "The beam tip moves at most 5 mm under 10 N."
+priority = "must"
+quantity = "displacement"
+limit = { max = 5, unit = "mm" }
+verified_by = [{ check = "fea.stiffness", subject = "BEAM-0001/tip" }]

@@ -45,6 +45,7 @@ export interface ProjectMaterial {
    */
   density_g_cm3: number;
   fdm?: FdmMaterial;
+  mechanical?: MaterialMechanical;
   [k: string]:
     | {
         [k: string]: unknown;
@@ -52,6 +53,7 @@ export interface ProjectMaterial {
     | string
     | number
     | FdmMaterial
+    | MaterialMechanical
     | undefined;
 }
 /**
@@ -65,4 +67,38 @@ export interface FdmMaterial {
    */
   enclosure: "none" | "recommended" | "required" | "heated";
   chamber_c?: FdmCelsiusRange2;
+}
+/**
+ * The elastic data of static analysis, the `[<id>.mechanical]` sub-table (design-v8.7 §6 Static analysis)
+ */
+export interface MaterialMechanical {
+  /**
+   * Young's modulus in MPa
+   */
+  e_mpa?: number;
+  /**
+   * Poisson's ratio, from 0 up to but not including 0.5. A value of 0.5 or more makes the solid incompressible and the stiffness matrix singular
+   */
+  nu?: number;
+  /**
+   * The strength in MPa the safety factor is judged against: the user's figure for the part as printed, not a datasheet value for the filament
+   */
+  strength_mpa?: number;
+}
+/**
+ * The isotropic, linear elastic data of a material for static analysis. Every field is optional: a field a load case needs and the table lacks gives `unknown` with `fea.material_missing`, which is a check result, not a schema refusal. The object is closed
+ */
+export interface MaterialMechanical1 {
+  /**
+   * Young's modulus in MPa
+   */
+  e_mpa?: number;
+  /**
+   * Poisson's ratio, from 0 up to but not including 0.5. A value of 0.5 or more makes the solid incompressible and the stiffness matrix singular
+   */
+  nu?: number;
+  /**
+   * The strength in MPa the safety factor is judged against: the user's figure for the part as printed, not a datasheet value for the filament
+   */
+  strength_mpa?: number;
 }

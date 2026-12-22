@@ -51,23 +51,71 @@ direction: right
     "line": "integer"
   }
 }
-"aggregate__provider_protocol__CliRunParams": {
+"aggregate__provider_protocol__SolverMeshInput": {
   class: aggregate
-  label: "CliRunParams"
-  "provider_protocol__CliRunInput": {
+  label: "SolverMeshInput"
+  "provider_protocol__SolverMeshInput": {
     class: owned
-    label: "CliRunInput  «type»"
+    label: "SolverMeshInput  «type»"
     shape: sql_table
-    "command": "CliCommandName" { constraint: "req" }
-    "args": "string[]" { constraint: "req" }
+    "step": "AbsPath" { constraint: "req" }
+    "features": "AbsPath" { constraint: "req" }
+    "sizeMm": "number" { constraint: "req" }
+    "order": "integer" { constraint: "req" }
+    "groups": "SolverGroupRequest[1..64]" { constraint: "req" }
+    "mesh": "AbsPath" { constraint: "req" }
+    "groupMap": "AbsPath" { constraint: "req" }
   }
-  "provider_protocol__CliRunParams": {
+  "provider_protocol__SolverGroupRequest": {
     class: owned
-    label: "CliRunParams  «type»"
+    label: "SolverGroupRequest  «type»"
     shape: sql_table
-    "projectRoot": "AbsPath" { constraint: "req" }
-    "outDir": "AbsPath" { constraint: "req" }
-    "input": "CliRunInput" { constraint: "req" }
+    "id": "SolverGroupId" { constraint: "req" }
+    "role": "SolverGroupRole = held|loaded|keep" { constraint: "req" }
+    "feature": "SolverFeatureId" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__SolverMeshOutput": {
+  class: aggregate
+  label: "SolverMeshOutput"
+  "provider_protocol__SolverMeshOutput": {
+    class: owned
+    label: "SolverMeshOutput  «type»"
+    shape: sql_table
+    "gmshVersion": "string" { constraint: "req" }
+    "order": "integer" { constraint: "req" }
+    "nodes": "integer" { constraint: "req" }
+    "elements": "integer" { constraint: "req" }
+    "groups": "SolverGroupCount[1..64]" { constraint: "req" }
+  }
+  "provider_protocol__SolverGroupCount": {
+    class: owned
+    label: "SolverGroupCount  «type»"
+    shape: sql_table
+    "id": "SolverGroupId" { constraint: "req" }
+    "nodes": "integer" { constraint: "req" }
+    "elements": "integer" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__SolverGroupMap": {
+  class: aggregate
+  label: "SolverGroupMap"
+  "provider_protocol__SolverGroupMap": {
+    class: owned
+    label: "SolverGroupMap  «type»"
+    shape: sql_table
+    "meshSha256": "Sha256" { constraint: "req" }
+    "groups": "SolverGroup[1..64]" { constraint: "req" }
+  }
+  "provider_protocol__SolverGroup": {
+    class: owned
+    label: "SolverGroup  «type»"
+    shape: sql_table
+    "id": "SolverGroupId" { constraint: "req" }
+    "role": "SolverGroupRole = held|loaded|keep" { constraint: "req" }
+    "feature": "SolverFeatureId" { constraint: "req" }
+    "nodes": "SolverMeshId[]" { constraint: "req" }
+    "elements": "SolverMeshId[]" { constraint: "req" }
   }
 }
 "provider_protocol__HookParamsBase": {
@@ -77,40 +125,6 @@ direction: right
   "projectRoot": "AbsPath" { constraint: "req" }
   "outDir": "AbsPath" { constraint: "req" }
   "input": "object" { constraint: "req" }
-}
-"provider_protocol__CancelParams": {
-  class: owned
-  label: "CancelParams  «type»"
-  shape: sql_table
-  "id": "RequestId" { constraint: "req" }
-}
-"provider_protocol__ProgressParams": {
-  class: owned
-  label: "ProgressParams  «type»"
-  shape: sql_table
-  "id": "RequestId" { constraint: "req" }
-  "fraction": "number"
-  "message": "string"
-  "stage": "string"
-}
-"provider_protocol__LogParams": {
-  class: owned
-  label: "LogParams  «type»"
-  shape: sql_table
-  "level": "enum debug|info|warning|error" { constraint: "req" }
-  "message": "string" { constraint: "req" }
-  "data": "any"
-}
-"provider_protocol__KernelBuildPart": {
-  class: owned
-  label: "KernelBuildPart  «type»"
-  shape: sql_table
-  "pn": "string" { constraint: "req" }
-  "name": "string"
-  "model": "AbsPath" { constraint: "req" }
-  "modelFrame": "string"
-  "step": "AbsPath" { constraint: "req" }
-  "manufactureStep": "AbsPath"
 }
 "stub__provider_protocol__KernelIdentity": {
   class: stub
@@ -128,4 +142,6 @@ direction: right
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values"."parts" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values__parts": "parts [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }
-"aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }
+"aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverMeshInput"."groups" -> "aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverGroupRequest": "groups [1..64]" { class: composition }
+"aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverMeshOutput"."groups" -> "aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverGroupCount": "groups [1..64]" { class: composition }
+"aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroupMap"."groups" -> "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroup": "groups [1..64]" { class: composition }
