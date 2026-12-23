@@ -24,12 +24,7 @@ const SdkDescribeTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 4,
   v8_layout: true,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the arguments of sdk.describe, only an empty object (spec 016, FR-049). The root carries the SdkDescribeTool descriptor, and the payload is SdkDescription */

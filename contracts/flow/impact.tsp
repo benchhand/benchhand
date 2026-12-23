@@ -23,12 +23,7 @@ const flowImpactTool: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the arguments of flow.impact (spec 013, FR-019 to FR-028, FR-039, FR-064). The payload is record/change-impact */

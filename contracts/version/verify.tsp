@@ -21,12 +21,7 @@ const VersionVerifyTool: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the arguments of version.verify, which re-hashes the sealed bundles of one version, the named one or else the latest sealed one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify, or a version that isn't sealed, is the envelope's error with the finding version.not_sealed, never a payload */

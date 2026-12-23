@@ -60,12 +60,7 @@ const machineListTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 3,
   v8_layout: true,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 const machineShowTool: Tool.Descriptor.ToolDescriptor = #{
@@ -77,12 +72,7 @@ const machineShowTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 3,
   v8_layout: true,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the arguments of machine.new, which adds a machine to the user's library (design-v8.7 §7). process names the process plugin, id the machine's id in the library, and fields the values known so far, any subset of the machine's fields. The root carries the machineNewTool descriptor, and the payload is MachineNewPayload. A call that leaves a required field out is refused with the missing fields and writes nothing */

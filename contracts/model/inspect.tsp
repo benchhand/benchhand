@@ -30,12 +30,7 @@ const ModelMeasureTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 4,
   flag: "kernel-tools",
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 const ModelSectionTool: Tool.Descriptor.ToolDescriptor = #{
@@ -47,12 +42,7 @@ const ModelSectionTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync-or-job",
   phase: 4,
   flag: "kernel-tools",
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 const ModelMassPropsTool: Tool.Descriptor.ToolDescriptor = #{
@@ -64,12 +54,7 @@ const ModelMassPropsTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 4,
   flag: "kernel-tools",
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 const ModelInterferenceTool: Tool.Descriptor.ToolDescriptor = #{
@@ -81,12 +66,7 @@ const ModelInterferenceTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync-or-job",
   phase: 4,
   flag: "kernel-tools",
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 const ModelInspectTool: Tool.Descriptor.ToolDescriptor = #{
@@ -98,12 +78,7 @@ const ModelInspectTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync-or-job",
   phase: 4,
   flag: "kernel-tools",
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the inspect tools' arguments and payloads (spec 016, FR-034 to FR-038). The root is InspectPayload, the payload any of the five tools gives, one member per tool; each tool's input is a $defs entry that carries its descriptor and names its own member as its payload. Each version is a Models.Export VersionSelector, which the host resolves once per call (FR-065) */

@@ -21,12 +21,7 @@ const ModelDiffTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync-or-job",
   phase: 4,
   flag: "kernel-tools",
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the payload of model.diff, which the host builds: the kernel/inspect hook's diff operation returns only the rows of the parts the host's fast path didn't settle, and the host merges them with its fast-path rows and adds the version labels, the budget in force and complete. List item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison, and one the exact partition finds equal is unchanged by exact; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part only one version has is added or removed, with no method. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201) */

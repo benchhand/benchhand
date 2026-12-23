@@ -30,12 +30,7 @@ const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 3,
   v8_layout: true,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source */

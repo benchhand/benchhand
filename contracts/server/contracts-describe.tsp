@@ -20,12 +20,7 @@ const ContractsDescribeTool: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the arguments of contracts.describe, which reads a schema bundled with the installed package and writes nothing (spec 014, FR-048). The root carries the ContractsDescribeTool descriptor, and the payload is DescribePayload. An $id that isn't published, or a field that isn't an enumerated property of it, is refused with flow.guide as the next action, never a payload */

@@ -24,12 +24,7 @@ const recordReadTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 3,
   v8_layout: true,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 // A project-relative path of a file in the project folder: one or more segments, each neither . nor .. and holding

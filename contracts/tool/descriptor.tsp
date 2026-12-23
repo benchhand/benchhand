@@ -110,6 +110,14 @@ model ToolAnnotations {
   open_world: boolean;
 }
 
+/** The annotations of every read tool: read-only, not destructive, idempotent and not open-world. A read tool's descriptor names this const instead of writing the four hints */
+const readOnlyAnnotations: ToolAnnotations = #{
+  read_only: true,
+  destructive: false,
+  idempotent: true,
+  open_world: false,
+};
+
 /** The input contract of a tool without arguments: only an empty object */
 model NoArguments {}
 
