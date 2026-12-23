@@ -33,7 +33,7 @@ import build123d as bd
 
 from benchhand_kernel.drawing import lint
 from benchhand_kernel.drawing.annotations import Annotations, Dimension
-from benchhand_kernel.drawing.findings import DETAIL_LABEL, LAYOUT_UNPLACED, UNSUPPORTED, refused
+from benchhand_kernel.drawing.findings import DETAIL_LABEL, LAYOUT_UNPLACED, OVER_BUDGET, UNSUPPORTED, refused
 from benchhand_kernel.drawing.geometry import Box, Point, Segment
 from benchhand_kernel.drawing.layout import (
     NARROW_MM,
@@ -48,7 +48,7 @@ from benchhand_kernel.drawing.layout import (
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import Circle, Primitive, Tag, text_at, text_size
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, dot
-from benchhand_kernel.drawing.views import draw_view
+from benchhand_kernel.drawing.views import MAX_SVG_BYTES, draw_view
 
 LETTERS = "ABCDEFGHJKLMNPRSTUVWXYZ"  # A to Z without I, O and Q
 MARGIN = 1.2  # the circle is 20 % larger than the feature's projected faces
@@ -266,6 +266,8 @@ def draw_detail(shape: bd.Shape, plan: DetailPlan, parent: View, feature: AxisFe
     ]
     circles = tuple((c, r) for c, r in drawn.circles if (c - centre).length() + r <= radius + TOLERANCE_MM)
     svg = clipped_svg(drawn.svg, bound, scale)
+    if len(svg.encode()) > MAX_SVG_BYTES:  # the clip adds a few hundred bytes to a view that fitted
+        raise refused(OVER_BUDGET, f"detail {plan.id}: its SVG is over {MAX_SVG_BYTES} bytes")
     box = Box(centre.x - radius, centre.y - radius, centre.x + radius, centre.y + radius)
     return DetailView(
         drawn.plan, scale, drawn.origin, tuple(clipped[0]), tuple(clipped[1]), circles, svg, box,
