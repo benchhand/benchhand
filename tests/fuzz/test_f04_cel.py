@@ -21,14 +21,17 @@ import base64
 import copy
 import json
 import os
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from release_eval import budget
 from release_eval.boundary import ProjectCopies
-from release_eval.budget import CAP_SECONDS, BudgetCounter, TargetCap, target_budget
+from release_eval.budget import PROFILE_EXAMPLES, BudgetCounter, target_budget
 from release_eval.cel_fuzz import (
     ExpressionCell,
     KnownResult,
@@ -255,20 +258,20 @@ def build_f04_run(
     tmp_path_factory: pytest.TempPathFactory,
     context: CelContext,
 ) -> FuzzRun:
-    """Every F4 cell, each made on first use on its own project copies, under the target's one 60-minute cap, which
-    the replay starts afresh. The cells share the target's stop switch: a sentinel change stops the target."""
-    deadline = TargetCap(CAP_SECONDS["F4"])
+    """Every F4 cell, each made on first use on its own project copies. Each cell runs its own example budget with
+    no wall-clock cap, so one cell's time never takes examples from another's. The cells share the target's stop
+    switch: a sentinel change stops the target."""
     profile = os.environ.get("HYPOTHESIS_PROFILE", "ci")
 
     def make(case: str) -> FuzzCell:
         project = ProjectCopies.plant(tmp_path_factory.mktemp("f04-cell"), seed_project)
         if case == RULE_LISTS_CELL:
             kind = "rule_list_or_bundle"
-            check = RuleListCell(case, debug_worker, BASES, project, LIMIT, deadline, KNOWN).check
+            check = RuleListCell(case, debug_worker, BASES, project, LIMIT, known=KNOWN).check
         else:
             kind = "expression"
             check = ExpressionCell(
-                case, SCOPES[case.removeprefix("F4/expression/")], debug_worker, project, LIMIT, deadline
+                case, SCOPES[case.removeprefix("F4/expression/")], debug_worker, project, LIMIT
             ).check
         return FuzzCell(
             target="F4",
@@ -277,13 +280,10 @@ def build_f04_run(
             check=check,
             applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F4", index),
             seed=context.seed,
-            deadline=deadline,
             halt=context.halt,
         )
 
-    return FuzzRun(
-        "F4", frozenset([*EXPRESSION_CELLS, RULE_LISTS_CELL]), make, halt=context.halt, cap=deadline
-    )
+    return FuzzRun("F4", frozenset([*EXPRESSION_CELLS, RULE_LISTS_CELL]), make, halt=context.halt)
 
 
 @pytest.fixture(scope="session")
@@ -328,3 +328,37 @@ def test_f04_rule_list_and_bundle_cell(f04_run: FuzzRun, round_dir: Path) -> Non
     cell.generate(rule_lists(list(BASES.values())))
 
     assert_clean(cell, round_dir)
+
+
+@pytest.mark.parametrize(
+    "cell_id", [SCOPES["flow.condition"].cell, RULE_LISTS_CELL], ids=["flow.condition", "rules"]
+)
+def test_a_cell_spends_its_whole_budget_however_long_the_run_has_taken(
+    cell_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+    debug_worker: DebugWorker,
+    seed_project: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Guards the budget of a cell that runs late in a long target: no shared wall-clock cap may cut it short."""
+    monkeypatch.setitem(PROFILE_EXAMPLES, "ci", 3)
+    monkeypatch.setenv("HYPOTHESIS_PROFILE", "ci")
+    context = CelContext(BudgetCounter(), 0, Halt())
+    run = build_f04_run(debug_worker, seed_project, tmp_path_factory, context)
+    start = time.monotonic()
+    monkeypatch.setattr(budget, "time", SimpleNamespace(monotonic=lambda: start + 2 * 60 * 60))
+    cell = run.cell(cell_id)
+    strategy = (
+        rule_lists(list(BASES.values()))
+        if cell_id == RULE_LISTS_CELL
+        else expressions(SCOPES["flow.condition"])
+    )
+
+    cell.generate(strategy)
+
+    assert (cell.budget.counted, cell.budget.incomplete, cell.budget.capped, cell.budget.spent) == (
+        3,
+        0,
+        False,
+        True,
+    )
