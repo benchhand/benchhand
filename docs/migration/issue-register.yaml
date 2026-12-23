@@ -6829,7 +6829,7 @@ bead_dispositions:
   - bead_id: benchhand-tju7
     area: cad-model
     disposition: already-covered
-    pointer: docs/architecture/capabilities.yaml §provider-environments
+    pointer: docs/architecture/capabilities/providers.yaml §provider-environments
     reason: An unpinned kernel dependency; benchhand-next's provider
       environments pin every package they resolve.
   - bead_id: benchhand-vcrz

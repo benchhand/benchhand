@@ -42,6 +42,7 @@ from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.tools import wiring
+from benchhand_core.tools.wiring import contracts as wiring_contracts
 
 from .conftest import tool_descriptor, write_registry
 
@@ -176,7 +177,7 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
 def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
     tool: str, bead: str, tmp_path: Path
 ) -> None:
-    assert wiring.BODIES[tool].__qualname__.split(".")[0] == "_not_built", (
+    assert wiring.BODIES[tool].__qualname__.split(".")[0] == "not_built", (
         f"{tool} ({bead}) is no longer a stub"
     )
     _registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
@@ -284,8 +285,10 @@ def test_a_placeholder_is_unlisted_and_undispatched_while_a_real_body_is_both(tm
         ToolRegistry.load({"built.tool": _body}, defined_flags=(), enabled_flags=(), folder=folder)
 
 
-WIRING_SOURCE = [line.strip() for line in Path(wiring.__file__).read_text(encoding="utf-8").splitlines()]
-"""The wiring's lines, without their indent."""
+CONTRACTS_WIRING_SOURCE = [
+    line.strip() for line in Path(wiring_contracts.__file__).read_text(encoding="utf-8").splitlines()
+]
+"""The lines of the ``contracts`` area's wiring module, without their indent."""
 
 
 @pytest.mark.parametrize(
@@ -305,8 +308,8 @@ def test_spec_014_s_placeholder_tools_stay_hidden_until_their_bodies_land(
     bead that builds its body, so the registry loads and no surface, mcp included, lists or runs it. project.open's
     body landed in M1.6 (``tests/api/test_project_open.py``)."""
     assert tool in SHIPPED_TOOLS
-    assert wiring.BODIES[tool].__qualname__.split(".")[0] == "_placeholder"
-    assert f'"{tool}": _placeholder("{tool}"),  # STUB({bead})' in WIRING_SOURCE
+    assert wiring.BODIES[tool].__qualname__.split(".")[0] == "placeholder"
+    assert f'"{tool}": placeholder("{tool}"),  # STUB({bead})' in CONTRACTS_WIRING_SOURCE
     assert isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
     registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
     assert registry.schemas(tool).input.version == "0.2.0"

@@ -1,0 +1,122 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_chain_acceptance.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "the final-chain acceptance stays; its stamp assertions go with the provenance stamp"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_chain_wiring.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "chain step order and wiring stay; the provenance and cache steps are dropped after M5 (§13)"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_evidence_assess_job.py"
+disposition = "retire"
+reason = "evidence.assess and its job body are removed in M5.7b; build checks replace evidence assessment (M3.2)"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_flow_migrate.py"
+disposition = "retire"
+reason = "flow.migrate is removed in M5.7b"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_job_result.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "jobs.result serving a kept result stays (M3.7 owns the body); the provenance stamp assertions go in M5.7a"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_kernel_link.py"
+disposition = "port"
+bead = "M5.7b"
+slice = "M5.7b"
+reason = "the kernel tools over the real provider host stay; the module reaches flow.migration_surface through middleware/test_build.py, which M5.7b edits"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_model_tools.py"
+disposition = "port"
+bead = "M5.7b"
+slice = "M5.7b"
+reason = "the kernel tools through the chain stay; the module reaches flow.migration_surface through middleware/test_build.py, which M5.7b edits"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_profile_tools.py"
+disposition = "port"
+bead = "M1.6"
+reason = "the start questions are served by flow.guide (O3 (c)): port project.questions answering every question in order, saying why a question does not apply and reporting the files it read; record_profile and check_profile write the old design/ record and retire"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_project_open.py"
+disposition = "keep"
+bead = "M1.6"
+reason = "new v8 test module: project.open and flow.guide through the shipped chain on real git, the session binding and the next actions"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_provider_discovery.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "provider discovery and execution authority stay; the stamp assertions go with the provenance stamp"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_provider_jobs.py"
+disposition = "port"
+bead = "M5.7f"
+reason = "provider-backed jobs through the job service stay; the journal moves to jobs.sqlite (M3.7) and the stamp assertions go"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_provider_residency.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "residency, leases and the restart rule stay; the providers-used report of the stamp goes with the stamp (providers/uses.py)"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_record_confirm_selection.py"
+disposition = "retire"
+slice = "M5.7b"
+reason = "record.write_decision confirm of a selection candidate is removed with record/selection and selection_confirmation (M5.7b, M5.7e)"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_record_write_decision.py"
+disposition = "port"
+bead = "M2.12"
+reason = "record.write_decision through the chain: numbering, retitle with link rewrite, supersede; rebuilt over the TOML layout (INV-1)"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_result_retrieve.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "a cut result and its retrieval stay; the cut-after-provenance cases go with the stamp"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_result_retrieve_binding.py"
+disposition = "port"
+bead = "M5.7b"
+slice = "M5.7b"
+reason = "result.retrieve binding in the registry stays; the module reaches flow.migration_surface through middleware/test_build.py"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_retrieve_dispatch.py"
+disposition = "port"
+bead = "M5.7b"
+slice = "M5.7b"
+reason = "a handle the chain issues is retrieved through the same chain; reaches flow.migration_surface through middleware/test_build.py and the stamp"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_validation_tools.py"
+disposition = "retire"
+reason = "record.validate, evidence.assess and evidence.digest are old tools (M5.7b); save checks (M2.7) and build checks (M3.2) replace them"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_version_lifecycle.py"
+disposition = "retire"
+reason = "the seal, collect and verify path on a copy of the lamp record is replaced by the M5.6 journey; its parts are M2.8, M4.7 and M5.2 tests"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_version_tools.py"
+disposition = "retire"
+reason = "version.seal and version.parts are old tools (M5.7b); named save (M2.8) and version.verify (M4.7) replace them"

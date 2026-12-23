@@ -1,0 +1,484 @@
+capabilities:
+  - id: process-checks
+    title: Process and form checks
+    purpose: The fidelity self-check over per-part STEP files (B-rep
+      validity, form metrics, joint bores) and the manufacturing process
+      checks (additive, machining, sheet, shaping, purchased, secondary,
+      route), dispatched by the CEL dispatch rule list.
+    layer: providers
+    container: containers.md:checks
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - providers/checks-process
+    contracts:
+      - provider/protocol.schema.json#/$defs/ProcessCheckCheckParams
+      - record/manufacturing-check-result.schema.json
+      - record/manufacturing-findings.schema.json
+    prototype:
+      - skills/cad-design/scripts/form_check.py
+      - skills/cad-design/scripts/process_checks/__init__.py
+      - skills/cad-design/scripts/process_checks/core.py
+      - skills/cad-design/scripts/process_checks/additive.py
+      - skills/cad-design/scripts/process_checks/machining.py
+      - skills/cad-design/scripts/process_checks/purchased.py
+      - skills/cad-design/scripts/process_checks/route.py
+      - skills/cad-design/scripts/process_checks/secondary.py
+      - skills/cad-design/scripts/process_checks/shaping.py
+      - skills/cad-design/scripts/process_checks/sheet.py
+    depends_on:
+      - provider-host
+      - rule-lists
+    adrs:
+      - 6
+      - 14
+  - id: check-orchestration
+    title: Running a version's checks
+    purpose: Run the checks a stage and iteration select for a built
+      version, collect each producer's result into a sealed packet,
+      and return the verdict. The reference map leaves producer orchestration
+      to a tool that runs the checks, not yet named.
+    layer: core
+    container: containers.md:evidence
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - record/manufacturing-check-result.schema.json
+      - envelope/envelope.schema.json
+    prototype:
+      - skills/cad-record/scripts/evidence.py
+      - skills/cad-record/scripts/check_packet.py
+    depends_on:
+      - evidence-assessment
+      - rule-lists
+      - job-service
+      - process-checks
+    note: The owner decided on 2026-12-03 (spec 016 clarify Q1) that
+      model.check and every verdict over the record belong here, in list
+      item 31, checks. Spec 016's kernel providers give the measurements
+      and the build-time read-back.
+    adrs:
+      - 14
+      - 18
+  - id: fits-calculators
+    title: Fits and stack-ups
+    purpose: ISO 286 limits of size and fit classification on the
+      hole basis, and one-dimensional linear tolerance stack-ups,
+      worst case and statistics only where justified.
+    layer: core
+    container: containers.md:domain
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-core
+    prototype:
+      - skills/cad-fits/scripts/fits.py
+      - skills/cad-fits/scripts/stackup.py
+      - skills/cad-fits/data/
+      - skills/cad-fits/references/
+    depends_on:
+      - record-store
+    adrs:
+      - 7
+      - 12
+  - id: fea-analysis
+    title: Structural analysis
+    purpose: Static linear FEM cases from a case file through FreeCAD
+      FEM and CalculiX, the stop-reaction check of every critical
+      structural interface, and building an FEA case from a requirement.
+    layer: providers
+    container: containers.md:solver
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - providers/solver-calculix
+      - providers/freecad
+    contracts:
+      - provider/protocol.schema.json#/$defs/SolverSolveParams
+      - provider/protocol.schema.json#/$defs/CadAppFemParams
+    prototype:
+      - skills/cad-analysis/scripts/fea_static.py
+      - skills/cad-analysis/scripts/stop_reaction.py
+      - skills/cad-analysis/scripts/ccx_failure.py
+      - skills/cad-analysis/scripts/fea_conditions.py
+      - skills/cad-analysis/scripts/fea_linearise.py
+      - skills/cad-analysis/scripts/fea_modes.py
+      - skills/cad-analysis/scripts/fea_near_support.py
+      - skills/cad-analysis/scripts/fea_part_selection.py
+      - skills/cad-analysis/scripts/fea_reaction.py
+      - skills/cad-analysis/scripts/fea_stress.py
+      - skills/cad-analysis/scripts/fea_stress_study.py
+      - skills/cad-analysis/scripts/mesh_quality.py
+      - skills/cad-analysis/scripts/stop_extrema.py
+      - skills/cad-analysis/scripts/stop_statics.py
+      - skills/cad-flow/scripts/fea_solvers.py
+      - skills/cad-flow/scripts/fea_solvers_job.py
+    depends_on:
+      - freecad-runtime
+      - job-service
+      - model-build
+    adrs:
+      - 6
+      - 7
+    note: 'CAD-libraries decision D-18: solver-calculix runs gmsh and
+      CalculiX directly as subprocesses, with its own deck writer and
+      result parser, not through FreeCAD FEM. Whether cad-app/fem stays
+      in the protocol is a later contract decision.'
+  - id: motion-analysis
+    title: Motion, sweeps and access
+    purpose: Pose an assembly at joint values; plan, check and render
+      its motion; sweep for interference, clearance, reach and worst-case
+      pose; check assembly and service access and mechanism play;
+      build and simulate a FreeCAD Assembly from the joint record.
+    layer: providers
+    container: containers.md:collision
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-core
+      - providers/kernel
+      - providers/freecad
+    contracts:
+      - provider/protocol.schema.json#/$defs/CollisionSweepParams
+      - provider/protocol.schema.json#/$defs/CadAppAssemblyParams
+      - record/assembly.schema.json
+    prototype:
+      - skills/cad-motion/scripts/motion.py
+      - skills/cad-motion/scripts/pose.py
+      - skills/cad-motion/scripts/sweep.py
+      - skills/cad-motion/scripts/merge_sweeps.py
+      - skills/cad-motion/scripts/spot_check.py
+      - skills/cad-motion/scripts/access.py
+      - skills/cad-motion/scripts/play.py
+      - skills/cad-motion/scripts/freecad_assembly.py
+      - skills/cad-motion/scripts/plan.py
+      - skills/cad-motion/scripts/continuous.py
+      - skills/cad-motion/scripts/coupling.py
+      - skills/cad-motion/scripts/engagement.py
+      - skills/cad-motion/scripts/incremental.py
+      - skills/cad-motion/scripts/mesh_bound.py
+      - skills/cad-motion/scripts/motion_glb.py
+      - skills/cad-motion/scripts/pair_measure.py
+      - skills/cad-motion/scripts/pair_policy.py
+      - skills/cad-motion/scripts/subsystems.py
+      - skills/cad-motion/scripts/code_shas.py
+    depends_on:
+      - model-build
+      - job-service
+      - provider-host
+    adrs:
+      - 6
+      - 7
+
+tools:
+  - name: model.check
+    capability: check-orchestration
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: cad_model.py
+    replaces:
+      - cad_model.py check
+  - name: checks.run
+    capability: check-orchestration
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: evidence.py
+    replaces:
+      - evidence.py run
+  - name: checks.form
+    capability: process-checks
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: form_check.py
+    replaces:
+      - form_check.py
+  - name: fits.lookup
+    capability: fits-calculators
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 4
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+    replaces:
+      - fits.py
+  - name: fits.stackup
+    capability: fits-calculators
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 4
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+    replaces:
+      - stackup.py
+    note: The prototype writes the case result under hw/analysis/
+      and hw/checks/.
+  - name: fea.case_from_requirement
+    capability: fea-analysis
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 4
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+  - name: fea.static
+    capability: fea-analysis
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: fea_static.py
+    replaces:
+      - fea_static.py
+  - name: fea.stop_reaction
+    capability: fea-analysis
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: stop_reaction.py
+    replaces:
+      - stop_reaction.py
+  - name: motion.pose
+    capability: motion-analysis
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+    replaces:
+      - pose.py
+  - name: motion.render
+    capability: motion-analysis
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+    replaces:
+      - motion.py render
+  - name: motion.plan
+    capability: motion-analysis
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: motion.py
+    replaces:
+      - motion.py plan
+  - name: motion.check
+    capability: motion-analysis
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: dropped
+    source:
+      kind: catalogue
+      ref: motion.py
+    note: Proposed for `motion.py check`, which doesn't exist at the
+      pin; `motion.py plan` checks coverage, and motion.plan replaces
+      it.
+  - name: motion.sweep
+    capability: motion-analysis
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: sweep.py
+    replaces:
+      - sweep.py
+      - merge_sweeps.py
+    note: The envelope contract's pending example is a collision/sweep
+      job (contracts/envelope/envelope.tsp#Envelope).
+  - name: motion.spot_check
+    capability: motion-analysis
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: spot_check.py
+    replaces:
+      - spot_check.py
+  - name: motion.access
+    capability: motion-analysis
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: access.py
+    replaces:
+      - access.py
+  - name: motion.play
+    capability: motion-analysis
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: play.py
+    replaces:
+      - play.py
+  - name: motion.simulate
+    capability: motion-analysis
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: freecad_assembly.py
+    replaces:
+      - freecad_assembly.py
+
+prototype_commands:
+  - command: fea_static.py
+    path: skills/cad-analysis/scripts/fea_static.py
+    capability: fea-analysis
+  - command: stop_reaction.py
+    path: skills/cad-analysis/scripts/stop_reaction.py
+    capability: fea-analysis
+  - command: form_check.py
+    path: skills/cad-design/scripts/form_check.py
+    capability: process-checks
+  - command: fits.py
+    path: skills/cad-fits/scripts/fits.py
+    capability: fits-calculators
+  - command: stackup.py
+    path: skills/cad-fits/scripts/stackup.py
+    capability: fits-calculators
+  - command: access.py
+    path: skills/cad-motion/scripts/access.py
+    capability: motion-analysis
+  - command: freecad_assembly.py
+    path: skills/cad-motion/scripts/freecad_assembly.py
+    capability: motion-analysis
+  - command: merge_sweeps.py
+    path: skills/cad-motion/scripts/merge_sweeps.py
+    capability: motion-analysis
+  - command: motion.py plan
+    path: skills/cad-motion/scripts/motion.py
+    capability: motion-analysis
+  - command: motion.py render
+    path: skills/cad-motion/scripts/motion.py
+    capability: motion-analysis
+  - command: play.py
+    path: skills/cad-motion/scripts/play.py
+    capability: motion-analysis
+  - command: pose.py
+    path: skills/cad-motion/scripts/pose.py
+    capability: motion-analysis
+  - command: spot_check.py
+    path: skills/cad-motion/scripts/spot_check.py
+    capability: motion-analysis
+  - command: sweep.py
+    path: skills/cad-motion/scripts/sweep.py
+    capability: motion-analysis
+  - command: evidence.py run
+    path: skills/cad-record/scripts/evidence.py
+    capability: check-orchestration

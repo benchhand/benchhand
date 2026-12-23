@@ -1,0 +1,490 @@
+capabilities:
+  - id: render-output
+    title: Product renders
+    purpose: Render verified versions to product PNG bundles through
+      a static three.js PBR page in headless Chromium, and compare
+      two render bundles by their decisions and pixel parity.
+    layer: providers
+    container: containers.md:renderer
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - providers/render-chromium
+    contracts:
+      - provider/protocol.schema.json#/$defs/RendererRenderParams
+    prototype:
+      - skills/cad-render/scripts/render.py
+      - skills/cad-render/scripts/compare_renders.py
+      - skills/cad-render/scripts/materials.py
+      - skills/cad-render/scripts/parity_policy.py
+      - skills/cad-render/scripts/versions.py
+      - skills/cad-render/assets/
+      - skills/cad-design/scripts/review_render.py
+    note: Its render cache index, from GLB sha256, camera, pose, size and
+      renderer digest to an object sha256, is the renders table of the
+      state database (docs/adr/0023-storage-layout.md).
+    depends_on:
+      - model-build
+      - provider-host
+      - state-database
+    adrs:
+      - 6
+      - 7
+      - 23
+  - id: drawings
+    title: Part and assembly drawings
+    purpose: Producer-ready TechDraw part drawings and the checked
+      assembly drawing package of a built version (exploded view,
+      balloons, parts list), a reviewable drawing-intent draft proposed
+      from a part's B-rep, the merge of a reviewed draft into part.yaml,
+      and the check of a published package.
+    layer: providers
+    container: containers.md:freecadProvider
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - providers/freecad
+    contracts:
+      - provider/protocol.schema.json#/$defs/CadAppDrawingParams
+      - record/drawing.schema.json
+    prototype:
+      - skills/cad-drawings/scripts/drawing.py
+      - skills/cad-drawings/scripts/assembly_drawing.py
+      - skills/cad-drawings/scripts/assembly_check.py
+      - skills/cad-drawings/scripts/drawing_draft.py
+      - skills/cad-drawings/scripts/drawing_merge.py
+      - skills/cad-drawings/scripts/drawing_contract.py
+      - skills/cad-drawings/scripts/drawing_document.py
+      - skills/cad-drawings/scripts/drawing_intent.py
+      - skills/cad-drawings/scripts/feature_recognition.py
+      - skills/cad-drawings/scripts/section_hatch.py
+      - skills/cad-drawings/scripts/techdraw_job.py
+    depends_on:
+      - freecad-runtime
+      - model-build
+      - job-service
+    adrs:
+      - 6
+      - 7
+  - id: bom
+    title: Engineering BOM
+    purpose: Roll an engineering BOM up from a STEP AP242 assembly
+      and the record, leaving out context and tooling occurrences.
+    layer: core
+    container: containers.md:domain
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - record/bom-row.schema.json
+    prototype:
+      - skills/cad-bom/scripts/bom.py
+      - skills/cad-bom/fixtures/
+    depends_on:
+      - model-build
+      - existing-equipment
+    adrs:
+      - 7
+  - id: release-packaging
+    title: Release packaging
+    purpose: 'Seal a release of the frozen version under releases/<REV>/
+      at the project root: byte copies and a manifest that names its
+      source version, the refusal checks, and the acceptance
+      digest checked against the freeze. One refusal is a product
+      export that holds a context or tooling part (plan section 12a).'
+    layer: core
+    container: containers.md:release
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - record/bundle-manifest.schema.json
+      - record/evidence-assessment.schema.json
+    prototype:
+      - skills/cad-record/scripts/release.py
+    depends_on:
+      - version-snapshots
+      - evidence-assessment
+      - existing-equipment
+    open_questions:
+      - release-refusals
+    note: The owner decided on 2026-11-28 that a release is checked against
+      flow.stage and that a freeze requires evidence_sha256
+      (docs/specs/flow-engine.md REQ-23 and REQ-24,
+      docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
+    adrs:
+      - 17
+      - 23
+  - id: documentation-set
+    title: Documentation set
+    purpose: 'Beside the STEP AP242 deliverable, from the same version:
+      part drawings with surface finish, weld symbols and notes; keynoted
+      section details; assembly drawings grouped by make, buy and
+      existing with one sheet per assembly step; labelled views; a
+      structured .FCStd; and the build guide. Each output has a text
+      baseline (ADR-0018).'
+    layer: providers
+    container: containers.md:freecadProvider
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - providers/freecad
+      - providers/render-chromium
+      - packages/benchhand-core
+    contracts:
+      - provider/protocol.schema.json#/$defs/CadAppDocumentExportParams
+      - provider/protocol.schema.json#/$defs/CadAppDocumentExportResult
+      - provider/protocol.schema.json#/$defs/CadAppDocumentExportInput
+      - provider/protocol.schema.json#/$defs/CadAppDocumentExportOutput
+    prototype:
+      - skills/cad-record/scripts/build_guide.py
+      - skills/cad-record/scripts/generated_docs.py
+      - skills/cad-record/assets/docs-templates/
+    depends_on:
+      - annotation-set
+      - drawings
+      - render-output
+      - existing-equipment
+    open_questions:
+      - annotation-set-phase
+    note: The structured .FCStd is the cad-app hook cad-app/document-export,
+      one hook entry in the provider protocol (owner decision O26,
+      2026-12-22; docs/contract/provider-protocol.md#4-hooks). Its id has
+      a hyphen where the design plan's document.export has a dot, because
+      a HookId has no dot.
+    adrs:
+      - 7
+      - 18
+  - id: product-docs
+    title: Product documents (Typst)
+    purpose: 'Deterministic product documents from a sealed version:
+      one JSON projection per document built in core (rendering only
+      `known` facts, with an UNKNOWN inventory), compiled by a pinned,
+      hermetic docs-typst provider into a sealed docs bundle that
+      the release copies.'
+    layer: providers
+    container: containers.md:providers
+    phase: 4
+    status: proposed
+    scope: deferred
+    source:
+      kind: study
+      ref: lane8b-product-docs.md section 6, items 1 to 9
+    owner:
+      - packages/benchhand-core
+      - providers/docs-typst
+    contracts_planned:
+      - a docset-input projection contract (study)
+    depends_on:
+      - documentation-set
+      - version-snapshots
+      - bom
+      - release-packaging
+    open_questions:
+      - read-only-cli
+    note: A docset is sealed under .benchhand/sealed/docsets/<V>/<S>/,
+      with its manifest, recipe, UNKNOWN list and input JSON in git and
+      its PDFs and PNGs in the object store. It stays outside the
+      acceptance digest, and the release manifest covers it (D-37,
+      docs/adr/0023-storage-layout.md).
+    adrs:
+      - 6
+      - 18
+      - 23
+
+tools:
+  - name: render.product
+    capability: render-output
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: render.py, under the plan's render.*
+    replaces:
+      - render.py
+  - name: render.compare
+    capability: render-output
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: compare_renders.py, under the plan's render.*
+    replaces:
+      - compare_renders.py
+  - name: drawing.part
+    capability: drawings
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: drawing.py, under the plan's drawing.*
+    replaces:
+      - drawing.py
+  - name: drawing.assembly
+    capability: drawings
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: assembly_drawing.py, under the plan's drawing.*
+    replaces:
+      - assembly_drawing.py
+  - name: drawing.draft
+    capability: drawings
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: drawing_draft.py, under the plan's drawing.*
+    replaces:
+      - drawing_draft.py
+    note: A reviewable draft, never the record.
+  - name: drawing.merge
+    capability: drawings
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: drawing_merge.py, under the plan's drawing.*
+    replaces:
+      - drawing_merge.py
+  - name: drawing.check
+    capability: drawings
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: assembly_check.py, under the plan's drawing.*
+    replaces:
+      - assembly_check.py
+  - name: bom.rollup
+    capability: bom
+    access: write
+    input: not yet defined
+    output: record/bom-row.schema.json
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: bom.py, under the plan's bom.*
+    replaces:
+      - bom.py
+  - name: release.package
+    capability: release-packaging
+    access: write
+    input: not yet defined
+    output: record/bundle-manifest.schema.json
+    envelope: sync-or-job
+    gate: release
+    phase: 4
+    status: proposed
+    source:
+      kind: catalogue
+      ref: release.py, the plan's release tools
+    replaces:
+      - release.py
+    open_questions:
+      - release-refusals
+  - name: docset.build
+    capability: product-docs
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: study
+      ref: lane8b-product-docs.md section 5.3
+    replaces:
+      - build_guide.py
+  - name: docset.unknowns
+    capability: product-docs
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: study
+      ref: lane8b-product-docs.md section 5.3
+  - name: docset.show
+    capability: product-docs
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: study
+      ref: lane8b-product-docs.md section 5.3
+  - name: docset.list
+    capability: product-docs
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: study
+      ref: lane8b-product-docs.md section 5.3
+
+cli:
+  - name: docset list
+    capability: product-docs
+    status: proposed
+    phase: 4
+    mcp:
+      - docset.list
+    access: read
+    role: read-only-adapter
+    source:
+      kind: study
+      ref: lane8b-product-docs.md section 5.3
+    open_questions:
+      - read-only-cli
+  - name: docset show
+    capability: product-docs
+    status: proposed
+    phase: 4
+    mcp:
+      - docset.show
+    access: read
+    role: read-only-adapter
+    source:
+      kind: study
+      ref: lane8b-product-docs.md section 5.3
+    open_questions:
+      - read-only-cli
+  - name: docset unknowns
+    capability: product-docs
+    status: proposed
+    phase: 4
+    mcp:
+      - docset.unknowns
+    access: read
+    role: read-only-adapter
+    source:
+      kind: study
+      ref: lane8b-product-docs.md section 5.3
+    open_questions:
+      - read-only-cli
+  - name: docset preview
+    capability: product-docs
+    status: proposed
+    phase: 4
+    access: read
+    role: read-only-adapter
+    source:
+      kind: study
+      ref: lane8b-product-docs.md section 5.3
+    open_questions:
+      - read-only-cli
+    note: Compiles to a directory outside hw/ and touches no record.
+
+# The commands the prototype's skills told the agent to run, each through
+# cad-flow/scripts/run.py, and the capability that takes each over.
+
+prototype_commands:
+  - command: bom.py
+    path: skills/cad-bom/scripts/bom.py
+    capability: bom
+  - command: review_render.py
+    path: skills/cad-design/scripts/review_render.py
+    capability: render-output
+    note: Review renders of the reference lamp arm per kernel; a development
+      fixture, so no tool.
+    replaced_without_tool: internal
+  - command: assembly_check.py
+    path: skills/cad-drawings/scripts/assembly_check.py
+    capability: drawings
+  - command: assembly_drawing.py
+    path: skills/cad-drawings/scripts/assembly_drawing.py
+    capability: drawings
+  - command: drawing_draft.py
+    path: skills/cad-drawings/scripts/drawing_draft.py
+    capability: drawings
+  - command: drawing_merge.py
+    path: skills/cad-drawings/scripts/drawing_merge.py
+    capability: drawings
+  - command: drawing.py
+    path: skills/cad-drawings/scripts/drawing.py
+    capability: drawings
+  - command: build_guide.py
+    path: skills/cad-record/scripts/build_guide.py
+    capability: documentation-set
+  - command: release.py
+    path: skills/cad-record/scripts/release.py
+    capability: release-packaging
+  - command: compare_renders.py
+    path: skills/cad-render/scripts/compare_renders.py
+    capability: render-output
+  - command: render.py
+    path: skills/cad-render/scripts/render.py
+    capability: render-output

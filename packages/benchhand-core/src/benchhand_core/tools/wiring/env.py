@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``env.*`` tools' body factories."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from types import MappingProxyType
+
+from benchhand_core.env.tools import env_doctor_body
+from benchhand_core.middleware.build import BodyFactory, RunInputs
+from benchhand_core.middleware.chain import ToolBody
+from benchhand_core.providers import ProviderHost
+from benchhand_core.tools.wiring.shared import not_built
+
+
+def _env_doctor(inputs: RunInputs) -> ToolBody:
+    """The ``env.doctor`` body over the run's provider host, the ``providers`` of the edge's inputs, and the CLI's
+    core command names, their ``reserved_names``, which no provider is mounted under (spec 009, FR-053). An edge with
+    no host, such as a run outside a project, gives no provider checks."""
+    host = getattr(inputs, "providers", None)
+    if not isinstance(host, ProviderHost):
+        return env_doctor_body(inputs)
+    return env_doctor_body(inputs, providers=host, reserved=getattr(inputs, "reserved_names", frozenset()))
+
+
+BODIES: Mapping[str, BodyFactory] = MappingProxyType(
+    {
+        "env.doctor": _env_doctor,
+        "env.setup": not_built("env.setup"),  # STUB(bhn-wqqi)
+        "env.warm": not_built("env.warm"),  # STUB(bhn-mol-rk7c.1)
+    }
+)

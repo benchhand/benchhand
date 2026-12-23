@@ -396,6 +396,97 @@ def test_a_schema_violation_is_reported_with_its_path(tmp_path: Path) -> None:
     assert "/open_questions/0: 'owner' is a required property" in text, "a blocking question has an owner"
 
 
+def _write_areas(folder: Path, **areas: dict[str, Any]) -> Path:
+    """A catalogue folder: each keyword is an area file holding the named lists of `_catalogue()`."""
+    folder.mkdir()
+    for name, content in areas.items():
+        (folder / f"{name}.yaml").write_text(yaml.safe_dump(content), encoding="utf-8")
+    return folder
+
+
+def _two_areas(tmp_path: Path, **extra: dict[str, Any]) -> Path:
+    """`_catalogue()` split in two areas: `jobs` and `build`, each with its capability, tool and CLI command."""
+    data = _catalogue()
+    jobs, build = data["capabilities"]
+    return _write_areas(
+        tmp_path / "capabilities",
+        base={"contract_base": BASE, "doc_corrections": [], "open_questions": data["open_questions"]},
+        jobs={"capabilities": [jobs], "tools": [data["tools"][1]], "cli": data["cli"]},
+        build={
+            "capabilities": [build],
+            "tools": [data["tools"][0]],
+            "prototype_commands": data["prototype_commands"],
+        },
+        **extra,
+    )
+
+
+def test_a_catalogue_folder_merges_its_area_files_into_the_lists_of_one_file(tmp_path: Path) -> None:
+    folder = _two_areas(tmp_path)
+
+    merged = load_catalogue(folder)
+
+    assert [item["id"] for item in merged.capabilities] == ["build", "jobs"]
+    assert [item["name"] for item in merged.tools] == ["model.build", "jobs.status"]
+    assert [item["name"] for item in merged.cli] == ["record migrate"]
+    assert [item["command"] for item in merged.prototype_commands] == [
+        "cad_model.py run",
+        "process_lifecycle.py strays",
+    ]
+    assert [item["id"] for item in merged.open_questions] == ["q"]
+    assert merged.data["contract_base"] == BASE
+
+
+def test_an_order_file_puts_the_entries_it_lists_first_and_keeps_the_rest_in_file_order(
+    tmp_path: Path,
+) -> None:
+    folder = _two_areas(
+        tmp_path,
+        _order={
+            "capabilities": ["jobs", "retired-capability"],
+            "prototype_commands": ["process_lifecycle.py strays"],
+        },
+    )
+
+    merged = load_catalogue(folder)
+
+    assert [item["id"] for item in merged.capabilities] == ["jobs", "build"]
+    assert [item["command"] for item in merged.prototype_commands] == [
+        "process_lifecycle.py strays",
+        "cad_model.py run",
+    ]
+    assert [item["name"] for item in merged.tools] == ["model.build", "jobs.status"], (
+        "tools are sorted on the page"
+    )
+
+
+def test_a_schema_violation_in_a_folder_names_the_file_and_the_entry_s_place_in_it(tmp_path: Path) -> None:
+    """The entry is the first of `build.yaml` and, by `_order.yaml`, the second of the merged list."""
+    folder = _two_areas(tmp_path, _order={"capabilities": ["jobs"]})
+    broken = yaml.safe_load((folder / "build.yaml").read_text(encoding="utf-8"))
+    broken["capabilities"][0]["status"] = "done"
+    (folder / "build.yaml").write_text(yaml.safe_dump(broken), encoding="utf-8")
+
+    with pytest.raises(CatalogueError) as raised:
+        load_catalogue(folder)
+
+    located = f"{folder / 'build.yaml'}: /capabilities/0/"
+    assert all(problem.startswith(located) for problem in raised.value.problems)
+    assert any("/status: 'done' is not one of" in problem for problem in raised.value.problems)
+
+
+def test_a_folder_file_with_an_unknown_list_or_a_second_contract_base_is_refused(tmp_path: Path) -> None:
+    folder = _two_areas(tmp_path, other={"contract_base": "https://example.test/", "toolz": []})
+
+    with pytest.raises(CatalogueError) as raised:
+        load_catalogue(folder)
+
+    assert [problem.split(": /", 1)[1].split(":")[0] for problem in raised.value.problems] == [
+        "contract_base",
+        "toolz",
+    ]
+
+
 def _load(data: dict[str, Any], tmp_path: Path) -> Catalogue:
     path = tmp_path / "capabilities.yaml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
@@ -640,7 +731,7 @@ def test_the_dependency_graph_renders(tmp_path: Path) -> None:
 
 
 def test_the_catalogue_and_its_page_are_where_the_taskfile_expects() -> None:
-    assert (REPO_ROOT / CATALOGUE_FILE).is_file()
+    assert (REPO_ROOT / CATALOGUE_FILE).is_dir()
     assert (REPO_ROOT / OUTPUT_FILE).is_file()
 
 
@@ -952,14 +1043,14 @@ KERNEL_TOOL_ROWS = {
 
 
 def test_the_model_capabilities_name_providers_kernel_as_their_owner() -> None:
-    data = yaml.safe_load((REPO_ROOT / CATALOGUE_FILE).read_text(encoding="utf-8"))
+    data = load_catalogue(REPO_ROOT / CATALOGUE_FILE).data
     owners = {entry["id"]: entry["owner"] for entry in data["capabilities"]}
     for capability in ("model-build", "model-export", "model-inspect", "model-diff"):
         assert owners[capability] == ["providers/kernel"], capability
 
 
 def test_the_kernel_and_sdk_tool_rows_name_their_inputs_outputs_and_flag() -> None:
-    data = yaml.safe_load((REPO_ROOT / CATALOGUE_FILE).read_text(encoding="utf-8"))
+    data = load_catalogue(REPO_ROOT / CATALOGUE_FILE).data
     rows = {row["name"]: row for row in data["tools"]}
     for name, (capability, input_ref, output_ref) in KERNEL_TOOL_ROWS.items():
         row = rows[name]

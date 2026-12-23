@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``flow.*`` tools' body factories."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from types import MappingProxyType
+
+from benchhand_core.middleware.build import BodyFactory, RunInputs
+from benchhand_core.middleware.chain import ToolBody
+from benchhand_core.tools.flow_guide import flow_guide_body
+from benchhand_core.tools.flow_migrate import flow_migrate_body
+from benchhand_core.tools.wiring.shared import built_factory, not_built
+
+
+def _flow_guide(inputs: RunInputs) -> ToolBody:
+    """Spec 008's ``flow.guide`` body over the run's session: the guide of the bound project's stage, or the
+    open-project guide (design-v8.7 §5 Flow graph)."""
+    return built_factory(lambda: flow_guide_body(inputs.session))(inputs)
+
+
+_flow_migrate = built_factory(flow_migrate_body)
+"""Spec 001's ``flow.migrate`` body. It fails closed with ``flow.migration.profile_unavailable`` until bhn-fl87
+loads the hybrid profile, and the flow-migration flag gates the tool."""
+
+BODIES: Mapping[str, BodyFactory] = MappingProxyType(
+    {
+        "flow.guide": _flow_guide,
+        "flow.impact": not_built("flow.impact"),  # STUB(bhn-wn9bm)
+        "flow.migrate": _flow_migrate,
+    }
+)

@@ -1,0 +1,949 @@
+capabilities:
+  - id: record-store
+    title: Record store, typed reads and writes
+    purpose: 'Read and write the design/ record as typed documents:
+      YAML, CSV and decision records, each validated against its contract
+      before it touches disk, with file identity and round-trip checks
+      on save. Every other record capability reads and writes through
+      it.'
+    layer: core
+    container: containers.md:store
+    phase: 1
+    status: built
+    scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/record/store.py#read_record
+      - packages/benchhand-core/src/benchhand_core/record/store.py#save_record
+      - packages/benchhand-core/src/benchhand_core/record/documents.py
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - record/product.schema.json
+      - record/part.schema.json
+      - record/assembly.schema.json
+      - record/interfaces.schema.json
+      - record/requirements.schema.json
+      - record/bom-row.schema.json
+      - record/verification-row.schema.json
+      - record/decision.schema.json
+      - record/policy.schema.json
+      - record/common.schema.json
+    mcp:
+      resources:
+        - record
+      phase: 3
+      sources:
+        - kind: plan
+          ref: docs/design-plan.md#steps-phased
+      baseline:
+        - record.read
+    prototype:
+      - skills/cad-record/layout.json
+      - skills/cad-record/scripts/yaml_loader.py
+    depends_on:
+      - contract-validation
+    adrs:
+      - 17
+  - id: record-validate
+    title: Record validation
+    purpose: Check a whole record against its contracts and the cross-document
+      rules (BOM, interfaces, assembly, drawing, decisions, verification)
+      and report findings. It is how direct edits to design/ are caught,
+      as findings and not prevented (D3).
+    layer: core
+    container: containers.md:validate
+    phase: 1
+    status: partial
+    scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/record/validate.py#validate
+    note: The library is on main with no CLI or tool. The reference
+      map keeps part of the prototype's validate.py for later phases,
+      and its SARIF output is homed in Phase 3
+      (skills/cad-record/scripts/sarif.py).
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - common/finding.schema.json
+    prototype:
+      - skills/cad-record/scripts/validate.py
+      - skills/cad-record/scripts/design_rules.py
+      - skills/cad-record/scripts/assembly_data.py
+      - skills/cad-record/scripts/sarif.py
+      - skills/cad-record/vendor/
+    depends_on:
+      - record-store
+    open_questions:
+      - validate-surface
+    adrs:
+      - 3
+      - 17
+  - id: record-migrate
+    title: Record migration
+    purpose: 'Show what a prototype record (record_version 2) needs to reach
+      record version 3, as a table of rules, one row per prototype change,
+      in a dry run. Apply, resume and undo are deprecated and refuse with
+      migrate.deprecated (spec 003, FR-002). Each later prototype change
+      is ported as its own row with a fixture (ADR-0015).'
+    layer: core
+    container: containers.md:migrate
+    phase: 1
+    status: built
+    scope: deferred
+    note: 'The code is kept importable and unexposed (owner 2026-12-21,
+      bhn-g4zs0): the CLI command and the record-migration flag are
+      removed, and the evidence reader no longer upgrades sealed v2
+      snapshots in memory.'
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/record/migrate/service.py#migrate
+    owner:
+      - packages/benchhand-core
+      - packages/benchhand
+    contracts:
+      - record/product.schema.json
+      - record/decision.schema.json
+    depends_on:
+      - record-store
+      - record-validate
+    adrs:
+      - 15
+      - 17
+  - id: evidence-assessment
+    title: Evidence assessment
+    purpose: 'Read a built version and assess what each expected check,
+      requirement and part has shown: obligations, sealed packets,
+      waivers, staleness from input fingerprints, and the acceptance
+      digest a freeze binds. It reads and assesses; nothing writes
+      evidence yet.'
+    layer: core
+    container: containers.md:evidence
+    phase: 1
+    status: partial
+    scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/record/evidence/assess.py#assess
+      - packages/benchhand-core/src/benchhand_core/record/evidence/reading/built.py#read_built_version
+    note: 'Left out: the stage and selection gates (Phase 2), release
+      policy, stamped packets and version acceptance (Phase 4), and
+      producer orchestration, which goes to check-orchestration (reference-map
+      entry skills/cad-record/scripts/evidence.py).
+      The owner decided on 2026-11-28 that a freeze requires
+      evidence_sha256 and is refused when the assessment refuses
+      (docs/specs/flow-engine.md REQ-24, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).'
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - record/evidence-assessment.schema.json
+      - record/manufacturing-evidence.schema.json
+      - record/manufacturing-check-result.schema.json
+      - record/manufacturing-guideline.schema.json
+      - record/bundle-manifest.schema.json
+    prototype:
+      - skills/cad-record/scripts/evidence.py
+      - skills/cad-record/scripts/evidence_paths.py
+      - skills/cad-record/scripts/check_packet.py
+      - skills/cad-record/scripts/guidelines.py
+      - skills/cad-record/scripts/manufacturing_intent.py
+      - skills/cad-record/assets/manufacturing/
+      - skills/cad-model/scripts/cadmodel/record.py
+    depends_on:
+      - record-store
+    open_questions:
+      - guideline-asset
+    adrs:
+      - 17
+      - 19
+  - id: decision-records
+    title: Gate decisions and decision records
+    purpose: Record who approved what, through which channel (app,
+      chat or auto), with the user's words quoted; an empty or declined
+      answer leaves the gate open. The engine writes design/decisions/
+      itself, including the VOIDs it records after a failing full
+      check.
+    layer: core
+    container: containers.md:flowEngine
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - flow/flow.schema.json#/$defs/TransitionRequest
+      - record/decision.schema.json
+    prototype:
+      - skills/cad-record/scripts/decision_records.py
+    depends_on:
+      - flow-engine
+      - record-store
+    adrs:
+      - 3
+      - 18
+      - 19
+    note: The engine supplies the citation of the interval-acceptance
+      decision from the record, and TransitionRequest has no field
+      for it; the owner decided this on 2026-11-27
+      (docs/phases/phase-0-1.md#decided, docs/contract/flow.md#gate-decisions).
+  - id: scoped-reapproval
+    title: Scoped approvals and changed-since-approval
+    purpose: A human-gate approval records the items it covers with
+      their fingerprints. A later change marks only the changed items
+      changed_since_approval; the stage stays where it is, and the
+      next human gate confirms each item with a diff. A CEL selector
+      in flow.yaml picks the affected items.
+    layer: core
+    container: containers.md:flowEngine
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - flow/flow.schema.json#/$defs/ApprovalScope
+      - flow/flow.schema.json#/$defs/ApprovedItemState
+    depends_on:
+      - decision-records
+      - evidence-assessment
+    adrs:
+      - 19
+    note: A migrated decision has no approval scope and needs confirmation at
+      the next human gate; it does not cover the whole stage
+      (docs/phases/phase-0-1.md,
+      docs/adr/0019-scoped-reapproval.md#amendment-2026-11-27). The owner decided on
+      2026-11-28 how the confirmation is recorded, and that freeze and
+      release are refused until then (docs/specs/decisions-approvals.md REQ-17 and
+      REQ-18, docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions).
+  - id: version-snapshots
+    title: Version snapshots, seal and verify
+    purpose: Capture the version a build is made from, seal it under
+      .benchhand/sealed/versions/<V>/ with a files sha256 map and its
+      binaries in the object store, and verify it later. The freeze
+      and the --since-version baselines use it, and it honours the
+      fixed junk rule set.
+    layer: core
+    container: containers.md:versions
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    note: ADR-0023 places the sealed bundles under .benchhand/sealed/,
+      seals versions on the main line only and refuses a version-label
+      collision at a merge (docs/adr/0023-storage-layout.md). The
+      prototype's sealed history stays readable where it lies under hw/.
+      The record service writes design/ and never hw/ (spec 003, FR-002).
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - record/bundle-manifest.schema.json
+    prototype:
+      - skills/cad-record/scripts/layout.py
+      - skills/cad-record/scripts/prune.py
+    depends_on:
+      - record-store
+      - object-store
+      - managed-ignores
+    adrs:
+      - 17
+      - 23
+  - id: state-database
+    title: The project state database
+    purpose: 'One SQLite file in WAL mode, .benchhand/state.sqlite, for
+      the state that is derivable or disposable: the tables facts, jobs,
+      search, renders, objects_index, preview and work_units.
+      Nothing in it is the only copy of anything that matters, so
+      deleting it costs time, never correctness. BENCHHAND_STATE_DIR
+      moves it out of the project.'
+    layer: core
+    container: containers.md:runStore
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: adr
+      ref: docs/adr/0023-storage-layout.md#decision
+    note: Phase 2 builds the file with the jobs and objects_index tables.
+      The earlier design's leases table is superseded by one project lock
+      (docs/adr/0023-storage-layout.md#amendment-2026-12-06). Each later
+      table lands with the capability that fills it, facts with
+      fact-cache, renders with render-output, search with docs-index and
+      standards-parts-data, preview with preview-host and work_units with
+      scratch-workspaces (docs/adr/0023-storage-layout.md).
+    owner:
+      - packages/benchhand-core
+    depends_on:
+      - record-store
+    adrs:
+      - 23
+    no_tool_reason: Internal to the server; the job, version, cache and
+      preview services read and write it.
+  - id: managed-ignores
+    title: Managed .benchhand/.gitignore and .gitattributes
+    purpose: 'Write and keep the two managed files under .benchhand/:
+      ignore everything by default, track the sealed text (json, yaml,
+      csv, md), treat the sealed binaries as the project''s storage
+      choice says (ignored, git LFS or plain git), and mark the sealed
+      folders linguist-generated -diff. Nothing in design/ is ignored, and the
+      user''s top-level .gitignore stays as the user wrote it.'
+    layer: core
+    container: containers.md:versions
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: adr
+      ref: docs/adr/0023-storage-layout.md#decision
+    note: It replaces the prototype's hw/.gitignore storage block and
+      settles the managed-block part of IR-012.
+    owner:
+      - packages/benchhand-core
+    prototype:
+      - skills/cad-record/scripts/layout.py
+    depends_on:
+      - record-store
+    adrs:
+      - 23
+    no_tool_reason: Internal to the record and version services; setup
+      and every seal keep the files current.
+  - id: object-store
+    title: Content-addressed object store
+    purpose: 'Keep the binary outputs (STEP, STL, 3MF, GLB, PNG, PDF,
+      SVG, FCStd) once each under .benchhand/objects/sha256/, hard-linked
+      into the sealed bundles, with the objects_index table of the state
+      database for garbage collection.'
+    layer: core
+    container: containers.md:versions
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: adr
+      ref: docs/adr/0023-storage-layout.md#decision
+    note: The store is per project; no store is shared across projects
+      (docs/adr/0023-storage-layout.md). Which component puts a
+      provider's verified artifacts into it stays open under
+      artifact-placement.
+    owner:
+      - packages/benchhand-core
+    depends_on:
+      - state-database
+    open_questions:
+      - artifact-placement
+    adrs:
+      - 23
+    no_tool_reason: Internal to the version and release services.
+  - id: annotation-set
+    title: Annotation set
+    purpose: 'One annotation set per part and assembly, derived from
+      the record and editable by the user: groups (subassemblies and
+      sourcing), callout targets, one material per body, surface finish,
+      notes and weld callouts, and the numbered assembly order. The
+      drawings, renders, viewer and .FCStd export all read it.'
+    layer: contracts
+    container: containers.md:record
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - contracts
+      - packages/benchhand-core
+    contracts_planned:
+      - contracts/record/annotations
+    depends_on:
+      - record-store
+    open_questions:
+      - annotation-set-phase
+    adrs:
+      - 17
+  - id: record-ops
+    title: Typed record operations
+    purpose: 'Write the record through typed tools validated on write
+      instead of hand-edited YAML: requirements, interfaces, parts,
+      routes, evidence and BOM rows (closes c7q.13). The record, its
+      schemas and the accepted values are also served as resources.'
+    layer: mcp-surface
+    container: containers.md:recordOps
+    phase: 3
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand
+      - packages/benchhand-core
+    contracts:
+      - record/requirements.schema.json
+      - record/interfaces.schema.json
+      - record/part.schema.json
+      - record/bom-row.schema.json
+      - record/manufacturing-evidence.schema.json
+    mcp:
+      resources:
+        - record
+        - schemas
+        - accepted values
+      phase: 3
+      sources:
+        - kind: plan
+          ref: docs/design-plan.md#steps-phased
+      baseline:
+        - record.read
+        - contracts.describe
+    depends_on:
+      - record-store
+      - mcp-server
+    open_questions:
+      - validate-surface
+    note: The owner decided on 2026-11-28 that building and checking run at any
+      stage, so these tools are not checked against flow.stage
+      (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
+    adrs:
+      - 7
+      - 17
+      - 18
+  - id: product-identity
+    title: Product identity fields
+    purpose: The product's title, manufacturer or author, contact and
+      licensor, read by the manual, the datasheet and the build guide.
+    layer: contracts
+    container: containers.md:record
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
+    owner:
+      - contracts
+    contracts:
+      - record/product.schema.json
+    contracts_planned:
+      - the identity fields (record product)
+    depends_on:
+      - record-store
+    adrs:
+      - 17
+  - id: decision-manifest-hash
+    title: The manifest hash of an approval
+    purpose: An optional manifest_sha256 on a decision, beside its ADR-0019
+      approval scope, naming the sealed manifest the approval saw.
+    layer: contracts
+    container: containers.md:record
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
+    owner:
+      - contracts
+    contracts:
+      - record/decision.schema.json
+    contracts_planned:
+      - manifest_sha256 beside the approval scope (record decision)
+    depends_on:
+      - decision-records
+      - scoped-reapproval
+    adrs:
+      - 19
+  - id: fact-cache
+    title: Content-addressed fact cache
+    purpose: 'Cache derived per-part facts (mass properties, validity,
+      export read-back, drawing features, the posing definition and
+      renders) by an invalidation tuple: the fact kind and version,
+      the sha256 of each input file, the producing provider''s code
+      digest and the request parameters'' digest. An in-process LRU
+      in the host, backed by the store on disk, so an unchanged part
+      costs one lookup and a new session starts warm.'
+    layer: core
+    container: containers.md:middleware
+    phase: 4
+    status: proposed
+    scope: deferred
+    source:
+      kind: design
+      ref: docs/design/edit-loop-performance.md#1-content-addressed-fact-cache
+    note: The owner decided on 2026-11-27 that the fact cache belongs
+      to Phase 4, with the kernel providers (Q4,
+      docs/design/edit-loop-performance.md), and that a part's
+      STEP input is keyed by the hash of the STEP data section only,
+      ignoring the header (Q6, docs/design/edit-loop-performance.md).
+      The middleware chain is Phase 2 and the provider host
+      Phase 4 (spec 011, FR-019). ADR-0023
+      puts the store on disk in the facts table of the state database,
+      with the fingerprint memo, the interference pair cache and the
+      checkpoints of long jobs (docs/adr/0023-storage-layout.md).
+    owner:
+      - packages/benchhand-core
+    contracts_planned:
+      - a cache/fact contract with the fact key and entry (design note,
+        gain 1)
+      - codeDigest in the provider protocol's InitializeResult
+    depends_on:
+      - middleware-chain
+      - provider-host
+      - store-provider
+      - state-database
+    open_questions:
+      - no-phase
+    adrs:
+      - 13
+      - 17
+      - 23
+    no_tool_reason: Internal to the server; the check, diff, pose and
+      render tools use it.
+  - id: product-scene-structure
+    title: Product and scene exports by occurrence role
+    purpose: 'The owner''s structure of 2026-11-28 for every exported
+      model, an assembly or a single part: a product.step grouped
+      by built subassembly, then [Made] and [Purchased], with the
+      kit; a scene.step that is never released, holding [Context],
+      [Tooling], [Joints], [Poses], [Envelopes], [Findings] and
+      [Construction]; hidden-by-default rules; and sections as saved
+      views. The checks read the scene, and the release and the BOM
+      read the product.'
+    layer: core
+    container: containers.md:record
+    phase: 2
+    status: proposed
+    scope: deferred
+    source:
+      kind: design
+      ref: docs/design/assembly-structure.md
+    note: Spec 21, assembly structure and steps, specs it. The register's
+      IR-227 carries the lesson that asked for it.
+    owner:
+      - contracts
+      - packages/benchhand-core
+    contracts_planned:
+      - the product and scene group names and their hidden flags on
+        record/assembly occurrences and subassemblies
+    depends_on:
+      - existing-equipment
+      - assembly-steps-and-coupons
+      - model-export
+    adrs:
+      - 17
+      - 21
+  - id: shared-parts
+    title: Shared parts across projects
+    purpose: A library project releases parts at revisions. Another
+      project uses one by reference and keeps a copy of the release's
+      sealed files by digest, so it builds and releases from its own
+      copy. A check reports an unreachable or newer source, and fails
+      an edited copy. A fork turns a borrowed part into the project's
+      own part and records its origin.
+    layer: core
+    container: containers.md:record
+    phase: 4
+    status: proposed
+    scope: deferred
+    source:
+      kind: design
+      ref: docs/design/shared-parts.md#owner-decision-2026-11-28
+    owner:
+      - packages/benchhand-core
+    depends_on:
+      - record-store
+      - object-store
+      - part-source-provider
+    adrs:
+      - 23
+  - id: units-model
+    title: Units model, quantities and dimensions
+    purpose: 'The one quantity type of every contract: a value or a
+      closed interval in a unit of one closed list, each unit with one
+      dimension and an exact conversion to the canonical unit of its
+      dimension. On main, record/units.py converts and compares
+      quantities in the canonical unit and reports an incomparable or
+      overflowing one as a finding (record.unit_incomparable,
+      record.unit_overflow), never as a pass. Planned, under bhn-gi0j:
+      the validator findings record.unit_unknown and
+      record.unit_dimension_mismatch. Modules:
+      benchhand_contracts.quantity and benchhand_core/record/units.py.'
+    layer: core
+    container: containers.md:record
+    phase: 2
+    status: partial
+    scope: baseline
+    evidence:
+      - packages/benchhand-contracts/src/benchhand_contracts/quantity.py#unit_entry
+      - packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_INCOMPARABLE
+      - packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_OVERFLOW
+      - packages/benchhand-core/src/benchhand_core/record/units.py#compare
+      - packages/benchhand-core/src/benchhand_core/record/units.py#to_canonical
+    note: 'Finding codes. record.unit_incomparable and
+      record.unit_overflow are in code
+      (packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_INCOMPARABLE
+      and #UNIT_OVERFLOW; specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension).
+      record.unit_unknown (specs/005-record-model-extensions/spec.md;
+      specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension) and
+      record.unit_dimension_mismatch
+      (specs/005-record-model-extensions/spec.md;
+      specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension) are planned:
+      the validator keyword that gives them is bead bhn-gi0j, not built.
+      The design-parameter capability of spec 005 is a separate entry.
+      The entry is named at specs/005-record-model-extensions/plan.md
+      and its phase at specs/005-record-model-extensions/plan.md'
+    source:
+      kind: plan
+      ref: specs/005-record-model-extensions/plan.md
+    owner:
+      - packages/benchhand-contracts
+      - packages/benchhand-core
+    contracts:
+      - common/quantity.schema.json
+    depends_on:
+      - contracts-pipeline
+      - record-store
+    adrs:
+      - 17
+    no_tool_reason: A library the record service and the validator call;
+      it has no tool of its own.
+  - id: design-parameters
+    title: Design-parameter specs
+    purpose: 'A part record states the design parameters of its script:
+      for each named parameter its description, its default, min and
+      max as single-value quantities, whether it must be whole, and
+      whether the user may change it (editable) or the script computes
+      it (derived). The record holds the default (lead decision
+      005-Q4). On main, record/part carries the parameters map.
+      Planned: the range, dimension and integer checks in validate()
+      (record/rules/parameters.py) and record/parameters.py, which
+      gives each spec in the canonical unit to spec 002''s rules.'
+    layer: core
+    container: containers.md:record
+    phase: 2
+    status: partial
+    scope: baseline
+    evidence:
+      - contracts/record/part.tsp#Part
+      - contracts/record/part.tsp#parameter_spec
+    note: 'Decision bead bhn-hdy4. Spec 002 adds the CEL rules across
+      parameters beside the map (ledger 005-M12), spec 29 compares a
+      script''s PARAMS with the record''s defaults, and spec 36 writes the
+      parameters file (ledger 005-M13).'
+    source:
+      kind: plan
+      ref: specs/005-record-model-extensions/plan.md#build-order-and-phases
+    owner:
+      - packages/benchhand-contracts
+      - packages/benchhand-core
+    contracts:
+      - record/part.schema.json
+    depends_on:
+      - units-model
+      - record-store
+    adrs:
+      - 17
+    no_tool_reason: Record data the record service reads and validates;
+      it has no tool of its own.
+
+# MCP tools. input and output are contract references or `not yet defined`;
+# output is the envelope payload, since every result is the envelope. Where
+# the plan is silent, access follows what the prototype command writes: a
+# check producer publishes its result under hw/checks/, so it writes.
+
+tools:
+  - name: flow.record_decision
+    capability: decision-records
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: dropped
+    source:
+      kind: contract
+      ref: docs/contract/flow.md#decided-2026-11-27-one-transition-tool
+    note: The owner dropped it on 2026-11-27 for flow.transition, which
+      records a human-gate decision as its approval
+      (docs/contract/flow.md#decided-2026-11-27-one-transition-tool).
+  - name: flow.record_provisional
+    capability: decision-records
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: dropped
+    source:
+      kind: contract
+      ref: docs/contract/flow.md#decided-2026-11-27-one-transition-tool
+    note: The owner dropped it on 2026-11-27 for flow.transition, whose
+      provisional step the engine records itself (docs/contract/flow.md#decided-2026-11-27-one-transition-tool).
+      The envelope example names flow.transition since envelope/envelope
+      0.4.1 (spec 012, FR-003).
+  - name: record.read
+    capability: record-store
+    access: read
+    input: record/read.schema.json
+    output: record/read.schema.json#/$defs/RecordReadPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/record/read.tsp#recordReadTool
+    implied_by:
+      - docs/adr/0018-baseline-and-no-forms.md
+      - docs/design-plan.md#steps-phased
+    note: The tool behind the record resources, which Claude Desktop
+      and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014
+      clarify Q5), typed record operations spec (bhn-32ac).
+  - name: record.validate
+    capability: record-validate
+    access: read
+    input: validation/tools.schema.json#/$defs/RecordValidateInput
+    output: tool/descriptor.schema.json#/$defs/NoPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/validation/tools.tsp#recordValidateTool
+    replaces:
+      - validate.py
+    open_questions:
+      - validate-surface
+  - name: record.migrate
+    capability: record-migrate
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: null
+    status: dropped
+    source:
+      kind: contract
+      ref: docs/contract/record-migration.md#record-migration-prototype-record-version-2-to-record-version-3
+    note: 'owner 2026-11-27: no migration offered at first release'
+    open_questions: []
+  - name: record.add_requirement
+    capability: record-ops
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+  - name: record.add_interface
+    capability: record-ops
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+  - name: record.add_part
+    capability: record-ops
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+  - name: record.set_route
+    capability: record-ops
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+  - name: record.add_evidence
+    capability: record-ops
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+  - name: record.add_bom_row
+    capability: record-ops
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+  - name: record.write_decision
+    capability: record-ops
+    access: write
+    input: record/write-decision.schema.json
+    output: record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/record/write-decision.tsp#recordWriteDecisionTool
+    note: 'Writes and updates a design decision (retitle, status change,
+      supersede) through spec 012''s decision writer; flow.transition writes
+      the gate decisions. Owner: the Phase 3 typed record operations spec,
+      epic bhn-32ac, bead bhn-qnui (owner, 2026-12-03; spec 012 FR-050).'
+  - name: evidence.assess
+    capability: evidence-assessment
+    access: read
+    input: validation/tools.schema.json#/$defs/EvidenceAssessInput
+    output: record/evidence-assessment.schema.json
+    envelope: sync-or-job
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/validation/tools.tsp#evidenceAssessTool
+    replaces:
+      - evidence.py check
+  - name: evidence.digest
+    capability: evidence-assessment
+    access: read
+    input: validation/tools.schema.json#/$defs/EvidenceDigestInput
+    output: validation/tools.schema.json
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/validation/tools.tsp#evidenceDigestTool
+    replaces:
+      - evidence.py digest
+  - name: version.parts
+    capability: version-snapshots
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: proposed
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 3, CLI table
+  - name: version.seal
+    capability: version-snapshots
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: seal
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: specs/011-tool-contract-middleware/spec.md#functional-requirements
+    note: Snapshots the record and the latest build outputs into
+      .benchhand/sealed/versions/<V>/. Spec 003 owns its behaviour.
+  - name: version.verify
+    capability: version-snapshots
+    access: read
+    input: version/verify.schema.json
+    output: version/verify.schema.json#/$defs/VersionVerifyPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/version/verify.tsp#VersionVerifyTool
+    note: Re-hashes the sealed bundles of one version, the named one
+      or else the latest sealed one, against their manifests (ADR-0026,
+      cut 7). A whole-history pass needs the job path (spec 011,
+      FR-011). Spec 003 owns its behaviour.
+
+cli:
+  - name: record migrate
+    capability: record-migrate
+    status: dropped
+    phase: 1
+    access: write
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/app.py#app
+    note: 'Removed (owner 2026-12-21, bhn-g4zs0): the command and the
+      record-migration flag are gone, and the code is kept unexposed.'
+  - name: parts list
+    capability: version-snapshots
+    status: proposed
+    phase: 3
+    mcp:
+      - version.parts
+    access: read
+    role: read-only-adapter
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 3
+    open_questions:
+      - read-only-cli
+  - name: parts show
+    capability: version-snapshots
+    status: proposed
+    phase: 3
+    mcp:
+      - version.parts
+    access: read
+    role: read-only-adapter
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 3
+    open_questions:
+      - read-only-cli
+
+prototype_commands:
+  - command: evidence.py check
+    path: skills/cad-record/scripts/evidence.py
+    capability: evidence-assessment
+  - command: evidence.py digest
+    path: skills/cad-record/scripts/evidence.py
+    capability: evidence-assessment
+  - command: layout.py
+    path: skills/cad-record/scripts/layout.py
+    capability: version-snapshots
+    note: Resolves and audits hw/ paths and publishes sealed bundles;
+      no tool is proposed for it.
+  - command: validate.py
+    path: skills/cad-record/scripts/validate.py
+    capability: record-validate
