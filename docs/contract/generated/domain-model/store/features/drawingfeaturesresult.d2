@@ -1,0 +1,37 @@
+...@../../classes
+direction: right
+
+"aggregate__store_features__DrawingFeaturesResult": {
+  class: aggregate
+  label: "DrawingFeaturesResult"
+  "store_features__DrawingFeaturesResult": {
+    class: owned
+    label: "DrawingFeaturesResult  «type»"
+    shape: sql_table
+    "features": "DrawingFeature by key" { constraint: "req" }
+  }
+  "store_features__DrawingFeature": {
+    class: owned
+    label: "DrawingFeature  «type»"
+    shape: sql_table
+    "kind": "FeatureSlug" { constraint: "req" }
+    "frame": "enum assembly_zero|part_local"
+    "patches": "FeaturePatch[1..4096]" { constraint: "req" }
+    "anchors": "FeatureAnchors"
+    "relations": "FeatureRelations"
+  }
+}
+"stub__store_features__FeatureAnchor": {
+  class: stub
+  label: "FeatureAnchor"
+  link: "./features.svg"
+}
+"stub__store_features__FeaturePatch": {
+  class: stub
+  label: "FeaturePatch"
+  link: "./features.svg"
+}
+
+"aggregate__store_features__DrawingFeaturesResult"."store_features__DrawingFeature"."patches" -> "stub__store_features__FeaturePatch": "patches [1..4096]" { class: composition }
+"aggregate__store_features__DrawingFeaturesResult"."store_features__DrawingFeature"."anchors" -> "stub__store_features__FeatureAnchor": "anchors [0..64]" { class: composition }
+"aggregate__store_features__DrawingFeaturesResult"."store_features__DrawingFeaturesResult"."features" -> "aggregate__store_features__DrawingFeaturesResult"."store_features__DrawingFeature": "features [1..1024]" { class: composition }

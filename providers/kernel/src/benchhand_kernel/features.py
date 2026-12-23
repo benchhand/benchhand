@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A part's named features (design-v8.7 §2 Features, §3 Build tree; ``contracts/store/features.tsp``; prototype
+``cadmodel.runner.feature_locators``).
+
+When the request names a ``features`` destination, the worker calls the model's ``drawing_features(params, shape)``
+with the shape ``build`` returned, while it holds it, and writes the part's ``FeaturesDocument`` there. A model
+without the hook gets a document whose part has no feature. The hook's result, as JSON, is checked against the
+generated ``DrawingFeaturesResult`` schema, so a bool is no number and an optional member set to null is refused,
+not dropped, and then for what the schema can't say: each normal and direction is a unit vector, and each relation
+names another feature of the same result. Once the part's STEP reads back, each patch's witness point must lie on
+exactly one face of that shape, within ``WITNESS_TOLERANCE_MM``, so a consumer resolves every patch to one face. A
+result that fails any check fails the part with ``kernel.features_invalid``, naming the hook, the place and the
+reason, and no features file is written: nothing is dropped. A hook that raises fails the part as its model does,
+with ``kernel.model_failed`` and the model's line."""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+from benchhand_contracts.models.store.features_schema import (
+    DrawingFeature,
+    DrawingFeaturesResult,
+    FeaturesDocument,
+)
+from benchhand_contracts.validation import violations
+
+from benchhand_kernel import measure
+
+HOOK = "drawing_features"
+CODE_INVALID = "kernel.features_invalid"
+FORMAT = "benchhand.features/1"
+UNIT_TOLERANCE = 1e-6
+"""How far a normal's or a direction's length may be from 1, the prototype's bound."""
+WITNESS_TOLERANCE_MM = 1e-6
+"""How far a witness point may be from the face it names, in the part's read-back STEP."""
+RESULT_SCHEMA = "https://benchhand.dev/contracts/store/features.schema.json#/$defs/DrawingFeaturesResult"
+MAX_REASON = 200
+"""The most characters of a schema violation's message kept in the error, which can quote a whole feature."""
+
+
+class FeaturesInvalid(Exception):
+    """A ``drawing_features`` hook that isn't callable, or a result that breaks the features contract."""
+
+    code = CODE_INVALID
+
+
+def hook_of(module: ModuleType) -> Callable[..., Any] | None:
+    """The model's ``drawing_features``, or None when it defines none. ``FeaturesInvalid`` when the name is bound
+    to something that can't be called."""
+    if HOOK not in vars(module):
+        return None
+    hook = vars(module)[HOOK]
+    if not callable(hook):
+        raise FeaturesInvalid(f"{module.__file__}: {HOOK} is not callable")
+    return hook
+
+
+def _refused(value: Any) -> str | None:
+    """Where and how ``value``, the wrapped result, first breaks ``DrawingFeaturesResult``, or None."""
+    found = violations(RESULT_SCHEMA, value)
+    if not found:
+        return None
+    first = found[0]
+    steps = first.pointer.split("/")[2:]
+    where = ".".join(each.replace("~1", "/").replace("~0", "~") for each in steps) or "the result"
+    reason = first.message if len(first.message) <= MAX_REASON else first.message[: MAX_REASON - 1] + "…"
+    more = len(found) - 1
+    return f"{where}: {reason}" + (f" (and {more} more)" if more else "")
+
+
+def _unit(vector: list[float], where: str) -> None:
+    length = math.hypot(*vector)
+    if abs(length - 1.0) > UNIT_TOLERANCE:
+        raise FeaturesInvalid(f"{HOOK} result at {where}: it isn't a unit vector, its length is {length:.9g}")
+
+
+def _check(name: str, feature: DrawingFeature, names: Mapping[str, DrawingFeature]) -> None:
+    for index, patch in enumerate(feature.patches):
+        _unit(patch.normal, f"{name}.patches.{index}.normal")
+    for anchor, point in (feature.anchors.root if feature.anchors else {}).items():
+        if point.direction is not None:
+            _unit(point.direction, f"{name}.anchors.{anchor}.direction")
+    for relation, targets in (feature.relations.root if feature.relations else {}).items():
+        for target in targets.root:
+            if target == name or target not in names:
+                raise FeaturesInvalid(
+                    f"{HOOK} result at {name}.relations.{relation}: {target!r} isn't another feature of this part"
+                )
+
+
+def _stored(feature: DrawingFeature) -> dict[str, Any]:
+    """The document's ``Feature`` for one checked hook feature: its kind, source, locator and relations."""
+    found = feature.model_dump(mode="json", exclude_none=True)
+    locator = {key: found[key] for key in ("patches", "anchors") if key in found}
+    stored = {"kind": found["kind"], "source": HOOK, "locator": locator}
+    if "relations" in found:
+        stored["relations"] = found["relations"]
+    return stored
+
+
+def checked(result: Any) -> dict[str, Any]:
+    """The part's features, by id, from what its hook returned. ``FeaturesInvalid`` when that isn't JSON, breaks
+    the ``DrawingFeaturesResult`` schema, holds a non-unit vector or relates a feature to itself or to an unknown
+    one."""
+    try:
+        text = json.dumps({"features": result}, allow_nan=False)
+    except (TypeError, ValueError) as error:
+        raise FeaturesInvalid(f"{HOOK} returned a value that isn't plain JSON: {error}") from None
+    refused = _refused(json.loads(text))
+    if refused is not None:
+        raise FeaturesInvalid(f"{HOOK} result at {refused}")
+    parsed = DrawingFeaturesResult.model_validate_json(text, strict=True)
+    for name, feature in parsed.features.items():
+        _check(name, feature, parsed.features)
+    return {name: _stored(feature) for name, feature in parsed.features.items()}
+
+
+def located(found: Mapping[str, Any], shape: Any) -> None:
+    """Check that each patch's witness point in ``found``, the part's checked features, lies on exactly one face of
+    ``shape``, the shape the part's STEP reads back as. ``FeaturesInvalid`` names the first that lies on none, or on
+    more than one, which a consumer couldn't resolve to its face."""
+    where = [
+        (name, index, patch["point_mm"])
+        for name, feature in found.items()
+        for index, patch in enumerate(feature["locator"]["patches"])
+    ]
+    on = measure.faces_at(shape, [point for _, _, point in where], WITNESS_TOLERANCE_MM)
+    for (name, index, point), faces in zip(where, on, strict=True):
+        if len(faces) != 1:
+            held = "no face" if not faces else f"{len(faces)} faces, {', '.join(map(str, faces))},"
+            raise FeaturesInvalid(
+                f"{HOOK} result at {name}.patches.{index}: the witness {point} lies on {held} of the part's STEP "
+                f"within {WITNESS_TOLERANCE_MM:g} mm, not on one"
+            )
+
+
+def write(path: Path, pn: str, features: Mapping[str, Any]) -> None:
+    """Write part ``pn``'s ``FeaturesDocument`` to ``path`` as sorted, compact JSON, so the same features give the
+    same bytes."""
+    document = FeaturesDocument.model_validate(
+        {"format": FORMAT, "parts": {pn: {"features": dict(features)}}}
+    )
+    value = document.model_dump(mode="json", exclude_none=True, by_alias=True)
+    path.write_bytes(
+        (json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
+    )

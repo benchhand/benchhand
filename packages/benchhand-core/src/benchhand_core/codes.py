@@ -600,6 +600,7 @@ _OWN: Mapping[str, str] = {
     # kernel: the kernel tools and their reuse keys (spec 016)
     "kernel.agreement_unknown": "the check of a part's GLB against its STEP read-back couldn't judge it, so the part passed with agreement unknown",
     "kernel.assembly_failed": "a model's product or scene file couldn't be written, or doesn't read back as its tree, so the assemble request wrote nothing",
+    "kernel.features_invalid": "a part's drawing_features hook isn't callable, or its result breaks the features contract, so the part failed and left no output",
     "kernel.font_outside_project": "a build's pinned font doesn't resolve beneath the project root, so no part of the request reads it",
     "kernel.font_refused": "a part's model draws text with no explicit font file, or the request pins no font, so no system font is used",
     "kernel.font_unusable": "a build's pinned font is missing, unreadable, differs from its sha256 or doesn't load, or a text call names another font file than its verified copy",
@@ -773,6 +774,7 @@ UNEMITTED: frozenset[str] = frozenset(
         "chain.provenance.failed",
         "kernel.agreement_unknown",
         "kernel.assembly_failed",
+        "kernel.features_invalid",
         "kernel.font_outside_project",
         "kernel.font_refused",
         "kernel.font_unusable",

@@ -132,6 +132,7 @@ import "./selection/assess.tsp";
 import "./server/contracts-describe.tsp";
 import "./server/project-open.tsp";
 import "./store/entities.tsp";
+import "./store/features.tsp";
 import "./store/location.tsp";
 import "./store/manifest.tsp";
 import "./tool/audit.tsp";
