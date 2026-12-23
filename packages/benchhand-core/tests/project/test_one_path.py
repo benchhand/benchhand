@@ -13,6 +13,7 @@ with a new file; an in-place write goes through a descriptor the editor opened b
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import json
 import os
@@ -24,6 +25,7 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 
 import pytest
+from benchhand_core.project import noreplace
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.onepath import OnePathResult, OnePathWrite, sha256_of, write_one_path
 from benchhand_core.project.open import Opened, Refused, open_project
@@ -214,17 +216,33 @@ def _without_id(folder: Path) -> None:
     )
 
 
-def _link_exdev(monkeypatch: pytest.MonkeyPatch) -> None:
+def _install_exdev(monkeypatch: pytest.MonkeyPatch) -> None:
     """``.benchhand/tmp/`` on another file system than the path, ``.benchhand/recovered/`` on the same one: the
-    goal's ``link()`` fails with ``EXDEV``."""
-    real = os.link
+    goal's no-replace rename fails with ``EXDEV``."""
+    real = noreplace._load()
+    assert real is not None
 
-    def link(src: object, dst: object, **kwargs: object) -> None:
-        if Path(str(src)).name == "goal":
-            raise OSError(errno.EXDEV, "Invalid cross-device link")
-        real(src, dst, **kwargs)  # type: ignore[arg-type]
+    def rename(src_fd: int, src: bytes, dst_fd: int, dst: bytes) -> int:
+        if src == b"goal":
+            ctypes.set_errno(errno.EXDEV)
+            return -1
+        return real(src_fd, src, dst_fd, dst)
 
-    monkeypatch.setattr(os, "link", link)
+    monkeypatch.setattr(noreplace, "_load", lambda: rename)
+
+
+def _no_rename(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A file system that refuses the no-replace rename's flag, as renameat2 without RENAME_NOREPLACE does."""
+
+    def rename(src_fd: int, src: bytes, dst_fd: int, dst: bytes) -> int:
+        ctypes.set_errno(errno.EINVAL)
+        return -1
+
+    monkeypatch.setattr(noreplace, "_load", lambda: rename)
+
+
+def _links(path: Path) -> int:
+    return os.stat(path).st_nlink
 
 
 def _rename_exdev(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -373,24 +391,61 @@ def test_an_editor_writing_through_a_descriptor_opened_before_the_write_is_named
 
 
 @pytest.mark.parametrize("killed", [False, True], ids=["live", "killed"])
-def test_two_editor_saves_after_the_install_keep_the_edit_written_into_the_installed_goal(
-    tmp_path: Path, killed: bool
+@pytest.mark.parametrize("point", ["installed", "goal.removed"], ids=["after-install", "in-cleanup"])
+def test_a_renamed_goal_leaves_the_path_its_only_name_so_no_cleanup_removes_an_editors_save(
+    tmp_path: Path, point: str, killed: bool
 ) -> None:
-    """At ``installed``, editor 1 writes into the path in place, which is the goal file benchhand installed, and
-    editor 2 rename-saves over the path: the staged goal is then the only name of editor 1's edit, so the cleanup
-    keeps it, live or on the reopen after a kill, and names it write.recovered [FI-1]."""
+    """The install renames the goal to the path, so ``tmp/`` holds no second name of the file an editor writes into:
+    at the install and where the cleanup used to check the goal's links, editor 1 writes into the path in place and
+    editor 2 rename-saves over it, and they end as they would with no benchhand, live or on the reopen after a kill
+    between the goal's removal and the plan's [FI-1]."""
     folder = _project(tmp_path)
+    seen: list[tuple[int, bool]] = []
+
+    def editors() -> None:
+        [tmp] = _tmp_writes(folder)
+        seen.append((_links(folder / SPEC), (tmp / "goal").exists()))
+        _append(_held(folder / SPEC))
+        _rename_save(folder / SPEC, SECOND)
+
+    if killed:
+        _killed_write(folder, point, tmp_path / "signals")
+        editors()
+        findings = _opened(open_project(folder)).findings
+    else:
+        with fault_hook(lambda name: editors() if name == point else None):
+            findings = _write(folder).findings
+
+    [slot] = _slots(folder)
+    assert seen == [(1, False)]
+    assert (folder / SPEC).read_bytes() == SECOND
+    assert slot.read_bytes() == START
+    assert _kept_goals(folder) == []
+    assert _codes(findings) == ([("write.conflict", "warning")] if killed else [])
+    assert _tmp_writes(folder) == []
+
+
+@pytest.mark.parametrize("killed", [False, True], ids=["live", "killed"])
+@pytest.mark.parametrize("point", ["installed", "goal.removed"], ids=["after-install", "in-cleanup"])
+def test_a_linked_goal_keeps_its_other_name_so_an_edit_written_into_it_survives_a_later_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: str, killed: bool
+) -> None:
+    """With no no-replace rename, the goal is linked to the path from a name in ``recovered/`` that nothing removes:
+    editor 1's in-place write into the path survives editor 2's rename-save, live or after a kill, and
+    write.goal_kept names it [FI-1]."""
+    folder = _project(tmp_path)
+    _no_rename(monkeypatch)
 
     def editors() -> None:
         _append(_held(folder / SPEC))
         _rename_save(folder / SPEC, SECOND)
 
     if killed:
-        _killed_write(folder, "installed", tmp_path / "signals")
+        _killed_write(folder, point, tmp_path / "signals")
         editors()
         findings = _opened(open_project(folder)).findings
     else:
-        with fault_hook(lambda point: editors() if point == "installed" else None):
+        with fault_hook(lambda name: editors() if name == point else None):
             findings = _write(folder).findings
 
     [kept] = _kept_goals(folder)
@@ -398,31 +453,83 @@ def test_two_editor_saves_after_the_install_keep_the_edit_written_into_the_insta
     assert kept.read_bytes() == GOAL + IN_PLACE
     assert (folder / SPEC).read_bytes() == SECOND
     assert slot.read_bytes() == START
-    assert _codes(findings)[-1:] == [("write.recovered", "warning")]
-    assert findings[-1].path == kept.relative_to(folder).as_posix()
-    assert _codes(findings)[:-1] == ([("write.conflict", "warning")] if killed else [])
+    kept_finding = [finding for finding in findings if finding.code == "write.goal_kept"]
+    assert [(finding.severity.value, finding.path) for finding in kept_finding] == [
+        ("info", kept.relative_to(folder).as_posix())
+    ]
+    assert _codes(findings) == [
+        *([("write.conflict", "warning")] if killed else []),
+        ("write.goal_kept", "info"),
+    ]
     assert _tmp_writes(folder) == []
 
 
-def test_a_goal_an_editor_only_replaced_after_the_install_is_removed_with_its_write(tmp_path: Path) -> None:
-    """Editor 2's save alone leaves benchhand's own goal bytes in the staged file: nothing of an editor's to keep."""
+def test_a_linked_goal_is_installed_and_its_other_name_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     folder = _project(tmp_path)
+    _no_rename(monkeypatch)
 
-    with fault_hook(lambda point: _rename_save(folder / SPEC, SECOND) if point == "installed" else None):
-        result = _write(folder)
+    result = _write(folder)
 
-    assert (result.written, result.findings) == (True, ())
+    [kept] = _kept_goals(folder)
+    [slot] = _slots(folder)
+    assert (result.written, _codes(result.findings)) == (True, [("write.goal_kept", "info")])
+    assert (folder / SPEC).read_bytes() == GOAL
+    assert os.path.samefile(folder / SPEC, kept)
+    assert slot.read_bytes() == START
+    assert _tmp_writes(folder) == []
+
+
+def test_a_linked_goal_whose_name_an_editor_created_meanwhile_is_a_conflict_and_keeps_nothing_of_benchhands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The link fails, so the kept name was never installed: it holds only benchhand's goal, and it goes."""
+    folder = _project(tmp_path)
+    _no_rename(monkeypatch)
+    created = folder / "decisions" / "DR-001-dimmer.md"
+
+    def editor(point: str) -> None:
+        if point == "goal.retired":
+            created.parent.mkdir(exist_ok=True)
+            created.write_bytes(EDITOR)
+
+    with fault_hook(editor):
+        result = _write(folder, start=None, path="decisions/DR-001-dimmer.md")
+
+    assert (result.written, _codes(result.findings)) == (False, [("write.conflict", "error")])
+    assert created.read_bytes() == EDITOR
     assert _kept_goals(folder) == []
-    assert (folder / SPEC).read_bytes() == SECOND
+    assert _tmp_writes(folder) == []
 
 
-def test_a_goal_that_cant_be_linked_to_the_path_links_the_displaced_file_back_and_refuses(
+def test_killed_between_keeping_a_linked_goal_and_linking_it_open_rolls_back_and_names_the_kept_goal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The open can't tell whether the link happened, so the kept name stays, and the open names it."""
+    folder = _project(tmp_path)
+    _no_rename(monkeypatch)
+    _killed_write(folder, "goal.retired", tmp_path / "signals")
+
+    opened = _opened(open_project(folder))
+
+    [kept] = _kept_goals(folder)
+    [slot] = _slots(folder)
+    assert _codes(opened.findings) == [("write.goal_kept", "info")]
+    assert opened.findings[0].path == kept.relative_to(folder).as_posix()
+    assert kept.read_bytes() == GOAL
+    assert (folder / SPEC).read_bytes() == START
+    assert os.path.samefile(folder / SPEC, slot)
+    assert _tmp_writes(folder) == []
+
+
+def test_a_goal_that_cant_be_moved_to_the_path_links_the_displaced_file_back_and_refuses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Install-side EXDEV: the rename into the slot worked, so the displaced file goes back to its path before the
     write refuses, and the slot keeps its name."""
     folder = _project(tmp_path)
-    _link_exdev(monkeypatch)
+    _install_exdev(monkeypatch)
 
     result = _write(folder)
 
@@ -485,6 +592,52 @@ def test_a_displaced_folder_whose_path_was_taken_stays_in_its_named_slot_and_the
     opened = _opened(open_project(folder))
     assert _codes(opened.findings) == [("write.conflict", "warning")]
     assert (folder / SPEC).read_bytes() == SECOND
+    assert (held / "notes.txt").read_bytes() == EDITOR
+    assert _tmp_writes(folder) == []
+
+
+def test_a_folder_put_back_never_replaces_an_empty_folder_made_at_the_path_right_before_it(
+    tmp_path: Path,
+) -> None:
+    """The put-back is one no-replace rename, so an empty folder a checkout makes at the path just before it stays,
+    and the displaced folder keeps its named slot."""
+    folder = _project(tmp_path)
+
+    def checkout(point: str) -> None:
+        if point == "classified":
+            _make_folder(folder / SPEC)
+        if point == "putback.renaming" and not (folder / SPEC).exists():
+            (folder / SPEC).mkdir()
+
+    with fault_hook(checkout):
+        result = _write(folder)
+
+    [held] = _slots(folder)
+    assert (result.written, _codes(result.findings)) == (False, [("write.conflict", "error")])
+    assert list((folder / SPEC).iterdir()) == []
+    assert (held / "notes.txt").read_bytes() == EDITOR
+    assert len(_tmp_writes(folder)) == 1
+
+
+def test_a_displaced_folder_with_no_no_replace_rename_stays_in_its_named_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No rename that can't replace a folder made meanwhile: the folder isn't moved back, and the refusal and the
+    open name its slot."""
+    folder = _project(tmp_path)
+    _no_rename(monkeypatch)
+
+    with fault_hook(lambda point: _make_folder(folder / SPEC) if point == "classified" else None):
+        result = _write(folder)
+
+    [held] = _slots(folder)
+    assert (result.written, _codes(result.findings)) == (False, [("write.conflict", "error")])
+    assert result.findings[0].message.endswith(
+        f"kept in {held.relative_to(folder)}; read it again and retry the edit"
+    )
+    assert not (folder / SPEC).exists()
+    opened = _opened(open_project(folder))
+    assert _codes(opened.findings) == [("write.conflict", "warning")]
     assert (held / "notes.txt").read_bytes() == EDITOR
     assert _tmp_writes(folder) == []
 
@@ -554,15 +707,18 @@ def test_wb8_killed_after_the_rename_open_links_the_slot_back_and_the_slot_keeps
     assert slot.read_bytes() == held
 
 
+@pytest.mark.parametrize("point", ["installed", "goal.removed"], ids=["install", "between-goal-and-plan"])
 @pytest.mark.parametrize("in_place", [False, True], ids=["start", "in-place"])
 def test_wb9_killed_after_the_install_open_names_a_changed_slot_and_a_retry_finds_the_goal(
-    tmp_path: Path, in_place: bool
+    tmp_path: Path, in_place: bool, point: str
 ) -> None:
     """Row "the install": the path holds goal; an editor that wrote through a descriptor it opened before the write,
-    after the install and after the kill, has its bytes in a named slot, and the open names it write.recovered."""
+    after the install and after the kill, has its bytes in a named slot, and the open names it write.recovered. A
+    kill in the cleanup, after the goal file went and before ``plan.json``, leaves the plan, so the open does the
+    same."""
     folder = _project(tmp_path)
     fd = _held(folder / SPEC)
-    _killed_write(folder, "installed", tmp_path / "signals")
+    _killed_write(folder, point, tmp_path / "signals")
     if in_place:
         _append(fd)
     else:

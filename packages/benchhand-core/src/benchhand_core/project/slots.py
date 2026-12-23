@@ -16,9 +16,9 @@ opened before land in a named file [E4, E10].
 A displaced entry that isn't a regular file, such as a folder a checkout put at the path between the classification
 and the rename, is put back by :func:`put_back_other` and never replaced by the goal.
 
-A write whose installed goal an editor wrote into, and whose path an editor then replaced, keeps that file as
-``goal-<ulid>/<base name>`` beside the plan's slots (:func:`retain_goal`): it holds no slot record, since nothing at
-the path was displaced into it.
+A write on a file system without a no-replace rename installs its goal by a hard link, and keeps the goal's other
+name as ``goal-<ulid>/<base name>`` beside the plan's slots (:func:`retained_goal`): it holds no slot record, since
+nothing at the path was displaced into it.
 
 Nothing here unlinks a name that holds a user's bytes. The only names removed are benchhand's own: a slot record
 whose rename never happened, and an empty slot folder. ``benchhand recovered clear`` is the only remover of a
@@ -47,6 +47,7 @@ from benchhand_contracts.validation import violations
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.formats import dispatch
+from benchhand_core.project.noreplace import rename_new
 from benchhand_core.project.ulid import is_ulid, new_ulid
 from benchhand_core.storage.atomic import make_dirs, sync_folder, write_new
 from benchhand_core.storage.inside import read_regular
@@ -68,6 +69,7 @@ __all__ = [
     "record_invalid",
     "remove_unfilled",
     "retained_goal",
+    "retained_goals",
 ]
 
 CROSS_DEVICE = "write.cross_device"
@@ -238,14 +240,15 @@ def remove_unfilled(slot: Slot, *, empty_folder: bool = False) -> None:
 
 def put_back_other(slot: Slot) -> bool:
     """Put a displaced entry that isn't a regular file back at its path, never over anything there: a folder is
-    renamed back only while the path is empty, which leaves its slot folder empty, and anything else is linked back,
-    so its slot keeps a name. False when the path is taken, and the entry stays in its slot."""
+    moved back by the no-replace rename, which leaves its slot folder empty, and anything else is linked back, so its
+    slot keeps a name. False when the path is taken, or a folder has no no-replace rename on this file system, and
+    the entry stays in its slot."""
     target = slot.folder / slot.record.path
     try:
         if stat.S_ISDIR(os.lstat(slot.file).st_mode):
-            if os.path.lexists(target):
+            fault_point("putback.renaming")
+            if not rename_new(slot.file, target):
                 return False
-            os.rename(slot.file, target)
         else:
             os.link(slot.file, target, follow_symlinks=False)
     except FileNotFoundError:
@@ -260,12 +263,27 @@ def put_back_other(slot: Slot) -> bool:
 
 
 def retained_goal(folder: Path, plan_id: str, path: str) -> Path:
-    """A new name beside plan ``plan_id``'s slots for an installed goal that an editor wrote into after the path
-    was replaced: ``goal-<ulid>/<base name>``, its folder made and synced."""
+    """A new name beside plan ``plan_id``'s slots for a goal that a link installs: ``goal-<ulid>/<base name>``, its
+    folder made and synced."""
     kept = folder / RECOVERED_DIR / plan_id / f"{_GOAL_PREFIX}{new_ulid()}" / Path(path).name
     make_dirs(kept.parent)
     sync_folder(kept.parent.parent)
     return kept
+
+
+def retained_goals(folder: Path, plan_id: str) -> list[Path]:
+    """Each goal name that a link install of plan ``plan_id`` kept, in the order the plan made them."""
+    plan_dir = folder / RECOVERED_DIR / plan_id
+    try:
+        names = sorted(os.listdir(plan_dir))
+    except FileNotFoundError:
+        return []
+    return [
+        plan_dir / name / entry
+        for name in names
+        if name.startswith(_GOAL_PREFIX) and is_ulid(name.removeprefix(_GOAL_PREFIX))
+        for entry in sorted(os.listdir(plan_dir / name))
+    ]
 
 
 def check(slot: Slot) -> SlotCheck | None:

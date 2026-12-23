@@ -12,20 +12,24 @@ under the project's store lock, which its caller holds:
    ``.benchhand/tmp/write-<ulid>/``, and sync them.
 2. Classify by the bytes X at the path: X = goal succeeds at once, as a retry whose edit already landed does; X other
    than start is ``write.conflict``, and nothing moves; X = start, or nothing at the path, displaces the file into a
-   slot (:mod:`~benchhand_core.project.slots`), checks it, and installs the goal with ``link()``, which never
-   replaces a name an editor recreated. A displaced entry that isn't a regular file is put back, never replaced, and
-   a goal that can't be linked to the path (``EXDEV``) has the displaced file linked back first.
+   slot (:mod:`~benchhand_core.project.slots`), checks it, and installs the goal by the no-replace rename of
+   :mod:`~benchhand_core.project.noreplace`, which never replaces a name an editor recreated and leaves the installed
+   file no second name in ``tmp/``. A displaced entry that isn't a regular file is put back, never replaced, and a
+   goal that can't be moved to the path (``EXDEV``) has the displaced file linked back first.
 3. Complete: the slot stays where it is. A slot whose bytes differ from start means an editor wrote through a
    descriptor it opened before the write, and the reply names it as ``write.recovered``. Then the
-   ``tmp/write-<ulid>/`` folder is removed. Its goal file can be the installed one, which an editor can have written
-   into and then replaced at the path: with no other name and bytes other than the goal's, it is kept beside the
-   slots and named as ``write.recovered`` too.
+   ``tmp/write-<ulid>/`` folder is removed: a goal file still in it was never installed, and it goes before
+   ``plan.json``, so a kill between the two leaves a plan the next open finishes.
+
+A system or file system without a no-replace rename installs the goal with ``link()``, which never replaces a name
+either. The goal's staged name is first moved to ``recovered/<plan-ulid>/goal-<ulid>/``, so the installed file never
+has a name that benchhand removes, and the reply names it as ``write.goal_kept``.
 
 :func:`recover_one_path_writes` runs on open, under the same lock, for each ``plan.json`` that a kill left. The
 caller never got a reply, so an incomplete edit is rolled back: a displaced file is linked back to its path and its
 slot keeps its name. A slot whose record names another path or start than its plan is ``write.record_invalid``, and
-nothing moves. Each folder the rollback relies on is synced before the plan goes. No step deletes a slot or a slot
-record [V7-1, FI-1]."""
+nothing moves. Each folder the rollback relies on is synced before the plan goes. No step deletes a slot, a slot
+record or a kept goal [V7-1, FI-1]."""
 
 from __future__ import annotations
 
@@ -44,6 +48,7 @@ from benchhand_contracts.models.store.slot_check_schema import PutBack
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.faults import fault_point
+from benchhand_core.project.noreplace import rename_new
 from benchhand_core.project.slots import (
     Observed,
     Slot,
@@ -58,6 +63,7 @@ from benchhand_core.project.slots import (
     record_invalid,
     remove_unfilled,
     retained_goal,
+    retained_goals,
 )
 from benchhand_core.project.ulid import is_ulid, new_ulid
 from benchhand_core.storage.atomic import make_dirs, sync_fd, sync_folder, write_new
@@ -65,6 +71,7 @@ from benchhand_core.storage.atomic import make_dirs, sync_fd, sync_folder, write
 __all__ = [
     "ABSENT",
     "CONFLICT",
+    "GOAL_KEPT",
     "RECOVERED",
     "OnePathResult",
     "OnePathWrite",
@@ -76,6 +83,7 @@ __all__ = [
 
 CONFLICT = "write.conflict"
 RECOVERED = "write.recovered"
+GOAL_KEPT = "write.goal_kept"
 ABSENT = "absent"
 TMP_DIR = ".benchhand/tmp"
 WRITE_PREFIX = "write-"
@@ -133,8 +141,8 @@ def write_one_path(folder: Path, write: OnePathWrite) -> OnePathResult:
     result, done = _apply(folder, plan, plan_id, tmp / GOAL_NAME)
     if not done:  # a displaced entry stays in its slot, and the next open settles it from the plan
         return result
-    kept = _finish(folder, plan_id, tmp, plan)
-    return replace(result, findings=(*result.findings, *kept))
+    _finish(tmp)
+    return result
 
 
 def _write_plan(tmp: Path, plan: OnePathPlan, goal: bytes, mode: int | None) -> None:
@@ -175,10 +183,11 @@ def _apply(folder: Path, plan: OnePathPlan, plan_id: str, goal: Path) -> tuple[O
         slots = () if displaced is None else (displaced,)
     if slots and not _checked_equal(slots[0]):
         return OnePathResult(False, (conflict(plan.path, slots),)), True
-    if (refused := _install(goal, target, plan.path, slots)) is not None:
-        return OnePathResult(False, (refused,)), True
+    installed = _install(folder, plan_id, goal, plan.path, slots)
+    if isinstance(installed, Finding):
+        return OnePathResult(False, (installed,)), True
     fault_point("installed")
-    return OnePathResult(True, tuple(_recovered(slots))), True
+    return OnePathResult(True, (*installed, *_recovered(slots))), True
 
 
 def _displaced_other(slot: Slot) -> tuple[OnePathResult, bool]:
@@ -199,12 +208,17 @@ def _checked_equal(slot: Slot) -> bool:
     return checked is not None and checked.equals_start
 
 
-def _install(goal: Path, target: Path, path: str, slots: Sequence[Slot]) -> Finding | None:
-    """Link the goal's bytes to ``target``. ``write.conflict`` when an editor created the name meanwhile, which
-    keeps it, and ``write.cross_device`` when the path is on another file system than ``.benchhand/tmp/``."""
+def _install(
+    folder: Path, plan_id: str, goal: Path, path: str, slots: Sequence[Slot]
+) -> Finding | list[Finding]:
+    """Move the goal's file to ``path`` by the no-replace rename, or by :func:`_link_install` where there is none.
+    ``write.conflict`` when an editor created the name meanwhile, which keeps it, and ``write.cross_device`` when the
+    path is on another file system than ``.benchhand/tmp/``. Returns the refusal, or the install's findings."""
+    target = folder / path
     make_dirs(target.parent)
     try:
-        os.link(goal, target)
+        if not rename_new(goal, target):
+            return _link_install(folder, plan_id, goal, path)
     except FileExistsError:
         return conflict(path, slots)
     except OSError as failed:
@@ -212,7 +226,40 @@ def _install(goal: Path, target: Path, path: str, slots: Sequence[Slot]) -> Find
             raise
         return _undo_displacement(target, path, slots)
     sync_folder(target.parent)
-    return None
+    sync_folder(goal.parent)
+    return []
+
+
+def _link_install(folder: Path, plan_id: str, goal: Path, path: str) -> list[Finding]:
+    """No no-replace rename: move the goal's staged name to a new ``goal-<ulid>/`` beside the plan's slots, a name
+    nothing unlinks, then ``link()`` it to ``path``, which never replaces a name either. The installed file then
+    keeps a name that an editor's later writes stay in, and ``write.goal_kept`` names it. A link that fails leaves
+    the kept name the file's only one, never installed, so it goes."""
+    kept = retained_goal(folder, plan_id, path)
+    try:
+        os.link(goal, kept)
+        goal.unlink()  # never installed: its only other name is the kept one
+        sync_folder(kept.parent)
+        sync_folder(goal.parent)
+        fault_point("goal.retired")
+        os.link(kept, folder / path)
+    except OSError:
+        kept.unlink(missing_ok=True)
+        kept.parent.rmdir()
+        sync_folder(kept.parent.parent)
+        raise
+    sync_folder((folder / path).parent)
+    return [goal_kept(folder, path, kept)]
+
+
+def goal_kept(folder: Path, path: str, kept: Path) -> Finding:
+    """``write.goal_kept``: the installed file's second name, ``kept``, that a link install leaves."""
+    shown = kept.relative_to(folder).as_posix()
+    message = (
+        f"this file system has no no-replace rename, so benchhand installed {path} by a hard link and keeps the "
+        f"file's other name in {shown}, where an editor's later writes to it stay"
+    )
+    return Finding(code=GOAL_KEPT, severity=Severity.info, path=shown, message=message)
 
 
 def _undo_displacement(target: Path, path: str, slots: Sequence[Slot]) -> Finding:
@@ -253,38 +300,16 @@ def conflict(path: str, slots: Sequence[Slot], severity: Severity = Severity.err
     return Finding(code=CONFLICT, severity=severity, path=path, message=message)
 
 
-def _finish(folder: Path, plan_id: str, tmp: Path, plan: OnePathPlan | None) -> list[Finding]:
-    """Remove ``tmp/write-<ulid>/``: its ``plan.json`` and its goal file, once :func:`_keep_edited_goal` has kept an
-    installed goal that holds an editor's only copy. With no plan, the goal was never installed."""
-    kept = [] if plan is None else _keep_edited_goal(folder, plan_id, tmp / GOAL_NAME, plan)
-    for name in (PLAN_NAME, GOAL_NAME):
-        (tmp / name).unlink(missing_ok=True)
+def _finish(tmp: Path) -> None:
+    """Remove ``tmp/write-<ulid>/``. A goal file still in it was never installed, since the install moves it away,
+    and it goes first, synced, so a kill before ``plan.json`` goes leaves a plan that the next open finishes."""
+    (tmp / GOAL_NAME).unlink(missing_ok=True)
+    sync_folder(tmp)
+    fault_point("goal.removed")
+    (tmp / PLAN_NAME).unlink(missing_ok=True)
     with contextlib.suppress(OSError):  # a name benchhand didn't write keeps the folder; nothing reads it
         tmp.rmdir()
     sync_folder(tmp.parent)
-    return kept
-
-
-def _keep_edited_goal(folder: Path, plan_id: str, goal: Path, plan: OnePathPlan) -> list[Finding]:
-    """An installed goal file is the path's file too, so an editor can write into it and another then replace the
-    path. With another name, the path's or a slot's, or the goal's own bytes, it holds nothing of an editor's alone;
-    otherwise it is moved beside the plan's slots and named as ``write.recovered``."""
-    try:
-        links = os.lstat(goal).st_nlink
-    except FileNotFoundError:
-        return []
-    if links > 1 or observe(goal).sha256 == plan.goal:
-        return []
-    kept = retained_goal(folder, plan_id, plan.path)
-    os.rename(goal, kept)
-    sync_folder(kept.parent)
-    sync_folder(goal.parent)
-    shown = kept.relative_to(folder).as_posix()
-    message = (
-        f"an editor wrote to {plan.path} after benchhand installed it, and the path was replaced since; those bytes "
-        f"are kept in {shown}"
-    )
-    return [Finding(code=RECOVERED, severity=Severity.warning, path=shown, message=message)]
 
 
 def pending_paths(folder: Path) -> list[Path]:
@@ -305,8 +330,8 @@ def recover_one_path_writes(folder: Path) -> list[Finding] | Finding:
     """Recover each one-path write that a kill left in the project folder ``folder``, under the store lock that the
     caller holds: roll back an incomplete edit, keep every slot, and remove its ``tmp/write-<ulid>/``. Returns the
     open's warnings (``write.conflict`` where an editor's bytes hold the path, ``write.recovered`` for a slot an
-    editor wrote into), or the refusal of a ``plan.json`` or slot record it can't read, ``store.format_unknown`` or
-    ``write.record_invalid``, with nothing moved."""
+    editor wrote into, ``write.goal_kept`` for each goal name a link install kept), or the refusal of a ``plan.json``
+    or slot record it can't read, ``store.format_unknown`` or ``write.record_invalid``, with nothing moved."""
     root = folder / TMP_DIR
     try:
         names = sorted(os.listdir(root))
@@ -341,9 +366,10 @@ def _recover_plan(folder: Path, plan_id: str, tmp: Path) -> list[Finding] | Find
         rolled = _roll_back(folder, plan, slots)
         if isinstance(rolled, Finding):
             return rolled
-        found = rolled
+        found = [*rolled, *(goal_kept(folder, plan.path, kept) for kept in retained_goals(folder, plan_id))]
         _sync_settled(folder, plan, slots)
-    return [*found, *_finish(folder, plan_id, tmp, plan)]
+    _finish(tmp)
+    return found
 
 
 def _mismatched(plan: OnePathPlan, slots: Sequence[Slot]) -> Finding | None:
