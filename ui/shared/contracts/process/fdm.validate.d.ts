@@ -17,4 +17,5 @@ export declare const validateFdmEnclosure: ValidateFunction;
 export declare const validateFdmMaterial: ValidateFunction;
 export declare const validateFdmOrientation: ValidateFunction;
 export declare const validateFdmHints: ValidateFunction;
+export declare const validateFdmFeatureId: ValidateFunction;
 export declare const validateFdmSupports: ValidateFunction;

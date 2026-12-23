@@ -16,6 +16,7 @@ from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.project.requirements_schema import ProjectRequirement, RequirementsFile
 from benchhand_contracts.quantity import unit_entry
 
+from benchhand_core.checks.mass import mass_is_upper_bound
 from benchhand_core.project.checks.status import FAIL, UNKNOWN, WARN, Issue, issue
 from benchhand_core.project.load import REQUIREMENTS_FILE
 from benchhand_core.record.finding import FindingFields, pointer
@@ -108,8 +109,6 @@ def _upper_bound_only(requirement: ProjectRequirement, parts: Mapping[str, PartF
     """Whether a pair reports ``mass`` of an FDM part with infill below 100 %: the nominal solid mass, an upper bound."""
     for pair in requirement.verified_by or []:
         part = parts.get(pair.subject)
-        if pair.check in UPPER_BOUND_CHECKS and part is not None and part.process == "fdm":
-            infill = part.hints.fdm.infill_pct if part.hints and part.hints.fdm else None
-            if infill != 100:
-                return True
+        if pair.check in UPPER_BOUND_CHECKS and part is not None and mass_is_upper_bound(part):
+            return True
     return False

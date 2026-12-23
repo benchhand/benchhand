@@ -8,8 +8,8 @@ A plugin is a Python object the core calls in-process. It gets typed measurement
 OCCT shape, so the core still imports no kernel (constitution III). Its machine, material sub-table and hints models
 are the generated models of ``contracts/process/``, and its results are ``contracts/process/check-result.tsp``'s.
 
-The order of the calls is the core's (:mod:`benchhand_core.process.run`): ``expected`` and ``required_outputs``
-before dispatch, with no measurement; then ``measurements``, which the core runs through the kernel provider, or the
+The order of the calls is the core's (:mod:`benchhand_core.process.run`): ``expected``, ``inapplicable`` and
+``required_outputs`` before dispatch, with no measurement; then ``measurements``, which the core runs through the kernel provider, or the
 provider a request names; then ``check``, ``outputs`` and ``bom_columns`` over what was measured, and
 ``report_section`` once over the plugin's parts."""
 
@@ -78,6 +78,12 @@ class ProcessPlugin(Protocol):
 
     def expected(self, part: Part) -> Sequence[str]:
         """The check ids that apply to ``part``, before dispatch."""
+        ...
+
+    def inapplicable(self, part: Part, material: BaseModel | None) -> Mapping[str, str]:
+        """The checks of ``expected`` that don't apply to ``part`` of its resolved ``material``, each with its reason
+        code, before dispatch. The check registry declares them, so a ``not_applicable`` with that reason is the only
+        one matching accepts for them (C-09); a material that isn't resolved gives no exemption."""
         ...
 
     def required_outputs(self, part: Part, hints: BaseModel | None) -> Sequence[str]:

@@ -6,8 +6,8 @@
 
 Before dispatch, :func:`planned_outputs` plans the core's roles and each served part's ``required_outputs``, with no
 measurement, and refuses a role planned twice, a plugin's claim on a core role among them. A :class:`DispatchPlan`
-holds that plan with the build's expected set, and is the run's sole authority: :func:`run_processes` never asks a
-plugin for its roles again.
+holds that plan with the build's expected set, built from the same resolved ``materials`` the context holds, and is
+the run's sole authority: :func:`run_processes` never asks a plugin for its roles again.
 For each made part whose process has a plugin, it runs the operations the plugin asks for, asks it for its check
 results, its outputs and its BOM columns, and writes the bytes of each output whose role the plan gives that plugin
 for that part into the build tree. An output for any other role, or a second one for a role, is never written: it
@@ -39,7 +39,7 @@ from pydantic import BaseModel
 from benchhand_core.checks.expected import ExpectedSet, Parts
 from benchhand_core.checks.outputs import PlannedOutput, core_outputs
 from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, PartMeasurements, ProcessPlugin
-from benchhand_core.process.registry import ProcessRegistry
+from benchhand_core.process.registry import ProcessRegistry, resolved_material, typed
 from benchhand_core.record.finding import Finding, Severity
 
 __all__ = [
@@ -101,28 +101,10 @@ def _role(plugin: ProcessPlugin, role: str) -> str:
     return str(path)
 
 
-def _typed(plugin: ProcessPlugin, what: str, found: object, model: type[BaseModel]) -> BaseModel | None:
-    """``found``, when it is None or of the plugin's ``model``; one of another model is refused."""
-    if found is not None and not isinstance(found, model):
-        raise ValueError(
-            f"process plugin {plugin.id} takes its {what} as {model.__name__}, not {type(found).__name__}"
-        )
-    return found
-
-
 def _hints(plugin: ProcessPlugin, part: Part) -> BaseModel | None:
     """The part's ``[hints.<id>]`` table for the plugin, None when it has none."""
     found = getattr(part.file.hints, plugin.id, None) if part.file.hints is not None else None
-    return _typed(plugin, "hints", found, plugin.hints_model)
-
-
-def _material(plugin: ProcessPlugin, part: Part, context: BuildContext) -> BaseModel | None:
-    """The part's resolved material sub-table, else the plugin's built-in material of the part's ``material``, else
-    None."""
-    found = context.materials.get(part.pn)
-    if found is None:
-        found = plugin.builtin_materials.get(part.file.material or "")
-    return _typed(plugin, "material", found, plugin.material_model)
+    return typed(plugin, "hints", found, plugin.hints_model)
 
 
 def _required(plugin: ProcessPlugin, part: Part) -> list[str]:
@@ -243,8 +225,8 @@ def _run_part(plugin: ProcessPlugin, part: Part, into: _Run) -> None:
     context = into.context
     pending = into.plan.roles_of(plugin, part)
     measured = context.measure(part, plugin.measurements(part, _hints(plugin, part)))
-    material = _material(plugin, part, context)
-    machine = _typed(plugin, "machine", context.machines.get(plugin.id), plugin.machine_model)
+    material = resolved_material(plugin, part, context.materials)
+    machine = typed(plugin, "machine", context.machines.get(plugin.id), plugin.machine_model)
     _keep(plugin, part, plugin.check(part, material, machine, measured), into)
     for request in plugin.outputs(part, material, machine, measured):
         output = PlannedOutput(request.role, part.pn, process=plugin.id)
