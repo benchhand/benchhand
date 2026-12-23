@@ -7,7 +7,7 @@ direction: right
   shape: sql_table
   "format": "const benchhand.slot/1" { constraint: "req" }
   "path": "ProjectFilePath" { constraint: "req" }
-  "plan_kind": "const single" { constraint: "req" }
+  "plan_kind": "SlotPlanKind = single|restore|decision.rename|flow.loop_back" { constraint: "req" }
   "direction": "enum resume|abort" { constraint: "req" }
   "start": "FileSha256" { constraint: "req" }
   "start_mode": "integer" { constraint: "req" }

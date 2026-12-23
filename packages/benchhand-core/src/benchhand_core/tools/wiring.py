@@ -54,6 +54,7 @@ from benchhand_core.tools.recheck_verify import recheck_verify_body
 from benchhand_core.tools.record_read import record_read_body
 from benchhand_core.tools.record_validate import record_validate_body
 from benchhand_core.tools.record_write_decision import record_write_decision_body
+from benchhand_core.tools.recovered import recovered_clear_body, recovered_list_body
 from benchhand_core.tools.result_retrieve import result_retrieve_body
 from benchhand_core.tools.version_parts import version_parts_body
 from benchhand_core.tools.version_seal import version_seal_body
@@ -292,6 +293,8 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "provider.cli": _provider_cli("provider.cli"),
         "provider.cli_admin": _provider_cli("provider.cli_admin"),
         "recheck.stamp": _recheck_stamp,
+        "recovered.clear": recovered_clear_body,
+        "recovered.list": recovered_list_body,
         "recheck.verify": _recheck_verify,
         "record.read": _record_read,
         "record.validate": _record_validate,
