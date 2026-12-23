@@ -584,19 +584,31 @@ class _EntityDiff:
         rule = _KINDS.get(kind, _UNKNOWN_KIND)
         self.layout = self.layout or kind in _LAYOUT
         if before is None or after is None:
-            self.placed = self.placed or kind in _REGROUP
-            op = rule.added if before is None else rule.removed
-            if kind == "part" and after is None and key in self.named:
-                op = _NAMED_PART_REMOVED
-            found = [op]
+            found = [self._added_or_removed(kind, key, rule, removed=after is None)]
         else:
-            found = [self._field(kind, key, name, op) for name, op in _field_ops(kind, rule, before, after)]
-            if kind == "part" and key in self.fitted and _differs(before, after, "material"):
-                found.append(_FIT_MATERIAL)
+            found = self._changed(kind, key, rule, before, after)
         for op in found:
             self.reasons.add(op, key)
             if kind in _PART_FILES:
                 self.touched.add(key.split("/", 1)[0], op.bump)
+
+    def _added_or_removed(self, kind: str, key: str, rule: _Kind, *, removed: bool) -> _Op:
+        """The reason of an entity document added, or removed when ``removed``."""
+        self.placed = self.placed or kind in _REGROUP
+        if not removed:
+            return rule.added
+        if kind == "part" and key in self.named:
+            return _NAMED_PART_REMOVED
+        return rule.removed
+
+    def _changed(
+        self, kind: str, key: str, rule: _Kind, before: dict[str, Any], after: dict[str, Any]
+    ) -> list[_Op]:
+        """The reasons of an entity document both versions hold, field by field."""
+        found = [self._field(kind, key, name, op) for name, op in _field_ops(kind, rule, before, after)]
+        if kind == "part" and key in self.fitted and _differs(before, after, "material"):
+            found.append(_FIT_MATERIAL)
+        return found
 
     def _field(self, kind: str, key: str, name: str | None, op: _Op) -> _Op:
         if kind in _REGROUP and name in _PLACING:
