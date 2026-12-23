@@ -2413,6 +2413,9 @@
           "$ref": "#/$defs/KernelInspectPartsInput"
         },
         {
+          "$ref": "#/$defs/KernelWallThicknessInput"
+        },
+        {
           "$ref": "#/$defs/KernelStepQueryInput"
         },
         {
@@ -2998,6 +3001,58 @@
         }
       ]
     },
+    "KernelWallThicknessInput": {
+      "description": "The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "wall_thickness"
+        },
+        "geometry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartGeometry"
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        },
+        "parts": {
+          "description": "At most 5,000 part numbers",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelPartNumber"
+          }
+        }
+      },
+      "required": [
+        "operation",
+        "geometry"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "wall_thickness",
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            }
+          ],
+          "parts": [
+            "LMP-0003"
+          ]
+        }
+      ]
+    },
     "KernelStepQueryInput": {
       "description": "A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid",
       "type": "object",
@@ -3322,6 +3377,9 @@
         },
         {
           "$ref": "#/$defs/KernelInspectPartsOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelWallThicknessOutput"
         },
         {
           "$ref": "#/$defs/KernelStepQueryOutput"
@@ -3740,6 +3798,171 @@
         }
       ]
     },
+    "KernelWallThicknessStatus": {
+      "description": "Whether a part's sampled thickness is a measurement: sampled when every face of the part belongs to a valid closed solid and has a sample point, and at least 95 % of the rays hit an opposite face; indeterminate otherwise. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14)",
+      "enum": [
+        "sampled",
+        "indeterminate"
+      ]
+    },
+    "KernelWallThicknessPart": {
+      "description": "One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it",
+      "type": "object",
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/KernelPartNumber"
+        },
+        "status": {
+          "$ref": "#/$defs/KernelWallThicknessStatus"
+        },
+        "sampled_min_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "coverage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "pn",
+        "status",
+        "samples",
+        "coverage"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "at": [
+          "sampled_min_mm"
+        ],
+        "sampled_min_mm": [
+          "at"
+        ]
+      },
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "sampled"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "samples": {
+            "minimum": 1
+          },
+          "coverage": {
+            "minimum": 0.95
+          }
+        },
+        "required": [
+          "sampled_min_mm",
+          "at"
+        ]
+      },
+      "examples": [
+        {
+          "pn": "LMP-0003",
+          "status": "sampled",
+          "sampled_min_mm": 2.4,
+          "at": [
+            12.5,
+            0,
+            6
+          ],
+          "samples": 150,
+          "coverage": 1
+        },
+        {
+          "pn": "LMP-0004",
+          "status": "indeterminate",
+          "samples": 0,
+          "coverage": 0
+        }
+      ]
+    },
+    "KernelWallThicknessOutput": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "wall_thickness"
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelIdentity"
+        },
+        "values": {
+          "type": "object",
+          "properties": {
+            "parts": {
+              "type": "array",
+              "maxItems": 5000,
+              "items": {
+                "$ref": "#/$defs/KernelWallThicknessPart"
+              }
+            }
+          },
+          "required": [
+            "parts"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "kernel",
+        "values"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "wall_thickness",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "values": {
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "status": "sampled",
+                "sampled_min_mm": 2.4,
+                "at": [
+                  12.5,
+                  0,
+                  6
+                ],
+                "samples": 150,
+                "coverage": 1
+              },
+              {
+                "pn": "LMP-0004",
+                "status": "indeterminate",
+                "samples": 0,
+                "coverage": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
     "KernelStepQueryOutput": {
       "type": "object",
       "properties": {
@@ -3967,6 +4190,7 @@
             "mass_props",
             "interference",
             "inspect",
+            "wall_thickness",
             "step_query",
             "diff"
           ]

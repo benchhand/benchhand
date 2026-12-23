@@ -87,6 +87,7 @@ KERNEL_DEFINITIONS = (
     "KernelMassPropsInput",
     "KernelInterferenceInput",
     "KernelInspectPartsInput",
+    "KernelWallThicknessInput",
     "KernelStepQueryInput",
     "KernelStepFaces",
     "KernelStepBounds",
@@ -99,6 +100,8 @@ KERNEL_DEFINITIONS = (
     "KernelMassPropsOutput",
     "KernelInterferenceOutput",
     "KernelInspectPartsOutput",
+    "KernelWallThicknessPart",
+    "KernelWallThicknessOutput",
     "KernelStepQueryOutput",
     "KernelStepFacesValue",
     "KernelStepBoundsValue",
@@ -112,6 +115,7 @@ OPERATION_INPUTS = {
     "mass_props": "KernelMassPropsInput",
     "interference": "KernelInterferenceInput",
     "inspect": "KernelInspectPartsInput",
+    "wall_thickness": "KernelWallThicknessInput",
     "step_query": "KernelStepQueryInput",
     "diff": "KernelDiffInput",
 }
@@ -120,6 +124,7 @@ VERSION_OPERATIONS = (
     "KernelSectionInput",
     "KernelMassPropsInput",
     "KernelInterferenceInput",
+    "KernelWallThicknessInput",
 )
 OUTPUTS = (
     "KernelBuildPartsOutput",
@@ -130,6 +135,7 @@ OUTPUTS = (
     "KernelMassPropsOutput",
     "KernelInterferenceOutput",
     "KernelInspectPartsOutput",
+    "KernelWallThicknessOutput",
     "KernelStepQueryOutput",
     "KernelDiffOutput",
     "KernelQueryInvalidOutput",
@@ -613,6 +619,27 @@ def test_kernel_inspect_accepts_each_of_its_operations_diff_included() -> None:
         for operation, each in instances.items()
     }
     assert chosen == OPERATION_INPUTS
+
+
+@pytest.mark.parametrize("missing", ["sampled_min_mm", "at"])
+def test_a_sampled_wall_carries_its_minimum_and_where_it_was_found(missing: str) -> None:
+    part = _example("KernelWallThicknessPart")
+    assert part["status"] == "sampled"
+    del part[missing]
+    assert _paths(_def("KernelWallThicknessPart"), part) != []
+
+
+@pytest.mark.parametrize(("field", "value"), [("coverage", 0.94), ("coverage", 0.0), ("samples", 0)])
+def test_a_sampled_wall_has_cast_a_ray_and_hit_with_95_percent_of_them(field: str, value: float) -> None:
+    part = _example("KernelWallThicknessPart")
+    assert _paths(_def("KernelWallThicknessPart"), {**part, "coverage": 0.95}) == []
+    assert _paths(_def("KernelWallThicknessPart"), {**part, field: value}) != []
+    assert _paths(_def("KernelWallThicknessPart"), {**part, "status": "indeterminate", field: value}) == []
+
+
+def test_a_wall_thickness_status_is_sampled_or_indeterminate_and_nothing_else() -> None:
+    part = {**_example("KernelWallThicknessPart", 1), "status": "pass"}
+    assert _paths(_def("KernelWallThicknessPart"), part) != []
 
 
 def test_kernel_inspect_refuses_an_unknown_operation() -> None:
