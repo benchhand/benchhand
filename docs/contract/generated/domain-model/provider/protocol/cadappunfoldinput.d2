@@ -1,0 +1,62 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__CadAppUnfoldInput": {
+  class: aggregate
+  label: "CadAppUnfoldInput"
+  "provider_protocol__CadAppUnfoldInput": {
+    class: owned
+    label: "CadAppUnfoldInput  «type»"
+    shape: sql_table
+    "step": "AbsPath" { constraint: "req" }
+    "kFactor": "number"
+    "kTable": "CadAppUnfoldKRow[1..64]"
+    "kStandard": "const din6935"
+    "dxf": "AbsPath" { constraint: "req" }
+    "flatStep": "AbsPath"
+    "check": "CadAppUnfoldCheckInput"
+  }
+  "provider_protocol__CadAppUnfoldKRow": {
+    class: owned
+    label: "CadAppUnfoldKRow  «type»"
+    shape: sql_table
+    "rOverT": "number" { constraint: "req" }
+    "k": "number" { constraint: "req" }
+  }
+  "provider_protocol__CadAppUnfoldCheckInput": {
+    class: owned
+    label: "CadAppUnfoldCheckInput  «type»"
+    shape: sql_table
+    "material": "CadAppUnfoldMaterial" { constraint: "req" }
+    "tooling": "CadAppUnfoldTooling"
+    "maxForceKn": "number"
+    "rollingDirectionDeg": "number"
+    "ruleOverrides": "number by key"
+    "disabledRules": "CadAppUnfoldDfmCode[0..64]"
+    "sequence": "boolean"
+  }
+  "provider_protocol__CadAppUnfoldMaterial": {
+    class: owned
+    label: "CadAppUnfoldMaterial  «type»"
+    shape: sql_table
+    "name": "string" { constraint: "req" }
+    "rmMpa": "number" { constraint: "req" }
+    "airRadiusPct": "number" { constraint: "req" }
+    "minROverT": "number" { constraint: "req" }
+    "minROverTAlongGrain": "number" { constraint: "req" }
+    "hemAllowed": "boolean" { constraint: "req" }
+    "hemMaxT": "number"
+  }
+  "provider_protocol__CadAppUnfoldTooling": {
+    class: owned
+    label: "CadAppUnfoldTooling  «type»"
+    shape: sql_table
+    "punch": "string" { constraint: "req" }
+    "die": "string" { constraint: "req" }
+  }
+}
+
+"aggregate__provider_protocol__CadAppUnfoldInput"."provider_protocol__CadAppUnfoldInput"."kTable" -> "aggregate__provider_protocol__CadAppUnfoldInput"."provider_protocol__CadAppUnfoldKRow": "kTable [0..64]" { class: composition }
+"aggregate__provider_protocol__CadAppUnfoldInput"."provider_protocol__CadAppUnfoldCheckInput"."material" -> "aggregate__provider_protocol__CadAppUnfoldInput"."provider_protocol__CadAppUnfoldMaterial": "material [1]" { class: composition }
+"aggregate__provider_protocol__CadAppUnfoldInput"."provider_protocol__CadAppUnfoldCheckInput"."tooling" -> "aggregate__provider_protocol__CadAppUnfoldInput"."provider_protocol__CadAppUnfoldTooling": "tooling [0..1]" { class: composition }
+"aggregate__provider_protocol__CadAppUnfoldInput"."provider_protocol__CadAppUnfoldInput"."check" -> "aggregate__provider_protocol__CadAppUnfoldInput"."provider_protocol__CadAppUnfoldCheckInput": "check [0..1]" { class: composition }

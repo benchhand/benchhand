@@ -340,8 +340,11 @@ def test_doctor_stamp_inputs(
     (user_config_dir / CONFIG_FILE).write_bytes(user)
     project = _project(tmp_path / "project", FEA_OFF_PROFILE)
     product = (project / "design" / "product.yaml").read_bytes()
-    # the built-in freecad provider ships with the package, so its manifest is a provider check's input as well
+    # the built-in providers ship with the package, so their manifests are provider check's input as well
     shipped = (Path(builtin_providers.__file__).parent / "freecad" / "benchhand-provider.toml").read_bytes()
+    shipped_sheet = (
+        Path(builtin_providers.__file__).parent / "sheet-flatmat" / "benchhand-provider.toml"
+    ).read_bytes()
     monkeypatch.chdir(project)
 
     edge = make_edge(["doctor"], provider_dir=tmp_path / "site")
@@ -356,6 +359,11 @@ def test_doctor_stamp_inputs(
             "root": "package",
             "path": "providers/builtin/freecad/benchhand-provider.toml",
             "sha256": _sha(shipped),
+        },
+        {
+            "root": "package",
+            "path": "providers/builtin/sheet-flatmat/benchhand-provider.toml",
+            "sha256": _sha(shipped_sheet),
         },
         {
             "root": "provider",

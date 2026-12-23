@@ -48,6 +48,12 @@ from benchhand_provider import (
     contract,
 )
 
+from benchhand_sheet_flatmat.cancel import cancellable
+from benchhand_sheet_flatmat.check import checked_spec, rounded, run_check
+from benchhand_sheet_flatmat.kmodel import k_model
+from benchhand_sheet_flatmat.readback import read_back
+from benchhand_sheet_flatmat.refusals import invalid
+
 NAME = "sheet-flatmat"
 VERSION = "1.0.0"
 INPUT_DEFINITION = "CadAppUnfoldInput"
@@ -55,8 +61,6 @@ OUTPUT_DEFINITION = "CadAppUnfoldOutput"
 DXF_MEDIA_TYPE = "image/vnd.dxf"
 MAX_STEP_BYTES = 256 * 1024**2
 """The largest STEP the provider hands to OCP: a fixed read cap (ADR-0026), far above a sheet-metal part's size."""
-DECIMALS = 6
-"""Every number of the output is rounded to this many decimal places, as ``CadAppUnfoldOutput`` states."""
 CLASSES_START = "  0\nSECTION\n  2\nCLASSES\n"
 SECTION_END = "  0\nENDSEC\n"
 CLASS_START = "  0\nCLASS\n"
@@ -77,10 +81,6 @@ provider = Provider(
 )
 
 
-def _invalid(message: str) -> ProtocolError:
-    return ProtocolError("invalid-params", message)
-
-
 def checked_input(params: HookParamsBase) -> dict[str, Any]:
     """The request's ``input`` as a receiver reads it, with the properties ``CadAppUnfoldInput`` doesn't define
     dropped (protocol section 9). Refused with ``invalid-params`` when what is left breaks the definition, with the
@@ -94,7 +94,9 @@ def checked_input(params: HookParamsBase) -> dict[str, Any]:
             detail={"pointer": f"/input{first.pointer}", "schemaPath": first.schema_path},
         )
     if "flatStep" in received:
-        raise _invalid(NO_FLAT_STEP)
+        raise invalid(NO_FLAT_STEP)
+    k_model(received)
+    checked_spec(received.get("check", {}))
     return received
 
 
@@ -104,7 +106,7 @@ def destination(out_dir: str, path: str) -> str:
     prefix = out_dir.rstrip("/") + "/"
     name = path[len(prefix) :] if path.startswith(prefix) else ""
     if not name or "\0" in name or any(part in {"", ".", ".."} for part in name.split("/")):
-        raise _invalid("the input's dxf is not a plain path beneath the request's outDir")
+        raise invalid("the input's dxf is not a plain path beneath the request's outDir")
     return name
 
 
@@ -120,7 +122,7 @@ def refuse_links(out_dir: str, name: str) -> None:
         except FileNotFoundError:
             return
         if stat.S_ISLNK(mode):
-            raise _invalid("the input's dxf passes through a symbolic link beneath the request's outDir")
+            raise invalid("the input's dxf passes through a symbolic link beneath the request's outDir")
 
 
 def check_step(path: str) -> None:
@@ -129,13 +131,13 @@ def check_step(path: str) -> None:
     try:
         found = os.lstat(path)
     except OSError:
-        raise _invalid("the input's step doesn't exist") from None
+        raise invalid("the input's step doesn't exist") from None
     if not stat.S_ISREG(found.st_mode):
-        raise _invalid("the input's step is not a regular file: a link, a pipe or a device is refused")
+        raise invalid("the input's step is not a regular file: a link, a pipe or a device is refused")
     if found.st_size > MAX_STEP_BYTES:
-        raise _invalid(f"the input's step is {found.st_size} bytes, over the limit of {MAX_STEP_BYTES}")
+        raise invalid(f"the input's step is {found.st_size} bytes, over the limit of {MAX_STEP_BYTES}")
     if not os.access(path, os.R_OK):
-        raise _invalid("the input's step can't be read")
+        raise invalid("the input's step can't be read")
 
 
 def rendered_dxf(pattern: Any, out_dir: str) -> bytes:
@@ -150,11 +152,6 @@ def rendered_dxf(pattern: Any, out_dir: str) -> bytes:
         Path(scratch).unlink(missing_ok=True)
 
 
-def rounded(value: float) -> float:
-    """``value`` to 6 decimal places, with no negative zero."""
-    return round(value, DECIMALS) + 0.0
-
-
 def _maybe_rounded(value: float | None) -> float | None:
     return None if value is None else rounded(value)
 
@@ -162,6 +159,7 @@ def _maybe_rounded(value: float | None) -> float | None:
 def bend_row(bend: Any) -> dict[str, Any]:
     """One row of the bend table, from a bend of flatmat's flat pattern."""
     return {
+        "id": bend.id,
         "kind": bend.kind,
         "direction": bend.direction,
         "angle": rounded(bend.angle_deg),
@@ -182,10 +180,18 @@ def output_of(pattern: Any) -> dict[str, Any]:
         "flatArea": rounded(pattern.area),
         "bends": [bend_row(bend) for bend in pattern.bends],
         "warnings": [{"code": d.code.value, "message": d.message} for d in pattern.diagnostics],
+        "kModel": pattern.k_model,
     }
 
 
 def coverage_of(output: dict[str, Any]) -> Coverage:
+    """``fail`` when the DXF's readback disagrees with the flat pattern, else ``unknown`` when flatmat warned, else
+    ``pass``: a DXF that isn't the flat pattern is never a pass, whatever flatmat said."""
+    problems = output["readback"]["problems"]
+    if problems:
+        more = f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""
+        reason = f"the DXF's readback disagrees with the flat pattern: {problems[0]['message']}{more}"
+        return Coverage.model_validate({"status": "fail", "reason": reason})
     if not output["warnings"]:
         return Coverage.model_validate({"status": "pass"})
     codes = ", ".join(warning["code"] for warning in output["warnings"])
@@ -224,6 +230,13 @@ def canonical_dxf(text: str) -> str:
     return text[:start] + "".join(CLASS_START + record for record in sorted(records)) + text[end:]
 
 
+def _flattened(request: dict[str, Any], ctx: Context) -> tuple[Any, dict[str, Any] | None]:
+    """The flat pattern of the request's part and, when asked, its ``check``: flatmat's work, which a cancel stops."""
+    with cancellable(ctx):
+        pattern = flatmat.unfold_step(request["step"], k=k_model(request))
+        return pattern, run_check(pattern, request["check"]) if "check" in request else None
+
+
 @provider.hook("cad-app", "unfold")
 def unfold(params: HookParamsBase, ctx: Context) -> HookResultBase:
     request = checked_input(params)
@@ -231,16 +244,19 @@ def unfold(params: HookParamsBase, ctx: Context) -> HookResultBase:
     refuse_links(params.out_dir, dxf)
     check_step(request["step"])
     try:
-        pattern = flatmat.unfold_step(request["step"], k=request["kFactor"])
+        pattern, check = _flattened(request, ctx)
     except flatmat.FlatmatError as refusal:
         found = refusal.diagnostic
         reason = f"flatmat refused the part: {found.code.value}: {found.message}"
         return HookResultBase(
             coverage=Coverage.model_validate({"status": "fail", "reason": reason}), artifacts=[]
         )
-    ctx.raise_if_cancelled()
-    output = _checked_output(output_of(pattern))
     body = rendered_dxf(pattern, params.out_dir)
+    problems = read_back(body.decode(), pattern)
+    output = output_of(pattern) | {"readback": {"agrees": not problems, "problems": problems}}
+    if check is not None:
+        output["check"] = check
+    output = _checked_output(output)
     # A new O_EXCL file beside the destination, renamed onto it; described from these bytes, never reopened.
     artifact = ctx.write_artifact(dxf, body, DXF_MEDIA_TYPE, "dxf")
     return HookResultBase(coverage=coverage_of(output), artifacts=[artifact], output=output)

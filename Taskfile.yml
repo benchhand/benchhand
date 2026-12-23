@@ -652,7 +652,7 @@ tasks:
   provider-sheet-flatmat:
     desc: The sheet-flatmat provider's tests, in its own uv project.
     cmds:
-      - uv run --project providers/sheet-flatmat --locked pytest providers/sheet-flatmat/tests -n 4
+      - uv run --project providers/sheet-flatmat --locked pytest providers/sheet-flatmat/tests -n 4 --dist loadgroup
 
   # The FreeCAD provider's lock (spec 015, FR-046; providers/freecad/README.md): `uv lock` providers/freecad/lock/,
   # export

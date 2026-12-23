@@ -45,6 +45,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.3.0",
+      note: """
+        `provider/protocol.schema.json` 2.3.0 widens the bodies of `cad-app/unfold` for the sheet-flatmat provider (design-v8.7 §6 Sheet metal; M3.24a, bead `bhn-ni4ib.32`). `CadAppUnfoldInput.kFactor` is now optional: the K model is one of `kFactor`, `kTable` (rows of `rOverT` and `k`, at most 64) or `kStandard` (`din6935`), and the host refuses to send, and the provider refuses, a request with none or more than one. The input gains the optional `check`, a `CadAppUnfoldCheckInput`: the material's figures, the press brake's `tooling` and `maxForceKn`, `rollingDirectionDeg`, `ruleOverrides`, `disabledRules` and `sequence`, whose bend-order search needs `tooling`. `CadAppUnfoldOutput` gains the optional `kModel`, `readback` (what the provider read back from its own DXF with ezdxf, including the outline's box and net area against `flatSize` and `flatArea`) and `check` (flatmat's findings with their codes and places, the measured flanges of each bend, the bend plan with its order, collisions, unchecked bends and node count, and `notRun`, the rules that lacked an input). `CadAppUnfoldBend` gains the optional `id`. The host holds three more rules the schema can't: a `readback` agrees exactly when it has no problems, a `pass` has no `readback` that disagrees, and an `output` has the `check` its input asked for. The wire protocol version stays 1.\n
+        Migration note: a request or result that 2.2.0 accepted still validates, except that a request with neither `kFactor` nor another K model is now valid by schema and refused by the host and the provider as `invalid-params`. A receiver drops the new properties it doesn't know. An absent `readback` or `check` is never read as agreement or as no findings: the host hands over an older provider's `pass` without a `readback` as `unknown`, and refuses an output without a requested `check`.
+        """,
+    },
+    #{
       version: "2.2.0",
       note: """
         `provider/protocol.schema.json` 2.2.0 adds the `draw_sheet` operation of `kernel/inspect`, which kernel-build123d serves (design-v8.7 §10 Part sheets; M4.11, bead `bhn-hdcaj.11`). `KernelDrawSheetInput` names the part's `pn`, its `step` and a `features` file, each a `KernelFileRef` with its sha256, the part's `[drawing]` table (`project/drawing`'s `ProjectPartDrawing`), `benchhand.toml`'s `[drawing]` defaults (`ProjectProductDrawing`) and the `title_block` fields the version and the part give: `title`, `material`, an optional `finish`, the `revision` (the version name) and the `date`. `KernelDrawSheetOutput` carries its `kernel` and `values`, `KernelDrawSheetValues`: a drawn sheet's `sheet`, the painted list (`drawing/sheet`'s `DrawingSheet`), and `annotations`, the annotation model (`drawing/annotations`' `DrawingAnnotations`), or `KernelSheetRefused`, 1 to 1,000 `SheetFinding`s and no sheet. `KernelQueryInvalidOutput`'s `operation` gains `draw_sheet`, for an input file the provider can't use. kernel-cadquery answers the operation `unknown`. A new operation is a minor change. Migration note: none, because the operation is new.
@@ -133,7 +140,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.2.0")
+@extension("x-version", "2.3.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

@@ -30,6 +30,7 @@ L_OUTPUT = {
     "flatArea": 1330.477868,
     "bends": [
         {
+            "id": 1,
             "kind": "bend",
             "direction": "up",
             "angle": 90.0,
@@ -41,6 +42,8 @@ L_OUTPUT = {
         }
     ],
     "warnings": [],
+    "kModel": "K=0.44",
+    "readback": {"agrees": True, "problems": []},
 }
 
 
@@ -77,6 +80,7 @@ def test_a_hem_has_no_bend_deduction_and_no_outside_setback(kit, tmp_path: Path)
     assert result["coverage"] == {"status": "pass"}
     assert result["output"]["bends"] == [
         {
+            "id": 1,
             "kind": "hem",
             "direction": "up",
             "angle": 180.0,
@@ -103,6 +107,7 @@ def test_a_sharp_bend_carries_flatmats_warning_and_is_unknown_not_a_pass(kit, tm
     ]
     assert result["output"]["bends"] == [
         {
+            "id": 1,
             "kind": "sharp",
             "direction": "up",
             "angle": 90.0,

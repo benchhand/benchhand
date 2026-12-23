@@ -2,9 +2,30 @@
 
 The sheet provider. It serves one hook, `cad-app/unfold`, and unfolds a folded sheet-metal part with [flatmat](https://pypi.org/project/flatmat/), pinned to exactly 0.2.1 ([CAD-libraries](../../docs/design/cad-libraries-2026-11-27.md) D-44, amended 2026-12-16).
 
-- **Input:** `CadAppUnfoldInput`. It names the part's STEP, the K-factor and where the DXF goes, beneath the request's `outDir`.
-- **Output:** `CadAppUnfoldOutput`. It holds the thickness, the flat size and area, a bend table and flatmat's warnings. Every number is rounded to 6 decimal places.
+- **Input:** `CadAppUnfoldInput`. It names the part's STEP, the K model, where the DXF goes beneath the request's `outDir`, and optionally a `check` block.
+- **Output:** `CadAppUnfoldOutput`. It holds the thickness, the flat size and area, a bend table with each bend's id, flatmat's warnings, the K model's name, the DXF readback and, with a `check` block, the check's output. Every number is rounded to 6 decimal places.
 - **Artifact:** the DXF, with role `dxf`.
+
+## The K model
+
+The input gives exactly one of `kFactor` (a scalar), `kTable` (rows of `rOverT` and `k`, ascending, at most 64) and `kStandard: "din6935"`. A request with none, or with two, is refused with `invalid-params`, as is a table whose rows don't ascend strictly. A table is interpolated linearly between its rows. A bend whose r/t lies outside it gets the nearest row's K and flatmat's `K_EXTRAPOLATED` warning; a bend under DIN 6935's range gets `K_OUTSIDE_STANDARD`. Either warning makes the call `unknown`, never a pass. A bend exactly on the lowest or highest row isn't outside the table. DIN 6935's `k` is halved to K.
+
+## The check block
+
+With `check`, the provider runs `flatmat.check` on the flat pattern, and `plan_bends` when `sequence` is true. `check` gives the material's figures (the provider has no table of its own), and may give the press brake's `tooling` (flatmat's catalogue names), `maxForceKn`, `rollingDirectionDeg`, `ruleOverrides` (flatmat's rule figures, in camelCase) and `disabledRules`. A name or code flatmat doesn't have is refused with `invalid-params`. The output's `check` holds:
+
+- `findings`: flatmat's findings with their code, severity, message, bend and place;
+- `bends`: for each bend, the die's V, the air-bent radius, the force, the shortest flange asked for and the two flanges measured;
+- `sequence`: the bend plan, with its order and steps, the collisions that block a bend (bend, tool and angle), the bends it left unchecked (hems, joggles and lances) and the node count. At flatmat's limit of 2000 nodes the search was cut short;
+- `notRun`: each rule that lacked an input (`check.maxForceKn` for tonnage, `check.tooling` for the tool angle and length rules, `check.sequence` for collisions) or that `disabledRules` named, with what it needed. A finding list is no evidence for a rule listed here.
+
+The check doesn't change the call's coverage: the plugin judges the findings.
+
+## The DXF readback
+
+The provider reads its own DXF back with ezdxf before it answers, and compares it with the flat pattern: `$INSUNITS` is millimetres, the `OUTER` layer closes into one ring within 0.0005 mm of the pattern's outline, the `INNER` layer holds the pattern's holes and slits, every bend line is on the right layer at the right place, and every bend has its label at the middle of its first line. The result is the output's `readback`, `{agrees, problems}`. Any problem makes the call a `fail`, whatever flatmat said, and the DXF is still listed so a reviewer can open it. The form and engraving layers and the feature text aren't read.
+
+Cancel: flatmat has no cancel point, so the hook watches the request's cancel flag at every Python call of its own thread, and a cancel ends flatmat's work within one call (`cancel.py`).
 
 flatmat's answer sets the coverage:
 
@@ -12,11 +33,12 @@ flatmat's answer sets the coverage:
 | --- | --- | --- | --- |
 | refuses the part, for example because it isn't sheet metal | `fail`, with flatmat's code and message | none | none |
 | unfolds it with warnings, such as a sharp bend with an assumed radius | `unknown`, with the warning codes | yes | yes |
-| unfolds it with no warnings | `pass` | yes | yes |
+| unfolds it with no warnings, and the DXF reads back as the pattern | `pass` | yes | yes |
+| the DXF's readback disagrees with the flat pattern | `fail`, with the first problem | yes | yes |
 
 The provider refuses a request with `invalid-params` before flatmat or OCP reads anything, in these cases:
 
-- The input breaks `CadAppUnfoldInput`. The provider drops the properties that the definition doesn't name, as a receiver does (protocol section 9), and then checks the rest. The error names the violation's schema path in `data.detail.schemaPath`.
+- The input breaks `CadAppUnfoldInput`, or doesn't name exactly one K model. The provider drops the properties that the definition doesn't name, as a receiver does (protocol section 9), and then checks the rest. The error names the violation's schema path in `data.detail.schemaPath`.
 - The input names a `flatStep`. flatmat 0.2.1 has no flat STEP export, and the provider doesn't extrude one yet.
 - `dxf` isn't a plain path beneath `outDir`, or a part of it beneath `outDir` is a symbolic link. The host doesn't follow a link when it reads an artifact.
 - `step` isn't a readable regular file, or is over 256 MiB (`MAX_STEP_BYTES`). A link, a pipe or a device is refused.
@@ -31,9 +53,8 @@ This is a small, single-purpose provider rather than a hook of the build123d ker
 
 ## Layout
 
-- `benchhand-provider.toml`: the manifest. Its command is `python -m benchhand_sheet_flatmat`, and its environment is `uv` with a hashed lock.
-- `src/benchhand_sheet_flatmat/provider.py`: the hook.
-- `locks/requirements.txt`: the lock that the manifest names, written by `lock.py` from `uv.lock`.
+- `packages/benchhand-core/src/benchhand_core/providers/builtin/sheet-flatmat/benchhand-provider.toml`: the manifest, a built-in one that discovery reads as package data. Its command is `python -m benchhand_sheet_flatmat`, and its environment is `uv` with a hashed lock, `requirements.txt` beside it, written by `lock.py` from `uv.lock`. Its path requirements are relative to that folder.
+- `src/benchhand_sheet_flatmat/provider.py`: the hook. `kmodel.py` reads the K model, `check.py` runs flatmat's rules and bend search, `readback.py` reads the DXF back and `cancel.py` stops flatmat's work on a cancel.
 - `tests/`: the provider process run through the conformance kit, with STEP parts that OCP writes at test time.
 
 ## Tests
@@ -42,14 +63,14 @@ This is a small, single-purpose provider rather than a hook of the build123d ker
 task provider-sheet-flatmat
 ```
 
-The task runs `uv run --project providers/sheet-flatmat --locked pytest`. `task check` and CI run it too.
+The task runs `uv run --project providers/sheet-flatmat --locked pytest`. `task check` and CI run it too. `task provider-conformance` lists this provider as skipped, because flatmat and OCP exist only in its own project; `tests/test_kit_cases.py` runs every case of the kit against it there, with the inputs of real parts. CI runs the suite on Linux x86-64 in the `provider-conformance` job and on macOS arm64 in `macos.yml`.
 
 ## Bumping flatmat
 
 1. Read flatmat's changelog between the pinned release and the new one. Look for changes to refusal and warning codes (`flatmat.Code`), to the bend kinds (`flatmat.model.BendKind`), to `FlatPattern`, and to `write_dxf`.
 2. In `pyproject.toml`, change `flatmat==0.2.1` to the new exact version. `git grep -n '0\.2\.1' providers/sheet-flatmat docs` lists the other places that name the version.
 3. Run `uv lock --project providers/sheet-flatmat`.
-4. Run `uv run --project providers/sheet-flatmat python providers/sheet-flatmat/lock.py`. It rewrites `locks/requirements.txt` and the manifest's `sha256`.
+4. Run `uv run --project providers/sheet-flatmat python providers/sheet-flatmat/lock.py`. It rewrites `requirements.txt` beside the manifest and the manifest's `sha256`.
 5. Bump `version` in `pyproject.toml`, in `benchhand-provider.toml` and in `provider.py` (`VERSION`), so the provider's stamp shows the change.
 6. Run `task provider-sheet-flatmat`. Each expected value in `tests/test_unfold.py` is flatmat's own answer. When one changes, check the new value against the analytic flat length of the part (`tests/parts.py`). Change the test only when the new value is the right one, and give the reason in the commit.
 7. If the bend kinds changed, change the `CadAppUnfoldBend` kind enum in `contracts/provider/protocol.tsp` and run `task contracts`. `test_the_contracts_bend_kinds_are_flatmats_bend_kinds` fails until they agree.
@@ -57,6 +78,6 @@ The task runs `uv run --project providers/sheet-flatmat --locked pytest`. `task 
 ## Not built yet
 
 - The flat STEP, extruded from the pattern's outline and holes.
-- The conformance kit's `call`, `coverage`, cancellation and timeout cases. These need the kit to name `outDir` in its inputs, and a slow input. Once the kit can do that, the manifest moves under `benchhand_core/providers/builtin/`, where `task provider-conformance` runs it.
+- The negotiation of the richer input with a host that doesn't advertise it, and the wheel `benchhand-flatmat` with its release lock (M3.24).
 - The golden fixtures for the five trial parts and a vendor STEP, with FreeCAD SheetMetal as the oracle.
 - A probe of formed features.
