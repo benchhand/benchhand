@@ -15,7 +15,6 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
-from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -293,21 +292,14 @@ def test_a_build_with_no_analysis_reads_not_assessed() -> None:
     assert _query(report, "<fea-none>", "body") == ["Not assessed: the build ran no static analysis."]
 
 
-class _Scripts(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self.data: dict[str, str] = {}
-        self._id: str | None = None
+_DATA_OPEN = '<script id="report-data" type="application/json">'
 
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self._id = dict(attrs).get("id") if tag == "script" else None
 
-    def handle_data(self, data: str) -> None:
-        if self._id is not None:
-            self.data[self._id] = self.data.get(self._id, "") + data
-
-    def handle_endtag(self, tag: str) -> None:
-        self._id = None
+def _data_script(page: str) -> str:
+    """The text of the page's data script, up to the first ``</script>``, where an HTML parser ends it."""
+    _, opened, rest = page.partition(_DATA_OPEN)
+    assert opened, "the page has no data script"
+    return rest.partition("</script>")[0]
 
 
 def test_the_page_embeds_report_json_whole_even_when_a_title_closes_a_script(tmp_path: Path) -> None:
@@ -315,9 +307,8 @@ def test_the_page_embeds_report_json_whole_even_when_a_title_closes_a_script(tmp
     root = _lamp(tmp_path)
     _edit(root, "parts/LMP-0001/part.toml", 'title = "', 'title = "</script><b>')
     rendered = render_report(_report(root))
-    scripts = _Scripts()
-    scripts.feed(rendered[INDEX_PATH].decode("utf-8"))
-    assert json.loads(scripts.data["report-data"]) == json.loads(rendered[JSON_PATH])
+    data = _data_script(rendered[INDEX_PATH].decode("utf-8"))
+    assert json.loads(data) == json.loads(rendered[JSON_PATH])
     assert json.loads(rendered[JSON_PATH])["bom"][0]["title"].startswith("</script><b>")
 
 
