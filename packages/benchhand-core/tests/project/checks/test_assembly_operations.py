@@ -598,6 +598,83 @@ def test_an_ambiguous_pn_offers_only_the_occurrences_placed_once(tmp_path: Path)
     assert messages(root, "operation.reference_ambiguous")[0].endswith(": name one of @o-0009b")
 
 
+def test_an_occurrence_id_in_a_repeated_subassembly_names_no_one_instance(tmp_path: Path) -> None:
+    """o-0009 is one row, but arm_left and arm_right each place arm_sub, so @o-0009 names two instances and a step
+    that doesn't say which fails, as the part number does (the false credit #1094 closed for part numbers)."""
+    root = steps_project(tmp_path, [step("inspect", part="@o-0009")], tables={"occurrence": REPEATED})
+
+    assert operations(root) == [("fail", "operation.reference_ambiguous", "step")]
+    assert messages(root, "operation.reference_ambiguous") == [
+        "step names part @o-0009, which the assembly places more than once as it expands: "
+        "its subassembly is placed more than once, so no id names one instance of it"
+    ]
+
+
+def test_an_occurrence_id_whose_instances_cant_be_counted_is_unknown_never_a_pass(tmp_path: Path) -> None:
+    """@o-0009 sits in a subassembly that no container reaches the top from, so how often it expands isn't known."""
+    tables = {"occurrence": {**REPEATED, "o-0009": {"pn": "LMP-0009", "parent": "nowhere"}}}
+    root = steps_project(tmp_path, [step("inspect", part="@o-0009")], tables=tables)
+
+    result = save_checks(root)["assembly_operations"]
+    assert (result.status.value, findings(result)) == (
+        "unknown",
+        [("unknown", "operation.placements_unknown", "step")],
+    )
+
+
+@pytest.mark.parametrize("part", ["LMP-0009", "@o-0009"])
+def test_a_sub_build_step_names_a_part_of_its_unit_once_per_unit(tmp_path: Path, part: str) -> None:
+    """arm_sub is placed twice, so outside it LMP-0009 and @o-0009 name two instances; a step of arm_sub's sub-build
+    acts once per unit and names the one in it."""
+    outside = steps_project(
+        tmp_path / "outside", [step("inspect", part=part)], tables={"occurrence": REPEATED}
+    )
+    inside = steps_project(
+        tmp_path / "inside",
+        [step("inspect", part=part, sub_build="arm_sub")],
+        tables={"occurrence": REPEATED},
+    )
+
+    assert operations(outside) == [("fail", "operation.reference_ambiguous", "step")]
+    assert operations(inside) == []
+
+
+def test_a_sub_build_step_still_fails_a_part_its_unit_holds_twice(tmp_path: Path) -> None:
+    """With LMP-0009 twice in arm_sub, one unit instance holds two of it: the part number names neither and fails,
+    and @o-0009b, one of them, still resolves."""
+    occurrences = REPEATED | {"o-0009b": {"pn": "LMP-0009", "parent": "arm_sub"}}
+    by_pn = steps_project(
+        tmp_path / "pn", [step("inspect", sub_build="arm_sub")], tables={"occurrence": occurrences}
+    )
+    by_id = steps_project(
+        tmp_path / "id",
+        [step("inspect", part="@o-0009b", sub_build="arm_sub")],
+        tables={"occurrence": occurrences},
+    )
+
+    assert operations(by_pn) == [("fail", "operation.reference_ambiguous", "step")]
+    assert messages(by_pn, "operation.reference_ambiguous")[0].endswith(": name one of @o-0009, @o-0009b")
+    assert operations(by_id) == []
+
+
+def test_a_sub_build_step_counts_a_part_outside_its_unit_over_the_assembly(tmp_path: Path) -> None:
+    """LMP-0004 isn't in arm_sub, so a step of arm_sub's sub-build names it as any step does: placed twice at the
+    top it is ambiguous, placed once it resolves."""
+    twice = steps_project(
+        tmp_path / "twice",
+        [step("inspect", part="LMP-0004", sub_build="arm_sub")],
+        tables={"occurrence": REPEATED | {"o-0004b": {"pn": "LMP-0004"}}},
+    )
+    once = steps_project(
+        tmp_path / "once",
+        [step("inspect", part="LMP-0004", sub_build="arm_sub")],
+        tables={"occurrence": REPEATED},
+    )
+
+    assert operations(twice) == [("fail", "operation.reference_ambiguous", "step")]
+    assert operations(once) == []
+
+
 @pytest.mark.parametrize(
     "tables",
     [
