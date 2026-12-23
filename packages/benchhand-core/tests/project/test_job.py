@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -434,6 +435,23 @@ def _fifo_in_place(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(job_module, "_staged_inputs", replaced)
 
 
+def _unlisted_document(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have the manifest list as the input ``profile`` the job's staged copy of its own manifest, a version document
+    the job stages but the manifest doesn't list as source, with the true sha256 of the staged bytes."""
+    document = ".benchhand/version/manifest.json"
+    real = job_module._staged_inputs
+
+    def listed(source: int, manifest: Any) -> Any:
+        (staged,) = project.glob(f"**/job-*/source/{document}")
+        assert document not in manifest.source
+        entry = VersionInput.model_validate(
+            {"path": document, "sha256": hashlib.sha256(staged.read_bytes()).hexdigest()}
+        )
+        return real(source, manifest.model_copy(update={"inputs": {"profile": entry}}))
+
+    monkeypatch.setattr(job_module, "_staged_inputs", listed)
+
+
 def _with_inputs(monkeypatch: pytest.MonkeyPatch, inputs: dict[str, Any], source: dict[str, str]) -> None:
     """Have the job read a manifest that is schema-valid but lists ``inputs`` and adds ``source``."""
     real = job_module.read_manifest
@@ -451,13 +469,14 @@ def _with_inputs(monkeypatch: pytest.MonkeyPatch, inputs: dict[str, Any], source
     monkeypatch.setattr(job_module, "read_manifest", changed)
 
 
-@pytest.mark.parametrize("case", ["outside", "absent", "fifo", "too_large"])
+@pytest.mark.parametrize("case", ["outside", "absent", "unlisted", "fifo", "too_large"])
 def test_a_manifest_input_must_name_a_bounded_regular_file_in_the_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     """An input's path must be one the manifest lists as the version's source, read back as a regular file within
-    the bound; a file outside the job with the stated digest, an absent entry, a FIFO and a file past the bound are
-    each ``build.input_mismatch``, and no job is left."""
+    the bound; a file outside the job with the stated digest, an absent entry, a version document the job stages with
+    its true digest but the manifest doesn't list as source, a FIFO and a file past the bound are each
+    ``build.input_mismatch``, and no job is left."""
     project = _bracket_with_input(tmp_path)
     version = _saved_version(project)
     digest = hashlib.sha256((project.folder / PROFILE).read_bytes()).hexdigest()
@@ -472,6 +491,8 @@ def test_a_manifest_input_must_name_a_bounded_regular_file_in_the_version(
             {"profile": {"path": "lib/absent.dat", "sha256": missing}},
             {"lib/absent.dat": missing},
         )
+    elif case == "unlisted":
+        _unlisted_document(project.folder, monkeypatch)
     elif case == "fifo":
         _fifo_in_place(project.folder, monkeypatch)
     else:
@@ -484,6 +505,17 @@ def test_a_manifest_input_must_name_a_bounded_regular_file_in_the_version(
     assert _jobs(project.folder) == []
 
 
+def _fd_path(fd: int) -> str:
+    """The path ``fd`` was opened at: ``/proc/self/fd`` on Linux, ``F_GETPATH`` on macOS; empty when neither tells."""
+    getpath = getattr(fcntl, "F_GETPATH", None)
+    try:
+        if getpath is not None:
+            return os.fsdecode(fcntl.fcntl(fd, getpath, bytes(1024)).split(b"\0", 1)[0])
+        return os.readlink(f"/proc/self/fd/{fd}")
+    except OSError:
+        return ""
+
+
 class _ShortWrites:
     """``os.write`` that writes half of the first write to a file whose name ends in ``name`` (or its temporary
     file), then fails the next with ENOSPC, once."""
@@ -494,11 +526,8 @@ class _ShortWrites:
         self.real = os.write
 
     def _target(self, fd: int) -> bool:
-        try:
-            shown = os.path.basename(os.readlink(f"/proc/self/fd/{fd}"))
-        except OSError:
-            return False
-        return shown == self.name or shown.startswith(f".{self.name}.")
+        shown = os.path.basename(_fd_path(fd))
+        return bool(shown) and (shown == self.name or shown.startswith(f".{self.name}."))
 
     def __call__(self, fd: int, data: Any) -> int:
         if self.calls >= 2 or not self._target(fd):

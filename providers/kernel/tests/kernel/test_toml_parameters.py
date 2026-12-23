@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _font import font_bytes
 from benchhand_contracts.models.provider.protocol_schema import KernelName
 from benchhand_core.kernel.part_plan import StagedFile, part_stages
 from benchhand_kernel import adapters
@@ -347,3 +348,98 @@ def test_the_unused_parameter_warning_keeps_its_room_past_the_warning_bound(tmp_
     warned = _record(tmp_path / "run", "BOX-0001")["warnings"]
     assert len(warned) == 64
     assert warned[-1] == "parameters.unused: no hook read leftover"
+
+
+SIZED_BY_TEXT = {
+    "cadquery": (
+        "def build(params):\n"
+        "    text = cq.Compound.makeText('LMP', 8.0, 1.0, fontPath=params['font_path'])\n"
+        "    return cq.Workplane('XY').box(text.BoundingBox().xlen, 10, 10)\n"
+    ),
+    "build123d": (
+        "def build(params):\n"
+        "    text = bd.Compound.make_text('LMP', 8.0, font_path=params['font_path'])\n"
+        "    return bd.Box(text.bounding_box().size.X, 10, 10)\n"
+    ),
+}[SUITE]
+"""A box sized by the bounds of text drawn with the kernel's own text call, which the source scan for ``text`` and
+``Text`` doesn't see, so only the runtime binding of ``benchhand_kernel.fonts.bound`` checks its font."""
+
+
+def _stage_of(source: Path, staged: dict[str, StagedFile], out: Path) -> dict[str, Any]:
+    stages = part_stages(source, staged, out)
+    assert stages.findings == (), stages.findings
+    return stages.stages[KernelName(SUITE)].model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+def test_make_text_cannot_use_font_path_from_parameters(tmp_path: Path) -> None:
+    """A font path in ``[parameters]`` is never a pinned font, even for a text call the source scan misses: the
+    part fails with ``kernel.font_refused``, coverage fails and nothing is listed or left. The same model with the
+    font bound in ``[inputs]`` builds."""
+    font = {"fonts/engraving.ttf": font_bytes()}
+    path = tmp_path / "unpinned" / "fonts" / "engraving.ttf"
+    unpinned = _project(
+        tmp_path, f'\n[parameters]\nfont_path = "{path}"\n', SIZED_BY_TEXT, font, name="unpinned"
+    )
+    pinned = _project(tmp_path, '\n[inputs]\nfont_path = "engraving"\n', SIZED_BY_TEXT, font, name="pinned")
+    assert path.is_file()
+    results = {}
+    for name, source, staged in (("unpinned", unpinned, {}), ("pinned", pinned, _staged(pinned, [*font]))):
+        out = tmp_path / f"{name}-run" / "out"
+        stage = _stage_of(source, staged, out)
+        with provider(source, tmp_path / f"{name}-run") as host:
+            results[name] = host.build(out, stage["parts"], font=stage.get("font"))
+
+    refused, built = results["unpinned"], results["pinned"]
+    (part,) = refused.parts
+    assert (part["status"], part.get("error", {}).get("code")) == ("fail", "kernel.font_refused"), part
+    assert refused.result["coverage"]["status"] == "fail"
+    assert refused.result["artifacts"] == []
+    assert _outputs(tmp_path / "unpinned-run", "BOX-0001") == []
+    assert built.parts[0]["status"] == "pass", built.parts
+    assert _record(tmp_path / "pinned-run", "BOX-0001")["metrics"]["volume_mm3"] > 0
+
+
+def test_case_distinct_bindings_are_refused_before_either_is_copied(tmp_path: Path) -> None:
+    """``Profile`` and ``profile`` bind two different ``profile.dat`` files: their verified copies would share one
+    scratch folder on a case-insensitive file system, so both reads would see the second file's bytes. The part is
+    refused with ``kernel.input_alias_conflict``, naming both, on every file system, and nothing is listed or left."""
+    box = {
+        "cadquery": "cq.Workplane('XY').box(sizes[0], sizes[1], 10)",
+        "build123d": "bd.Box(sizes[0], sizes[1], 10)",
+    }
+    model = (
+        "def build(params):\n"
+        "    sizes = []\n"
+        "    for name in ('Profile', 'profile'):\n"
+        "        with open(params[name], 'rb') as stream:\n"
+        "            sizes.append(float(len(stream.read())))\n"
+        f"    return {box[SUITE]}\n"
+    )
+    source = _project(tmp_path, '\n[inputs]\nProfile = "short"\nprofile = "long"\n', model)
+    files = {"short": ("short/profile.dat", b"x" * 7), "long": ("long/profile.dat", b"y" * 11)}
+    for path, data in files.values():
+        (source / path).parent.mkdir(parents=True)
+        (source / path).write_bytes(data)
+    settings = source / "benchhand.toml"
+    named = "".join(f'{name} = "{path}"\n' for name, (path, _) in files.items())
+    settings.write_text(settings.read_text(encoding="utf-8") + named, encoding="utf-8")
+    staged = {
+        name: StagedFile(source / path, hashlib.sha256(data).hexdigest())
+        for name, (path, data) in files.items()
+    }
+    out = tmp_path / "run" / "out"
+    stage = _stage_of(source, staged, out)
+    assert sorted(stage["parts"][0]["inputs"]) == ["Profile", "profile"]
+
+    with provider(source, tmp_path / "run") as host:
+        result = host.build(out, stage["parts"])
+
+    (part,) = result.parts
+    assert (part["status"], part.get("error", {}).get("code")) == ("fail", "kernel.input_alias_conflict"), (
+        part
+    )
+    assert "'Profile'" in part["error"]["message"] and "'profile'" in part["error"]["message"]
+    assert result.result["coverage"]["status"] == "fail"
+    assert result.result["artifacts"] == []
+    assert _outputs(tmp_path / "run", "BOX-0001") == []

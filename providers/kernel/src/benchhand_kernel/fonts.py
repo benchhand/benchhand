@@ -17,14 +17,17 @@ font the first one had.
 - ``refuse_without_font_path`` reads a model's source and refuses a ``text`` call that passes no font file path,
   ``fontPath=`` in CadQuery's ``Workplane.text`` and ``font_path=`` in build123d's ``Text``, with ``kernel.font_refused``
   and the line. A model with text and a request with no pinned font is refused the same way.
+- ``refuse_unbound_parameter`` refuses a ``font_path`` among a part's parameters when the part binds no font in
+  ``[inputs]``, with ``kernel.font_refused``: a ``[parameters]`` value is never a font the build verified.
 - ``prepare`` runs in the worker, for each part: it checks the request's copy against its sha256 again, loads it in
   OCCT, and gives the path a model gets, relative to the part's scratch folder, so a record that reports it holds
   the same text whatever the output root or the worker count. It copies nothing. A copy that is gone, differs or
   doesn't load is ``kernel.font_unusable``.
-- ``bound`` binds the kernel's text calls to the copy while a model's code runs (each adapter's ``bind_font``): a
-  CadQuery ``Compound.makeText`` (``Workplane.text`` calls it) whose ``fontPath`` isn't the copy, and a build123d
-  font that resolves to another file than the copy (``Text`` and ``Compound.make_text`` resolve it), fail the part
-  with ``kernel.font_unusable``, and any text call of a request with no pinned font with ``kernel.font_refused``.
+- ``bound`` binds the kernel's text calls to the copy ``prepare`` gave, never to a value of ``params``, while a
+  model's code runs (each adapter's ``bind_font``): a CadQuery ``Compound.makeText`` (``Workplane.text`` calls it)
+  whose ``fontPath`` isn't the copy, and a build123d font that resolves to another file than the copy (``Text`` and
+  ``Compound.make_text`` resolve it), fail the part with ``kernel.font_unusable``, and any text call of a request
+  with no pinned font with ``kernel.font_refused``.
   The copy is resolved to an absolute path before the model's code runs, so a hook that changes directory can't
   pass the check with a relative path that now names another file. The first refusal is kept, and fails the part
   when the hooks return even if a hook caught it.
@@ -93,6 +96,18 @@ def refuse_without_font_path(model: Path, pinned: bool) -> None:
     if calls and not pinned:
         raise FontError(
             CODE_REFUSED, f"{model.name} draws text and the request pins no font: no system font is used"
+        )
+
+
+def refuse_unbound_parameter(parameters: Mapping[str, Any], font: str | None) -> None:
+    """``FontError`` (``kernel.font_refused``) when ``parameters`` holds ``font_path`` and the part binds no font
+    (``font``, the copy ``prepare`` gave, is None): a path from ``[parameters]`` was never read or hashed, so a text
+    call bound to it would draw with bytes the recipe doesn't pin."""
+    if font is None and FONT_PARAM in parameters:
+        raise FontError(
+            CODE_REFUSED,
+            f"params[{FONT_PARAM!r}] comes from [parameters], and the part binds no font in [inputs]: the request "
+            "pins no font, so no unverified font is used",
         )
 
 

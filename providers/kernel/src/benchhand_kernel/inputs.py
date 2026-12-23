@@ -12,7 +12,10 @@ verified bytes into the request's scratch folder and the library reads that copy
 The outcomes are named findings, not exceptions of the file system: ``kernel.input_missing``,
 ``kernel.input_unreadable`` (not a regular file, or the read failed), ``kernel.input_too_large`` and
 ``kernel.geometry_mismatch`` (the bytes hash to something else), and, for a part's bound input,
-``kernel.input_outside_project`` (``refuse_outside``: it doesn't resolve beneath the request's project root). This
+``kernel.input_outside_project`` (``refuse_outside``: it doesn't resolve beneath the request's project root) and
+``kernel.input_alias_conflict`` (``refuse_folded_aliases``: two of a part's bound inputs have names that differ only
+in case, so their copies would share a folder on a case-insensitive file system; the check is on the names, so it
+refuses them on every file system). This
 is a guard against an honest mistake, a file replaced mid-build or a stale path, and not against a hostile user
 (ADR-0026): there is no inode check."""
 
@@ -21,6 +24,8 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import unicodedata
+from collections.abc import Iterable
 from pathlib import Path
 
 MAX_BYTES = 1 << 30
@@ -30,6 +35,7 @@ INPUT_UNREADABLE = "kernel.input_unreadable"
 INPUT_TOO_LARGE = "kernel.input_too_large"
 GEOMETRY_MISMATCH = "kernel.geometry_mismatch"
 INPUT_OUTSIDE = "kernel.input_outside_project"
+INPUT_ALIAS_CONFLICT = "kernel.input_alias_conflict"
 
 
 class InputError(Exception):
@@ -61,6 +67,27 @@ def refuse_outside(path: str | Path, project_root: str | Path, what: str) -> Non
         Path(path).resolve().relative_to(Path(project_root).resolve())
     except (ValueError, OSError, RuntimeError):
         raise InputError(INPUT_OUTSIDE, f"{what} isn't beneath the project root") from None
+
+
+def _folded(name: str) -> str:
+    """``name`` under Unicode's canonical caseless match: the names a case-insensitive file system takes as one."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
+
+
+def refuse_folded_aliases(names: Iterable[str], pn: str) -> None:
+    """``InputError`` (``kernel.input_alias_conflict``) when two of the bound input ``names`` of part ``pn`` differ
+    only in case, or fold to one name under Unicode case folding, naming both, before any of them is copied: each
+    copy is written below a folder named for its input, so the second would overwrite the first where the file
+    system ignores case, and both would read the second's bytes."""
+    seen: dict[str, str] = {}
+    for name in sorted(names):
+        first = seen.setdefault(_folded(name), name)
+        if first != name:
+            raise InputError(
+                INPUT_ALIAS_CONFLICT,
+                f"{pn} binds the inputs {first!r} and {name!r}, whose names differ only in case and would share "
+                "one folder where the file system ignores case, so the part isn't built",
+            )
 
 
 def read_verified(path: str | Path, sha256: str, what: str = "") -> bytes:

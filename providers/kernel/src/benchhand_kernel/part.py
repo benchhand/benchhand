@@ -8,12 +8,14 @@ runs inside a worker, in the part's scratch folder, and for one request:
 
 1. imports the kernel through its adapter and silences OCCT's printers (``benchhand_kernel.quiet``), before any model
    code runs;
-2. refuses text with no font path, checks the request's verified copy of the pinned font
-   (``benchhand_kernel.fonts``), loads the part's ``model.py`` and calls its ``build`` with exactly the request's
-   parameters, the path of a verified copy of each bound input and, when the part binds ``font_path``, the font
-   copy's path, relative to the part's scratch folder, with the kernel's text calls bound to that copy. A hook that
-   reads a parameter the request lacks fails the part with ``parameters.missing``, and one no hook reads is a
-   ``parameters.unused`` warning in the record (``benchhand_kernel.model``);
+2. refuses two bound inputs whose names differ only in case (``kernel.input_alias_conflict``) before it copies
+   either, refuses text with no font path and a ``font_path`` parameter of a part that binds no font, checks the
+   request's verified copy of the pinned font (``benchhand_kernel.fonts``), loads the part's ``model.py`` and calls
+   its ``build`` with exactly the request's parameters, the path of a verified copy of each bound input and, when
+   the part binds ``font_path``, the font copy's path, relative to the part's scratch folder, with the kernel's text
+   calls bound to that copy and never to a value of ``[parameters]``. A hook that reads a parameter the request
+   lacks fails the part with ``parameters.missing``, and one no hook reads is a ``parameters.unused`` warning in
+   the record (``benchhand_kernel.model``);
 3. writes the shape as STEP AP242 to the request's ``step`` path (``benchhand_kernel.step``), and reads that file
    back: the product name must read back as the request names it, and the shape's validity and measurements are
    the record's. A shape that reads back invalid, or with another number of solids than the request expects,
@@ -183,8 +185,11 @@ def _parameters(request: dict[str, Any], font: str | None) -> model.Parameters:
     """What every hook of the part gets: exactly the request's parameters, the path of a verified copy of each bound
     input, written below the part's scratch folder (``benchhand_kernel.inputs``), and the pinned font's copy when the
     part binds ``font_path``. An input that doesn't resolve beneath the project root is
-    ``kernel.input_outside_project``, before it is read (design-v8.7 §2 Parameters and Input bindings)."""
+    ``kernel.input_outside_project``, before it is read (design-v8.7 §2 Parameters and Input bindings). A
+    ``font_path`` among the parameters of a part that binds no font is ``kernel.font_refused``
+    (``benchhand_kernel.fonts.refuse_unbound_parameter``)."""
     values = dict(request.get("parameters") or {})
+    fonts.refuse_unbound_parameter(values, font)
     for name, ref in sorted((request.get("inputs") or {}).items()):
         what = f"the input {name} of {request['pn']}"
         inputs.refuse_outside(ref["path"], request["project_root"], what)
@@ -198,15 +203,16 @@ def _parameters(request: dict[str, Any], font: str | None) -> model.Parameters:
 
 
 def _shapes(
-    request: dict[str, Any], adapter: Any, params: model.Parameters
+    request: dict[str, Any], adapter: Any, params: model.Parameters, font: str | None
 ) -> tuple[Any, Any, dict[str, Any] | None]:
     """The installed shape, the shape of a different manufacturing state when the record declares one, and the
     part's features when the request names a features file, all from the model's own hooks with the same
     parameters (FR-026, FR-027). The model is loaded and its hooks checked against the declaration before any of
-    them runs. Their text calls are bound to the pinned font's verified copy (``benchhand_kernel.fonts.bound``)."""
+    them runs. Their text calls are bound to ``font``, the pinned font's verified copy that ``fonts.prepare`` gave,
+    and never to a value of ``params`` (``benchhand_kernel.fonts.bound``)."""
     path = Path(request["model"])
     wanted = request.get("features") is not None
-    with fonts.bound(adapter, dict.get(params, fonts.FONT_PARAM)):
+    with fonts.bound(adapter, font):
         module = model.load_model(path)
         declared = request.get("manufacture")
         hook = manufacture.hook_for(module, declared, request.get("manufacture_step"))
@@ -234,18 +240,26 @@ def _manufactured(
     return path, made
 
 
+def _aliases(request: dict[str, Any]) -> list[str]:
+    """Each model parameter the part binds to a file: its bound inputs and, when it binds the pinned font,
+    ``font_path``."""
+    binds_font = request.get("font") is not None or request.get("font_refused") is not None
+    return [*(request.get("inputs") or {}), *([fonts.FONT_PARAM] if binds_font else [])]
+
+
 def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any]:
     """Build the part and write its files. ``logs`` takes the OCCT messages of the model's own run, and then those
     of a warning or an error level from the STEP write and read and the GLB: the writer's own banners are no news."""
     model_path = Path(request["model"])
     refused = request.get("font_refused")
+    inputs.refuse_folded_aliases(_aliases(request), request["pn"])
     fonts.refuse_without_font_path(model_path, request.get("font") is not None or refused is not None)
     adapter = adapters.adapter_for(request["kernel"])  # imports the kernel, which may change OCCT's printers
     quiet.install()
     try:
         font = fonts.prepare(request.get("font"), refused, Path.cwd())
         params = _parameters(request, font)
-        shape, made_shape, found = _shapes(request, adapter, params)
+        shape, made_shape, found = _shapes(request, adapter, params, font)
     finally:
         logs += quiet.drain()
     step_path, name = Path(request["step"]), request["name"]

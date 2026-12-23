@@ -3,17 +3,20 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Loading a part's ``model.py`` (spec 016, FR-020; bead bhn-75lt9), kernel-free: the loader builds from the bytes
-the file holds now. The kernel suites (``tests/kernel/test_build.py``) hold the rest of the model contract, as each
-adapter applies it."""
+the file holds now, and the worker refuses a request whose bound inputs' names fold to one before it copies either.
+The kernel suites (``tests/kernel/test_build.py``) hold the rest of the model contract, as each adapter applies
+it."""
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 from pathlib import Path
 
 import pytest
 from benchhand_kernel.model import ModelError, ParameterMissing, Parameters, build_result, call, load_model
+from benchhand_kernel.part import build_part
 
 MODEL = "def build(params):\n    return {width}\n"
 
@@ -123,3 +126,36 @@ def test_a_read_with_a_fallback_of_a_parameter_not_given_is_parameters_missing(
     given = build_result(path, {"width": 12.0})
 
     assert (missing.value.code, missing.value.name, given) == ("parameters.missing", "width", 12.0)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [("Profile", "profile"), ("Straße", "STRASSE"), ("e\u0301", "\u00c9")]
+)
+def test_the_worker_refuses_inputs_whose_names_fold_to_one_before_it_copies_either(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str, second: str
+) -> None:
+    """Two bound inputs whose names differ only in case, or fold to one name under Unicode case folding, would share
+    one scratch folder on a case-insensitive file system. The worker refuses the part with
+    ``kernel.input_alias_conflict``, naming both, whatever this file system's case sensitivity, and copies
+    neither."""
+    profile = tmp_path / "profile.dat"
+    profile.write_bytes(b"x" * 7)
+    ref = {"path": str(profile), "sha256": hashlib.sha256(profile.read_bytes()).hexdigest()}
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.chdir(scratch)
+    (tmp_path / "model.py").write_text(MODEL.format(width=20), encoding="utf-8")
+    request = {
+        "pn": "BOX-0001",
+        "model": str(tmp_path / "model.py"),
+        "kernel": "cadquery",
+        "project_root": str(tmp_path),
+        **{role: str(tmp_path / f"out.{role}") for role in ("step", "glb", "record")},
+        "inputs": {first: ref, second: ref},
+    }
+
+    result = build_part(request)
+
+    assert (result["ok"], result["error"]["code"]) == (False, "kernel.input_alias_conflict")
+    assert repr(first) in result["error"]["message"] and repr(second) in result["error"]["message"]
+    assert list(scratch.iterdir()) == []
