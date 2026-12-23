@@ -769,8 +769,8 @@ class RuleListCell:
     def _place(self, value: Mapping[str, str], base: RuleListBase) -> None:
         project = self.copies.work
         for path, text in (
-            (project / "design" / "rules" / base.file, value["list"]),
-            (project / ".benchhand" / "rules" / base.bundle_file, value["bundle"]),
+            (project / "rules" / base.file, value["list"]),
+            (project / "rules" / base.bundle_file, value["bundle"]),
         ):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
