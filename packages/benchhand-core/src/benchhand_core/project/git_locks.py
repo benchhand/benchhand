@@ -11,8 +11,8 @@ bead bhn-gp6tx.9).
 - **Take** (:func:`take_lock`): write the token to a synced temporary file in ``<gitdir>/benchhand/``, ``link()`` it
   to ``<gitdir>/<name>``, remove the temporary name and sync ``<gitdir>``. ``link()`` is create-only, so the lock
   never exists without its token, and a lock that is there already (git's own, or another save's) is left alone.
-  A sync that fails after the ``link()`` unlinks the lock again before the error is raised, so a take that fails
-  leaves no lock.
+  A removal of the temporary name or a sync that fails after the ``link()`` unlinks the lock again before the
+  error is raised, so a take that fails leaves no lock.
 - **Release** (:func:`release_lock`): unlink the lock only while it still holds this token, then sync ``<gitdir>``.
   Benchhand never renames its lock over the file it guards, so the token stays readable for the lock's whole life.
 - **Reads** open the lock with ``O_NONBLOCK`` and no link followed, and read only a regular file, at most a token's
@@ -69,7 +69,8 @@ def token(project_id: str, op_id: str) -> bytes:
 
 def take_lock(git_dir: Path, name: str, held: bytes) -> bool:
     """Create ``<git_dir>/<name>`` holding ``held``, create-only; False, with nothing written, when a lock is
-    there already."""
+    there already. A take that raises leaves no lock of its own: a removal of the temporary name or a sync that
+    fails after the ``link()`` unlinks the lock again first."""
     folder = git_dir / _TEMPORARY_FOLDER
     folder.mkdir(exist_ok=True)
     temporary = folder / f"{name}-{secrets.token_hex(8)}.tmp"
@@ -81,14 +82,17 @@ def take_lock(git_dir: Path, name: str, held: bytes) -> bool:
         os.close(fd)
     try:
         os.link(temporary, git_dir / name)
-        linked = time.monotonic()
     except FileExistsError:
-        return False
-    finally:
         temporary.unlink(missing_ok=True)
+        return False
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    linked = time.monotonic()
     try:
+        temporary.unlink(missing_ok=True)
         sync_folder(git_dir)
-    except OSError:
+    except BaseException:
         with contextlib.suppress(OSError):
             (git_dir / name).unlink()
         raise

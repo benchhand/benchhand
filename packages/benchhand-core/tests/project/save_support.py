@@ -108,6 +108,27 @@ def world(tmp_path: Path, *, subfolder: str | None = None, lamp: bool = False) -
     return World(root, folder, library)
 
 
+def two_projects(tmp_path: Path, prefix: str) -> tuple[World, World]:
+    """Two projects in one repository: A at ``hw/a``, saved from the main worktree under the default prefix, and B
+    at ``hw/b`` with ``[git] tag_prefix = prefix``, saved from a linked worktree, so neither save waits on the
+    other's project lock or ``HEAD.lock``. Each is opened once in the worktree it saves from."""
+    a = world(tmp_path, subfolder="hw/a")
+    folder = a.root / "hw" / "b"
+    for path, text in BRACKET.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(text)
+    assert isinstance(open_project(folder, init=True, adopt_repository=True), Opened)
+    config = folder / "benchhand.toml"
+    config.write_text(config.read_text() + f'\n[git]\ntag_prefix = "{prefix}"\n')
+    a.git("add", "-A")
+    a.git("commit", "-qm", "b")
+    linked = tmp_path / "linked"
+    a.git("worktree", "add", "-q", "-b", "side", str(linked))
+    b = World(linked, linked / "hw" / "b", a.library)
+    assert isinstance(open_project(b.folder, adopt_repository=True), Opened)
+    return a, b
+
+
 def saved(outcome: Saved | SaveStopped) -> Saved:
     assert isinstance(outcome, Saved), outcome
     return outcome

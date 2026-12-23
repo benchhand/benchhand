@@ -8,7 +8,8 @@ bead bhn-gp6tx.4).
 - **The path set** is the union of the source paths under the current ``benchhand.toml`` and under the one in
   ``<W>/head``'s tree H, over the files on disk and the paths of H's tree (RI-1). A named save widens it
   (:class:`Widened`) with its ``.gitignore`` and with H0's tree, read as H's is. A path of the set that holds no
-  file now is recorded as absent, so H's source that was deleted since leaves the next tree. The current rules
+  file now is recorded as absent, so H's source that was deleted since leaves the next tree. A git link (a
+  submodule) of either tree is never in the set, so a tree built on H0 keeps it. The current rules
   come from the very bytes of ``benchhand.toml`` that are staged, read once.
 - **Source** is the authored files of §1's tree, the *named paths*: the project files, ``decisions/DR-*.md``,
   ``assembly/*.toml``, each part's ``part.toml``, ``model.py`` or STEP, the rule lists and the ``[build.inputs]``
@@ -446,11 +447,14 @@ def _in_head(head: pygit2.Tree | None, prefix: str) -> tuple[str, ...]:
 
 
 def _tree_paths(tree: pygit2.Tree, base: str) -> Iterator[str]:
+    """The path of each blob and link below ``tree``. A git link, a submodule, is never source: the walk doesn't
+    enter a nested repository, so a capture neither reads it nor records it as absent, and a tree built on H0
+    keeps it as H0 holds it."""
     for entry in tree:
         path = f"{base}{entry.name}"
         if isinstance(entry, pygit2.Tree):
             yield from _tree_paths(entry, f"{path}/")
-        else:
+        elif entry.filemode != FileMode.COMMIT:
             yield path
 
 

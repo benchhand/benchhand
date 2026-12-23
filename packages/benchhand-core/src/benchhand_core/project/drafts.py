@@ -28,10 +28,9 @@ from benchhand_contracts import Finding
 
 from benchhand_core.project.admission import admit
 from benchhand_core.project.capture import Captured, capture
-from benchhand_core.project.open import Opened
-from benchhand_core.project.plan_records import PlanSite
+from benchhand_core.project.open import Opened, handle_site
 from benchhand_core.project.refs import REF_ROOT, WorktreeState, create_ref, update_ref
-from benchhand_core.project.store import Store, find_store
+from benchhand_core.project.store import Store
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage.lock import hold_store_lock
 
@@ -64,14 +63,14 @@ def worktree_name(store: Store) -> str:
 
 def take_draft(opened: Opened) -> Drafted | Finding:
     """Take a draft of the project ``opened``. A capture that refuses (source that changes on every attempt, a
-    linked folder, a file past its cap, a folder that can't be read) gives its finding, and no ref is written; a
-    store lock held past its wait raises ``StorageBusyError``."""
-    store = find_store(opened.folder)
-    if not isinstance(store, Store):
-        raise RuntimeError(f"{opened.folder} is no longer in the repository it was opened in")
-    state = WorktreeState(opened.project_id, opened.worktree_id)
+    linked folder, a file past its cap, a folder that can't be read) gives its finding, and no ref is written, and
+    so does a handle whose folder is in another worktree now (``project.stale_open``); a store lock held past its
+    wait raises ``StorageBusyError``."""
+    site = handle_site(opened)
+    if isinstance(site, Finding):
+        return site
+    store, state = site.store, site.state
     with hold_store_lock(store.common_dir, opened.project_id):
-        site = PlanSite(store, state, opened.folder, opened.project_path)
         settled = admit(site)
         if isinstance(settled, Finding):
             return settled

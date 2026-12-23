@@ -49,6 +49,7 @@ from .save_support import (
     saved,
     stopped,
     tags,
+    two_projects,
     world,
 )
 
@@ -410,3 +411,66 @@ def test_a_pending_save_of_another_project_folder_is_left_alone(bracket: World, 
     refused = settle_pending(elsewhere)
     assert isinstance(refused, Finding) and refused.code == "project.moved"
     assert snapshot(bracket.root) == before
+
+
+# --- review fixes of #1049, round 2 ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("prefix", "version", "tag"),
+    [("v", "0.2.0", "v0.2.0"), ("v1", None, "v10.1.0")],
+    ids=["same", "overlapping"],
+)
+def test_two_projects_racing_for_one_tag_line_publish_only_the_first(
+    tmp_path: Path, prefix: str, version: str | None, tag: str
+) -> None:
+    """Design §4: tags are one namespace. B, in a linked worktree, passes its prefix check and waits at step 6
+    while A publishes ``v0.1.0``; under the tag publication lock B finds A's tag under a prefix its own tag shares,
+    and publishes nothing."""
+    a, b = two_projects(tmp_path, prefix)
+    child = Child(tmp_path, lambda: b.save(version=version), ["step6.recorded"])
+    child.wait_for("step6.recorded")
+    assert saved(a.save()).tag == "v0.1.0"
+    child.release("step6.recorded")
+    outcome = child.finish()
+    assert outcome["codes"][0] == "git.tag_prefix_conflict"  # type: ignore[index]
+    assert tag not in tags(a.root)
+    assert tags(a.root) == ["v0.1.0"]
+    linked = a.root / ".git" / "worktrees" / "linked"
+    assert (pending(a.root), locks(a.root)) == ([], [])
+    assert [name for name in ("HEAD.lock", "index.lock") if (linked / name).exists()] == []
+
+
+def _wt_folder(path: Path) -> bool:
+    """A ``<W>`` folder of refs: ``refs/benchhand/<P>/wt/<wtid>``."""
+    return path.parent.name == "wt" and "/refs/benchhand/" in path.as_posix()
+
+
+def test_a_record_delete_whose_barrier_failed_is_synced_again_before_its_token_is_dropped(
+    bracket: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Step 9 (c): the record's delete is visible and its B2 fails. No open drops the stray token while the barrier
+    keeps failing; once it succeeds, the open runs it and only then unlinks HEAD.lock."""
+    fault = {"on": True}
+    synced = refs.sync_folder
+    events: list[str] = []
+
+    def sync_folder(path: Path) -> None:
+        gone = _wt_folder(path) and not (path / "pending-save").exists()
+        if gone:
+            events.append("barrier")
+        if fault["on"] and gone:
+            raise OSError(errno.EIO, "Input/output error")
+        synced(path)
+
+    monkeypatch.setattr(refs, "sync_folder", sync_folder)
+    kept = stopped(bracket.save())
+    assert (kept.finding.code, kept.published) == ("store.sync_failed", True)
+    assert (pending(bracket.root), locks(bracket.root), tags(bracket.root)) == ([], ["HEAD.lock"], ["v0.1.0"])
+    refused = open_project(bracket.folder)
+    assert isinstance(refused, Refused) and refused.finding.code == "store.sync_failed"
+    assert locks(bracket.root) == ["HEAD.lock"]
+    fault["on"] = False
+    events.clear()
+    bracket.open()
+    assert (events, locks(bracket.root)) == (["barrier"], [])

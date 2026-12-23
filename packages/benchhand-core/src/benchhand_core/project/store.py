@@ -273,14 +273,16 @@ def sparse_hidden(store: Store, project_path: str) -> list[str]:
     order; empty when ``core.sparseCheckout`` is off (design-v8.7 §1). libgit2 doesn't apply sparse checkout, so a
     path is hidden when its index entry has the skip-worktree bit and nothing is at its place in the worktree; a
     tracked file deleted from the worktree has no such bit. In a sparse index, a folder outside the checkout is one
-    entry, ending in ``/``, that can hold the project folder itself."""
-    config = store.repo.config
+    entry, ending in ``/``, that can hold the project folder itself. The config and the index are read from disk at
+    each call, through a repository opened for it."""
+    fresh = pygit2.Repository(str(store.git_dir))  # the config and the index on disk now, never a cached read
+    config = fresh.config
     if "core.sparseCheckout" not in config or not config.get_bool("core.sparseCheckout"):
         return []
     prefix = "" if project_path == "." else f"{project_path}/"
     return [
         path
-        for path in _skipped(store.repo.index)
+        for path in _skipped(fresh.index)
         if (path.startswith(prefix) or (path.endswith("/") and prefix.startswith(path)))
         and not os.path.lexists(store.workdir / path)
     ]

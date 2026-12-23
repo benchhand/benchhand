@@ -11,9 +11,10 @@ bhn-gp6tx.9) [FI-6, FI-7, C-40].
   the facts of its reply that no later read can rebuild (its findings, save checks, suggestion and whether
   ``[git] branch`` is ``never``), so the result is the reply the save gave whichever process writes it.
 - **The result**, ``store/save-result``: the blob ``<P>/results/<wt>/<op_id>`` names, created only.
-- **Writes are bounded as reads are.** The writer refuses a record past :data:`RECORD_CAP`, and a record whose
-  result would be past :data:`RESULT_CAP`, with :class:`RecordTooLarge`, before any ref names it, so a save never
-  publishes a version its own settlement can't read.
+- **Writes are bounded as reads are.** The writer refuses a record past :data:`RECORD_CAP`, the record step 8
+  rewrites with its ``disposition`` too, and a record whose result would be past :data:`RESULT_CAP`, with
+  :class:`RecordTooLarge`, before any ref names it, so a save never publishes a version its own settlement can't
+  read.
 - **Settling** (:func:`settle_pending`) runs under the project lock in Open step 3 and in every mutator before it
   writes, so the process that left the record is gone. A record of another project folder than the caller's is
   ``project.moved``, and nothing changes (design-v8.7 §1). The record is judged by the OID its tag ref holds, never
@@ -21,12 +22,17 @@ bhn-gp6tx.9) [FI-6, FI-7, C-40].
   record is deleted after benchhand's own locks are unlinked; a tag ref that holds the recorded tag object means
   the version exists, and step 9 runs with the recorded ``disposition``, or, when none is recorded yet, with the
   one an uninterrupted save gives (this benchhand saves tag only: ``detached`` or ``tag_only``). A stray benchhand
-  token of the project in this worktree's ``HEAD.lock`` or ``index.lock`` that no record names is unlinked too.
+  token of the project in this worktree's ``HEAD.lock`` or ``index.lock`` that no record names is unlinked too,
+  once the record's deletion barrier has run again, since the run that deleted it may have died or failed before
+  its B2.
 - **A ref in place is synced again before it counts as done.** The run that wrote the tag, the result or
   ``<W>/head`` may have died, or failed, before that ref's B2, so settling runs B2 again
   (:func:`~benchhand_core.project.refs.sync_ref`) on each one it finds in place before it goes on. A sync or write
   that fails while settling is the refusal (``store.sync_failed`` or ``save.write_failed``), and the record and the
   locks stay for the next open or mutator.
+- **Other worktrees** are read, never settled: :func:`pending_elsewhere` and :func:`result_elsewhere` tell a retry
+  in one worktree of a save that another worktree ran whether that save still waits for its settlement there, or
+  what its stored reply is.
 - **Format dispatch [C-40].** A record whose format this benchhand doesn't read gives ``store.format_unknown``,
   and no file, ref or lock changes."""
 
@@ -56,10 +62,13 @@ from benchhand_core.project.git_locks import HEAD_LOCK, INDEX_LOCK, release_lock
 from benchhand_core.project.pause import pause
 from benchhand_core.project.plan_records import PlanSite, result_ref, utc_now
 from benchhand_core.project.refs import (
+    REF_ROOT,
     RefMovedError,
     RefSyncError,
+    WorktreeState,
     create_ref,
     delete_ref,
+    sync_deleted,
     sync_ref,
     update_ref,
 )
@@ -82,8 +91,10 @@ __all__ = [
     "delete_pending",
     "finish_save",
     "parse_record",
+    "pending_elsewhere",
     "read_pending",
     "read_save_result",
+    "result_elsewhere",
     "settle_pending",
     "skipped",
     "update_pending",
@@ -189,8 +200,12 @@ def _record_commit(site: PlanSite, record: PendingSaveRecord) -> tuple[pygit2.Oi
 
 def write_pending(site: PlanSite, record: PendingSaveRecord, written: list[pygit2.Oid]) -> pygit2.Oid:
     """Create ``<W>/pending-save``, create-only, naming a new commit of ``record``; B1 covers ``written``, the
-    save's own objects, too. A record that is there raises ``pygit2.AlreadyExistsError``; a record, or the result
-    it settles to, past its reader's cap raises :class:`RecordTooLarge`, and nothing is written."""
+    save's own objects, too. A record that is there raises ``pygit2.AlreadyExistsError``; a record, the record step
+    8 rewrites with its disposition, or the result it settles to, past its reader's cap raises
+    :class:`RecordTooLarge`, and no ref is written."""
+    if record.disposition is None:  # step 8 rewrites it with its disposition, after the tag
+        updated = record.model_copy(update={"disposition": decided(record)})
+        _written(updated, "pending-save", "pending-save record", RECORD_CAP)
     _written(
         _result(site, record, record.disposition or decided(record)), "save-result", "save result", RESULT_CAP
     )
@@ -236,9 +251,11 @@ def read_pending(site: PlanSite) -> PendingSave | Finding | None:
 
 
 def read_save_result(site: PlanSite, op_id: str) -> SaveResultRecord | Finding | None:
-    """The stored result of the save ``op_id``, or None when there is none."""
-    name = result_ref(site, op_id)
-    repo = site.store.repo
+    """The stored result of the save ``op_id`` in this worktree, or None when there is none."""
+    return _read_result(site.store.repo, result_ref(site, op_id))
+
+
+def _read_result(repo: pygit2.Repository, name: str) -> SaveResultRecord | Finding | None:
     reference = repo.references.get(name)
     if reference is None:
         return None
@@ -247,6 +264,33 @@ def read_save_result(site: PlanSite, op_id: str) -> SaveResultRecord | Finding |
         return _invalid(name, f"it names no result blob of at most {RESULT_CAP:,} bytes")
     data = repo[reference.target].peel(pygit2.Blob).data
     return parse_record(name, data, _RESULT, "save-result", SaveResultRecord)
+
+
+def result_elsewhere(site: PlanSite, op_id: str) -> SaveResultRecord | None:
+    """The stored result of the save ``op_id`` that another worktree's settlement wrote, read only, or None: a
+    result is the reply of its save whichever worktree reads it. One that can't be read is passed over."""
+    own = result_ref(site, op_id)
+    folder = f"{REF_ROOT}{site.project_id}/results/"
+    for name in site.store.repo.references:
+        if name == own or not (name.startswith(folder) and name.endswith(f"/{op_id}")):
+            continue
+        found = _read_result(site.store.repo, name)
+        if isinstance(found, SaveResultRecord) and found.op_id == op_id:
+            return found
+    return None
+
+
+def pending_elsewhere(site: PlanSite, op_id: str) -> bool:
+    """Whether another worktree's ``<W>/pending-save`` of this project is the save ``op_id``, read only: its version
+    may be published, and only that worktree settles it. A record that can't be read is passed over."""
+    for name in site.store.repo.references:
+        found = WorktreeState.of(name, site.project_id)
+        if found is None or found[1] != "pending-save" or found[0] == site.state:
+            continue
+        record = read_pending(PlanSite(site.store, found[0], site.folder, site.project_path))
+        if isinstance(record, tuple) and record[1].op_id == op_id:
+            return True
+    return False
 
 
 def skipped(disposition: SaveDisposition, branch_never: bool) -> list[Finding]:
@@ -348,7 +392,10 @@ def settle_pending(site: PlanSite) -> list[Finding] | Finding:
         settled = None if pending is None else _settle(site, *pending)
         if isinstance(settled, Finding) and settled.severity == Severity.error:
             return settled
-        for name, held in stray_tokens(site.store.git_dir, site.project_id):
+        strays = stray_tokens(site.store.git_dir, site.project_id)
+        if strays and pending is None:  # the record's delete may have died or failed before its B2
+            sync_deleted(site.store, site.state.ref("pending-save"))
+        for name, held in strays:
             release_lock(site.store.git_dir, name, held)
     except (OSError, pygit2.GitError, RefMovedError, ValueError) as failed:
         return _unsettled(None if pending is None else pending[1], failed)

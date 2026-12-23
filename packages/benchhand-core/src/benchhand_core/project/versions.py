@@ -10,6 +10,13 @@
   ``<project>/.benchhand/version/manifest.json`` whose ``project_id`` is this project's. Any other one is foreign:
   its target has no manifest, or the manifest names another project. A foreign tag stops a save before its commit
   point with ``git.tag_prefix_conflict``, so a second project in the repository must take a prefix of its own.
+- **Overlapping prefixes** (:func:`overlapping`). Tags are one namespace for every project of the repository, so a
+  new tag also conflicts with another project's tag that shares any version prefix with it: ``v10.1.0`` under
+  ``v1`` is ``10.1.0`` under ``v``. The save checks it when it names the tag, and again under the repository's tag
+  publication lock just before it creates the tag.
+- **Another folder.** A tag whose message names this project and whose version holds no manifest in the
+  project's folder now was saved from another folder of the project (:class:`ElsewhereTag`). A save doesn't follow
+  a renamed folder yet, so it refuses rather than start a new version line beside it.
 - **The op_id and the fixed prefix** (:func:`saved_versions`). The annotated tag object's message is the
   ``store/tag-message`` JSON, whose ``op_id`` answers a retried save (§5 Named save, step 1). Every tag of the
   repository is read for it, whatever the prefix is now: a tag whose message names this project and whose commit
@@ -20,17 +27,18 @@
   no pre-release suffix; in v1 a detached save goes on the mainline too.
 
 Every read is bounded: a tag object or a manifest past its cap is read before its bytes are, by its header, and one
-past its cap or that isn't what a save writes is read as damaged, never as the source it should have held; the
-entity documents of one version are capped in number and in bytes, and the save writes none past either cap
-(:data:`DOCUMENTS_BYTES_CAP`). A version is parsed by the suggester's parser, which checks its length first. The
-``<P>/deleted/`` tombstones are read by :mod:`~benchhand_core.project.tombstones`. The ``<P>/retired/`` tag objects
-and the remote tags of the last fetch (M6) aren't written by anything yet; their producers must add their reads to
-the taken-name check before they are enabled."""
+past its cap or that isn't what a save writes is read as damaged, never as the source it should have held. Only
+lightweight facts of each tag are kept: each manifest is judged and dropped, and only the baseline of the version a
+save follows is read whole. The entity documents of one version are capped in number and in bytes, and the save
+writes none past either cap (:data:`DOCUMENTS_BYTES_CAP`). A version is parsed by the suggester's parser, which
+checks its length first. The ``<P>/deleted/`` tombstones are read by :mod:`~benchhand_core.project.tombstones`.
+The ``<P>/retired/`` tag objects and the remote tags of the last fetch (M6) aren't written by anything yet; their
+producers must add their reads to the taken-name check before they are enabled."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -40,6 +48,7 @@ from benchhand_contracts.models.store.tag_message_schema import VersionTagMessag
 from benchhand_contracts.validation import violations
 
 from benchhand_core.project.manifest import ENTITIES_DIR, MANIFEST_FILE, PreviousVersion
+from benchhand_core.project.refs import TAG_MESSAGE_CAP, TAG_OBJECT_CAP
 from benchhand_core.project.suggest import DOCUMENT_CAP_BYTES, Baseline, semver_core
 
 __all__ = [
@@ -47,11 +56,15 @@ __all__ = [
     "DOCUMENTS_CAP",
     "MANIFEST_CAP",
     "TAGS",
+    "TAG_MESSAGE_CAP",
+    "TAG_OBJECT_CAP",
+    "ElsewhereTag",
     "ProjectVersions",
     "SavedVersions",
     "VersionTag",
     "baseline_of",
     "object_header",
+    "overlapping",
     "project_versions",
     "read_manifest",
     "saved_versions",
@@ -64,8 +77,6 @@ _MANIFEST_SCHEMA = "https://benchhand.dev/contracts/store/manifest.schema.json"
 _TAG_MESSAGE_SCHEMA = "https://benchhand.dev/contracts/store/tag-message.schema.json"
 MANIFEST_CAP = 16 * 1024 * 1024
 """Bytes of a manifest read, and written: it lists every source file's sha256."""
-_MESSAGE_CAP = 64 * 1024  # bytes of a tag message read; a message holds four short fields
-_TAG_HEADERS = 4 * 1024  # bytes of a tag object's own lines (object, type, tag, tagger) a read allows
 DOCUMENTS_CAP = 100_000
 """Entity documents read from one version's tree, and written to one."""
 DOCUMENTS_BYTES_CAP = 256 * 1024 * 1024
@@ -91,16 +102,18 @@ def tree_prefix(project_path: str) -> str:
 
 @dataclass(frozen=True)
 class VersionTag:
-    """One tag under the prefix: its name and version, the object its ref names (a tag object, or a commit for a
-    lightweight tag), the commit it peels to, its tag message when it is one a save writes, and its manifest when
-    it is one; ``damaged`` says the manifest names this project and isn't what a save writes."""
+    """One tag under the prefix, as lightweight facts: its name and version, the object its ref names (a tag
+    object, or a commit for a lightweight tag), the commit it peels to, its tag message when it is one a save
+    writes, whether its manifest is one a save writes for this project (``owned``), and whether it names this
+    project and isn't what a save writes (``damaged``). No manifest is kept: :func:`baseline_of` reads the one of
+    the version a save follows."""
 
     name: str
     version: str
     target: pygit2.Oid
     commit: pygit2.Oid | None
     message: VersionTagMessage | None
-    manifest: VersionManifest | None
+    owned: bool
     damaged: bool = False
 
 
@@ -125,15 +138,27 @@ def project_versions(
     foreign: list[VersionTag] = []
     for name in _tag_names(repo, prefix):
         tag = _read_tag(repo, name, prefix, project_id, project_path)
-        (own if tag.manifest is not None or tag.damaged else foreign).append(tag)
+        (own if tag.owned or tag.damaged else foreign).append(tag)
     return ProjectVersions(tuple(own), tuple(foreign))
 
 
 @dataclass(frozen=True)
+class ElsewhereTag:
+    """A tag whose message names this project and whose version holds no manifest in the project's folder now:
+    a version saved from another folder of the project, which a save doesn't follow yet."""
+
+    name: str
+    target: pygit2.Oid
+    op_id: str
+
+
+@dataclass(frozen=True)
 class SavedVersions:
-    """The tags this project's saves wrote, under any prefix, and the prefixes they hold."""
+    """The tags this project's saves wrote, under any prefix, the prefixes they hold, and the tags of this project
+    saved from another folder."""
 
     tags: tuple[VersionTag, ...]
+    elsewhere: tuple[ElsewhereTag, ...] = ()
 
     def with_op_id(self, op_id: str) -> VersionTag | None:
         """This project's version whose tag carries ``op_id``."""
@@ -148,21 +173,42 @@ class SavedVersions:
 def saved_versions(repo: pygit2.Repository, project_id: str, project_path: str) -> SavedVersions:
     """Every tag of the repository that a save of the project ``project_id`` wrote: an annotated tag whose message
     names the project, peeling to a commit that holds the project's manifest of the version the tag's name ends in.
-    The prefix doesn't matter, so neither does an edit of it."""
+    The prefix doesn't matter, so neither does an edit of it. A tag whose message names the project and whose
+    commit holds no manifest at ``project_path`` is one saved from another folder (:class:`ElsewhereTag`). Each
+    manifest is read, judged and dropped in turn."""
     found: list[VersionTag] = []
+    elsewhere: list[ElsewhereTag] = []
     for ref in repo.references.iterator(pygit2.enums.ReferenceFilter.TAGS):
         name = ref.name.removeprefix(TAGS)
         target = ref.resolve().target
         assert isinstance(target, pygit2.Oid)  # a resolved ref names an object
-        message = _tag_message(repo, target)
-        if "/" in name or message is None or message.project_id != project_id:
+        message = None if "/" in name else _tag_message(repo, target)
+        if message is None or message.project_id != project_id:
             continue
-        commit = _peeled(repo, repo.get(target))
-        manifest = None if commit is None else read_manifest(repo, commit, project_path)
+        commit = _peeled(repo, target)
+        document = None if commit is None else _manifest_document(repo, commit, project_path)
+        if document is _MISSING:
+            elsewhere.append(ElsewhereTag(name, target, message.op_id))
+            continue
+        manifest = _valid_manifest(document)
         if manifest is None or manifest.project_id != project_id or not name.endswith(manifest.version):
             continue
-        found.append(VersionTag(name, manifest.version, target, commit, message, manifest))
-    return SavedVersions(tuple(found))
+        found.append(VersionTag(name, manifest.version, target, commit, message, owned=True))
+    return SavedVersions(tuple(found), tuple(elsewhere))
+
+
+def overlapping(repo: pygit2.Repository, tag: str, own: Collection[str]) -> str | None:
+    """A tag of the repository, other than ``tag`` and those in ``own``, that shares a version prefix with ``tag``:
+    for some split of ``tag`` into a prefix and a semver, the other tag is that prefix and a semver too. Prefixes
+    that overlap, such as ``v`` and ``v1`` (``v10.1.0`` is ``v`` and ``10.1.0``), would each read the other
+    project's tags as their own line, so the first such tag is a conflict; None when there is none."""
+    for cut in range(len(tag)):
+        if semver_core(tag[cut:]) is None:
+            continue
+        for name in _tag_names(repo, tag[:cut]):
+            if name != tag and name not in own:
+                return name
+    return None
 
 
 def _tag_names(repo: pygit2.Repository, prefix: str) -> Iterator[str]:
@@ -178,27 +224,33 @@ def _read_tag(
     target = repo.references[f"{TAGS}{name}"].resolve().target
     assert isinstance(target, pygit2.Oid)  # a resolved ref names an object
     message = _tag_message(repo, target)
-    commit = _peeled(repo, repo.get(target))
+    commit = _peeled(repo, target)
     document = None if commit is None else _manifest_document(repo, commit, project_path)
-    manifest, damaged = _manifest(document, project_id)
-    return VersionTag(name, name[len(prefix) :], target, commit, message, manifest, damaged)
+    owned, damaged = _judged(document, project_id)
+    return VersionTag(name, name[len(prefix) :], target, commit, message, owned, damaged)
 
 
-def _peeled(repo: pygit2.Repository, found: object) -> pygit2.Oid | None:
-    if isinstance(found, pygit2.Tag):
-        found = repo.get(found.target)
-    return found.id if isinstance(found, pygit2.Commit) else None
+def _peeled(repo: pygit2.Repository, target: pygit2.Oid) -> pygit2.Oid | None:
+    """The commit the object ``target`` is, or that the tag object ``target`` names; None for anything else. A tag
+    object past :data:`TAG_OBJECT_CAP` is judged by its header and never read."""
+    kind, size = object_header(repo, target)
+    found: object = target
+    if kind == pygit2.enums.ObjectType.TAG:
+        tag = repo.get(target) if size <= TAG_OBJECT_CAP else None
+        found = tag.target if isinstance(tag, pygit2.Tag) else None
+        kind, _ = object_header(repo, found)
+    return found if kind == pygit2.enums.ObjectType.COMMIT and isinstance(found, pygit2.Oid) else None
 
 
 def _tag_message(repo: pygit2.Repository, target: pygit2.Oid) -> VersionTagMessage | None:
     """The ``store/tag-message`` of the annotated tag object ``target``, or None: a tag object past its cap is
     judged by its header and never read."""
     kind, size = object_header(repo, target)
-    if kind != pygit2.enums.ObjectType.TAG or size > _MESSAGE_CAP + _TAG_HEADERS:
+    if kind != pygit2.enums.ObjectType.TAG or size > TAG_OBJECT_CAP:
         return None
     tag = repo.get(target)
     raw = (tag.raw_message or b"") if isinstance(tag, pygit2.Tag) else b""
-    if len(raw) > _MESSAGE_CAP:
+    if len(raw) > TAG_MESSAGE_CAP:
         return None
     document = _json(raw)
     if not isinstance(document, dict) or violations(_TAG_MESSAGE_SCHEMA, document):
@@ -206,12 +258,17 @@ def _tag_message(repo: pygit2.Repository, target: pygit2.Oid) -> VersionTagMessa
     return VersionTagMessage.model_validate(document)
 
 
+_MISSING = object()  # a version tree that holds no manifest at the project's folder
+
+
 def _manifest_document(repo: pygit2.Repository, commit: pygit2.Oid, project_path: str) -> Any:
+    """The JSON of the manifest that ``commit`` holds at ``project_path``, read bounded: ``_MISSING`` when there is
+    no entry there, ``{"oversized": True}`` past :data:`MANIFEST_CAP`, and None for one that isn't a JSON blob."""
     tree = repo[commit].peel(pygit2.Tree)
     try:
         entry = tree[tree_prefix(project_path) + MANIFEST_FILE]
     except KeyError:
-        return None
+        return _MISSING
     kind, size = object_header(repo, entry.id)
     if kind != pygit2.enums.ObjectType.BLOB:
         return None
@@ -223,7 +280,10 @@ def _manifest_document(repo: pygit2.Repository, commit: pygit2.Oid, project_path
 def read_manifest(repo: pygit2.Repository, commit: pygit2.Oid, project_path: str) -> VersionManifest | None:
     """The manifest the version commit ``commit`` holds for the project at ``project_path``, when it is one a save
     writes; None otherwise."""
-    document = _manifest_document(repo, commit, project_path)
+    return _valid_manifest(_manifest_document(repo, commit, project_path))
+
+
+def _valid_manifest(document: Any) -> VersionManifest | None:
     if (
         not isinstance(document, dict)
         or document.get("oversized") is True
@@ -233,17 +293,18 @@ def read_manifest(repo: pygit2.Repository, commit: pygit2.Oid, project_path: str
     return VersionManifest.model_validate(document)
 
 
-def _manifest(document: Any, project_id: str) -> tuple[VersionManifest | None, bool]:
-    """The manifest a save wrote for ``project_id``, or None; and whether it names this project and is damaged."""
+def _judged(document: Any, project_id: str) -> tuple[bool, bool]:
+    """Whether ``document`` is a manifest a save wrote for ``project_id``, and whether it names this project and is
+    damaged."""
     if not isinstance(document, dict):
-        return None, False
+        return False, False
     if document.get("oversized") is True:
-        return None, True
+        return False, True
     if document.get("project_id") != project_id:
-        return None, False
+        return False, False
     if violations(_MANIFEST_SCHEMA, document):
-        return None, True
-    return VersionManifest.model_validate(document), False
+        return False, True
+    return True, False
 
 
 def _json(data: bytes) -> Any:
@@ -258,13 +319,14 @@ def baseline_of(
 ) -> tuple[Baseline, PreviousVersion] | None:
     """The suggester's baseline and the manifest's line edge of the version ``tag``, read bounded from its tree; None
     when its tree isn't what a save writes."""
-    if tag.manifest is None or tag.commit is None:
+    manifest = None if not tag.owned or tag.commit is None else read_manifest(repo, tag.commit, project_path)
+    if manifest is None or tag.commit is None:
         return None
     documents = _documents(repo, tag.commit, project_path)
     if documents is None:
         return None
-    edge = LineEdge(version=tag.manifest.version, version_commit=str(tag.commit))
-    return Baseline.of(tag.manifest, documents), PreviousVersion(edge, tag.manifest.parts)
+    edge = LineEdge(version=manifest.version, version_commit=str(tag.commit))
+    return Baseline.of(manifest, documents), PreviousVersion(edge, manifest.parts)
 
 
 def _documents(repo: pygit2.Repository, commit: pygit2.Oid, project_path: str) -> dict[str, bytes] | None:

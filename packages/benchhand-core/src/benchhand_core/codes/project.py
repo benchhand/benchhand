@@ -22,5 +22,6 @@ CODES: Mapping[str, str] = {
     "project.old_layout": "the folder holds the prototype's layout, design/ or .benchhand/sealed/, which benchhand no longer opens, so nothing is written",
     "project.pending_recovery": "benchhand.toml is missing while this worktree's location ref names the folder: init is refused, and an open goes on only once a recovered write put the file back",
     "project.session_bound": "the session keeps its project, so another folder isn't opened in it",
+    "project.stale_open": "the folder a handle opened is in another worktree or at another path in its worktree now, such as after git worktree move and a new worktree at the old path, so nothing is written; open the folder again",
     "project.worktree_id_invalid": "the worktree's id file holds no worktree id",
 }

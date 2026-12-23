@@ -29,9 +29,10 @@ from benchhand_core.project import capture, entities, git_locks, named_save, pen
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.named_save import SaveRequest, save_version
+from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.project.version_tree import gitignore_bytes
-from git_support import plain_git
+from git_support import git, plain_git
 
 from .save_support import (
     World,
@@ -44,6 +45,7 @@ from .save_support import (
     tags,
     tokens,
     tree_entry,
+    two_projects,
     usable,
     worktree_files,
     world,
@@ -616,10 +618,24 @@ def _failing_lock_sync(monkeypatch: pytest.MonkeyPatch, failure: OSError) -> Cal
     return lambda: None
 
 
+def _failing_lock_temporary(monkeypatch: pytest.MonkeyPatch, failure: OSError) -> Callable[[], None]:
+    """A removal of the lock's temporary name, right after its ``link()``, that fails."""
+    unlink = Path.unlink
+
+    def failing(self: Path, missing_ok: bool = False) -> None:
+        if self.parent.name == "benchhand" and self.name.startswith("HEAD.lock-") and self.suffix == ".tmp":
+            raise failure
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", failing)
+    return lambda: None
+
+
 _ENOSPC = OSError(errno.ENOSPC, "No space left on device")
 _EIO = OSError(errno.EIO, "Input/output error")
 _BEFORE = [
     ("lock-sync-eio", _failing_lock_sync, _EIO, None),
+    ("lock-temporary-eio", _failing_lock_temporary, _EIO, None),
     ("source-blob-enospc", _failing_blob, _ENOSPC, "capture.started"),
     ("project-view-enospc", _failing_view, _ENOSPC, "checkout.checked"),
 ]
@@ -830,3 +846,324 @@ def test_the_machine_library_is_read_before_the_project_lock(
     monkeypatch.setattr(named_save, "hold_store_lock", hold_store_lock)
     saved(bracket.save())
     assert events == ["library", "project lock"]
+
+
+# --- review fixes of #1049, round 2 ------------------------------------------------------------------------------
+
+
+def _state(root: Path) -> str:
+    """Every benchhand ref of the repository and the object it names."""
+    return git(root, "for-each-ref", "--format=%(refname) %(objectname)", "refs/benchhand/")
+
+
+def test_a_sparse_checkout_that_finishes_between_the_site_check_and_the_pin_publishes_nothing(
+    bracket: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pin's own sparse check: a ``git sparse-checkout`` that ends after step 0 and before ``HEAD.lock`` is in
+    the index the pin records, so the capture never reads the hidden part as deleted."""
+    opened = bracket.open()
+    first = saved(save_version(opened, SaveRequest("first", new_ulid(), library=bracket.library)))
+    state = _state(bracket.root)
+    take = named_save.take_lock
+
+    def sparse_then_take(git_dir: Path, name: str, held: bytes) -> bool:
+        bracket.git("sparse-checkout", "set", "--no-cone", "/*", "!/parts/")
+        return take(git_dir, name, held)
+
+    monkeypatch.setattr(named_save, "take_lock", sparse_then_take)
+    refused = stopped(save_version(opened, SaveRequest("second", new_ulid(), library=bracket.library)))
+    assert not (bracket.folder / "parts").exists()
+    assert (refused.finding.code, refused.published) == ("git.sparse_checkout", False)
+    assert (tags(bracket.root), _state(bracket.root)) == ([first.tag], state)
+    assert (pending(bracket.root), tokens(bracket.root)) == ([], [])
+
+
+def test_a_handle_of_a_worktree_moved_away_gives_stale_open_and_writes_no_worktrees_state(
+    tmp_path: Path,
+) -> None:
+    """A handle outlives ``git worktree move``: with a new worktree at the old path, the handle's folder is that
+    worktree's, whose id isn't the handle's, so the save writes neither worktree's state."""
+    bracket = world(tmp_path)
+    linked = tmp_path / "linked"
+    bracket.git("worktree", "add", "-q", "-b", "side", str(linked))
+    handle = open_project(linked)
+    assert isinstance(handle, Opened)
+    first = saved(save_version(handle, SaveRequest("first", new_ulid(), library=bracket.library)))
+    bracket.git("worktree", "move", str(linked), str(tmp_path / "moved"))
+    bracket.git("worktree", "add", "-q", "-b", "other", str(linked))
+    assert isinstance(open_project(linked), Opened)
+    (linked / "spec.md").write_text("A bracket, edited in the new worktree.\n")
+    state = _state(bracket.root)
+    refused = stopped(save_version(handle, SaveRequest("second", new_ulid(), library=bracket.library)))
+    assert (refused.finding.code, refused.published) == ("project.stale_open", False)
+    assert (tags(bracket.root), _state(bracket.root)) == ([first.tag], state)
+    git_dirs = sorted((bracket.root / ".git" / "worktrees").iterdir())
+    assert [
+        name for folder in git_dirs for name in ("HEAD.lock", "index.lock") if (folder / name).exists()
+    ] == []
+
+
+def test_a_refusal_takes_no_draft_of_a_capture_that_names_another_project(bracket: World) -> None:
+    """A captured ``benchhand.toml`` that parses and names another project id is ``project.changed`` before the
+    refusal of an invalid file would draft that project's bytes into this one's state."""
+    opened = bracket.open()
+    config = bracket.folder / "benchhand.toml"
+    config.write_text(config.read_text().replace(opened.project_id, new_ulid()))
+    (bracket.folder / "materials.toml").write_text("[petg\n")
+    state = _state(bracket.root)
+    refused = stopped(save_version(opened, SaveRequest("a save", new_ulid(), library=bracket.library)))
+    assert (refused.finding.code, refused.draft, refused.published) == ("project.changed", None, False)
+    assert _state(bracket.root) == state
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
+
+
+def test_a_record_that_passes_its_cap_until_step_8_adds_its_disposition_is_refused_before_the_tag(
+    bracket: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The writer checks the record step 8 rewrites as well as the one step 6 writes: with the cap between their
+    sizes, no tag is published that no settlement could finish."""
+    site = bracket.site()
+    sizes: dict[str, int] = {}
+
+    def measure() -> None:
+        found = pending_save.read_pending(site)
+        assert isinstance(found, tuple)
+        record = found[1]
+        updated = record.model_copy(update={"disposition": pending_save.decided(record)})
+        sizes.update(initial=len(pending_save._dump(record)), updated=len(pending_save._dump(updated)))  # noqa: SLF001
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    op_id = new_ulid()
+    with _at("step6.recorded", measure):
+        assert stopped(bracket.save(op_id=op_id)).published is False
+    assert sizes["initial"] < sizes["updated"]
+    monkeypatch.setattr(pending_save, "RECORD_CAP", (sizes["initial"] + sizes["updated"]) // 2)
+    refused = stopped(bracket.save(op_id=op_id))
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.too_large",
+        "pending-save record",
+        False,
+    )
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
+
+
+def test_a_tag_object_past_its_readers_cap_with_its_tagger_line_is_refused_before_the_tag(
+    bracket: World,
+) -> None:
+    """A long configured identity makes a tag object the tag reader ignores; the writer refuses it."""
+    bracket.git("config", "user.name", "n" * (70 * 1024))
+    refused = stopped(bracket.save())
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.too_large",
+        "tag object",
+        False,
+    )
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
+    assert usable(bracket.root)
+
+
+def _is_tag(path: str) -> bool:
+    return path.endswith("/refs/tags/v0.1.0")
+
+
+def _is_result(path: str) -> bool:
+    return "/results/" in path
+
+
+def _is_head(path: str) -> bool:
+    return path.endswith("/head") and "/refs/benchhand/" in path
+
+
+def _failing_sync(monkeypatch: pytest.MonkeyPatch, failing: Callable[[str], bool]) -> dict[str, bool]:
+    """A ref sync that fails on each path ``failing`` names while the returned switch is on."""
+    fault = {"on": True}
+    synced = refs.sync_file
+
+    def sync_file(path: Path) -> None:
+        if fault["on"] and failing(path.as_posix()):
+            raise OSError(errno.EIO, "Input/output error")
+        synced(path)
+
+    monkeypatch.setattr(refs, "sync_file", sync_file)
+    return fault
+
+
+@pytest.mark.parametrize("failing", [_is_tag, _is_result, _is_head], ids=["tag", "result", "head"])
+def test_a_retry_while_the_settlement_keeps_failing_says_the_version_is_published(
+    bracket: World, monkeypatch: pytest.MonkeyPatch, failing: Callable[[str], bool]
+) -> None:
+    _failing_sync(monkeypatch, failing)
+    opened = bracket.open()
+    op_id = new_ulid()
+    kept = stopped(save_version(opened, SaveRequest("a save", op_id, library=bracket.library)))
+    again = stopped(save_version(opened, SaveRequest("a save", op_id, library=bracket.library)))
+    assert (kept.published, again.finding.code, again.published) == (True, "store.sync_failed", True)
+    assert tags(bracket.root) == ["v0.1.0"]
+
+
+def _linked(bracket: World, tmp_path: Path) -> Opened:
+    """The project opened in a linked worktree of its repository."""
+    linked = tmp_path / "linked"
+    bracket.git("worktree", "add", "-q", "-b", "side", str(linked))
+    opened = open_project(linked)
+    assert isinstance(opened, Opened)
+    return opened
+
+
+def test_a_retry_in_another_worktree_while_the_origin_settles_says_the_version_is_published(
+    bracket: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The origin's result sync keeps failing; the linked worktree's retry neither credits the tag as done nor
+    settles the origin's record."""
+    _failing_sync(monkeypatch, _is_result)
+    linked = _linked(bracket, tmp_path)
+    op_id = new_ulid()
+    assert stopped(bracket.save(op_id=op_id)).published
+    state = _state(bracket.root)
+    again = stopped(save_version(linked, SaveRequest("a save", op_id, library=bracket.library)))
+    assert (again.finding.code, again.finding.subject, again.published) == (
+        "save.pending_elsewhere",
+        "v0.1.0",
+        True,
+    )
+    assert (_state(bracket.root), len(pending(bracket.root)), locks(bracket.root)) == (
+        state,
+        1,
+        ["HEAD.lock"],
+    )
+
+
+def test_a_retry_in_another_worktree_after_the_origin_settled_gives_the_origins_stored_reply(
+    bracket: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fault = _failing_sync(monkeypatch, _is_result)
+    linked = _linked(bracket, tmp_path)
+    op_id = new_ulid()
+    assert stopped(bracket.save(op_id=op_id)).published
+    fault["on"] = False
+    bracket.open()  # the origin settles its save
+    again = saved(save_version(linked, SaveRequest("a save", op_id, library=bracket.library)))
+    assert (again.retried, again.tag, codes(again)) == (True, "v0.1.0", ["git.branch_skipped"])
+
+
+def test_a_save_in_another_worktree_after_a_tag_whose_sync_failed_is_refused(
+    bracket: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The version a save follows is synced again first, so a fresh save never builds on a tag that may not be on
+    disk."""
+    _failing_sync(monkeypatch, _is_tag)
+    linked = _linked(bracket, tmp_path)
+    assert stopped(bracket.save()).published
+    (Path(linked.folder) / "spec.md").write_text("A bracket, changed.\n")
+    refused = stopped(save_version(linked, SaveRequest("next", new_ulid(), library=bracket.library)))
+    assert (refused.finding.code, refused.published) == ("store.sync_failed", False)
+    assert tags(bracket.root) == ["v0.1.0"]
+
+
+def test_a_first_save_under_a_prefix_that_overlaps_another_projects_tags_is_refused(tmp_path: Path) -> None:
+    """``v10.1.0`` under ``v1`` is ``10.1.0`` under ``v``, so B's first tag would join A's version line."""
+    a, b = two_projects(tmp_path, "v1")
+    saved(a.save())
+    refused = stopped(b.save())
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "git.tag_prefix_conflict",
+        "v0.1.0",
+        False,
+    )
+    assert tags(a.root) == ["v0.1.0"]
+    (a.folder / "spec.md").write_text("A bracket, changed.\n")
+    assert saved(a.save()).tag == "v0.1.1"
+
+
+def test_a_tracked_submodule_under_a_source_glob_keeps_its_h0_entry(bracket: World) -> None:
+    """The walk never enters a nested repository, so H0's git link is neither captured nor recorded absent."""
+    vendor = bracket.folder / "assets" / "vendor"
+    vendor.mkdir(parents=True)
+    git(vendor, "init", "-q", "-b", "main")
+    (vendor / "lib.txt").write_text("vendored\n")
+    git(vendor, "add", "-A")
+    git(vendor, "commit", "-qm", "vendor")
+    (bracket.folder / "assets" / "logo.txt").write_text("a logo\n")
+    bracket.git("add", "-A")
+    bracket.git("commit", "-qm", "vendor")
+    repo = pygit2.Repository(str(bracket.root))
+    h0 = bracket.git("rev-parse", "HEAD")
+    link = tree_entry(repo, h0, "assets/vendor")
+    assert link is not None and link[1] == pygit2.enums.FileMode.COMMIT
+    version = saved(bracket.save())
+    assert tree_entry(repo, str(version.version_commit), "assets/vendor") == link
+    assert tree_entry(repo, str(version.version_commit), "assets/logo.txt") is not None
+
+
+def test_a_retry_of_a_later_save_gives_the_suggestion_the_save_gave(bracket: World) -> None:
+    """A save after a source edit records reasons that aren't ambiguous, and its notes go in the findings, so the
+    retry's suggestion is the save's."""
+    saved(bracket.save())
+    (bracket.folder / "spec.md").write_text("A bracket, changed.\n")
+    op_id = new_ulid()
+    second = saved(bracket.save(op_id=op_id))
+    again = saved(bracket.save(op_id=op_id))
+    assert (second.version, again.retried) == ("0.1.1", True)
+    assert again.suggestion == second.suggestion
+    assert "semver.capability_not_assessed" in codes(second)
+    assert codes(again) == codes(second)
+
+
+def test_a_version_saved_from_the_projects_old_folder_starts_no_new_line_in_its_new_one(
+    tmp_path: Path,
+) -> None:
+    """Design §1: history follows the project id. A branch that renamed the folder, and a prefix edit, give
+    ``save.saved_elsewhere``, not a first version under the new prefix; a retry of the old save still gets its
+    reply."""
+    bracket = world(tmp_path, subfolder="hw/a")
+    op_id = new_ulid()
+    first = saved(bracket.save(op_id=op_id))
+    linked = tmp_path / "linked"
+    bracket.git("worktree", "add", "-q", "-b", "renamed", str(linked))
+    git(linked, "mv", "hw/a", "hw/b")
+    git(linked, "commit", "-qm", "rename")
+    moved = open_project(linked / "hw" / "b", adopt_repository=True)
+    assert isinstance(moved, Opened)
+    config = moved.folder / "benchhand.toml"
+    config.write_text(config.read_text() + '\n[git]\ntag_prefix = "r"\n')
+    refused = stopped(save_version(moved, SaveRequest("a save", new_ulid(), library=bracket.library)))
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.saved_elsewhere",
+        "v0.1.0",
+        False,
+    )
+    assert tags(bracket.root) == ["v0.1.0"]
+    again = saved(save_version(moved, SaveRequest("a save", op_id, library=bracket.library)))
+    assert (again.retried, again.tag_object) == (True, first.tag_object)
+
+
+def test_a_tombstone_reserves_only_its_own_version(bracket: World) -> None:
+    opened = bracket.open()
+    repo = pygit2.Repository(str(bracket.root))
+    tombstone = {
+        "format": "benchhand.tombstone/1",
+        "version": "0.1.0",
+        "tag_object": "1" * 40,
+        "version_commit": "2" * 40,
+        "build_commit": None,
+        "deleted_at": "2026-12-23T10:00:00Z",
+        "previous": None,
+        "merged": None,
+    }
+    blob = repo.create_blob(json.dumps(tombstone).encode())
+    repo.references.create(f"refs/benchhand/{opened.project_id}/deleted/{'1' * 40}", blob)
+    version = saved(save_version(opened, SaveRequest("a save", new_ulid(), "0.2.0", library=bracket.library)))
+    assert (version.tag, tags(bracket.root)) == ("v0.2.0", ["v0.2.0"])
+
+
+def test_project_files_past_their_aggregate_cap_are_refused_before_any_is_parsed(
+    bracket: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(named_save, "PROJECT_FILES_CAP", 64)
+    refused = stopped(bracket.save())
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.too_large",
+        "project files",
+        False,
+    )
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])

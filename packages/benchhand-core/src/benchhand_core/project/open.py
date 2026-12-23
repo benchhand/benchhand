@@ -94,11 +94,14 @@ __all__ = [
     "OLD_LAYOUT",
     "PENDING_RECOVERY",
     "SPARSE_CHECKOUT",
+    "STALE_OPEN",
     "Opened",
     "Refused",
+    "handle_site",
     "inspect_project",
     "open_project",
     "recheck_site",
+    "sparse_refusal",
 ]
 
 OLD_LAYOUT = "project.old_layout"
@@ -110,6 +113,7 @@ NOT_OPENED = "project.not_opened"
 FOLDER_MISSING = "project.folder_missing"
 LOCATION_AMBIGUOUS = "project.location_ambiguous"
 SPARSE_CHECKOUT = "git.sparse_checkout"
+STALE_OPEN = "project.stale_open"
 ENCLOSING_REPO = "git.enclosing_repo"
 
 OLD_LAYOUT_MARKERS = ("design", ".benchhand/sealed")
@@ -215,7 +219,16 @@ def _unrecordable(store: Store | None, project_path: str) -> Refused | None:
     keeps out of this worktree (design-v8.7 §1), refused before anything is written."""
     if (invalid := stores.check_location(project_path)) is not None:
         return Refused(invalid)
-    hidden = [] if store is None else stores.sparse_hidden(store, project_path)
+    hidden = None if store is None else sparse_refusal(store, project_path)
+    return None if hidden is None else Refused(hidden)
+
+
+def sparse_refusal(store: Store, project_path: str) -> Finding | None:
+    """``git.sparse_checkout`` when sparse checkout keeps a tracked path of the folder ``project_path`` out of this
+    worktree, read from the config and the index on disk now (design-v8.7 §1); None when it keeps none. A named
+    save runs it again once its pin has recorded the index, so a ``git sparse-checkout`` that finished since the
+    first check is caught."""
+    hidden = stores.sparse_hidden(store, project_path)
     if not hidden:
         return None
     message = (
@@ -223,7 +236,35 @@ def _unrecordable(store: Store | None, project_path: str) -> Refused | None:
         "worktree, so benchhand would see the project's source as deleted; widen the sparse checkout to the whole "
         "folder, or turn it off"
     )
-    return Refused(_finding(SPARSE_CHECKOUT, message, subject="repository"))
+    return _finding(SPARSE_CHECKOUT, message, subject="repository")
+
+
+def handle_site(opened: Opened) -> PlanSite | Finding:
+    """The site of the handle ``opened`` as its folder's repository names it now, for a mutator: the repository
+    found again, and this worktree's id and the folder's path in it read again. A handle outlives its open, and a
+    ``git worktree move`` followed by a new worktree at the old path leaves the folder in another worktree, whose
+    state isn't the handle's. A folder no longer in a repository's worktree, another worktree id, or another path
+    in the worktree is ``project.stale_open``, before any lock or write; the state is built from the id read now,
+    never the handle's."""
+    store = stores.find_store(opened.folder) if opened.folder.is_dir() else None
+    if not isinstance(store, Store):
+        return _stale(opened, "isn't in the repository's worktree it was opened in any more")
+    current = stores.read_worktree_id(store)
+    if isinstance(current, Finding):
+        return current
+    project_path = _project_path(opened.folder, store)
+    if current is None or current != opened.worktree_id:
+        return _stale(
+            opened, "is in another worktree now, such as one added at the path of a worktree moved away"
+        )
+    if not isinstance(project_path, str) or project_path != opened.project_path:
+        return _stale(opened, "lies at another path in its worktree now")
+    return PlanSite(store, WorktreeState(opened.project_id, current), opened.folder, opened.project_path)
+
+
+def _stale(opened: Opened, why: str) -> Finding:
+    message = f"the folder this handle opened, {opened.folder}, {why}, so nothing was written; open the folder again"
+    return _finding(STALE_OPEN, message)
 
 
 def recheck_site(store: Store, opened: Opened) -> Finding | None:
