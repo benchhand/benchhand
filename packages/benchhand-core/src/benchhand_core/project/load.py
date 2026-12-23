@@ -203,7 +203,7 @@ def _violation_finding(
     positions: dict[KeyPath, Position],
     line_offset: int,
 ) -> Finding:
-    found = locate(positions, _key_path(document, violation.pointer))
+    found = locate(positions, key_path(document, violation.pointer))
     return error(
         RECORD_SCHEMA,
         path,
@@ -226,7 +226,7 @@ def _model_findings(path: str, refusal: ValidationError) -> tuple[Finding, ...]:
     )
 
 
-def _key_path(document: Any, json_pointer: str) -> KeyPath:
+def key_path(document: Any, json_pointer: str) -> KeyPath:
     """The key path in ``document`` of ``json_pointer``: an index where the document holds a list, else a key. It
     stops at the last step the document has."""
     steps: list[str | int] = []

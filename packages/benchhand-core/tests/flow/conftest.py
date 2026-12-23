@@ -35,6 +35,17 @@ PROTOTYPE_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "prototype-412b5d9
 HYBRID_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "hybrid" / "flow.yaml"
 LAMP_ARM_HW = REPOSITORY / "reference" / "examples" / "lamp-arm" / "hw"
 
+# The packaged scope of each slot the gate machinery's tests check on the real host (spec 002; deleted with it in M5.7e).
+SCOPES = {
+    ScopeSlot.gate_requirement: "flow.gate",
+    ScopeSlot.edge_guard: "flow.edge",
+    ScopeSlot.void_scope: "flow.void_scope",
+    ScopeSlot.approval_scope_selector: "flow.reapproval_scope",
+}
+# FR-070: no open major finding on the version, fail-closed until the findings are built.
+OPEN_MAJOR_FREE = (
+    'has(version.findings) && !version.findings.items.exists(f, f.status == "open" && f.severity == "major")'
+)
 _ACTIVATION = "https://benchhand.dev/contracts/flow/activation.schema.json"
 _BUNDLE = "https://benchhand.dev/contracts/cel/bundle.schema.json"
 _SLOT_MODELS = {
@@ -79,19 +90,6 @@ class SyntaxOnlyCel:
             return program.eval(data={}).plain_value()
         except RuntimeError:
             return None
-
-
-class TypedCel(SyntaxOnlyCel):
-    """The stand-in, with the type checker's answer for named expressions: the issues it would find, or the
-    output type it would give. A test double for what spec 002's host adapter types (bead `bhn-fl87`)."""
-
-    def __init__(self, answers: Mapping[str, CelCheck]) -> None:
-        super().__init__()
-        self.answers = dict(answers)
-
-    def check(self, scope: ScopeSlot, expression: str) -> CelCheck:
-        checked = super().check(scope, expression)
-        return self.answers.get(expression, checked)
 
 
 def flow_source(folder: Path) -> bytes:

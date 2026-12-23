@@ -78,7 +78,7 @@ from benchhand_core.flow.boundary import (
     WriteOutcome,
     WriteSession,
 )
-from benchhand_core.flow.definition import Flow, RuleListKind
+from benchhand_core.flow.definition import RuleListKind
 from benchhand_core.flow.files import (
     FileOverBoundError,
     FlowFileError,
@@ -94,10 +94,11 @@ from benchhand_core.flow.findings import (
     RELAXATION_NOT_APPROVING,
     RELAXATION_UNCITED,
 )
-from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, file_bound, over_byte_bound, too_many
-from benchhand_core.flow.loader import COMMITMENT_GATES
+from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, over_byte_bound, too_many
 from benchhand_core.flow.merge import Evaluate, merge_rule_lists
 from benchhand_core.flow.records import error_findings
+from benchhand_core.gateflow.bounds import file_bound
+from benchhand_core.gateflow.definition import COMMITMENT_GATES, Flow
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.finding import error, pointer, warning

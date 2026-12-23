@@ -102,6 +102,7 @@ SLOT_OUTPUT_TYPES: Mapping[ScopeSlot, str] = MappingProxyType(
         ScopeSlot.stage_check: "bool",
         ScopeSlot.approval_scope_selector: "bool",
         ScopeSlot.design_parameters: "bool",
+        ScopeSlot.flow_condition: "bool",
         ScopeSlot.checks_by_iteration: "list(string)",
         ScopeSlot.rigor: "list(string)",
         ScopeSlot.dispatch: "string",

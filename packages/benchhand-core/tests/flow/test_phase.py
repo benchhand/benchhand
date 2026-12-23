@@ -16,10 +16,11 @@ from benchhand_contracts.models.flow.activation_schema import CommitmentFacts
 from benchhand_contracts.models.flow.flow_schema import FlowPhaseView
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
-from benchhand_core.flow.definition import Flow
-from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.phase import VIEW_DOCUMENTS, phase_of
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record import documents
+
+from flow.legacy_loader import load_flow
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
 

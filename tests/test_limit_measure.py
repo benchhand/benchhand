@@ -159,7 +159,7 @@ def test_the_shipped_flows_are_timed_by_their_own_bytes(monkeypatch: pytest.Monk
     seen: list[tuple[str, bytes]] = []
     monkeypatch.setattr(measure, "file_bound", lambda name, raw: seen.append((name, raw)))
     folder = files("benchhand_core") / "flow" / "data"
-    names = ["flow.yaml", "hybrid.yaml", "hybrid-2.yaml"]
+    names = ["flow.toml"]
 
     timed = shipped_flows()
 

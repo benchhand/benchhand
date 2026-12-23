@@ -11,6 +11,9 @@ import "../record/product.tsp";
 import "../record/bundle-manifest.tsp";
 import "../record/manufacturing-findings.tsp";
 import "../record/part.tsp";
+import "../project/decision.tsp";
+import "../project/flow.tsp";
+import "../project/requirements.tsp";
 
 using TypeSpec.JsonSchema;
 using Flow.Flow;
@@ -22,7 +25,7 @@ namespace Flow.Activation;
 /** Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, "Structural scopes"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs */
 @summary("benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional")
 @id("https://benchhand.dev/contracts/flow/activation.schema.json")
-@extension("x-version", "0.10.0")
+@extension("x-version", "0.11.0")
 @extension("x-status", "provisional")
 union Activation {
   unknown,
@@ -713,6 +716,136 @@ model DesignParameterFacts {
   parameters: Record<Records.Part.parameter_spec>;
 }
 
+/** What a condition of flow.toml sees (design-v8.7 §5 Flow graph). The loader checks each `[[transitions.when]]` cel against it, and the advisory engine builds one for each evaluation from the current capture, the newest version on the line and its build. version and build are left out of the activation until they exist, and a condition that reads one then evaluates to unknown, never true (constitution V): the host gives no value, and a caller reads none as unmet. A list is a field of a message, never a scope variable, and a map sits in a message too (spec 002, cel.profile.unknown_type) */
+model FlowConditionActivation {
+  /** The flow's current stage */
+  stage: FlowStageFacts;
+
+  /** The entities of the current capture */
+  record: FlowRecordFacts;
+
+  /** The newest version on the line and its save checks. Absent before the first named save */
+  version?: FlowVersionFacts;
+
+  /** That version's build checks. Absent until a build of it exists */
+  build?: FlowBuildFacts;
+
+  /** Each requirement, as the release reads it */
+  requirements: FlowRequirementResults;
+
+  /** The decisions, each with its status as read (design-v8.7 §5 Decisions): an accepted or rejected decision without its matching approval reads as proposed */
+  decisions: FlowDecisions;
+
+  /** The output of each rule list that flow.toml names under [rules], by the list's name */
+  rules: FlowRuleOutputs;
+}
+
+/** The current stage: its id, and its place in the flow's order from 0 */
+model FlowStageFacts {
+  id: global.Project.Flow.FlowName;
+
+  @minValue(0)
+  index: int32;
+}
+
+/** What the current capture holds, by entity kind */
+model FlowRecordFacts {
+  /** The ids of the requirements in requirements.toml */
+  requirements: global.Project.Requirements.ProjectRequirementId[];
+
+  /** The ids of the interfaces in interfaces.toml */
+  interfaces: string[];
+
+  /** The part numbers of the parts under parts/ */
+  parts: string[];
+}
+
+/** The newest version on the line */
+model FlowVersionFacts {
+  /** The version's name, such as v1.2.0 */
+  name: string;
+
+  /** The results of the save's checks, one for each (check, subject) pair the save expected */
+  save_checks: FlowCheckResult[];
+}
+
+/** The build of the newest version */
+model FlowBuildFacts {
+  /** The results of the build's checks, one for each (check, subject) pair the build expected */
+  checks: FlowCheckResult[];
+}
+
+/** One check result (design-v8.7 §2 Check results) */
+model FlowCheckResult {
+  /** The registry's check id, such as readback or fdm.enclosure */
+  check: Common.Check.check_id;
+
+  /** What the check judged, such as a part number */
+  subject: string;
+
+  status: FlowCheckStatus;
+}
+
+/** A check result's status. not_applicable counts only where the registry declares the check inapplicable to its subject */
+union FlowCheckStatus {
+  "pass",
+  "fail",
+  "warn",
+  "unknown",
+  "not_applicable",
+}
+
+/** The requirements. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list */
+model FlowRequirementResults {
+  items: FlowRequirementResult[];
+}
+
+/** One requirement and whether the build meets it */
+model FlowRequirementResult {
+  id: global.Project.Requirements.ProjectRequirementId;
+  priority: global.Project.Requirements.ProjectRequirementPriority;
+
+  /** What requirements_met reads: met, not_met, or unknown when no check measured it */
+  outcome: FlowRequirementOutcome;
+}
+
+/** Whether a requirement is met, as the release reads it */
+union FlowRequirementOutcome {
+  "met",
+  "not_met",
+  "unknown",
+}
+
+/** The decisions. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list */
+model FlowDecisions {
+  items: FlowDecisionResult[];
+}
+
+/** One decision, with the status it reads as */
+model FlowDecisionResult {
+  id: global.Project.Decision.ProjectDecisionId;
+  status: global.Project.Decision.ProjectDecisionStatus;
+}
+
+/** The output of each rule list, by name, each rendered as text. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map. A condition reads one as rules.outputs.<name> */
+model FlowRuleOutputs {
+  outputs: Record<string>;
+}
+
+const flowConditionAtSpecify = #{
+  stage: #{ id: "specify", index: 2 },
+  record: #{
+    requirements: #["REQ-101"],
+    interfaces: #["INT-001"],
+    parts: #["LMP-0001"],
+  },
+  requirements: #{
+    items: #[#{ id: "REQ-101", priority: "must", outcome: "unknown" }],
+  },
+  decisions: #{ items: #[#{ id: "DR-001", status: "proposed" }] },
+  rules: #{ outputs: #{ fidelity: "F1" } },
+};
+
 const designParametersOfAKnob = #{
   part: #{
     parameters: #{
@@ -787,3 +920,5 @@ const fidelityAtParts = #{
 @@example(FidelityActivation, fidelityAtParts);
 @@example(Activation, designParametersOfAKnob);
 @@example(DesignParametersActivation, designParametersOfAKnob);
+@@example(Activation, flowConditionAtSpecify);
+@@example(FlowConditionActivation, flowConditionAtSpecify);

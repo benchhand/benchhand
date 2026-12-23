@@ -1678,6 +1678,7 @@ _SLOT_ACTIVATIONS = {
     "fidelity": "FidelityActivation",
     "rigor": "RigorActivation",
     "design_parameters": "DesignParametersActivation",
+    "flow_condition": "FlowConditionActivation",
 }
 
 

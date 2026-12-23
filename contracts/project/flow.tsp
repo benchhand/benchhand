@@ -6,7 +6,8 @@
 // flow graph, its stages in order and the transitions between them, whose CEL conditions only warn. A
 // flow.toml without [[stages]] takes the shipped flow. That a condition compiles against the activation
 // scope, that a transition names known stages and that a rule list's file exists are the flow loader's
-// findings (M2.13), not schema rules. contracts/flow/flow.tsp stays the YAML flow's until M2.13.
+// findings (M2.13), not schema rules. This is the one schema of flow.toml; contracts/flow/flow.tsp is the
+// retired YAML flow's, which only the gate machinery that M5.7 deletes still reads.
 
 import "@typespec/json-schema";
 

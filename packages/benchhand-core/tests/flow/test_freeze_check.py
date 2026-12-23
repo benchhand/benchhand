@@ -35,12 +35,12 @@ from benchhand_core.flow import transition as transition_module
 from benchhand_core.flow.approval_scope import item_scope
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWriter, update_decision
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.freeze_check import check_freeze
 from benchhand_core.flow.gate_view import build_listing
 from benchhand_core.flow.item_states import item_states
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.transition import TransitionState, transition
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.record import store
 from benchhand_core.record.evidence.reader import version_digest
 from record.evidence.conftest import build as seal_version

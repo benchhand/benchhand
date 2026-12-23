@@ -19,8 +19,9 @@ from benchhand_core.cel.bundle import BundleRefused
 from benchhand_core.cel.compile import ENVIRONMENT_VARIABLE
 from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.flow.definition import RuleListKind
-from benchhand_core.flow.loader import load_flow
-from benchhand_core.flow.project_lists import load_project_rule_lists
+from benchhand_core.gateflow.project_lists import load_project_rule_lists
+
+from flow.legacy_loader import load_flow
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel
 

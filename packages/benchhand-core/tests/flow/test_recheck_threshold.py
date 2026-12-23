@@ -23,10 +23,10 @@ from benchhand_contracts.models.record.change_impact_schema import ChangeImpact
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import DesignDecision
 from benchhand_core.flow import transition as transition_module
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.flow.recheck_threshold import Lowered, lowered_threshold
 from benchhand_core.flow.transition import TransitionState, transition
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import decision_from_text

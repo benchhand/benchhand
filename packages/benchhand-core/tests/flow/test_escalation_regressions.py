@@ -29,10 +29,10 @@ from benchhand_contracts.models.record.common_schema import Outcome, Stage
 from benchhand_contracts.models.record.manufacturing_findings_schema import FindingStatus
 from benchhand_core.flow import transition as transition_module
 from benchhand_core.flow.activation import read_sealed_version
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.routing import RoutedFindings
 from benchhand_core.flow.transition import check_transition, transition
 from benchhand_core.flow.version_findings import version_findings
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.storage.labels import taken_labels, write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
 from record.evidence.conftest import build, seal_check

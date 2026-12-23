@@ -65,7 +65,7 @@ modules = [
 
 [[deleted]]
 slice = "M5.7e"
-source = "flow/ except the loader group that flow.toml keeps, record/evidence/, record/impact/ and record/selection/ (section 13; cel/ stays under O3 (c))"
+source = "flow/ except the loader group that flow.toml keeps, gateflow/ (the YAML gate flow's bounds, locator, constants and project rule-list loader, which M2.13 moved out of flow/), record/evidence/, record/impact/ and record/selection/ (section 13; cel/ stays under O3 (c))"
 modules = [
   "benchhand_core.flow.activation",
   "benchhand_core.flow.approval_scope",
@@ -100,6 +100,7 @@ modules = [
   "benchhand_core.flow.transition",
   "benchhand_core.flow.unconfirmed",
   "benchhand_core.flow.version_findings",
+  "benchhand_core.gateflow",
   "benchhand_core.record.evidence",
   "benchhand_core.record.impact",
   "benchhand_core.record.selection",
@@ -329,6 +330,12 @@ path = "packages/benchhand-core/tests/cel/test_presence.py"
 disposition = "port"
 bead = "M5.7g"
 reason = "the presence lint of CelHost.check stays; it reads the shared tests/fixtures/cel/presence/cases.yaml with PyYAML (:106), so M5.7g chooses the reader"
+
+[[module]]
+path = "packages/benchhand-core/tests/cel/test_rule_lists.py"
+disposition = "port"
+bead = "M2.14"
+reason = "its project-list cases test the YAML rule-list loader that M2.13 moved to gateflow/project_lists.py; M2.14 ports them to the [rules.<name>] tables of flow.toml and moves the loader back"
 
 [[module]]
 path = "packages/benchhand-core/tests/cel/test_shipped_rule_lists.py"
@@ -621,6 +628,11 @@ path = "packages/benchhand-core/tests/flow/test_transition.py"
 disposition = "port"
 bead = "bhn-yxm1r.8"
 reason = "the running graph stays under O3 (c): port the plain edge that moves at once and writes no decision (:1523), the skipped gate refused naming the missing step (:1540), a human gate without approval refused (:1578), a valid approval writing one decision (:1677), an undeclared target refused (:1707), a plain edge whose guard fails refused with the stage and project unchanged (:1745), the decision cases that approve an edge (:326-437, :3583-3605), a gate on two edges (:3738-3767), a hand-edited stage (:3535, :3790) and an alternate edge that cannot skip an open gate (:2795); the sealed, provisional, pending-void, recheck-window, unproved-interval and selection-refresh cases retire"
+
+[[module]]
+path = "packages/benchhand-core/tests/flow/test_yaml_bounds.py"
+disposition = "retire"
+reason = "it tests the YAML size, depth and alias bounds of gateflow/bounds.py, which only the gate machinery's policy file and the packaged flow.yaml read; the TOML flow has no alias and M1.4's capped read bounds its size (M5.7e deletes the module with gateflow/)"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_unconfirmed.py"

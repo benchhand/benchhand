@@ -12,6 +12,7 @@ cases:
   - {name: flow.reapproval_scope, scope: flow.reapproval_scope, expression: 'item.id == "PN-1"', type: bool}
   - {name: flow.void_scope, scope: flow.void_scope, expression: "stage.index > 1", type: bool}
   - {name: flow.stage_check, scope: flow.stage_check, expression: "stage.index == 0", type: bool}
+  - {name: flow.condition, scope: flow.condition, expression: "record.requirements.size() > 0", type: bool}
   - {name: rule_list.checks_by_iteration, scope: rule_list.checks_by_iteration, expression: 'iteration == "1" ? ["intake", "scope"] : ["scope"]', type: list(string)}
   - {name: rule_list.dispatch, scope: rule_list.dispatch, expression: 'obligation.family == "process" ? "process-check" : "other"', type: string}
   - {name: rule_list.fidelity, scope: rule_list.fidelity, expression: 'stage == "release" ? "high" : "low"', type: string}

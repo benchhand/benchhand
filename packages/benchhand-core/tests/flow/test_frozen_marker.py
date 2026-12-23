@@ -14,9 +14,9 @@ import json
 from pathlib import Path
 
 from benchhand_core.flow.activation import frozen_sealed, gate_activation
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.flow.transition import _loaded_context
+from benchhand_core.gateflow.definition import LoadedFlow
 from record.evidence.conftest import build, build_legacy, stage_results
 from record.test_record_commitments import set_flow, write_freeze_decision
 
