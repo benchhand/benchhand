@@ -13,7 +13,7 @@ a tool behind a release flag off by default isn't offered, and a stub-list tool'
 no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``evidence`` family
 (``evidence.assess`` and ``evidence.digest``), the ``flow`` family (``flow.guide``), the ``machine`` family (``machine.edit``, ``machine.list``, ``machine.new`` and ``machine.show``), the ``project`` family
 (``project.open``), the ``recheck`` family (``recheck.verify`` and ``recheck.stamp``), the ``record`` family
-(``record.read``, ``record.validate`` and ``record.write_decision``), the ``result`` family (``result.retrieve``),
+(``record.edit``, ``record.read``, ``record.validate`` and ``record.write_decision``), the ``result`` family (``result.retrieve``),
 the ``sdk`` family (``sdk.describe``) and the ``version`` family (``version.parts``, ``version.seal`` and
 ``version.verify``) run."""
 
@@ -78,6 +78,9 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     # record.read's seed reads design/product.yaml, and a new decision reads no part file and no stamp, so no damage
     # reaches either.
     "record.read": ExpectedOutcome("ok", ()),
+    # record.edit's seed names a v8 file, and the seeded project is the prototype's layout, which no open records
+    # (C-33), so the edit stops at the inspection before it reads or writes, whatever is damaged.
+    "record.edit": ExpectedOutcome("error", ("project.old_layout",)),
     "record.write_decision": ExpectedOutcome("ok", ()),
     # The F6 seed tree seals no version, so both evidence tools fail closed before they read a damaged file.
     "evidence.assess": ExpectedOutcome("error", ("evidence.version_unknown",)),
@@ -366,7 +369,7 @@ def test_only_the_flow_machine_project_recheck_record_result_sdk_and_version_fam
         "machine": ("machine.edit", "machine.list", "machine.new", "machine.show"),
         "project": ("project.open",),
         "recheck": ("recheck.stamp", "recheck.verify"),
-        "record": ("record.read", "record.validate", "record.write_decision"),
+        "record": ("record.edit", "record.read", "record.validate", "record.write_decision"),
         "result": ("result.retrieve",),
         "sdk": ("sdk.describe",),
         "version": ("version.parts", "version.seal", "version.verify"),

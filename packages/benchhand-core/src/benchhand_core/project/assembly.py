@@ -116,6 +116,31 @@ def load_assembly(root: Path) -> Loaded[AssemblyFile]:
     return Loaded(ASSEMBLY_FILE, merged, AssemblyFile.model_validate(merged), (), documents=documents)
 
 
+def assembly_sources(root: Path, *, skip: str | None = None) -> dict[str, bytes] | Finding:
+    """The bytes of ``assembly.toml`` and of each ``assembly/*.toml`` below ``root``, but ``skip``, by path, read as
+    :func:`load_assembly` reads them, within the same byte budget, so a caller can judge the assembly with one of its
+    files replaced. A file that is missing is left out; the first one that can't be read is its refusal, and a
+    folder past the budget ``record.too_large``."""
+    names = _split_names(root)
+    if isinstance(names, Finding):
+        return names
+    found: dict[str, bytes] = {}
+    left = TOML_CAP_BYTES
+    for relative in [ASSEMBLY_FILE, *names]:
+        if relative == skip:
+            continue
+        data = read_bytes(root, relative, cap=min(TOML_CAP_BYTES, left))
+        if isinstance(data, Refused):
+            if _past_the_budget(data, left):
+                return _too_large_folder()
+            if data.finding.code == "record.missing":
+                continue
+            return data.finding
+        left -= len(data)
+        found[relative] = data
+    return found
+
+
 def _read_files(root: Path, names: list[str], sources: list[_Source], findings: list[Finding]) -> bool:
     """Read and judge ``assembly.toml`` and each of ``names``, appending the documents read to ``sources`` and the
     findings to ``findings``. True when the folder's byte budget ran out, with nothing more read."""

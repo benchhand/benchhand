@@ -10,7 +10,7 @@ from benchhand_contracts.base import ContractModel
 
 class OnePathPlan(ContractModel):
     """
-    Provisional: a one-path write's plan, plan.json in .benchhand/tmp/write-<ulid>/, beside the goal's bytes in goal. path is the file the write replaces, relative to the project folder. start is the sha256 of the bytes the caller read there, or absent for a file the write creates; goal is the sha256 of the bytes it installs. op_id is the call's id, and allocated an id the write allocated, such as a new decision's number, when it allocated one [C-17]. A reader goes by format first, and refuses any other with store.format_unknown before it reads anything else [C-40]. The object is closed (design-v8.7 §5, One-path writes)
+    Provisional: a one-path write's plan, plan.json in .benchhand/tmp/write-<ulid>/, beside the goal's bytes in goal. path is the file the write replaces, relative to the project folder. start is the sha256 of the bytes the caller read there, or absent for a file the write creates; goal is the sha256 of the bytes it installs. op_id is the call's id, and allocated an id the write allocated, such as a new decision's number, when it allocated one [C-17]. limit is the most bytes of the path each read of the write takes, when the write was given one: the next open reads the path and the plan's slots no further, and a file past it is never start or goal. A reader goes by format first, and refuses any other with store.format_unknown before it reads anything else [C-40]. The object is closed (design-v8.7 §5, One-path writes)
     """
 
     model_config = ConfigDict(
@@ -34,3 +34,7 @@ class OnePathPlan(ContractModel):
     A ULID as benchhand makes one: 26 characters of Crockford's base32, the first at most 7
     """
     allocated: str | None = None
+    limit: Annotated[int | None, Field(ge=1, le=9007199254740991)] = None
+    """
+    The most bytes of a file one read takes, at least one
+    """

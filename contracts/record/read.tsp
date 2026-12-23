@@ -7,6 +7,7 @@
 // layout of design-v8.7 §1 (bead bhn-yxm1r.7).
 
 import "@typespec/json-schema";
+import "./common.tsp";
 import "../tool/descriptor.tsp";
 
 using TypeSpec.JsonSchema;
@@ -16,6 +17,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.4.0",
+      note: """
+        `record/read.schema.json` 0.4.0 adds `sha256` to `RecordReadPayload`: the sha256 of the file's bytes, the text as UTF-8, which `record.edit` takes as the `start` of an edit (design-v8.7 §5, One-path writes; bead `bhn-gp6tx.17`). A 0.3.0 payload lacks the required `sha256`, so at 0.x the minor version goes up. Migration note: a reader of the payload takes the new key; a call is unchanged.
+        """,
+    },
     #{
       version: "0.3.0",
       note: """
@@ -36,7 +43,7 @@ namespace Records.Read;
 const recordReadTool: Tool.Descriptor.ToolDescriptor = #{
   name: "record.read",
   title: "Read a record file",
-  description: "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written and doesn't check it against its contract. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
+  description: "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written, with the sha256 of its bytes, which record.edit takes as start, and doesn't check it against its contract. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -54,7 +61,7 @@ scalar record_path extends string;
 /** Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033; bead bhn-yxm1r.7). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside the project folder and out of .git/ and of .benchhand/ other than .benchhand/version/ is a tool rule: a path that breaks it is an error with record.path_outside, and is never read */
 @summary("benchhand record.read arguments, provisional")
 @id("https://benchhand.dev/contracts/record/read.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordReadTool)
 @extension("x-tool-payload", RecordReadPayload)
@@ -63,13 +70,16 @@ model RecordReadInput {
   path: record_path;
 }
 
-/** What record.read returns: the file's path as the call named it and its text as written */
+/** What record.read returns: the file's path as the call named it, its text as written and the sha256 of its bytes */
 model RecordReadPayload {
   /** The path the call named */
   path: record_path;
 
   /** The file's text, decoded as UTF-8, with its line endings as written. On the MCP surface a text past the result bound (20,000 bytes by default, spec 008 FR-037) can't be shown: result.retrieve can't split one string, so such a file reads only on the command line for now */
   text: string;
+
+  /** The sha256 of the file's bytes, the text as UTF-8: an edit with record.edit starts from it */
+  sha256: Records.Common.sha256;
 }
 
 @@example(RecordReadInput, #{ path: "benchhand.toml" });
@@ -79,5 +89,6 @@ model RecordReadPayload {
   #{
     path: "benchhand.toml",
     text: "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
+    sha256: "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9",
   }
 );

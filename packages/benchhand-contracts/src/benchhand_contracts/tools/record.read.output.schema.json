@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/record.read.output.schema.json",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1145,13 +1145,18 @@
         "pattern": "[\\u0000-\\u001f\\u007f]"
       }
     },
+    "record.common.sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
     "record.read.RecordReadPayload": {
-      "description": "What record.read returns: the file's path as the call named it and its text as written",
+      "description": "What record.read returns: the file's path as the call named it, its text as written and the sha256 of its bytes",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "path",
-        "text"
+        "text",
+        "sha256"
       ],
       "properties": {
         "path": {
@@ -1162,12 +1167,17 @@
         "text": {
           "description": "The file's text, decoded as UTF-8, with its line endings as written. On the MCP surface a text past the result bound (20,000 bytes by default, spec 008 FR-037) can't be shown: result.retrieve can't split one string, so such a file reads only on the command line for now",
           "type": "string"
+        },
+        "sha256": {
+          "description": "The sha256 of the file's bytes, the text as UTF-8: an edit with record.edit starts from it",
+          "$ref": "#/$defs/record.common.sha256"
         }
       },
       "examples": [
         {
           "path": "benchhand.toml",
-          "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n"
+          "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
+          "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
         }
       ]
     },

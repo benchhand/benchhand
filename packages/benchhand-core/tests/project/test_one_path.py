@@ -721,6 +721,76 @@ def test_a_path_past_the_writes_limit_is_a_conflict_and_kept(tmp_path: Path) -> 
     assert _slots(folder) == []
 
 
+LIMIT = len(START) + 8
+GROWN = b"grown past the write's limit\n" * 4
+
+
+@pytest.mark.parametrize(
+    ("point", "killed"),
+    [("classified", False), ("displaced", False), ("displaced", True)],
+    ids=["classified", "displaced", "killed-displaced"],
+)
+def test_a_file_grown_past_the_writes_limit_is_linked_back_unhashed_and_kept(
+    tmp_path: Path, point: str, killed: bool
+) -> None:
+    """An editor writes past the write's limit through a file it held open, after the classification or the
+    rename: the check reads no further than the limit, records the slot ``oversize``, and links it back, live or
+    on the reopen after a kill, whose recovery takes the limit from the plan."""
+    folder = _project(tmp_path)
+    fd = _held(folder / SPEC)
+    write = OnePathWrite(SPEC, sha256_of(START), GOAL, limit=LIMIT)
+
+    if killed:
+        _killed(_child(lambda: _locked_write(folder, write), tmp_path / "signals", kill=point))
+        _append(fd, GROWN)
+        assert _opened(open_project(folder)).findings == ()
+    else:
+        with fault_hook(lambda name: _append(fd, GROWN) if name == point else None):
+            result = _locked_write(folder, write)
+        assert (result.written, _codes(result.findings)) == (False, [("write.conflict", "error")])
+
+    [slot] = _slots(folder)
+    assert (folder / SPEC).read_bytes() == START + GROWN
+    assert os.path.samefile(folder / SPEC, slot)
+    assert _records(slot)[1] == {
+        "format": "benchhand.slot-check/1",
+        "sha256": "oversize",
+        "equals_start": False,
+        "put_back": "linked",
+    }
+    assert _tmp_writes(folder) == []
+
+
+def test_a_mode_set_after_the_plan_was_written_is_the_mode_of_the_installed_file(tmp_path: Path) -> None:
+    """The goal takes its mode from the file it displaces, not from the path as it was when the plan was
+    written."""
+    folder = _project(tmp_path)
+    os.chmod(folder / SPEC, 0o644)
+
+    with fault_hook(lambda name: os.chmod(folder / SPEC, 0o600) if name == "plan.synced" else None):
+        result = _write(folder)
+
+    assert (result.written, result.findings) == (True, ())
+    assert (folder / SPEC).read_bytes() == GOAL
+    assert (folder / SPEC).stat().st_mode & 0o777 == 0o600
+
+
+def test_a_write_of_an_existing_file_that_is_gone_creates_nothing(tmp_path: Path) -> None:
+    """``existing``: a path empty at the classification, or emptied before the rename into its slot, refuses the
+    write as ``missing``, and no file is created."""
+    folder = _project(tmp_path)
+    write = OnePathWrite(SPEC, sha256_of(START), GOAL, existing=True)
+
+    with fault_hook(lambda name: (folder / SPEC).unlink() if name == "slot.made" else None):
+        raced = _locked_write(folder, write)
+    gone = _locked_write(folder, write)
+
+    assert (raced.written, raced.missing, raced.findings) == (False, True, ())
+    assert (gone.written, gone.missing, gone.findings) == (False, True, ())
+    assert not (folder / SPEC).exists()
+    assert (_slots(folder), _tmp_writes(folder)) == ([], [])
+
+
 # --- the one-path recovery table, by kill ------------------------------------------------------------------------
 
 

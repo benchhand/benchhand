@@ -98,6 +98,7 @@ __all__ = [
     "is_regular",
     "observe",
     "observe_at",
+    "observe_below",
     "path_outside",
     "plan_ids",
     "put_back_other",
@@ -195,9 +196,18 @@ def observe(path: Path, limit: int | None = None) -> Observed:
     return _observed(lambda: os.open(path, _READ), limit)
 
 
-def observe_at(folder_fd: int, name: str) -> Observed:
+def observe_at(folder_fd: int, name: str, limit: int | None = None) -> Observed:
     """:func:`observe` of ``name`` in the open folder ``folder_fd``."""
-    return _observed(lambda: os.open(name, _READ, dir_fd=folder_fd))
+    return _observed(lambda: os.open(name, _READ, dir_fd=folder_fd), limit)
+
+
+def observe_below(folder: Path, path: str, limit: int | None = None) -> Observed:
+    """:func:`observe` of the project path ``path`` below ``folder``, through its folder's descriptor, each folder
+    opened with no link followed: nothing when a folder above it is missing, and ``PathOutsideError`` when one is a
+    link or not a folder, so a read never follows a folder swapped for a link."""
+    parts = PurePosixPath(path).parts
+    with contained(folder, parts[:-1], path) as fd:
+        return Observed(None) if fd is None else observe_at(fd, parts[-1], limit)
 
 
 def _observed(opener: Callable[[], int], limit: int | None = None) -> Observed:
@@ -606,14 +616,16 @@ def retained_goals(folder: Path, plan_id: str, layout: Layout = PROJECT, known: 
         return Goals([], [], [path_outside(layout.recovered)])
 
 
-def check(slot: Slot) -> SlotCheck | None:
+def check(slot: Slot, limit: int | None = None) -> SlotCheck | None:
     """Step 3 of a plan: hash the displaced file and, when it differs from start, link it back to its path, which
-    never replaces a file there; then write the check record, synced. None, with no record written, when the slot
-    holds no regular file any more, which only a hand edit of ``recovered/`` makes. ``PathOutsideError`` when a
-    folder on the way to the path or to the slot is a link or not a folder, and nothing is linked."""
+    never replaces a file there; then write the check record, synced. With ``limit``, the write's bound, a file
+    past it is read no further: it differs from start, and the record names it ``oversize``. None, with no record
+    written, when the slot holds no regular file any more, which only a hand edit of ``recovered/`` makes.
+    ``PathOutsideError`` when a folder on the way to the path or to the slot is a link or not a folder, and nothing
+    is linked."""
     parts = PurePosixPath(slot.record.path).parts
     with contained(slot.folder, slot.parts, slot.record.path) as slot_fd:
-        held = Observed(None) if slot_fd is None else observe_at(slot_fd, parts[-1])
+        held = Observed(None) if slot_fd is None else observe_at(slot_fd, parts[-1], limit)
         if slot_fd is None or held.sha256 is None or held.sha256 == OTHER:
             return None
         equal = held.sha256 == slot.record.start

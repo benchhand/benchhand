@@ -53,19 +53,41 @@ Removing a part an interface names is a major, as v4 has it.
 **Not here.** ``capability.changed`` reads ``previous``'s build receipt, and no build is attached before M4.3, so
 the rule doesn't apply yet (design-v8.7 §4: without a build of ``previous`` it doesn't). The suggestion says so in
 a ``semver.capability_not_assessed`` note, and ``save.no_change`` in its message. A variant line (M6), taken names
-(``save.version_taken``) and choosing ``previous`` are the named save's (M2.8)."""
+(``save.version_taken``) and choosing ``previous`` are the named save's (M2.8).
+
+**The entity diff** (:func:`diff_entities`; design-v8.7 §4, design-v4 §8 ``entity`` level; bead bhn-gp6tx.17) is
+the entity side of the same comparison, between the entity documents of two version trees. Each side is read
+bounded, as ``previous`` is, and a damaged one is ``version.entities_damaged``. Each change is an entity added or
+removed, or one field of an entity both sides hold, or one element of a field that is a vector of numbers on both
+sides (design-v4 §8, "vectors per element"), with the values each side holds and the bump reasons the table gives
+that change: the reason a whole document takes for one kept ``raw`` or of another schema, a fitted part's material
+its ``semver.fit_material_changed`` as well, when the material it holds differs, and a parameter or input binding of
+a part an interface names its ``semver.interface_part_touched``. What a change to the assembly moved is the change's
+too: a role that changed is a reason of the occurrence's own placing change, and a fit an interface's ends moved, a
+role that changed because something else moved, and a regroup that couldn't be expanded are reasons of each change
+that places an instance, each named by its own subject. The diff's own ``reasons`` are the entity side's reasons of
+a suggestion, the regroups classified by world transforms included; the file rows and the machine snapshots are the
+manifest's, so they aren't the diff's.
+
+**Damaged documents.** A document is read as a save writes it: bounded RFC 8785 JSON with the schema and key of its
+path. One whose schema is one the entity contract (``store/entities``) lists, a ``benchhand.<kind>/1`` or
+``benchhand.hints.<process>/1``, must meet that contract too, so a binding without its ``input`` is damaged, not a
+removed field. A schema the contract doesn't list, a later version or a kind another parser makes, is read by its
+envelope alone, and its change is the whole document's."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from benchhand_contracts import Finding
+from benchhand_contracts.models.store.entities_schema import EntityKindSchema
 from benchhand_contracts.models.store.manifest_schema import (
     LineEdge,
     ManifestBump,
@@ -74,6 +96,7 @@ from benchhand_contracts.models.store.manifest_schema import (
     VersionInput,
     VersionManifest,
 )
+from benchhand_contracts.validation import violations
 from pydantic import TypeAdapter, ValidationError
 
 from benchhand_core.middleware.digest import canonical_json
@@ -87,6 +110,7 @@ from benchhand_core.record.finding import error, info
 __all__ = [
     "CAPABILITY_NOT_ASSESSED",
     "DOCUMENT_CAP_BYTES",
+    "ENTITIES_DAMAGED",
     "FIRST_VERSION",
     "MACHINE_CHANGED",
     "NESTING_CAP",
@@ -96,8 +120,11 @@ __all__ = [
     "VERSION_ORDER",
     "VERSION_TOO_LONG",
     "Baseline",
+    "EntityChange",
+    "EntityDiff",
     "Suggestion",
     "chosen_bump",
+    "diff_entities",
     "manifest_bump",
     "suggest",
     "version_order",
@@ -107,6 +134,7 @@ NO_CHANGE = "save.no_change"
 VERSION_ORDER = "save.version_order"
 VERSION_TOO_LONG = "save.version_too_long"
 PREVIOUS_DAMAGED = "save.previous_damaged"
+ENTITIES_DAMAGED = "version.entities_damaged"
 MACHINE_CHANGED = "machine.changed"
 CAPABILITY_NOT_ASSESSED = "semver.capability_not_assessed"
 FIRST_VERSION = "0.1.0"
@@ -135,6 +163,10 @@ _SAFE_INTEGER = 2**53
 float, as the writer held it."""
 _SHORT_INTEGER = 17
 """The most characters of an integer converted with ``int``: a longer one is past ``_SAFE_INTEGER`` anyway."""
+ENTITIES_SCHEMA = "https://benchhand.dev/contracts/store/entities.schema.json"
+_CONTRACT_SCHEMAS = frozenset(schema.value for schema in EntityKindSchema)
+_CONTRACT_HINTS = re.compile(r"benchhand\.hints\.[a-z][a-z0-9_]*/1")
+"""The schema ids the entity contract lists: a document of one is checked against it."""
 
 
 @dataclass(frozen=True)
@@ -303,6 +335,40 @@ class Suggestion:
     notes: tuple[Finding, ...] = ()
 
 
+type ChangeOp = Literal["added", "removed", "changed"]
+
+
+@dataclass(frozen=True)
+class EntityChange:
+    """One change of the entity diff: the entity ``kind`` and ``key``, and ``field``, the one field of an entity
+    both sides hold that changed, or ``None`` for the entity as a whole: added, removed, or changed whole because a
+    side kept it ``raw`` or names another schema. ``index`` is the element of a field that is a vector of numbers on
+    both sides, or ``None`` for the field whole. ``op`` says what happened to the field, the element or the entity:
+    ``before`` is ``None`` for one added and ``after`` for one removed; otherwise each is the JSON value that side
+    holds, the whole document for the entity as a whole. ``reasons`` are the bump reasons of this change, each with
+    the entity's key as its subject, or with the subject it moved, such as an interface whose fit it moved."""
+
+    kind: str
+    key: str
+    field: str | None
+    op: ChangeOp
+    before: Any
+    after: Any
+    reasons: tuple[ManifestBumpReason, ...]
+    index: int | None = None
+
+
+@dataclass(frozen=True)
+class EntityDiff:
+    """The entity diff of two version trees: ``changes`` sorted by kind, key and field, the entity as a whole first;
+    ``reasons`` the entity side's bump reasons, as a suggestion gives them, and ``bump`` the largest of them, or
+    ``None`` when no entity changed."""
+
+    changes: tuple[EntityChange, ...]
+    reasons: tuple[ManifestBumpReason, ...]
+    bump: ManifestBumpLevel | None
+
+
 def suggest(
     derived: DerivedVersion, machines: Mapping[str, str], previous: Baseline | None
 ) -> Suggestion | Finding:
@@ -340,6 +406,155 @@ def suggest(
         subject=previous.version,
     )
     return Suggestion(previous.version, suggested, bump, found, (note,))
+
+
+def diff_entities(before: Mapping[str, bytes], after: Mapping[str, bytes]) -> EntityDiff | Finding:
+    """The entity diff from the version tree whose documents are ``before`` to the one whose documents are
+    ``after``, each mapping a path in the tree to its bytes, as :class:`Baseline` and a derived version hold them;
+    only the paths below ``entities/`` are read. A side whose entity document isn't what a save writes is
+    ``version.entities_damaged``, and nothing is compared."""
+    old = _read_side(before, "first")
+    if isinstance(old, Finding):
+        return old
+    new = _read_side(after, "second")
+    if isinstance(new, Finding):
+        return new
+    reasons = _Reasons()
+    diff = _entity_side(reasons, before, after, old, new)
+    for pn, bump in sorted(diff.touched.parts.items()):
+        if pn in diff.named:
+            reasons.add(_touched(bump), pn)
+    rows = _rows(diff)
+    changes = sorted(
+        (
+            change
+            for (path, name), ops in rows.items()
+            for change in _changes(diff.named, path, name, ops, (old, new))
+        ),
+        key=lambda each: (
+            each.kind,
+            each.key,
+            each.field is not None,
+            each.field or "",
+            each.index is not None,
+            each.index or 0,
+        ),
+    )
+    found = reasons.reasons()
+    bump = max((reason.bump for reason in found), key=_RANK.__getitem__) if found else None
+    return EntityDiff(tuple(changes), found, bump)
+
+
+def _read_side(documents: Mapping[str, bytes], side: str) -> dict[str, dict[str, Any]] | Finding:
+    read = _read_documents(documents)
+    if not isinstance(read, str):
+        return read
+    message = (
+        f"the entity document {_excerpt(read)} of the {side} version isn't the RFC 8785 JSON object, of at most "
+        f"{DOCUMENT_CAP_BYTES:,} bytes nested at most {NESTING_CAP} deep, with the schema and key of its path, that "
+        "a save writes, so the versions aren't compared"
+    )
+    return error(ENTITIES_DAMAGED, PROJECT, message, subject=_excerpt(read))
+
+
+def _touched(bump: ManifestBumpLevel) -> _Op:
+    """``semver.interface_part_touched``, with the bump of the change to the part an interface names."""
+    return _Op("semver.interface_part_touched", bump, ambiguous=True)
+
+
+type _Row = tuple[str, str | None]
+"""A change before its values are read: the entity document's path below ``entities/`` and its field, ``None`` for
+the document as a whole."""
+
+
+def _rows(diff: _EntityDiff) -> dict[_Row, list[tuple[_Op, str | None]]]:
+    """Each changed document or field with its table rows, each with its subject, ``None`` for the entity's own
+    key; and what the assembly's change moved, each on the changes that caused it (:func:`_causes`)."""
+    rows: dict[_Row, list[tuple[_Op, str | None]]] = {}
+    for path, name, op in diff.changes:
+        rows.setdefault((path, name), []).append((op, None))
+    for owner, op, subject in diff.moved:
+        for row in _causes(rows, owner):
+            rows[row].append((op, subject))
+    return rows
+
+
+def _causes(rows: Mapping[_Row, object], owner: str | None) -> list[_Row]:
+    """The changes that caused what an assembly's change moved: the placing changes of ``owner``, the document the
+    reason is of, when it has one; otherwise every change that places an instance (``_PLACING``, or an occurrence
+    or a subassembly added, removed or changed whole), and with none, every change of a kind the expanded assembly
+    is built from."""
+    placing = [row for row in rows if _places(row)]
+    own = [row for row in placing if row[0] == owner]
+    if own:
+        return own
+    return placing or [row for row in rows if row[0].split("/", 1)[0] in _LAYOUT]
+
+
+def _places(row: _Row) -> bool:
+    path, name = row
+    return path.split("/", 1)[0] in _REGROUP and (name is None or name in _PLACING)
+
+
+def _changes(
+    named: set[str],
+    path: str,
+    name: str | None,
+    ops: list[tuple[_Op, str | None]],
+    sides: tuple[Mapping[str, dict[str, Any]], Mapping[str, dict[str, Any]]],
+) -> list[EntityChange]:
+    """The changes of the entity document ``path``, or of its field ``name``, whose table rows are ``ops``, between
+    the two sides' documents: one, or one per element of a field that is a vector of numbers on both sides.
+    ``named`` are the PNs any interface names."""
+    kind = path.split("/", 1)[0]
+    was, now = sides[0].get(path), sides[1].get(path)
+    key = _key(path, now if now is not None else was)
+    if kind in _PART_FILES and key.split("/", 1)[0] in named:
+        ops = [*ops, *((_touched(row.bump), subject) for row, subject in ops if subject is None)]
+    reasons = _Reasons()
+    for row, subject in ops:
+        reasons.add(row, subject or key)
+    found = reasons.reasons()
+    if name is None or was is None or now is None:
+        whole: ChangeOp = "added" if was is None else "removed" if now is None else "changed"
+        return [EntityChange(kind, key, None, whole, was, now, found)]
+    return _field_changes(
+        EntityChange(kind, key, name, "changed", was.get(name), now.get(name), found), was, now
+    )
+
+
+def _field_changes(
+    change: EntityChange, was: Mapping[str, Any], now: Mapping[str, Any]
+) -> list[EntityChange]:
+    """``change`` of the field both documents ``was`` and ``now`` may hold: added, removed, changed whole, or one
+    change per element of a vector of numbers on both sides."""
+    name = change.field
+    if name not in was or name not in now:
+        return [dataclasses.replace(change, op="added" if name not in was else "removed")]
+    if _vector(change.before) and _vector(change.after):
+        return [
+            dataclasses.replace(change, op=op, before=old, after=new, index=index)
+            for index, op, old, new in _elements(change.before, change.after)
+        ]
+    return [change]
+
+
+def _vector(value: Any) -> bool:
+    """Whether ``value`` is a vector: a list of numbers, ``true`` and ``false`` not among them."""
+    return isinstance(value, list) and all(
+        isinstance(item, int | float) and not isinstance(item, bool) for item in value
+    )
+
+
+def _elements(before: list[Any], after: list[Any]) -> Iterator[tuple[int, ChangeOp, Any, Any]]:
+    """Each element of two vectors that differs, by its index: changed, or added or removed past the shorter."""
+    for index in range(max(len(before), len(after))):
+        if index >= len(before):
+            yield index, "added", None, after[index]
+        elif index >= len(after):
+            yield index, "removed", before[index], None
+        elif canonical_json(before[index]) != canonical_json(after[index]):
+            yield index, "changed", before[index], after[index]
 
 
 def version_order(version: str, previous: str | None) -> Finding | None:
@@ -396,20 +611,29 @@ def _read_baseline(previous: Baseline) -> dict[str, dict[str, Any]] | Finding:
     if _core(previous.version) is None:
         message = f"the previous version's name {_excerpt(previous.version)} isn't a valid semver"
         return error(PREVIOUS_DAMAGED, PROJECT, f"{message}, so no version is suggested after it")
-    documents: dict[str, dict[str, Any]] = {}
-    for path in sorted(previous.documents):
+    documents = _read_documents(previous.documents)
+    if isinstance(documents, str):
+        message = (
+            f"the entity document {_excerpt(documents)} of {previous.version} isn't the RFC 8785 JSON object, of at "
+            f"most {DOCUMENT_CAP_BYTES:,} bytes nested at most {NESTING_CAP} deep, with the schema and key of its "
+            "path, that a save writes, so no version is suggested after it"
+        )
+        return error(PREVIOUS_DAMAGED, PROJECT, message, subject=_excerpt(documents))
+    return documents
+
+
+def _read_documents(documents: Mapping[str, bytes]) -> dict[str, dict[str, Any]] | str:
+    """The entity documents of a version tree by their path below ``entities/``, read bounded, or the path of the
+    first one that isn't what a save writes."""
+    read: dict[str, dict[str, Any]] = {}
+    for path in sorted(documents):
         if not path.startswith(_PREFIX):
             continue
-        document = _read_document(previous.documents[path])
-        if document is None or not _enveloped(path.removeprefix(_PREFIX), document):
-            message = (
-                f"the entity document {_excerpt(path)} of {previous.version} isn't the RFC 8785 JSON object, of at "
-                f"most {DOCUMENT_CAP_BYTES:,} bytes nested at most {NESTING_CAP} deep, with the schema and key of "
-                "its path, that a save writes, so no version is suggested after it"
-            )
-            return error(PREVIOUS_DAMAGED, PROJECT, message, subject=_excerpt(path))
-        documents[path.removeprefix(_PREFIX)] = document
-    return documents
+        document = _read_document(documents[path])
+        if document is None or not _enveloped(path.removeprefix(_PREFIX), document) or _breaks(document):
+            return path
+        read[path.removeprefix(_PREFIX)] = document
+    return read
 
 
 def _read_document(data: bytes) -> dict[str, Any] | None:
@@ -451,6 +675,18 @@ def _enveloped(path: str, document: dict[str, Any]) -> bool:
         return False
     family = f"{HINTS}.{key.rsplit('/', 1)[-1]}" if kind == HINTS else kind
     return re.fullmatch(rf"benchhand\.{re.escape(family)}/[1-9][0-9]*", schema) is not None
+
+
+def _breaks(document: dict[str, Any]) -> bool:
+    """Whether ``document``, of a schema the entity contract lists, breaks that contract. One of another schema is
+    read by its envelope alone: a later version, or a kind another parser makes."""
+    schema = document["schema"]
+    if schema not in _CONTRACT_SCHEMAS and _CONTRACT_HINTS.fullmatch(schema) is None:
+        return False
+    try:
+        return bool(violations(ENTITIES_SCHEMA, document))
+    except RecursionError:
+        return True
 
 
 def _shallow(document: dict[str, Any]) -> bool:
@@ -514,26 +750,39 @@ def _classify(
         for path, data in derived.documents.items()
         if path.startswith(_PREFIX)
     }
-    diff = _EntityDiff(
-        reasons, _interface_parts(before, after, None), _interface_parts(before, after, _FIT_KINDS)
-    )
-    for path in sorted(before.keys() | after.keys()):
-        if previous.documents.get(_PREFIX + path) != derived.documents.get(_PREFIX + path):
-            diff.entity(path, before.get(path), after.get(path))
-    if diff.layout:
-        _placements(reasons, diff, before, after)
+    diff = _entity_side(reasons, previous.documents, derived.documents, before, after)
     touched = diff.touched
     changed = _changed(previous.source, derived.source)
     _inputs(reasons, touched, _changed(previous.inputs, derived.inputs), _bindings(before, after))
     _files(reasons, touched, changed, (*previous.inputs.values(), *derived.inputs.values()))
     for pn, bump in sorted(touched.parts.items()):
         if pn in diff.named:
-            reasons.add(_Op("semver.interface_part_touched", bump, ambiguous=True), pn)
+            reasons.add(_touched(bump), pn)
     for process in _changed(previous.machines, machines):
         reasons.add(_MACHINE, process)
     if not reasons:
         for path in changed:
             reasons.add(_FORMAT, path)
+
+
+def _entity_side(
+    reasons: _Reasons,
+    old: Mapping[str, bytes],
+    new: Mapping[str, bytes],
+    before: Mapping[str, dict[str, Any]],
+    after: Mapping[str, dict[str, Any]],
+) -> _EntityDiff:
+    """The reasons of each entity document whose bytes differ between the trees ``old`` and ``new``, read as
+    ``before`` and ``after``, and of what a changed assembly moved."""
+    diff = _EntityDiff(
+        reasons, _interface_parts(before, after, None), _interface_parts(before, after, _FIT_KINDS)
+    )
+    for path in sorted(before.keys() | after.keys()):
+        if old.get(_PREFIX + path) != new.get(_PREFIX + path):
+            diff.entity(path, before.get(path), after.get(path))
+    if diff.layout:
+        _placements(diff, before, after)
+    return diff
 
 
 def _files(
@@ -566,7 +815,10 @@ class _EntityDiff:
     contact interface names, ``touched`` the parts whose geometry inputs changed, ``layout`` whether a document
     the expanded assembly is built from changed, ``placed`` whether an occurrence or a subassembly was added or
     removed or a field of one that places an instance (``_PLACING``) changed, and ``regrouped`` the occurrences and
-    subassemblies whose ``parent`` changed, by kind."""
+    subassemblies whose ``parent`` changed, by kind. ``changes`` are the table rows found, each with the path of
+    its document below ``entities/`` and the field it is of, or ``None`` for the document as a whole. ``moved`` are
+    the reasons of what the assembly's change moved, each with the document it is of, when one is, and its
+    subject."""
 
     reasons: _Reasons
     named: set[str]
@@ -575,6 +827,13 @@ class _EntityDiff:
     layout: bool = False
     placed: bool = False
     regrouped: list[tuple[str, str]] = field(default_factory=list)
+    changes: list[tuple[str, str | None, _Op]] = field(default_factory=list)
+    moved: list[tuple[str | None, _Op, str]] = field(default_factory=list)
+
+    def move(self, op: _Op, subject: str, owner: str | None = None) -> None:
+        """A reason of what the assembly's change moved, on the entity side's reasons and kept for its changes."""
+        self.reasons.add(op, subject)
+        self.moved.append((owner, op, subject))
 
     def entity(self, path: str, before: dict[str, Any] | None, after: dict[str, Any] | None) -> None:
         """The reasons of one entity document whose bytes changed, ``before`` and ``after`` the change, either
@@ -584,11 +843,12 @@ class _EntityDiff:
         rule = _KINDS.get(kind, _UNKNOWN_KIND)
         self.layout = self.layout or kind in _LAYOUT
         if before is None or after is None:
-            found = [self._added_or_removed(kind, key, rule, removed=after is None)]
+            found = [(None, self._added_or_removed(kind, key, rule, removed=after is None))]
         else:
             found = self._changed(kind, key, rule, before, after)
-        for op in found:
+        for name, op in found:
             self.reasons.add(op, key)
+            self.changes.append((path, name, op))
             if kind in _PART_FILES:
                 self.touched.add(key.split("/", 1)[0], op.bump)
 
@@ -603,11 +863,14 @@ class _EntityDiff:
 
     def _changed(
         self, kind: str, key: str, rule: _Kind, before: dict[str, Any], after: dict[str, Any]
-    ) -> list[_Op]:
+    ) -> list[tuple[str | None, _Op]]:
         """The reasons of an entity document both versions hold, field by field."""
-        found = [self._field(kind, key, name, op) for name, op in _field_ops(kind, rule, before, after)]
-        if kind == "part" and key in self.fitted and _differs(before, after, "material"):
-            found.append(_FIT_MATERIAL)
+        found = [
+            (name, self._field(kind, key, name, op)) for name, op in _field_ops(kind, rule, before, after)
+        ]
+        if kind == "part" and key in self.fitted and _material_differs(before, after):
+            whole = any(name is None for name, _ in found)
+            found.append((None if whole else "material", _FIT_MATERIAL))
         return found
 
     def _field(self, kind: str, key: str, name: str | None, op: _Op) -> _Op:
@@ -616,6 +879,28 @@ class _EntityDiff:
             if name == "parent":
                 self.regrouped.append((kind, key))
         return op
+
+
+_NO_MATERIAL = object()
+
+
+def _material_differs(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    """Whether a part's ``material`` differs, one side absent included, by its RFC 8785 bytes, as each side holds
+    it: under ``raw`` for a part kept whole there. A ``raw`` that isn't a table holds no material to compare."""
+    was, now = _material(before), _material(after)
+    if was is None or now is None:
+        return False
+    if (was is _NO_MATERIAL) != (now is _NO_MATERIAL):
+        return True
+    return was is not _NO_MATERIAL and canonical_json(was) != canonical_json(now)
+
+
+def _material(document: dict[str, Any]) -> Any:
+    """The ``material`` a part's document holds, ``_NO_MATERIAL`` for none, or None when it can't be read."""
+    table: Any = document["raw"] if "raw" in document else document
+    if not isinstance(table, dict):
+        return None
+    return table.get("material", _NO_MATERIAL)
 
 
 def _key(path: str, document: dict[str, Any] | None) -> str:
@@ -643,7 +928,6 @@ def _field_ops(
 
 
 def _placements(
-    reasons: _Reasons,
     diff: _EntityDiff,
     before: Mapping[str, dict[str, Any]],
     after: Mapping[str, dict[str, Any]],
@@ -658,34 +942,44 @@ def _placements(
     old, new = placements(before), placements(after)
     shared = sorted(_interfaces(before) & _interfaces(after))
     if old is None or new is None:
-        for kind, key in diff.regrouped:
-            reasons.add(_KINDS[kind].changed, key)
-        if diff.placed:
-            for key in shared:
-                reasons.add(_FIT_MOVED, key)
+        _unexpanded(diff, shared)
         return
-    _roles(reasons, old, new)
+    for op, ident in _roles(old, new):
+        diff.move(op, ident, f"occurrence/{ident}.json")
     for key in shared:
         was, now = _fit(old, key), _fit(new, key)
         moved = diff.placed if was is None or now is None else was.moved(now)
         if moved:
-            reasons.add(_FIT_MOVED, key)
+            diff.move(_FIT_MOVED, key)
+
+
+def _unexpanded(diff: _EntityDiff, shared: Iterable[str]) -> None:
+    """A side that can't be expanded: each ``parent`` change takes its kind's minor and, when a placement changed,
+    every interface both sides hold, ``shared``, is asked about."""
+    for kind, key in diff.regrouped:
+        diff.move(_KINDS[kind].changed, key, f"{kind}/{key}.json")
+    if diff.placed:
+        for key in shared:
+            diff.move(_FIT_MOVED, key)
 
 
 def _fit(placed: Placements, key: str) -> Fit | None:
     return None if placed.fits is None else placed.fits.get(key)
 
 
-def _roles(reasons: _Reasons, old: Placements, new: Placements) -> None:
+def _roles(old: Placements, new: Placements) -> list[tuple[_Op, str]]:
+    """The reason of each occurrence whose roles changed, with its id."""
+    found: list[tuple[_Op, str]] = []
     for ident in sorted(old.roles.keys() & new.roles.keys()):
         was, now = old.roles[ident], new.roles[ident]
         if was == now:
             continue
         counted = _role_counts(was)
         if counted != _role_counts(now):
-            reasons.add(_ROLE_CHANGED, ident)
+            found.append((_ROLE_CHANGED, ident))
         elif len(counted) > 1:
-            reasons.add(_ROLE_MOVED, ident)
+            found.append((_ROLE_MOVED, ident))
+    return found
 
 
 def _role_counts(placed: Counter[tuple[Any, str]]) -> Counter[str]:

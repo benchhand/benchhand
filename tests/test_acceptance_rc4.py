@@ -26,6 +26,7 @@ The wheels come from tests/_rc_wheels.py: with BENCHHAND_RC_DIST set, the releas
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -271,8 +272,9 @@ def sealed(venv: Path, project: Path, calls: Calls, tmp_path: Path) -> dict[str,
 def test_the_record_reads_and_validates(project: Path, calls: Calls) -> None:
     read = calls(project, "record.read", {"path": PRODUCT})
     assert (read["status"], codes(read)) == ("ok", []), read
-    text = (project / PRODUCT).read_text(encoding="utf-8")
-    assert read["payload"] == {"path": PRODUCT, "text": text}
+    data = (project / PRODUCT).read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    assert read["payload"] == {"path": PRODUCT, "text": data.decode("utf-8"), "sha256": digest}
     assert [entry["path"] for entry in read["provenance"]["inputs"]] == [PRODUCT]
 
     validated = calls(project, "record.validate")

@@ -18,6 +18,7 @@ project id yet, as `project.not_found`'s next action says), takes the guide, rea
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 from pathlib import Path
@@ -100,5 +101,7 @@ def test_the_installed_server_opens_and_reads_a_copy_of_the_gate_test_record(tmp
     assert parts, "the gate record holds no parts/*/part.toml"
     for path, envelope in read.items():
         assert envelope["status"] == "ok", (path, envelope["findings"])
-        assert envelope["payload"] == {"path": path, "text": (project / path).read_bytes().decode("utf-8")}
+        data = (project / path).read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        assert envelope["payload"] == {"path": path, "text": data.decode("utf-8"), "sha256": digest}
     assert doctor["status"] == "ok", doctor["findings"]

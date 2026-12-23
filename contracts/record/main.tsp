@@ -13,6 +13,7 @@ import "./change-impact.tsp";
 import "./common.tsp";
 import "./decision.tsp";
 import "./drawing.tsp";
+import "./edit.tsp";
 import "./evidence-assessment.tsp";
 import "./interfaces.tsp";
 import "./label-claim.tsp";

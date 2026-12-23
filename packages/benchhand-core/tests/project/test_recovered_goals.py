@@ -110,20 +110,17 @@ def test_a_goal_folder_holding_anything_but_its_one_file_is_skipped_by_list_and_
 
 def _killed_before_the_link(folder: Path, path: str, start: bytes) -> None:
     """A one-path write of NEW over ``start`` at ``path`` with no no-replace rename, in a forked child that stops
-    itself with SIGKILL as it links the kept goal to ``path``."""
+    itself with SIGKILL once the goal's kept name is made, as it is about to link it to ``path``."""
     site = site_at(folder)
     pid = os.fork()
     if pid == 0:
-        real = os.link
 
-        def link(source: object, target: object, *args: object, **kwargs: object) -> None:
-            if Path(str(target)) == folder / path:
+        def kill(point: str) -> None:
+            if point == "goal.retired":
                 os.kill(os.getpid(), signal.SIGKILL)
-            real(source, target, *args, **kwargs)  # type: ignore[arg-type]
 
         try:
-            os.link = link  # type: ignore[assignment]
-            with hold_store_lock(site.store.common_dir, site.project_id):
+            with fault_hook(kill), hold_store_lock(site.store.common_dir, site.project_id):
                 write_one_path(folder, OnePathWrite(path, sha256_of(start), NEW))
         finally:
             os._exit(1)

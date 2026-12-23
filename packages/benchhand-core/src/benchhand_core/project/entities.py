@@ -26,6 +26,7 @@ for a capture that fails the preflight."""
 
 from __future__ import annotations
 
+import errno
 import math
 import os
 import tempfile
@@ -38,7 +39,7 @@ from typing import Any
 
 from benchhand_contracts import Finding
 
-from benchhand_core.config.lines import KeyPath, key_positions, locate
+from benchhand_core.config.lines import MAX_DEPTH, KeyPath, depth_over, key_positions, locate
 from benchhand_core.project.assembly import is_assembly_file, load_assembly
 from benchhand_core.project.entity_documents import (
     KINDS,
@@ -195,26 +196,33 @@ def _view(files: Mapping[str, bytes]) -> Iterator[Path | Unrepresentable]:
     with tempfile.TemporaryDirectory(prefix="benchhand-entities-") as folder:
         root = Path(folder)
         for relative, data in files.items():
-            if not _create(root.joinpath(*_segments(relative)), data):
-                message = (
-                    f"{relative} names a file or folder this volume already holds for another captured path, "
-                    "so it would hold one of them, and no version can be saved"
-                )
-                yield Unrepresentable((error(PATH_ALIAS, relative, message),))
+            refusal = _create(root.joinpath(*_segments(relative)), relative, data)
+            if refusal is not None:
+                yield Unrepresentable((refusal,))
                 return
         yield root
 
 
-def _create(target: Path, data: bytes) -> bool:
-    """Write ``data`` to the new file ``target``, or ``False`` when a file or folder already has its name."""
+def _create(target: Path, relative: str, data: bytes) -> Finding | None:
+    """Write ``data`` to the new file ``target``, the captured path ``relative``, or the refusal: ``save.path_alias``
+    when a file or folder already has its name, and ``save.invalid`` for a name too long for the volume."""
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     except (FileExistsError, NotADirectoryError):
-        return False
+        message = (
+            f"{relative} names a file or folder this volume already holds for another captured path, so it would "
+            "hold one of them, and no version can be saved"
+        )
+        return error(PATH_ALIAS, relative, message)
+    except OSError as failed:
+        if failed.errno != errno.ENAMETOOLONG:
+            raise
+        message = f"{relative} has a name longer than a file system holds, so no version can be saved"
+        return error(SAVE_INVALID, relative, message)
     with os.fdopen(descriptor, "wb") as out:
         out.write(data)
-    return True
+    return None
 
 
 def _segments(relative: str) -> tuple[str, ...]:
@@ -419,10 +427,12 @@ def _preflight(path: str, data: bytes) -> tuple[list[Finding], dict[str, Any] | 
 
 def _domain_findings(path: str, text: str, offset: int, parsed: dict[str, Any]) -> list[Finding]:
     """A ``save.invalid`` finding for each value of ``parsed`` that RFC 8785 can't hold, at its line."""
-    out_of_domain = list(_out_of_domain(parsed, ()))
+    out_of_domain = _out_of_domain(parsed)
     if not out_of_domain:
         return []
-    positions = key_positions(text)
+    # A document nested past MAX_DEPTH isn't indexed for lines, as its loader doesn't: the index of a deep header
+    # grows with the square of its depth.
+    positions = {} if depth_over(parsed, MAX_DEPTH) > MAX_DEPTH else key_positions(text)
     return [
         error(
             SAVE_INVALID,
@@ -435,17 +445,20 @@ def _domain_findings(path: str, text: str, offset: int, parsed: dict[str, Any]) 
     ]
 
 
-def _out_of_domain(node: Any, keys: KeyPath) -> Iterator[tuple[KeyPath, str]]:
-    if isinstance(node, dict):
-        for key, value in node.items():
-            yield from _out_of_domain(value, (*keys, key))
-    elif isinstance(node, list):
-        for index, value in enumerate(node):
-            yield from _out_of_domain(value, (*keys, index))
-    else:
-        reason = _scalar_refusal(node)
-        if reason is not None:
-            yield keys, reason
+def _out_of_domain(document: dict[str, Any]) -> list[tuple[KeyPath, str]]:
+    """Each value of ``document`` RFC 8785 can't hold, with its key path, in document order, found without
+    recursion, so no nesting the parser took can exhaust the stack."""
+    found: list[tuple[KeyPath, str]] = []
+    work: list[tuple[Any, KeyPath]] = [(document, ())]
+    while work:
+        node, keys = work.pop()
+        if isinstance(node, dict):
+            work.extend((value, (*keys, key)) for key, value in reversed(node.items()))
+        elif isinstance(node, list):
+            work.extend((value, (*keys, index)) for index, value in reversed(list(enumerate(node))))
+        elif (reason := _scalar_refusal(node)) is not None:
+            found.append((keys, reason))
+    return found
 
 
 def _scalar_refusal(value: Any) -> str | None:

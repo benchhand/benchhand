@@ -31,6 +31,11 @@ direction: right
   label: "decision"
   link: "./record/decision/decision.svg"
 }
+"record/edit": {
+  class: overview_document
+  label: "edit"
+  link: "./record/edit/edit.svg"
+}
 "record/evidence-assessment": {
   class: overview_document
   label: "evidence-assessment"
@@ -174,6 +179,7 @@ direction: right
 "record/decision" -> "record/common": "36 refs" { class: reference }
 "record/drawing" -> "record/assembly": "3 refs" { class: reference }
 "record/drawing" -> "record/common": "20 refs" { class: reference }
+"record/edit" -> "record/common": "2 refs" { class: reference }
 "record/evidence-assessment" -> "record/bundle-manifest": "2 refs" { class: reference }
 "record/evidence-assessment" -> "record/common": "17 refs" { class: reference }
 "record/interfaces" -> "record/assembly": "1 ref" { class: reference }
@@ -199,6 +205,7 @@ direction: right
 "record/product" -> "record/common": "76 refs" { class: reference }
 "record/product" -> "record/decision": "1 ref" { class: reference }
 "record/product" -> "record/drawing": "1 ref" { class: reference }
+"record/read" -> "record/common": "1 ref" { class: reference }
 "record/recheck-stamp" -> "record/common": "11 refs" { class: reference }
 "record/requirements" -> "record/assembly": "2 refs" { class: reference }
 "record/requirements" -> "record/common": "29 refs" { class: reference }
