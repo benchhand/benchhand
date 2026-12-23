@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.5.0",
+  "x-version": "2.6.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -1111,7 +1111,22 @@
                 "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
                 "record": "/work/lamp/out/parts/LMP-0003/build.json"
               },
-              "expectedSolids": 1
+              "expectedSolids": 1,
+              "parameters": {
+                "engraving": "LMP",
+                "text_size": 8,
+                "text_at": [
+                  0,
+                  -44
+                ],
+                "stop": false
+              },
+              "inputs": {
+                "font_path": {
+                  "path": "/work/lamp/fonts/osifont.ttf",
+                  "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+                }
+              }
             },
             {
               "pn": "LMP-0007",
@@ -1234,6 +1249,28 @@
           "description": "The solid count the record declares, for the read-back (FR-025): an integer of 1 or more",
           "type": "integer",
           "minimum": 1
+        },
+        "parameters": {
+          "description": "The part's parameters by the name the model reads, as part.toml's [parameters] holds them, a long form by its value. The model's hooks get exactly these and the bound inputs, never a PARAMS default, so a hook that reads one the request lacks fails the part with parameters.missing; one that no hook reads is a parameters.unused warning (design-v8.7 §2 Parameters). Omitted, the part has none",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/KernelParameterName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/KernelParameter"
+          },
+          "maxProperties": 1000
+        },
+        "inputs": {
+          "description": "The part's bound inputs, by the model parameter that receives each: a staged file and its sha256. The provider reads each once, checks its sha256 and gives the model the path of a verified copy. font_path is the pinned font: it must be the stage's font, and a part gets the font only through it (design-v8.7 §2 Input bindings)",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/KernelParameterName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/KernelFileRef"
+          },
+          "maxProperties": 64
         }
       },
       "required": [
@@ -1257,6 +1294,43 @@
           "expectedSolids": 2
         }
       ]
+    },
+    "KernelParameterName": {
+      "description": "A parameter name as a model reads it: a Python identifier",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "KernelParameter": {
+      "description": "One parameter a model reads: a number or a vector in project units, a string of at most 256 characters, or a boolean, passed as it is",
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "$ref": "#/$defs/KernelParameterVector"
+        },
+        {
+          "$ref": "#/$defs/KernelParameterText"
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "KernelParameterVector": {
+      "description": "A vector of 1 to 1,000 numbers, in project units",
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "maxItems": 1000,
+      "minItems": 1
+    },
+    "KernelParameterText": {
+      "description": "A string parameter, at most 256 characters",
+      "type": "string",
+      "maxLength": 256
     },
     "KernelBuildAssembleInput": {
       "description": "The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other. A leafless request is prohibited: the trees together reference at least one part, so `geometry` holds at least one entry",

@@ -13,9 +13,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from benchhand_kernel.model import ModelError, build_result, load_model
+from benchhand_kernel.model import ModelError, ParameterMissing, Parameters, build_result, call, load_model
 
-MODEL = "PARAMS = {{'width': {width}}}\n\n\ndef build(params):\n    return params['width']\n"
+MODEL = "def build(params):\n    return {width}\n"
 
 
 def test_an_edit_that_keeps_the_size_and_the_modification_time_still_changes_what_is_built(
@@ -53,7 +53,7 @@ def test_a_model_given_a_relative_path_keeps_its_module_metadata_absolute(
     """A direct caller may pass a relative path: the module still carries a spec, a loader and an absolute
     ``__file__`` for the resolved file, as an import would set them, and ``build`` sees them."""
     (tmp_path / "model.py").write_text(
-        "PARAMS = {}\n\n\ndef build(params):\n    return __spec__.origin, __loader__.path, __file__\n",
+        "def build(params):\n    return __spec__.origin, __loader__.path, __file__\n",
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
@@ -63,3 +63,40 @@ def test_a_model_given_a_relative_path_keeps_its_module_metadata_absolute(
     assert (module.__spec__.origin, module.__spec__.name) == (absolute, module.__name__)
     assert (module.__loader__.path, module.__file__) == (absolute, absolute)
     assert build_result(Path("model.py")) == (absolute, absolute, absolute)
+
+
+def _model(tmp_path: Path, body: str) -> Path:
+    path = tmp_path / "model.py"
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def test_build_gets_exactly_the_parameters_given_and_no_params_default(tmp_path: Path) -> None:
+    """TOML is authoritative (design-v8.7 §2 Parameters): a model's own ``PARAMS`` never sits under them."""
+    path = _model(
+        tmp_path, "PARAMS = {'width': 20.0, 'depth': 5.0}\n\n\ndef build(params):\n    return dict(params)\n"
+    )
+
+    assert build_result(path, {"width": 30.0}) == {"width": 30.0}
+
+
+def test_a_parameter_read_but_not_given_is_parameters_missing_even_when_the_hook_catches_it(
+    tmp_path: Path,
+) -> None:
+    caught = "def build(params):\n    try:\n        return params['text_size']\n    except KeyError:\n        return 8.0\n"
+
+    with pytest.raises(ParameterMissing) as missing:
+        build_result(_model(tmp_path, caught), {"engraving": "LMP"})
+
+    assert (missing.value.code, missing.value.name) == ("parameters.missing", "text_size")
+
+
+def test_the_parameters_no_hook_read_are_unused(tmp_path: Path) -> None:
+    module = load_model(
+        _model(tmp_path, "def build(params):\n    return params['width'] + params.get('depth', 0)\n")
+    )
+    given = {"width": 1.0, "depth": 2.0, "height": 3.0, "engraving": "LMP"}
+    params = Parameters(given)
+
+    assert call(module, "build", params) == 3.0
+    assert params.unused(given) == ["engraving", "height"]

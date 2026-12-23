@@ -442,46 +442,14 @@ class Manufacture(ContractModel):
     tolerance: Tolerance
 
 
-class KernelPartRequest(ContractModel):
+class KernelParameterVector(RootModel[list[float]]):
     """
-    One part to build (FR-002, FR-008, FR-025, FR-026)
+    A vector of 1 to 1,000 numbers, in project units
     """
 
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    root: Annotated[list[float], Field(max_length=1000, min_length=1)]
     """
-    A part number, as `KernelBuildPart` has it
-    """
-    name: Annotated[str | None, Field(max_length=200, min_length=1)] = None
-    """
-    Written as the STEP product name, encoded as data (FR-022, FR-029)
-    """
-    model: Annotated[str, Field(max_length=4096, min_length=2, pattern="^/")]
-    """
-    The part's model.py
-    """
-    model_frame: Annotated[ModelFrame | None, Field(alias="modelFrame")] = None
-    """
-    From the part record's model_frame
-    """
-    kernel: KernelName
-    """
-    From the model.py inline header; a different value fails the part (FR-008)
-    """
-    outputs: Outputs
-    """
-    Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066)
-    """
-    manufacture: Manufacture | None = None
-    """
-    The part record's different manufacturing state and its volume tolerance (FR-026)
-    """
-    expected_solids: Annotated[int, Field(alias="expectedSolids", ge=1)]
-    """
-    The solid count the record declares, for the read-back (FR-025): an integer of 1 or more
+    A vector of 1 to 1,000 numbers, in project units
     """
 
 
@@ -2813,27 +2781,6 @@ class Protocol(RootModel[Request | Notification | SuccessResponse | ErrorRespons
     """
 
 
-class KernelBuildPartsInput(ContractModel):
-    """
-    The `parts` stage: the parts this provider builds, at most 5,000. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    stage: Literal["parts"]
-    parts: Annotated[list[KernelPartRequest], Field(max_length=5000, min_length=1)]
-    workers: Annotated[int, Field(ge=1, le=64)]
-    """
-    The workers the host granted at dispatch: kernel.build_workers, capped by the parts and by the server-wide bound (FR-018, FR-067)
-    """
-    font: KernelFileRef | None = None
-    """
-    The pinned font, required when a part has text; no system font is used. An unusable font is kernel.font_unusable (FR-027, FR-070)
-    """
-
-
 class Output1(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -3361,6 +3308,71 @@ class InitializeResult(ContractModel):
     """
 
 
+class KernelPartRequest(ContractModel):
+    """
+    One part to build (FR-002, FR-008, FR-025, FR-026)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    name: Annotated[str | None, Field(max_length=200, min_length=1)] = None
+    """
+    Written as the STEP product name, encoded as data (FR-022, FR-029)
+    """
+    model: Annotated[str, Field(max_length=4096, min_length=2, pattern="^/")]
+    """
+    The part's model.py
+    """
+    model_frame: Annotated[ModelFrame | None, Field(alias="modelFrame")] = None
+    """
+    From the part record's model_frame
+    """
+    kernel: KernelName
+    """
+    From the model.py inline header; a different value fails the part (FR-008)
+    """
+    outputs: Outputs
+    """
+    Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066)
+    """
+    manufacture: Manufacture | None = None
+    """
+    The part record's different manufacturing state and its volume tolerance (FR-026)
+    """
+    expected_solids: Annotated[int, Field(alias="expectedSolids", ge=1)]
+    """
+    The solid count the record declares, for the read-back (FR-025): an integer of 1 or more
+    """
+    parameters: Annotated[
+        dict[
+            Annotated[str, StringConstraints(max_length=128, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")],
+            float | KernelParameterVector | bool | Annotated[str, StringConstraints(max_length=256)],
+        ]
+        | None,
+        Field(max_length=1000),
+    ] = None
+    """
+    The part's parameters by the name the model reads, as part.toml's [parameters] holds them, a long form by its value. The model's hooks get exactly these and the bound inputs, never a PARAMS default, so a hook that reads one the request lacks fails the part with parameters.missing; one that no hook reads is a parameters.unused warning (design-v8.7 §2 Parameters). Omitted, the part has none
+    """
+    inputs: Annotated[
+        dict[
+            Annotated[str, StringConstraints(max_length=128, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")],
+            KernelFileRef,
+        ]
+        | None,
+        Field(max_length=64),
+    ] = None
+    """
+    The part's bound inputs, by the model parameter that receives each: a staged file and its sha256. The provider reads each once, checks its sha256 and gives the model the path of a verified copy. font_path is the pinned font: it must be the stage's font, and a part gets the font only through it (design-v8.7 §2 Input bindings)
+    """
+
+
 class KernelBuildOutput(RootModel[KernelBuildPartsOutput | KernelBuildAssembleOutput]):
     root: Annotated[
         KernelBuildPartsOutput | KernelBuildAssembleOutput,
@@ -3621,6 +3633,27 @@ class SolverDensityInput(ContractModel):
     field: Annotated[str, Field(min_length=2, pattern="^/")]
     """
     Where the provider writes the density field, a VTU file with one value per element, under `outDir`. Its artifact role is `density-field`
+    """
+
+
+class KernelBuildPartsInput(ContractModel):
+    """
+    The `parts` stage: the parts this provider builds, at most 5,000. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: Literal["parts"]
+    parts: Annotated[list[KernelPartRequest], Field(max_length=5000, min_length=1)]
+    workers: Annotated[int, Field(ge=1, le=64)]
+    """
+    The workers the host granted at dispatch: kernel.build_workers, capped by the parts and by the server-wide bound (FR-018, FR-067)
+    """
+    font: KernelFileRef | None = None
+    """
+    The pinned font, required when a part has text; no system font is used. An unusable font is kernel.font_unusable (FR-027, FR-070)
     """
 
 

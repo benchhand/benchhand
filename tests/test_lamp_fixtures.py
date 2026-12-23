@@ -143,11 +143,18 @@ def test_no_model_script_of_the_fixture_reads_params_through_the_prototype_s_def
 @pytest.mark.parametrize("pn", PARTS)
 def test_a_model_script_differs_from_the_reference_in_its_hooks_defaults_and_flag_alone(pn: str) -> None:
     """Whatever the fixture's script keeps is the reference's line, and each hook reads ``params`` where the
-    reference merged ``PARAMS`` under it."""
+    reference merged ``PARAMS`` under it. The prototype's safe Booleans come from the part SDK, which every kernel
+    environment holds, where the reference imported ``cadmodel.safe``, which none does (design-plan, the port
+    table; M3.1)."""
     kept = (FIXTURES / "lamp-fdm" / "parts" / pn / "model.py").read_text(encoding="utf-8").splitlines()
     original = (REFERENCE / "parts" / pn / "model.py").read_text(encoding="utf-8").splitlines()
+    ported = [
+        line.replace("from cadmodel.safe import ", "from benchhand_sdk import ")
+        for line in original
+        if line.startswith("from cadmodel.safe import ")
+    ]
 
-    assert Counter(kept) - Counter(original) == Counter({"    p = params": 2})
+    assert Counter(kept) - Counter(original) == Counter({"    p = params": 2, **dict.fromkeys(ported, 1)})
 
 
 @pytest.mark.parametrize("pn", PARTS)

@@ -25,7 +25,7 @@ vertical through (430, 0) and opens downward; the insert hole opens down from z 
 import math
 
 import cadquery as cq
-from cadmodel.safe import safe_cut, safe_fuse
+from benchhand_sdk import safe_cut, safe_fuse
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepClass import BRepClass_FaceClassifier

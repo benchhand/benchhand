@@ -3,3 +3,7 @@ supply = "make"
 material = "petg"
 process = "fdm"
 model = "model.py"
+
+[parameters]
+reach = 20.0
+meet_deg = 60.0

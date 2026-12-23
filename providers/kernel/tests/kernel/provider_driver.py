@@ -108,11 +108,14 @@ class Host:
         self, out_dir: Path, parts: list[dict[str, Any]], workers: int = 1, font: dict[str, str] | None = None
     ) -> Result:
         """A ``kernel/build`` request of the ``parts`` stage, with the pinned ``font`` (a path and its sha256) when
-        one is given."""
+        one is given, which every part that names no inputs of its own binds as ``font_path``."""
         out_dir.mkdir(parents=True, exist_ok=True)
         input_value: dict[str, Any] = {"stage": "parts", "parts": parts, "workers": workers}
         if font is not None:
             input_value["font"] = font
+            input_value["parts"] = [
+                part if "inputs" in part else {**part, "inputs": {"font_path": font}} for part in parts
+            ]
         params = messages.hook_params("kernel/build", str(self.project_root), str(out_dir), input_value)
         return self._call("kernel/build", params)
 

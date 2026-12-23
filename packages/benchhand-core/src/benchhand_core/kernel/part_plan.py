@@ -1,0 +1,272 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The kernel requests of a job's parts, one ``parts`` stage per kernel (design-v8.7 §§2, 5 Build; M3.1, bead
+bhn-ni4ib.1).
+
+:func:`part_stages` reads the job's staged source, never the working tree, and gives each part that has a
+``model``, made, bought or existing, since the scene places them all, its ``KernelPartRequest``, grouped by the
+kernel that builds it: the part's ``kernel``, else ``benchhand.toml``'s ``[build] kernel``, else build123d (FR-010).
+Each request carries:
+
+- **the parameters, exactly** (TOML is authoritative): each ``[parameters]`` value as the file holds it, a long
+  form ``{value, min, max}`` by its value. Nothing of the model's own ``PARAMS`` is added; the kernel fails a part
+  whose hooks read a name the request lacks with ``parameters.missing``;
+- **the bound inputs**: each ``[inputs]`` binding by the model parameter, as the staged copy's path and the sha256
+  the job hashed. A binding of ``font_path`` is the stage's pinned font, so the font's text calls are bound to that
+  copy (``benchhand_kernel.fonts``). One stage pins one font: a part that binds another than the stage's first is
+  ``build.font_conflict``;
+- **the manufactured state** a ``manufacture = { relationship = "different", … }`` declares, with its tolerance, so
+  the kernel builds both states, and refuses a ``build_manufacture`` hook the part doesn't declare
+  (``kernel.manufacture_refused``) [C-22];
+- its outputs below ``out_dir/parts/<pn>/``, each folder made before dispatch.
+
+A part that can't be asked is refused before dispatch, alone, with a named finding: its ``part.toml`` doesn't
+validate (its own findings), it names a kernel no provider builds (``build.kernel_unknown``), it binds a name that
+isn't in ``[build.inputs]`` or that the job didn't stage (``build.input_unbound``), or its model would be outside
+its folder (``build.path_refused``). A ``benchhand.toml`` that doesn't validate refuses every part. A part is never
+built from a guess. This module reads files only, so it runs where no git is installed, such as a kernel's test
+environment."""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.project.part_schema import PartFile, PartManufacture
+from benchhand_contracts.models.provider.protocol_schema import (
+    KernelBuildPartsInput,
+    KernelFileRef,
+    KernelName,
+    KernelPartRequest,
+)
+
+from benchhand_core.project.load import load_part, part_file
+from benchhand_core.project.settings import load_project_settings
+from benchhand_core.record.finding import error
+
+__all__ = [
+    "DEFAULT_KERNEL",
+    "FONT_CONFLICT",
+    "FONT_PARAMETER",
+    "INPUT_UNBOUND",
+    "KERNEL_UNKNOWN",
+    "PartStages",
+    "StagedFile",
+    "part_stages",
+]
+
+DEFAULT_KERNEL = KernelName.build123d
+FONT_PARAMETER = "font_path"
+"""The model parameter of the pinned font (``benchhand_kernel.fonts.FONT_PARAM``)."""
+KERNEL_UNKNOWN = "build.kernel_unknown"
+INPUT_UNBOUND = "build.input_unbound"
+FONT_CONFLICT = "build.font_conflict"
+PATH_REFUSED = "build.path_refused"
+PARTS_DIR = "parts"
+EXPECTED_SOLIDS = 1
+"""A v8 part is one solid: part.toml declares no components (design-v8.7 §2)."""
+
+
+@dataclass(frozen=True)
+class StagedFile:
+    """A staged input file: its absolute path and the sha256 of its bytes."""
+
+    path: Path
+    sha256: str
+
+
+@dataclass(frozen=True)
+class PartStages:
+    """The ``parts`` stage of each kernel, its parts in part-number order, and the findings of the parts refused
+    before dispatch."""
+
+    stages: Mapping[KernelName, KernelBuildPartsInput]
+    findings: tuple[Finding, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Asked:
+    kernel: KernelName
+    request: KernelPartRequest
+    font: KernelFileRef | None
+
+
+def part_stages(
+    source: Path,
+    inputs: Mapping[str, StagedFile],
+    out_dir: Path,
+    *,
+    parts: Collection[str] | None = None,
+    workers: int = 1,
+) -> PartStages:
+    """The stages of the parts with a model below ``source`` (all of them, or those of ``parts``), with ``inputs`` the staged
+    ``[build.inputs]`` files by name and the outputs below ``out_dir``."""
+    settings = load_project_settings(source)
+    if settings.model is None:
+        return PartStages({}, tuple(each for each in settings.findings if each.severity == Severity.error))
+    default = _default_kernel(settings.model)
+    asked: list[_Asked] = []
+    refused: list[Finding] = []
+    for pn in _part_numbers(source, parts):
+        found = _ask(source, pn, default, inputs, out_dir)
+        if isinstance(found, _Asked):
+            asked.append(found)
+        elif found is not None:
+            refused.extend(found)
+    stages, conflicts = _stages(asked, workers)
+    return PartStages(stages, (*refused, *conflicts))
+
+
+def _default_kernel(settings: BenchhandConfig) -> str:
+    build = settings.build
+    return (build.kernel if build is not None else None) or DEFAULT_KERNEL.value
+
+
+def _part_numbers(source: Path, wanted: Collection[str] | None) -> list[str]:
+    folder = source / PARTS_DIR
+    found = (
+        sorted(each.name for each in folder.iterdir() if (each / "part.toml").is_file())
+        if folder.is_dir()
+        else []
+    )
+    return found if wanted is None else [pn for pn in found if pn in wanted]
+
+
+def _ask(
+    source: Path, pn: str, default: str, inputs: Mapping[str, StagedFile], out_dir: Path
+) -> _Asked | list[Finding] | None:
+    """The request of part ``pn``, the findings that refuse it, or None for a part with no model, such as one
+    imported as STEP."""
+    loaded = load_part(source, pn)
+    if loaded.model is None or loaded.document is None:
+        return [
+            each.model_copy(update={"subject": pn})
+            for each in loaded.findings
+            if each.severity == Severity.error
+        ]
+    part = loaded.model
+    if part.model is None:
+        return None
+    kernel = _kernel(pn, part.kernel or default)
+    model = _model_path(source, pn, part.model)
+    bound = _bound(pn, part, inputs)
+    problems = [each for each in (kernel, model, *bound.values()) if isinstance(each, Finding)]
+    if problems or not isinstance(kernel, KernelName) or not isinstance(model, Path):
+        return problems
+    refs = {name: ref for name, ref in bound.items() if isinstance(ref, KernelFileRef)}
+    request = KernelPartRequest.model_validate(
+        {
+            "pn": pn,
+            "model": str(model),
+            "kernel": kernel.value,
+            "outputs": _outputs(out_dir, pn, part.manufacture),
+            "expectedSolids": EXPECTED_SOLIDS,
+            "parameters": _parameters(loaded.document.get("parameters") or {}),
+            **({"inputs": {name: ref.model_dump(mode="json") for name, ref in refs.items()}} if refs else {}),
+            **_manufacture(part.manufacture),
+        }
+    )
+    return _Asked(kernel, request, refs.get(FONT_PARAMETER))
+
+
+def _kernel(pn: str, name: str) -> KernelName | Finding:
+    try:
+        return KernelName(name)
+    except ValueError:
+        known = ", ".join(each.value for each in KernelName)
+        message = f"{pn} builds on the kernel {name!r}, which no kernel provider builds ({known} do)"
+        return error(KERNEL_UNKNOWN, part_file(pn), message, subject=pn)
+
+
+def _model_path(source: Path, pn: str, model: str) -> Path | Finding:
+    folder = (source / PARTS_DIR / pn).resolve()
+    path = (folder / model).resolve()
+    if not path.is_relative_to(folder):
+        return error(PATH_REFUSED, part_file(pn), f"{pn}'s model {model} is outside its folder", subject=pn)
+    return path
+
+
+def _bound(pn: str, part: PartFile, inputs: Mapping[str, StagedFile]) -> dict[str, KernelFileRef | Finding]:
+    """Each binding of the part by its model parameter: the staged file's ref, or ``build.input_unbound``."""
+    bound: dict[str, KernelFileRef | Finding] = {}
+    for parameter, name in sorted((part.inputs or {}).items()):
+        staged = inputs.get(name)
+        if staged is None:
+            message = f"{pn} binds {parameter} to the input {name!r}, which the version's [build.inputs] doesn't stage"
+            bound[parameter] = error(INPUT_UNBOUND, part_file(pn), message, subject=pn)
+        else:
+            bound[parameter] = KernelFileRef(path=str(staged.path), sha256=staged.sha256)
+    return bound
+
+
+def _parameters(table: Mapping[str, Any]) -> dict[str, Any]:
+    """The parameters as the file holds them, each long form by its value."""
+    return {name: value["value"] if isinstance(value, dict) else value for name, value in table.items()}
+
+
+def _outputs(out_dir: Path, pn: str, manufacture: PartManufacture | None) -> dict[str, str]:
+    folder = out_dir / PARTS_DIR / pn
+    folder.mkdir(parents=True, exist_ok=True)
+    outputs = {
+        "step": str(folder / "part.step"),
+        "glb": str(folder / "part.glb"),
+        "record": str(folder / "build.json"),
+    }
+    if _different(manufacture):
+        outputs["manufactureStep"] = str(folder / "manufacture.step")
+    return outputs
+
+
+def _different(manufacture: PartManufacture | None) -> bool:
+    return manufacture is not None and manufacture.relationship.value == "different"
+
+
+def _manufacture(manufacture: PartManufacture | None) -> dict[str, Any]:
+    """The request's ``manufacture``: the different state and its tolerance, or nothing."""
+    if manufacture is None or not _different(manufacture):
+        return {}
+    tolerance: dict[str, float] = {}
+    if manufacture.volume_rel_tolerance is not None:
+        tolerance["rel"] = manufacture.volume_rel_tolerance
+    if manufacture.volume_abs_tolerance_mm3 is not None:
+        tolerance["absMm3"] = manufacture.volume_abs_tolerance_mm3
+    return {"manufacture": {"state": manufacture.state, "tolerance": tolerance}}
+
+
+def _stages(
+    asked: list[_Asked], workers: int
+) -> tuple[dict[KernelName, KernelBuildPartsInput], list[Finding]]:
+    """One stage per kernel, pinning the first font its parts bind; a part that binds another is refused."""
+    grouped: dict[KernelName, list[_Asked]] = {}
+    for each in asked:
+        grouped.setdefault(each.kernel, []).append(each)
+    stages: dict[KernelName, KernelBuildPartsInput] = {}
+    refused: list[Finding] = []
+    for kernel, members in grouped.items():
+        font = next((each.font for each in members if each.font is not None), None)
+        kept = [each for each in members if each.font is None or each.font == font]
+        refused.extend(_font_conflict(each.request.pn, font) for each in members if each not in kept)
+        value: dict[str, Any] = {
+            "stage": "parts",
+            "parts": [
+                each.request.model_dump(mode="json", by_alias=True, exclude_none=True) for each in kept
+            ],
+            "workers": workers,
+        }
+        if font is not None:
+            value["font"] = font.model_dump(mode="json")
+        stages[kernel] = KernelBuildPartsInput.model_validate(value)
+    return stages, refused
+
+
+def _font_conflict(pn: str, font: KernelFileRef | None) -> Finding:
+    pinned = "no font" if font is None else font.path
+    message = f"{pn} binds {FONT_PARAMETER} to another font than its stage pins ({pinned}), so it isn't built"
+    return error(FONT_CONFLICT, part_file(pn), message, subject=pn)

@@ -9,8 +9,6 @@ from build123d import Box, Part
 
 KERNEL = "build123d"
 
-PARAMS = {"length": 20.0, "side": 16.0, "hole": 9.98}
-
 
 def build(params: dict) -> Part:
     p = params

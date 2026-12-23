@@ -3,3 +3,10 @@ supply = "make"
 material = "petg"
 process = "fdm"
 model = "model.py"
+
+[parameters]
+bore_r = 1.99
+bushing_r = 4.0
+half_width = 10.0
+stop = false
+stop_deg = 30.5

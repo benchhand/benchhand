@@ -45,6 +45,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.6.0",
+      note: """
+        `provider/protocol.schema.json` 2.6.0 makes a part's parameters the request's (design-v8.7 §2 Parameters and Input bindings; M3.1, bead `bhn-ni4ib.1`). `KernelPartRequest` gains the optional `parameters`, at most 1,000 `KernelParameter`s by the name the model reads (a number, a vector of 1 to 1,000 numbers, a string of at most 256 characters or a boolean), and the optional `inputs`, at most 64 `KernelFileRef`s by the model parameter that receives each bound input file. The model's hooks get exactly those, with each input's verified copy in place of its ref: the provider no longer merges a model's `PARAMS` under them. A hook that reads a parameter the request lacks fails the part with `parameters.missing`, and a parameter no hook read is a `parameters.unused` warning. The stage's `font` reaches only a part whose `inputs` binds `font_path` to that same ref; a part that binds another fails with `kernel.font_unusable`. The wire protocol version stays 1.\n
+        Migration note: a request that 2.5.0 accepted still validates. A model that read a default from its `PARAMS` through the provider now fails with `parameters.missing` until the request carries the parameter, and a part that read `font_path` from the stage's font binds it in `inputs`.
+        """,
+    },
+    #{
       version: "2.5.0",
       note: """
         `provider/protocol.schema.json` 2.5.0 adds the `mount_distance` operation of `kernel/inspect`, which both kernels serve (design-v8.7 §2 Assembly operations; M4.22a, bead `bhn-hdcaj.28`). `KernelMountDistanceInput` carries the `geometry`, the scene's placed `occurrences` and the `mounts` to measure, each a `KernelMountPoint`: the `joint`, the instance paths of its `parent` and `child`, and the `point` in the parent's frame. `KernelMountDistanceOutput` holds one `KernelMountMeasure` for each mount, in the request's order: the point in the world frame and, for each side, a `KernelMountSide` with the occurrence, its part number and the exact distance in mm from the point to the nearest face of the placed shape, 0 where the point lies on a face. The kernel measures and never judges; the `mount` check reads the distances. `KernelQueryInvalidOutput` may name `mount_distance` as its operation. A new operation is a minor change.\n
@@ -153,7 +160,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.5.0")
+@extension("x-version", "2.6.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

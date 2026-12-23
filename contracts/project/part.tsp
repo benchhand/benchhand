@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.0",
+      note: """
+        `project/part.schema.json` 0.5.0 adds the optional `manufacture` table to `PartFile`, `PartManufacture`, ported from `record/part`'s `manufacture` (design-v8.7 §2 Manufactured state; M3.1, C-22, bead `bhn-ni4ib.1`): `relationship` (`same` or `different`), and for `different` the `state` and `reason`, lower-case names, and at least one of `volume_rel_tolerance` (above 0, at most 0.1) and `volume_abs_tolerance_mm3` (above 0, at most 1000). A `same` table holds no other key. The kernel builds a `different` part twice, the second time through the model's `build_manufacture` hook, and refuses a hook that has no such table with `kernel.manufacture_refused`. `record/part`'s `decision` and `mesh` aren't ported: a decision is its own file in v8, and no build reads the mesh override. Migration note: none, because the field is new.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         `project/part.schema.json` 0.4.0 adds the optional `sheet` table to `PartHints`, `process/sheet`'s `SheetHints`: the `punch` and `die` that serve every bend of the part, both required, and an optional `rolling_direction_deg` from 0 up to but not including 360 (design-v8.7 §6 Selection; M3.23, bead `bhn-ni4ib.24`). `hints.sheet` was a free table before, kept as it was written, so a file whose `[hints.sheet]` holds other keys or lacks `punch` or `die` no longer validates. Migration note: name the punch and die, and remove any other key, or rename the table.
@@ -52,7 +58,7 @@ namespace Project.Part;
 /** Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
 @summary("PartFile")
 @id("https://benchhand.dev/contracts/project/part.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 @extension("not", #{ required: #["model", "step"] })
 @extension("if", #{ properties: #{ supply: #{ `const`: "make" } } })
@@ -121,6 +127,9 @@ model PartFile {
   @extension("propertyNames", PartParameterName)
   parameters?: Record<PartParameter>;
 
+  /** How the part is made relative to its installed shape. Omitted, it is made as installed (design-v8.7 §2, C-22) */
+  manufacture?: PartManufacture;
+
   /** The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml */
   @extension("propertyNames", PartParameterName)
   inputs?: Record<PartInputName>;
@@ -158,6 +167,56 @@ model PartSourcing {
 union PartSourcingStatus {
   "unresolved",
   "to_drawing",
+}
+
+/** How a made part is manufactured relative to its installed shape: the same, or a different state that the model's build_manufacture(params) builds, such as a strap printed flat and installed bent. A different state names the state, why it differs and the volume tolerance its read-back is held to: the larger of the relative one of the installed volume and the absolute floor. A same table holds nothing else (design-v8.7 §2, C-22) */
+@extension("if", #{ properties: #{ relationship: #{ `const`: "different" } } })
+@extension(
+  "then",
+  #{
+    required: #["state", "reason"],
+    anyOf: #[
+      #{ required: #["volume_rel_tolerance"] },
+      #{ required: #["volume_abs_tolerance_mm3"] }
+    ],
+  }
+)
+@extension(
+  "else",
+  #{
+    not: #{
+      anyOf: #[
+        #{ required: #["state"] },
+        #{ required: #["reason"] },
+        #{ required: #["volume_rel_tolerance"] },
+        #{ required: #["volume_abs_tolerance_mm3"] }
+      ],
+    },
+  }
+)
+model PartManufacture {
+  /** same: made in its installed shape; different: build_manufacture(params) defines the manufacturing state */
+  relationship: "same" | "different";
+
+  /** The manufacturing state's name, such as flat */
+  @maxLength(64)
+  @pattern("^[a-z][a-z0-9_]*$")
+  state?: string;
+
+  /** Why the states differ, such as elastic_bending */
+  @maxLength(64)
+  @pattern("^[a-z][a-z0-9_]*$")
+  reason?: string;
+
+  /** The allowed |V_manufactured - V_installed| / V_installed */
+  @minValueExclusive(0)
+  @maxValue(0.1)
+  volume_rel_tolerance?: float64;
+
+  /** The absolute floor of the allowed volume difference, in mm³ */
+  @minValueExclusive(0)
+  @maxValue(1000)
+  volume_abs_tolerance_mm3?: float64;
 }
 
 /** The equipment a customer furnishes for an existing part, with the ranges the product is modelled over. The ranges are authored and never checked (design-v8.7 §2) */
@@ -296,3 +355,15 @@ model LoadCaseForce {
 );
 
 @@example(LoadCaseForce, #{ feature: "load_end", n: #[0, 0, -10] });
+
+@@example(
+  PartManufacture,
+  #{
+    relationship: "different",
+    state: "flat",
+    reason: "elastic_bending",
+    volume_rel_tolerance: 0.005,
+  }
+);
+
+@@example(PartManufacture, #{ relationship: "same" });

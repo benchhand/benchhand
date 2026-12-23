@@ -28,9 +28,9 @@ def shape_of(result: Any, path: Path) -> bd.Shape:
     raise ModelError(f"{path}: build returned a {type(result).__name__}, not a build123d shape or BuildPart")
 
 
-def load_shape(path: Path, overrides: Mapping[str, Any] | None = None) -> bd.Shape:
-    """Load the model at ``path``, call its ``build`` and return the build123d shape."""
-    return shape_of(build_result(path, overrides), path)
+def load_shape(path: Path, parameters: Mapping[str, Any] | None = None) -> bd.Shape:
+    """Load the model at ``path``, call its ``build`` with exactly ``parameters`` and return the build123d shape."""
+    return shape_of(build_result(path, parameters), path)
 
 
 def bind_font(check: Callable[[Any, str], None]) -> Callable[[], None]:

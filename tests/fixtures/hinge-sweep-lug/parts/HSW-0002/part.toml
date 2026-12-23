@@ -6,3 +6,5 @@ model = "model.py"
 
 [parameters]
 lug = true
+pin_r = 2.0
+pin_half_length = 15.0

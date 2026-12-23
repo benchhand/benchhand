@@ -16,16 +16,6 @@ import build123d as bd
 
 KERNEL = "build123d"
 
-PARAMS = {
-    "thickness": 2.0,
-    "bend_radius": 2.0,
-    "width": 20.0,
-    "length": 40.0,
-    "height": 30.0,
-    "hole_x": 25.0,
-    "hole_radius": 3.0,
-}
-
 
 def build(params: dict) -> bd.Part:
     t, r, w = params["thickness"], params["bend_radius"], params["width"]
