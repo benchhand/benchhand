@@ -86,7 +86,12 @@ def private_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the user's state, cache and home folders in the test's own folder."""
     for name in ("HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
         monkeypatch.setenv(name, str(tmp_path / "home" / name.lower()))
-    for name in ("BENCHHAND_STATE_DIR", "BENCHHAND_CACHE_DIR", "BENCHHAND_PREBUILT_ENVS"):
+    for name in (
+        "BENCHHAND_STATE_DIR",
+        "BENCHHAND_CACHE_DIR",
+        "BENCHHAND_PREBUILT_ENVS",
+        "BENCHHAND_WHEELHOUSE",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -1352,6 +1357,31 @@ def test_edge_the_builder_gets_the_cache_with_its_links_resolved(
     edge = build_edge(None, host)
     edge.providers.close()  # type: ignore[union-attr]
     assert caches == [real.resolve()]
+
+
+def test_edge_the_builder_gets_benchhand_wheelhouse_from_the_working_folder_with_its_links_resolved(
+    tmp_path: Path, at: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An installed candidate's lock pins wheels no index has; the build takes them from this folder by their sha256
+    # (docs/release/candidates.md). uv runs in the cache's envs folder, so a relative value is resolved here.
+    real = tmp_path / "bh-rc1"
+    real.mkdir()
+    (tmp_path / "wheels-link").symlink_to(real)
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    at(where)
+    wheelhouses: list[Path | None] = []
+
+    def recording(uv: str, cache: Path, **options: Any) -> EnvironmentBuilder:
+        wheelhouses.append(options.get("wheelhouse"))
+        return EnvironmentBuilder(uv, cache, **options)
+
+    monkeypatch.setattr(edge_module, "EnvironmentBuilder", recording)
+    uv = str(tmp_path / "bin" / "uv")
+    for environ in ({"BENCHHAND_WHEELHOUSE": "wheels-link"}, {}):
+        host = dataclasses.replace(Host.current(), cwd=tmp_path, uv=uv, environ=environ)
+        edge = build_edge(where.project, host)
+        edge.providers.close()  # type: ignore[union-attr]
+    assert wheelhouses == [real.resolve(), None]
 
 
 def test_edge_a_uv_found_through_a_relative_path_entry_is_made_absolute(

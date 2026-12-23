@@ -64,6 +64,9 @@ UV_MEMBERS = {
 """The member of each of benchhand's distributions that a ``uv`` provider's built-in lock pins at the placeholder,
 the sheet-flatmat provider's (design-v8.7 §6 Sheet metal, C-15), relative to the checkout's root.
 ``providers/sheet-flatmat`` is a uv project of its own, outside the root workspace, but a checkout holds it."""
+UV_BUILTIN = "sheet-flatmat"
+"""The one built-in ``uv`` provider whose lock pins ``UV_MEMBERS`` at the unpublished sha256: the only lock the host
+rewrites with checkout wheels."""
 
 
 def source_checkout(package: Path | None = None, members: dict[str, Path] = WORKSPACE_MEMBERS) -> Path | None:
@@ -86,15 +89,21 @@ def source_checkout(package: Path | None = None, members: dict[str, Path] = WORK
     return root
 
 
-def unpublished_pins(lock: FreecadLock, names: tuple[str, ...] = WORKSPACE_DISTRIBUTIONS) -> tuple[str, ...]:
+def unpublished_pins(
+    lock: FreecadLock, names: tuple[str, ...] = WORKSPACE_DISTRIBUTIONS, *, sentinel_only: bool = False
+) -> tuple[str, ...]:
     """The distributions of ``names`` (by default ``WORKSPACE_DISTRIBUTIONS``) that ``lock`` pins at the unpublished
-    placeholder, sorted."""
+    placeholder, sorted: version ``0.0.0`` or the empty file's sha256, or with ``sentinel_only`` the sha256 alone,
+    so a pin at ``0.0.0`` with a real wheel's sha256 is left as it is."""
     return tuple(
         sorted(
             package.name
             for package in lock.packages
             if package.name in names
-            and (package.version == PLACEHOLDER_VERSION or package.sha256 == (UNPUBLISHED_SHA256,))
+            and (
+                package.sha256 == (UNPUBLISHED_SHA256,)
+                or (not sentinel_only and package.version == PLACEHOLDER_VERSION)
+            )
         )
     )
 
@@ -107,13 +116,17 @@ def checkout_wheels(  # noqa: PLR0913 - the lock and its digest, then keyword-on
     cancel: threading.Event,
     checkout: Path | None,
     members: dict[str, Path] = WORKSPACE_MEMBERS,
+    sentinel_only: bool = False,
 ) -> tuple[WorkspaceWheel, ...]:
     """The workspace wheels for the build of ``lock``, whose bytes must hash to ``lock_sha256``: none when it pins
-    none of ``members``' distributions at the placeholder, and otherwise one built from ``checkout`` for each it
-    does, under the builder's time limit and ``cancel``. Raises ``EnvironmentBuildFailure`` for a lock that doesn't
-    match or can't be read, for a placeholder pin with no checkout, and for a wheel that doesn't build."""
+    none of ``members``' distributions at the placeholder (``unpublished_pins``, with ``sentinel_only``), and
+    otherwise one built from ``checkout`` for each it does, under the builder's time limit and ``cancel``. Raises
+    ``EnvironmentBuildFailure`` for a lock that doesn't match or can't be read, for a placeholder pin with no
+    checkout, and for a wheel that doesn't build."""
     names = unpublished_pins(
-        read_lock(lock, expected_sha256=lock_sha256, default_index=builder.default_index), tuple(members)
+        read_lock(lock, expected_sha256=lock_sha256, default_index=builder.default_index),
+        tuple(members),
+        sentinel_only=sentinel_only,
     )
     if not names:
         return ()
@@ -142,12 +155,15 @@ def uv_lock_text(
     cancel: threading.Event,
     checkout: Path | None,
 ) -> str:
-    """The text a ``uv`` provider's environment is built from, for its lock's text ``lock``: the lock as it is when
-    it pins none of ``UV_MEMBERS``' distributions at the placeholder, as a release's lock and the kernel providers'
-    do, and otherwise the lock with each of those entries replaced by the wheel built from ``checkout``, pinned by its
-    sha256 (``FreecadLock.with_workspace_wheels``). Raises ``EnvironmentBuildFailure`` as ``checkout_wheels`` does."""
+    """The text the built-in sheet-flatmat provider's environment is built from, for its lock's text ``lock``: the
+    lock as it is when it pins none of ``UV_MEMBERS``' distributions at the unpublished sha256, as a release's
+    stamped lock does, and otherwise the lock with each of those entries replaced by the wheel built from
+    ``checkout``, pinned by its sha256 (``FreecadLock.with_workspace_wheels``). A pin at ``0.0.0`` with a real wheel's
+    sha256 stays. Raises ``EnvironmentBuildFailure`` as ``checkout_wheels`` does."""
     data = lock.encode("utf-8")
-    wheels = checkout_wheels(builder, data, lock_sha256, cancel=cancel, checkout=checkout, members=UV_MEMBERS)
+    wheels = checkout_wheels(
+        builder, data, lock_sha256, cancel=cancel, checkout=checkout, members=UV_MEMBERS, sentinel_only=True
+    )
     if not wheels:
         return lock
     pinned = read_lock(data, expected_sha256=lock_sha256, default_index=builder.default_index)

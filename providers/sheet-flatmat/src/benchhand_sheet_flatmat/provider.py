@@ -32,7 +32,9 @@ The request is refused with ``invalid-params``, before flatmat or OCP sees anyth
 The provider requires the ``artifacts`` feature, since every flat pattern it makes is a DXF artifact. It lists
 ``rich-unfold`` as optional: it takes the K table, DIN 6935 and the check block, and a host that offers the feature
 sends them (design-v8.7 §6 Sheet metal, C-24). It needs nothing from a host that doesn't: an older host sends a
-scalar K, which this provider unfolds as before. It takes one request at a time, because OCP's STEP reader keeps
+scalar K, which this provider unfolds as before. A request with ``kTable``, ``kStandard`` or ``check`` on a session
+whose host didn't offer ``rich-unfold`` is refused with ``invalid-params`` before flatmat sees it: such a host can't
+read the bend ids, the check or the readback, so a reply would hand it evidence it can't judge. It takes one request at a time, because OCP's STEP reader keeps
 global state.
 """
 
@@ -66,6 +68,8 @@ from benchhand_sheet_flatmat.refusals import invalid
 NAME = "sheet-flatmat"
 RICH_UNFOLD = "rich-unfold"
 """The feature that says this provider's ``cad-app/unfold`` takes the richer input (protocol section 3)."""
+RICH_FIELDS = ("kTable", "kStandard", "check")
+"""The input fields only a session that negotiated ``rich-unfold`` may send."""
 VERSION = "1.1.0"
 INPUT_DEFINITION = "CadAppUnfoldInput"
 OUTPUT_DEFINITION = "CadAppUnfoldOutput"
@@ -114,6 +118,18 @@ def checked_input(params: HookParamsBase) -> dict[str, Any]:
     k_model(received)
     checked_spec(received.get("check", {}))
     return received
+
+
+def refuse_unnegotiated(request: dict[str, Any], features: frozenset[str]) -> None:
+    """Refuse with ``invalid-params`` a request that sends a field of ``RICH_FIELDS`` on a session whose negotiated
+    ``features`` lack ``rich-unfold``, naming each such field."""
+    if RICH_UNFOLD in features:
+        return
+    sent = [name for name in RICH_FIELDS if name in request]
+    if sent:
+        raise invalid(
+            f"the input's {', '.join(sent)} needs the feature {RICH_UNFOLD}, which this session's host didn't offer"
+        )
 
 
 def destination(out_dir: str, path: str) -> str:
@@ -284,6 +300,7 @@ def unfold(params: HookParamsBase, ctx: Context) -> HookResultBase:
     """Each phase of flatmat's and the DXF's work runs under ``cancellable``, and a cancel is looked at once more
     before the DXF is published: a cancelled call writes no artifact."""
     request = checked_input(params)
+    refuse_unnegotiated(request, ctx.features)
     dxf = destination(params.out_dir, request["dxf"])
     refuse_links(params.out_dir, dxf)
     check_step(request["step"])

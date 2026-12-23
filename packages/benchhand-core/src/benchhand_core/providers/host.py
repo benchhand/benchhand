@@ -84,6 +84,7 @@ from benchhand_core.providers.diagnostics import (
 from benchhand_core.providers.discovery import (
     DiscoveredProvider,
     Discovery,
+    Source,
     check_launch,
     discover,
     select_fix,
@@ -668,15 +669,20 @@ def _uv_environment(
 def _with_checkout_wheels(
     provider: DiscoveredProvider, builder: EnvironmentBuilder, lock: str, cancel: threading.Event
 ) -> str:
-    """The lock text a ``uv`` provider is built from: from a source checkout, its unpublished pins of benchhand's own
-    distributions replaced with wheels built from the checkout, pinned by their sha256; an installed release's lock
-    and one without such pins unchanged (``freecad/workspace.py``, ``uv_lock_text``)."""
+    """The lock text a ``uv`` provider is built from. Only the built-in sheet-flatmat provider's lock, from a source
+    checkout, has its unpublished pins of benchhand's own distributions replaced with wheels built from the checkout,
+    pinned by their sha256 (``freecad/workspace.py``, ``uv_lock_text``). Every other lock reaches the builder as it
+    is: a listed or installed provider's pins are its own, whatever version they name, and no checkout wheel takes
+    their place."""
     from benchhand_core.freecad.workspace import (  # noqa: PLC0415 - it imports this package
+        UV_BUILTIN,
         UV_MEMBERS,
         source_checkout,
         uv_lock_text,
     )
 
+    if (provider.source, provider.name) != (Source.BUILTIN, UV_BUILTIN):
+        return lock
     sha256 = hashlib.sha256(lock.encode("utf-8")).hexdigest()  # _lock_text checked it against the manifest's
     checkout = source_checkout(members=UV_MEMBERS)
     return uv_lock_text(builder, lock, sha256, cancel=cancel, checkout=checkout)

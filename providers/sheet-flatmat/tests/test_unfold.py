@@ -279,3 +279,52 @@ def test_an_older_host_gets_a_scalar_k_unfold(kit, tmp_path: Path) -> None:
         result = _result(kit.checked_call(session, "cad-app/unfold", params).message)
     assert result["coverage"] == {"status": "pass"}
     assert result["output"] == L_OUTPUT
+
+
+RICH_INPUTS = {
+    "kTable": {"kTable": [{"rOverT": 0.5, "k": 0.30}, {"rOverT": 2.0, "k": 0.45}]},
+    "kStandard": {"kStandard": "din6935"},
+    "check": {
+        "kFactor": K,
+        "check": {
+            "material": {
+                "name": "steel",
+                "rmMpa": 400.0,
+                "airRadiusPct": 0.16,
+                "minROverT": 0.5,
+                "minROverTAlongGrain": 1.0,
+                "hemAllowed": True,
+            }
+        },
+    },
+}
+"""One valid request of each field only ``rich-unfold`` admits."""
+
+
+def test_an_older_host_that_sends_a_rich_field_is_refused_and_its_scalar_k_request_still_unfolds(
+    kit, tmp_path: Path
+) -> None:
+    """C-24: the provider lists ``rich-unfold`` as optional, so a host that didn't offer it still gets a session,
+    but not the richer input: a K table, DIN 6935 or a check block it sends is refused before flatmat runs, with no
+    DXF written, and the scalar-K request of the same session unfolds."""
+    step = write_step(folded(L_PART), tmp_path / "l.step")
+    replies, written = {}, {}
+    with kit.ready(features=OLDER_HOST) as (session, _):
+        for name, given in [*RICH_INPUTS.items(), ("scalar", {"kFactor": K})]:
+            params = kit.hook_params(session, "cad-app/unfold")
+            params["input"] = {"step": str(step), "dxf": f"{params['outDir']}/flat/part.dxf", **given}
+            replies[name] = kit.checked_call(session, "cad-app/unfold", params).message
+            written[name] = sorted(path.name for path in Path(params["outDir"]).rglob("*") if path.is_file())
+    for name in RICH_INPUTS:
+        code, text = _error(replies[name])
+        assert (code, written[name]) == ("invalid-params", []), name
+        assert (
+            text
+            == f"the input's {name} needs the feature rich-unfold, which this session's host didn't offer"
+        )
+    result = _result(replies["scalar"])
+    assert (result["coverage"], result["output"], written["scalar"]) == (
+        {"status": "pass"},
+        L_OUTPUT,
+        ["part.dxf"],
+    )

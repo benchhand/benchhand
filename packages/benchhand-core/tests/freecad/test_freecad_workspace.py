@@ -22,6 +22,7 @@ from benchhand_core.freecad.workspace import (
     checkout_wheels,
     source_checkout,
     unpublished_pins,
+    uv_lock_text,
 )
 from benchhand_core.providers.environments.builder import EnvironmentBuilder, EnvironmentBuildFailure
 
@@ -80,6 +81,18 @@ def test_a_released_lock_gets_no_wheels_and_builds_nothing(tmp_path: Path) -> No
     builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
     wheels = checkout_wheels(builder, RELEASED, sha(RELEASED), cancel=threading.Event(), checkout=REPO)
     assert wheels == ()
+    assert not (tmp_path / "cache").exists()
+
+
+def test_a_sheet_flatmat_pin_at_0_0_0_with_a_real_wheels_sha256_stays_and_builds_nothing(
+    tmp_path: Path,
+) -> None:
+    """The uv rewrite takes the empty file's sha256 alone as unpublished: a pin at ``0.0.0`` that names a wheel's
+    bytes is a pin, whatever its version, and no checkout wheel replaces it."""
+    lock = "benchhand-provider==0.0.0 --hash=sha256:" + "b" * 64 + "\n"
+    builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
+    kept = uv_lock_text(builder, lock, sha(lock.encode()), cancel=threading.Event(), checkout=REPO)
+    assert kept == lock
     assert not (tmp_path / "cache").exists()
 
 
