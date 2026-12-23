@@ -9591,6 +9591,37 @@
           "step": "/work/lamp/out/LMP-0007.step",
           "kFactor": 0.44,
           "dxf": "/work/lamp/out/LMP-0007.dxf"
+        },
+        {
+          "step": "/work/lamp/out/LMP-0007.step",
+          "kTable": [
+            {
+              "rOverT": 0.5,
+              "k": 0.33
+            },
+            {
+              "rOverT": 2,
+              "k": 0.41
+            }
+          ],
+          "dxf": "/work/lamp/out/LMP-0007.dxf",
+          "check": {
+            "material": {
+              "name": "steel",
+              "rmMpa": 400,
+              "airRadiusPct": 0.16,
+              "minROverT": 0.5,
+              "minROverTAlongGrain": 1,
+              "hemAllowed": true,
+              "hemMaxT": 1.9
+            },
+            "tooling": {
+              "punch": "straight_88",
+              "die": "V12"
+            },
+            "maxForceKn": 100,
+            "sequence": true
+          }
         }
       ],
       "invalid": [
@@ -9622,6 +9653,190 @@
             "step": 12345,
             "kFactor": 0.44,
             "dxf": "/work/lamp/out/LMP-0007.dxf"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/step",
+          "instance": {
+            "kTable": [
+              {
+                "rOverT": 0.5,
+                "k": 0.33
+              },
+              {
+                "rOverT": 2,
+                "k": 0.41
+              }
+            ],
+            "dxf": "/work/lamp/out/LMP-0007.dxf",
+            "check": {
+              "material": {
+                "name": "steel",
+                "rmMpa": 400,
+                "airRadiusPct": 0.16,
+                "minROverT": 0.5,
+                "minROverTAlongGrain": 1,
+                "hemAllowed": true,
+                "hemMaxT": 1.9
+              },
+              "tooling": {
+                "punch": "straight_88",
+                "die": "V12"
+              },
+              "maxForceKn": 100,
+              "sequence": true
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "step": "/work/lamp/out/LMP-0007.step",
+            "kTable": [
+              {
+                "rOverT": 0.5,
+                "k": 0.33
+              },
+              {
+                "rOverT": 2,
+                "k": 0.41
+              }
+            ],
+            "dxf": "/work/lamp/out/LMP-0007.dxf",
+            "check": {
+              "material": {
+                "name": "steel",
+                "rmMpa": 400,
+                "airRadiusPct": 0.16,
+                "minROverT": 0.5,
+                "minROverTAlongGrain": 1,
+                "hemAllowed": true,
+                "hemMaxT": 1.9
+              },
+              "tooling": {
+                "punch": "straight_88",
+                "die": "V12"
+              },
+              "maxForceKn": 100,
+              "sequence": true
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/step",
+          "instance": {
+            "step": 12345,
+            "kTable": [
+              {
+                "rOverT": 0.5,
+                "k": 0.33
+              },
+              {
+                "rOverT": 2,
+                "k": 0.41
+              }
+            ],
+            "dxf": "/work/lamp/out/LMP-0007.dxf",
+            "check": {
+              "material": {
+                "name": "steel",
+                "rmMpa": 400,
+                "airRadiusPct": 0.16,
+                "minROverT": 0.5,
+                "minROverTAlongGrain": 1,
+                "hemAllowed": true,
+                "hemMaxT": 1.9
+              },
+              "tooling": {
+                "punch": "straight_88",
+                "die": "V12"
+              },
+              "maxForceKn": 100,
+              "sequence": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldKRow",
+      "valid": [
+        {
+          "rOverT": 0.5,
+          "k": 0.33
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/rOverT",
+          "instance": {
+            "k": 0.33
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "rOverT": 0.5,
+            "k": 0.33,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/rOverT",
+          "instance": {
+            "rOverT": "not-a-number",
+            "k": 0.33
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldTooling",
+      "valid": [
+        {
+          "punch": "straight_88",
+          "die": "V12"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/punch",
+          "instance": {
+            "die": "V12"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "punch": "straight_88",
+            "die": "V12",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/punch",
+          "instance": {
+            "punch": 12345,
+            "die": "V12"
           }
         }
       ]
@@ -9668,6 +9883,7 @@
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldBend",
       "valid": [
         {
+          "id": 1,
           "kind": "hem",
           "direction": "down",
           "angle": 180,
@@ -9684,6 +9900,7 @@
           "mutation": "remove-property",
           "pointer": "/kind",
           "instance": {
+            "id": 1,
             "direction": "down",
             "angle": 180,
             "innerRadius": 1,
@@ -9698,6 +9915,7 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
+            "id": 1,
             "kind": "hem",
             "direction": "down",
             "angle": 180,
@@ -9712,9 +9930,10 @@
         {
           "example": 0,
           "mutation": "wrong-type",
-          "pointer": "/kind",
+          "pointer": "/id",
           "instance": {
-            "kind": 12345,
+            "id": "not-a-number",
+            "kind": "hem",
             "direction": "down",
             "angle": 180,
             "innerRadius": 1,
@@ -9776,6 +9995,7 @@
           "flatArea": 1302.203535,
           "bends": [
             {
+              "id": 1,
               "kind": "bend",
               "direction": "up",
               "angle": 90,
@@ -9786,7 +10006,52 @@
               "outsideSetback": 4
             }
           ],
-          "warnings": []
+          "warnings": [],
+          "kModel": "K=0.44",
+          "readback": {
+            "agrees": true,
+            "problems": []
+          },
+          "check": {
+            "material": "steel",
+            "dieV": 12,
+            "findings": [],
+            "bends": [
+              {
+                "id": 1,
+                "dieV": 12,
+                "airRadius": 1.92,
+                "forceKn": 38.4,
+                "minFlange": 8.4,
+                "flanges": [
+                  31,
+                  31
+                ]
+              }
+            ],
+            "sequence": {
+              "feasible": true,
+              "order": [
+                1
+              ],
+              "steps": [
+                {
+                  "bend": 1,
+                  "flip": false,
+                  "turned": false
+                }
+              ],
+              "collisions": [],
+              "unchecked": [],
+              "nodes": 1
+            },
+            "notRun": [
+              {
+                "code": "DFM_TONNAGE",
+                "needs": "check.maxForceKn"
+              }
+            ]
+          }
         }
       ],
       "invalid": [
@@ -9802,6 +10067,7 @@
             "flatArea": 1302.203535,
             "bends": [
               {
+                "id": 1,
                 "kind": "bend",
                 "direction": "up",
                 "angle": 90,
@@ -9812,7 +10078,52 @@
                 "outsideSetback": 4
               }
             ],
-            "warnings": []
+            "warnings": [],
+            "kModel": "K=0.44",
+            "readback": {
+              "agrees": true,
+              "problems": []
+            },
+            "check": {
+              "material": "steel",
+              "dieV": 12,
+              "findings": [],
+              "bends": [
+                {
+                  "id": 1,
+                  "dieV": 12,
+                  "airRadius": 1.92,
+                  "forceKn": 38.4,
+                  "minFlange": 8.4,
+                  "flanges": [
+                    31,
+                    31
+                  ]
+                }
+              ],
+              "sequence": {
+                "feasible": true,
+                "order": [
+                  1
+                ],
+                "steps": [
+                  {
+                    "bend": 1,
+                    "flip": false,
+                    "turned": false
+                  }
+                ],
+                "collisions": [],
+                "unchecked": [],
+                "nodes": 1
+              },
+              "notRun": [
+                {
+                  "code": "DFM_TONNAGE",
+                  "needs": "check.maxForceKn"
+                }
+              ]
+            }
           }
         },
         {
@@ -9828,6 +10139,7 @@
             "flatArea": 1302.203535,
             "bends": [
               {
+                "id": 1,
                 "kind": "bend",
                 "direction": "up",
                 "angle": 90,
@@ -9839,6 +10151,51 @@
               }
             ],
             "warnings": [],
+            "kModel": "K=0.44",
+            "readback": {
+              "agrees": true,
+              "problems": []
+            },
+            "check": {
+              "material": "steel",
+              "dieV": 12,
+              "findings": [],
+              "bends": [
+                {
+                  "id": 1,
+                  "dieV": 12,
+                  "airRadius": 1.92,
+                  "forceKn": 38.4,
+                  "minFlange": 8.4,
+                  "flanges": [
+                    31,
+                    31
+                  ]
+                }
+              ],
+              "sequence": {
+                "feasible": true,
+                "order": [
+                  1
+                ],
+                "steps": [
+                  {
+                    "bend": 1,
+                    "flip": false,
+                    "turned": false
+                  }
+                ],
+                "collisions": [],
+                "unchecked": [],
+                "nodes": 1
+              },
+              "notRun": [
+                {
+                  "code": "DFM_TONNAGE",
+                  "needs": "check.maxForceKn"
+                }
+              ]
+            },
             "x-conformance-unknown": true
           }
         },
@@ -9855,6 +10212,7 @@
             "flatArea": 1302.203535,
             "bends": [
               {
+                "id": 1,
                 "kind": "bend",
                 "direction": "up",
                 "angle": 90,
@@ -9865,7 +10223,544 @@
                 "outsideSetback": 4
               }
             ],
-            "warnings": []
+            "warnings": [],
+            "kModel": "K=0.44",
+            "readback": {
+              "agrees": true,
+              "problems": []
+            },
+            "check": {
+              "material": "steel",
+              "dieV": 12,
+              "findings": [],
+              "bends": [
+                {
+                  "id": 1,
+                  "dieV": 12,
+                  "airRadius": 1.92,
+                  "forceKn": 38.4,
+                  "minFlange": 8.4,
+                  "flanges": [
+                    31,
+                    31
+                  ]
+                }
+              ],
+              "sequence": {
+                "feasible": true,
+                "order": [
+                  1
+                ],
+                "steps": [
+                  {
+                    "bend": 1,
+                    "flip": false,
+                    "turned": false
+                  }
+                ],
+                "collisions": [],
+                "unchecked": [],
+                "nodes": 1
+              },
+              "notRun": [
+                {
+                  "code": "DFM_TONNAGE",
+                  "needs": "check.maxForceKn"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldReadbackProblem",
+      "valid": [
+        {
+          "code": "insunits",
+          "message": "the DXF's $INSUNITS is 1 (inches), not 4 (millimetres)"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/code",
+          "instance": {
+            "message": "the DXF's $INSUNITS is 1 (inches), not 4 (millimetres)"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "code": "insunits",
+            "message": "the DXF's $INSUNITS is 1 (inches), not 4 (millimetres)",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/code",
+          "instance": {
+            "code": 12345,
+            "message": "the DXF's $INSUNITS is 1 (inches), not 4 (millimetres)"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldReadback",
+      "valid": [
+        {
+          "agrees": true,
+          "problems": []
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/agrees",
+          "instance": {
+            "problems": []
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "agrees": true,
+            "problems": [],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/agrees",
+          "instance": {
+            "agrees": "not-a-boolean",
+            "problems": []
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldFinding",
+      "valid": [
+        {
+          "code": "DFM_FLANGE_TOO_SHORT",
+          "severity": "warning",
+          "message": "bend 1: flange 6.00 mm < 8.40 mm (V=12)",
+          "bend": 1,
+          "at": [
+            0,
+            10
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/code",
+          "instance": {
+            "severity": "warning",
+            "message": "bend 1: flange 6.00 mm < 8.40 mm (V=12)",
+            "bend": 1,
+            "at": [
+              0,
+              10
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "code": "DFM_FLANGE_TOO_SHORT",
+            "severity": "warning",
+            "message": "bend 1: flange 6.00 mm < 8.40 mm (V=12)",
+            "bend": 1,
+            "at": [
+              0,
+              10
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/code",
+          "instance": {
+            "code": 12345,
+            "severity": "warning",
+            "message": "bend 1: flange 6.00 mm < 8.40 mm (V=12)",
+            "bend": 1,
+            "at": [
+              0,
+              10
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldBendCheck",
+      "valid": [
+        {
+          "id": 1,
+          "dieV": 12,
+          "airRadius": 1.92,
+          "forceKn": 38.4,
+          "minFlange": 8.4,
+          "flanges": [
+            31,
+            31
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "dieV": 12,
+            "airRadius": 1.92,
+            "forceKn": 38.4,
+            "minFlange": 8.4,
+            "flanges": [
+              31,
+              31
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": 1,
+            "dieV": 12,
+            "airRadius": 1.92,
+            "forceKn": 38.4,
+            "minFlange": 8.4,
+            "flanges": [
+              31,
+              31
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": "not-a-number",
+            "dieV": 12,
+            "airRadius": 1.92,
+            "forceKn": 38.4,
+            "minFlange": 8.4,
+            "flanges": [
+              31,
+              31
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldCollision",
+      "valid": [
+        {
+          "bend": 2,
+          "tool": "punch",
+          "angleDeg": 90,
+          "at": [
+            12.5,
+            3
+          ],
+          "done": [
+            1
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/bend",
+          "instance": {
+            "tool": "punch",
+            "angleDeg": 90,
+            "at": [
+              12.5,
+              3
+            ],
+            "done": [
+              1
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "bend": 2,
+            "tool": "punch",
+            "angleDeg": 90,
+            "at": [
+              12.5,
+              3
+            ],
+            "done": [
+              1
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/bend",
+          "instance": {
+            "bend": "not-a-number",
+            "tool": "punch",
+            "angleDeg": 90,
+            "at": [
+              12.5,
+              3
+            ],
+            "done": [
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldBendStep",
+      "valid": [
+        {
+          "bend": 1,
+          "flip": false,
+          "turned": false
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/bend",
+          "instance": {
+            "flip": false,
+            "turned": false
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "bend": 1,
+            "flip": false,
+            "turned": false,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/bend",
+          "instance": {
+            "bend": "not-a-number",
+            "flip": false,
+            "turned": false
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldBendPlan",
+      "valid": [
+        {
+          "feasible": false,
+          "order": [
+            1
+          ],
+          "steps": [
+            {
+              "bend": 1,
+              "flip": false,
+              "turned": false
+            }
+          ],
+          "collisions": [
+            {
+              "bend": 2,
+              "tool": "punch",
+              "angleDeg": 90,
+              "at": [
+                12.5,
+                3
+              ],
+              "done": [
+                1
+              ]
+            }
+          ],
+          "unchecked": [],
+          "nodes": 2
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/feasible",
+          "instance": {
+            "order": [
+              1
+            ],
+            "steps": [
+              {
+                "bend": 1,
+                "flip": false,
+                "turned": false
+              }
+            ],
+            "collisions": [
+              {
+                "bend": 2,
+                "tool": "punch",
+                "angleDeg": 90,
+                "at": [
+                  12.5,
+                  3
+                ],
+                "done": [
+                  1
+                ]
+              }
+            ],
+            "unchecked": [],
+            "nodes": 2
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "feasible": false,
+            "order": [
+              1
+            ],
+            "steps": [
+              {
+                "bend": 1,
+                "flip": false,
+                "turned": false
+              }
+            ],
+            "collisions": [
+              {
+                "bend": 2,
+                "tool": "punch",
+                "angleDeg": 90,
+                "at": [
+                  12.5,
+                  3
+                ],
+                "done": [
+                  1
+                ]
+              }
+            ],
+            "unchecked": [],
+            "nodes": 2,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/feasible",
+          "instance": {
+            "feasible": "not-a-boolean",
+            "order": [
+              1
+            ],
+            "steps": [
+              {
+                "bend": 1,
+                "flip": false,
+                "turned": false
+              }
+            ],
+            "collisions": [
+              {
+                "bend": 2,
+                "tool": "punch",
+                "angleDeg": 90,
+                "at": [
+                  12.5,
+                  3
+                ],
+                "done": [
+                  1
+                ]
+              }
+            ],
+            "unchecked": [],
+            "nodes": 2
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppUnfoldRuleNotRun",
+      "valid": [
+        {
+          "code": "DFM_TONNAGE",
+          "needs": "check.maxForceKn"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/code",
+          "instance": {
+            "needs": "check.maxForceKn"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "code": "DFM_TONNAGE",
+            "needs": "check.maxForceKn",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/code",
+          "instance": {
+            "code": 12345,
+            "needs": "check.maxForceKn"
           }
         }
       ]

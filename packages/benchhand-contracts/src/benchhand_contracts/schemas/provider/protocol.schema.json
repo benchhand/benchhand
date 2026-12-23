@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.1.0",
+  "x-version": "2.2.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -5408,7 +5408,7 @@
       "$ref": "#/$defs/HookResultBase"
     },
     "CadAppUnfoldInput": {
-      "description": "What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold\n(CAD-libraries D-44, amended 2026-12-16). The host checks `input` against this definition before it sends\nthe request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.",
+      "description": "What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold\n(CAD-libraries D-44, amended 2026-12-16), with the K model that develops its bends and an optional block of\nmanufacturability checks. The host checks `input` against this definition before it sends\nthe request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.\n\nExactly one K model is given, as `kFactor`, `kTable` or `kStandard`: a provider refuses a request with none or\nmore than one as `invalid-params`, because the schema can't say \"exactly one\" for a receiver that drops unknown\nproperties. A host that doesn't know the provider takes `kTable`, `kStandard` or `check` sends `kFactor` alone.",
       "type": "object",
       "properties": {
         "step": {
@@ -5416,10 +5416,23 @@
           "$ref": "#/$defs/AbsPath"
         },
         "kFactor": {
-          "description": "The K-factor for the part's thickness, from the supplier capability profile (D-25).",
+          "description": "A scalar K-factor for every bend, from the supplier capability profile (D-25).",
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "kTable": {
+          "description": "K by inner radius over thickness, as rows in ascending `rOverT`, interpolated linearly between rows. A bend\nwhose r/t lies outside the rows gets the nearest row's K and a `K_EXTRAPOLATED` warning, so the unfold is\n`unknown`, never a pass.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CadAppUnfoldKRow"
+          },
+          "maxItems": 64,
+          "minItems": 1
+        },
+        "kStandard": {
+          "description": "The K of DIN 6935 (K = k / 2), per bend by its r/t. A bend with r/t at or below 0.65 warns `K_OUTSIDE_STANDARD`.",
+          "const": "din6935"
         },
         "dxf": {
           "description": "Where the provider writes the flat pattern's DXF, under `outDir`. Its artifact role is `dxf`.",
@@ -5428,11 +5441,14 @@
         "flatStep": {
           "description": "Where the provider writes a flat STEP, extruded from the pattern's outline and holes, under `outDir`. Its\nartifact role is `flat-step`. Without it, no flat STEP is made.",
           "$ref": "#/$defs/AbsPath"
+        },
+        "check": {
+          "description": "Without it, the output has no `check`.",
+          "$ref": "#/$defs/CadAppUnfoldCheckInput"
         }
       },
       "required": [
         "step",
-        "kFactor",
         "dxf"
       ],
       "additionalProperties": false,
@@ -5441,8 +5457,191 @@
           "step": "/work/lamp/out/LMP-0007.step",
           "kFactor": 0.44,
           "dxf": "/work/lamp/out/LMP-0007.dxf"
+        },
+        {
+          "step": "/work/lamp/out/LMP-0007.step",
+          "kTable": [
+            {
+              "rOverT": 0.5,
+              "k": 0.33
+            },
+            {
+              "rOverT": 2,
+              "k": 0.41
+            }
+          ],
+          "dxf": "/work/lamp/out/LMP-0007.dxf",
+          "check": {
+            "material": {
+              "name": "steel",
+              "rmMpa": 400,
+              "airRadiusPct": 0.16,
+              "minROverT": 0.5,
+              "minROverTAlongGrain": 1,
+              "hemAllowed": true,
+              "hemMaxT": 1.9
+            },
+            "tooling": {
+              "punch": "straight_88",
+              "die": "V12"
+            },
+            "maxForceKn": 100,
+            "sequence": true
+          }
         }
       ]
+    },
+    "CadAppUnfoldKRow": {
+      "description": "One row of a K table: the K at an inner radius over thickness.",
+      "type": "object",
+      "properties": {
+        "rOverT": {
+          "type": "number",
+          "minimum": 0
+        },
+        "k": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "rOverT",
+        "k"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "rOverT": 0.5,
+          "k": 0.33
+        }
+      ]
+    },
+    "CadAppUnfoldMaterial": {
+      "description": "A material's figures for the checks (flatmat's `Material`). The caller states them: the provider has no table of its own.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "rmMpa": {
+          "description": "Tensile strength in MPa, for the bending force.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "airRadiusPct": {
+          "description": "The air-bent inner radius as a fraction of the die's V.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "minROverT": {
+          "description": "The smallest inner radius over thickness, for a bend line across the rolling direction.",
+          "type": "number",
+          "minimum": 0
+        },
+        "minROverTAlongGrain": {
+          "description": "The same, for a bend line along the rolling direction.",
+          "type": "number",
+          "minimum": 0
+        },
+        "hemAllowed": {
+          "type": "boolean"
+        },
+        "hemMaxT": {
+          "description": "The thickest sheet that can be hemmed, in mm; without it there is no limit.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "rmMpa",
+        "airRadiusPct",
+        "minROverT",
+        "minROverTAlongGrain",
+        "hemAllowed"
+      ],
+      "additionalProperties": false
+    },
+    "CadAppUnfoldTooling": {
+      "description": "The press brake's tools, by flatmat's built-in catalogue names: a die is also `V<opening in mm>`.",
+      "type": "object",
+      "properties": {
+        "punch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "die": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "punch",
+        "die"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "punch": "straight_88",
+          "die": "V12"
+        }
+      ]
+    },
+    "CadAppUnfoldCheckInput": {
+      "description": "The manufacturability checks to run on the flat pattern (flatmat's `check`). A rule that lacks an input it needs\ndoesn't run, and the output's `check.notRun` says so: it is never read as no finding.",
+      "type": "object",
+      "properties": {
+        "material": {
+          "$ref": "#/$defs/CadAppUnfoldMaterial"
+        },
+        "tooling": {
+          "description": "Without it the tool-angle and tool-length rules don't run, and the die's V comes from the thickness.",
+          "$ref": "#/$defs/CadAppUnfoldTooling"
+        },
+        "maxForceKn": {
+          "description": "The press brake's largest force in kN; without it the tonnage rule doesn't run.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "rollingDirectionDeg": {
+          "description": "The rolling direction in the flat pattern's frame in degrees (0 is +X); without it every bend is held to the normal minimum radius.",
+          "type": "number"
+        },
+        "ruleOverrides": {
+          "description": "Overrides of flatmat's rule figures, by the field's name in camelCase, such as `minFlangeT`. An unknown name is refused.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "maxProperties": 32
+        },
+        "disabledRules": {
+          "description": "Rule codes to skip, such as `DFM_U_CHANNEL`.",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/CadAppUnfoldDfmCode"
+          }
+        },
+        "sequence": {
+          "description": "Search a collision-free bend order with the tools (flatmat's `plan_bends`); without it `check.notRun` lists the collision rule.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "material"
+      ],
+      "additionalProperties": false
+    },
+    "CadAppUnfoldDfmCode": {
+      "type": "string",
+      "pattern": "^DFM_[A-Z0-9_]{1,60}$"
     },
     "CadAppUnfoldFlatSize": {
       "description": "The flat pattern's bounding box in its own plane, in mm: flatmat's `FlatPattern.size`.",
@@ -5473,6 +5672,12 @@
       "description": "One row of the bend table, from flatmat's bend table.",
       "type": "object",
       "properties": {
+        "id": {
+          "description": "flatmat's id of the bend, which `check` and the bend plan name it by.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
         "kind": {
           "enum": [
             "bend",
@@ -5536,6 +5741,7 @@
       "additionalProperties": false,
       "examples": [
         {
+          "id": 1,
           "kind": "hem",
           "direction": "down",
           "angle": 180,
@@ -5600,6 +5806,18 @@
           "items": {
             "$ref": "#/$defs/CadAppUnfoldWarning"
           }
+        },
+        "kModel": {
+          "description": "The K model the bends were developed with, as flatmat names it: `K=0.44`, `DIN 6935` or the table's name.",
+          "type": "string"
+        },
+        "readback": {
+          "description": "What the provider read back from its own DXF. Without it the DXF is unchecked, and no check may rest on it.",
+          "$ref": "#/$defs/CadAppUnfoldReadback"
+        },
+        "check": {
+          "description": "Present when the input had a `check`.",
+          "$ref": "#/$defs/CadAppUnfoldCheckOutput"
         }
       },
       "required": [
@@ -5620,6 +5838,7 @@
           "flatArea": 1302.203535,
           "bends": [
             {
+              "id": 1,
               "kind": "bend",
               "direction": "up",
               "angle": 90,
@@ -5630,9 +5849,466 @@
               "outsideSetback": 4
             }
           ],
-          "warnings": []
+          "warnings": [],
+          "kModel": "K=0.44",
+          "readback": {
+            "agrees": true,
+            "problems": []
+          },
+          "check": {
+            "material": "steel",
+            "dieV": 12,
+            "findings": [],
+            "bends": [
+              {
+                "id": 1,
+                "dieV": 12,
+                "airRadius": 1.92,
+                "forceKn": 38.4,
+                "minFlange": 8.4,
+                "flanges": [
+                  31,
+                  31
+                ]
+              }
+            ],
+            "sequence": {
+              "feasible": true,
+              "order": [
+                1
+              ],
+              "steps": [
+                {
+                  "bend": 1,
+                  "flip": false,
+                  "turned": false
+                }
+              ],
+              "collisions": [],
+              "unchecked": [],
+              "nodes": 1
+            },
+            "notRun": [
+              {
+                "code": "DFM_TONNAGE",
+                "needs": "check.maxForceKn"
+              }
+            ]
+          }
         }
       ]
+    },
+    "CadAppUnfoldReadbackProblem": {
+      "description": "One way the DXF, read back with ezdxf, disagrees with the flat pattern.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,63}$"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "code": "insunits",
+          "message": "the DXF's $INSUNITS is 1 (inches), not 4 (millimetres)"
+        }
+      ]
+    },
+    "CadAppUnfoldReadback": {
+      "description": "The provider's readback of the DXF it wrote: units, closed outline, holes, bend lines and their labels against the flat pattern.",
+      "type": "object",
+      "properties": {
+        "agrees": {
+          "description": "True only when `problems` is empty.",
+          "type": "boolean"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CadAppUnfoldReadbackProblem"
+          }
+        }
+      },
+      "required": [
+        "agrees",
+        "problems"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "agrees": true,
+          "problems": []
+        }
+      ]
+    },
+    "CadAppUnfoldFinding": {
+      "description": "A finding of flatmat's `check`.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/CadAppUnfoldDfmCode"
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "bend": {
+          "description": "The bend the finding is about.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "at": {
+          "description": "Where in the flat pattern, in mm.",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "message"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "code": "DFM_FLANGE_TOO_SHORT",
+          "severity": "warning",
+          "message": "bend 1: flange 6.00 mm < 8.40 mm (V=12)",
+          "bend": 1,
+          "at": [
+            0,
+            10
+          ]
+        }
+      ]
+    },
+    "CadAppUnfoldBendCheck": {
+      "description": "What `check` measured on one bend.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "dieV": {
+          "description": "The die's V in mm.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "airRadius": {
+          "description": "The inner radius air bending in that V gives, in mm.",
+          "type": "number",
+          "minimum": 0
+        },
+        "forceKn": {
+          "description": "The bending force in kN.",
+          "type": "number",
+          "minimum": 0
+        },
+        "minFlange": {
+          "description": "The shortest flange the rules ask for, in mm.",
+          "type": "number",
+          "minimum": 0
+        },
+        "flanges": {
+          "description": "The flange on each side of the bend as measured, to the outer mould line, in mm.",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "required": [
+        "id",
+        "dieV",
+        "airRadius",
+        "forceKn",
+        "minFlange",
+        "flanges"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": 1,
+          "dieV": 12,
+          "airRadius": 1.92,
+          "forceKn": 38.4,
+          "minFlange": 8.4,
+          "flanges": [
+            31,
+            31
+          ]
+        }
+      ]
+    },
+    "CadAppUnfoldCollision": {
+      "description": "One collision that blocks a bend in the press brake.",
+      "type": "object",
+      "properties": {
+        "bend": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "tool": {
+          "enum": [
+            "punch",
+            "clamp",
+            "die",
+            "beam"
+          ]
+        },
+        "angleDeg": {
+          "description": "How far the bend had got, in degrees.",
+          "type": "number"
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "done": {
+          "description": "The bends made before it.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          }
+        }
+      },
+      "required": [
+        "bend",
+        "tool",
+        "angleDeg",
+        "at",
+        "done"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "bend": 2,
+          "tool": "punch",
+          "angleDeg": 90,
+          "at": [
+            12.5,
+            3
+          ],
+          "done": [
+            1
+          ]
+        }
+      ]
+    },
+    "CadAppUnfoldBendStep": {
+      "description": "One step of a bend order.",
+      "type": "object",
+      "properties": {
+        "bend": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "flip": {
+          "description": "The part is turned over before this bend.",
+          "type": "boolean"
+        },
+        "turned": {
+          "description": "The part lies the other way round.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bend",
+        "flip",
+        "turned"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "bend": 1,
+          "flip": false,
+          "turned": false
+        }
+      ]
+    },
+    "CadAppUnfoldBendPlan": {
+      "description": "flatmat's bend plan: an order, or the collisions that block the bends it couldn't place.",
+      "type": "object",
+      "properties": {
+        "feasible": {
+          "description": "True when every bend of `steps` can be made in that order, and `steps` holds every bend the search placed.",
+          "type": "boolean"
+        },
+        "order": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CadAppUnfoldBendStep"
+          }
+        },
+        "collisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CadAppUnfoldCollision"
+          }
+        },
+        "unchecked": {
+          "description": "Hems, joggles and lances, which have their own tools, and the bends not placed.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          }
+        },
+        "nodes": {
+          "description": "The search's nodes; at flatmat's limit (2000) the search was cut short, so no order found is not \"no order exists\".",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "feasible",
+        "order",
+        "steps",
+        "collisions",
+        "unchecked",
+        "nodes"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "feasible": false,
+          "order": [
+            1
+          ],
+          "steps": [
+            {
+              "bend": 1,
+              "flip": false,
+              "turned": false
+            }
+          ],
+          "collisions": [
+            {
+              "bend": 2,
+              "tool": "punch",
+              "angleDeg": 90,
+              "at": [
+                12.5,
+                3
+              ],
+              "done": [
+                1
+              ]
+            }
+          ],
+          "unchecked": [],
+          "nodes": 2
+        }
+      ]
+    },
+    "CadAppUnfoldRuleNotRun": {
+      "description": "A rule that didn't run, and the input it lacked.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/CadAppUnfoldDfmCode"
+        },
+        "needs": {
+          "description": "The input field that was missing, such as `check.maxForceKn`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "needs"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "code": "DFM_TONNAGE",
+          "needs": "check.maxForceKn"
+        }
+      ]
+    },
+    "CadAppUnfoldCheckOutput": {
+      "description": "What `check` returns. A finding list without `notRun` entries is not \"no findings\" for those rules.",
+      "type": "object",
+      "properties": {
+        "material": {
+          "description": "The material's name.",
+          "type": "string"
+        },
+        "dieV": {
+          "description": "The die's V in mm.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CadAppUnfoldFinding"
+          }
+        },
+        "bends": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CadAppUnfoldBendCheck"
+          }
+        },
+        "sequence": {
+          "$ref": "#/$defs/CadAppUnfoldBendPlan"
+        },
+        "notRun": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CadAppUnfoldRuleNotRun"
+          }
+        }
+      },
+      "required": [
+        "material",
+        "dieV",
+        "findings",
+        "bends",
+        "notRun"
+      ],
+      "additionalProperties": false
     },
     "CadAppDocumentExportParams": {
       "$ref": "#/$defs/HookParamsBase"

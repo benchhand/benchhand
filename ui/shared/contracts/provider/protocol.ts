@@ -207,6 +207,7 @@ export type KernelRefusalCode =
   | "kernel.input_unreadable"
   | "kernel.input_too_large"
   | "kernel.geometry_mismatch";
+export type CadAppUnfoldDfmCode = string;
 /**
  * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
  */
@@ -1696,8 +1697,13 @@ export interface KernelSweepRun {
 }
 /**
  * What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold
- * (CAD-libraries D-44, amended 2026-12-16). The host checks `input` against this definition before it sends
+ * (CAD-libraries D-44, amended 2026-12-16), with the K model that develops its bends and an optional block of
+ * manufacturability checks. The host checks `input` against this definition before it sends
  * the request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.
+ *
+ * Exactly one K model is given, as `kFactor`, `kTable` or `kStandard`: a provider refuses a request with none or
+ * more than one as `invalid-params`, because the schema can't say "exactly one" for a receiver that drops unknown
+ * properties. A host that doesn't know the provider takes `kTable`, `kStandard` or `check` sends `kFactor` alone.
  */
 export interface CadAppUnfoldInput {
   /**
@@ -1705,9 +1711,22 @@ export interface CadAppUnfoldInput {
    */
   step: string;
   /**
-   * The K-factor for the part's thickness, from the supplier capability profile (D-25).
+   * A scalar K-factor for every bend, from the supplier capability profile (D-25).
    */
-  kFactor: number;
+  kFactor?: number;
+  /**
+   * K by inner radius over thickness, as rows in ascending `rOverT`, interpolated linearly between rows. A bend
+   * whose r/t lies outside the rows gets the nearest row's K and a `K_EXTRAPOLATED` warning, so the unfold is
+   * `unknown`, never a pass.
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  kTable?: [CadAppUnfoldKRow, ...CadAppUnfoldKRow[]];
+  /**
+   * The K of DIN 6935 (K = k / 2), per bend by its r/t. A bend with r/t at or below 0.65 warns `K_OUTSIDE_STANDARD`.
+   */
+  kStandard?: "din6935";
   /**
    * Absolute POSIX path.
    */
@@ -1716,6 +1735,118 @@ export interface CadAppUnfoldInput {
    * Absolute POSIX path.
    */
   flatStep?: string;
+  check?: CadAppUnfoldCheckInput;
+}
+/**
+ * One row of a K table: the K at an inner radius over thickness.
+ */
+export interface CadAppUnfoldKRow {
+  rOverT: number;
+  k: number;
+}
+/**
+ * Without it, the output has no `check`.
+ */
+export interface CadAppUnfoldCheckInput {
+  material: CadAppUnfoldMaterial;
+  tooling?: CadAppUnfoldTooling;
+  /**
+   * The press brake's largest force in kN; without it the tonnage rule doesn't run.
+   */
+  maxForceKn?: number;
+  /**
+   * The rolling direction in the flat pattern's frame in degrees (0 is +X); without it every bend is held to the normal minimum radius.
+   */
+  rollingDirectionDeg?: number;
+  /**
+   * Overrides of flatmat's rule figures, by the field's name in camelCase, such as `minFlangeT`. An unknown name is refused.
+   */
+  ruleOverrides?: {
+    [k: string]: number;
+  };
+  /**
+   * Rule codes to skip, such as `DFM_U_CHANNEL`.
+   *
+   * @maxItems 64
+   */
+  disabledRules?: CadAppUnfoldDfmCode[];
+  /**
+   * Search a collision-free bend order with the tools (flatmat's `plan_bends`); without it `check.notRun` lists the collision rule.
+   */
+  sequence?: boolean;
+}
+/**
+ * A material's figures for the checks (flatmat's `Material`). The caller states them: the provider has no table of its own.
+ */
+export interface CadAppUnfoldMaterial {
+  name: string;
+  /**
+   * Tensile strength in MPa, for the bending force.
+   */
+  rmMpa: number;
+  /**
+   * The air-bent inner radius as a fraction of the die's V.
+   */
+  airRadiusPct: number;
+  /**
+   * The smallest inner radius over thickness, for a bend line across the rolling direction.
+   */
+  minROverT: number;
+  /**
+   * The same, for a bend line along the rolling direction.
+   */
+  minROverTAlongGrain: number;
+  hemAllowed: boolean;
+  /**
+   * The thickest sheet that can be hemmed, in mm; without it there is no limit.
+   */
+  hemMaxT?: number;
+}
+/**
+ * Without it the tool-angle and tool-length rules don't run, and the die's V comes from the thickness.
+ */
+export interface CadAppUnfoldTooling {
+  punch: string;
+  die: string;
+}
+/**
+ * The press brake's tools, by flatmat's built-in catalogue names: a die is also `V<opening in mm>`.
+ */
+export interface CadAppUnfoldTooling1 {
+  punch: string;
+  die: string;
+}
+/**
+ * The manufacturability checks to run on the flat pattern (flatmat's `check`). A rule that lacks an input it needs
+ * doesn't run, and the output's `check.notRun` says so: it is never read as no finding.
+ */
+export interface CadAppUnfoldCheckInput1 {
+  material: CadAppUnfoldMaterial;
+  tooling?: CadAppUnfoldTooling;
+  /**
+   * The press brake's largest force in kN; without it the tonnage rule doesn't run.
+   */
+  maxForceKn?: number;
+  /**
+   * The rolling direction in the flat pattern's frame in degrees (0 is +X); without it every bend is held to the normal minimum radius.
+   */
+  rollingDirectionDeg?: number;
+  /**
+   * Overrides of flatmat's rule figures, by the field's name in camelCase, such as `minFlangeT`. An unknown name is refused.
+   */
+  ruleOverrides?: {
+    [k: string]: number;
+  };
+  /**
+   * Rule codes to skip, such as `DFM_U_CHANNEL`.
+   *
+   * @maxItems 64
+   */
+  disabledRules?: CadAppUnfoldDfmCode[];
+  /**
+   * Search a collision-free bend order with the tools (flatmat's `plan_bends`); without it `check.notRun` lists the collision rule.
+   */
+  sequence?: boolean;
 }
 /**
  * The flat pattern's bounding box in its own plane, in mm: flatmat's `FlatPattern.size`.
@@ -1728,6 +1859,10 @@ export interface CadAppUnfoldFlatSize {
  * One row of the bend table, from flatmat's bend table.
  */
 export interface CadAppUnfoldBend {
+  /**
+   * flatmat's id of the bend, which `check` and the bend plan name it by.
+   */
+  id?: number;
   kind: "bend" | "hem" | "sharp" | "joggle";
   direction: "up" | "down";
   /**
@@ -1782,6 +1917,185 @@ export interface CadAppUnfoldOutput {
    */
   bends: CadAppUnfoldBend[];
   warnings: CadAppUnfoldWarning[];
+  /**
+   * The K model the bends were developed with, as flatmat names it: `K=0.44`, `DIN 6935` or the table's name.
+   */
+  kModel?: string;
+  readback?: CadAppUnfoldReadback;
+  check?: CadAppUnfoldCheckOutput;
+}
+/**
+ * What the provider read back from its own DXF. Without it the DXF is unchecked, and no check may rest on it.
+ */
+export interface CadAppUnfoldReadback {
+  /**
+   * True only when `problems` is empty.
+   */
+  agrees: boolean;
+  problems: CadAppUnfoldReadbackProblem[];
+}
+/**
+ * One way the DXF, read back with ezdxf, disagrees with the flat pattern.
+ */
+export interface CadAppUnfoldReadbackProblem {
+  code: string;
+  message: string;
+}
+/**
+ * Present when the input had a `check`.
+ */
+export interface CadAppUnfoldCheckOutput {
+  /**
+   * The material's name.
+   */
+  material: string;
+  /**
+   * The die's V in mm.
+   */
+  dieV: number;
+  findings: CadAppUnfoldFinding[];
+  bends: CadAppUnfoldBendCheck[];
+  sequence?: CadAppUnfoldBendPlan;
+  notRun: CadAppUnfoldRuleNotRun[];
+}
+/**
+ * A finding of flatmat's `check`.
+ */
+export interface CadAppUnfoldFinding {
+  code: CadAppUnfoldDfmCode;
+  severity: "info" | "warning" | "error";
+  message: string;
+  /**
+   * The bend the finding is about.
+   */
+  bend?: number;
+  /**
+   * Where in the flat pattern, in mm.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  at?: [number, number];
+}
+/**
+ * What `check` measured on one bend.
+ */
+export interface CadAppUnfoldBendCheck {
+  id: number;
+  /**
+   * The die's V in mm.
+   */
+  dieV: number;
+  /**
+   * The inner radius air bending in that V gives, in mm.
+   */
+  airRadius: number;
+  /**
+   * The bending force in kN.
+   */
+  forceKn: number;
+  /**
+   * The shortest flange the rules ask for, in mm.
+   */
+  minFlange: number;
+  /**
+   * The flange on each side of the bend as measured, to the outer mould line, in mm.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  flanges: [number, number];
+}
+/**
+ * flatmat's bend plan: an order, or the collisions that block the bends it couldn't place.
+ */
+export interface CadAppUnfoldBendPlan {
+  /**
+   * True when every bend of `steps` can be made in that order, and `steps` holds every bend the search placed.
+   */
+  feasible: boolean;
+  order: number[];
+  steps: CadAppUnfoldBendStep[];
+  collisions: CadAppUnfoldCollision[];
+  /**
+   * Hems, joggles and lances, which have their own tools, and the bends not placed.
+   */
+  unchecked: number[];
+  /**
+   * The search's nodes; at flatmat's limit (2000) the search was cut short, so no order found is not "no order exists".
+   */
+  nodes: number;
+}
+/**
+ * One step of a bend order.
+ */
+export interface CadAppUnfoldBendStep {
+  bend: number;
+  /**
+   * The part is turned over before this bend.
+   */
+  flip: boolean;
+  /**
+   * The part lies the other way round.
+   */
+  turned: boolean;
+}
+/**
+ * One collision that blocks a bend in the press brake.
+ */
+export interface CadAppUnfoldCollision {
+  bend: number;
+  tool: "punch" | "clamp" | "die" | "beam";
+  /**
+   * How far the bend had got, in degrees.
+   */
+  angleDeg: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  at: [number, number];
+  /**
+   * The bends made before it.
+   */
+  done: number[];
+}
+/**
+ * A rule that didn't run, and the input it lacked.
+ */
+export interface CadAppUnfoldRuleNotRun {
+  code: CadAppUnfoldDfmCode;
+  /**
+   * The input field that was missing, such as `check.maxForceKn`.
+   */
+  needs: string;
+}
+/**
+ * The provider's readback of the DXF it wrote: units, closed outline, holes, bend lines and their labels against the flat pattern.
+ */
+export interface CadAppUnfoldReadback1 {
+  /**
+   * True only when `problems` is empty.
+   */
+  agrees: boolean;
+  problems: CadAppUnfoldReadbackProblem[];
+}
+/**
+ * What `check` returns. A finding list without `notRun` entries is not "no findings" for those rules.
+ */
+export interface CadAppUnfoldCheckOutput1 {
+  /**
+   * The material's name.
+   */
+  material: string;
+  /**
+   * The die's V in mm.
+   */
+  dieV: number;
+  findings: CadAppUnfoldFinding[];
+  bends: CadAppUnfoldBendCheck[];
+  sequence?: CadAppUnfoldBendPlan;
+  notRun: CadAppUnfoldRuleNotRun[];
 }
 /**
  * A rotation by deg degrees about axis

@@ -1536,34 +1536,63 @@ class CadAppUnfoldResult(RootModel[HookResultBase]):
     root: HookResultBase
 
 
-class CadAppUnfoldInput(ContractModel):
+class CadAppUnfoldKRow(ContractModel):
     """
-    What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold
-    (CAD-libraries D-44, amended 2026-12-16). The host checks `input` against this definition before it sends
-    the request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.
+    One row of a K table: the K at an inner radius over thickness.
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    step: Annotated[str, Field(min_length=2, pattern="^/")]
+    r_over_t: Annotated[float, Field(alias="rOverT", ge=0.0)]
+    k: Annotated[float, Field(ge=0.0, le=1.0)]
+
+
+class CadAppUnfoldMaterial(ContractModel):
     """
-    The part's folded sheet-metal solid, as a STEP.
+    A material's figures for the checks (flatmat's `Material`). The caller states them: the provider has no table of its own.
     """
-    k_factor: Annotated[float, Field(alias="kFactor", ge=0.0, le=1.0)]
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: Annotated[str, Field(max_length=64, min_length=1)]
+    rm_mpa: Annotated[float, Field(alias="rmMpa", gt=0.0)]
     """
-    The K-factor for the part's thickness, from the supplier capability profile (D-25).
+    Tensile strength in MPa, for the bending force.
     """
-    dxf: Annotated[str, Field(min_length=2, pattern="^/")]
+    air_radius_pct: Annotated[float, Field(alias="airRadiusPct", gt=0.0, le=1.0)]
     """
-    Where the provider writes the flat pattern's DXF, under `outDir`. Its artifact role is `dxf`.
+    The air-bent inner radius as a fraction of the die's V.
     """
-    flat_step: Annotated[str | None, Field(alias="flatStep", min_length=2, pattern="^/")] = None
+    min_r_over_t: Annotated[float, Field(alias="minROverT", ge=0.0)]
     """
-    Where the provider writes a flat STEP, extruded from the pattern's outline and holes, under `outDir`. Its
-    artifact role is `flat-step`. Without it, no flat STEP is made.
+    The smallest inner radius over thickness, for a bend line across the rolling direction.
     """
+    min_r_over_t_along_grain: Annotated[float, Field(alias="minROverTAlongGrain", ge=0.0)]
+    """
+    The same, for a bend line along the rolling direction.
+    """
+    hem_allowed: Annotated[bool, Field(alias="hemAllowed")]
+    hem_max_t: Annotated[float | None, Field(alias="hemMaxT", gt=0.0)] = None
+    """
+    The thickest sheet that can be hemmed, in mm; without it there is no limit.
+    """
+
+
+class CadAppUnfoldTooling(ContractModel):
+    """
+    The press brake's tools, by flatmat's built-in catalogue names: a die is also `V<opening in mm>`.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    punch: Annotated[str, Field(max_length=64, min_length=1)]
+    die: Annotated[str, Field(max_length=64, min_length=1)]
 
 
 class CadAppUnfoldFlatSize(ContractModel):
@@ -1600,6 +1629,10 @@ class CadAppUnfoldBend(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
+    id: Annotated[int | None, Field(ge=0, le=2147483647)] = None
+    """
+    flatmat's id of the bend, which `check` and the bend plan name it by.
+    """
     kind: Kind
     direction: Direction
     angle: Annotated[float, Field(gt=0.0, le=180.0)]
@@ -1638,34 +1671,219 @@ class CadAppUnfoldWarning(ContractModel):
     message: str
 
 
-class CadAppUnfoldOutput(ContractModel):
+class CadAppUnfoldReadbackProblem(ContractModel):
     """
-    What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so
-    floating-point noise doesn't change the record. The host checks `output` against this definition, and holds
-    three rules the schema can't, because they join `coverage` with `output` and the artifacts: a `pass` has an
-    `output`, a `pass` has no warnings, and a `pass` lists a verified artifact at the input's `dxf` with role
-    `dxf`, and at its `flatStep`, when given, with role `flat-step`. A part flatmat refuses, such as one that
-    isn't sheet metal, is a `fail` with no `output`.
+    One way the DXF, read back with ezdxf, disagrees with the flat pattern.
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    thickness: Annotated[float, Field(gt=0.0)]
+    code: Annotated[str, Field(pattern="^[a-z][a-z0-9-]{0,63}$")]
+    message: str
+
+
+class CadAppUnfoldReadback(ContractModel):
     """
-    The sheet thickness flatmat measured, in mm.
+    The provider's readback of the DXF it wrote: units, closed outline, holes, bend lines and their labels against the flat pattern.
     """
-    flat_size: Annotated[CadAppUnfoldFlatSize, Field(alias="flatSize")]
-    flat_area: Annotated[float, Field(alias="flatArea", gt=0.0)]
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    agrees: bool
     """
-    The flat pattern's area with its holes taken out, in mm².
+    True only when `problems` is empty.
     """
-    bends: list[CadAppUnfoldBend]
+    problems: list[CadAppUnfoldReadbackProblem]
+
+
+class Severity(Enum):
+    info = "info"
+    warning = "warning"
+    error = "error"
+
+
+class CadAppUnfoldFinding(ContractModel):
     """
-    One row per bend, in flatmat's order.
+    A finding of flatmat's `check`.
     """
-    warnings: list[CadAppUnfoldWarning]
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    code: Annotated[str, Field(pattern="^DFM_[A-Z0-9_]{1,60}$")]
+    severity: Severity
+    message: str
+    bend: Annotated[int | None, Field(ge=0, le=2147483647)] = None
+    """
+    The bend the finding is about.
+    """
+    at: Annotated[list[float] | None, Field(max_length=2, min_length=2)] = None
+    """
+    Where in the flat pattern, in mm.
+    """
+
+
+class CadAppUnfoldBendCheck(ContractModel):
+    """
+    What `check` measured on one bend.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[int, Field(ge=0, le=2147483647)]
+    die_v: Annotated[float, Field(alias="dieV", gt=0.0)]
+    """
+    The die's V in mm.
+    """
+    air_radius: Annotated[float, Field(alias="airRadius", ge=0.0)]
+    """
+    The inner radius air bending in that V gives, in mm.
+    """
+    force_kn: Annotated[float, Field(alias="forceKn", ge=0.0)]
+    """
+    The bending force in kN.
+    """
+    min_flange: Annotated[float, Field(alias="minFlange", ge=0.0)]
+    """
+    The shortest flange the rules ask for, in mm.
+    """
+    flanges: Annotated[list[float], Field(max_length=2, min_length=2)]
+    """
+    The flange on each side of the bend as measured, to the outer mould line, in mm.
+    """
+
+
+class Tool(Enum):
+    punch = "punch"
+    clamp = "clamp"
+    die = "die"
+    beam = "beam"
+
+
+class DoneItem(RootModel[int]):
+    root: Annotated[int, Field(ge=-2147483648, le=2147483647)]
+
+
+class CadAppUnfoldCollision(ContractModel):
+    """
+    One collision that blocks a bend in the press brake.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    bend: Annotated[int, Field(ge=0, le=2147483647)]
+    tool: Tool
+    angle_deg: Annotated[float, Field(alias="angleDeg")]
+    """
+    How far the bend had got, in degrees.
+    """
+    at: Annotated[list[float], Field(max_length=2, min_length=2)]
+    done: list[DoneItem]
+    """
+    The bends made before it.
+    """
+
+
+class CadAppUnfoldBendStep(ContractModel):
+    """
+    One step of a bend order.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    bend: Annotated[int, Field(ge=0, le=2147483647)]
+    flip: bool
+    """
+    The part is turned over before this bend.
+    """
+    turned: bool
+    """
+    The part lies the other way round.
+    """
+
+
+class OrderItem(RootModel[int]):
+    root: Annotated[int, Field(ge=-2147483648, le=2147483647)]
+
+
+class UncheckedItem(RootModel[int]):
+    root: Annotated[int, Field(ge=-2147483648, le=2147483647)]
+
+
+class CadAppUnfoldBendPlan(ContractModel):
+    """
+    flatmat's bend plan: an order, or the collisions that block the bends it couldn't place.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    feasible: bool
+    """
+    True when every bend of `steps` can be made in that order, and `steps` holds every bend the search placed.
+    """
+    order: list[OrderItem]
+    steps: list[CadAppUnfoldBendStep]
+    collisions: list[CadAppUnfoldCollision]
+    unchecked: list[UncheckedItem]
+    """
+    Hems, joggles and lances, which have their own tools, and the bends not placed.
+    """
+    nodes: Annotated[int, Field(ge=0, le=2147483647)]
+    """
+    The search's nodes; at flatmat's limit (2000) the search was cut short, so no order found is not "no order exists".
+    """
+
+
+class CadAppUnfoldRuleNotRun(ContractModel):
+    """
+    A rule that didn't run, and the input it lacked.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    code: Annotated[str, Field(pattern="^DFM_[A-Z0-9_]{1,60}$")]
+    needs: str
+    """
+    The input field that was missing, such as `check.maxForceKn`.
+    """
+
+
+class CadAppUnfoldCheckOutput(ContractModel):
+    """
+    What `check` returns. A finding list without `notRun` entries is not "no findings" for those rules.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    material: str
+    """
+    The material's name.
+    """
+    die_v: Annotated[float, Field(alias="dieV", gt=0.0)]
+    """
+    The die's V in mm.
+    """
+    findings: list[CadAppUnfoldFinding]
+    bends: list[CadAppUnfoldBendCheck]
+    sequence: CadAppUnfoldBendPlan | None = None
+    not_run: Annotated[list[CadAppUnfoldRuleNotRun], Field(alias="notRun")]
 
 
 class CadAppDocumentExportParams(RootModel[HookParamsBase]):
@@ -2736,6 +2954,88 @@ class KernelSweepBoundary(ContractModel):
     """
 
 
+class CadAppUnfoldCheckInput(ContractModel):
+    """
+    The manufacturability checks to run on the flat pattern (flatmat's `check`). A rule that lacks an input it needs
+    doesn't run, and the output's `check.notRun` says so: it is never read as no finding.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    material: CadAppUnfoldMaterial
+    tooling: CadAppUnfoldTooling | None = None
+    """
+    Without it the tool-angle and tool-length rules don't run, and the die's V comes from the thickness.
+    """
+    max_force_kn: Annotated[float | None, Field(alias="maxForceKn", gt=0.0)] = None
+    """
+    The press brake's largest force in kN; without it the tonnage rule doesn't run.
+    """
+    rolling_direction_deg: Annotated[float | None, Field(alias="rollingDirectionDeg")] = None
+    """
+    The rolling direction in the flat pattern's frame in degrees (0 is +X); without it every bend is held to the normal minimum radius.
+    """
+    rule_overrides: Annotated[dict[str, float] | None, Field(alias="ruleOverrides", max_length=32)] = None
+    """
+    Overrides of flatmat's rule figures, by the field's name in camelCase, such as `minFlangeT`. An unknown name is refused.
+    """
+    disabled_rules: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^DFM_[A-Z0-9_]{1,60}$")]] | None,
+        Field(alias="disabledRules", max_length=64),
+    ] = None
+    """
+    Rule codes to skip, such as `DFM_U_CHANNEL`.
+    """
+    sequence: bool | None = None
+    """
+    Search a collision-free bend order with the tools (flatmat's `plan_bends`); without it `check.notRun` lists the collision rule.
+    """
+
+
+class CadAppUnfoldOutput(ContractModel):
+    """
+    What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so
+    floating-point noise doesn't change the record. The host checks `output` against this definition, and holds
+    three rules the schema can't, because they join `coverage` with `output` and the artifacts: a `pass` has an
+    `output`, a `pass` has no warnings, and a `pass` lists a verified artifact at the input's `dxf` with role
+    `dxf`, and at its `flatStep`, when given, with role `flat-step`. A part flatmat refuses, such as one that
+    isn't sheet metal, is a `fail` with no `output`.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    thickness: Annotated[float, Field(gt=0.0)]
+    """
+    The sheet thickness flatmat measured, in mm.
+    """
+    flat_size: Annotated[CadAppUnfoldFlatSize, Field(alias="flatSize")]
+    flat_area: Annotated[float, Field(alias="flatArea", gt=0.0)]
+    """
+    The flat pattern's area with its holes taken out, in mm².
+    """
+    bends: list[CadAppUnfoldBend]
+    """
+    One row per bend, in flatmat's order.
+    """
+    warnings: list[CadAppUnfoldWarning]
+    k_model: Annotated[str | None, Field(alias="kModel")] = None
+    """
+    The K model the bends were developed with, as flatmat names it: `K=0.44`, `DIN 6935` or the table's name.
+    """
+    readback: CadAppUnfoldReadback | None = None
+    """
+    What the provider read back from its own DXF. Without it the DXF is unchecked, and no check may rest on it.
+    """
+    check: CadAppUnfoldCheckOutput | None = None
+    """
+    Present when the input had a `check`.
+    """
+
+
 class SolverMeshInput(ContractModel):
     """
     What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The
@@ -2966,6 +3266,57 @@ class KernelDiffOutput(ContractModel):
         ],
         Field(max_length=10000, min_length=1),
     ]
+
+
+class CadAppUnfoldInput(ContractModel):
+    """
+    What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold
+    (CAD-libraries D-44, amended 2026-12-16), with the K model that develops its bends and an optional block of
+    manufacturability checks. The host checks `input` against this definition before it sends
+    the request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.
+
+    Exactly one K model is given, as `kFactor`, `kTable` or `kStandard`: a provider refuses a request with none or
+    more than one as `invalid-params`, because the schema can't say "exactly one" for a receiver that drops unknown
+    properties. A host that doesn't know the provider takes `kTable`, `kStandard` or `check` sends `kFactor` alone.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    step: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    The part's folded sheet-metal solid, as a STEP.
+    """
+    k_factor: Annotated[float | None, Field(alias="kFactor", ge=0.0, le=1.0)] = None
+    """
+    A scalar K-factor for every bend, from the supplier capability profile (D-25).
+    """
+    k_table: Annotated[list[CadAppUnfoldKRow] | None, Field(alias="kTable", max_length=64, min_length=1)] = (
+        None
+    )
+    """
+    K by inner radius over thickness, as rows in ascending `rOverT`, interpolated linearly between rows. A bend
+    whose r/t lies outside the rows gets the nearest row's K and a `K_EXTRAPOLATED` warning, so the unfold is
+    `unknown`, never a pass.
+    """
+    k_standard: Annotated[Literal["din6935"] | None, Field(alias="kStandard")] = None
+    """
+    The K of DIN 6935 (K = k / 2), per bend by its r/t. A bend with r/t at or below 0.65 warns `K_OUTSIDE_STANDARD`.
+    """
+    dxf: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    Where the provider writes the flat pattern's DXF, under `outDir`. Its artifact role is `dxf`.
+    """
+    flat_step: Annotated[str | None, Field(alias="flatStep", min_length=2, pattern="^/")] = None
+    """
+    Where the provider writes a flat STEP, extruded from the pattern's outline and holes, under `outDir`. Its
+    artifact role is `flat-step`. Without it, no flat STEP is made.
+    """
+    check: CadAppUnfoldCheckInput | None = None
+    """
+    Without it, the output has no `check`.
+    """
 
 
 class SolverDensityInput(ContractModel):

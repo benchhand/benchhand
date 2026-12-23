@@ -49,15 +49,6 @@ direction: right
   "samples": "integer" { constraint: "req" }
   "left_out": "KernelSweepFit[0..10000]" { constraint: "req" }
 }
-"provider_protocol__CadAppUnfoldInput": {
-  class: owned
-  label: "CadAppUnfoldInput  «type»"
-  shape: sql_table
-  "step": "AbsPath" { constraint: "req" }
-  "kFactor": "number" { constraint: "req" }
-  "dxf": "AbsPath" { constraint: "req" }
-  "flatStep": "AbsPath"
-}
 "provider_protocol__SolverDensityOutput": {
   class: owned
   label: "SolverDensityOutput  «type»"
