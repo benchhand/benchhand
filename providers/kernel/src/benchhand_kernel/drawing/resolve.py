@@ -40,13 +40,22 @@ def _vector(v: bd.Vector) -> Vector:
 
 SUPPORTS = {"plane": bd.GeomType.PLANE, "cylinder": bd.GeomType.CYLINDER}
 NORMAL_COSINE = 1 - 1e-6
-"""How near the face's outward normal at a witness point must be to the patch's normal: within about 0.08 degrees."""
+"""How near the face's outward normal at a witness point must be to the patch's normal: the cosine of the angle
+between the two, each normalised first, within about 0.08 degrees. A raw dot product would pass a long normal in
+another direction."""
+ZERO_MM = 1e-12
+
+
+def _cosine(first: bd.Vector, second: bd.Vector) -> float:
+    """The cosine of the angle between two vectors, or -1 when either has no direction."""
+    lengths = first.length * second.length
+    return first.dot(second) / lengths if lengths > ZERO_MM else -1.0
 
 
 def _matches(face: bd.Face, kind: bd.GeomType, point: bd.Vector, normal: bd.Vector) -> bool:
     if face.geom_type != kind or face.distance_to(point) > WITNESS_MM:
         return False
-    return face.normal_at(point).dot(normal) >= NORMAL_COSINE
+    return _cosine(face.normal_at(point), normal) >= NORMAL_COSINE
 
 
 def _faces(name: str, faces: list[bd.Face], patches: Sequence[Mapping[str, Any]]) -> list[bd.Face]:

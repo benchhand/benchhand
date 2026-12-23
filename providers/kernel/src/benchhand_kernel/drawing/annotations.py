@@ -19,7 +19,9 @@ The rules refuse a drawing that would be invalid GD&T (ISO 1101, ISO 5459), befo
   ``frame.location_undefined``.
 
 The edges' general indication (ISO 13715) is painted from the record's limits, in the prototype's ISO wording
-(``reference/skills/cad-drawings/tests/test_part_drawings.py``, ``EdgeAndTextureIndications``).
+(``reference/skills/cad-drawings/tests/test_part_drawings.py``, ``EdgeAndTextureIndications``). Every value the record
+states, an edge limit, a tolerance zone, a texture limit or a tolerance policy's limits, is painted as the record
+writes it (``exact``), never rounded.
 
 What the layer doesn't draw yet is refused with ``drawing.unsupported``: a stated dimension tolerance, a reference
 dimension, an operation or characteristic it has no rule for, a position frame on anything but an axis with a
@@ -30,6 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from decimal import Decimal
 
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 from benchhand_contracts.models.record.drawing_schema import (
@@ -54,6 +57,15 @@ DRAWN = FORM | LOCATION
 BETWEEN_PLANES = {"plane_separation", "thickness", "width", "length"}
 DIAMETER = "\u2300"
 MINUS = "\u2212"
+
+
+def exact(value: float) -> str:
+    """A value the record states, as the record writes it: the shortest decimal that reads back as the same float,
+    with no exponent and no trailing zero, so 0.1234 is 0.1234 and 1.0 is 1."""
+    text = format(Decimal(repr(abs(value) + 0.0)), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return ("-" if value < 0 else "") + text
 
 
 @dataclass(frozen=True)
@@ -94,12 +106,11 @@ class Texture:
 
     @property
     def text(self) -> str:
-        return f"{self.parameter} {self.limit_um:g}"
+        return f"{self.parameter} {exact(self.limit_um)}"
 
 
 def _limit(value: float) -> str:
-    number = f"{abs(value):.3f}".rstrip("0").rstrip(".")
-    return ("+" if value > 0 else MINUS if value < 0 else "") + number
+    return ("+" if value > 0 else MINUS if value < 0 else "") + exact(abs(value))
 
 
 def edge_size(lower: float, upper: float) -> str:
@@ -251,7 +262,7 @@ def _frame(
             UNSUPPORTED,
             f"tolerance {tolerance.id}: the sheet draws a position frame on an axis with a cylindrical zone only",
         )
-    zone = (DIAMETER if tolerance.diameter_zone else "") + f"{tolerance.zone_mm:g}"
+    zone = (DIAMETER if tolerance.diameter_zone else "") + exact(tolerance.zone_mm)
     return ToleranceFrame(
         tolerance.id,
         characteristic,
@@ -355,7 +366,8 @@ def _texture(drawing: ProjectPartDrawing) -> Texture | None:
 
 
 def _edges(drawing: ProjectPartDrawing) -> Edges | None:
-    """The general indication of the edges; a pair of limits whose lower exceeds its upper is invalid."""
+    """The general indication of the edges, with both sides' limits as the record states them (``project/drawing``
+    requires both); a pair of limits whose lower exceeds its upper is invalid."""
     if drawing.edges is None:
         return None
     pairs = {}
@@ -363,7 +375,8 @@ def _edges(drawing: ProjectPartDrawing) -> Edges | None:
         lower, upper = (float(getattr(limit, "root", limit)) for limit in getattr(drawing.edges, side))
         if lower > upper:
             raise refused(
-                TOLERANCE_INVALID, f"edges {side}: the lower limit {lower:g} is above the upper {upper:g}"
+                TOLERANCE_INVALID,
+                f"edges {side}: the lower limit {exact(lower)} is above the upper {exact(upper)}",
             )
         pairs[side] = (lower + 0.0, upper + 0.0)
     return Edges(pairs["external"], pairs["internal"])

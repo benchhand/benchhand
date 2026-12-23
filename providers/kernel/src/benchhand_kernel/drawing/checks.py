@@ -14,17 +14,22 @@ features are, and the painted list decides whether it is there and attached.
   with no leader of its own; a frame on a surface on its own leader to the surface's edge.
 - **The title block**: no placeholder, no claim of approval, a scale every view is drawn at, every value in its cell.
 - **Reconciliation [C-21]**: each ``[drawing]`` dimension painted on its own features with its value, its
-  dimension line and arrows, its basic box when it is basic, and for a diameter or radius a leader that ends with its
-  arrow where the view draws the feature's circle; each tolerance frame with its characteristic's symbol, its zone
-  and its datums, on its feature; each datum indicator on its plane; the general texture, the notes, the edges'
-  indication, and the title block's values as the request and the record give them. One left out, dropped or moved
-  is ``drawing.characteristic_missing``."""
+  dimension line and its two arrows on its extension lines, its basic box when it is basic, and for a diameter or
+  radius a leader that ends with its arrow where the view draws the feature's circle and a shoulder under its value;
+  each tolerance frame with its characteristic's symbol, its zone and its datums, every compartment stroke for
+  stroke, on its feature; each datum indicator on its plane, with its stem to its frame; the centre lines of each
+  feature of size; the general texture, its symbol stroke for stroke, the notes, the edges' indication, and the title
+  block's values as the request and the record give them. One left out, dropped or moved is
+  ``drawing.characteristic_missing``. The marks whose strokes the sheet derives (a frame's compartments, a centre
+  line, the texture symbol) are drawn again from the painted frame's corner, the view or the sheet's frame, and the
+  painted list must hold each stroke."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
 from benchhand_kernel.drawing import lint
+from benchhand_kernel.drawing.annotations import ToleranceFrame
 from benchhand_kernel.drawing.extension import (
     EXTENSION_GAP_MM,
     EXTENSION_TOLERANCE_MM,
@@ -35,15 +40,18 @@ from benchhand_kernel.drawing.extension import (
     leaders,
 )
 from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, Finding
-from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_segment
+from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_line, distance_to_segment
 from benchhand_kernel.drawing.layout import (
     BASIC_PAD_MM,
     FRAME_HEIGHT_MM,
     along_view,
+    centre_lines,
     edge_on,
     plane_edge,
     symbol,
+    tolerance_frame,
 )
+from benchhand_kernel.drawing.marks import texture_corner, texture_symbol
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import (
     Line,
@@ -256,9 +264,47 @@ def _drawn_as_dimension(sheet: Sheet, owner: str, operation: str) -> str | None:
         return None
     if len(_owned(sheet.annotations, owner, Line, "dimension")) != 1:
         return "no dimension line"
-    if len(_owned(sheet.annotations, owner, Polygon, "arrow")) != 2:
+    arrows = _owned(sheet.annotations, owner, Polygon, "arrow")
+    if len(arrows) != 2:
         return "not two arrows"
+    if not _arrows_on_extensions(sheet, owner, arrows):
+        return "its arrows off its extension lines"
     return None
+
+
+def _arrows_on_extensions(sheet: Sheet, owner: str, arrows: Sequence[Polygon]) -> bool:
+    """Whether each arrow's tip is on the painted dimension line where the line of a painted extension line crosses
+    it, the two on two different extension lines. How far each extension line runs is the extension check's."""
+    level = _owned(sheet.annotations, owner, Line, "dimension")[0].segment
+    extensions = [line.segment for line in _owned(sheet.annotations, owner, Line, "extension")]
+    met = []
+    for arrow in arrows:
+        tip = arrow.points[0]
+        if distance_to_segment(tip, level) > ON_GEOMETRY_MM:
+            return False
+        met.append(
+            {
+                i
+                for i, s in enumerate(extensions)
+                if s.length() > 0 and distance_to_line(tip, s) <= ON_GEOMETRY_MM
+            }
+        )
+    return all(met) and len(met[0] | met[1]) >= 2
+
+
+def _shouldered(sheet: Sheet, owner: str, value: Text) -> bool:
+    """Whether a leader dimension's leader turns into a horizontal shoulder at its knee, running under its value."""
+    own = leaders(sheet.annotations, owner)
+    return any(
+        (shoulder.a - leader.b).length() <= ON_GEOMETRY_MM
+        and abs(shoulder.a.y - shoulder.b.y) <= ON_GEOMETRY_MM
+        and shoulder.a.y >= value.box.y1
+        and min(shoulder.a.x, shoulder.b.x) <= value.box.x0
+        and max(shoulder.a.x, shoulder.b.x) >= value.box.x1
+        for leader in own
+        for shoulder in own
+        if shoulder is not leader
+    )
 
 
 def _boxed(sheet: Sheet, owner: str, value: Text) -> bool:
@@ -281,6 +327,8 @@ def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str]) -> st
         return f"the sheet paints {lacking} for {measured.text}"
     if measured.basic and not _boxed(sheet, request_id, values[0]):
         return f"the sheet paints its basic value {measured.text} without its box"
+    if measured.operation in {"diameter", "radius"} and not _shouldered(sheet, request_id, values[0]):
+        return f"the sheet paints no shoulder under its value {measured.text}"
     if not _on_its_features(sheet, request_id, features, measured.operation):
         return f"its painted lines don't reach {', '.join(features)}"
     return None
@@ -306,6 +354,18 @@ def _symbol_painted(sheet: Sheet, owner: str, characteristic: str, box: Box) -> 
     painted = [item(p) for p in sheet.annotations if p.role == "symbol" and p.owner == owner]
     expected = [item(p) for p in symbol(characteristic, cell, owner)]
     return sorted(map(repr, painted)) == sorted(map(repr, expected))
+
+
+def _strokes(primitives: Sequence[Primitive]) -> list[str]:
+    return sorted(repr(item(p)) for p in primitives)
+
+
+def _compartments_painted(sheet: Sheet, frame: ToleranceFrame, box: Box) -> bool:
+    """Whether the frame's outline, its compartment lines, its symbol and its texts are painted stroke for stroke as
+    the frame is drawn from its painted corner."""
+    _, expected = tolerance_frame(frame, Point(box.x0, box.y0))
+    painted = [p for p in sheet.annotations if p.owner == frame.id and p.role in {"frame", "symbol", "value"}]
+    return _strokes(painted) == _strokes(expected)
 
 
 def _frame_on_size(sheet: Sheet, box: Box, feature: str) -> bool:
@@ -347,6 +407,10 @@ def _tolerance_findings(sheet: Sheet) -> list[Finding]:
             message = f"tolerance {tolerance.id}: its frame doesn't paint the {frame.characteristic} symbol"
             findings.append(Finding(CHARACTERISTIC_MISSING, message))
             continue
+        if not _compartments_painted(sheet, frame, box):
+            message = f"tolerance {tolerance.id}: its frame doesn't paint every compartment's strokes"
+            findings.append(Finding(CHARACTERISTIC_MISSING, message))
+            continue
         feature = sheet.features[frame.feature]
         if isinstance(feature, AxisFeature):
             placed = _frame_on_size(sheet, box, frame.feature)
@@ -376,18 +440,53 @@ def _datum_on_plane(sheet: Sheet, owner: str, feature: Feature) -> bool:
     )
 
 
+def _on_outline(point: Point, box: Box) -> bool:
+    return box.grown(ON_GEOMETRY_MM).contains(Box(point.x, point.y, point.x, point.y)) and not box.shrunk(
+        ON_GEOMETRY_MM
+    ).contains(Box(point.x, point.y, point.x, point.y))
+
+
+def _stemmed(sheet: Sheet, owner: str, box: Box) -> bool:
+    """Whether a datum's stem runs from its triangle's apex to its frame."""
+    apexes = [p.points[2] for p in _owned(sheet.annotations, owner, Polygon, "datum") if len(p.points) == 3]
+    return any(
+        (stem.a - apex).length() <= ON_GEOMETRY_MM and _on_outline(stem.b, box)
+        for stem in leaders(sheet.annotations, owner)
+        for apex in apexes
+    )
+
+
+def _datum_message(sheet: Sheet, label: str, feature: str) -> str | None:
+    owner = f"datum_{label}"
+    box = _painted_frame(sheet.annotations, owner)
+    texts = [t.text for t in _owned(sheet.annotations, owner, Text, "value") if box and box.contains(t.box)]
+    if box is None or texts != [label] or not _datum_on_plane(sheet, owner, sheet.features[feature]):
+        return f"datum {label}: the sheet paints no indicator {label} on {feature}"
+    if not _stemmed(sheet, owner, box):
+        return f"datum {label}: its indicator has no stem from its triangle to its frame"
+    return None
+
+
 def _datum_findings(sheet: Sheet) -> list[Finding]:
-    findings = []
-    for datum in sheet.model.datums:
-        owner = f"datum_{datum.label}"
-        box = _painted_frame(sheet.annotations, owner)
-        texts = [
-            t.text for t in _owned(sheet.annotations, owner, Text, "value") if box and box.contains(t.box)
-        ]
-        if texts != [datum.label] or not _datum_on_plane(sheet, owner, sheet.features[datum.feature]):
-            message = f"datum {datum.label}: the sheet paints no indicator {datum.label} on {datum.feature}"
-            findings.append(Finding(CHARACTERISTIC_MISSING, message))
-    return findings
+    messages = (_datum_message(sheet, datum.label, datum.feature) for datum in sheet.model.datums)
+    return [Finding(CHARACTERISTIC_MISSING, message) for message in messages if message is not None]
+
+
+def _centre_findings(sheet: Sheet) -> list[Finding]:
+    """The centre lines of each feature of size, an axis with a diameter or a frame, in every view, stroke for
+    stroke."""
+    sized = {d.features[0] for d in sheet.model.dimensions if d.operation == "diameter"}
+    sized |= {f.feature for f in sheet.model.frames}
+    painted = {repr(item(p)) for p in sheet.annotations if p.role == "centre"}
+    return [
+        Finding(
+            CHARACTERISTIC_MISSING, f"feature {name}: the sheet paints no centre line of it in view {view_id}"
+        )
+        for name in sorted(sized)
+        if isinstance(sheet.features[name], AxisFeature)
+        for view_id, view in sheet.views.items()
+        if not {repr(item(p)) for p in centre_lines(view, sheet.features[name])} <= painted
+    ]
 
 
 def _texts(sheet: Sheet, owner: str, role: str) -> list[str]:
@@ -400,6 +499,13 @@ def _note_findings(sheet: Sheet) -> list[Finding]:
     if model.texture is not None and _texts(sheet, "texture", "value") != [model.texture.text]:
         message = f"surface_texture: the sheet paints no general texture {model.texture.text}"
         findings.append(Finding(CHARACTERISTIC_MISSING, message))
+    elif model.texture is not None:
+        expected = texture_symbol(model.texture, *texture_corner(sheet.frame, sheet.title_block))
+        if _strokes([p for p in sheet.annotations if p.owner == "texture"]) != _strokes(expected):
+            message = (
+                f"surface_texture: the sheet doesn't paint every stroke of the {model.texture.text} symbol"
+            )
+            findings.append(Finding(CHARACTERISTIC_MISSING, message))
     painted = [text.partition(". ")[2] for text in _texts(sheet, "notes", "note")]
     for note in model.notes:
         if note not in painted:
@@ -431,6 +537,7 @@ def reconcile(sheet: Sheet) -> list[Finding]:
         _dimension_findings(sheet)
         + _tolerance_findings(sheet)
         + _datum_findings(sheet)
+        + _centre_findings(sheet)
         + _note_findings(sheet)
         + _field_findings(sheet)
     )

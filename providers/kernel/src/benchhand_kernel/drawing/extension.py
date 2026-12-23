@@ -11,7 +11,8 @@ Each extension line leaves its feature with a 1 mm gap, square to the dimension 
 dimension line, ends 2 mm past it, and doesn't lie on the part outline. The lines checked are the painted ones that
 the dimension owns; the placed record says only where its features are. A frame on a surface ends its own leader on
 the surface's edge, never inside a hole. A diameter's or a radius's leader ends on the feature's circle where the
-view draws an edge of it. Each gap and overshoot is held to ±0.1 mm."""
+view draws that circle: on a drawn edge that runs along the circle, both its ends and its middle on it, not on
+another edge that only crosses or touches it there. Each gap and overshoot is held to ±0.1 mm."""
 
 from __future__ import annotations
 
@@ -120,19 +121,31 @@ def extension_findings(dimension: PlacedDimension, view: View, painted: Sequence
     ]
 
 
-def on_drawn_edge(point: Point, view: View) -> bool:
-    """Whether ``point`` lies on a visible edge the view draws."""
-    return any(distance_to_segment(point, s) <= ON_GEOMETRY_MM for s in view.visible)
+def _along_circle(segment: Segment, centre: Point, radius: float) -> bool:
+    """Whether a drawn segment is a piece of the circle: its ends and its middle on it. A sampled arc's chord is
+    within 0.005 mm of its arc; a straight edge that crosses or touches the circle isn't."""
+    middle = (segment.a + segment.b).scaled(0.5)
+    return all(abs((p - centre).length() - radius) <= ON_GEOMETRY_MM for p in (segment.a, segment.b, middle))
+
+
+def on_drawn_circle(point: Point, centre: Point, radius: float, view: View) -> bool:
+    """Whether ``point`` lies on a visible edge the view draws along the circle of ``radius`` about ``centre``."""
+    return any(
+        distance_to_segment(point, s) <= ON_GEOMETRY_MM and _along_circle(s, centre, radius)
+        for s in view.visible
+    )
 
 
 def leader_tip(
     painted: Sequence[Primitive], owner: str, centre: Point, radius: float, view: View
 ) -> Point | None:
-    """Where the owner's painted leader ends on the circle of ``radius`` about ``centre`` and on an edge the view
-    draws there, or None when it ends on no such point."""
+    """Where the owner's painted leader ends on the circle of ``radius`` about ``centre``, where the view draws
+    that circle, or None when it ends on no such point."""
     for segment in leaders(painted, owner):
         for end in (segment.a, segment.b):
-            if abs((end - centre).length() - radius) <= ON_GEOMETRY_MM and on_drawn_edge(end, view):
+            if abs((end - centre).length() - radius) <= ON_GEOMETRY_MM and on_drawn_circle(
+                end, centre, radius, view
+            ):
                 return end
     return None
 

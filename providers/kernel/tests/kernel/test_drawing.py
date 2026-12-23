@@ -26,6 +26,7 @@ import copy
 import dataclasses
 import hashlib
 import json
+import math
 import os
 import tomllib
 from pathlib import Path
@@ -47,7 +48,8 @@ if SUITE != "build123d":
 
 import build123d as bd  # noqa: E402
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
-from benchhand_kernel.drawing import checks, layout  # noqa: E402
+from benchhand_kernel.drawing import checks, layout, views  # noqa: E402
+from benchhand_kernel.drawing import compose as compose_module  # noqa: E402
 from benchhand_kernel.drawing.annotations import Annotations  # noqa: E402
 from benchhand_kernel.drawing.compose import compose  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
@@ -55,7 +57,7 @@ from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_s
 from benchhand_kernel.drawing.plan import VISIBLE_MM  # noqa: E402
 from benchhand_kernel.drawing.primitives import Circle, FeaturePoint, Line, Polygon, Rect, Tag, Text, line  # noqa: E402
 from benchhand_kernel.drawing.resolved import PlaneFeature  # noqa: E402
-from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
+from benchhand_kernel.drawing.sheet import Sheet, item  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
 
 PROJECT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "bracket-sheet"
@@ -621,7 +623,7 @@ def _with(table: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
     [
         (
             "features.slot",
-            {"size": "general"},
+            {"presentation": "auto"},
             [("drawing.feature_unknown", "feature slot: features.json names no such feature of the part")],
         ),
         (
@@ -690,6 +692,35 @@ def test_the_edge_limits_are_painted_as_the_table_states_them(brk_0001: Built, t
     assert values["annotations"]["edges"]["text"] == text
 
 
+def test_edge_limits_are_painted_exactly_as_the_table_states_them(brk_0001: Built, tmp_path: Path) -> None:
+    """-0.1234 is painted as it is written: the old three-decimal formatter painted it as -0.123."""
+    table = _table("BRK-0001")
+    table["edges"] = {"external": [-0.1234, 0.0], "internal": [0.0, 0.3]}
+    values = draw(tmp_path, "BRK-0001", brk_0001, table)["output"]["values"]
+    text = "Edges of undefined shape ISO 13715: external \u22120.1234, internal +0.3."
+    assert [i["text"] for i in values["sheet"]["items"] if i["owner"] == "edges"] == [f"3. {text}"]
+    assert values["annotations"]["edges"] == {
+        "external": [-0.1234, 0.0],
+        "internal": [0.0, 0.3],
+        "text": text,
+    }
+
+
+def test_a_general_size_that_no_dimension_gives_is_refused_by_its_size(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    """bend_outer keeps size = "general" with its radius dimension gone: the sheet would show no size to hold to it."""
+    table = _table("BRK-0001")
+    table["dimensions"] = [d for d in table["dimensions"] if d["id"] != "bend_outer_radius"]
+    assert table["features"]["bend_outer"] == {"size": "general"}
+    assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [
+        (
+            "drawing.unsupported",
+            "feature bend_outer: size general: no [drawing] dimension gives its size, so the sheet can't paint it",
+        )
+    ]
+
+
 def test_edge_limits_whose_lower_is_above_their_upper_are_invalid(brk_0001: Built, tmp_path: Path) -> None:
     table = _table("BRK-0001")
     table["edges"]["internal"] = [0.3, 0.0]
@@ -733,6 +764,29 @@ def test_every_feature_patch_must_resolve_on_the_step(
         brk_0001, tmp_path / "features", lambda f: f["hole"]["locator"]["patches"].append(patch)
     )
     assert refusal(draw(tmp_path, "BRK-0001", stale)) == [("drawing.feature_unknown", expected)]
+
+
+def test_a_witness_normal_is_compared_by_its_direction_not_its_length(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    """A second bore witness at the first one's point, with a normal 37 degrees off the face's and twice as long:
+    its raw dot product with the face's normal is 2, which passed the cosine bound; normalised it is 0.8."""
+
+    def wrong_normal(features: dict[str, Any]) -> None:
+        patches = features["hole"]["locator"]["patches"]
+        nx, ny, nz = patches[0]["normal"]
+        across = (-ny, nx, 0.0) if abs(nz) < 0.9 else (0.0, -nz, ny)  # square to the normal
+        scale = 1.5 / (sum(c * c for c in across) ** 0.5)
+        normal = [2 * n + scale * a for n, a in zip((nx, ny, nz), across, strict=True)]
+        patches.append(dict(patches[0], normal=normal))
+
+    stale = _features_with(brk_0001, tmp_path / "features", wrong_normal)
+    assert refusal(draw(tmp_path, "BRK-0001", stale)) == [
+        (
+            "drawing.feature_unknown",
+            "feature hole: patch 1 matches no cylinder face of the part's STEP at its witness point with its normal",
+        )
+    ]
 
 
 def test_bend_radius_note_tracks_the_built_step(tmp_path: Path) -> None:
@@ -815,6 +869,34 @@ def test_the_title_block_names_the_part_s_tolerance_policy_with_its_angular_limi
     assert _general_tolerance(result) == ("\u00b10.2 mm", "\u00b10.2 mm")
 
 
+def _limits_policy(linear_mm: float, angular_deg: float) -> dict[str, Any]:
+    defaults = copy.deepcopy(DEFAULTS)
+    defaults["tolerance_policies"]["fdm_fine"] = {
+        "kind": "limits",
+        "linear_mm": linear_mm,
+        "angular_deg": angular_deg,
+        "applies_to": ["fdm"],
+        "reference": "the printer's calibration",
+    }
+    defaults["general_tolerance_policy"] = "fdm_fine"
+    return defaults
+
+
+def test_a_policy_s_angular_limit_is_painted_exactly_or_the_sheet_is_refused(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    """0.1234567 degrees is painted as it is written, where the old formatter painted 0.123457; limits too long for
+    the title block's cell refuse the sheet by that cell's name."""
+    table = _table("BRK-0001")
+    del table["tolerance_policy"]
+    result = draw(tmp_path / "fits", "BRK-0001", brk_0001, table, defaults=_limits_policy(0.2, 0.1234567))
+    assert _general_tolerance(result) == ("\u00b10.2 mm, \u00b10.1234567\u00b0",) * 2
+    result = draw(
+        tmp_path / "long", "BRK-0001", brk_0001, table, defaults=_limits_policy(0.01234567, 0.1234567)
+    )
+    assert refusal(result) == [("title.overflow", "general_tolerances does not fit its cell")]
+
+
 @pytest.mark.parametrize(
     ("change", "expected"),
     [
@@ -872,6 +954,33 @@ def test_diameter_without_a_drawn_attachment_is_unplaced(sheet: Sheet) -> None:
     assert layout.place(model, {"top": top}, sheet.features)  # the same view with its circle places it
 
 
+def test_a_leader_on_another_edge_that_touches_the_circle_is_unplaced(sheet: Sheet) -> None:
+    """The top view without the hole's circle, but with a short straight edge tangent to it where the first leader
+    candidate ends: the leader would touch an edge the view draws, but not the hole's."""
+    top = sheet.views["top"]
+    centre, radius = top.circles[0]
+    outline = tuple(
+        s
+        for s in top.visible
+        if abs((s.a - centre).length() - radius) > 0.1 or abs((s.b - centre).length() - radius) > 0.1
+    )
+    first = layout.LEADER_ANGLES[0]
+    u = Point(math.cos(math.radians(first)), -math.sin(math.radians(first)))
+    tip, across = centre + u.scaled(radius), Point(-u.y, u.x)
+    tangent = Segment(tip - across.scaled(1.0), tip + across.scaled(1.0))
+    view = dataclasses.replace(top, visible=(*outline, tangent), circles=())
+    diameter = next(d for d in sheet.model.dimensions if d.id == "hole_diameter")
+    model = Annotations((diameter,), (), (), None, ())
+    with pytest.raises(DrawingRefused) as refused:
+        layout.place(model, {"top": view}, sheet.features)
+    assert [(f.code, f.message) for f in refused.value.findings] == [
+        (
+            "drawing.layout_unplaced",
+            "dimension hole_diameter: no placement on its views passes the overlap lint",
+        ),
+    ]
+
+
 def _without(sheet: Sheet, keep) -> Sheet:
     return _painted(sheet, [p for p in sheet.annotations if keep(p)])
 
@@ -912,11 +1021,74 @@ def test_checks_refuse_missing_or_broken_painted_characteristics(sheet: Sheet) -
             lambda p: p.owner != "edges",
             "edges: the sheet doesn't paint 'Edges of undefined shape ISO 13715: external \u22120.3, internal +0.3.'",
         ),
+        "texture stroke": (
+            lambda p: not (p.owner == "texture" and isinstance(p, Line) and p.segment == _texture_bar(sheet)),
+            "surface_texture: the sheet doesn't paint every stroke of the Ra 3.2 symbol",
+        ),
+        "centre line": (
+            lambda p: p is not _first_centre(sheet),
+            "feature hole: the sheet paints no centre line of it in view " + _first_centre_view(sheet),
+        ),
+        "datum stem": (
+            lambda p: not (p.role == "leader" and p.owner == "datum_A"),
+            "datum A: its indicator has no stem from its triangle to its frame",
+        ),
+        "frame compartment": (
+            lambda p: not (isinstance(p, Line) and p.role == "frame" and p.owner == "hole_position"),
+            "tolerance hole_position: its frame doesn't paint every compartment's strokes",
+        ),
+        "radius shoulder": (
+            lambda p: p is not _shoulder(sheet, "bend_inner_radius"),
+            "dimension bend_inner_radius: the sheet paints no shoulder under its value R2",
+        ),
     }
     for name, (keep, message) in cases.items():
         assert _codes(checks.check_sheet(_without(sheet, keep))) == [
             ("drawing.characteristic_missing", message)
         ], name
+
+
+def _texture_bar(sheet: Sheet) -> Segment:
+    """The bar across the texture symbol's short leg, which says material shall be removed."""
+    bars = [p.segment for p in sheet.annotations if p.owner == "texture" and isinstance(p, Line)]
+    return next(s for s in bars if abs(s.a.y - s.b.y) < 1e-9 and (s.b - s.a).length() < 10.0)
+
+
+def _first_centre(sheet: Sheet):
+    return next(p for p in sheet.annotations if p.role == "centre" and p.owner == "centre_hole")
+
+
+def _first_centre_view(sheet: Sheet) -> str:
+    line = _first_centre(sheet)
+    return next(
+        view_id
+        for view_id, view in sheet.views.items()
+        if any(item(line) == item(p) for p in layout.centre_lines(view, sheet.features["hole"]))
+    )
+
+
+def _shoulder(sheet: Sheet, owner: str):
+    """The dimension's horizontal leader, which carries its value."""
+    return next(
+        p
+        for p in sheet.annotations
+        if isinstance(p, Line)
+        and p.role == "leader"
+        and p.owner == owner
+        and abs(p.segment.a.y - p.segment.b.y) < 1e-9
+    )
+
+
+def test_a_linear_dimension_s_arrow_moved_off_its_extension_line_is_missing(sheet: Sheet) -> None:
+    arrow = _owned(sheet, "length", "arrow")[0]
+    moved = dataclasses.replace(arrow, points=tuple(q + Point(-2.0, 0.0) for q in arrow.points))
+    painted = [moved if p is arrow else p for p in sheet.annotations]
+    assert _codes(checks.reconcile(_painted(sheet, painted))) == [
+        (
+            "drawing.characteristic_missing",
+            "dimension length: the sheet paints its arrows off its extension lines for 40",
+        ),
+    ]
 
 
 def test_a_symbol_swapped_for_another_characteristic_s_is_missing(sheet: Sheet) -> None:
@@ -1011,6 +1183,48 @@ def _invalid(result: dict[str, Any]) -> tuple[str, str]:
     assert result["coverage"]["status"] == "fail"
     invalid = result["output"]["invalid"]
     return invalid["code"], invalid["message"]
+
+
+def test_a_view_s_sampled_points_count_each_edge_s_n_plus_1_points(
+    brk_0001: Built, sheet: Sheet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bound set to the most segments any view samples: counted as segments, every view fits; counted as the
+    points they take, n + 1 for an edge of n segments, the view with the most is over it."""
+    bound = max(len(view.visible) + len(view.hidden) for view in sheet.views.values())
+    monkeypatch.setattr(views, "MAX_SAMPLES", bound)
+    with pytest.raises(DrawingRefused) as refused:
+        compose_sheet("BRK-0001", brk_0001)
+    [finding] = refused.value.findings
+    assert finding.code == "drawing.over_budget"
+    assert finding.message.startswith("view ") and finding.message.endswith(f" sampled points, over {bound}")
+
+
+def test_a_view_s_svg_is_bounded_as_it_is_written(brk_0001: Built, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(views, "MAX_SVG_BYTES", 64)
+    monkeypatch.setattr(views, "_segments", _never)
+    with pytest.raises(DrawingRefused) as refused:
+        compose_sheet("BRK-0001", brk_0001)
+    assert _codes(refused.value.findings) == [("drawing.over_budget", "view front: its SVG is over 64 bytes")]
+
+
+def _never(*_: Any) -> None:
+    raise AssertionError("an edge was sampled past the SVG bound")
+
+
+def test_the_painted_items_are_bounded_before_any_sheet_size_is_tried(
+    brk_0001: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With A4 only, which can't hold the sheet, a bound below the laid-out annotations is what refuses it."""
+    monkeypatch.setattr(compose_module, "MAX_ITEMS", 10)
+    table = _table("BRK-0001")
+    table["sheet"]["sizes"] = ["A4"]
+    with pytest.raises(DrawingRefused) as refused:
+        compose_sheet("BRK-0001", brk_0001, table)
+    [finding] = refused.value.findings
+    assert finding.code == "drawing.over_budget"
+    assert finding.message.startswith("the sheet paints ") and finding.message.endswith(
+        " items; a sheet holds 10"
+    )
 
 
 @pytest.mark.parametrize(

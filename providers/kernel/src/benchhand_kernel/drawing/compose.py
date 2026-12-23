@@ -12,10 +12,12 @@ sizes, or ``benchhand.toml``'s default ones, in order of area whatever order the
 is ``drawing.sheet_too_small``. The sheet then runs every check, and any finding refuses it.
 
 The title block names the part's own tolerance policy, or the product's general one when the part names none, with
-the angular limit of a limits policy. A view's own scale must be the sheet's. The work is bounded before it is done:
-at most 16 views, the annotation model's own bounds on dimensions, frames, datums and notes, scales from 1:100 to
-100:1, and, once composed, at most 20,000 painted items and 4 MiB of SVG a view, as ``drawing/sheet`` bounds them.
-Past any of them the sheet is refused with ``drawing.over_budget``."""
+the angular limit of a limits policy, each limit as the policy states it. A view's own scale must be the sheet's. The
+work is bounded before it is done: at most 16 views, the annotation model's own bounds on dimensions, frames, datums
+and notes, and scales from 1:100 to 100:1, before any view is drawn; each view's sampled points and SVG as it is
+drawn (``views``); and at most 20,000 painted items, as ``drawing/sheet`` bounds them, once the annotations are laid
+out and before any sheet size is tried, and again with the furniture. Past any of them the sheet is refused with
+``drawing.over_budget``."""
 
 from __future__ import annotations
 
@@ -25,7 +27,12 @@ from typing import Any
 import build123d as bd
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
 
-from benchhand_kernel.drawing.annotations import Annotations, Texture, annotations_from_record, named_features
+from benchhand_kernel.drawing.annotations import (
+    Annotations,
+    annotations_from_record,
+    exact,
+    named_features,
+)
 from benchhand_kernel.drawing.checks import check_sheet
 from benchhand_kernel.drawing.findings import (
     OVER_BUDGET,
@@ -38,6 +45,7 @@ from benchhand_kernel.drawing.findings import (
 from benchhand_kernel.drawing.geometry import Box, Point
 from benchhand_kernel.drawing.intent import refuse_unhonoured
 from benchhand_kernel.drawing.layout import FRAME_LINE_MM, NARROW_MM, TEXT_MM, lay_out, place
+from benchhand_kernel.drawing.marks import AREA_MARGIN, texture_corner, texture_symbol
 from benchhand_kernel.drawing.plan import View, ViewPlan, plan_views
 from benchhand_kernel.drawing.primitives import (
     Circle,
@@ -47,7 +55,6 @@ from benchhand_kernel.drawing.primitives import (
     Tag,
     line,
     text_at,
-    text_size,
 )
 from benchhand_kernel.drawing.resolve import resolve_features
 from benchhand_kernel.drawing.sheet import Cell, Sheet
@@ -66,7 +73,6 @@ FILING_MARGIN, MARGIN = 20.0, 10.0  # ISO 5457
 BORDER_MM = 0.7
 VIEW_GAP_MM = 32.0
 LABEL_MM, BIG_MM = 1.8, 5.0
-AREA_MARGIN = 5.0
 
 # ISO 7200 title block, 180 mm wide: (key, x, y, width, height) from its top-left corner
 TITLE_CELLS = [
@@ -90,7 +96,7 @@ TITLE_CELLS = [
 TITLE_WIDTH, TITLE_HEIGHT = 180.0, 47.0
 BIG_FIELDS = {"title", "identification_number"}
 
-MAX_VIEWS, MAX_ITEMS, MAX_SVG_BYTES = 16, 20000, 4 * 1024 * 1024  # drawing/sheet's bounds
+MAX_VIEWS, MAX_ITEMS = 16, 20000  # drawing/sheet's bounds; views.MAX_SVG_BYTES bounds a view's SVG
 MAX_COUNTS = {"dimensions": 1000, "geometric_tolerances": 1000, "datum_features": 26, "notes": 100}
 """drawing/annotations' bounds on what the annotation model holds."""
 MAX_SCALE = 100  # neither side of n:d past 100:1 or 1:100
@@ -160,9 +166,9 @@ def _budget(drawing: ProjectPartDrawing) -> None:
 
 
 def _limits(policy: dict[str, Any]) -> str:
-    linear = f"\u00b1{policy['linear_mm']:g} mm"
+    linear = f"\u00b1{exact(policy['linear_mm'])} mm"
     angular = policy.get("angular_deg")
-    return linear if angular is None else f"{linear}, \u00b1{angular:g}\u00b0"
+    return linear if angular is None else f"{linear}, \u00b1{exact(angular)}\u00b0"
 
 
 def general_tolerance(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) -> str:
@@ -268,28 +274,6 @@ def _title_block(frame: Box, fields: list[Field], projection: str) -> tuple[Box,
     return block, cells, prims
 
 
-def _texture_symbol(texture: Texture, right: float, bottom: float) -> list[Primitive]:
-    """The ISO 21920-1 general indication (ISO 1302 before it): the symbol, a bar when removal is required or a
-    circle when it is prohibited, and the requirement under the long leg's extension."""
-    owner, tag = "texture", Tag("texture", "texture")
-    h1, h2 = 1.4 * TEXT_MM, 3.0 * TEXT_MM
-    w, _ = text_size(texture.text, TEXT_MM)
-    vertex = Point(right - w - 2.0 - h2 / 3**0.5, bottom)
-    short_end = vertex + Point(-h1 / 3**0.5, -h1)
-    long_end = vertex + Point(h2 / 3**0.5, -h2)
-    prims: list[Primitive] = [
-        line(vertex, short_end, NARROW_MM, tag),
-        line(vertex, long_end, NARROW_MM, tag),
-        line(long_end, long_end + Point(w + 2.0, 0), NARROW_MM, tag),
-        text_at(texture.text, TEXT_MM, Point(long_end.x + 1.0, long_end.y + 0.6), Tag("value", owner)),
-    ]
-    if texture.process == "removal_required":
-        prims.append(line(short_end, Point(vertex.x + h1 / 3**0.5, short_end.y), NARROW_MM, tag))
-    elif texture.process == "removal_prohibited":
-        prims.append(Circle(vertex + Point(0, -h1 / 2), h1 / 3.2, NARROW_MM, "texture", owner))
-    return prims
-
-
 def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primitive]:
     lines = [("notes", "Dimensions in mm."), *(("notes", note) for note in annotations.notes)]
     if annotations.edges is not None:
@@ -310,7 +294,7 @@ def _furniture(size: str, fields: list[Field], projection: str, annotations: Ann
     area = Box(frame.x0 + AREA_MARGIN, frame.y0 + AREA_MARGIN, frame.x1 - AREA_MARGIN, block.y0 - AREA_MARGIN)
     extra: list[Primitive] = []
     if annotations.texture:
-        extra += _texture_symbol(annotations.texture, block.x0 - AREA_MARGIN, frame.y1 - AREA_MARGIN)
+        extra += texture_symbol(annotations.texture, *texture_corner(frame, block))
     extra += _notes(annotations, frame.x0 + AREA_MARGIN, frame.y1 - AREA_MARGIN)
     return (width, height, frame, area, block, cells), furniture + title_prims, extra
 
@@ -328,13 +312,13 @@ def _holds(area: Box, frame: Box, block: Box, extent: Box, extra: list[Primitive
     return not any(t.shrunk().overlaps(n.shrunk()) for t in texture for n in notes)
 
 
-def _sheet_budget(sheet: Sheet) -> Sheet:
-    items = len(sheet.annotations) + len(sheet.furniture)
+def _item_budget(items: int) -> None:
     if items > MAX_ITEMS:
         raise refused(OVER_BUDGET, f"the sheet paints {items} items; a sheet holds {MAX_ITEMS}")
-    for view in sheet.views.values():
-        if len(view.svg.encode()) > MAX_SVG_BYTES:
-            raise refused(OVER_BUDGET, f"view {view.plan.id}: its SVG is over {MAX_SVG_BYTES} bytes")
+
+
+def _sheet_budget(sheet: Sheet) -> Sheet:
+    _item_budget(len(sheet.annotations) + len(sheet.furniture))
     return sheet
 
 
@@ -361,7 +345,9 @@ def compose(
     projection = _text(defaults.projection)
     local = _placed_views(shape, plan_views(drawing.views or (), features, projection), scale)
     chosen = place(annotations, local, features)
-    extent = _extent(local, lay_out(annotations, local, features, chosen).primitives)
+    laid_out = lay_out(annotations, local, features, chosen).primitives
+    _item_budget(len(laid_out))  # before any sheet size is tried
+    extent = _extent(local, laid_out)
     fields = title_block_fields(title, _text(drawing.type), tolerance, scale_text)
     for size in sizes:
         (width, height, frame, area, block, cells), furniture, extra = _furniture(

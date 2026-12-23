@@ -8,7 +8,10 @@ honour refuses the sheet with ``drawing.unsupported``, naming the field, before 
 is ever dropped and drawn as a plain dimension.
 
 - a feature's intent in ``[drawing.features]``: only ``size = "general"``, which the title block's general
-  tolerance covers, and ``presentation = "auto"``. A fit (``size = "interface"``), a thread, a profile, a location
+  tolerance covers, and ``presentation = "auto"``. ``size = "general"`` holds only for a feature that one of the
+  table's size dimensions measures (a diameter or radius of it, or a distance between planes that names it),
+  because the sheet paints a size only as a dimension, which the reconciliation then requires on the sheet; a
+  feature that none measures is refused by its ``size``. A fit (``size = "interface"``), a thread, a profile, a location
   scheme, an axial location, a tolerance policy, a texture or edges of its own are M4.15's;
 - a view's selectors beyond ``normal_to``, and a view on another sheet than the first;
 - a dimension's ``instance`` other than the one centre an axis feature has, and a section or detail presentation;
@@ -51,10 +54,26 @@ def _value(item: object) -> str:
     return str(getattr(item, "value", item))
 
 
+SIZE_OPERATIONS = {"diameter", "radius", "plane_separation", "thickness", "width", "length"}
+"""The dimensions that give a feature's size; an axis_distance locates a feature and gives none."""
+
+
+def _sized(drawing: ProjectPartDrawing) -> set[str]:
+    return {
+        name
+        for dimension in drawing.dimensions or ()
+        if _value(dimension.operation) in SIZE_OPERATIONS
+        for name in dimension.features
+    }
+
+
 def _features(drawing: ProjectPartDrawing) -> Iterator[str]:
+    sized = _sized(drawing)
     for name, intent in (drawing.features or {}).items():
         if intent.size is not None and _value(intent.size) != "general":
             yield f"feature {name}: size {_value(intent.size)}: the sheet draws no fit or interface size yet"
+        elif intent.size is not None and name not in sized:
+            yield f"feature {name}: size general: no [drawing] dimension gives its size, so the sheet can't paint it"
         if intent.presentation is not None and _value(intent.presentation) != "auto":
             yield f"feature {name}: presentation {_value(intent.presentation)}: the sheet draws auto only"
         for field in FEATURE_FIELDS:
