@@ -143,6 +143,12 @@ disposition = "retire"
 reason = "pins docs/contract/storage.md bounds for the old zones"
 
 [[module]]
+path = "packages/benchhand-core/tests/storage/test_system_git.py"
+disposition = "keep"
+bead = "M4.6"
+reason = "INV-12: the bounded system git runner's timeout, output cap, not installed, failing status and scrubbed GIT_* cases, ported from test_git_main_line.py; M4.6 and M6.12 call the runner"
+
+[[module]]
 path = "packages/benchhand-core/tests/storage/test_verify.py"
 disposition = "port"
 bead = "M4.7"

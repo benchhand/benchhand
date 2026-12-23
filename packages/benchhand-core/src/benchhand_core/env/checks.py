@@ -29,6 +29,7 @@ from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorChec
 from benchhand_core.config.limits import REGISTRY, LimitSource, ResolvedLimits
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
+from benchhand_core.storage import system_git
 
 from .probe import (
     DEFAULT_PROBE_LIMITS,
@@ -240,6 +241,86 @@ class UvCheck:
         )
 
 
+# --- git -----------------------------------------------------------------------------------------------------
+
+GIT_PROBE = Probe(program="git", args=("--version",), limits=ProbeLimits(timeout_s=5, max_output_bytes=4096))
+"""`git --version`, run through the bounded system git runner (design-v8.7 §12): 5 s and 4 KiB."""
+
+_GIT_VERSION_PREFIX = b"git version "
+_GIT_FIX = "Install git, which signing a release and `benchhand gc` use, then run benchhand doctor again."
+_GIT_BROKEN_FIX = "Reinstall git, then run benchhand doctor again."
+type GitRunner = Callable[..., bytes]
+"""How the git check runs git: `run_system_git`, or a test's stand-in. The module is imported whole, because
+`storage.system_git` imports `env.probe`, which loads this package."""
+
+
+class GitCheck:
+    """``git`` (optional; owner ``storage``): system git is used only for signing a release tag, ``benchhand gc``
+    and push, so a git that is missing, doesn't end in time, writes too much or fails is a ``warn`` that names
+    the runner's code and its fixed reason, never git's own text (design-v8.7 §12). A git that exits 0 without
+    a ``git version`` line is a ``warn`` too. ``environ`` is the caller's environment."""
+
+    id = "git"
+    title = "git"
+    owner = "storage"
+    required = False
+    probe: Probe = GIT_PROBE
+
+    def __init__(
+        self,
+        environ: Mapping[str, str],
+        *,
+        budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
+        runner: GitRunner | None = None,
+    ) -> None:
+        self._environ = dict(environ)
+        self._budget = budget
+        self._runner = runner or system_git.run_system_git
+
+    def run(self) -> Sequence[DoctorCheck]:
+        try:
+            output = self._runner(
+                None, self.probe.args, self.probe.limits_within(self._budget), environ=self._environ
+            )
+        except system_git.SystemGitError as error:
+            return [
+                self._warn(
+                    error.code, _reason_of_git(error), _GIT_FIX if _is_missing(error) else _GIT_BROKEN_FIX
+                )
+            ]
+        if not output.startswith(_GIT_VERSION_PREFIX):
+            return [self._warn("git.failed", "unrecognised_output", _GIT_BROKEN_FIX)]
+        version = output.removeprefix(_GIT_VERSION_PREFIX).splitlines()[0].decode("utf-8", "replace")
+        return [self._check(CheckStatus.pass_, facts=[DoctorFact(name="version", value=version)])]
+
+    def _warn(self, code: str, reason: str, fix: str) -> DoctorCheck:
+        facts = [DoctorFact(name="code", value=code), DoctorFact(name="reason", value=reason)]
+        return self._check(CheckStatus.warn, fix=fix, facts=facts)
+
+    def _check(
+        self, status: CheckStatus, *, fix: str | None = None, facts: list[DoctorFact] | None = None
+    ) -> DoctorCheck:
+        return DoctorCheck(
+            id=self.id,
+            title=self.title,
+            owner=self.owner,
+            required=self.required,
+            status=status,
+            fix=fix,
+            facts=facts,
+        )
+
+
+def _reason_of_git(error: system_git.SystemGitError) -> str:
+    if isinstance(error, system_git.SystemGitFailed):
+        return f"status {error.status}"
+    return str(error)
+
+
+def _is_missing(error: system_git.SystemGitError) -> bool:
+    return str(error) == "not_installed"
+
+
 # --- config --------------------------------------------------------------------------------------------------
 
 
@@ -417,6 +498,7 @@ def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only an
     caller can report them to the call's provenance (FR-058)."""
     return (
         UvCheck(environ, budget=budget),
+        GitCheck(environ, budget=budget),
         config,
         *providers,
         CHROMIUM_PLACEHOLDER,

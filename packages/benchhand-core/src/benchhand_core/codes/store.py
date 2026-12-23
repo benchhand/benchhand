@@ -10,6 +10,8 @@ from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
     "gc.root_unreadable": "a root of the store, the worktree list, a live worktree's id file or a ref, can't be read, so the sweep deleted nothing",
+    "git.failed": "system git ran and ended with a status other than 0",
+    "git.unavailable": "system git is missing, didn't end in time, wrote more than its output cap or couldn't be started",
     "store.format_unknown": "a record declares a format version this benchhand doesn't read, so nothing was changed",
     "worktree.gone_cleared": "git no longer has a worktree, so benchhand cleared that worktree's state refs",
 }
