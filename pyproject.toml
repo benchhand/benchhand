@@ -47,8 +47,10 @@ per-file-target-version = { "packages/benchhand-contracts/**" = "py311", "packag
 extend-exclude = [
   "reference",
   # The lamp fixtures' geometry scripts: the reference's models with the PARAMS merge removed (M1.5). They import
-  # the kernel's cadquery, which the workspace lacks, and stay as the reference wrote them.
+  # the kernel's cadquery, which the workspace lacks, and stay as the reference wrote them. The fea-beam fixture's
+  # script (M3.13) imports it too.
   "tests/fixtures/lamp-*/parts/*/model.py",
+  "tests/fixtures/fea-*/parts/*/model.py",
   # Spec Kit v1.4.5, written by `specify init`; refreshed by `specify`, not edited here.
   ".specify",
   "packages/benchhand-contracts/src/benchhand_contracts/models",
@@ -156,6 +158,7 @@ exclude = [
   "tests/fixtures/lamp-*/parts/*/model.py",
   # The sweep fixtures' geometry scripts import build123d, which only the kernel's environment holds.
   "tests/fixtures/*-sweep*/parts/*/model.py",
+  "tests/fixtures/fea-*/parts/*/model.py",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/anchors, tools/catalogue, tools/specs, tools/replay,
 # tools/release, tools/chain_run, tools/storage_run, tools/jobs_smoke, tools/cel_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins and tools/kernel_env are imported by their tests through pytest's pythonpath, not installed.

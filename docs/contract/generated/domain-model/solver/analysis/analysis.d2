@@ -1,0 +1,72 @@
+...@../../classes
+direction: right
+
+"aggregate__solver_analysis": {
+  class: aggregate
+  label: "analysis"
+  "solver_analysis": {
+    class: document
+    label: "analysis  «document»"
+    shape: sql_table
+    "part": "ProjectPartNumber" { constraint: "req" }
+    "load_case": "LoadCaseId" { constraint: "req" }
+    "label": "const homogeneous solid model; infill and orientation not m…" { constraint: "req" }
+    "status": "AnalysisStatus = converged|not_converged|failed" { constraint: "req" }
+    "code": "AnalysisCode"
+    "levels": "AnalysisLevel[0..5]" { constraint: "req" }
+    "convergence": "AnalysisChange"
+    "zone": "AnalysisZone" { constraint: "req" }
+    "loads": "AnalysisLoadCheck[0..64]"
+    "reaction_n": "ProjectVec3"
+    "eligibility": "StrengthEligibility"
+    "displacement_mm": "number"
+    "safety_factor": "number"
+  }
+  "solver_analysis__AnalysisLevel": {
+    class: owned
+    label: "AnalysisLevel  «type»"
+    shape: sql_table
+    "level": "integer" { constraint: "req" }
+    "size_mm": "number" { constraint: "req" }
+    "nodes": "integer" { constraint: "req" }
+    "max_displacement_mm": "number" { constraint: "req" }
+    "max_von_mises_mpa": "number" { constraint: "req" }
+    "nodes_outside_zone": "integer" { constraint: "req" }
+  }
+  "solver_analysis__AnalysisChange": {
+    class: owned
+    label: "AnalysisChange  «type»"
+    shape: sql_table
+    "displacement_pct": "number" { constraint: "req" }
+    "stress_pct": "number" { constraint: "req" }
+  }
+  "solver_analysis__AnalysisZone": {
+    class: owned
+    label: "AnalysisZone  «type»"
+    shape: sql_table
+    "exclude_mm": "number" { constraint: "req" }
+    "features": "LoadCaseFeature[1..128]" { constraint: "req" }
+  }
+  "solver_analysis__AnalysisLoadCheck": {
+    class: owned
+    label: "AnalysisLoadCheck  «type»"
+    shape: sql_table
+    "feature": "LoadCaseFeature" { constraint: "req" }
+    "applied_n": "ProjectVec3" { constraint: "req" }
+    "resultant_n": "ProjectVec3" { constraint: "req" }
+  }
+  "solver_analysis__StrengthEligibility": {
+    class: owned
+    label: "StrengthEligibility  «type»"
+    shape: sql_table
+    "eligible": "boolean" { constraint: "req" }
+    "reason": "StrengthIneligibleReason = region_empty|region_small|peak_a…"
+    "kept_fraction": "number" { constraint: "req" }
+  }
+}
+
+"aggregate__solver_analysis"."solver_analysis"."levels" -> "aggregate__solver_analysis"."solver_analysis__AnalysisLevel": "levels [0..5]" { class: composition }
+"aggregate__solver_analysis"."solver_analysis"."convergence" -> "aggregate__solver_analysis"."solver_analysis__AnalysisChange": "convergence [0..1]" { class: composition }
+"aggregate__solver_analysis"."solver_analysis"."zone" -> "aggregate__solver_analysis"."solver_analysis__AnalysisZone": "zone [1]" { class: composition }
+"aggregate__solver_analysis"."solver_analysis"."loads" -> "aggregate__solver_analysis"."solver_analysis__AnalysisLoadCheck": "loads [0..64]" { class: composition }
+"aggregate__solver_analysis"."solver_analysis"."eligibility" -> "aggregate__solver_analysis"."solver_analysis__StrengthEligibility": "eligibility [0..1]" { class: composition }

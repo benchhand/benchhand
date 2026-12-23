@@ -269,6 +269,12 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`server/contracts-describe`](server/contracts-describe.md) |
 | [`server/project-open`](server/project-open.md) |
 
+### `solver`
+
+| Contract |
+|---|
+| [`solver/analysis`](solver/analysis.md) |
+
 ### `store`
 
 | Contract |

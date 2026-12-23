@@ -155,15 +155,19 @@ def test_an_assembly_with_only_fixed_joints_and_one_placed_part_makes_neither_sw
 
 
 class LaterPart(PartFile):
-    """A part.toml once its beads add ``[drawing]`` and ``[[load_case]]`` to the closed part contract."""
+    """A part.toml once its bead adds ``[drawing]`` to the closed part contract; ``[[load_case]]`` is already in it."""
 
     model_config = ConfigDict(extra="allow")
+
+
+# One load case in the part contract's form, as tests/fixtures/fea-beam has it.
+TILT = {"id": "tilt", "fixed": ["base"], "forces": [{"feature": "head", "n": [0.0, 0.0, -10.0]}]}
 
 
 def test_a_made_part_with_load_cases_or_a_drawing_table_makes_fea_and_drawing_sheet_applicable() -> None:
     lamp = lamp_record()
     head = LaterPart.model_validate(
-        {**lamp.parts["LMP-0004"].model_dump(by_alias=True, exclude_none=True), "load_case": [{"id": "tilt"}]}
+        {**lamp.parts["LMP-0004"].model_dump(by_alias=True, exclude_none=True), "load_case": [TILT]}
     )
     loaded = Record({**lamp.parts, "LMP-0004": head}, lamp.assembly)
     found = keys(expected_set(fdm_registry(), loaded, build_list()))

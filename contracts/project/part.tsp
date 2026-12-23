@@ -21,7 +21,7 @@ namespace Project.Part;
 /** Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
 @summary("PartFile")
 @id("https://benchhand.dev/contracts/project/part.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("not", #{ required: #["model", "step"] })
 @extension("if", #{ properties: #{ supply: #{ `const`: "make" } } })
@@ -95,6 +95,9 @@ model PartFile {
   inputs?: Record<PartInputName>;
 
   hints?: PartHints;
+
+  /** The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis) */
+  load_case?: LoadCase[];
 }
 
 /** Where a part comes from: make, buy, or existing, a part that is there already and is checked but never bought or shipped (design-v8.3 §2; OA-9) */
@@ -195,6 +198,41 @@ model PartHints {
   ...Record<Record<unknown>>;
 }
 
+/** A load case id, which with the part number names its checks, as BEAM-0001/tip. Lower case, digits, _ and -, starting with a letter */
+@pattern("^[a-z][a-z0-9_-]*$")
+@maxLength(64)
+scalar LoadCaseId extends string;
+
+/** A feature id of the part's `features.json`, as `drawing_features` names it. Whether the part has the feature is the build's check (`fea.feature_unknown`), not the schema's */
+@pattern("^[a-z][a-z0-9_]*$")
+@maxLength(64)
+scalar LoadCaseFeature extends string;
+
+/** One static load case of a part: the faces held in every direction, and the forces on others. It is solved alone, in the part's own frame, with no contact (design-v8.7 §6 Static analysis). The object is closed */
+model LoadCase {
+  id: LoadCaseId;
+
+  /** The features whose faces are held in every direction. At least one: a part with nothing held has no solution */
+  @minItems(1)
+  @maxItems(64)
+  fixed: LoadCaseFeature[];
+
+  /** The forces, each spread evenly over the faces of its feature. At least one */
+  @minItems(1)
+  @maxItems(64)
+  forces: LoadCaseForce[];
+
+  /** The size in mm of the zone round a held or loaded face that stress is not judged in, because a fully held face gives a singularity at its edge. Omitted, the solver's default of 5 mm (design-v8.7 §6 Convergence) */
+  @minValueExclusive(0)
+  exclude_mm?: float64;
+}
+
+/** A total force on the faces of one feature: n is [x, y, z] in newtons, in the part's frame */
+model LoadCaseForce {
+  feature: LoadCaseFeature;
+  n: Project.Shared.ProjectVec3;
+}
+
 @@example(
   PartFile,
   #{
@@ -217,3 +255,14 @@ model PartHints {
     },
   }
 );
+
+@@example(
+  LoadCase,
+  #{
+    id: "tip",
+    fixed: #["fixed_end"],
+    forces: #[#{ feature: "load_end", n: #[0, 0, -10] }],
+  }
+);
+
+@@example(LoadCaseForce, #{ feature: "load_end", n: #[0, 0, -10] });
