@@ -108,10 +108,11 @@ def test_a_host_that_doesnt_offer_artifacts_gets_required_feature_missing(kit: K
     assert reply["error"]["data"]["code"] == "required-feature-missing"
 
 
-def test_the_initialize_reply_requires_artifacts(kit: Kit) -> None:
+def test_the_initialize_reply_requires_artifacts_and_lists_rich_unfold(kit: Kit) -> None:
+    """C-24: ``rich-unfold`` is how a host learns that this provider takes the richer input."""
     assert kit.first_result()["features"] == {
         "required": ["artifacts"],
-        "optional": ["progress", "cancel", "project-root"],
+        "optional": ["progress", "cancel", "project-root", "rich-unfold"],
     }
 
 

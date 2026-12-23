@@ -372,6 +372,17 @@ class _Scan:
             elif folder.is_dir():
                 self.probe(label, folder / MANIFEST_FILE, by_file=True)
 
+    def builtin_files(self, manifests: Sequence[Path]) -> None:
+        """Read each of ``manifests`` as a built-in provider's, labelled by its folder as one in the built-in
+        folder is; one that isn't a file is recorded as looked at, so a manifest that appears there later counts as
+        a change."""
+        for manifest in manifests:
+            label = f"built-in {manifest.parent.name}"
+            if manifest.is_file():
+                self.add(Source.BUILTIN, label, manifest)
+            else:
+                self.probe(label, manifest, by_file=True)
+
     def settings(self, authorized: Iterable[AuthorizedLocation]) -> None:
         """Read each location the loader authorized, resolved again now, as launch resolves it (FR-074)."""
         for item in authorized:
@@ -629,17 +640,20 @@ def discover(
     loaded: LoadedConfig[BenchhandConfig],
     *,
     builtin_root: Path | None = None,
+    builtin_manifests: Sequence[Path] = (),
     roots: Sequence[Path] | None = None,
 ) -> Discovery:
     """Find the built-in, listed and registered providers; validate, order and select them; start nothing.
     ``loaded`` is spec 009's loader output: its ``providers`` handoff gives the authorized locations, the
     read-only unauthorized list and the selection, and its merged ``providers`` table the settings. The merged
     ``manifests`` and ``select`` are never read (FR-061). ``builtin_root`` and ``roots`` (the site-packages a
-    registered manifest must lie under) default to the installed package data and the server environment's."""
+    registered manifest must lie under) default to the installed package data and the server environment's.
+    ``builtin_manifests`` are read as built-in too: the edge gives a source checkout's ``checkout_builtins``."""
     from benchhand_core.providers import builtin
 
     scan = _Scan()
     scan.builtin(builtin_root or Path(builtin.__file__).parent)
+    scan.builtin_files(builtin_manifests)
     scan.settings(loaded.providers.authorized)
     scan.unresolved(loaded.providers.unauthorized)
     scan.entry_points([root.resolve() for root in (roots if roots is not None else provider_roots())])

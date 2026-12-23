@@ -34,7 +34,9 @@ from release_eval.results import manifest_digest, result_line
 TAG = "rc/v0.3.0-rc.10"
 COMMIT = "a" * 40
 HARNESS = "b" * 40
-WHEELS = ("benchhand-0.3.0rc10-py3-none-any.whl", "benchhand_core-0.3.0rc10-py3-none-any.whl")
+HOST_WHEELS = ("benchhand-0.3.0rc10-py3-none-any.whl", "benchhand_core-0.3.0rc10-py3-none-any.whl")
+WHEELS = (*HOST_WHEELS, "benchhand_flatmat-1.1.0-py3-none-any.whl")
+"""The release's wheels: the host's, and the sheet-flatmat provider's, which only its own environment installs."""
 
 
 def release(folder: Path, sums: dict[str, str] | None = None) -> None:
@@ -116,7 +118,7 @@ def test_an_install_runs_no_attestation_check_and_makes_a_valid_manifest(tmp_pat
     assert ["gh", "release", "download", TAG] == tools.argvs[0][:4]
     installs = [argv for argv in tools.argvs if argv[:3] == ["uv", "pip", "install"]]
     assert len(installs) == 1
-    assert sorted(Path(word).name for word in installs[0] if word.endswith(".whl")) == sorted(WHEELS)
+    assert sorted(Path(word).name for word in installs[0] if word.endswith(".whl")) == sorted(HOST_WHEELS)
     assert installation.python == tmp_path / "scratch" / "venv" / "bin" / "python"
     assert (installation.suite / "release_eval" / "oracles.py").is_file()
 

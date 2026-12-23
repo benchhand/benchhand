@@ -54,6 +54,7 @@ CODES: Mapping[str, str] = {
     "readback.missing": "no print-file readback came back for a part, as for a part exported in one format only, so fdm.print_readback has nothing to judge and is unknown",
     "readback.not_compared": "the kernel couldn't hold a part's print files to its STEP in space, as the meshes were past its bounded comparison or the STEP's reference mesh lay beyond its budget, so fdm.print_readback is unknown",
     "readback.oracle_missing": "the kernel host lacks lib3mf or trimesh, the libraries that read print files back, as lib3mf is missing on Linux arm64, so fdm.print_readback is unknown",
+    "sheet.provider_outdated": "a cad-app/unfold request gives the K table, DIN 6935 or the check block to a provider that doesn't list rich-unfold, so it isn't sent and every check it would have needed is unknown",
     "sweep.clearance_unbounded": "the clearance bound of a joint's sweep reached its floor with neither a collision nor a clear bound on an interval, so its travel isn't certified and the result is unknown",
     "sweep.collision": "a joint's sweep found an unintended overlap at a pose before the end of its range, so the side fails with the travel certified clear up to it",
     "sweep.fit_boundary": "a joint's sweep found an overlap that reaches the face of a fit region, with no collision, so it can't be told inside the region and the result is unknown",

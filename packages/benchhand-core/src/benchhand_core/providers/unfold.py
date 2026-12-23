@@ -29,6 +29,12 @@ schema of `output` can hold them, and they are checked here:
 A `pass` without a `readback` is an older provider's reply, and stays valid, but its DXF is unchecked: it is handed
 over as UNKNOWN with `UNCHECKED_DXF`, never as a pass.
 
+The richer input, the K table, DIN 6935 and the check block, goes only to a provider that lists the feature
+`rich-unfold` in its `initialize` reply (design-v8.7 §6 Sheet metal, C-24). An older provider would drop the
+fields it doesn't know, unfold with no K at all or a K of its own, and return no evidence for the rules it was
+asked to run, so such a request isn't sent: it is UNKNOWN with `sheet.provider_outdated`, naming each field that
+needs the feature. A scalar-K request without a check goes to any provider.
+
 A refused input is `provider.invalid_params`, as the wire check's refusal is; a refused output is
 `infra.provider.output_invalid`, which makes the call's coverage UNKNOWN (`calls.py`).
 """
@@ -47,6 +53,7 @@ from benchhand_core.providers.diagnostics import (
     host_failure,
     provider_failure,
 )
+from benchhand_core.providers.negotiation import RICH_UNFOLD
 
 if TYPE_CHECKING:
     from benchhand_core.providers.connection import HookRequest
@@ -72,10 +79,32 @@ PLAN_NOT_RUN = "a cad-app/unfold check has a bend plan and lists DFM_TOOL_COLLIS
 TOOL_COLLISION = "DFM_TOOL_COLLISION"
 UNCHECKED_DXF = "the cad-app/unfold result has no readback, so its DXF is unchecked"
 K_MODELS = ("kFactor", "kTable", "kStandard")
+RICH_FIELDS = ("kTable", "kStandard", "check")
+"""The input fields only a provider with `rich-unfold` reads."""
+PROVIDER_OUTDATED = "sheet.provider_outdated"
+OUTDATED = "provider-outdated"
 
 
 def is_unfold(request: HookRequest) -> bool:
     return (request.kind, request.hook_id) == UNFOLD_HOOK
+
+
+def outdated_refusal(request: HookRequest, features: frozenset[str]) -> ProviderFailure | None:
+    """`sheet.provider_outdated` for a `cad-app/unfold` request with the richer input to a provider whose
+    negotiated `features` lack `rich-unfold`, naming each field that needs it in `detail.needs`; None for any other
+    request. The request isn't sent, so the call is UNKNOWN and never reads as a scalar unfold's pass."""
+    if not is_unfold(request) or RICH_UNFOLD in features:
+        return None
+    needs = [field for field in RICH_FIELDS if field in request.params["input"]]
+    if not needs:
+        return None
+    return ProviderFailure(
+        OUTDATED,
+        code=PROVIDER_OUTDATED,
+        message=f"the provider doesn't list {RICH_UNFOLD}, so it can't take the cad-app/unfold input's "
+        f"{', '.join(needs)}; the request isn't sent",
+        detail={"needs": needs},
+    )
 
 
 def input_refusal(request: HookRequest) -> ProviderFailure | None:

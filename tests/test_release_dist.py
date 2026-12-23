@@ -21,9 +21,13 @@ from benchhand_core.freecad.lock import WORKSPACE_DISTRIBUTIONS
 from contracts_gen.breaking import last_release_tag
 from release_gate.dist import (
     CORE_SOURCE,
+    FLATMAT_BUILTIN,
+    FLATMAT_FOLDER,
+    FLATMAT_PINS,
     FREECAD_BUILTIN,
     FREECAD_PINS,
     check_dist,
+    check_flatmat_dist,
     check_freecad_dist,
     stamp,
     stamp_text,
@@ -135,6 +139,10 @@ def test_the_workspace_stamps_every_package_and_nothing_else(tmp_path: Path) -> 
 
 
 BUILTIN = CORE_SOURCE / FREECAD_BUILTIN
+FLATMAT = CORE_SOURCE / FLATMAT_BUILTIN
+FLATMAT_VERSION = tomllib.loads((ROOT / FLATMAT_FOLDER / "pyproject.toml").read_text(encoding="utf-8"))[
+    "project"
+]["version"]
 
 
 def test_the_release_checks_the_workspace_packages_the_runtime_replaces() -> None:
@@ -146,10 +154,12 @@ def test_the_release_checks_the_workspace_packages_the_runtime_replaces() -> Non
 
 
 def _copy_workspace(target: Path, *, sources: bool = False) -> None:
-    """The workspace's pyproject.toml files and the FreeCAD manifest and lock under `target`; with `sources`, every
-    tracked file of each member, from the working tree, so the copy builds."""
+    """The workspace's pyproject.toml files, the sheet-flatmat project's and the FreeCAD and sheet-flatmat manifests
+    and locks under `target`; with `sources`, every tracked file of each member and of providers/sheet-flatmat, from
+    the working tree, so the copy builds."""
     shutil.copy(ROOT / "pyproject.toml", target / "pyproject.toml")
     members = [path.parent.relative_to(ROOT) for path in workspace_packages(ROOT).values()]
+    members.append(FLATMAT_FOLDER)
     if sources:
         listed = subprocess.run(
             ["git", "-C", str(ROOT), "ls-files", "-z", *map(str, members)], check=True, capture_output=True
@@ -158,6 +168,7 @@ def _copy_workspace(target: Path, *, sources: bool = False) -> None:
     else:
         files = [member / "pyproject.toml" for member in members]
         files += [BUILTIN / "benchhand-provider.toml", BUILTIN / "requirements.lock"]
+        files += [FLATMAT / "benchhand-provider.toml", FLATMAT / "requirements.txt"]
     for name in files:
         (target / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / name, target / name)
@@ -183,6 +194,44 @@ def test_stamping_sets_the_freecad_manifests_version_with_its_provider_projects_
     assert {BUILTIN / "benchhand-provider.toml", BUILTIN / "requirements.lock"} <= {
         path.relative_to(tmp_path) for path in written
     }
+
+
+def test_stamping_pins_the_sheet_flatmat_locks_wheels_and_keeps_benchhand_flatmats_own_version(
+    tmp_path: Path,
+) -> None:
+    """C-15: the release lock pins benchhand-contracts and benchhand-provider at the release and benchhand-flatmat
+    at its own version, each at its wheel's sha256, so a wheelhouse of the release installs it as it is."""
+    _copy_workspace(tmp_path)
+    written = stamp(tmp_path, "0.3.0rc1", wheel_sha256=_fake_sha256)
+    manifest = tomllib.loads((tmp_path / FLATMAT / "benchhand-provider.toml").read_text(encoding="utf-8"))
+    lock = (tmp_path / FLATMAT / "requirements.txt").read_text(encoding="utf-8")
+    assert manifest["environment"]["lock"]["sha256"] == hashlib.sha256(lock.encode()).hexdigest()
+    assert manifest["version"] == FLATMAT_VERSION
+    pins = [line for line in lock.splitlines() if line.startswith("benchhand-")]
+    assert pins == [
+        f"benchhand-contracts==0.3.0rc1 --hash=sha256:{_fake_sha256(tmp_path, 'benchhand-contracts')}",
+        f"benchhand-flatmat=={FLATMAT_VERSION} --hash=sha256:{_fake_sha256(tmp_path, 'benchhand-flatmat')}",
+        f"benchhand-provider==0.3.0rc1 --hash=sha256:{_fake_sha256(tmp_path, 'benchhand-provider')}",
+    ]
+    assert hashlib.sha256(b"").hexdigest() not in lock
+    assert (tmp_path / FLATMAT_FOLDER / "pyproject.toml").read_bytes() == (
+        ROOT / FLATMAT_FOLDER / "pyproject.toml"
+    ).read_bytes()
+    assert {FLATMAT / "benchhand-provider.toml", FLATMAT / "requirements.txt"} <= {
+        path.relative_to(tmp_path) for path in written
+    }
+
+
+def test_stamping_refuses_a_sheet_flatmat_lock_that_no_longer_hashes_to_its_manifests_sha256_and_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    _copy_workspace(tmp_path)
+    lock = tmp_path / FLATMAT / "requirements.txt"
+    lock.write_text(lock.read_text(encoding="utf-8").replace("flatmat==0.2.1", "flatmat==0.2.2", 1))
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    with pytest.raises(ValueError, match="the sheet-flatmat lock has sha256 .*; nothing was stamped"):
+        stamp(tmp_path, "0.3.0rc1", wheel_sha256=_fake_sha256)
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
 
 
 def test_stamping_refuses_a_freecad_manifest_that_is_not_at_the_placeholder(tmp_path: Path) -> None:
@@ -234,6 +283,33 @@ def test_the_stamped_artifacts_carry_one_freecad_version_and_the_lock_pins_the_b
             timeout=600,
         )
     assert check_freecad_dist(dist, "0.3.0rc1") == []
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
+def test_the_stamped_release_builds_benchhand_flatmat_and_the_lock_pins_the_built_wheels(
+    tmp_path: Path,
+) -> None:
+    """The release's own steps on a copy of the checkout, as release-candidate.yml runs them: stamp, ``uv build`` of
+    benchhand-core and the two packages the provider needs, and of providers/sheet-flatmat by path. The dist check
+    takes benchhand-flatmat at its own version, and the built benchhand-core wheel's sheet-flatmat lock pins each
+    built wheel by its sha256."""
+    root, dist = tmp_path / "root", tmp_path / "dist"
+    root.mkdir()
+    _copy_workspace(root, sources=True)
+    stamp(root, "0.3.0rc1")
+    for target in (["--package", "benchhand-core"], ["--package", "benchhand-contracts"]):
+        subprocess.run(
+            ["uv", "build", *target, "--quiet", "--out-dir", str(dist)], cwd=root, check=True, timeout=600
+        )
+    for target in (["--package", "benchhand-provider"], [str(root / FLATMAT_FOLDER)]):
+        subprocess.run(
+            ["uv", "build", *target, "--quiet", "--out-dir", str(dist)], cwd=root, check=True, timeout=600
+        )
+    (dist / ".gitignore").unlink(missing_ok=True)
+    packages = {"benchhand-core", "benchhand-contracts", "benchhand-provider"}
+    assert check_dist(dist, "0.3.0rc1", packages, {"benchhand-flatmat": FLATMAT_VERSION}) == []
+    assert check_flatmat_dist(dist, "0.3.0rc1", FLATMAT_VERSION) == []
 
 
 def _core_wheel(dist: Path, manifest: str, lock: str) -> None:
@@ -381,3 +457,70 @@ def test_a_wheel_of_a_package_outside_the_workspace_fails(dist: Path) -> None:
         "benchhand_extra-0.3.0rc1-py3-none-any.whl: benchhand-extra is not a workspace package"
         in check_dist(dist, "0.3.0rc1", PACKAGES)
     )
+
+
+def test_benchhand_flatmat_passes_the_dist_check_at_its_own_version_and_fails_at_another(dist: Path) -> None:
+    _wheel(dist, "benchhand-flatmat", "1.1.0", ["benchhand-provider", "flatmat==0.2.1"])
+    _sdist(dist, "benchhand-flatmat", "1.1.0")
+    assert check_dist(dist, "0.3.0rc1", PACKAGES, {"benchhand-flatmat": "1.1.0"}) == []
+    assert check_dist(dist, "0.3.0rc1", PACKAGES, {"benchhand-flatmat": "1.2.0"}) == [
+        "benchhand_flatmat-1.1.0-py3-none-any.whl: version 1.1.0, not 1.2.0",
+        "benchhand_flatmat-1.1.0.tar.gz: version 1.1.0, not 1.2.0",
+    ]
+
+
+def test_a_release_without_benchhand_flatmat_fails_the_dist_check(dist: Path) -> None:
+    assert check_dist(dist, "0.3.0rc1", PACKAGES, {"benchhand-flatmat": "1.1.0"}) == [
+        "benchhand-flatmat: expected one wheel and one sdist, found []"
+    ]
+
+
+def _flatmat_dist(dist: Path, manifest_version: str, edit: Callable[[str], str] = lambda lock: lock) -> None:
+    versions = {
+        "benchhand-contracts": "0.3.0rc1",
+        "benchhand-flatmat": "1.1.0",
+        "benchhand-provider": "0.3.0rc1",
+    }
+    for name, version in versions.items():
+        _wheel(dist, name, version, [])
+    lines = []
+    for name, version in versions.items():
+        wheel = dist / f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+        lines.append(f"{name}=={version} --hash=sha256:{hashlib.sha256(wheel.read_bytes()).hexdigest()}\n")
+    lock = edit("".join(lines))
+    digest = hashlib.sha256(lock.encode()).hexdigest()
+    manifest = f'version = "{manifest_version}"\n[environment.lock]\npath = "requirements.txt"\nsha256 = "{digest}"\n'
+    stem = "benchhand_core-0.3.0rc1"
+    with zipfile.ZipFile(dist / f"{stem}-py3-none-any.whl", "w") as wheel:
+        wheel.writestr(f"{stem}.dist-info/METADATA", _metadata("benchhand-core", "0.3.0rc1", []))
+        wheel.writestr(f"{FLATMAT_BUILTIN}/benchhand-provider.toml", manifest)
+        wheel.writestr(f"{FLATMAT_BUILTIN}/requirements.txt", lock)
+
+
+def test_the_flatmat_dist_check_passes_a_manifest_and_lock_that_agree_with_the_wheels(tmp_path: Path) -> None:
+    _flatmat_dist(tmp_path, "1.1.0")
+    assert check_flatmat_dist(tmp_path, "0.3.0rc1", "1.1.0") == []
+
+
+def test_the_flatmat_dist_check_fails_an_unstamped_pin_and_a_manifest_at_another_version(
+    tmp_path: Path,
+) -> None:
+    empty = hashlib.sha256(b"").hexdigest()
+
+    def unstamped(lock: str) -> str:
+        head, _, _ = lock.partition("benchhand-provider==")
+        return f"{head}benchhand-provider==0.0.0 --hash=sha256:{empty}\n"
+
+    _flatmat_dist(tmp_path, "1.0.0", unstamped)
+    assert check_flatmat_dist(tmp_path, "0.3.0rc1", "1.1.0") == [
+        "the sheet-flatmat manifest is at 1.0.0, benchhand_flatmat-1.1.0-py3-none-any.whl at 1.1.0, its project at "
+        "1.1.0",
+        "the sheet-flatmat lock pins benchhand-provider==0.0.0, not benchhand_provider-0.3.0rc1-py3-none-any.whl",
+    ]
+
+
+def test_the_release_checks_the_distributions_the_runtime_builds_from_the_checkout() -> None:
+    from benchhand_core.freecad.workspace import FLATMAT_MEMBERS
+
+    assert tuple(FLATMAT_MEMBERS) == FLATMAT_PINS
+    assert FLATMAT_MEMBERS["benchhand-flatmat"] == FLATMAT_FOLDER
