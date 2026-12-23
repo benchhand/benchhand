@@ -31,6 +31,46 @@ class PartSourcingStatus(Enum):
     to_drawing = "to_drawing"
 
 
+class Relationship(Enum):
+    """
+    same: made in its installed shape; different: build_manufacture(params) defines the manufacturing state
+    """
+
+    same = "same"
+    different = "different"
+
+
+class PartManufacture(ContractModel):
+    """
+    How a made part is manufactured relative to its installed shape: the same, or a different state that the model's build_manufacture(params) builds, such as a strap printed flat and installed bent. A different state names the state, why it differs and the volume tolerance its read-back is held to: the larger of the relative one of the installed volume and the absolute floor. A same table holds nothing else (design-v8.7 §2, C-22)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    relationship: Relationship
+    """
+    same: made in its installed shape; different: build_manufacture(params) defines the manufacturing state
+    """
+    state: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_]*$")] = None
+    """
+    The manufacturing state's name, such as flat
+    """
+    reason: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_]*$")] = None
+    """
+    Why the states differ, such as elastic_bending
+    """
+    volume_rel_tolerance: Annotated[float | None, Field(gt=0.0, le=0.1)] = None
+    """
+    The allowed |V_manufactured - V_installed| / V_installed
+    """
+    volume_abs_tolerance_mm3: Annotated[float | None, Field(gt=0.0, le=1000.0)] = None
+    """
+    The absolute floor of the allowed volume difference, in mm³
+    """
+
+
 class PartParameterVector(RootModel[list[float]]):
     """
     A vector of numbers, in project units
@@ -258,6 +298,10 @@ class PartFile(ContractModel):
     ) = None
     """
     The build parameters, by the name the model reads; TOML is authoritative (design-v8.3 §2)
+    """
+    manufacture: PartManufacture | None = None
+    """
+    How the part is made relative to its installed shape. Omitted, it is made as installed (design-v8.7 §2, C-22)
     """
     inputs: (
         dict[

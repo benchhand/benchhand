@@ -36,6 +36,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsOutput,
     KernelFileRef,
     KernelIdentity,
+    KernelParameterVector,
     KernelPartRequest,
     KernelPartResult,
     Status,
@@ -60,22 +61,52 @@ class _Font:
         self.copy: dict[str, str] | None = None
         self.refused: dict[str, str] | None = None
         pinned = font.model_dump(mode="json", by_alias=True) if font else None
+        self.pinned: dict[str, str] | None = pinned
         try:
             self.copy = fonts.stage(pinned, params.project_root, folder)
         except fonts.FontError as error:
             self.refused = {"code": error.code, "message": str(error)}
 
 
+def _bound_font(part: KernelPartRequest, font: _Font) -> tuple[dict[str, str] | None, dict[str, str] | None]:
+    """The verified font copy the part gets, and why it was refused: the stage's font when the part binds
+    ``font_path`` to that same ref, a ``kernel.font_unusable`` refusal when it binds another, and neither when it
+    binds none, so a part never reads a font it didn't bind (design-v8.7 §2 Input bindings)."""
+    bound = (part.inputs or {}).get(fonts.FONT_PARAM)
+    if bound is None:
+        return None, None
+    pinned = font.pinned
+    if pinned is None or (bound.path, bound.sha256.lower()) != (pinned["path"], pinned["sha256"].lower()):
+        message = f"{part.pn} binds {fonts.FONT_PARAM} to {bound.path}, which isn't the font the request pins"
+        return None, {"code": fonts.CODE_UNUSABLE, "message": message}
+    return font.copy, font.refused
+
+
+def _parameters(part: KernelPartRequest) -> dict[str, Any]:
+    """The part's parameters as JSON values, exactly as the request carries them."""
+    found: dict[str, Any] = {}
+    for name, value in (part.parameters or {}).items():
+        found[name] = value.root if isinstance(value, KernelParameterVector) else value
+    return found
+
+
 def _request(
     part: KernelPartRequest, params: HookParamsBase, kernel: KernelIdentity, font: _Font
 ) -> dict[str, Any]:
     """The JSON request ``part.build_part`` takes for ``part``: its declared manufacturing state, with the state's
-    own file, and the stage's pinned font: its one verified copy, or why it was refused."""
+    own file, its parameters and bound inputs, and the stage's pinned font when the part binds it: its one verified
+    copy, or why it was refused."""
     declared = (
         part.manufacture.model_dump(mode="json", by_alias=True, exclude_none=True)
         if part.manufacture
         else None
     )
+    copy, refused = _bound_font(part, font)
+    bound = {
+        name: ref.model_dump(mode="json")
+        for name, ref in (part.inputs or {}).items()
+        if name != fonts.FONT_PARAM
+    }
     return {
         "pn": part.pn,
         "name": part.name or part.pn,
@@ -90,8 +121,10 @@ def _request(
         "manufacture": declared,
         "manufacture_step": part.outputs.manufacture_step,
         "features": part.outputs.features,
-        "font": font.copy,
-        "font_refused": font.refused,
+        "parameters": _parameters(part),
+        "inputs": bound,
+        "font": copy,
+        "font_refused": refused,
     }
 
 

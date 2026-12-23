@@ -13,8 +13,6 @@ from build123d import Box, Cylinder, Location, Part, Pos, Rot
 
 KERNEL = "build123d"
 
-PARAMS = {"bore_r": 1.99, "bushing_r": 4.0, "half_width": 10.0, "stop": False, "stop_deg": 30.5}
-
 
 def _box(low: tuple, high: tuple) -> Part:
     size = [b - a for a, b in zip(low, high, strict=True)]

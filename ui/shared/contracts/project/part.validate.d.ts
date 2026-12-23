@@ -7,6 +7,7 @@ export declare const validate: ValidateFunction;
 export declare const validatePartSupply: ValidateFunction;
 export declare const validatePartSourcing: ValidateFunction;
 export declare const validatePartSourcingStatus: ValidateFunction;
+export declare const validatePartManufacture: ValidateFunction;
 export declare const validatePartFurnished: ValidateFunction;
 export declare const validatePartFurnishedRange: ValidateFunction;
 export declare const validatePartFilePath: ValidateFunction;

@@ -92,6 +92,21 @@ export type KernelCode = string;
  */
 export type KernelBuildInput = KernelBuildPartsInput | KernelBuildAssembleInput;
 /**
+ * One parameter a model reads: a number or a vector in project units, a string of at most 256 characters, or a boolean, passed as it is
+ */
+export type KernelParameter = number | KernelParameterVector | KernelParameterText | boolean;
+/**
+ * A vector of 1 to 1,000 numbers, in project units
+ *
+ * @minItems 1
+ * @maxItems 1000
+ */
+export type KernelParameterVector = [number, ...number[]];
+/**
+ * A string parameter, at most 256 characters
+ */
+export type KernelParameterText = string;
+/**
  * An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
  */
 export type KernelModelName = string;
@@ -99,6 +114,10 @@ export type KernelModelName = string;
  * A child of a tree node: another node, or a leaf
  */
 export type ExportTreeChild = ExportTreeNode | ExportTreeLeaf;
+/**
+ * A parameter name as a model reads it: a Python identifier
+ */
+export type KernelParameterName = string;
 /**
  * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
  */
@@ -802,9 +821,21 @@ export interface KernelPartRequest {
    * The solid count the record declares, for the read-back (FR-025): an integer of 1 or more
    */
   expectedSolids: number;
+  /**
+   * The part's parameters by the name the model reads, as part.toml's [parameters] holds them, a long form by its value. The model's hooks get exactly these and the bound inputs, never a PARAMS default, so a hook that reads one the request lacks fails the part with parameters.missing; one that no hook reads is a parameters.unused warning (design-v8.7 §2 Parameters). Omitted, the part has none
+   */
+  parameters?: {
+    [k: string]: KernelParameter;
+  };
+  /**
+   * The part's bound inputs, by the model parameter that receives each: a staged file and its sha256. The provider reads each once, checks its sha256 and gives the model the path of a verified copy. font_path is the pinned font: it must be the stage's font, and a part gets the font only through it (design-v8.7 §2 Input bindings)
+   */
+  inputs?: {
+    [k: string]: KernelFileRef;
+  };
 }
 /**
- * The pinned font, required when a part has text; no system font is used. An unusable font is kernel.font_unusable (FR-027, FR-070)
+ * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
  */
 export interface KernelFileRef1 {
   path: KernelAbsPath;

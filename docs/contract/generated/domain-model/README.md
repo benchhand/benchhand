@@ -301,11 +301,13 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`store/entities`](store/entities.md) |
 | [`store/features`](store/features.md) |
 | [`store/intent`](store/intent.md) |
+| [`store/job-owner`](store/job-owner.md) |
 | [`store/location`](store/location.md) |
 | [`store/machine-snapshot`](store/machine-snapshot.md) |
 | [`store/manifest`](store/manifest.md) |
 | [`store/one-path-plan`](store/one-path-plan.md) |
 | [`store/pending-save`](store/pending-save.md) |
+| [`store/receipt`](store/receipt.md) |
 | [`store/recovered`](store/recovered.md) |
 | [`store/result`](store/result.md) |
 | [`store/save-result`](store/save-result.md) |
