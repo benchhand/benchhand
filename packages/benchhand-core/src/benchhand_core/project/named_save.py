@@ -22,9 +22,11 @@ failing finds it:
    result: a retry after a lost reply returns the same version, findings, checks and suggestion, and nothing else
    runs. The tag is synced again first (B2), since the save that wrote it may have failed its barrier. A save of
    that ``op_id`` that another worktree still settles is ``save.pending_elsewhere`` with ``published: true``, and
-   its state is left to that worktree; a result another worktree's settlement wrote is the reply. A tag of this
-   project whose version holds no manifest in this folder was saved from another folder, which a save doesn't
-   follow yet: ``save.saved_elsewhere``, unless it carries the ``op_id`` and its result is stored.
+   its state is left to that worktree; a result another worktree's settlement wrote is the reply. Each tag's version
+   is read in the folder its message records, so a version saved before the project folder was renamed is this
+   project's, and the save follows it. A tag of this project whose version holds no manifest in the folder read
+   (its recorded one, or this folder for a message that records none) was saved from a folder no record names:
+   ``save.saved_elsewhere``, unless it carries the ``op_id`` and its result is stored.
 2. **Lock HEAD, then pin.** Benchhand's token goes into ``<gitdir>/HEAD.lock`` by ``link()``; one that is there
    already is ``save.git_busy`` with nothing written. While the lock exists, git refuses every command in this
    worktree that moves ``HEAD``. The pin reads what ``HEAD`` names: a branch B, an unborn B or a detached ``HEAD``,
@@ -457,8 +459,8 @@ class _Save:
         return stored if stored is not None else result_elsewhere(self.site, self.request.op_id)
 
     def _elsewhere(self, tags: tuple[ElsewhereTag, ...]) -> Saved | SaveStopped:
-        """A version of this project saved from another folder: a retry of it gets its stored reply, and anything
-        else ``save.saved_elsewhere``, since a save doesn't follow a renamed folder yet."""
+        """A version of this project saved from a folder no record names: a retry of it gets its stored reply, and
+        anything else ``save.saved_elsewhere``, since its line can't be followed."""
         mine = next((tag for tag in tags if tag.op_id == self.request.op_id), None)
         stored = None if mine is None else self._stored()
         if isinstance(stored, SaveResultRecord):
@@ -681,7 +683,7 @@ class _Save:
             sync_ref(self.store, f"{TAGS}{tag.name}")
         except RefSyncError as failed:
             raise _Refused(_sync_failed(failed, published=False)) from failed
-        found = None if tag.damaged else baseline_of(self.repo, tag, self.site.project_path)
+        found = None if tag.damaged else baseline_of(self.repo, tag)
         if found is None:
             message = f"the version {tag.name} that this save follows isn't what a save writes, so no version is made"
             raise _Refused(error(PREVIOUS_DAMAGED, PROJECT, message, subject=tag.name))
@@ -754,6 +756,7 @@ class _Save:
             author=self.request.author,
             bump=None if bump is None else TagBump(suggested=bump.suggested, chosen=bump.chosen),
             project_id=self.site.project_id,
+            project_path=self.site.project_path,
         )
         text = canonical_json(tag_message.model_dump(mode="json")).decode()
         try:
@@ -982,9 +985,9 @@ def _pending_elsewhere(tag: str) -> Finding:
 
 def _saved_elsewhere(tag: str, project_path: str) -> Finding:
     message = (
-        f"the tag {tag} is a version of this project, and its version holds no manifest in {project_path}, so it "
-        "was saved from another folder of the project; a save doesn't follow a renamed project folder yet, so no "
-        "version is made here"
+        f"the tag {tag} is a version of this project, and its version holds no manifest in {project_path} or in a "
+        "folder its tag records, so it was saved from a folder no record names and its version line can't be "
+        "followed; no version is made here"
     )
     return error(SAVED_ELSEWHERE, PROJECT, message, subject=tag)
 

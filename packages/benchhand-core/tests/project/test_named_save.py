@@ -1112,34 +1112,6 @@ def test_a_retry_of_a_later_save_gives_the_suggestion_the_save_gave(bracket: Wor
     assert codes(again) == codes(second)
 
 
-def test_a_version_saved_from_the_projects_old_folder_starts_no_new_line_in_its_new_one(
-    tmp_path: Path,
-) -> None:
-    """Design §1: history follows the project id. A branch that renamed the folder, and a prefix edit, give
-    ``save.saved_elsewhere``, not a first version under the new prefix; a retry of the old save still gets its
-    reply."""
-    bracket = world(tmp_path, subfolder="hw/a")
-    op_id = new_ulid()
-    first = saved(bracket.save(op_id=op_id))
-    linked = tmp_path / "linked"
-    bracket.git("worktree", "add", "-q", "-b", "renamed", str(linked))
-    git(linked, "mv", "hw/a", "hw/b")
-    git(linked, "commit", "-qm", "rename")
-    moved = open_project(linked / "hw" / "b", adopt_repository=True)
-    assert isinstance(moved, Opened)
-    config = moved.folder / "benchhand.toml"
-    config.write_text(config.read_text() + '\n[git]\ntag_prefix = "r"\n')
-    refused = stopped(save_version(moved, SaveRequest("a save", new_ulid(), library=bracket.library)))
-    assert (refused.finding.code, refused.finding.subject, refused.published) == (
-        "save.saved_elsewhere",
-        "v0.1.0",
-        False,
-    )
-    assert tags(bracket.root) == ["v0.1.0"]
-    again = saved(save_version(moved, SaveRequest("a save", op_id, library=bracket.library)))
-    assert (again.retried, again.tag_object) == (True, first.tag_object)
-
-
 def test_a_tombstone_reserves_only_its_own_version(bracket: World) -> None:
     opened = bracket.open()
     repo = pygit2.Repository(str(bracket.root))

@@ -12,6 +12,7 @@ direction: right
     "author": "ManifestAuthor = user|agent" { constraint: "req" }
     "bump": "TagBump or null" { constraint: "req" }
     "project_id": "string" { constraint: "req" }
+    "project_path": "WorktreeRelativePath or const ."
   }
   "store_tag_message__TagBump": {
     class: owned
