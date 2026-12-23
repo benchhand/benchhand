@@ -4,7 +4,8 @@
 
 // A slot record, .benchhand/recovered/<plan-ulid>/<attempt-ulid>.json (design-v8.7 §5, Write plans step 2; bead
 // bhn-gp6tx.3) [FI-2]. A write writes it before it renames a path into the slot folder <attempt-ulid>/ beside it,
-// and nothing benchhand runs deletes it: only `benchhand recovered clear` does.
+// and nothing benchhand runs deletes it: only `benchhand recovered clear` does. A one-path write's slots and a
+// multi-file write plan's (bead bhn-gp6tx.2) share it, so `benchhand recovered list` reads both.
 
 import "@typespec/json-schema";
 import "./one-path-plan.tsp";
@@ -15,15 +16,15 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.dev/contracts/store/slot/")
 namespace Store.Slot;
 
-/** Provisional: the record of one slot, written before the rename that fills it. path is the displaced file's path relative to the project folder; plan_kind and direction name the plan and the way it ran; start is the sha256 the plan expected at the path, and start_mode the permission bits the start file had; start_held_by is the commit that holds start at the path, or none when no commit does, as for a one-path write; at is when the record was written, in UTC to the second. A record with no slot folder names only benchhand's own file, from a kill before the rename. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §5, Write plans) */
+/** Provisional: the record of one slot, written before the rename that fills it. path is the displaced file's path relative to the project folder; plan_kind and direction name the plan and the way it ran: single for a one-path write, which only resumes, or the operation of a multi-file write plan, whose abort displaces too; start is the sha256 the plan expected at the path, and start_mode the permission bits the start file had; start_held_by is the commit that holds start at the path, D for a plan's resume and T for its abort, or none when no commit does, as for a one-path write; at is when the record was written, in UTC to the second. A record with no slot folder names only benchhand's own file, from a kill before the rename. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §5, Write plans) */
 @summary("SlotRecord")
 @id("https://benchhand.dev/contracts/store/slot.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model SlotRecord {
   format: "benchhand.slot/1";
   path: Store.OnePathPlan.ProjectFilePath;
-  plan_kind: "single";
+  plan_kind: SlotPlanKind;
   direction: "resume" | "abort";
   start: Store.OnePathPlan.FileSha256;
 
@@ -33,6 +34,14 @@ model SlotRecord {
 
   start_held_by: GitOid | "none";
   at: UtcSecond;
+}
+
+/** The write whose plan displaced the file: a one-path write, or a multi-file plan's restore, decision retitle or flow loop back */
+union SlotPlanKind {
+  "single",
+  "restore",
+  "decision.rename",
+  "flow.loop_back",
 }
 
 /** A git object id, in lowercase hex: 40 characters for SHA-1, 64 for SHA-256 */
@@ -53,6 +62,19 @@ scalar UtcSecond extends string;
     start: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
     start_mode: 420,
     start_held_by: "none",
+    at: "2026-12-22T10:15:00Z",
+  }
+);
+@@example(
+  SlotRecord,
+  #{
+    format: "benchhand.slot/1",
+    path: "parts/base.toml",
+    plan_kind: "restore",
+    direction: "abort",
+    start: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+    start_mode: 420,
+    start_held_by: "1111111111111111111111111111111111111111",
     at: "2026-12-22T10:15:00Z",
   }
 );

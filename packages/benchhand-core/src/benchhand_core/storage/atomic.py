@@ -6,9 +6,17 @@
 
 `write_atomic` writes a temporary file in the target's folder, syncs it, renames it over the target and syncs
 the folder, so a crash leaves the old bytes or the new ones, never a mix. Any failure before the rename, a full
-disk included, publishes nothing and removes the temporary file. `write_new` creates a file the same way but links
-the temporary file to its name, so it never replaces one that is there. `make_dirs` creates each missing folder of a
-path and syncs the parent of each one it creates, so a new folder is on disk before anything is written into it.
+disk included, publishes nothing and removes the temporary file. `write_new` creates a file the same way but moves
+the temporary file to its name by `rename_new`, the platform's atomic no-replace rename, so it never replaces one that
+is there and the file it publishes has no second name. `make_dirs` creates each missing folder of a path and syncs
+the parent of each one it creates, so a new folder is on disk before anything is written into it.
+
+`rename_new` is ``renameat2(RENAME_NOREPLACE)`` on Linux and ``renameatx_np(RENAME_EXCL)`` on macOS, called through
+ctypes on folder handles (design-v8.7 §5, One-path writes; beads bhn-gp6tx.2, bhn-gp6tx.3) [FI-1]. Nothing checks the
+target first, so nothing an editor or a checkout makes there in between is replaced. Where neither call works,
+`write_new` publishes by a hard link instead, and never unlinks the temporary file's name once the link is made: a
+file published by a link and then unlinked from its other name loses the bytes an editor saved in place before a
+rename-save over it. The second name stays, as the caller's kept name or beside the file.
 
 On macOS a sync is `F_FULLFSYNC`, since `fsync` there doesn't flush the drive's cache; where the file system
 refuses it, plain `fsync` is used.
@@ -17,12 +25,15 @@ refuses it, plain `fsync` is used.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import errno
 import fcntl
+import functools
 import itertools
 import os
 import secrets
 import stat
+import sys
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
@@ -37,6 +48,15 @@ _SYNC_WORKERS = 8
 _HELD_FILES = 64
 # The errors of a file system that doesn't support F_FULLFSYNC, where plain fsync is the sync.
 _FULLSYNC_UNSUPPORTED = frozenset({errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL, errno.ENOTTY})
+_RENAME_NOREPLACE = 1  # linux/fs.h
+_RENAME_EXCL = 0x00000004  # macOS sys/stdio.h
+# What a no-replace rename that exists gives when the file system can't honour its flag.
+_RENAME_UNSUPPORTED = frozenset({errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP})
+_KEPT_SUFFIX = (
+    ".kept"  # a file `write_new` published by a link keeps its temporary file's name with this suffix
+)
+
+_Rename = Callable[[int, bytes, int, bytes], int]
 
 
 def _sync(fd: int) -> None:
@@ -84,15 +104,17 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[os.write(fd, view) :]
 
 
-def _synced_temporary(path: Path, data: bytes, *, keep_mode: bool) -> Path:
+def _synced_temporary(path: Path, data: bytes, *, keep_mode: bool, mode: int | None = None) -> Path:
     """A temporary file beside `path` holding `data`, synced; it takes `path`'s permission bits when `keep_mode`
-    and `path` is there. A failure removes it, then raises."""
+    and `path` is there, and exactly `mode` when that is given. A failure removes it, then raises."""
     temporary = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
     fd = os.open(temporary, _TEMPORARY, _NEW_FILE_MODE)
     try:
         if keep_mode:
             with contextlib.suppress(FileNotFoundError):
                 os.fchmod(fd, stat.S_IMODE(os.stat(path).st_mode))
+        if mode is not None:
+            os.fchmod(fd, mode)
         _write_all(fd, data)
         _sync(fd)
     except BaseException:
@@ -140,18 +162,132 @@ def write_atomic(path: Path, data: bytes, *, before_replace: Callable[[], None] 
     _sync_published(path.parent)
 
 
-def write_new(path: Path, data: bytes) -> None:
-    """Create `path` holding `data` whole, never replacing anything there: a temporary file in the same folder,
-    synced, hard-linked to `path`, then removed, and the folder synced. A name that anything holds already,
-    a link included, raises `FileExistsError` and leaves it as it was; the temporary file is removed either
-    way. A failure of the folder sync after the link raises `PublishedSyncError`. `create_synced_files`
-    creates files in a folder nobody reads yet, leaving the folder's sync to its caller."""
-    temporary = _synced_temporary(path, data, keep_mode=False)
+@functools.cache
+def _load_rename_new() -> _Rename | None:
+    """The platform's no-replace rename, bound to its flag, or None where libc has neither call."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    name, flag = (
+        ("renameatx_np", _RENAME_EXCL) if sys.platform == "darwin" else ("renameat2", _RENAME_NOREPLACE)
+    )
+    function = getattr(libc, name, None)
+    if function is None:
+        return None
+    function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    function.restype = ctypes.c_int
+
+    def rename(source_fd: int, source: bytes, target_fd: int, target: bytes) -> int:
+        return int(function(source_fd, source, target_fd, target, flag))
+
+    return rename
+
+
+def rename_new_at(source_fd: int, source: str, target_fd: int, target: str) -> bool:
+    """Rename ``source`` in the open folder ``source_fd`` to ``target`` in the open folder ``target_fd``, in one
+    step, never over anything at ``target``. True once renamed; False when this system or file system has no
+    no-replace rename, and nothing moved. Anything at ``target``, a file, a link or a folder, empty or not, gives
+    ``FileExistsError`` and stays; any other failure, ``EXDEV`` included, gives ``OSError`` with its errno."""
+    rename = _load_rename_new()
+    if rename is None:
+        return False
+    if rename(source_fd, os.fsencode(source), target_fd, os.fsencode(target)) == 0:
+        return True
+    failure = ctypes.get_errno()
+    if failure in _RENAME_UNSUPPORTED:
+        return False
+    if failure == errno.EEXIST:
+        raise FileExistsError(failure, os.strerror(failure), target)
+    raise OSError(failure, os.strerror(failure), source)
+
+
+def rename_new(source: Path, target: Path) -> bool:
+    """:func:`rename_new_at` by path: ``source`` to ``target``, never over anything there. True once renamed, False
+    where there is no no-replace rename and nothing moved; ``FileExistsError`` when ``target`` is taken."""
+    source_fd = os.open(source.parent, _FOLDER)
     try:
-        os.link(temporary, path)
+        target_fd = os.open(target.parent, _FOLDER)
+        try:
+            return rename_new_at(source_fd, source.name, target_fd, target.name)
+        finally:
+            os.close(target_fd)
     finally:
-        temporary.unlink(missing_ok=True)
+        os.close(source_fd)
+
+
+def write_new(
+    path: Path, data: bytes, *, mode: int | None = None, keep: Callable[[], Path] | None = None
+) -> Path | None:
+    """Create `path` holding `data` whole, never replacing anything there: a temporary file in the same folder,
+    synced, moved to `path` by `rename_new`, then the folder synced. A name that anything holds already, a link
+    included, raises `FileExistsError` and leaves it as it was, and the temporary file, never published, is
+    removed. A failure of the folder sync after the file is in place raises `PublishedSyncError`. `mode`, when
+    given, is the file's exact permission bits; otherwise it gets the user's default. Returns None.
+
+    Where there is no no-replace rename, the temporary file is published by a hard link and keeps a second name,
+    which is returned: the new name `keep` makes, or `.<name>.<hex>.kept` beside `path`. The second name is made
+    before the link, and neither is unlinked once the link is made, so an editor that saves the file in place and
+    then saves over it by a rename never loses the first save [FI-1]. `create_synced_files` creates files in a folder
+    nobody reads yet, leaving the folder's sync to its caller."""
+    temporary = _synced_temporary(path, data, keep_mode=False, mode=mode)
+    try:
+        published = rename_new(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)  # never published: benchhand's own name, and the file's only one
+        raise
+    kept = None if published else _link_keeping(temporary, path, keep)
     _sync_published(path.parent)
+    return kept
+
+
+def kept_names(path: Path) -> list[Path]:
+    """The second names `write_new` left beside `path` where it published by a link, for a caller that removes the
+    file itself, such as a record it is done with: they name the same file, and nothing else."""
+    try:
+        names = os.listdir(path.parent)
+    except FileNotFoundError:
+        return []
+    return [path.parent / name for name in kept_names_in(path.name, names)]
+
+
+def kept_names_in(name: str, names: Iterable[str]) -> list[str]:
+    """`kept_names` of the file `name` among `names`, the names listed in its folder, for a caller that holds the
+    folder open."""
+    prefix = f".{name}."
+    return sorted(
+        each
+        for each in names
+        if each.startswith(prefix)
+        and each.endswith(_KEPT_SUFFIX)
+        and len(each) == len(prefix) + 16 + len(_KEPT_SUFFIX)
+    )
+
+
+def _link_keeping(temporary: Path, path: Path, keep: Callable[[], Path] | None) -> Path:
+    """Publish the unpublished `temporary` at `path` by a hard link, after moving it to its kept name, which then
+    stays. A failure before the link starts, or the link's own refusal, an `OSError`, removes the kept name, the
+    file's only one, and raises. Anything else raised once the link started, such as `KeyboardInterrupt`, may come
+    after the kernel made it, so the kept name stays: it can be the only name of an editor's first save [FI-1]."""
+    kept = (
+        keep()
+        if keep is not None
+        else temporary.with_name(temporary.name.removesuffix(".tmp") + _KEPT_SUFFIX)
+    )
+    try:
+        os.link(temporary, kept, follow_symlinks=False)
+    finally:
+        temporary.unlink(
+            missing_ok=True
+        )  # never published: the kept name, when made, is the file's other one
+    try:
+        sync_folder(kept.parent)
+    except BaseException:
+        kept.unlink(missing_ok=True)  # never published, so the kept name is its only one
+        raise
+    try:
+        os.link(kept, path, follow_symlinks=False)
+    except OSError:
+        kept.unlink(missing_ok=True)  # the link was refused, so the file was never published
+        raise
+    return kept
 
 
 def create_synced_files(files: Iterable[tuple[Path, bytes]]) -> None:

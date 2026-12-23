@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/intent.schema.json",
+  "title": "IntentRecord",
+  "description": "Provisional: a running write plan, intent.json of the commit that <W>/intent names (design-v8.7 §5 Write plans). kind names the operation: a restore, a decision retitle or a flow loop back. op_id is the caller's id of the call, which keys its result; plan_id names the plan's folder of slots, .benchhand/recovered/<plan_id>/. from and to are the commits the plan runs between: resume goes from each path's expect to its target, abort back. git_head is what git's HEAD named when the intent was created. plan lists each path once, in the order the plan runs them. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "kind",
+    "op_id",
+    "plan_id",
+    "project_path",
+    "from",
+    "to",
+    "git_head",
+    "plan"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.intent/1"
+    },
+    "kind": {
+      "$ref": "#/$defs/PlanKind"
+    },
+    "op_id": {
+      "$ref": "#/$defs/Ulid"
+    },
+    "plan_id": {
+      "$ref": "#/$defs/Ulid"
+    },
+    "project_path": {
+      "description": "The project folder's path relative to the worktree root, with / separators, and \".\" for the root itself",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProjectFolderPath"
+        },
+        {
+          "const": "."
+        }
+      ]
+    },
+    "from": {
+      "$ref": "#/$defs/ObjectId"
+    },
+    "to": {
+      "$ref": "#/$defs/ObjectId"
+    },
+    "git_head": {
+      "$ref": "#/$defs/GitHead"
+    },
+    "plan": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/PlanPath"
+      }
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.intent/1",
+      "kind": "restore",
+      "op_id": "01JH0000000000000000000001",
+      "plan_id": "01JH0000000000000000000002",
+      "project_path": "hw/lamp",
+      "from": "1111111111111111111111111111111111111111",
+      "to": "2222222222222222222222222222222222222222",
+      "git_head": {
+        "ref": "refs/heads/main",
+        "oid": "3333333333333333333333333333333333333333"
+      },
+      "plan": [
+        {
+          "path": "parts/base.toml",
+          "expect": "4444444444444444444444444444444444444444",
+          "target": "5555555555555555555555555555555555555555",
+          "expect_mode": 420,
+          "target_mode": 420
+        },
+        {
+          "path": "parts/new.toml",
+          "expect": "absent",
+          "target": "6666666666666666666666666666666666666666",
+          "expect_mode": null,
+          "target_mode": 493
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "PlanKind": {
+      "description": "The operation a write plan belongs to: restore, version.restore; decision.rename, a decision retitle; flow.loop_back, a loop back that adds a decision and moves the stage",
+      "enum": [
+        "restore",
+        "decision.rename",
+        "flow.loop_back"
+      ]
+    },
+    "ProjectFolderPath": {
+      "description": "A folder's path relative to the worktree root, with / separators: not absolute, normalised, and no control character, as store/location's WorktreeRelativePath",
+      "type": "string",
+      "pattern": "^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      }
+    },
+    "Ulid": {
+      "description": "A ULID, 26 characters of Crockford's base 32",
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "ObjectId": {
+      "description": "A git object id: 40 lowercase hex digits",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "PlanPath": {
+      "description": "One path of a plan and its two sides. expect is the blob the path holds before the plan (abort's goal), target the blob it holds after (resume's goal); absent means no file. expect_mode and target_mode are the permission bits an install of that side gives the file, null for an absent side. path is relative to the project folder, with / separators, normalised, and no control character",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "expect",
+        "target",
+        "expect_mode",
+        "target_mode"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/PlanFilePath"
+        },
+        "expect": {
+          "$ref": "#/$defs/Side"
+        },
+        "target": {
+          "$ref": "#/$defs/Side"
+        },
+        "expect_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "PlanFilePath": {
+      "description": "A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)",
+      "type": "string",
+      "pattern": "^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      }
+    },
+    "Side": {
+      "description": "One side of a plan path: the git blob id of the file's bytes, or absent",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ObjectId"
+        },
+        {
+          "const": "absent"
+        }
+      ]
+    },
+    "Mode": {
+      "description": "A file's permission bits, 0 to 0o7777",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4095
+    },
+    "GitHead": {
+      "description": "What git's HEAD named when the intent was created: a branch's full ref name, or null when HEAD was detached, and the commit id it resolved to, or null for an unborn branch",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ref",
+        "oid"
+      ],
+      "properties": {
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "oid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObjectId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
