@@ -900,6 +900,8 @@ STABLE_TAG, STABLE_VERSION = "v0.3.0", "0.3.0"
 PUBLISH_IF = "needs.validate.outputs.publish == 'true' && needs.validate.outputs.kind == 'stable'"
 NOT_RECOVERED = "steps.lookup.outputs.recovered == 'false'"
 STABLE_TAG_REF = f"GET repos/{RUN_REPO}/git/ref/tags/{STABLE_TAG}"
+IMMUTABLE = f"GET repos/{RUN_REPO}/immutable-releases"
+IMMUTABLE_ON = {"enabled": True, "enforced_by_owner": False}
 CREATE = f"POST repos/{RUN_REPO}/releases"
 UPLOADS = f"POST https://uploads.github.com/repos/{RUN_REPO}/releases/{RUN_ID}/assets?name=*"
 UNRESERVED = "benchhand-gizmo"  # no PyPI project of benchhand has this name
@@ -923,6 +925,20 @@ def stable_release(draft: bool, prerelease: bool = False, immutable: bool | None
     """The stable release as the API answers it; a published one is immutable unless told otherwise."""
     fixed = not draft if immutable is None else immutable
     return release(draft, prerelease) | {"tag_name": STABLE_TAG, "id": int(RUN_ID), "immutable": fixed}
+
+
+def without_immutable() -> dict:
+    found = stable_release(draft=False)
+    del found["immutable"]
+    return found
+
+
+MUTABLE = [
+    stable_release(draft=False, immutable=False),
+    stable_release(draft=False) | {"immutable": None},
+    stable_release(draft=False) | {"immutable": "true"},
+    without_immutable(),
+]
 
 
 def tag_at(sha: str) -> dict:
@@ -1259,6 +1275,7 @@ def job_routes(assets: list[dict], patch: dict, published: dict | None = None) -
     return {
         "patched": False,
         "routes": {
+            IMMUTABLE: IMMUTABLE_ON,
             STABLE_TAG_REF: tag_at(RUN_SHA),
             LIST: listed(),
             CREATE: stable_release(draft=True),
@@ -1291,6 +1308,48 @@ def test_a_stable_release_with_every_project_is_published_and_its_id_reaches_pyp
     calls = logged_calls(bin_dir)
     assert len([c for c in writes_of(calls) if "POST" in c and f"repos/{RUN_REPO}/releases" in c]) == 1
     assert len(patches(calls)) == 1
+
+
+@needs_jq
+@pytest.mark.parametrize(
+    "setting",
+    [
+        {"enabled": False, "enforced_by_owner": False},
+        {"fail": True},
+        {},
+        {"enabled": None},
+        {"enabled": "true"},
+    ],
+)
+def test_a_repository_without_immutable_releases_gets_no_stable_release(
+    setting: dict, tmp_path: Path
+) -> None:
+    cwd = runner_dir(tmp_path, "run")
+    state = job_routes(job_assets(cwd), stable_release(draft=False))
+    state["routes"][IMMUTABLE] = setting
+    bin_dir = install_fake_gh(tmp_path, state)
+    failed, outputs, used = run_job(STABLE_RELEASE, cwd, bin_dir)
+    assert failed == "immutable"
+    log = (cwd / "log").read_text(encoding="utf-8")
+    assert "a stable release requires them, so nothing is created" in log
+    assert [call for call in logged_calls(bin_dir) if IMMUTABLE.split(" ")[1] not in call] == []
+    assert "actions/attest" not in used
+    assert job_output(STABLE_RELEASE, outputs) == ""
+
+
+@needs_jq
+@pytest.mark.parametrize("published", MUTABLE)
+def test_a_stable_release_that_is_not_immutable_after_publication_fails_the_job(
+    published: dict, tmp_path: Path
+) -> None:
+    # The assets match, so only `immutable` fails it; the PyPI job, which needs this one, never starts.
+    cwd = runner_dir(tmp_path, "run")
+    bin_dir = install_fake_gh(tmp_path, job_routes(job_assets(cwd), published, published))
+    failed, _, _ = run_job(STABLE_RELEASE, cwd, bin_dir)
+    assert failed == "publish"
+    log = (cwd / "log").read_text(encoding="utf-8")
+    assert "after publication" in log and "not the immutable release v0.3.0" in log
+    assert len(patches(logged_calls(bin_dir))) == 1
 
 
 @needs_jq
@@ -1355,6 +1414,7 @@ def test_a_publication_whose_response_was_lost_is_taken_back_on_a_rerun_and_reac
         (stable_release(draft=False, immutable=False), None, "not the immutable full release"),
         (stable_release(draft=False, prerelease=True), None, "not the immutable full release"),
         (stable_release(draft=False) | {"immutable": None}, None, "not the immutable full release"),
+        (stable_release(draft=False) | {"immutable": "true"}, None, "not the immutable full release"),
         (stable_release(draft=False), "wrong-digest", "doesn't carry exactly this run's assets"),
         (stable_release(draft=False), "missing", "doesn't carry exactly this run's assets"),
     ],
@@ -1424,6 +1484,15 @@ def test_the_lookup_of_a_tag_with_no_release_lets_the_job_create_it(tmp_path: Pa
     assert writes_of(calls) == []
 
 
+def test_every_stable_tags_pypi_job_shares_one_group_that_never_cancels_a_running_upload() -> None:
+    # A project of its own keeps its version across stable tags; one fixed group keeps a second tag's job from
+    # planning while the first one uploads, and covers the whole job, the check through the confirmation.
+    assert PYPI["concurrency"] == {"group": "pypi-publish", "cancel-in-progress": False}
+    assert not any("concurrency" in item for item in steps(PYPI))
+    order = [s.get("id") or s.get("uses", "").split("@")[0] for s in steps(PYPI)]
+    assert order[order.index("plan") + 1] == "pypa/gh-action-pypi-publish"
+
+
 def test_pypi_gets_its_upload_only_after_the_github_release_is_published() -> None:
     assert PYPI["needs"] == ["validate", "release"]
     assert PYPI["if"] == f"github.repository == 'benchhand/benchhand' && {PUBLISH_IF}"
@@ -1459,6 +1528,7 @@ def test_no_stable_job_hands_a_token_to_every_step() -> None:
 def test_the_stable_release_is_checked_created_filled_and_published_in_that_order() -> None:
     assert [s.get("id") for s in steps(STABLE_RELEASE) if s.get("id")] == [
         "inventory",
+        "immutable",
         "lookup",
         "draft",
         "assets",
@@ -1692,7 +1762,17 @@ def test_nothing_goes_to_pypi_unless_the_github_release_is_the_published_stable_
 ) -> None:
     done, _ = verify_pypi(tmp_path, record=record)
     assert done.returncode == 1
-    assert "not the published release v0.3.0; nothing goes to PyPI" in done.stdout
+    assert "not the immutable published release v0.3.0; nothing goes to PyPI" in done.stdout
+
+
+@needs_jq
+@pytest.mark.parametrize("record", MUTABLE)
+def test_nothing_goes_to_pypi_from_a_release_that_is_not_immutable(record: dict, tmp_path: Path) -> None:
+    # Its assets match, but a mutable release's assets could change after this check.
+    done, calls = verify_pypi(tmp_path, record=record)
+    assert done.returncode == 1
+    assert "not the immutable published release v0.3.0; nothing goes to PyPI" in done.stdout
+    assert writes_of(calls) == []
 
 
 @needs_jq

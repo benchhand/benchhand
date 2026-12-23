@@ -186,6 +186,9 @@ def _held(answer: object, what: str) -> dict[str, str]:
         digest = digests.get("sha256") if isinstance(digests, dict) else None
         if not isinstance(name, str) or not isinstance(digest, str) or not _SHA256.fullmatch(digest):
             raise ValueError(f"{what}: a file without a name and a sha256")
+        if name in held:
+            # Which of two sha256 is PyPI's can't be told, so neither gets credit.
+            raise ValueError(f"{what}: {name} is listed more than once")
         held[name] = digest
     return held
 

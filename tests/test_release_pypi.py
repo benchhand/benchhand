@@ -170,6 +170,8 @@ class Index:
         self.asked: list[str] = []
         self.status = 200
         self.body: bytes | None = None
+        self.repeats: dict[str, tuple[bytes, str]] = {}
+        """By file name: other bytes the answer lists that file with a second time, "before" or "after" its own."""
 
     @property
     def url(self) -> str:
@@ -190,7 +192,12 @@ class Index:
         files = self.held.get((project, version))
         if files is None:
             return 404, b"{}"
-        urls = [{"filename": n, "digests": {"sha256": digest(d)}} for n, d in files.items()]
+        urls = []
+        for name, data in files.items():
+            entry = {"filename": name, "digests": {"sha256": digest(data)}}
+            other, where = self.repeats.get(name, (None, ""))
+            again = [] if other is None else [{"filename": name, "digests": {"sha256": digest(other)}}]
+            urls += [*again, entry] if where == "before" else [entry, *again]
         return 200, json.dumps({"info": {"name": project}, "urls": urls}).encode()
 
 
@@ -307,6 +314,21 @@ def test_pypi_that_cannot_be_asked_stops_the_upload(
     assert plan_into(dist, index, tmp_path / "upload") == 1
     assert not (tmp_path / "upload").exists()
     assert "HTTP 500; nothing goes to PyPI" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("where", ["before", "after"])
+def test_an_answer_that_lists_a_file_twice_gets_no_credit_and_stops_the_upload(
+    dist: Path, index: Index, tmp_path: Path, where: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # PyPI holds every built file, but lists one of them a second time with other bytes: which sha256 is its own
+    # can't be told, so the plan stages nothing and the confirmation fails, whichever entry comes first.
+    index.hold(release_files(VERSION))
+    index.repeats["benchhand-0.3.0.tar.gz"] = (b"other bytes", where)
+    assert plan_into(dist, index, tmp_path / "upload") == 1
+    assert not (tmp_path / "upload").exists()
+    assert cli.main(["pypi-confirm", str(dist), "--index", index.url]) == 1
+    err = capsys.readouterr().err
+    assert err.count("benchhand-0.3.0.tar.gz is listed more than once") == 2
 
 
 def test_a_rerun_after_a_partial_upload_sends_only_the_missing_files_and_ends_with_exactly_the_built_ones(

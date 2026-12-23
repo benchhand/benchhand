@@ -26,20 +26,25 @@
 #
 # The draft. release-please runs in candidate mode (ADR-0027) and makes no draft for a stable tag, so the release job
 # creates it, once: a tag that already has a draft, or a published release this run didn't make, fails the job
-# before any write, and the job adopts none. From then on it uploads to, checks and publishes that id only. With
-# immutable releases on, every asset goes on the draft before publication. A run that fails after the draft exists
-# leaves it unpublished; the maintainer deletes that draft by hand (a draft is not yet immutable) and reruns the
-# workflow. A publication whose response was lost is the one exception: a rerun finds that release published, and
-# takes its id back, writing nothing, only when it is the immutable full release of the tag on the validated commit
-# with exactly this run's assets and their digests. Then the PyPI job runs.
+# before any write, and the job adopts none. From then on it uploads to, checks and publishes that id only.
+# Immutable releases are required: before the lookup and the draft, the job reads the repository's setting and stops
+# unless it is enabled, and the release read back after publication must say `immutable: true`, as the PyPI job
+# checks again. So every asset goes on the draft before publication. A run that fails after the draft exists leaves
+# it unpublished; the maintainer deletes that draft by hand (a draft is not yet immutable) and reruns the workflow.
+# A publication whose response was lost is the one exception: a rerun finds that release published, and takes its id
+# back, writing nothing, only when it is the immutable full release of the tag on the validated commit with exactly
+# this run's assets and their digests. Then the PyPI job runs.
 #
 # PyPI. The `pypi` job uploads through trusted publishing: PyPI's publisher for each project names this repository,
 # this file (release.yml) and the environment `pypi`, so neither may be renamed. It runs only after the release job
 # published the GitHub release, and only in benchhand/benchhand. It checks that its files are the inventory and that
-# release's wheels and sdists byte for byte. Then, before any upload, it asks PyPI what it holds of each version: a
-# file there with the same sha256 is skipped, one with another sha256 stops the job before anything goes up, and only
-# the missing files are uploaded, so a rerun after a partial upload sends the rest. Last, PyPI must hold exactly the
-# release's files. No token: `id-token: write` on that job only, besides the release job's for its attestation.
+# release's wheels and sdists byte for byte, on a release that is immutable. Then, before any upload, it asks PyPI
+# what it holds of each version: a file there with the same sha256 is skipped, one with another sha256 stops the job
+# before anything goes up, and only the missing files are uploaded, so a rerun after a partial upload sends the rest.
+# Last, PyPI must hold exactly the release's files. No token: `id-token: write` on that job only, besides the release
+# job's for its attestation. The whole job runs in the one concurrency group `pypi-publish`, shared by every stable
+# tag and never cancelled: a project of its own keeps its version across stable tags, so two tags' jobs could
+# otherwise both plan the same file.
 #
 # A candidate tag `rc/vX.Y.Z-rc.N` is release-candidate.yml's: this workflow has no trigger for one, and validate
 # fails on a candidate tag name given to a dispatch run. A candidate never reaches PyPI.
@@ -301,6 +306,21 @@ jobs:
       - name: Every PyPI project is built, with nothing else
         id: inventory
         run: python3 -m release_gate check-pypi dist "${VERSION}" --root src --complete
+      # Immutable releases are required (docs/release/candidates.md, "Prerequisites"): with them, nobody can change a
+      # published release's assets after the PyPI job compared them. Read before the lookup and the draft, so a
+      # repository without the setting gets no release from this run. An answer that isn't `enabled: true`, a 404
+      # included, stops the job.
+      - name: Immutable releases are on
+        id: immutable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          enabled="$(gh api "repos/${GH_REPO}/immutable-releases" --jq '.enabled == true')" || enabled="unreadable"
+          if [ "${enabled}" != true ]; then
+            echo "::error::immutable releases are not enabled for ${GH_REPO} (enabled: ${enabled:-?}); a stable release requires them, so nothing is created"
+            exit 1
+          fi
       # SHA256SUMS lists the wheels and sdists, and SCHEMAS-SHA256SUMS the schema archive, as on a candidate.
       - name: Checksums and the release notes
         run: |
@@ -342,7 +362,7 @@ jobs:
             exit 1
           fi
           # The release itself, read by its id: the list may leave a field out, and a missing one reads as null.
-          read -r tag draft prerelease immutable target < <(gh api "repos/${GH_REPO}/releases/${id}" --jq '"\(.tag_name) \(.draft) \(.prerelease) \(.immutable) \(.target_commitish)"')
+          read -r tag draft prerelease immutable target < <(gh api "repos/${GH_REPO}/releases/${id}" --jq '"\(.tag_name) \(.draft) \(.prerelease) \(.immutable == true) \(.target_commitish)"')
           if [ "${tag} ${draft} ${prerelease} ${immutable} ${target}" != "${TAG} false false true ${SHA}" ]; then
             echo "::error::release ${id} is ${tag:-?} (draft ${draft:-?}, prerelease ${prerelease:-?}, immutable ${immutable:-?}) on ${target:-?}, not the immutable full release of ${TAG} on ${SHA}; it is left as it is for the owner to inspect"
             exit 1
@@ -453,19 +473,29 @@ jobs:
             echo "::error::publishing release ${RELEASE_ID} returned ${published}"
             exit 1
           fi
-          read -r tag draft prerelease < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.draft) \(.prerelease)"')
+          read -r tag draft prerelease immutable < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.draft) \(.prerelease) \(.immutable == true)"')
           assets > published-assets
-          if [ "${tag}" != "${TAG}" ] || [ "${draft}" != false ] || [ "${prerelease}" != false ] || ! diff expected-assets published-assets; then
-            echo "::error::release ${RELEASE_ID} after publication is ${tag:-?} (draft ${draft:-?}, prerelease ${prerelease:-?}), not the release ${TAG} with the built assets; it is left as it is for the owner to inspect"
+          if [ "${tag} ${draft} ${prerelease} ${immutable}" != "${TAG} false false true" ] || ! diff expected-assets published-assets; then
+            echo "::error::release ${RELEASE_ID} after publication is ${tag:-?} (draft ${draft:-?}, prerelease ${prerelease:-?}, immutable ${immutable:-?}), not the immutable release ${TAG} with the built assets; it is left as it is for the owner to inspect"
             exit 1
           fi
           echo "Published the release ${TAG} (release ${RELEASE_ID}) from ${SHA}." >> "${GITHUB_STEP_SUMMARY}"
 
   # The PyPI upload, after the GitHub release is published. The environment `pypi` and this file's name are what
   # PyPI's trusted publisher names, so keep both. A fork's run never reaches the job.
+  #
+  # One publisher at a time: a project of its own keeps its version across stable tags, so two tags' jobs could both
+  # plan the same missing file and one upload the other's unique files before failing on it. The whole job, from the
+  # check through the confirmation, is in one group shared by every stable tag, and a running job is never
+  # cancelled. The plan, right before the upload, then sees every file an earlier job uploaded and confirmed. GitHub
+  # keeps one pending job per group: a third tag that arrives while one runs and one waits cancels the waiting one,
+  # which uploads nothing; rerun it.
   pypi:
     needs: [validate, release]
     if: github.repository == 'benchhand/benchhand' && needs.validate.outputs.publish == 'true' && needs.validate.outputs.kind == 'stable'
+    concurrency:
+      group: pypi-publish
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -494,8 +524,8 @@ jobs:
           path: dist
       # The files must be every PyPI project of benchhand, each with its sdist and wheels at its version, and
       # nothing else, and they must be exactly the published release's wheels and sdists, each with the sha256
-      # digest GitHub holds for it. The release's other assets (SHA256SUMS, the schema archive and its
-      # SCHEMAS-SHA256SUMS) don't go to PyPI.
+      # digest GitHub holds for it, on a release that is immutable, so its assets can't change after this check.
+      # The release's other assets (SHA256SUMS, the schema archive and its SCHEMAS-SHA256SUMS) don't go to PyPI.
       - name: The files are the published release's wheels and sdists
         id: verify
         env:
@@ -504,9 +534,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m release_gate check-pypi dist "${VERSION}" --root src --complete
-          read -r tag draft prerelease < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.draft) \(.prerelease)"')
-          if [ "${tag}" != "${TAG}" ] || [ "${draft}" != false ] || [ "${prerelease}" != false ]; then
-            echo "::error::release ${RELEASE_ID} is ${tag:-?} (draft ${draft:-?}, prerelease ${prerelease:-?}), not the published release ${TAG}; nothing goes to PyPI"
+          read -r tag draft prerelease immutable < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.draft) \(.prerelease) \(.immutable == true)"')
+          if [ "${tag} ${draft} ${prerelease} ${immutable}" != "${TAG} false false true" ]; then
+            echo "::error::release ${RELEASE_ID} is ${tag:-?} (draft ${draft:-?}, prerelease ${prerelease:-?}, immutable ${immutable:-?}), not the immutable published release ${TAG}; nothing goes to PyPI"
             exit 1
           fi
           find dist -maxdepth 1 -type f -exec sha256sum -- {} + | awk '{ name = $2; sub(/.*\//, "", name); print name " sha256:" $1 }' | sort > expected-dist
@@ -518,7 +548,9 @@ jobs:
             echo "::error::the files to upload aren't exactly release ${RELEASE_ID}'s wheels and sdists with their sha256 digests; nothing goes to PyPI"
             exit 1
           fi
-      # Before the first upload, PyPI is asked what it holds of each project's version. A file it has with the same
+      # Before the first upload, and inside the pypi-publish group, PyPI is asked what it holds of each project's
+      # version. It is the last read before the upload, so it sees each file another tag's job uploaded and confirmed.
+      # A file it has with the same
       # sha256 stays out of the upload; one it has with another sha256, or a file of that version this build lacks,
       # stops the job before anything goes up. Only the files PyPI lacks are copied to upload/, so a rerun after a
       # partial upload sends the rest, and the uploader never meets a file PyPI already has.
