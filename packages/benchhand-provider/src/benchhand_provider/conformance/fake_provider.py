@@ -220,6 +220,23 @@ NOT_SENT: dict[str, str] = {
     "CadAppUnfoldFlatSize": "it is inside a CadAppUnfoldOutput, which the host's cad-app/unfold check refuses",
     "CadAppUnfoldBend": "it is inside a CadAppUnfoldOutput, which the host's cad-app/unfold check refuses",
     "CadAppUnfoldWarning": "it is inside a CadAppUnfoldOutput, which the host's cad-app/unfold check refuses",
+    **dict.fromkeys(
+        (
+            "CadAppDocumentExportInput",
+            "CadAppRotation",
+            "CadAppDocumentVersion",
+            "CadAppDocumentMaterial",
+            "CadAppDocumentPart",
+            "CadAppDocumentSubassembly",
+            "CadAppDocumentOccurrence",
+            "CadAppDocumentJoint",
+        ),
+        "it is inside the `input` of a cad-app/document-export request, which the host sends",
+    ),
+    **dict.fromkeys(
+        ("CadAppDocumentExportOutput", "CadAppDocumentProperties", "CadAppDocumentObject"),
+        "it is inside the open `output` of a cad-app/document-export result, which the host carries as it is",
+    ),
 }
 """The definitions with invalid examples that this provider doesn't send to the host, each with its reason."""
 

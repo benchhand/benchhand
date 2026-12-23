@@ -5,7 +5,8 @@
 """A stand-in FreeCAD for the runner's tests, and spec 010's host over the test manifest (spec 015, FR-056).
 
 The stand-in ``freecadcmd`` is a script run by this test's own interpreter. Like FreeCAD's, it runs ``-c <code>`` or a
-script with the arguments after it, with its own module folder first on ``sys.path``: a ``FreeCAD`` module whose
+script with the arguments after it, with any ``-P <folder>``, which adds a folder to its path, taken out first, and it ignores
+``PYTHONPATH``, with its own module folder first on ``sys.path``: a ``FreeCAD`` module whose
 ``Version()`` gives the version it was made with, and whose every read is noted in ``version-reads.log`` beside it.
 The ``cad_app`` folder of these tests is on that path too, as the FreeCAD environment's ``site/`` would be.
 
@@ -52,7 +53,7 @@ from benchhand_core.middleware.step import CallContext, Surface, ToolReport
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
-from benchhand_core.providers.environments.freecad import FreeCADInterpreter, FreeCADNotFound
+from benchhand_core.providers.environments.freecad import FreeCADInterpreter, FreeCADNotFound, FreeCADPython
 from benchhand_core.providers.environments.key import EnvironmentKey
 from benchhand_core.providers.environments.store import write_marker
 from benchhand_core.providers.residency import ProviderLease
@@ -68,8 +69,14 @@ GONE_WITHIN = 5.0
 
 STAND_IN = """\
 #!{python}
-import runpy, sys
+import os, runpy, sys
+ignored = set(os.environ.get("PYTHONPATH", "").split(os.pathsep)) - {{""}}
+sys.path[:] = [entry for entry in sys.path if entry not in ignored]  # FreeCAD 1.1.4 ignores PYTHONPATH
 sys.path[:0] = {path!r}
+while "-P" in sys.argv[1:-1]:
+    at = sys.argv.index("-P", 1)
+    sys.path.append(sys.argv[at + 1])
+    del sys.argv[at : at + 2]
 if len(sys.argv) > 2 and sys.argv[1] == "-c":
     code, sys.argv = sys.argv[2], ["-c", *sys.argv[3:]]
     exec(compile(code, "<string>", "exec"), {{"__name__": "__main__"}})
@@ -180,10 +187,11 @@ def host_over(  # noqa: PLR0913 - the manifest, the stand-in and the settings li
     timeouts: Mapping[str, int] | None = None,
     builtin: Path | None = None,
     status: str | None = "supported",
+    freecad: FreeCADPython | None = None,
 ) -> World:
     """Spec 010's host over a copy of ``manifest`` listed by the user's ``benchhand.toml``, as ``name``, with the
     deadline overrides ``timeouts`` (``<hook>`` to seconds) and the stand-in found as a FreeCAD whose selection has
-    ``status``."""
+    ``status``, or by the locator ``freecad`` when the test gives one."""
     user, project = root / "user", root / "project"
     (user / name).mkdir(parents=True)
     project.mkdir()
@@ -207,7 +215,7 @@ def host_over(  # noqa: PLR0913 - the manifest, the stand-in and the settings li
         project_root=project,
         builtin_root=builtin_root,
         roots=[],
-        freecad=FoundFreeCAD(stand_in.freecadcmd, status),
+        freecad=freecad or FoundFreeCAD(stand_in.freecadcmd, status),
         input_roots=InputRoots(project=project, user_config=user, package=(builtin_root,)),
     )
     return World(root, host)

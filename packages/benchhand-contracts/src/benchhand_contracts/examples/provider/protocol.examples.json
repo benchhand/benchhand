@@ -8111,6 +8111,797 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppRotation",
+      "valid": [
+        {
+          "axis": [
+            1,
+            0,
+            0
+          ],
+          "deg": 90
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/axis",
+          "instance": {
+            "deg": 90
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "axis": [
+              1,
+              0,
+              0
+            ],
+            "deg": 90,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/axis",
+          "instance": {
+            "axis": {
+              "not": "an-array"
+            },
+            "deg": 90
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentVersion",
+      "valid": [
+        {
+          "name": "0.1.0",
+          "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/name",
+          "instance": {
+            "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "name": "0.1.0",
+            "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/name",
+          "instance": {
+            "name": 12345,
+            "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentMaterial",
+      "valid": [
+        {
+          "name": "PETG",
+          "density_g_cm3": 1.27
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/name",
+          "instance": {
+            "density_g_cm3": 1.27
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "name": "PETG",
+            "density_g_cm3": 1.27,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/name",
+          "instance": {
+            "name": 12345,
+            "density_g_cm3": 1.27
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentPart",
+      "valid": [
+        {
+          "pn": "LMP-0004",
+          "title": "Lamp head",
+          "supply": "buy",
+          "step": "/work/lamp/out/parts/LMP-0004/part.step"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "title": "Lamp head",
+            "supply": "buy",
+            "step": "/work/lamp/out/parts/LMP-0004/part.step"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0004",
+            "title": "Lamp head",
+            "supply": "buy",
+            "step": "/work/lamp/out/parts/LMP-0004/part.step",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "title": "Lamp head",
+            "supply": "buy",
+            "step": "/work/lamp/out/parts/LMP-0004/part.step"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentSubassembly",
+      "valid": [
+        {
+          "id": "arm_sub",
+          "title": "Arm",
+          "parent": "frame_sub"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "title": "Arm",
+            "parent": "frame_sub"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "arm_sub",
+            "title": "Arm",
+            "parent": "frame_sub",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "title": "Arm",
+            "parent": "frame_sub"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentOccurrence",
+      "valid": [
+        {
+          "id": "arm",
+          "sub": "arm_sub",
+          "at": [
+            160,
+            -11.005,
+            40
+          ],
+          "rot": {
+            "axis": [
+              1,
+              0,
+              0
+            ],
+            "deg": 90
+          },
+          "role": "product"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "sub": "arm_sub",
+            "at": [
+              160,
+              -11.005,
+              40
+            ],
+            "rot": {
+              "axis": [
+                1,
+                0,
+                0
+              ],
+              "deg": 90
+            },
+            "role": "product"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "arm",
+            "sub": "arm_sub",
+            "at": [
+              160,
+              -11.005,
+              40
+            ],
+            "rot": {
+              "axis": [
+                1,
+                0,
+                0
+              ],
+              "deg": 90
+            },
+            "role": "product",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "sub": "arm_sub",
+            "at": [
+              160,
+              -11.005,
+              40
+            ],
+            "rot": {
+              "axis": [
+                1,
+                0,
+                0
+              ],
+              "deg": 90
+            },
+            "role": "product"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentJoint",
+      "valid": [
+        {
+          "id": "j-003",
+          "type": "revolute",
+          "parent": "arm/elbow",
+          "child": "head",
+          "axis": [
+            0,
+            1,
+            0
+          ],
+          "origin": [
+            160,
+            0,
+            40
+          ],
+          "nominal": 0,
+          "range": [
+            -45,
+            45
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "type": "revolute",
+            "parent": "arm/elbow",
+            "child": "head",
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "origin": [
+              160,
+              0,
+              40
+            ],
+            "nominal": 0,
+            "range": [
+              -45,
+              45
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "j-003",
+            "type": "revolute",
+            "parent": "arm/elbow",
+            "child": "head",
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "origin": [
+              160,
+              0,
+              40
+            ],
+            "nominal": 0,
+            "range": [
+              -45,
+              45
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "type": "revolute",
+            "parent": "arm/elbow",
+            "child": "head",
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "origin": [
+              160,
+              0,
+              40
+            ],
+            "nominal": 0,
+            "range": [
+              -45,
+              45
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentExportInput",
+      "valid": [
+        {
+          "project": "lamp-fdm",
+          "version": {
+            "name": "0.1.0",
+            "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+          },
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "title": "Base plate and pivot boss",
+              "supply": "make",
+              "material": {
+                "name": "PETG",
+                "density_g_cm3": 1.27
+              },
+              "step": "/work/lamp/out/parts/LMP-0001/part.step"
+            }
+          ],
+          "subassemblies": [],
+          "occurrences": [
+            {
+              "id": "base",
+              "pn": "LMP-0001",
+              "at": [
+                0,
+                0,
+                0
+              ],
+              "rot": {
+                "axis": [
+                  0,
+                  0,
+                  1
+                ],
+                "deg": 0
+              },
+              "role": "product"
+            }
+          ],
+          "joints": []
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/project",
+          "instance": {
+            "version": {
+              "name": "0.1.0",
+              "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "title": "Base plate and pivot boss",
+                "supply": "make",
+                "material": {
+                  "name": "PETG",
+                  "density_g_cm3": 1.27
+                },
+                "step": "/work/lamp/out/parts/LMP-0001/part.step"
+              }
+            ],
+            "subassemblies": [],
+            "occurrences": [
+              {
+                "id": "base",
+                "pn": "LMP-0001",
+                "at": [
+                  0,
+                  0,
+                  0
+                ],
+                "rot": {
+                  "axis": [
+                    0,
+                    0,
+                    1
+                  ],
+                  "deg": 0
+                },
+                "role": "product"
+              }
+            ],
+            "joints": []
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "project": "lamp-fdm",
+            "version": {
+              "name": "0.1.0",
+              "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "title": "Base plate and pivot boss",
+                "supply": "make",
+                "material": {
+                  "name": "PETG",
+                  "density_g_cm3": 1.27
+                },
+                "step": "/work/lamp/out/parts/LMP-0001/part.step"
+              }
+            ],
+            "subassemblies": [],
+            "occurrences": [
+              {
+                "id": "base",
+                "pn": "LMP-0001",
+                "at": [
+                  0,
+                  0,
+                  0
+                ],
+                "rot": {
+                  "axis": [
+                    0,
+                    0,
+                    1
+                  ],
+                  "deg": 0
+                },
+                "role": "product"
+              }
+            ],
+            "joints": [],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/project",
+          "instance": {
+            "project": 12345,
+            "version": {
+              "name": "0.1.0",
+              "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "title": "Base plate and pivot boss",
+                "supply": "make",
+                "material": {
+                  "name": "PETG",
+                  "density_g_cm3": 1.27
+                },
+                "step": "/work/lamp/out/parts/LMP-0001/part.step"
+              }
+            ],
+            "subassemblies": [],
+            "occurrences": [
+              {
+                "id": "base",
+                "pn": "LMP-0001",
+                "at": [
+                  0,
+                  0,
+                  0
+                ],
+                "rot": {
+                  "axis": [
+                    0,
+                    0,
+                    1
+                  ],
+                  "deg": 0
+                },
+                "role": "product"
+              }
+            ],
+            "joints": []
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentProperties",
+      "valid": [
+        {
+          "Visibility": false
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/Visibility",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "Visibility": false,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/Visibility",
+          "instance": {
+            "Visibility": "not-a-boolean"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentObject",
+      "valid": [
+        {
+          "label": "LMP-0004 solid",
+          "typeId": "Part::Feature",
+          "parent": "LMP-0004 Lamp head",
+          "properties": {
+            "Visibility": true
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/label",
+          "instance": {
+            "typeId": "Part::Feature",
+            "parent": "LMP-0004 Lamp head",
+            "properties": {
+              "Visibility": true
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "label": "LMP-0004 solid",
+            "typeId": "Part::Feature",
+            "parent": "LMP-0004 Lamp head",
+            "properties": {
+              "Visibility": true
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/label",
+          "instance": {
+            "label": 12345,
+            "typeId": "Part::Feature",
+            "parent": "LMP-0004 Lamp head",
+            "properties": {
+              "Visibility": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentExportOutput",
+      "valid": [
+        {
+          "label": "lamp-fdm",
+          "objects": [
+            {
+              "label": "LMP-0001 Base plate and pivot boss",
+              "typeId": "App::Part",
+              "parent": null,
+              "properties": {
+                "Visibility": false
+              }
+            },
+            {
+              "label": "LMP-0001 solid",
+              "typeId": "Part::Feature",
+              "parent": "LMP-0001 Base plate and pivot boss",
+              "properties": {
+                "Visibility": true
+              }
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/label",
+          "instance": {
+            "objects": [
+              {
+                "label": "LMP-0001 Base plate and pivot boss",
+                "typeId": "App::Part",
+                "parent": null,
+                "properties": {
+                  "Visibility": false
+                }
+              },
+              {
+                "label": "LMP-0001 solid",
+                "typeId": "Part::Feature",
+                "parent": "LMP-0001 Base plate and pivot boss",
+                "properties": {
+                  "Visibility": true
+                }
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "label": "lamp-fdm",
+            "objects": [
+              {
+                "label": "LMP-0001 Base plate and pivot boss",
+                "typeId": "App::Part",
+                "parent": null,
+                "properties": {
+                  "Visibility": false
+                }
+              },
+              {
+                "label": "LMP-0001 solid",
+                "typeId": "Part::Feature",
+                "parent": "LMP-0001 Base plate and pivot boss",
+                "properties": {
+                  "Visibility": true
+                }
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/label",
+          "instance": {
+            "label": 12345,
+            "objects": [
+              {
+                "label": "LMP-0001 Base plate and pivot boss",
+                "typeId": "App::Part",
+                "parent": null,
+                "properties": {
+                  "Visibility": false
+                }
+              },
+              {
+                "label": "LMP-0001 solid",
+                "typeId": "Part::Feature",
+                "parent": "LMP-0001 Base plate and pivot boss",
+                "properties": {
+                  "Visibility": true
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunInput",
       "valid": [
         {
