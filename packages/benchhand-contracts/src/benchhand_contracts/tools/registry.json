@@ -966,7 +966,7 @@
       "descriptor": {
         "name": "recovered.clear",
         "title": "Clear recovered files",
-        "description": "Deletes the slots of one write plan, or with all every plan's, with their slot and check records, under the project lock. Refused while a write plan is interrupted in this worktree. Deletes nothing else.",
+        "description": "Deletes the slots of one write plan, or with all every plan's, with their slot and check records and the goal names a link install of the plan kept, under the project lock. Refused while a write plan is interrupted in this worktree, and while a one-path write that a kill interrupted still needs the slots it would delete. Deletes nothing else.",
         "access": "admin",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -994,7 +994,7 @@
       "descriptor": {
         "name": "recovered.list",
         "title": "List the recovered files",
-        "description": "Reports every slot under the project's .benchhand/recovered/, from the slot records, so it works after the write plan and its intent are gone: each slot's path, direction, start, start_held_by, size, record time, whether its bytes equal the start, and whether it is the only copy of its bytes. Writes nothing.",
+        "description": "Reports every slot under the project's .benchhand/recovered/, from the slot records, so it works after the write plan and its intent are gone: each slot's path, direction, start, start_held_by, size, record time, whether its bytes equal the start, and whether it is the only copy of its bytes; and each goal name a link install kept, with its path and size. Writes nothing.",
         "access": "admin",
         "stage_gate_class": "none",
         "execution_mode": "sync",

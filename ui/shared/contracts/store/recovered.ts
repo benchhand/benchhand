@@ -19,11 +19,12 @@ export type SlotSize = number;
 export type ProjectFolder = string;
 
 /**
- * Provisional: the slots under the project's .benchhand/recovered/, the payload of recovered.list and recovered.clear. slots holds one report per slot, in plan and attempt order: for recovered.list every slot, for recovered.clear each slot it deleted. total_bytes is the sum of their sizes
+ * Provisional: the slots under the project's .benchhand/recovered/, the payload of recovered.list and recovered.clear. slots holds one report per slot, in plan and attempt order: for recovered.list every slot, for recovered.clear each slot it deleted. total_bytes is the sum of their sizes. goals_kept holds each goal name a link install kept beside the slots, in plan order, listed or deleted the same way; its sizes are not in total_bytes, since such a name is often the installed file's second one
  */
 export interface RecoveredSlots {
   slots: SlotReport[];
   total_bytes: number;
+  goals_kept: KeptGoalReport[];
 }
 /**
  * One slot. plan_id and attempt name it, as .benchhand/recovered/<plan_id>/<attempt>/, and slot is its file, relative to the project folder. path, plan_kind, direction, start and start_held_by come from its slot record, a one-path write's or a write plan's, at is when that record was written. size is the slot file's size and equals_start whether its bytes are start, both null when the slot holds no file, because its rename never happened. only_copy is true when its bytes differ from start or no commit holds start: equal bytes alone don't prove that a draft or version holds them
@@ -47,6 +48,15 @@ export interface SlotReport {
   size: SlotSize | null;
   equals_start: boolean | null;
   only_copy: boolean;
+}
+/**
+ * A goal name that a link install kept, on a file system with no no-replace rename: plan_id names the plan, path the project path the goal was installed at, file the kept name, as .benchhand/recovered/<plan_id>/goal-<ulid>/<path>, relative to the project folder, and size its size. When path is still that file, an editor's later writes to it land in file too
+ */
+export interface KeptGoalReport {
+  plan_id: PlanUlid;
+  path: ReportFilePath;
+  file: ReportFilePath;
+  size: SlotSize;
 }
 /**
  * The arguments of recovered.list, which benchhand recovered list runs: folder is the project folder, the working directory or --project DIR, resolved

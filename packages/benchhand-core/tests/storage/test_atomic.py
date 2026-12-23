@@ -513,6 +513,34 @@ def test_write_new_without_a_no_replace_rename_keeps_the_first_save_under_a_seco
     assert sorted(os.listdir(tmp_path)) == ["base.toml", "kept"]
 
 
+def test_write_new_interrupted_after_its_link_publishes_keeps_the_first_save_under_a_second_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An interrupt that arrives once the kernel made the publishing link, before the call returns, leaves the
+    kept name, the only name of the editor's in-place save."""
+    target = tmp_path / "base.toml"
+    events: list[str] = []
+    real_link = os.link
+
+    def link(source: Path, destination: Path, **flags: bool) -> None:
+        real_link(source, destination, **flags)
+        if Path(destination) == target:
+            _editor_saves_after(target, events)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: None, raising=False)
+    monkeypatch.setattr(atomic.os, "link", link)
+    kept_at = tmp_path / "kept"
+    kept_at.mkdir()
+
+    with pytest.raises(KeyboardInterrupt):
+        atomic.write_new(target, b"goal\n", keep=lambda: kept_at / "base.toml")
+
+    assert target.read_bytes() == b"second save\n"
+    assert (kept_at / "base.toml").read_bytes() == b"first save\n"
+    assert sorted(os.listdir(tmp_path)) == ["base.toml", "kept"]
+
+
 def test_write_new_without_a_no_replace_rename_keeps_its_temporary_name_beside_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

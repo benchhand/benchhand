@@ -18,18 +18,26 @@ import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.store.intent_schema import PlanKind
 from benchhand_core.project.open import Opened, open_project
-from benchhand_core.project.plan import ABORT, Plan, PlanStep, Replayed, begin_plan, replay
+from benchhand_core.project.plan import ABORT, RESUME, Plan, PlanStep, Replayed, begin_plan, replay
+from benchhand_core.project.recovered import clear_slots, list_slots
 from benchhand_core.project.refs import create_ref
 from benchhand_core.project.store import new_ulid
 from benchhand_core.storage import atomic
 from git_support import plain_git, repository
 
-from .plan_support import EA, EB, TA, TB, A, B, files, site_at, slot_bytes, two_paths
+from .plan_support import EA, EB, TA, TB, A, B, files, killed_at, site_at, slot_bytes, two_paths
 
 pytestmark = pytest.mark.usefixtures(plain_git.__name__)
 
 ADDED, DELETED = "tools/jig.step", "old/d.toml"
 TC, ED = b"jig\n", b"d = 1\n"
+
+
+def _kept_goals(folder: Path) -> list[Path]:
+    """Every goal name a link install kept, ``recovered/<plan>/goal-<ulid>/<path>``."""
+    return sorted(
+        path for path in (folder / ".benchhand" / "recovered").glob("*/goal-*/**/*") if path.is_file()
+    )
 
 
 def _commit(repo: pygit2.Repository, files: dict[str, tuple[bytes, pygit2.enums.FileMode]]) -> pygit2.Oid:
@@ -97,7 +105,7 @@ def test_without_a_no_replace_rename_each_install_keeps_its_goal_under_a_second_
     outcome = begin_plan(site_at(fixture.folder), fixture.plan)
 
     assert isinstance(outcome, Replayed) and outcome.finished
-    kept = sorted((fixture.folder / ".benchhand" / "recovered").glob("*/goal-*/*"))
+    kept = _kept_goals(fixture.folder)
     assert [(finding.code, finding.severity.value) for finding in outcome.findings] == [
         ("write.goal_kept", "info"),
         ("write.goal_kept", "info"),
@@ -110,3 +118,34 @@ def test_without_a_no_replace_rename_each_install_keeps_its_goal_under_a_second_
     )
     assert files(fixture.folder) == {A: TA, B: TB}
     assert slot_bytes(fixture.folder) == [(A, EA), (B, EB)]
+
+
+def test_a_replay_after_a_kill_past_both_linked_installs_names_each_kept_goal_and_recovered_list_lists_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The replay finds both paths at their goal and installs nothing, yet its reply names each goal name the killed
+    run kept, with the path it is of; ``recovered list`` lists them, and ``recovered clear`` deletes them."""
+    fixture = two_paths(tmp_path)
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: None)
+    killed_at(fixture, f"installed({B})")
+    kept = _kept_goals(fixture.folder)
+    site = site_at(fixture.folder)
+
+    resumed = replay(site, RESUME)
+
+    assert isinstance(resumed, Replayed) and resumed.finished
+    shown = sorted(path.relative_to(fixture.folder).as_posix() for path in kept)
+    named = [(finding.code, str(finding.path)) for finding in resumed.findings]
+    assert sorted(named) == [("write.goal_kept", path) for path in shown]
+    listed = list_slots(site)
+    assert not isinstance(listed, Finding)
+    assert sorted((goal.path, goal.file) for goal in listed.goals_kept) == sorted(
+        zip((A, B), shown, strict=True)
+    )
+    retried = begin_plan(site, fixture.plan)
+    assert (
+        isinstance(retried, Replayed) and sorted(str(finding.path) for finding in retried.findings) == shown
+    )
+    cleared = clear_slots(site, None)
+    assert not isinstance(cleared, Finding) and len(cleared.goals_kept) == 2
+    assert list((fixture.folder / ".benchhand" / "recovered").iterdir()) == []

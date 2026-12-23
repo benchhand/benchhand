@@ -10,6 +10,7 @@ direction: right
     shape: sql_table
     "slots": "SlotReport[]" { constraint: "req" }
     "total_bytes": "integer" { constraint: "req" }
+    "goals_kept": "KeptGoalReport[]" { constraint: "req" }
   }
   "store_recovered__SlotReport": {
     class: owned
@@ -28,6 +29,15 @@ direction: right
     "equals_start": "boolean or null" { constraint: "req" }
     "only_copy": "boolean" { constraint: "req" }
   }
+  "store_recovered__KeptGoalReport": {
+    class: owned
+    label: "KeptGoalReport  «type»"
+    shape: sql_table
+    "plan_id": "PlanUlid" { constraint: "req" }
+    "path": "ReportFilePath" { constraint: "req" }
+    "file": "ReportFilePath" { constraint: "req" }
+    "size": "SlotSize" { constraint: "req" }
+  }
 }
 "store_recovered__RecoveredListInput": {
   class: owned
@@ -45,3 +55,4 @@ direction: right
 }
 
 "aggregate__store_recovered"."store_recovered"."slots" -> "aggregate__store_recovered"."store_recovered__SlotReport": "slots [0..*]" { class: composition }
+"aggregate__store_recovered"."store_recovered"."goals_kept" -> "aggregate__store_recovered"."store_recovered__KeptGoalReport": "goals_kept [0..*]" { class: composition }

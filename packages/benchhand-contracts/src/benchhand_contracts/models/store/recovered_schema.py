@@ -102,9 +102,36 @@ class SlotReport(ContractModel):
     only_copy: bool
 
 
+class KeptGoalReport(ContractModel):
+    """
+    A goal name that a link install kept, on a file system with no no-replace rename: plan_id names the plan, path the project path the goal was installed at, file the kept name, as .benchhand/recovered/<plan_id>/goal-<ulid>/<path>, relative to the project folder, and size its size. When path is still that file, an editor's later writes to it land in file too
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    plan_id: Annotated[str, Field(pattern="^[0-9A-HJKMNP-TV-Z]{26}$")]
+    """
+    A ULID, 26 characters of Crockford's base 32
+    """
+    path: Annotated[str, Field(pattern="^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$")]
+    """
+    A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+    """
+    file: Annotated[str, Field(pattern="^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$")]
+    """
+    A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+    """
+    size: Annotated[int, Field(ge=0)]
+    """
+    A slot file's size in bytes
+    """
+
+
 class RecoveredSlots(ContractModel):
     """
-    Provisional: the slots under the project's .benchhand/recovered/, the payload of recovered.list and recovered.clear. slots holds one report per slot, in plan and attempt order: for recovered.list every slot, for recovered.clear each slot it deleted. total_bytes is the sum of their sizes
+    Provisional: the slots under the project's .benchhand/recovered/, the payload of recovered.list and recovered.clear. slots holds one report per slot, in plan and attempt order: for recovered.list every slot, for recovered.clear each slot it deleted. total_bytes is the sum of their sizes. goals_kept holds each goal name a link install kept beside the slots, in plan order, listed or deleted the same way; its sizes are not in total_bytes, since such a name is often the installed file's second one
     """
 
     model_config = ConfigDict(
@@ -114,3 +141,4 @@ class RecoveredSlots(ContractModel):
     )
     slots: list[SlotReport]
     total_bytes: Annotated[int, Field(ge=0)]
+    goals_kept: list[KeptGoalReport]

@@ -2,14 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/store/recovered.schema.json",
   "title": "benchhand recovered slots, provisional",
-  "description": "Provisional: the slots under the project's .benchhand/recovered/, the payload of recovered.list and recovered.clear. slots holds one report per slot, in plan and attempt order: for recovered.list every slot, for recovered.clear each slot it deleted. total_bytes is the sum of their sizes",
+  "description": "Provisional: the slots under the project's .benchhand/recovered/, the payload of recovered.list and recovered.clear. slots holds one report per slot, in plan and attempt order: for recovered.list every slot, for recovered.clear each slot it deleted. total_bytes is the sum of their sizes. goals_kept holds each goal name a link install kept beside the slots, in plan order, listed or deleted the same way; its sizes are not in total_bytes, since such a name is often the installed file's second one",
   "x-status": "provisional",
   "x-version": "0.1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "slots",
-    "total_bytes"
+    "total_bytes",
+    "goals_kept"
   ],
   "properties": {
     "slots": {
@@ -21,6 +22,12 @@
     "total_bytes": {
       "type": "integer",
       "minimum": 0
+    },
+    "goals_kept": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/KeptGoalReport"
+      }
     }
   },
   "examples": [
@@ -41,7 +48,15 @@
           "only_copy": false
         }
       ],
-      "total_bytes": 12
+      "total_bytes": 12,
+      "goals_kept": [
+        {
+          "plan_id": "01JH0000000000000000000002",
+          "path": "parts/lid.toml",
+          "file": ".benchhand/recovered/01JH0000000000000000000002/goal-01JH0000000000000000000004/parts/lid.toml",
+          "size": 20
+        }
+      ]
     }
   ],
   "$defs": {
@@ -167,6 +182,31 @@
         },
         "only_copy": {
           "type": "boolean"
+        }
+      }
+    },
+    "KeptGoalReport": {
+      "description": "A goal name that a link install kept, on a file system with no no-replace rename: plan_id names the plan, path the project path the goal was installed at, file the kept name, as .benchhand/recovered/<plan_id>/goal-<ulid>/<path>, relative to the project folder, and size its size. When path is still that file, an editor's later writes to it land in file too",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "path",
+        "file",
+        "size"
+      ],
+      "properties": {
+        "plan_id": {
+          "$ref": "#/$defs/PlanUlid"
+        },
+        "path": {
+          "$ref": "#/$defs/ReportFilePath"
+        },
+        "file": {
+          "$ref": "#/$defs/ReportFilePath"
+        },
+        "size": {
+          "$ref": "#/$defs/SlotSize"
         }
       }
     },

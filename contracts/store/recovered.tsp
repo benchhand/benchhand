@@ -20,7 +20,7 @@ namespace Store.Recovered;
 const recoveredListTool: Tool.Descriptor.ToolDescriptor = #{
   name: "recovered.list",
   title: "List the recovered files",
-  description: "Reports every slot under the project's .benchhand/recovered/, from the slot records, so it works after the write plan and its intent are gone: each slot's path, direction, start, start_held_by, size, record time, whether its bytes equal the start, and whether it is the only copy of its bytes. Writes nothing.",
+  description: "Reports every slot under the project's .benchhand/recovered/, from the slot records, so it works after the write plan and its intent are gone: each slot's path, direction, start, start_held_by, size, record time, whether its bytes equal the start, and whether it is the only copy of its bytes; and each goal name a link install kept, with its path and size. Writes nothing.",
   access: "admin",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -37,7 +37,7 @@ const recoveredListTool: Tool.Descriptor.ToolDescriptor = #{
 const recoveredClearTool: Tool.Descriptor.ToolDescriptor = #{
   name: "recovered.clear",
   title: "Clear recovered files",
-  description: "Deletes the slots of one write plan, or with all every plan's, with their slot and check records, under the project lock. Refused while a write plan is interrupted in this worktree. Deletes nothing else.",
+  description: "Deletes the slots of one write plan, or with all every plan's, with their slot and check records and the goal names a link install of the plan kept, under the project lock. Refused while a write plan is interrupted in this worktree, and while a one-path write that a kill interrupted still needs the slots it would delete. Deletes nothing else.",
   access: "admin",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -51,7 +51,7 @@ const recoveredClearTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the slots under the project's .benchhand/recovered/, the payload of recovered.list and recovered.clear. slots holds one report per slot, in plan and attempt order: for recovered.list every slot, for recovered.clear each slot it deleted. total_bytes is the sum of their sizes */
+/** Provisional: the slots under the project's .benchhand/recovered/, the payload of recovered.list and recovered.clear. slots holds one report per slot, in plan and attempt order: for recovered.list every slot, for recovered.clear each slot it deleted. total_bytes is the sum of their sizes. goals_kept holds each goal name a link install kept beside the slots, in plan order, listed or deleted the same way; its sizes are not in total_bytes, since such a name is often the installed file's second one */
 @summary("benchhand recovered slots, provisional")
 @id("https://benchhand.dev/contracts/store/recovered.schema.json")
 @extension("x-version", "0.1.0")
@@ -61,6 +61,8 @@ model RecoveredSlots {
 
   @minValue(0)
   total_bytes: integer;
+
+  goals_kept: KeptGoalReport[];
 }
 
 /** The arguments of recovered.list, which benchhand recovered list runs: folder is the project folder, the working directory or --project DIR, resolved */
@@ -96,6 +98,14 @@ model SlotReport {
   size: SlotSize | null;
   equals_start: boolean | null;
   only_copy: boolean;
+}
+
+/** A goal name that a link install kept, on a file system with no no-replace rename: plan_id names the plan, path the project path the goal was installed at, file the kept name, as .benchhand/recovered/<plan_id>/goal-<ulid>/<path>, relative to the project folder, and size its size. When path is still that file, an editor's later writes to it land in file too */
+model KeptGoalReport {
+  plan_id: PlanUlid;
+  path: ReportFilePath;
+  file: ReportFilePath;
+  size: SlotSize;
 }
 
 /** An absolute path: a / or a drive letter with its separator first, and no control character (U+0000 to U+001F, U+007F) */
@@ -135,6 +145,14 @@ scalar ReportFilePath extends string;
       }
     ],
     total_bytes: 12,
+    goals_kept: #[
+      #{
+        plan_id: "01JH0000000000000000000002",
+        path: "parts/lid.toml",
+        file: ".benchhand/recovered/01JH0000000000000000000002/goal-01JH0000000000000000000004/parts/lid.toml",
+        size: 20,
+      }
+    ],
   }
 );
 

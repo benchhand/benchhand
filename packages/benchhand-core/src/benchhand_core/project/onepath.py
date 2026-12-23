@@ -22,8 +22,8 @@ under the project's store lock, which its caller holds:
    ``plan.json``, so a kill between the two leaves a plan the next open finishes.
 
 A system or file system without a no-replace rename installs the goal with ``link()``, which never replaces a name
-either. The goal's staged name is first moved to ``recovered/<plan-ulid>/goal-<ulid>/``, so the installed file never
-has a name that benchhand removes, and the reply names it as ``write.goal_kept``.
+either. The goal's staged name is first moved to ``recovered/<plan-ulid>/goal-<ulid>/<path>``, so the installed file
+never has a name that benchhand removes, and the reply names it as ``write.goal_kept``.
 
 :func:`recover_one_path_writes` runs on open, under the same lock, for each ``plan.json`` that a kill left. The
 caller never got a reply, so an incomplete edit is rolled back: a displaced file is linked back to its path and its
@@ -53,6 +53,7 @@ from benchhand_core.project.slots import (
     Slot,
     check,
     cross_device,
+    discard_goal,
     displace,
     is_regular,
     observe,
@@ -72,6 +73,7 @@ __all__ = [
     "CONFLICT",
     "GOAL_KEPT",
     "RECOVERED",
+    "WRITE_PREFIX",
     "OnePathResult",
     "OnePathWrite",
     "pending_paths",
@@ -230,10 +232,10 @@ def _install(
 
 
 def _link_install(folder: Path, plan_id: str, goal: Path, path: str) -> list[Finding]:
-    """No no-replace rename: move the goal's staged name to a new ``goal-<ulid>/`` beside the plan's slots, a name
+    """No no-replace rename: move the goal's staged name to a new ``goal-<ulid>/<path>`` beside the plan's slots, a name
     nothing unlinks, then ``link()`` it to ``path``, which never replaces a name either. The installed file then
     keeps a name that an editor's later writes stay in, and ``write.goal_kept`` names it. A link that fails leaves
-    the kept name the file's only one, never installed, so it goes."""
+    the kept name the file's only one, never installed, so it goes with its folders."""
     kept = retained_goal(folder, plan_id, path)
     try:
         os.link(goal, kept)
@@ -244,8 +246,7 @@ def _link_install(folder: Path, plan_id: str, goal: Path, path: str) -> list[Fin
         os.link(kept, folder / path)
     except OSError:
         kept.unlink(missing_ok=True)
-        kept.parent.rmdir()
-        sync_folder(kept.parent.parent)
+        sync_folder(discard_goal(kept, path))
         raise
     sync_folder((folder / path).parent)
     return [goal_kept(folder, path, kept)]
@@ -369,7 +370,10 @@ def _recover_plan(folder: Path, plan_id: str, tmp: Path) -> list[Finding] | Find
         rolled = _roll_back(folder, plan, slots)
         if isinstance(rolled, Finding):
             return rolled
-        found = [*rolled, *(goal_kept(folder, plan.path, kept) for kept in retained_goals(folder, plan_id))]
+        found = [
+            *rolled,
+            *(goal_kept(folder, kept.path, kept.file) for kept in retained_goals(folder, plan_id)),
+        ]
         _sync_settled(folder, plan, slots)
     _finish(tmp)
     return found

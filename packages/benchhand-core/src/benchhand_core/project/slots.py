@@ -17,8 +17,9 @@ A displaced entry that isn't a regular file, such as a folder a checkout put at 
 and the rename, is put back by :func:`put_back_other` and never replaced by the goal.
 
 A write on a file system without a no-replace rename installs its goal by a hard link, and keeps the goal's other
-name as ``goal-<ulid>/<base name>`` beside the plan's slots (:func:`retained_goal`): it holds no slot record, since
-nothing at the path was displaced into it.
+name as ``goal-<ulid>/<path>`` beside the plan's slots (:func:`retained_goal`), the path's own folders made below
+``goal-<ulid>/``, so :func:`retained_goals` reads back which path each kept goal is of: it holds no slot record,
+since nothing at the path was displaced into it.
 
 Every rename and link here goes through folder descriptors, each folder opened from the one above it with no link
 followed (:func:`~benchhand_core.storage.inside.open_folder_below`): a folder on the way to the path, or
@@ -30,7 +31,7 @@ bead bhn-gp6tx.2) name its operation and direction, and the commit that holds st
 
 Nothing here unlinks a name that holds a user's bytes. The only names removed are benchhand's own: a slot record
 whose rename never happened, and an empty slot folder. ``benchhand recovered clear`` is the only remover of a
-slot."""
+slot or a kept goal."""
 
 from __future__ import annotations
 
@@ -66,6 +67,7 @@ __all__ = [
     "RECORD_INVALID",
     "RECOVERED_DIR",
     "SLOT_FORMAT",
+    "KeptGoal",
     "Observed",
     "PathOutsideError",
     "Slot",
@@ -73,7 +75,9 @@ __all__ = [
     "contained",
     "cross_device",
     "displace",
+    "discard_goal",
     "displace_record",
+    "goal_folders",
     "is_regular",
     "observe",
     "observe_at",
@@ -364,28 +368,72 @@ def put_back_other(slot: Slot) -> bool:
 
 
 def retained_goal(folder: Path, plan_id: str, path: str) -> Path:
-    """A new name beside plan ``plan_id``'s slots for a goal that a link installs: ``goal-<ulid>/<base name>``, its
-    folder made and synced. ``PathOutsideError`` when ``.benchhand/recovered/`` or the plan's folder is a link or not
+    """A new name beside plan ``plan_id``'s slots for a goal that a link installs: ``goal-<ulid>/<path>``, its
+    folders made and synced. ``PathOutsideError`` when ``.benchhand/recovered/`` or the plan's folder is a link or not
     a folder."""
     name = f"{_GOAL_PREFIX}{new_ulid()}"
-    with contained(folder, (*_RECOVERED_PARTS, plan_id, name), path, create=True):
+    parts = PurePosixPath(path).parts
+    with contained(folder, (*_RECOVERED_PARTS, plan_id, name, *parts[:-1]), path, create=True):
         pass  # made, and synced into the plan's folder
-    return folder / RECOVERED_DIR / plan_id / name / Path(path).name
+    return folder / RECOVERED_DIR / plan_id / name / path
 
 
-def retained_goals(folder: Path, plan_id: str) -> list[Path]:
-    """Each goal name that a link install of plan ``plan_id`` kept, in the order the plan made them."""
+def discard_goal(kept: Path, path: str) -> Path:
+    """Remove the empty folders of the goal name ``kept`` of ``path``, made by :func:`retained_goal`, once the goal
+    was never installed and its name is gone: the path's folders below ``goal-<ulid>/``, then that one. Returns the
+    plan's folder, which held it."""
+    goal_dir = kept.parents[len(PurePosixPath(path).parts) - 1]
+    for empty in (*kept.parents[: len(PurePosixPath(path).parts) - 1], goal_dir):
+        empty.rmdir()
+    return goal_dir.parent
+
+
+@dataclass(frozen=True)
+class KeptGoal:
+    """A goal name that a link install of plan ``plan_id`` kept: ``file``, the name below ``goal_dir``, of the
+    project path ``path``."""
+
+    plan_id: str
+    goal_dir: Path
+    path: str
+    file: Path
+
+
+def goal_folders(folder: Path, plan_id: str) -> list[Path]:
+    """Each ``goal-<ulid>/`` folder of plan ``plan_id``, in the order the plan made them, a kept goal in it or not."""
     plan_dir = folder / RECOVERED_DIR / plan_id
     try:
         names = sorted(os.listdir(plan_dir))
     except FileNotFoundError:
         return []
     return [
-        plan_dir / name / entry
+        plan_dir / name
         for name in names
-        if name.startswith(_GOAL_PREFIX) and is_ulid(name.removeprefix(_GOAL_PREFIX))
-        for entry in sorted(os.listdir(plan_dir / name))
+        if name.startswith(_GOAL_PREFIX)
+        and is_ulid(name.removeprefix(_GOAL_PREFIX))
+        and stat.S_ISDIR(_lstat_mode(plan_dir / name))
     ]
+
+
+def _lstat_mode(path: Path) -> int:
+    try:
+        return os.lstat(path).st_mode
+    except FileNotFoundError:
+        return 0
+
+
+def retained_goals(folder: Path, plan_id: str) -> list[KeptGoal]:
+    """Each goal name that a link install of plan ``plan_id`` kept, in the order the plan made them, with the path
+    it is of. A ``goal-<ulid>/`` whose link never happened, or that ``recovered clear`` removed meanwhile, has none;
+    no link below one is followed."""
+    kept: list[KeptGoal] = []
+    for goal_dir in goal_folders(folder, plan_id):
+        for root, folders, names in os.walk(goal_dir):
+            folders.sort()
+            for name in sorted(names):
+                file = Path(root) / name
+                kept.append(KeptGoal(plan_id, goal_dir, file.relative_to(goal_dir).as_posix(), file))
+    return kept
 
 
 def check(slot: Slot) -> SlotCheck | None:
@@ -421,19 +469,26 @@ def _link_back(slot: Slot, slot_fd: int, parts: tuple[str, ...]) -> PutBack:
 
 def plan_ids(folder: Path) -> list[str] | Finding:
     """The id of each plan with a folder under ``.benchhand/recovered/``, in plan order, or ``write.path_outside``
-    when ``.benchhand/recovered/`` is a link or not a folder."""
+    when ``.benchhand/recovered/`` is a link or not a folder. A folder that ``recovered clear`` removed after its name
+    was listed is left out."""
     try:
         with contained(folder, _RECOVERED_PARTS, RECOVERED_DIR) as fd:
             if fd is None:
                 return []
             names = os.listdir(fd)
-            return sorted(
-                name
-                for name in names
-                if is_ulid(name) and stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode)
-            )
+            fault_point("plans.listed")
+            return sorted(name for name in names if is_ulid(name) and _is_folder_at(fd, name))
     except PathOutsideError:
         return path_outside(RECOVERED_DIR)
+
+
+def _is_folder_at(fd: int, name: str) -> bool:
+    """Whether ``name`` in the open folder ``fd`` is a folder, following no link; False once ``recovered clear``
+    removed it after it was listed."""
+    try:
+        return stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode)
+    except FileNotFoundError:
+        return False
 
 
 def read_slots(folder: Path, plan_id: str) -> list[Slot] | Finding:

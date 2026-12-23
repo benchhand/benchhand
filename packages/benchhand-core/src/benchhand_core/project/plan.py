@@ -25,7 +25,7 @@ start bytes, so a path is classified by the sha256 of its bytes against those of
 4. **Install** the goal with ``write_new`` at the plan's mode, which publishes it by the no-replace rename and
    leaves it no second name for benchhand to remove; an editor that recreated the path keeps it, as
    ``write.conflict``. On a file system without that rename the goal's other name is kept under
-   ``.benchhand/recovered/<plan-ulid>/goal-<ulid>/``, as ``write.goal_kept``. A deletion installs nothing.
+   ``.benchhand/recovered/<plan-ulid>/goal-<ulid>/<path>``, as ``write.goal_kept``. A deletion installs nothing.
 5. Remove a folder only when it is empty and absent from the goal's tree.
 
 Every step works only below the project folder. Each rename, link and removal goes through folder descriptors,
@@ -38,8 +38,10 @@ with ``write.conflict``, ``write.path_outside`` or ``write.cross_device``, stops
 and the intent stays.
 
 **Completion**, once no path conflicts: every slot is hashed again and stays; one whose bytes differ from its start
-is named as ``write.recovered``. Then the result ``<P>/results/<wt>/<op_id>`` is created, ``<W>/head`` is moved by
-matching update to the goal commit (``to`` on resume; abort leaves it at ``from``), and the intent is deleted. Once
+is named as ``write.recovered``, and each goal name a link install kept as ``write.goal_kept``, read from
+``.benchhand/recovered/`` whenever a reply is given, so a replay or a retry names them too. Then the result
+``<P>/results/<wt>/<op_id>`` is created, ``<W>/head`` is moved by matching update to the goal commit (``to`` on
+resume; abort leaves it at ``from``), and the intent is deleted. Once
 the result exists a replay only resumes: ``abort`` is ``write.result_recorded``, and ``resume`` finishes the
 stored reply [C-18]. A stored reply that another plan wrote is ``write.record_invalid``, and nothing moves.
 ``resume`` refuses with ``write.checkout_changed`` when git's ``HEAD`` names another ref than the intent recorded,
@@ -110,6 +112,7 @@ from benchhand_core.project.slots import (
     read_slots,
     remove_unfilled,
     retained_goal,
+    retained_goals,
 )
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage.atomic import sync_fd, write_new
@@ -226,7 +229,7 @@ def begin_plan(site: PlanSite, plan: Plan) -> Replayed | Finding:
             pause("plan.begin")
             stored = read_result(site, plan.op_id)
             if stored is not None:
-                return stored if isinstance(stored, Finding) else _reply(stored)
+                return stored if isinstance(stored, Finding) else _reply(site, stored)
             found = read_intent(site)
             if found is not None:
                 return found if isinstance(found, Finding) else _interrupted(found[1])
@@ -333,7 +336,7 @@ def _run(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, direction: st
         findings.extend(found)
         if any(finding.code in _STOPS for finding in found):
             return Replayed(direction, False, tuple(findings))
-    return _complete(site, commit, intent, direction, findings)
+    return _complete(site, commit, intent, direction)
 
 
 def _not_this_plan(site: PlanSite, intent: IntentRecord) -> Finding:
@@ -541,11 +544,8 @@ def _in_tree(tree: pygit2.Tree, path: str) -> bool:
 # Completion
 
 
-def _complete(
-    site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, direction: str, found: Sequence[Finding]
-) -> Replayed | Finding:
-    """Hash every slot again and keep it, write the result, then finish. ``found`` are the run's own findings that
-    don't stop it, such as ``write.goal_kept``, which the reply carries too."""
+def _complete(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, direction: str) -> Replayed | Finding:
+    """Hash every slot again and keep it, write the result, then finish."""
     entries = read_slots(site.folder, intent.plan_id)
     if isinstance(entries, Finding):
         return entries
@@ -567,10 +567,7 @@ def _complete(
     if isinstance(stored, Finding):
         return stored
     pause("result.created")
-    finished = _finish(site, commit, intent, stored)
-    if isinstance(finished, Finding):
-        return finished
-    return Replayed(finished.direction, True, (*found, *finished.findings), finished.to)
+    return _finish(site, commit, intent, stored)
 
 
 def _finish(
@@ -587,12 +584,16 @@ def _finish(
         update_ref(site.store, head, pygit2.Oid(hex=intent.from_), pygit2.Oid(hex=to))
     pause("head.moved")
     delete_ref(site.store, site.state.ref("intent"), commit)
-    return _reply(stored)
+    return _reply(site, stored)
 
 
-def _reply(stored: ResultRecord) -> Replayed:
-    """The stored reply of a finished plan, as its run gave it."""
-    findings = [_recovered(slot) for slot in stored.reply.recovered]
+def _reply(site: PlanSite, stored: ResultRecord) -> Replayed:
+    """The stored reply of a finished plan, as its run gave it, with ``write.goal_kept`` for each goal name a link
+    install of the plan kept that is still there: a replay after a kill finds the path at its goal and installs
+    nothing, so the names are read from ``.benchhand/recovered/``, not from the run."""
+    kept = retained_goals(site.folder, stored.plan_id)
+    findings = [goal_kept(site.folder, goal.path, goal.file) for goal in kept]
+    findings.extend(_recovered(slot) for slot in stored.reply.recovered)
     if stored.reply.recovered_omitted:
         message = (
             f"{stored.reply.recovered_omitted} more slots hold bytes an editor wrote through a file it had open "

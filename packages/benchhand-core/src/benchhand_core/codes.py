@@ -245,6 +245,7 @@ _OWN: Mapping[str, str] = {
     "requirement.unit_mismatch": "a requirement's limit is in a unit of another dimension than its quantity",
     # write: one-path writes, multi-file write plans and their slots under .benchhand/recovered/ (design-v8.7 §5, One-path writes and Write plans)
     "recovered.target_missing": "recovered clear names neither one plan nor --all, or both, so nothing is deleted",
+    "recovered.write_pending": "recovered clear targets the slots of a one-path write a kill interrupted, which the next open rolls back from them, so nothing is deleted",
     "write.checkout_changed": "git's HEAD names another ref or commit than when the plan started, so --resume moves nothing; --abort still runs",
     "write.conflict": "a path a write replaces holds bytes that are neither its start nor its goal, so they stay in place and nothing moves there",
     "write.cross_device": "a path a write replaces is on another file system than .benchhand/, so it can't be moved aside and nothing moves",

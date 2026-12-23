@@ -81,20 +81,22 @@ def test_a_slot_whose_holding_commit_was_pruned_is_listed_as_the_only_copy(tmp_p
     ]
 
 
+@pytest.mark.parametrize("point", ["plans.listed", "slots.listed"], ids=["plans", "slots"])
 def test_recovered_list_while_clear_deletes_the_slots_it_named_gives_the_slots_that_are_left(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: str
 ) -> None:
+    """The clear runs after the list read the plans' names, or a plan's record names."""
     fixture = two_paths(tmp_path)
     plan_id = _finished(fixture)
     pauses = tmp_path / "pauses"
     pauses.mkdir()
     monkeypatch.setenv(PAUSE_DIR, str(pauses))
-    monkeypatch.setenv(PAUSE_AT, "slots.listed")
+    monkeypatch.setenv(PAUSE_AT, point)
     site = site_at(fixture.folder)
     outcome: list[object] = []
     lister = threading.Thread(target=lambda: outcome.append(list_slots(site)))
     lister.start()
-    ready = signal_file(pauses, "slots.listed", "ready")
+    ready = signal_file(pauses, point, "ready")
     lister.join(timeout=0)
     while not ready.exists():
         assert lister.is_alive(), outcome
@@ -102,11 +104,11 @@ def test_recovered_list_while_clear_deletes_the_slots_it_named_gives_the_slots_t
     monkeypatch.delenv(PAUSE_AT)  # the clear below runs unpaused
 
     cleared = clear_slots(site_at(fixture.folder), plan_id)
-    signal_file(pauses, "slots.listed", "go").write_bytes(b"")
+    signal_file(pauses, point, "go").write_bytes(b"")
     lister.join()
 
     assert isinstance(cleared, RecoveredSlots) and len(cleared.slots) == 2
-    assert outcome == [RecoveredSlots(slots=[], total_bytes=0)]
+    assert outcome == [RecoveredSlots(slots=[], total_bytes=0, goals_kept=[])]
 
 
 def test_recovered_clear_of_one_plan_removes_only_that_plan_s_slots_and_their_records(tmp_path: Path) -> None:

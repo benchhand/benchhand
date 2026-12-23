@@ -257,7 +257,9 @@ def kept_names(path: Path) -> list[Path]:
 
 def _link_keeping(temporary: Path, path: Path, keep: Callable[[], Path] | None) -> Path:
     """Publish the unpublished `temporary` at `path` by a hard link, after moving it to its kept name, which then
-    stays. A failure before the link removes the kept name, the file's only one, and raises."""
+    stays. A failure before the link starts, or the link's own refusal, an `OSError`, removes the kept name, the
+    file's only one, and raises. Anything else raised once the link started, such as `KeyboardInterrupt`, may come
+    after the kernel made it, so the kept name stays: it can be the only name of an editor's first save [FI-1]."""
     kept = (
         keep()
         if keep is not None
@@ -271,9 +273,13 @@ def _link_keeping(temporary: Path, path: Path, keep: Callable[[], Path] | None) 
         )  # never published: the kept name, when made, is the file's other one
     try:
         sync_folder(kept.parent)
-        os.link(kept, path, follow_symlinks=False)
     except BaseException:
         kept.unlink(missing_ok=True)  # never published, so the kept name is its only one
+        raise
+    try:
+        os.link(kept, path, follow_symlinks=False)
+    except OSError:
+        kept.unlink(missing_ok=True)  # the link was refused, so the file was never published
         raise
     return kept
 

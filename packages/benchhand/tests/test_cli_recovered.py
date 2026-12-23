@@ -4,25 +4,34 @@
 
 """``benchhand recovered list|clear`` through the chain (design-v8.7 §5 Write plans, Completion; bead bhn-gp6tx.2):
 the list reads the slot records after the plan is finished, and clear deletes one plan's slots or refuses a call
-that names no plan."""
+that names no plan, or one whose slots a killed one-path write still needs."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+import signal
+import tomllib
 from pathlib import Path
 
 import pygit2
 import pytest
 from benchhand.cli import main
 from benchhand_contracts.models.store.intent_schema import PlanKind
+from benchhand_core.project.faults import fault_hook
+from benchhand_core.project.onepath import OnePathWrite, sha256_of, write_one_path
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.plan import Plan, PlanStep, Replayed, begin_plan
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.refs import WorktreeState, create_ref
 from benchhand_core.project.store import Store, find_store, new_ulid
+from benchhand_core.storage.lock import hold_store_lock
 
 OLD, NEW = b"old = 1\n", b"new = 2\n"
+# The child of a fork runs only code the test process has already imported, and xdist's threads hold no lock it
+# takes, so the fork warning of a multi-threaded process doesn't apply.
+pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
 
 
 def _commit(repo: pygit2.Repository, data: bytes) -> pygit2.Oid:
@@ -83,7 +92,7 @@ def test_recovered_list_names_the_slot_and_clear_of_its_plan_deletes_it(
     assert (code, cleared["status"]) == (0, "ok")
     assert not (finished / slot["slot"]).exists()
     code, after = _run(["recovered", "list", "--project", str(finished), "--json"], capsys)
-    assert after["payload"] == {"slots": [], "total_bytes": 0}
+    assert after["payload"] == {"slots": [], "total_bytes": 0, "goals_kept": []}
 
 
 def test_recovered_clear_with_no_plan_and_no_all_is_refused_and_deletes_nothing(
@@ -99,3 +108,53 @@ def test_recovered_clear_with_no_plan_and_no_all_is_refused_and_deletes_nothing(
         "recovered.target_missing"
     ]
     assert sorted((finished / ".benchhand/recovered").rglob("*")) == slots
+
+
+def _killed_write(folder: Path, point: str) -> None:
+    """A one-path write of NEW over OLD at ``part.toml``, under the store lock, in a forked child that stops itself
+    with SIGKILL at the fault point ``point``."""
+    project_id = tomllib.loads((folder / "benchhand.toml").read_text())["project"]["id"]
+    store = find_store(folder)
+    assert isinstance(store, Store)
+    pid = os.fork()
+    if pid == 0:
+
+        def kill(name: str) -> None:
+            if name == point:
+                os.kill(os.getpid(), signal.SIGKILL)
+
+        try:
+            with fault_hook(kill), hold_store_lock(store.common_dir, project_id):
+                write_one_path(folder, OnePathWrite("part.toml", sha256_of(OLD), NEW))
+        finally:
+            os._exit(1)
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL, status
+
+
+def test_recovered_clear_keeps_the_slot_a_killed_one_path_write_needs_so_the_reopen_puts_the_file_back(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A one-path write killed after it displaced the file and before it installed the goal leaves the file only
+    in its slot: clear --all before the reopen is refused and deletes nothing, and the reopen rolls the write
+    back."""
+    folder = tmp_path / "project"
+    folder.mkdir()
+    (folder / "part.toml").write_bytes(OLD)
+    assert isinstance(open_project(folder, init=True), Opened)
+    _killed_write(folder, "displaced")
+    assert not (folder / "part.toml").exists()
+    slots = sorted((folder / ".benchhand/recovered").rglob("*"))
+
+    code, refused = _run(["recovered", "clear", "--all", "--project", str(folder), "--json"], capsys)
+
+    assert code != 0 and refused["status"] == "error"
+    findings = refused["findings"]
+    assert isinstance(findings, list) and [finding["code"] for finding in findings] == [
+        "recovered.write_pending"
+    ]
+    assert sorted((folder / ".benchhand/recovered").rglob("*")) == slots
+    assert isinstance(open_project(folder), Opened)
+    assert (folder / "part.toml").read_bytes() == OLD
+    code, cleared = _run(["recovered", "clear", "--all", "--project", str(folder), "--json"], capsys)
+    assert (code, cleared["status"]) == (0, "ok")

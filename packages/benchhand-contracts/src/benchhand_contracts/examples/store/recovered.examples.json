@@ -21,7 +21,15 @@
               "only_copy": false
             }
           ],
-          "total_bytes": 12
+          "total_bytes": 12,
+          "goals_kept": [
+            {
+              "plan_id": "01JH0000000000000000000002",
+              "path": "parts/lid.toml",
+              "file": ".benchhand/recovered/01JH0000000000000000000002/goal-01JH0000000000000000000004/parts/lid.toml",
+              "size": 20
+            }
+          ]
         }
       ],
       "invalid": [
@@ -30,7 +38,15 @@
           "mutation": "remove-property",
           "pointer": "/slots",
           "instance": {
-            "total_bytes": 12
+            "total_bytes": 12,
+            "goals_kept": [
+              {
+                "plan_id": "01JH0000000000000000000002",
+                "path": "parts/lid.toml",
+                "file": ".benchhand/recovered/01JH0000000000000000000002/goal-01JH0000000000000000000004/parts/lid.toml",
+                "size": 20
+              }
+            ]
           }
         },
         {
@@ -55,6 +71,14 @@
               }
             ],
             "total_bytes": 12,
+            "goals_kept": [
+              {
+                "plan_id": "01JH0000000000000000000002",
+                "path": "parts/lid.toml",
+                "file": ".benchhand/recovered/01JH0000000000000000000002/goal-01JH0000000000000000000004/parts/lid.toml",
+                "size": 20
+              }
+            ],
             "x-conformance-unknown": true
           }
         },
@@ -66,7 +90,15 @@
             "slots": {
               "not": "an-array"
             },
-            "total_bytes": 12
+            "total_bytes": 12,
+            "goals_kept": [
+              {
+                "plan_id": "01JH0000000000000000000002",
+                "path": "parts/lid.toml",
+                "file": ".benchhand/recovered/01JH0000000000000000000002/goal-01JH0000000000000000000004/parts/lid.toml",
+                "size": 20
+              }
+            ]
           }
         }
       ]
