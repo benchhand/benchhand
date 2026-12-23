@@ -53,8 +53,9 @@ from benchhand_core.record.errors import RecordError
 from benchhand_core.record.formats import parse_yaml, render_yaml
 from benchhand_core.record.store import (
     RecordTransaction,
+    decoded_text,
     document_from_text,
-    read_text,
+    read_bytes,
     record_lock,
     settled_transaction_state,
 )
@@ -116,9 +117,12 @@ class SetupResult:
 
 @dataclass(frozen=True)
 class SetupRefused:
-    """A setup that wrote nothing, except what its own refusal says: the error findings that refused it."""
+    """A setup that wrote nothing, except what its own refusal says: the error findings that refused it, and the
+    managed files it had restored when a later write refused (a product that changed on disk), by name. Each of
+    those restores is atomic and was reviewed; the refusal still names them (FR-039)."""
 
     findings: tuple[Finding, ...]
+    restored: tuple[str, ...] = ()
 
 
 def _refusal(
@@ -242,18 +246,26 @@ def _with_main_line(data: dict[str, object], branch: str) -> str:
 
 
 def _run(layout: ProjectLayout, intent: SetupIntent | None) -> SetupResult | SetupRefused:
-    with record_lock(layout.root) as held:
-        settled_transaction_state(
-            layout.root
-        )  # an unsettled journal refuses before the transaction recovers it
-        with RecordTransaction(layout.root, lock=held) as transaction:
-            return _in_transaction(layout, intent, transaction)
+    outcome: SetupResult | SetupRefused | None = None
+    try:
+        with record_lock(layout.root) as held:
+            settled_transaction_state(
+                layout.root
+            )  # an unsettled journal refuses before the transaction recovers it
+            with RecordTransaction(layout.root, lock=held) as transaction:
+                outcome = _in_transaction(layout, intent, transaction)
+                return outcome
+    except RecordError as failure:
+        # the product write is applied as the transaction exits, after the restores: a conflict there still names them
+        restored = outcome.restored if isinstance(outcome, SetupResult) else ()
+        return SetupRefused(tuple(failure.findings()), restored)
 
 
 def _in_transaction(
     layout: ProjectLayout, intent: SetupIntent | None, transaction: RecordTransaction
 ) -> SetupResult | SetupRefused:
-    text = read_text(layout.root, documents.PRODUCT.path)
+    source = read_bytes(layout.root, documents.PRODUCT.path)
+    text = decoded_text(documents.PRODUCT.path, source)
     product = document_from_text(documents.PRODUCT, text)
     branch = _branch_to_record(layout, parse_yaml(text))
     if isinstance(branch, Finding):
@@ -267,11 +279,17 @@ def _in_transaction(
         return SetupRefused(blocked)
     recorded = branch if isinstance(branch, str) else None
     update = None if recorded is None else _with_main_line(parse_yaml(text), recorded)
-    restore = restore_managed_files(layout, choice)
+    # the files checked against the intent are the ones restored: a file edited since is never added unreviewed
+    restore = restore_managed_files(layout, choice, stale)
     if isinstance(restore, IgnoresRefused):
         return SetupRefused((restore.finding,))
     if update is not None:
-        transaction.write(documents.PRODUCT.path, update)
+        # built from `source`: a save since, during git's tracking judgement among them, refuses the write and
+        # keeps the editor's bytes (`record.changed_on_disk`)
+        try:
+            transaction.write(documents.PRODUCT.path, update, expect=source)
+        except RecordError as failure:
+            return SetupRefused(tuple(failure.findings()), restore.restored)
     return SetupResult(restore.restored, recorded, restore.findings)
 
 

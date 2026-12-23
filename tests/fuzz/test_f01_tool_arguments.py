@@ -83,8 +83,6 @@ STRATEGIES = {name: argument_strategies(schema, fallback_strategy) for name, sch
 NOT_BUILT = "tool.not_built"
 STUB_BEADS = {
     "contracts.describe": "bhn-o6zcf",
-    "env.doctor": "bhn-95yf",
-    "env.setup": "bhn-wqqi",
     "flow.impact": "bhn-wn9bm",
     "jobs.cancel": "bhn-3ca0.1",
     "jobs.result": "bhn-3ca0.1",
@@ -92,14 +90,9 @@ STUB_BEADS = {
     "jobs.status": "bhn-3ca0.1",
     "model.build": "bhn-ktmb",
     "model.diff": "bhn-ktmb",
-    "provider.cli": "bhn-mol-psm3.3",
-    "provider.cli_admin": "bhn-mol-psm3.3",
     "selection.assess": "bhn-299p8",
 }
 """The bead that builds each tool body still stubbed in ``benchhand_core.tools.wiring``, for the skip reason."""
-HIDDEN_PLACEHOLDERS = frozenset({"provider.cli", "provider.cli_admin"})
-"""The tools whose descriptor ships but whose chain registration doesn't, until their body is built (spec 014
-FR-062, bhn-st9hf): the chain refuses them as ``chain.dispatch.unknown_tool`` on every surface, admin or not."""
 OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 """The release flags off by default in ``benchhand/flags.py``: a tool behind one isn't offered (lead ruling)."""
 BUILT_SEED_RESULTS = {
@@ -121,6 +114,7 @@ BUILT_SEED_RESULTS = {
     ),  # the check's findings, now in the envelope (spec 011 FR-043)
     "project.questions": ("ok", []),
     "project.record_profile": ("error", ["profile.answer_missing"] * 9),
+    "provider.cli": ("error", ["infra.provider.environment_failed"]),
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
     # The seeded project is the prototype's layout, which no open records (C-33), so the edit writes nothing. Its own
@@ -136,8 +130,11 @@ BUILT_SEED_RESULTS = {
     "version.verify": ("error", ["version.not_sealed"]),
 }
 """The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp,
-no staged decision, no saved result and no sealed version. The built tool ``flow.migrate`` is behind the release flag
-``flow-migration``."""
+no staged decision, no saved result and no sealed version, and on its edge's provider host, which finds the source
+checkout's ``solver-calculix`` as a built-in (``Host.checkout_manifests``) but has no ``uv``, so no environment
+builder: ``provider.cli``'s seed is ``infra.provider.environment_failed``, and nothing starts. The run's edge has the
+production package root, so ``record.validate``'s stamp names the packaged flow it reads. The built tool
+``flow.migrate`` is behind the release flag ``flow-migration``."""
 SPEC_014 = importlib.util.find_spec("benchhand_core.middleware.bound") is not None
 SURFACES = ("debug", "stdio") if SPEC_014 else ("debug",)
 
@@ -171,10 +168,8 @@ CASE_IDS = frozenset(case_id(tool, kind, surface) for tool in TOOLS for kind in 
 
 
 def require_offered(tool: str, debug_view: list[str]) -> None:
-    """Pass when ``debug`` offers the tool or refuses it as admin; skip a hidden placeholder, a tool behind an off
-    release flag or a stub-list tool whose descriptor alone ships; fail any other missing tool."""
-    if tool in HIDDEN_PLACEHOLDERS:
-        pytest.skip(f"{tool} is a hidden placeholder, unknown to the chain until {STUB_BEADS[tool]}")
+    """Pass when ``debug`` offers the tool or refuses it as admin; skip a tool behind an off release flag or a
+    stub-list tool whose descriptor alone ships; fail any other missing tool."""
     if is_admin(tool) or tool in debug_view:
         return
     flag = ENTRIES[tool]["descriptor"].get("flag")

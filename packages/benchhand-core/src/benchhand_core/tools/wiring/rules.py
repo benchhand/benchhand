@@ -9,11 +9,18 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from benchhand_core.cel.rules_compile import rules_compile_body
-from benchhand_core.middleware.build import BodyFactory
+from benchhand_core.cel.rules_compile import PolicyFolders, rules_compile_body
+from benchhand_core.middleware.build import BodyFactory, RunInputs
+from benchhand_core.middleware.chain import ToolBody
 from benchhand_core.tools.wiring.shared import built_factory
 
-_rules_compile = built_factory(rules_compile_body)
-"""Spec 009's ``rules.compile`` body, over spec 002's compile operation."""
+
+def _rules_compile(inputs: RunInputs) -> ToolBody:
+    """Spec 009's ``rules.compile`` body, over spec 002's compile operation. It writes beside a provider's lists
+    only in a folder the edge's ``policy_folders`` gives for the call, the policy providers the host discovered; an
+    edge with none authorizes no provider's folder."""
+    folders: PolicyFolders | None = getattr(inputs, "policy_folders", None)
+    return built_factory(lambda: rules_compile_body(folders))(inputs)
+
 
 BODIES: Mapping[str, BodyFactory] = MappingProxyType({"rules.compile": _rules_compile})

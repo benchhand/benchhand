@@ -36,7 +36,14 @@ from benchhand_core.env.setup import (
     StepSkipped,
 )
 from benchhand_core.record import documents
-from benchhand_core.record.store import document_from_text, read_text, settled_transaction_state
+from benchhand_core.record.errors import RecordMissingError, RecordTooLargeError
+from benchhand_core.record.store import (
+    byte_limit,
+    decoded_text,
+    document_from_text,
+    read_text,
+    settled_transaction_state,
+)
 from benchhand_core.storage.git import NOT_A_REPOSITORY, current_branch
 from benchhand_core.storage.ignores import IgnoresRefused, stale_managed_files
 from benchhand_core.storage.inside import PathOutsideRootError, inside
@@ -195,7 +202,8 @@ _CALL = "record.storage.call"
 class StorageSource:
     """The managed-files and main-line steps, through spec 003's ``storage.setup`` (FR-039).
 
-    The plan reads the product record, the two managed files and the git branch, and writes nothing. It refuses a
+    The plan reads the product record, once and through the context's opener in a tool call so the stamp names
+    the bytes it planned from, the two managed files and the git branch, and writes nothing. It refuses a
     record with an unsettled journal. Running either step calls ``storage.setup`` once for both, held to what the
     plan named: the branch to record, or none, and the managed files to restore, which the managed-files step
     names in its destination so that the plan digest binds them. The whole outcome of that one call, a refusal or
@@ -212,8 +220,7 @@ class StorageSource:
     def plan(self, context: SetupContext) -> Sequence[SetupStep]:
         layout = ProjectLayout(context.root)
         settled_transaction_state(layout.root)
-        inside(layout.root, documents.PRODUCT.path)
-        product = document_from_text(documents.PRODUCT, read_text(layout.root, documents.PRODUCT.path))
+        product = document_from_text(documents.PRODUCT, _product_text(layout, context))
         storage = product.storage
         stale = stale_managed_files(layout, storage.sealed_binaries if storage else None)
         if isinstance(stale, IgnoresRefused):
@@ -240,7 +247,7 @@ class StorageSource:
         layout = ProjectLayout(context.root)
         outcome = self._call(layout, context)
         if isinstance(outcome, SetupRefused):
-            return _refused_step(outcome)
+            return _refused_step(outcome, step.id, lambda name: context.display(layout.machine / name))
         if step.id == MANAGED_FILES_STEP:
             return StepDone(tuple(context.display(layout.machine / name) for name in outcome.restored))
         if outcome.main_line is None:
@@ -264,6 +271,25 @@ class StorageSource:
         if not isinstance(kept, SetupResult | SetupRefused):
             raise TypeError(type(kept).__name__)
         return kept
+
+
+def _product_text(layout: ProjectLayout, context: SetupContext) -> str:
+    """The product record's text, read once: through the context's opener when the plan runs in a tool call, so
+    the stamp names the bytes the plan was made from (FR-058), else by the record's own bounded read. A record
+    outside the project, past its byte bound or missing raises, which fails the plan."""
+    path = documents.PRODUCT.path
+    file = inside(layout.root, path)
+    if context.opener is None:
+        return read_text(layout.root, path)
+    limit = byte_limit(path)
+    try:
+        with context.opener(file) as handle:
+            data = handle.read(limit.value + 1)
+    except FileNotFoundError:
+        raise RecordMissingError(path) from None
+    if len(data) > limit.value:
+        raise RecordTooLargeError(path, limit)
+    return decoded_text(path, data)
 
 
 def _branch_now(layout: ProjectLayout) -> str | NoBranch:
@@ -320,8 +346,12 @@ def _main_line(context: SetupContext, layout: ProjectLayout, branch: str) -> Set
     )
 
 
-def _refused_step(refused: SetupRefused) -> StepOutcome:
-    """A project that changed since the review is a skip with its cause; any other refusal is a failure."""
+def _refused_step(refused: SetupRefused, step_id: str, display: Callable[[str], str]) -> StepOutcome:
+    """A project that changed since the review is a skip with its cause; any other refusal is a failure. The
+    managed-files step still reports the files storage restored before a later write refused: they were written,
+    so the result names them (FR-039)."""
+    if step_id == MANAGED_FILES_STEP and refused.restored:
+        return StepDone(tuple(display(name) for name in refused.restored))
     finding = refused.findings[0]
     if finding.code == SETUP_CHANGED:
         return StepSkipped(finding.message)

@@ -20,6 +20,7 @@ names the bytes the run used."""
 from __future__ import annotations
 
 import errno
+import functools
 import json
 import os
 import re
@@ -35,11 +36,20 @@ from typing import TYPE_CHECKING, Annotated
 import benchhand_core
 import typer
 from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.server.project_open_schema import BindingSource
 from benchhand_contracts.models.tool import registry_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_core.cel.host import PACKAGED_PROFILES
+from benchhand_core.cel.rules_compile import TOOL as RULES_COMPILE
+from benchhand_core.cel.rules_compile import (
+    PolicyFolders,
+    needs_provider_authority,
+    provider_unreported,
+    provider_unstampable,
+)
 from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
 from benchhand_core.config.limits import (
     CLI_DISPLAY,
@@ -63,6 +73,7 @@ from benchhand_core.middleware import (
     ChainSlots,
     Envelope,
     InputModelMissing,
+    InputOutsideRoots,
     JobServicePort,
     NamedRoot,
     NoJobService,
@@ -70,21 +81,33 @@ from benchhand_core.middleware import (
     ProjectBinding,
     ProjectSession,
     RegistryRefused,
+    ReportedInput,
     ServerSession,
     Surface,
     ToolRegistry,
+    ToolReport,
     build_chain,
 )
-from benchhand_core.middleware.parse import ArgumentBounds
+from benchhand_core.middleware.parse import ArgumentBounds, ArgumentsRefused, parse_arguments
+from benchhand_core.middleware.provenance import input_wire
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
-from benchhand_core.providers import InputRoots, ProviderHost, builtin, discovery
+from benchhand_core.providers import (
+    InputRoots,
+    ProviderFailure,
+    ProviderHost,
+    builtin,
+    discovery,
+    failure_finding,
+)
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.store import CacheDirRefused, cache_root, wheelhouse_root
+from benchhand_core.providers.inputs import open_inputs, read_file, settings_file
 from benchhand_core.record.finding import error as finding_error
 from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
 
+from benchhand.cli.output import NO_PROVIDER, print_envelope
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
 from benchhand.state_dir import StateDirRefused, resolve_state_dir
 
@@ -106,6 +129,11 @@ PROJECT_REQUIRED = "cli.project_required"
 """The refusal of a command that works on a project, run outside one (FR-011)."""
 REGISTRY_UNREADABLE = "the tool registry can't be read"
 """Fixed text of an edge failure to read the tool registry; an OS error adds only its errno name."""
+PROVIDER_AUTHORITY = frozenset({RULES_COMPILE})
+"""The tools whose call may need the provider authority a discovery of the run's settings gives: ``rules.compile``,
+which may write beside a policy provider's lists (spec 009, FR-043). Such a call runs that discovery only when its
+classification needs it, inside a project or outside one, and outside a project no other call runs it, so none reads a
+provider manifest it neither needs nor reports (``Edge.provider_authority``)."""
 CONFIG_REPORTERS = frozenset({("doctor",)})
 """The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076), each by
 its command path: the names the parser resolved, root excluded. Every other command is refused when a file that
@@ -178,7 +206,9 @@ class Host:
     home: Path | None
     package_dir: Path
     """The installed ``benchhand_core`` package, the first folder of the ``package`` root: its guides and the manifests
-    and locks of the built-in providers, which are its package data (spec 010, FR-042)."""
+    and locks of the built-in providers, which are its package data (spec 010, FR-042). Never the ``site-packages``
+    that holds it, which holds every other distribution too, nor the ``benchhand`` package. It authorizes no write
+    (``rules_compile.PACKAGED_RULES``)."""
     flag_provider: Callable[[], FeatureProvider]
     registry_folder: Traversable = REGISTRY_FOLDER
     environ: Mapping[str, str] = field(default_factory=dict)
@@ -198,8 +228,9 @@ class Host:
     of one is named by a path that starts with its folder's name, which no two of them share. Empty for an installed
     release."""
     profiles_dir: Path = field(default_factory=lambda: Path(str(PACKAGED_PROFILES)))
-    """The packaged CEL profiles, ``benchhand_contracts/cel``, which ``rules.compile`` reports: a folder of the
-    ``package`` root (spec 002, FR-046)."""
+    """The packaged CEL profiles, ``benchhand_contracts/cel``, which ``rules.compile`` reads: a folder of the
+    ``package`` root, mounted alone, so ``package_dir`` need not hold ``benchhand_contracts`` (spec 002, FR-046;
+    spec 009, FR-058)."""
     uv: str | None = None
     """The ``uv`` program the environment builder runs, found once as an absolute path, or None: then no ``uv``
     provider is started."""
@@ -262,6 +293,14 @@ class EdgeInputs:
     reserved_names: frozenset[str] = frozenset()
     """The CLI's core command names (``cli.app.CORE_COMMANDS``), which no provider is mounted under; ``doctor``'s
     manifest check of a provider named like one shows ``cli.provider_name_reserved`` (spec 009, FR-053)."""
+    policy_folders: PolicyFolders = lambda _call: ()
+    """The folder of each policy provider the host discovers for a call, the only provider folders ``rules
+    compile`` may write a bundle in (spec 009, FR-043): the run's one discovery, inside or outside a project, gives
+    them, and the call's ``provider`` root, the provider package folders it verified, in which alone it reads an entry
+    point's manifest. It gives them only for a call the edge classified as needing a provider's authority
+    (``Edge.authorized``), and no folder, with no discovery, for any other. A folder that is or holds a
+    site-packages folder it searches is none. Each file it and the loader read goes into the call's stamp first, or
+    the call is refused (``_policy_folders``)."""
 
     def config(self) -> BenchhandConfig:
         """A copy of the merged configuration."""
@@ -308,8 +347,8 @@ class Edge:
     """The resolved project folder, or None outside a project."""
     user_config_root: Path
     package_roots: tuple[Path, ...]
-    """The folders of the ``package`` root, resolved: the ``benchhand`` package, the built-in providers and the CEL
-    profiles."""
+    """The folders of the ``package`` root, resolved: the ``benchhand_core`` package, the built-in providers and the
+    CEL profiles."""
     home: Path | None
     """The host's home folder, resolved, which every human-readable output shows as ``~`` (FR-065), or None."""
     state_dir: Path | None
@@ -326,32 +365,87 @@ class Edge:
     """The run's project binding, the one the tool bodies were bound over: a ``OneShotSession`` for a command, and
     for ``benchhand mcp`` a ``ServerSession``, which ``project.open`` may bind after start."""
 
-    @property
-    def provider_roots(self) -> tuple[Path, ...]:
-        """The folders of the ``provider`` root: the provider package folders the run's host discovered and verified
-        (``ProviderHost.input_roots``), the folders its files are placed under; none outside a project, which has no
-        host. Asking runs the discovery, which starts nothing (spec 010, FR-074)."""
+    discovered: Callable[[], discovery.Discovery] | None = None
+    """The run's one discovery of its settings, run once when first asked, the provider host's in a project, or None.
+    The provider package folders it verified are the ``provider`` root of a call of a tool in ``PROVIDER_AUTHORITY``
+    that needs a provider's authority (``provider_authority``), inside a project or outside one, so ``rules compile``
+    can stamp a registered policy provider's manifest and lists, and the same discovery decides its policy folders
+    (spec 009, FR-043, FR-058)."""
+    authorized: set[str] = field(default_factory=set)
+    """The call id of each call of this run that ``provider_authority`` classified as needing a policy provider's
+    authority, which the run's ``policy_folders`` reads: it discovers and reports for such a call alone, and gives
+    any other no folder, so the body's discovery is the edge's one classification (spec 009, FR-058)."""
+
+    def provider_authority(
+        self, tool: str | None = None, surface: Surface = Surface.cli, arguments: bytes | None = None
+    ) -> bool:
+        """Whether a call of ``tool`` needs a policy provider's authority, inside a project or outside one: the one
+        classification of the call that decides both whether the run's discovery runs for its ``provider`` root and
+        whether the run's ``policy_folders`` gives its body any (``authorized``). True for a tool in ``PROVIDER_AUTHORITY``
+        that ``surface`` offers and whose ``arguments`` may need it (``_needs_authority``), and False for any other:
+        such a call reads no provider manifest, and an admin tool asked on ``debug`` is refused before any
+        discovery runs (spec 009, FR-043, FR-058; spec 010, FR-074)."""
+        if tool not in PROVIDER_AUTHORITY or self.discovered is None:
+            return False
+        if tool not in self.registry.view(surface):
+            return False
+        return arguments is None or self._needs_authority(arguments)
+
+    def provider_roots(self, tool: str | None = None, authority: bool = False) -> tuple[Path, ...]:
+        """The folders of the ``provider`` root of a call of ``tool``: the provider package folders the run's
+        discovery verified (``ProviderHost.input_roots``, ``Discovery.packages``), the folders its files are placed
+        under. For a tool in ``PROVIDER_AUTHORITY`` they are given, and the discovery run, only with ``authority``,
+        the call's classification (``provider_authority``), inside a project as outside one; any other tool has a
+        project's host's, and none outside a project, which has no host. Asking runs the discovery, which starts
+        nothing (spec 010, FR-074)."""
+        if tool in PROVIDER_AUTHORITY:
+            return self.discovered().packages if authority and self.discovered is not None else ()
         return () if self.providers is None else self.providers.input_roots.provider
 
-    def context(self, surface: Surface = Surface.cli) -> CallContext:
-        """The context of one call from this run, with its own call id, on ``surface``: ``cli`` for a command, and
-        ``debug`` for ``debug call``, which calls as an MCP client does."""
+    def _needs_authority(self, arguments: bytes) -> bool:
+        """Whether ``arguments``, the raw arguments of a ``rules.compile`` call, name a root whose origin a policy
+        provider may decide (``rules_compile.needs_provider_authority``). Arguments the chain's parser or the tool's
+        contract refuses need none: dispatch refuses them before the body runs. A root of the project or of
+        benchhand's shipped lists needs none either, so its compile runs no discovery and reads no provider manifest
+        that its stamp would leave out (spec 009, FR-058)."""
+        bounds = ArgumentBounds(
+            max_bytes=self.limits.values["chain.max_arguments_bytes"].value,
+            max_depth=self.limits.values["chain.max_arguments_depth"].value,
+        )
+        try:
+            root = parse_arguments(arguments, bounds).get("root")
+        except ArgumentsRefused:
+            return False
+        return isinstance(root, str) and needs_provider_authority(root, self.project_root)
+
+    def context(
+        self, surface: Surface = Surface.cli, tool: str | None = None, arguments: bytes | None = None
+    ) -> CallContext:
+        """The context of one call of ``tool`` from this run, with its own call id, on ``surface``: ``cli`` for a
+        command, and ``debug`` for ``debug call``, which calls as an MCP client does. ``tool``, with ``surface`` and
+        the call's raw ``arguments`` when given, is classified once (``provider_authority``), and that one answer
+        decides the ``provider`` root, so whether the discovery runs, and whether the body gets policy folders: a
+        call that needs a provider's authority is kept in ``authorized`` by its call id."""
+        call_id = uuid.uuid4().hex
+        authority = self.provider_authority(tool, surface, arguments)
+        if authority:
+            self.authorized.add(call_id)
         return CallContext(
             project_root=self.project_root,
             session_id=self.session_id,
-            call_id=uuid.uuid4().hex,
+            call_id=call_id,
             benchhand_version=self.benchhand_version,
             surface=surface,
             user_config_root=self.user_config_root,
             package_roots=self.package_roots,
-            provider_roots=self.provider_roots,
+            provider_roots=self.provider_roots(tool, authority),
             state_dir=self.state_dir,
         )
 
     def call(self, tool_name: str, raw_arguments: bytes, *, surface: Surface = Surface.cli) -> Envelope:
         """Run ``tool_name`` on the JSON bytes ``raw_arguments`` through the chain on ``surface`` (spec 011,
         FR-022)."""
-        return self.chain.call(tool_name, raw_arguments, self.context(surface))
+        return self.chain.call(tool_name, raw_arguments, self.context(surface, tool_name, raw_arguments))
 
     def check_project_given(self, given: Path | None) -> None:
         """A usage error when ``given`` isn't the ``--project`` value ``main()`` read, so a command never runs on a
@@ -359,19 +453,44 @@ class Edge:
         if given != self.project_given:
             raise typer.BadParameter(f"{PROJECT_OPTION}: give it once, as {PROJECT_OPTION} DIR")
 
-    def require_project(self, given: Path | None) -> Path:
-        """The project root for a command that works on a project, whose ``--project`` value is ``given``. Outside
-        a project, print the refusal with its fix and exit 1 (FR-011). A value that isn't the one ``main()`` read
-        is a usage error, so a command never runs on a project the edge didn't resolve."""
+    def require_project(self, given: Path | None, *, tool: str, as_json: bool) -> Path:
+        """The project root for a command that works on a project, whose ``--project`` value is ``given`` and
+        which runs ``tool``. Outside a project, print the refusal with its fix through the shared printer, the one
+        ``refused`` envelope on stdout with ``as_json``, and exit 1 (FR-008, FR-011). A value that isn't the one ``main()`` read is a usage
+        error, so a command never runs on a project the edge didn't resolve."""
         self.check_project_given(given)
         if self.project_root is None:
             where = "the folder given" if given is not None else "the working directory"
-            typer.echo(
-                f"error {PROJECT_REQUIRED}: {where} is not a project: it has no {RECORD_FOLDER}/ folder"
-            )
-            typer.echo(f"  fix: run this in a project folder, or name one with {PROJECT_OPTION} DIR")
-            raise typer.Exit(1)
+            refusal = project_refusal(f"{where} is not a project: it has no {RECORD_FOLDER}/ folder", tool)
+            raise typer.Exit(print_envelope(refusal, command="", as_json=as_json, home=self.home))
         return self.project_root
+
+
+def project_refusal(message: str, tool: str) -> Envelope:
+    """The ``refused`` envelope of a command that works on a project, run outside one (FR-011): the finding
+    ``cli.project_required`` with its fix, which names ``--project``, and the call of ``tool`` again, which waits
+    for the user to name a project. No call ran."""
+    finding = Finding(
+        code=PROJECT_REQUIRED,
+        severity=Severity.error,
+        subject=PROJECT_OPTION,
+        message=message,
+        action=f"run this in a project folder, or name one with {PROJECT_OPTION} DIR",
+    )
+    return Envelope(
+        status=EnvelopeStatus.refused,
+        warm=True,
+        warm_reason=NO_PROVIDER,
+        reason="the command works on a project, and there is none here",
+        findings=[finding],
+        next_actions=[
+            EnvelopeNextAction(
+                tool=tool,
+                reason=f"Run the command again in a project folder, or name one with {PROJECT_OPTION} DIR.",
+                needs_user=True,
+            )
+        ],
+    )
 
 
 @dataclass(frozen=True)
@@ -570,6 +689,8 @@ def build_edge(
     )
     roots = InputRoots(project=project, user_config=user_config_root, package=package_roots)
     providers = _provider_host(loaded, roots, host, limits)
+    search = _search(loaded, host, providers)
+    authorized: set[str] = set()
     inputs = EdgeInputs(
         flags=decisions,
         config_files=loaded.reads,
@@ -583,6 +704,9 @@ def build_edge(
         session=session,
         providers=providers,
         reserved_names=_core_commands(),
+        policy_folders=lambda call: (
+            _policy_folders(loaded, search, call) if call.context.call_id in authorized else ()
+        ),
     )
     registry, chain = _chain(inputs, host.registry_folder, _slots(limits, providers))
     return Edge(
@@ -600,6 +724,8 @@ def build_edge(
         benchhand_version=version(APP_NAME),
         providers=providers,
         session=session,
+        discovered=search.found,
+        authorized=authorized,
     )
 
 
@@ -632,6 +758,132 @@ def _provider_host(
         builder=_builder(host, limits),
         input_roots=roots,
     )
+
+
+@dataclass(frozen=True)
+class _Search:
+    """The run's one discovery of its settings, as the provider host's: ``found`` runs it when first asked and gives
+    the same snapshot after, the provider host's own in a project. ``roots`` are the site-packages folders it
+    searches, which an installed provider's package must lie strictly below (``Host.provider_dirs``): never a root
+    of a call, and never a policy folder's (``_outside_search``)."""
+
+    roots: tuple[Path, ...]
+    found: Callable[[], discovery.Discovery]
+
+
+def _search(loaded: LoadedConfig[BenchhandConfig], host: Host, providers: ProviderHost | None) -> _Search:
+    """The run's discovery of ``loaded`` in the host's built-in providers' folder, its source checkout's other
+    built-in manifests (``Host.checkout_manifests``) and its site-packages folders: the provider host's, or outside
+    a project, which has none, one run once when first asked. It starts nothing (spec 010, FR-074)."""
+    roots = tuple(_resolved(each) for each in host.provider_dirs)
+    if providers is not None:
+        return _Search(roots, providers.discover)
+    builtin_root = _resolved(host.builtin_dir)
+
+    def found() -> discovery.Discovery:
+        return discovery.discover(
+            loaded, builtin_root=builtin_root, builtin_manifests=host.checkout_manifests, roots=roots
+        )
+
+    return _Search(roots, functools.cache(found))
+
+
+def _policy_folders(
+    loaded: LoadedConfig[BenchhandConfig], search: _Search, call: CallState
+) -> tuple[Path, ...] | Finding:
+    """The folders of the policy providers that the user's settings list or an entry point registers, found by the
+    run's discovery of ``loaded`` (``search.found``), the one whose provider package folders are the call's
+    ``provider`` root, so the roots and the inputs reported are one snapshot: it reads an entry point's manifest
+    only in a provider package folder it verified, as the provider host's does, and starts nothing (spec 010,
+    FR-074). A folder that is or holds a site-packages folder of ``search`` authorizes nothing
+    (``_outside_search``).
+
+    The inputs that decide them go into the call's stamp first (spec 009, FR-058): each ``benchhand.toml`` the
+    loader read, the user's file that lists a provider among them, and each manifest the discovery read, the
+    manifest that authorizes the write among them, each opened through the call's report and checked against the
+    bytes read before. One that lies outside every root, is gone or changed refuses the call with its finding. Each
+    input that authorizes a folder, a policy provider's manifest and the settings file that lists it, is then
+    judged by the entry the call's report holds for it, as the provenance step will stamp it (``input_wire``): one
+    the stamp would leave out, such as a project path with a backslash that a link resolves to, or a profiles path
+    that starts like a drive, refuses the call with ``rules.compile.provider_unstampable``, and no folder is
+    authorized (fail closed). Another file the stamp leaves out refuses nothing: provenance reports it with
+    ``chain.provenance.field_invalid``."""
+    context = call.context
+    found = search.found()
+    roots = InputRoots(
+        project=context.project_root,
+        user_config=context.user_config_root,
+        package=context.package_roots,
+        provider=context.provider_roots,
+    )
+    files = [settings_file(read, roots) for read in loaded.reads]
+    files += [read_file(read, roots) for read in found.reads]
+    before = call.report.input_count
+    try:
+        open_inputs(call.report, files)
+    except InputOutsideRoots:
+        return provider_unreported()
+    except ProviderFailure as failure:
+        return failure_finding(failure, None)
+    opened = list(dict.fromkeys(file.real for file in files))  # open_inputs reports each path once, in order
+    entries = call.report.inputs_from(before)
+    if len(entries) != len(opened):
+        return provider_unreported()
+    named = dict(zip(opened, entries, strict=True))
+    refused = _unstamped_authority(call.report, discovery.policy_providers(found), loaded.reads, named)
+    return refused if refused is not None else _outside_search(discovery.policy_folders(found), search.roots)
+
+
+def _outside_search(folders: Sequence[Path], roots: Sequence[Path]) -> tuple[Path, ...]:
+    """``folders`` less each that is or holds a site-packages folder of ``roots``: such a folder would authorize a
+    write in every distribution installed there, as one that holds a root of the call would (``rules_compile``)."""
+    return tuple(
+        folder for folder in folders if not any(root.is_relative_to(_resolved(folder)) for root in roots)
+    )
+
+
+def _unstamped_authority(
+    report: ToolReport,
+    providers: Sequence[discovery.DiscoveredProvider],
+    reads: Sequence[ConfigRead],
+    named: Mapping[Path, ReportedInput],
+) -> Finding | None:
+    """The ``rules.compile.provider_unstampable`` refusal of the first input that authorizes one of ``providers``
+    and that the stamp of ``report`` would leave out, or None when it names each. A provider is authorized by its
+    manifest and, for one the user's settings list, the ``benchhand.toml`` that lists it, found by its folder; each
+    is judged by the entry ``named`` gives its resolved path, the one the call's report opened it as. A file with no
+    entry, an entry the stamp contract refuses, a listed provider whose listing file isn't found, or a report that
+    will carry no stamp at all, is left out."""
+    for provider in providers:
+        for real, subject in _authority(provider, reads):
+            refused = _unstamped(report, None if real is None else named.get(real), subject)
+            if refused is not None:
+                return refused
+    return None
+
+
+def _unstamped(report: ToolReport, entry: ReportedInput | None, subject: str) -> Finding | None:
+    """The ``rules.compile.provider_unstampable`` refusal of ``subject`` when the stamp of ``report`` would leave
+    out ``entry``, the report's entry of the file: no entry, one the stamp contract refuses, or no stamp at all."""
+    if entry is None:
+        return provider_unstampable(subject, None)
+    if report.unstampable is not None or input_wire(entry)[1]:
+        return provider_unstampable(subject, "project" if entry.root is None else entry.root.value)
+    return None
+
+
+def _authority(
+    provider: discovery.DiscoveredProvider, reads: Sequence[ConfigRead]
+) -> list[tuple[Path | None, str]]:
+    """The files that authorize ``provider``, each by its resolved path and what a refusal calls it: its manifest,
+    and for one the user's settings list, the ``benchhand.toml`` that lists it, or None for a listing not found."""
+    authority: list[tuple[Path | None, str]] = [(provider.path, f"the manifest of {provider.name}")]
+    if provider.source is discovery.Source.SETTINGS:
+        listing: list[tuple[Path | None, str]] = [
+            (read.resolved, "a benchhand.toml") for read in reads if read.file.parent == provider.holder
+        ]
+        authority += listing or [(None, "the benchhand.toml that lists it")]
+    return authority
 
 
 def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:

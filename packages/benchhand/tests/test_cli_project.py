@@ -87,7 +87,7 @@ def where(
     takes a value, so a word after it is never read as ``--project``."""
     edge = ctx.find_object(Edge)
     assert edge is not None
-    typer.echo(edge.require_project(project))
+    typer.echo(edge.require_project(project, tool="synthetic.where", as_json=False))
 
 
 def _project(folder: Path) -> Path:
@@ -103,7 +103,7 @@ def test_a_project_command_outside_a_project_exits_1_with_a_fix_naming_project(
     monkeypatch.chdir(tmp_path)
     result = CliRunner().invoke(project_app, argv, obj=make_edge(argv, app=project_app))
     assert result.exit_code == 1
-    assert result.output.startswith("error cli.project_required: ")
+    assert result.output.startswith("error cli.project_required --project: ")
     assert "fix: run this in a project folder, or name one with --project DIR" in result.output
 
 
@@ -381,7 +381,16 @@ def _call_config_tool(
     [context] = seen
     assert context.surface is Surface.cli
     assert context.user_config_root == (tmp_path / "user-config").resolve()
+    # the production package root, as Host.current() gives it: benchhand_core itself first, then the built-in
+    # providers and the CEL profiles beside it
+    core = Path(benchhand_core.__file__).resolve().parent
+    first = context.package_roots[0]
+    assert (first, first.name) == (core, "benchhand_core")
     assert any((folder / "providers" / "builtin").is_dir() for folder in context.package_roots)
+    [profiles] = [
+        folder for folder in context.package_roots if folder.parts[-2:] == ("benchhand_contracts", "cel")
+    ]
+    assert (profiles / "rule_list.dispatch.profile.json").is_file()
     return context, _inputs(envelope)
 
 

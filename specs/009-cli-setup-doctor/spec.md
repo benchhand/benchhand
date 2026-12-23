@@ -658,6 +658,9 @@ install one whose name matches a core command.
   `user-config`, `package` and `provider` (spec 011, FR-065), so that a file outside the project is reported
   under its root. This spec MUST add no validation, stage check, audit, provenance, cache or telemetry of its
   own. (Source: spec 011, conformance items 6 and 8, and FR-065; analyze C7.)
+
+  Clarified 2026-12-21: the stamp covers the files that can change the operation's result; reads made to
+  start the CLI and the reads of a run refused before it produces anything are outside it.
 - **FR-059**: A refusal of any operation of FR-054 MUST be an envelope, `error` with findings or `refused`
   with a reason and a next action, never a raised error. No operation MAY use an audit entry as an input.
   (Source: spec 011, conformance items 10 and 11.)

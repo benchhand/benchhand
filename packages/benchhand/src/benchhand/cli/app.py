@@ -12,9 +12,13 @@ from benchhand.cli.doctor import doctor
 from benchhand.cli.edge import LimitOption
 from benchhand.cli.mcp import mcp
 from benchhand.cli.recovered import recovered
+from benchhand.cli.rules import rules
+from benchhand.cli.setup import setup
 
 app = typer.Typer(no_args_is_help=True, help="benchhand: agent-guided mechanical CAD.")
 app.add_typer(config, name="config")
+app.add_typer(rules, name="rules")
+app.command("setup")(setup)
 app.add_typer(debug, name="debug")
 app.add_typer(recovered, name="recovered")
 

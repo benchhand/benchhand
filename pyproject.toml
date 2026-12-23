@@ -289,6 +289,8 @@ ignore_decorators = [
   "@record.callback",    # a typer group callback (packages/benchhand/src/benchhand/cli/app.py)
   "@config.command",     # a typer command (packages/benchhand/src/benchhand/cli/config.py)
   "@config.callback",    # a typer group callback (packages/benchhand/src/benchhand/cli/config.py)
+  "@rules.command",      # a typer command (packages/benchhand/src/benchhand/cli/rules.py)
+  "@rules.callback",     # a typer group callback (packages/benchhand/src/benchhand/cli/rules.py)
   "@debug.command",      # a typer command (packages/benchhand/src/benchhand/cli/debug.py)
   "@debug.callback",     # a typer group callback (packages/benchhand/src/benchhand/cli/debug.py)
   "@recovered.command",  # a typer command (packages/benchhand/src/benchhand/cli/recovered.py)
