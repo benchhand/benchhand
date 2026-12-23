@@ -1,6 +1,25 @@
 ...@../../classes
 direction: right
 
+"aggregate__provider_protocol__CliRunParams": {
+  class: aggregate
+  label: "CliRunParams"
+  "provider_protocol__CliRunInput": {
+    class: owned
+    label: "CliRunInput  «type»"
+    shape: sql_table
+    "command": "CliCommandName" { constraint: "req" }
+    "args": "string[]" { constraint: "req" }
+  }
+  "provider_protocol__CliRunParams": {
+    class: owned
+    label: "CliRunParams  «type»"
+    shape: sql_table
+    "projectRoot": "AbsPath" { constraint: "req" }
+    "outDir": "AbsPath" { constraint: "req" }
+    "input": "CliRunInput" { constraint: "req" }
+  }
+}
 "provider_protocol__HookParamsBase": {
   class: owned
   label: "HookParamsBase  «type»"
@@ -91,3 +110,4 @@ direction: right
 }
 
 "provider_protocol__KernelSweepRun"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }
+"aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

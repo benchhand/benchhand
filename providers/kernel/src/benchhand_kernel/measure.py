@@ -192,6 +192,16 @@ def distance(one: Any, other: Any) -> float:
     return float(found.Value())
 
 
+def boundary_distance(shape: Any, point: Sequence[float]) -> float:
+    """The exact distance in mm from ``point`` to the nearest face of ``shape``: 0 on a face, and the distance to the
+    nearest one for a point in the open or inside a solid. It measures the faces and not the solid, so no inclusion
+    test of OCCT's can read a point inside as 0. ``MeasureError`` when the shape has no face."""
+    faces = _faces(shape)
+    if not faces:
+        raise MeasureError("the shape has no face to measure to")
+    return distance(vertex(point), compound(faces))
+
+
 def faces_at(shape: Any, points: Sequence[Sequence[float]], tolerance_mm: float) -> list[list[int]]:
     """For each of ``points``, the B-rep indices of the faces of ``shape`` within ``tolerance_mm`` of it, in B-rep
     order. A face whose bounding box, from its surfaces and not a mesh, grown by the tolerance, leaves the point

@@ -126,6 +126,7 @@ export type KernelInspectInput =
   | KernelInspectPartsInput
   | KernelWallThicknessInput
   | KernelJointSweepInput
+  | KernelMountDistanceInput
   | KernelStepQueryInput
   | KernelDiffInput
   | KernelDrawSheetInput;
@@ -253,6 +254,7 @@ export type KernelInspectOutput =
   | KernelInspectPartsOutput
   | KernelWallThicknessOutput
   | KernelJointSweepOutput
+  | KernelMountDistanceOutput
   | KernelStepQueryOutput
   | KernelDiffOutput
   | KernelQueryInvalidOutput
@@ -1264,6 +1266,44 @@ export interface KernelSweepFit {
   };
 }
 /**
+ * The mount distance of a scene's fixed joints (design-v8.7 §2 Assembly operations, §14 M4.22a; O28): for each declared mount, the exact distance from the mount point to the boundary of the parent's solid and to the boundary of the child's, each placed as the request places it. The boundary is the solid's faces, so a point inside a solid isn't on it. The kernel measures and never judges: whether the point lies on both within 0.01 mm is the host's. The provider reads no project file: the occurrences and mounts are the host's, from the version's snapshot (FR-037)
+ */
+export interface KernelMountDistanceInput {
+  operation: "mount_distance";
+  /**
+   * @minItems 1
+   * @maxItems 5000
+   */
+  geometry: [PartGeometry, ...PartGeometry[]];
+  /**
+   * The scene's occurrences, placed in the world frame as an interference request has them
+   *
+   * @minItems 2
+   * @maxItems 5000
+   */
+  occurrences: [KernelInterferenceOccurrence, KernelInterferenceOccurrence, ...KernelInterferenceOccurrence[]];
+  /**
+   * The mounts to measure, one for each fixed joint that declares one, in the request's order; each joint at most once
+   *
+   * @minItems 1
+   * @maxItems 5000
+   */
+  mounts: [KernelMountPoint, ...KernelMountPoint[]];
+}
+/**
+ * One mount: the joint that declares it, the occurrences of its two sides, and its point in the frame of the parent's placement, in mm
+ */
+export interface KernelMountPoint {
+  joint: KernelSlug;
+  parent: KernelInstancePath;
+  child: KernelInstancePath;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  point: [number, number, number];
+}
+/**
  * A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
  */
 export interface KernelStepQueryInput {
@@ -2007,6 +2047,42 @@ export interface KernelSweepFixed {
   status: "not_applicable";
   reason: "fixed_joint";
 }
+/**
+ * What a `mount_distance` result carries in `values`: one measurement for each requested mount, in the request's order. A measurement is a distance and never a verdict over the record: the host reads it (design-v8.7 §2, M4.22a)
+ */
+export interface KernelMountDistanceOutput {
+  operation: "mount_distance";
+  kernel: KernelIdentity;
+  values: {
+    /**
+     * @maxItems 5000
+     */
+    mounts: KernelMountMeasure[];
+  };
+}
+/**
+ * One mount's measurement: the point in the world frame, and its distance to each side
+ */
+export interface KernelMountMeasure {
+  joint: KernelSlug;
+  /**
+   * The mount point in the world frame, mm: the request's point taken through the parent's placement
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  world_mm: [number, number, number];
+  parent: KernelMountSide;
+  child: KernelMountSide;
+}
+/**
+ * The distance from a mount point to one side's placed occurrence: the exact distance to its nearest face, 0 where the point lies on a face, and positive both for a point in the open and for one inside the solid, which no face holds
+ */
+export interface KernelMountSide {
+  occurrence: KernelInstancePath;
+  pn: KernelPartNumber;
+  distance_mm: number;
+}
 export interface KernelStepQueryOutput {
   operation: "step_query";
   kernel: KernelIdentity;
@@ -2174,6 +2250,7 @@ export interface KernelQueryInvalidOutput {
     | "inspect"
     | "wall_thickness"
     | "joint_sweep"
+    | "mount_distance"
     | "step_query"
     | "diff"
     | "draw_sheet";

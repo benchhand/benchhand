@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.2.0",
+  "x-version": "2.3.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -2423,6 +2423,9 @@
           "$ref": "#/$defs/KernelJointSweepInput"
         },
         {
+          "$ref": "#/$defs/KernelMountDistanceInput"
+        },
+        {
           "$ref": "#/$defs/KernelStepQueryInput"
         },
         {
@@ -3427,6 +3430,179 @@
         "contact"
       ]
     },
+    "KernelMountDistanceInput": {
+      "description": "The mount distance of a scene's fixed joints (design-v8.7 §2 Assembly operations, §14 M4.22a; O28): for each declared mount, the exact distance from the mount point to the boundary of the parent's solid and to the boundary of the child's, each placed as the request places it. The boundary is the solid's faces, so a point inside a solid isn't on it. The kernel measures and never judges: whether the point lies on both within 0.01 mm is the host's. The provider reads no project file: the occurrences and mounts are the host's, from the version's snapshot (FR-037)",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "mount_distance"
+        },
+        "geometry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartGeometry"
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        },
+        "occurrences": {
+          "description": "The scene's occurrences, placed in the world frame as an interference request has them",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelInterferenceOccurrence"
+          },
+          "maxItems": 5000,
+          "minItems": 2
+        },
+        "mounts": {
+          "description": "The mounts to measure, one for each fixed joint that declares one, in the request's order; each joint at most once",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelMountPoint"
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "operation",
+        "geometry",
+        "occurrences",
+        "mounts"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "mount_distance",
+          "geometry": [
+            {
+              "pn": "LMP-0001",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "reused"
+            },
+            {
+              "pn": "LMP-0008",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/3a/3a7b.step",
+                "sha256": "3a7bd3e2360a3d29eea436fcfd7e7c35b9d1b8a6c0f1b4a6f1e8b1a1e2f9c001"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/c4/c4d2.glb",
+                "sha256": "c4d2b9a1f0e8d7c6b5a4938271605f4e3d2c1b0a99887766554433221100aabb"
+              },
+              "source": "reused"
+            }
+          ],
+          "occurrences": [
+            {
+              "occurrence": "base",
+              "pn": "LMP-0001",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "occurrence": "base-bushing",
+              "pn": "LMP-0008",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ],
+          "mounts": [
+            {
+              "joint": "j-007",
+              "parent": "base",
+              "child": "base-bushing",
+              "point": [
+                3.935,
+                0,
+                21.5
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "KernelMountPoint": {
+      "description": "One mount: the joint that declares it, the occurrences of its two sides, and its point in the frame of the parent's placement, in mm",
+      "type": "object",
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "parent": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "child": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "point": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        }
+      },
+      "required": [
+        "joint",
+        "parent",
+        "child",
+        "point"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "joint": "j-007",
+          "parent": "base",
+          "child": "base-bushing",
+          "point": [
+            3.935,
+            0,
+            21.5
+          ]
+        }
+      ]
+    },
     "KernelStepQueryInput": {
       "description": "A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid",
       "type": "object",
@@ -3912,6 +4088,9 @@
         },
         {
           "$ref": "#/$defs/KernelJointSweepOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelMountDistanceOutput"
         },
         {
           "$ref": "#/$defs/KernelStepQueryOutput"
@@ -5260,6 +5439,151 @@
         }
       ]
     },
+    "KernelMountDistanceOutput": {
+      "description": "What a `mount_distance` result carries in `values`: one measurement for each requested mount, in the request's order. A measurement is a distance and never a verdict over the record: the host reads it (design-v8.7 §2, M4.22a)",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "mount_distance"
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelIdentity"
+        },
+        "values": {
+          "type": "object",
+          "properties": {
+            "mounts": {
+              "type": "array",
+              "maxItems": 5000,
+              "items": {
+                "$ref": "#/$defs/KernelMountMeasure"
+              }
+            }
+          },
+          "required": [
+            "mounts"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "kernel",
+        "values"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "mount_distance",
+          "kernel": {
+            "name": "cadquery",
+            "version": "2.5.2"
+          },
+          "values": {
+            "mounts": [
+              {
+                "joint": "j-007",
+                "world_mm": [
+                  3.935,
+                  0,
+                  21.4
+                ],
+                "parent": {
+                  "occurrence": "base",
+                  "pn": "LMP-0001",
+                  "distance_mm": 0.1
+                },
+                "child": {
+                  "occurrence": "base-bushing",
+                  "pn": "LMP-0008",
+                  "distance_mm": 0.1
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "KernelMountMeasure": {
+      "description": "One mount's measurement: the point in the world frame, and its distance to each side",
+      "type": "object",
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "world_mm": {
+          "description": "The mount point in the world frame, mm: the request's point taken through the parent's placement",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "parent": {
+          "$ref": "#/$defs/KernelMountSide"
+        },
+        "child": {
+          "$ref": "#/$defs/KernelMountSide"
+        }
+      },
+      "required": [
+        "joint",
+        "world_mm",
+        "parent",
+        "child"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "joint": "j-007",
+          "world_mm": [
+            3.935,
+            0,
+            21.5
+          ],
+          "parent": {
+            "occurrence": "base",
+            "pn": "LMP-0001",
+            "distance_mm": 0
+          },
+          "child": {
+            "occurrence": "base-bushing",
+            "pn": "LMP-0008",
+            "distance_mm": 0
+          }
+        }
+      ]
+    },
+    "KernelMountSide": {
+      "description": "The distance from a mount point to one side's placed occurrence: the exact distance to its nearest face, 0 where the point lies on a face, and positive both for a point in the open and for one inside the solid, which no face holds",
+      "type": "object",
+      "properties": {
+        "occurrence": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "pn": {
+          "$ref": "#/$defs/KernelPartNumber"
+        },
+        "distance_mm": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "occurrence",
+        "pn",
+        "distance_mm"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "occurrence": "base",
+          "pn": "LMP-0001",
+          "distance_mm": 0
+        }
+      ]
+    },
     "KernelStepQueryOutput": {
       "type": "object",
       "properties": {
@@ -5641,6 +5965,7 @@
             "inspect",
             "wall_thickness",
             "joint_sweep",
+            "mount_distance",
             "step_query",
             "diff",
             "draw_sheet"
