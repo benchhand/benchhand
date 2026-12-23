@@ -421,9 +421,15 @@ def _linear_places(
                 yield LinearPlace(view.plan.id, side, tier)
 
 
+def sees_rim(view: View, feature: AxisFeature) -> bool:
+    """Whether the view looks along the feature's axis and sees the feature's own rim, not another feature's rim
+    on the same circle."""
+    return along_view(view, feature) and feature.id in view.rims
+
+
 def _leader_places(feature: AxisFeature, views: dict[str, View]) -> Iterator[Place]:
     for view in views.values():
-        if along_view(view, feature):
+        if sees_rim(view, feature):
             for length in LEADER_LENGTHS:
                 for angle in LEADER_ANGLES:
                     yield LeaderPlace(view.plan.id, angle, length)
@@ -508,6 +514,9 @@ def _diameter_item(
     # the annotation model measures a diameter or radius on an axis only
     assert isinstance(feature, AxisFeature)
     frames = on_size.get(feature.id, []) if dimension.operation == "diameter" else []
+    if not any(sees_rim(view, feature) for view in views.values()):
+        message = f"dimension {dimension.id}: no view draws {feature.id}'s own rim, so no leader can end on it"
+        raise refused(LAYOUT_UNPLACED, message)
 
     def draw(place: Place, placed: dict[str, View]) -> Layout:
         assert isinstance(place, LeaderPlace)

@@ -14,7 +14,7 @@ principal and the view from the right on its left. A section or detail view, a v
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from benchhand_kernel.drawing.findings import UNSUPPORTED, refused
@@ -94,6 +94,10 @@ class View:
     circles: tuple[tuple[Point, float], ...]  # the visible full circles: centre and sheet radius
     svg: str
     svg_box: Box  # the sheet box the SVG image covers
+    rims: frozenset[str] = field(default=frozenset(), kw_only=True)
+    """The ids of the axis features whose own rim this view sees (``detail_draw.with_rims``), as a ray on the part
+    finds it: a visible edge on a feature's circle may be another feature's rim on the same circle. A view that is
+    given none sees no feature's rim."""
 
     def to_sheet(self, p: Vector) -> Point:
         return Point(
@@ -119,4 +123,5 @@ class View:
             tuple((c + by, r) for c, r in self.circles),
             self.svg,
             Box(box.x0 + by.x, box.y0 + by.y, box.x1 + by.x, box.y1 + by.y),
+            rims=self.rims,
         )

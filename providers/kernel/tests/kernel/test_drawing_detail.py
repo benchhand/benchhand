@@ -40,7 +40,7 @@ from benchhand_kernel.drawing.compose import compose  # noqa: E402
 from benchhand_kernel.drawing.detail import DetailView  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused, Finding  # noqa: E402
 from benchhand_kernel.drawing.geometry import Box, Point, Segment  # noqa: E402
-from benchhand_kernel.drawing.primitives import Circle, Line, Text  # noqa: E402
+from benchhand_kernel.drawing.primitives import Circle, Line, Polygon, Text  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
 from benchhand_provider import framing  # noqa: E402
@@ -566,6 +566,90 @@ def test_a_detail_of_a_hole_behind_a_coaxial_hole_s_rim_is_drawn_from_the_view_t
     circle = next(i for i in painted["items"] if i["kind"] == "circle" and i["owner"] == "detail_bottom")
     bottom = next(v for v in painted["views"] if v["id"] == "bottom")
     assert bottom["box"]["y0"] <= circle["centre"][1] <= bottom["box"]["y1"]
+
+
+# --- an ordinary view's diameter leader: the view that sees the feature's own rim (bhn-hdcaj.32) -------------------
+
+BOTH_VIEWS = [
+    {"id": "bottom", "kind": "orthographic", "normal_to": "bottom_face"},
+]
+
+
+def _leader_dimension(feature: str) -> dict[str, Any]:
+    return {"id": f"{feature}_diameter", "operation": "diameter", "features": [feature]}
+
+
+@pytest.fixture(scope="module")
+def coaxial(tmp_path_factory: pytest.TempPathFactory) -> Built:
+    return _build(tmp_path_factory.mktemp("coaxial"), COAXIAL)
+
+
+def _dimension_view(sheet: Sheet, dimension: str) -> str:
+    [placed] = [d for d in sheet.dimensions if d.id == dimension]
+    return placed.view
+
+
+def test_a_diameter_of_a_hole_behind_a_coaxial_hole_s_rim_has_its_leader_in_the_view_that_sees_it(
+    coaxial: Built,
+) -> None:
+    """Both holes are on one circle Ø6, in a 10 mm block, 3 mm deep from either face. The top view is listed first and
+    draws the top hole's rim on the bottom hole's circle, but sees the bottom hole nowhere."""
+    table = _block_table(
+        BOTH_VIEWS, [_leader_dimension("bottom_hole"), _leader_dimension("top_hole")]
+    )
+    sheet = _compose(coaxial, table)
+    assert [(d.id, d.view) for d in sheet.dimensions] == [
+        ("bottom_hole_diameter", "bottom"),
+        ("top_hole_diameter", "top"),
+    ]
+    assert checks.check_sheet(sheet) == []
+
+
+def test_a_diameter_of_a_hole_whose_rim_no_view_sees_is_refused_not_credited_to_the_coaxial_hole(
+    coaxial: Built,
+) -> None:
+    """The sheet has the front and top views only: the top view draws a rim on the bottom hole's circle, but it is the
+    top hole's."""
+    table = _block_table([], [_leader_dimension("bottom_hole")])
+    assert _refused(coaxial, table) == [
+        (
+            "drawing.layout_unplaced",
+            "dimension bottom_hole_diameter: no view draws bottom_hole's own rim, so no leader can end on it",
+        )
+    ]
+
+
+def _annotation_moved(sheet: Sheet, owner: str, by: Point) -> Sheet:
+    """The sheet with each primitive of one annotation moved by ``by``."""
+
+    def move(p: Any) -> Any:
+        if isinstance(p, Line):
+            return dataclasses.replace(p, segment=Segment(p.segment.a + by, p.segment.b + by))
+        if isinstance(p, Polygon):
+            return dataclasses.replace(p, points=tuple(q + by for q in p.points))
+        box = p.box
+        return dataclasses.replace(p, box=Box(box.x0 + by.x, box.y0 + by.y, box.x1 + by.x, box.y1 + by.y))
+
+    return _tampered(sheet, annotations=[move(p) if p.owner == owner else p for p in sheet.annotations])
+
+
+def test_a_leader_painted_on_the_coaxial_hole_s_rim_does_not_reach_the_hole_the_view_does_not_see(
+    coaxial: Built,
+) -> None:
+    sheet = _compose(coaxial, _block_table(BOTH_VIEWS, [_leader_dimension("bottom_hole")]))
+    assert _dimension_view(sheet, "bottom_hole_diameter") == "bottom"
+    feature = sheet.features["bottom_hole"]
+    below, top = sheet.views["bottom"], sheet.views["top"]
+    # the leader moved to where the top view draws the top hole's rim on the same circle
+    moved = _annotation_moved(
+        sheet, "bottom_hole_diameter", top.to_sheet(feature.point) - below.to_sheet(feature.point)
+    )
+    assert [(f.code, f.message) for f in checks.check_sheet(moved)] == [
+        (
+            "drawing.characteristic_missing",
+            "dimension bottom_hole_diameter: its painted lines don't reach bottom_hole",
+        )
+    ]
 
 
 TWO_HOLES = _block(

@@ -34,6 +34,7 @@ from benchhand_kernel.drawing.detail import (
 )
 from benchhand_kernel.drawing.findings import DETAIL_LABEL, OVER_BUDGET, UNSUPPORTED, refused
 from benchhand_kernel.drawing.geometry import Box, Point
+from benchhand_kernel.drawing.layout import along_view
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature, Vector, cross, dot
 from benchhand_kernel.drawing.views import MAX_SVG_BYTES, draw_view
@@ -79,6 +80,22 @@ def rim_seen(shape: bd.Shape, feature: AxisFeature, direction: Vector) -> bool:
         if not _blocked(shape, start, toward, reach):
             return True
     return False
+
+
+def with_rims(shape: bd.Shape, views: dict[str, View], features: dict[str, Feature]) -> dict[str, View]:
+    """Each view with the ids of the axis features whose own rim it sees (``View.rims``): the view looks along the
+    feature's axis and ``rim_seen``. The rim a view draws on a feature's circle may be another feature's, which a
+    leader to the feature must not end on."""
+    axes = [f for f in features.values() if isinstance(f, AxisFeature)]
+    return {
+        key: replace(
+            view,
+            rims=frozenset(
+                f.id for f in axes if along_view(view, f) and rim_seen(shape, f, view.plan.direction)
+            ),
+        )
+        for key, view in views.items()
+    }
 
 
 @dataclass(frozen=True)

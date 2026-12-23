@@ -357,7 +357,8 @@ def compose(
     annotations = annotations_from_record(drawing, features)
     tolerance = general_tolerance(drawing, defaults)
     projection = _text(defaults.projection)
-    local = _placed_views(shape, plan_views(detail.ordinary_records(drawing), features, projection), scale)
+    placed = _placed_views(shape, plan_views(detail.ordinary_records(drawing), features, projection), scale)
+    local = detail_draw.with_rims(shape, placed, features)
     drawn = detail_draw.draw_details(shape, drawing, local, features, _scale)
     _svg_budget([*local.values(), *drawn])  # before any annotation is placed
     circles = detail.circle_strokes(detail.callouts(drawn, local))

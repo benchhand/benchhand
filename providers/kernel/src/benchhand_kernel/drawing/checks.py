@@ -50,6 +50,7 @@ from benchhand_kernel.drawing.layout import (
     centre_lines,
     edge_on,
     plane_edge,
+    sees_rim,
     symbol,
     tolerance_frame,
 )
@@ -252,12 +253,13 @@ def _leaves(start: Point, view: View, feature: Feature) -> bool:
 
 
 def _leader_reaches(sheet: Sheet, owner: str, feature: Feature) -> bool:
-    """Whether the owner's painted leader ends, under its arrow, where a view along the axis draws the circle."""
+    """Whether the owner's painted leader ends, under its arrow, where a view along the axis draws the feature's own
+    rim: a coaxial feature's rim on the same circle, in a view that doesn't see the feature's own, is not it."""
     if not isinstance(feature, AxisFeature):
         return False
     arrows = _owned(sheet.annotations, owner, Polygon, "arrow")
     for view in sheet.views.values():
-        if not along_view(view, feature):
+        if not sees_rim(view, feature):
             continue
         centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
         tip = leader_tip(sheet.annotations, owner, centre, radius, view)
