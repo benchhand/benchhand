@@ -2,13 +2,24 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The painter's stages: validate the list, cross-check Typst's own measure of every text and image against the
-list's boxes, then compile the PDF (see ``benchhand_core.drawing``)."""
+"""The painter's stages: take one snapshot of the list and validate it, hold it to the guards, cross-check Typst's own
+measure of every text and image against the list's boxes, then compile the PDF (see ``benchhand_core.drawing``).
+
+``paint_sheet`` runs the stages after the snapshot in a child process with a deadline and a memory limit.
+``paint_in_process`` runs them in the caller's process, for a caller that bounds the process itself."""
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
+import math
+import os
+import signal
+import subprocess
+import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -16,6 +27,9 @@ from typing import Any
 import typst
 from benchhand_contracts.models.drawing.sheet_schema import SheetFinding
 from benchhand_contracts.validation import ContractViolation, validate
+
+from benchhand_core.drawing import worker
+from benchhand_core.drawing.guard import MAX_SHEET_BYTES, OVER_BUDGET, budget_findings, preflight
 
 SHEET_SCHEMA_ID = "https://benchhand.dev/contracts/drawing/sheet.schema.json"
 PDF_STANDARDS: list[typst.PDFStandard] = ["a-3a", "ua-1"]
@@ -31,6 +45,20 @@ IMAGE_METRICS = "sheet.image_metrics"
 GLYPH_MISSING = "sheet.glyph_missing"
 TYPST_WARNING = "sheet.typst_warning"
 TYPST_ERROR = "sheet.typst_error"
+RENDER_LIMIT = "sheet.render_limit"
+
+MAX_PDF_BYTES = 64 * 1024 * 1024
+_REPLY_SLACK = 1024 * 1024
+_STDERR_TAIL = 300
+_REAP_SECONDS = 5.0
+
+
+@dataclass(frozen=True)
+class RenderLimits:
+    """What the child that renders a sheet may use: wall-clock seconds, then address space in bytes."""
+
+    timeout_s: float = 120.0
+    memory_bytes: int = 6 * 1024**3
 
 
 class SheetRefusedError(Exception):
@@ -47,27 +75,40 @@ def _refused(code: str, message: str) -> SheetRefusedError:
 
 def sheet_text(document: Mapping[str, Any]) -> str:
     """The text of ``sheet.json`` that the PDF attaches: the list with sorted keys, one space of indent and a final
-    newline, so one list is one text."""
-    return json.dumps(document, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+    newline, so one list is one text. A NaN or an infinity has no text in JSON, so ``ValueError``."""
+    return json.dumps(document, indent=1, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
 
 
-def sheet_compiler(document: Mapping[str, Any]) -> typst.Compiler:
-    """The Typst compiler of a sheet's PDF: the template, with ``sheet_text(document)`` as its one input and Typst's
-    embedded fonts only."""
+def sheet_compiler(text: str) -> typst.Compiler:
+    """The Typst compiler of a sheet's PDF: the template, with the sheet's text (``sheet_text``) as its one input and
+    Typst's embedded fonts only."""
     template = files(__name__).joinpath(_TEMPLATE)
     return typst.Compiler(
         input=template.read_bytes(),
         root=Path(str(template)).parent,
         ignore_system_fonts=True,
-        sys_inputs={"sheet": sheet_text(document)},
+        sys_inputs={"sheet": text},
     )
 
 
-def _validated(document: Mapping[str, Any]) -> None:
+def _snapshot(document: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The one text of the list, and its parse, validated. Every later stage reads this text or its parse, never the
+    caller's object, which may change under them."""
     try:
-        validate(SHEET_SCHEMA_ID, document)
+        text = sheet_text(document)
+    except (TypeError, ValueError) as error:
+        raise _refused(INVALID, f"the painted list has no JSON text: {error}") from error
+    if len(text.encode()) > MAX_SHEET_BYTES:
+        raise _refused(OVER_BUDGET, f"the sheet's text is over {MAX_SHEET_BYTES} bytes")
+    parsed: dict[str, Any] = json.loads(text)
+    try:
+        validate(SHEET_SCHEMA_ID, parsed)
     except ContractViolation as violation:
         raise _refused(INVALID, f"the painted list isn't a DrawingSheet: {violation}") from violation
+    findings = budget_findings(parsed)
+    if findings:
+        raise SheetRefusedError(findings)
+    return text, parsed
 
 
 def _reason(error: RuntimeError) -> str:
@@ -75,11 +116,11 @@ def _reason(error: RuntimeError) -> str:
     return error.message if isinstance(error, typst.TypstError) else str(error)
 
 
-def _measured(document: Mapping[str, Any], label: str) -> list[list[float]]:
+def _measured(text: str, label: str) -> list[list[float]]:
     """Typst's measure of what ``label`` marks. Each query takes its own compiler: one compiler reads its in-memory
     template once."""
     try:
-        compiler = sheet_compiler(document)
+        compiler = sheet_compiler(text)
         measured: list[list[float]] = json.loads(
             typst.Compiler.query(compiler, label, field="value", one=True)
         )
@@ -141,20 +182,20 @@ def _image_findings(document: Mapping[str, Any], measured: list[list[float]]) ->
     )
 
 
-def _cross_check(document: Mapping[str, Any]) -> None:
+def _cross_check(text: str, document: Mapping[str, Any]) -> None:
     """Refuse a sheet whose texts or images Typst measures otherwise than the boxes the checks used."""
-    findings = _text_findings(document, _measured(document, "<text-sizes>")) + _image_findings(
-        document, _measured(document, "<image-sizes>")
+    findings = _text_findings(document, _measured(text, "<text-sizes>")) + _image_findings(
+        document, _measured(text, "<image-sizes>")
     )
     if findings:
         raise SheetRefusedError(findings)
 
 
-def _pdf(document: Mapping[str, Any]) -> bytes:
+def _pdf(text: str) -> bytes:
     """Compile with the PDF/A and PDF/UA profiles, which make Typst refuse a glyph the font lacks, and refuse any
     warning."""
     try:
-        output, warnings = sheet_compiler(document).compile_with_warnings(
+        output, warnings = sheet_compiler(text).compile_with_warnings(
             format="pdf", pdf_standards=PDF_STANDARDS
         )
     except RuntimeError as error:
@@ -168,13 +209,91 @@ def _pdf(document: Mapping[str, Any]) -> bytes:
         )
     if not isinstance(output, bytes):
         raise _refused(TYPST_ERROR, "Typst gave no single PDF for the sheet")
+    if len(output) > MAX_PDF_BYTES:
+        raise _refused(OVER_BUDGET, f"the sheet's PDF is over {MAX_PDF_BYTES} bytes")
     return output
 
 
-def paint_sheet(document: Mapping[str, Any]) -> bytes:
-    """The bytes of the sheet's PDF. ``SheetRefusedError`` when the list isn't a ``DrawingSheet``, when Typst's measure
-    of a text or an image isn't the list's box, when a text holds a glyph the font lacks, or when Typst warns or
-    refuses."""
-    _validated(document)
-    _cross_check(document)
-    return _pdf(document)
+def render(text: str) -> bytes:
+    """The stages after the snapshot, on the sheet's text: the guards, the cross-check, the PDF."""
+    document: dict[str, Any] = json.loads(text)
+    findings = preflight(document)
+    if findings:
+        raise SheetRefusedError(findings)
+    _cross_check(text, document)
+    return _pdf(text)
+
+
+def paint_in_process(document: Mapping[str, Any]) -> bytes:
+    """The bytes of the sheet's PDF, with the stages run in this process, so with no deadline and no memory limit. One
+    snapshot of ``document`` is validated, measured, painted and attached: a change to the caller's object after
+    the call began changes none of them. Refusals are those of ``paint_sheet``, bar ``sheet.render_limit``."""
+    text, _ = _snapshot(document)
+    return render(text)
+
+
+def _reap(process: subprocess.Popen[bytes]) -> None:
+    """Kill the child's process group, which holds any thread or helper it started, and wait for it."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        process.kill()
+    try:
+        process.communicate(timeout=_REAP_SECONDS)
+    except subprocess.TimeoutExpired:  # pragma: no cover - a killed child that stays
+        process.kill()
+
+
+def _child(text: str, limits: RenderLimits) -> tuple[int, bytes, bytes]:
+    env = {
+        **os.environ,
+        worker.MEMORY_ENV: str(limits.memory_bytes),
+        worker.CPU_ENV: str(math.ceil(limits.timeout_s) + 2),
+    }
+    with subprocess.Popen(  # noqa: S603 - this interpreter and a fixed module, never a shell
+        [sys.executable, "-m", "benchhand_core.drawing.worker"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        start_new_session=True,
+    ) as process:
+        try:
+            out, err = process.communicate(text.encode("utf-8"), timeout=limits.timeout_s)
+        except subprocess.TimeoutExpired:
+            raise _refused(
+                RENDER_LIMIT, f"the renderer ran past its {limits.timeout_s:g} s deadline"
+            ) from None
+        finally:
+            if process.poll() is None:
+                _reap(process)
+        return process.returncode, out, err
+
+
+def _reply(returncode: int, out: bytes, err: bytes) -> bytes:
+    if returncode != 0:
+        tail = err.decode("utf-8", "replace").strip()[-_STDERR_TAIL:]
+        raise _refused(
+            RENDER_LIMIT,
+            f"the renderer ended with code {returncode}, past its memory or CPU limit or by a fault: {tail}",
+        )
+    if len(out) > 2 * MAX_PDF_BYTES + _REPLY_SLACK:
+        raise _refused(RENDER_LIMIT, "the renderer's reply is over its bound")
+    try:
+        reply = json.loads(out)
+        if "findings" in reply:
+            raise SheetRefusedError([SheetFinding(**f) for f in reply["findings"]])
+        return base64.b64decode(reply["pdf"], validate=True)
+    except (ValueError, KeyError, TypeError, binascii.Error) as error:
+        raise _refused(RENDER_LIMIT, f"the renderer's reply is unreadable: {error}") from error
+
+
+def paint_sheet(document: Mapping[str, Any], limits: RenderLimits = RenderLimits()) -> bytes:  # noqa: B008
+    """The bytes of the sheet's PDF. One snapshot of ``document`` is validated and sent to a child process, which
+    measures, paints and attaches that snapshot within ``limits``. ``SheetRefusedError`` when the list isn't a
+    ``DrawingSheet`` or passes a budget, when a guard refuses it (an SVG that links out, an item off the page, a title
+    block value that isn't the one painted, an overlap), when Typst's measure of a text or an image isn't the list's
+    box, when a text holds a glyph the font lacks, when Typst warns or refuses, or when the child passes its deadline
+    or memory limit."""
+    text, _ = _snapshot(document)
+    return _reply(*_child(text, limits))

@@ -13,14 +13,29 @@ Typst wheel, with system fonts off and no fallback font, and carries no wall-clo
 of issue, so two renders of one list give the same bytes. The template imports no package and reads no file, so the
 render needs no network.
 
+``paint_sheet`` takes one snapshot of the list, validates it, and sends that text to a child process
+(``benchhand_core.drawing.worker``) with a deadline and a memory limit (``RenderLimits``). The child measures, paints and
+attaches that one text, so a change to the caller's object after the call began reaches none of them.
+``paint_in_process`` runs the same stages in the caller's process, with no deadline and no memory limit.
+
 A sheet that any stage refuses is never returned, and ``SheetRefusedError`` names each finding by its code:
 
-- ``sheet.invalid``: the list doesn't match its contract;
+- ``sheet.invalid``: the list doesn't match its contract, or holds a NaN;
+- ``sheet.over_budget``: the sheet's text, the SVG of all views together, a side of the page or the PDF passes its bound;
+- ``sheet.svg_external``: a view's SVG refers to something other than an id of its own, or holds an import, an entity,
+  a doctype or a style sheet, which Typst would load from its template's folder;
+- ``sheet.outside``: an item or a view image has a point off the page, which Typst would place without a word;
+- ``sheet.field_mismatch``: a title block field's value isn't the one value painted for it, so the PDF's date and title
+  would disagree with the page;
+- ``overlap.annotation``, ``overlap.line`` and ``overlap.view``: the kernel's overlap policy, held again on what the list
+  states: texts and frames overlapping, an annotation line through one, two views closer than 5 mm. The view geometry
+  inside each SVG isn't read, so ``overlap.geometry`` stays the kernel's;
 - ``sheet.text_metrics`` and ``sheet.image_metrics``: Typst measures a text, or a view's image, otherwise than the
   list's box says, to 0.001 mm, or doesn't measure as many as the list holds;
 - ``sheet.glyph_missing``: a text holds a character that DejaVu Sans Mono lacks, which PDF/A refuses and a PNG would
   draw as a box;
-- ``sheet.typst_warning`` and ``sheet.typst_error``: Typst warned, or refused for any other cause.
+- ``sheet.typst_warning`` and ``sheet.typst_error``: Typst warned, or refused for any other cause;
+- ``sheet.render_limit``: the child passed its deadline or its memory or CPU limit, or ended with a fault.
 
 Ported from ``research/drawing-layer/drawing_layer/render.py`` and ``sheet.typ``."""
 
@@ -30,7 +45,9 @@ from benchhand_core.drawing.paint import (
     METRIC_TOLERANCE_MM,
     PDF_STANDARDS,
     SHEET_SCHEMA_ID,
+    RenderLimits,
     SheetRefusedError,
+    paint_in_process,
     paint_sheet,
     sheet_compiler,
     sheet_text,
@@ -40,7 +57,9 @@ __all__ = [
     "METRIC_TOLERANCE_MM",
     "PDF_STANDARDS",
     "SHEET_SCHEMA_ID",
+    "RenderLimits",
     "SheetRefusedError",
+    "paint_in_process",
     "paint_sheet",
     "sheet_compiler",
     "sheet_text",
