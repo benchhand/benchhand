@@ -5,6 +5,10 @@
  * The kind of a rule list, a key of flow/rules' FlowRuleLists
  */
 export type RuleListKind = "checks_by_iteration" | "dispatch" | "fidelity" | "rigor";
+/**
+ * A rule list's path: lowercase segments joined by slashes, ending in .cel.toml. The gate machinery's YAML lists, .celpolicy, still validate here until M5.7e deletes that machinery, and no host loads or compiles one. The not refuses a final newline, which a pattern's $ admits in some engines
+ */
+export type RuleListPath = string;
 export type OutputType = "string" | "list(string)";
 /**
  * Why a list was compiled. missing: no bundle at the list's bundle path. untrusted: a project bundle without a valid MAC. malformed: a bundle that fails this contract, is past its size bound, or holds a payload that isn't base64 or isn't a CheckedExpr. wrong_list: the bundle names another list path, scope, kind or output type. profile_changed, checker_changed and source_changed: the bundle is stale, because the profile digest changed, its checker isn't a checker of record, or the list's bytes changed. payload_mismatch: a payload's sha256 differs from its decoded bytes. requested: benchhand rules compile asked for it
@@ -25,7 +29,7 @@ export type CompileReason =
 export type Base64 = string;
 
 /**
- * Provisional: the rules bundle of one rule list, compiled by the pinned cel-go tool (ADR-0020). Every rule list has its own bundle, and its file name is the list's with .celpolicy replaced by .celbundle.json. The bundle of one of benchhand's own lists, or of a policy provider's, is <stem>.celbundle.json beside <stem>.celpolicy. A project's own list lives under design/rules/, and the host writes its bundle under .benchhand/rules/, at the list's path relative to design/rules/ with the bundle's file name, so no generated output goes into design/. Beside a project bundle the host keeps <stem>.celbundle.mac, the bundle's HMAC-SHA256 as a hex string under the per-user key, which isn't a contract shape. A bundle's identity is profile_sha256, checker and each payload's sha256. explanation is present exactly when every choice of the list has one
+ * Provisional: the rules bundle of one rule list, compiled by the pinned cel-go tool (ADR-0020). Every rule list has its own bundle, and its file name is the list's with .cel.toml replaced by .celbundle.json, and it sits beside the list: <stem>.celbundle.json beside <stem>.cel.toml, for benchhand's own lists, a policy provider's and a project's, whose lists live under rules/ (design-v8.7 section 5) A bundle's identity is profile_sha256, checker and each payload's sha256. explanation is present exactly when every choice of the list has one
  */
 export interface RulesBundle {
   /**
@@ -56,7 +60,7 @@ export interface BundleChecker {
  */
 export interface CompiledRuleList {
   /**
-   * The list's path relative to its origin's root: benchhand's installed package data, the provider's package folder, or design/rules/ for a project's list, whose bundle is under .benchhand/rules/
+   * The list's path relative to its origin's root: benchhand's installed package data, the provider's package folder, or rules/ for a project's list. The bundle sits beside the list
    */
   file: string;
   /**
@@ -136,7 +140,7 @@ export interface RuleListCompile {
   file: string;
   reason: CompileReason;
   /**
-   * The bundle written: relative to the origin's root beside the list, or for a project's list relative to the project root under .benchhand/rules/
+   * The bundle written, beside the list: relative to the origin's root, or for a project's list relative to the project root, under rules/
    */
   bundle: string;
   /**

@@ -6,7 +6,7 @@
  */
 export interface RulesCompileInput {
   /**
-   * The directory that holds the rule lists: a policy provider's package, benchhand's own flow/, or a project's design/rules/
+   * The directory that holds the rule lists: a policy provider's package, benchhand's own flow/, or a project's rules/
    */
   root: string;
 }
@@ -38,7 +38,7 @@ export interface RuleListCompile {
     | "payload_mismatch"
     | "requested";
   /**
-   * The bundle written: relative to the origin's root beside the list, or for a project's list relative to the project root under .benchhand/rules/
+   * The bundle written, beside the list: relative to the origin's root, or for a project's list relative to the project root, under rules/
    */
   bundle: string;
   /**

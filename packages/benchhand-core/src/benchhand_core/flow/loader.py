@@ -307,7 +307,7 @@ def _condition_checks(cel: FlowCel, document: _Document) -> tuple[list[CheckedEx
 
 
 def _rule_files(document: _Document, rule_exists: Callable[[str], bool]) -> list[LoadIssue]:
-    """Each `[rules.<name>]` entry's file exists (its bundle is the rule-list loader's, M2.14)."""
+    """Each `[rules.<name>]` entry's file exists (its bundle is the rule-list loader's: flow/project_lists.py)."""
     rules = document.data.get("rules")
     issues = []
     for name, entry in rules.items() if isinstance(rules, dict) else ():

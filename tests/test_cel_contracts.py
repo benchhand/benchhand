@@ -156,10 +156,10 @@ ACCEPTED = {
     "container-dotted": Case("profile", "Container", "benchhand.contracts", True),
     "digest-lowercase-hex": Case("provider/protocol", "Sha256", DIGEST, True),
     "rule-list-file-nested": Case("flow/rules", "RuleListFile", "fixture/dispatch.celpolicy", True),
-    "compile-bundle-under-benchhand-rules": Case(
+    "compile-bundle-under-rules": Case(
         "bundle",
         "RuleListCompile",
-        _with(_compile(), ".benchhand/rules/a/b/dispatch.celbundle.json", "bundle"),
+        _with(_compile(), "rules/a/b/dispatch.celbundle.json", "bundle"),
         True,
     ),
     "checker-celcheck-with-cel-go": Case("profile", "Checker", CELCHECK, True),
@@ -291,6 +291,13 @@ REFUSED = {
     "digest-trailing-newline": Case("provider/protocol", "Sha256", DIGEST + "\n", False, ""),
     "bundle-digest-trailing-newline": Case(
         "bundle", "", _with(_bundle(), DIGEST + "\n", "profile_sha256"), False, "/profile_sha256"
+    ),
+    "compile-bundle-under-benchhand-rules": Case(
+        "bundle",
+        "RuleListCompile",
+        _with(_compile(), ".benchhand/rules/a/b/dispatch.celbundle.json", "bundle"),
+        False,
+        "/bundle",
     ),
     "rule-list-file-trailing-newline": Case("flow/rules", "RuleListFile", "dispatch.celpolicy\n", False, ""),
     "compile-file-trailing-newline": Case(

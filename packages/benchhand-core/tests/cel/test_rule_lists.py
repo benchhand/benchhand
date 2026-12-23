@@ -4,7 +4,7 @@
 
 """The host's judgement of a rule list's bundle by origin (spec 002, FR-024, FR-025, FR-039, FR-045, FR-046,
 FR-048; SC-003, SC-009; research R12), its compile, and the evaluation and load report of ``rule_lists``. Every bundle here is ``tests/fixtures/cel/stale/valid.celbundle.json``, which
-the compile tool wrote for ``dispatch.celpolicy`` beside it, with one field changed, so no compile tool runs: the
+the compile tool wrote for ``dispatch.cel.toml`` beside it, with one field changed, so no compile tool runs: the
 ``Compiler`` of a project's list is a recording double that copies the valid bundle into place."""
 
 from __future__ import annotations
@@ -53,8 +53,6 @@ from benchhand_core.cel.rule_lists import (
     load_rule_lists,
 )
 from benchhand_core.codes import CODES
-from benchhand_core.gateflow import project_lists
-from benchhand_core.gateflow.project_lists import load_project_rule_lists
 from benchhand_core.middleware.containment import NamedRoot
 from benchhand_core.middleware.step import CallContext, Surface, ToolReport
 from benchhand_core.record.finding import Finding
@@ -64,7 +62,7 @@ from job_support import wait_until
 REPO_ROOT = Path(__file__).resolve().parents[4]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "cel" / "stale"
 SCOPE = "rule_list.dispatch"
-LIST = "dispatch.celpolicy"
+LIST = "dispatch.cel.toml"
 BUNDLE = "dispatch.celbundle.json"
 COMPILE = "benchhand rules compile"
 DISPATCH = {ScopeSlot.dispatch: SCOPE}
@@ -110,7 +108,10 @@ def _kind_and_output_type(document: dict[str, Any]) -> None:
 
 
 def _list_without_explanations(setup: Setup) -> None:
-    text = 'name: dispatch\nrule:\n  match:\n    - condition: obligation.family == "process"\n      output: \'"p"\'\n    - output: \'"u"\'\n'
+    text = (
+        "name = 'dispatch'\n\n[[rule.match]]\ncondition = 'obligation.family == \"process\"'\noutput = '\"p\"'\n\n"
+        "[[rule.match]]\noutput = '\"u\"'\n"
+    )
     (setup.root / LIST).write_text(text, encoding="utf-8")
 
 
@@ -194,7 +195,7 @@ class Recorder:
             {
                 "file": source.file,
                 "reason": reason.value,
-                "bundle": f".benchhand/rules/{source.bundle_file}",
+                "bundle": f"rules/{source.bundle_file}",
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             }
         )
@@ -276,7 +277,7 @@ class TestBundle:
         assert (loaded.output.slot, loaded.output.output_type) == (ScopeSlot.dispatch, "string")
         assert loaded.explanation is not None
         assert [file.name for file in loaded.read] == [
-            "provider:dispatch.celpolicy",
+            "provider:dispatch.cel.toml",
             "provider:dispatch.celbundle.json",
         ]
 
@@ -330,8 +331,8 @@ class TestBundle:
 
     @pytest.mark.parametrize(
         "text",
-        ["name: [unclosed\n", "rule: {}\n", "name: x\nrule:\n  match: []\n", "- not a mapping\n"],
-        ids=["not_yaml", "no_match", "empty_match", "not_a_list"],
+        ["name = [unclosed\n", "rule = {}\n", "name = 'x'\n[rule]\nmatch = []\n", "- not a mapping\n"],
+        ids=["not_toml", "no_match", "empty_match", "not_a_list"],
     )
     def test_a_list_that_doesnt_read_as_a_rule_list_is_stale(
         self, tmp_path: Path, host: CelHost, text: str
@@ -374,7 +375,7 @@ class TestBundle:
     @pytest.mark.parametrize(
         "edit",
         [
-            _set(("rule_list", "file"), "other.celpolicy"),
+            _set(("rule_list", "file"), "other.cel.toml"),
             _set(("rule_list", "scope"), "rule_list.fidelity"),
             _set(("rule_list", "kind"), "fidelity"),
             _kind_and_output_type,
@@ -389,15 +390,15 @@ class TestBundle:
         found = only(refusal(host, setup))
         assert found.code == "cel.bundle.wrong_list"
 
-    def test_wrong_list_of_a_project_compares_the_path_under_design_rules(
+    def test_wrong_list_of_a_project_compares_the_path_under_rules(
         self, tmp_path: Path, host: CelHost
     ) -> None:
         folder = tmp_path / "project"
         nested = RuleListSource(Origin.project, RuleListKind.dispatch, f"sub/{LIST}", folder)
-        (folder / "design" / "rules" / "sub").mkdir(parents=True)
-        shutil.copy(FIXTURES / LIST, folder / "design" / "rules" / "sub" / LIST)
-        bundle = folder / ".benchhand" / "rules" / "sub" / BUNDLE
-        _write(bundle, _valid())  # names dispatch.celpolicy, not sub/dispatch.celpolicy
+        (folder / "rules" / "sub").mkdir(parents=True)
+        shutil.copy(FIXTURES / LIST, folder / "rules" / "sub" / LIST)
+        bundle = folder / "rules" / "sub" / BUNDLE
+        _write(bundle, _valid())  # names dispatch.cel.toml, not sub/dispatch.cel.toml
         with pytest.raises(BundleRefused) as raised:
             load_bundle(host, nested)
         assert only(raised.value).code == "cel.bundle.wrong_list"
@@ -433,7 +434,7 @@ class TestBundle:
 
     def test_malformed_oversized_project_bundle_is_rebuilt_once(self, tmp_path: Path, host: CelHost) -> None:
         setup = setup_for(tmp_path, Origin.project)
-        setup.bundle.parent.mkdir(parents=True)
+        setup.bundle.parent.mkdir(parents=True, exist_ok=True)
         setup.bundle.write_bytes(b" " * (MAX_ARTIFACT_BYTES + 1))
         recorder = Recorder()
         loaded = load_bundle(host, setup.source, compiler=recorder)
@@ -492,7 +493,7 @@ class TestBundle:
         assert loaded.compiled is not None
         assert (loaded.compiled.reason, loaded.compiled.bundle) == (
             expected,
-            ".benchhand/rules/dispatch.celbundle.json",
+            "rules/dispatch.celbundle.json",
         )
         for origin in (Origin.benchhand, Origin.provider):
             setup = setup_for(tmp_path, origin)
@@ -542,7 +543,7 @@ class TestBundle:
 
     def test_a_project_list_without_a_compiler_is_refused(self, tmp_path: Path, host: CelHost) -> None:
         found = only(refusal(host, setup_for(tmp_path, Origin.project)))
-        assert (found.code, found.path) == ("cel.bundle.missing", ".benchhand/rules/dispatch.celbundle.json")
+        assert (found.code, found.path) == ("cel.bundle.missing", "rules/dispatch.celbundle.json")
 
     def test_project_cache_hit(self, tmp_path: Path, host: CelHost, program_spy: list[str]) -> None:
         setup = setup_for(tmp_path, Origin.project)
@@ -552,8 +553,8 @@ class TestBundle:
         assert recorder.calls == []
         assert loaded.compiled is None
         assert [file.name for file in loaded.read] == [
-            "design/rules/dispatch.celpolicy",
-            ".benchhand/rules/dispatch.celbundle.json",
+            "rules/dispatch.cel.toml",
+            "rules/dispatch.celbundle.json",
         ]
 
     @pytest.mark.parametrize("origin", list(Origin))
@@ -596,7 +597,7 @@ class TestBundle:
         with pytest.raises(BundleRefused) as raised:
             load_bundle(host, escaped)
         assert only(raised.value).code == "cel.path.outside_root"
-        assert "../dispatch.celpolicy" in only(raised.value).message
+        assert "../dispatch.cel.toml" in only(raised.value).message
 
     @pytest.mark.parametrize("origin", list(Origin))
     def test_size_bounds(self, tmp_path: Path, host: CelHost, origin: Origin) -> None:
@@ -672,9 +673,9 @@ class TestBundle:
             return handle
 
         loaded = load_bundle(host, setup.source, opener=opener)
-        assert [path.name for path in opened] == ["dispatch.celpolicy", "dispatch.celbundle.json"]
+        assert [path.name for path in opened] == ["dispatch.cel.toml", "dispatch.celbundle.json"]
         assert [file.name for file in loaded.read] == [
-            "provider:dispatch.celpolicy",
+            "provider:dispatch.cel.toml",
             "provider:dispatch.celbundle.json",
         ]
 
@@ -688,21 +689,19 @@ class TestBundle:
             return handle
 
         loaded = load_bundle(host, setup.source, opener=opener, compiler=Recorder())
-        assert [path.name for path in opened] == ["dispatch.celpolicy"]  # the missing bundle never opened
-        assert [file.name for file in loaded.read] == ["design/rules/dispatch.celpolicy"]
+        assert [path.name for path in opened] == ["dispatch.cel.toml"]  # the missing bundle never opened
+        assert [file.name for file in loaded.read] == ["rules/dispatch.cel.toml"]
 
     def test_a_missing_list_is_refused(self, tmp_path: Path, host: CelHost) -> None:
         """A list that isn't there is refused with ``cel.bundle.missing``, never a ``FileNotFoundError``."""
-        source = RuleListSource(
-            Origin.provider, RuleListKind.dispatch, "absent.celpolicy", tmp_path, PROVIDER
-        )
+        source = RuleListSource(Origin.provider, RuleListKind.dispatch, "absent.cel.toml", tmp_path, PROVIDER)
 
         with pytest.raises(BundleRefused) as raised:
             load_bundle(host, source)
 
         [found] = raised.value.findings
-        assert (found.code, found.host_path) == ("cel.bundle.missing", "provider:absent.celpolicy")
-        assert found.message == "provider:absent.celpolicy: the list isn't there"
+        assert (found.code, found.host_path) == ("cel.bundle.missing", "provider:absent.cel.toml")
+        assert found.message == "provider:absent.cel.toml: the list isn't there"
         assert raised.value.read == ()
 
     def test_a_verified_bundle_is_evaluated_without_a_check(
@@ -744,7 +743,7 @@ def _payload_not_base64() -> dict[str, Any]:
 
 # --- the host's compile of a project's list (bhn-9143; FR-040, FR-041, FR-045 to FR-049) ------------------------
 
-PROJECT_BUNDLE = ".benchhand/rules/dispatch.celbundle.json"
+PROJECT_BUNDLE = "rules/dispatch.celbundle.json"
 MANIFEST = (
     REPO_ROOT / "packages/benchhand-contracts/src/benchhand_contracts/cel/rule_list.dispatch.profile.json"
 )
@@ -804,8 +803,8 @@ class Project:
     def __init__(self, root: Path, file: str = LIST) -> None:
         self.root = root
         self.source = RuleListSource(Origin.project, RuleListKind.dispatch, file, root)
-        (root / "design" / "rules" / file).parent.mkdir(parents=True)
-        shutil.copy(FIXTURES / LIST, root / "design" / "rules" / file)
+        (root / "rules" / file).parent.mkdir(parents=True)
+        shutil.copy(FIXTURES / LIST, root / "rules" / file)
         for name in (
             "design/product.yaml",
             "out/sealed/lamp.bin",
@@ -817,7 +816,7 @@ class Project:
 
     @property
     def list_path(self) -> Path:
-        return self.root / "design" / "rules" / self.source.file
+        return self.root / "rules" / self.source.file
 
     @property
     def bundle(self) -> Path:
@@ -833,7 +832,7 @@ class Project:
         return {
             str(path.relative_to(self.root)): path.read_bytes()
             for path in sorted(self.root.rglob("*"))
-            if path.is_file() and not (without_rules and ".benchhand/rules" in str(path))
+            if path.is_file() and not (without_rules and path.name.endswith(".celbundle.json"))
         }
 
 
@@ -922,18 +921,20 @@ class TestCompile:
         assert (compiler.calls, loaded.compiled) == ([], None)
 
     def test_project_bundle_destination(self, tmp_path: Path, host: CelHost, selected: Path) -> None:
-        project = Project(tmp_path / "project", "sub/dispatch.celpolicy")
+        project = Project(tmp_path / "project", "sub/dispatch.cel.toml")
         before = project.snapshot()
 
         loaded = load_bundle(host, project.source, compiler=CountingCompiler())
 
         assert loaded.compiled is not None
-        assert loaded.compiled.bundle == ".benchhand/rules/sub/dispatch.celbundle.json"
-        assert (project.root / ".benchhand/rules/sub/dispatch.celbundle.json").is_file()
+        assert loaded.compiled.bundle == "rules/sub/dispatch.celbundle.json"
+        assert (project.root / "rules/sub/dispatch.celbundle.json").is_file()
         after = project.snapshot(without_rules=True)
-        assert after == before  # design/, sealed and released output and the flow state, byte for byte
+        assert (
+            after == before
+        )  # the other project files, sealed and released output and the flow state, byte for byte
         written = set(project.snapshot()) - set(before)
-        assert written == {".benchhand/rules/sub/dispatch.celbundle.json"}
+        assert written == {"rules/sub/dispatch.celbundle.json"}
 
     def test_compile_same_bytes(
         self, tmp_path: Path, project: Project, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch
@@ -957,7 +958,7 @@ class TestCompile:
 
         found = only(refused_load(host, project))
 
-        assert (found.code, found.path) == ("cel.compile.failed", "design/rules/dispatch.celpolicy")
+        assert (found.code, found.path) == ("cel.compile.failed", "rules/dispatch.cel.toml")
 
     @pytest.mark.parametrize("old", [True, False])
     def test_compile_atomic_publish(
@@ -981,14 +982,15 @@ class TestCompile:
         self, tmp_path: Path, project: Project, host: CelHost, selected: Path
     ) -> None:
         elsewhere = tmp_path / "elsewhere"
-        elsewhere.mkdir()
-        (project.root / ".benchhand" / "rules").symlink_to(elsewhere)
+        (project.root / "rules").rename(elsewhere)
+        (project.root / "rules").symlink_to(elsewhere)
         before = project.snapshot()
+        kept = sorted(path.name for path in elsewhere.iterdir())
 
         found = only(refused_load(host, project))
 
         assert found.code == "cel.path.outside_root"
-        assert (list(elsewhere.iterdir()), project.snapshot()) == ([], before)
+        assert (sorted(path.name for path in elsewhere.iterdir()), project.snapshot()) == (kept, before)
 
 
 class TestCompileFailures:
@@ -1023,7 +1025,7 @@ class TestCompileFailures:
         }
         if failure == "list":
             select(monkeypatch, celcheck)
-            project.list_path.write_text("name: dispatch\nrule: [\n", encoding="utf-8")
+            project.list_path.write_text("name = 'dispatch'\nrule = [\n", encoding="utf-8")
         elif failure == "no_findings":
             select(monkeypatch, fake_tool(tools, "sys.exit(2)"))
         elif failure == "missing":
@@ -1038,7 +1040,7 @@ class TestCompileFailures:
         refused = refused_load(host, project)
 
         assert [f.code for f in refused.findings][0] == code
-        assert all(f.path == "design/rules/dispatch.celpolicy" for f in refused.findings)
+        assert all(f.path == "rules/dispatch.cel.toml" for f in refused.findings)
         assert refused.compiled is None
         assert program_spy == []  # the older bundle is never evaluated
         assert project.bundle.read_bytes() == before
@@ -1057,23 +1059,23 @@ class TestCompileFailures:
     def test_a_list_that_doesnt_compile_is_located(
         self, project: Project, host: CelHost, selected: Path
     ) -> None:
-        project.list_path.write_text("name: dispatch\nrule: [\n", encoding="utf-8")
+        project.list_path.write_text("name = 'dispatch'\nrule = [\n", encoding="utf-8")
 
         found = only(refused_load(host, project))
 
         assert (found.code, found.path, found.line) == (
             "cel.compile.failed",
-            "design/rules/dispatch.celpolicy",
+            "rules/dispatch.cel.toml",
             2,
         )
 
 
 # A dispatch list whose first condition reads a name the scope doesn't declare: line 4, column 18.
 UNDECLARED = (
-    "name: dispatch\nrule:\n  match:\n"
-    '    - condition: nothing_here == "weld"\n'
-    "      output: '\"weld-check\"'\n"
-    "    - output: '\"other\"'\n"
+    "name = 'dispatch'\n\n[[rule.match]]\n"
+    "condition = 'nothing_here == \"weld\"'\n"
+    "output = '\"weld-check\"'\n\n"
+    "[[rule.match]]\noutput = '\"other\"'\n"
 )
 RELAYED_MESSAGE = "the compile tool refused the list with cel.check.failed"
 
@@ -1093,8 +1095,8 @@ def _two_choices(condition: str, explanation: str) -> tuple[dict[str, Any], str]
         },
     }
     text = (
-        f"name: dispatch\nrule:\n  match:\n    - condition: '{condition}'\n      output: '\"p\"'\n"
-        f"      explanation: '{explanation}'\n    - output: '\"u\"'\n      explanation: '\"not process\"'\n"
+        f"name = 'dispatch'\n\n[[rule.match]]\ncondition = '{condition}'\noutput = '\"p\"'\n"
+        f"explanation = '{explanation}'\n\n[[rule.match]]\noutput = '\"u\"'\nexplanation = '\"not process\"'\n"
     )
     return document, text
 
@@ -1133,9 +1135,9 @@ class TestSchemaAcceptsWhatTheCompilerRefuses:
     @pytest.mark.parametrize(
         ("condition", "place"),
         [
-            pytest.param("obligation.id.size()", (4, 7), id="int"),
-            pytest.param("[obligation.family]", (4, 7), id="list"),
-            pytest.param("obligation.missing", (4, 29), id="missing-field"),
+            pytest.param("obligation.id.size()", (4, 1), id="int"),
+            pytest.param("[obligation.family]", (4, 1), id="list"),
+            pytest.param("obligation.missing", (4, 24), id="missing-field"),
         ],
     )
     def test_a_condition_that_cannot_give_a_bool(
@@ -1170,14 +1172,14 @@ class TestListRefusalLocations:
         ] == [
             (
                 "cel.compile.failed",
-                "package:dispatch.celpolicy",
+                "package:dispatch.cel.toml",
                 None,
                 None,
                 None,
                 SCOPE,
                 "the list doesn't compile",
             ),
-            ("cel.check.failed", "package:dispatch.celpolicy", None, 4, 18, SCOPE, RELAYED_MESSAGE),
+            ("cel.check.failed", "package:dispatch.cel.toml", None, 4, 14, SCOPE, RELAYED_MESSAGE),
         ]
 
     def test_a_project_list_is_named_by_path(self, project: Project, host: CelHost, selected: Path) -> None:
@@ -1190,7 +1192,7 @@ class TestListRefusalLocations:
         ] == [
             (
                 "cel.compile.failed",
-                "design/rules/dispatch.celpolicy",
+                "rules/dispatch.cel.toml",
                 None,
                 None,
                 None,
@@ -1199,10 +1201,10 @@ class TestListRefusalLocations:
             ),
             (
                 "cel.check.failed",
-                "design/rules/dispatch.celpolicy",
+                "rules/dispatch.cel.toml",
                 None,
                 4,
-                18,
+                14,
                 SCOPE,
                 RELAYED_MESSAGE,
             ),
@@ -1217,7 +1219,7 @@ class TestListRefusalLocations:
 
         assert (found.code, found.path, found.message) == (
             "cel.compile.failed",
-            "design/rules/dispatch.celpolicy",
+            "rules/dispatch.cel.toml",
             "the list doesn't compile",
         )
 
@@ -1338,12 +1340,12 @@ class TestCompileLaunch:
         load_bundle(host, project.source, compiler=CountingCompiler())
 
         launch = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
-        rules = str(project.root / ".benchhand" / "rules")
+        rules = str(project.root / "rules")
         manifest = f"{launch['cwd']}/profile/{MANIFEST.name}"  # the copy of the profile the load read
         assert launch["argv"] == [
             str(tool), "compile", "--scope", manifest, "--kind", "dispatch",
             "--root", rules, "--file", LIST, "--out", f"{rules}/dispatch.celbundle.json",
-            "--project-path", f"design/rules/{LIST}", "-",
+            "--project-path", f"rules/{LIST}", "-",
         ]  # fmt: skip
         assert launch["stdin"] == (FIXTURES / LIST).read_text(encoding="utf-8")
         assert Path(launch["cwd"]).name.startswith("benchhand-celcheck-")
@@ -1567,7 +1569,7 @@ class TestCompileDiagnostics:
     ) -> None:
         secrets = ("SECRET-IN-SOURCE", "SECRET-IN-STDERR", "SECRET-IN-ENVIRONMENT")
         monkeypatch.setenv("SECRET_TOKEN", secrets[2])
-        project.list_path.write_text(f"name: {secrets[0]}\nrule: [\n", encoding="utf-8")
+        project.list_path.write_text(f"name = '{secrets[0]}'\nrule = [\n", encoding="utf-8")
         noisy = fake_tool(tmp_path / "noisy", f"sys.stderr.write({secrets[1]!r})\nsys.exit(2)")
         findings = []
         for tool in (celcheck, noisy):
@@ -1597,8 +1599,8 @@ class TestCompileDiagnostics:
         refused = refused_load(host, project)
 
         assert [(f.code, f.path, f.line, f.column) for f in refused.findings] == [
-            ("cel.compile.failed", "design/rules/dispatch.celpolicy", None, None),
-            ("cel.check.failed", "design/rules/dispatch.celpolicy", 4, 9),
+            ("cel.compile.failed", "rules/dispatch.cel.toml", None, None),
+            ("cel.check.failed", "rules/dispatch.cel.toml", 4, 9),
         ]
         assert "SECRET-IN-SOURCE" not in json.dumps([f.model_dump(mode="json") for f in refused.findings])
 
@@ -1672,8 +1674,8 @@ PROFILE_FILES = [
     ("package", f"{PACKAGED}/{DESCRIPTOR_FILE}"),
     ("package", f"{PACKAGED}/{DECLARATION_FILE}"),
 ]
-PROJECT_LIST = "design/rules/dispatch.celpolicy"
-PROJECT_BUNDLE_PATH = ".benchhand/rules/dispatch.celbundle.json"
+PROJECT_LIST = "rules/dispatch.cel.toml"
+PROJECT_BUNDLE_PATH = "rules/dispatch.celbundle.json"
 
 
 def dispatch_activation(
@@ -1790,15 +1792,15 @@ class TestEvaluate:
         ("choice", "message"),
         [
             (
-                "condition: size(obligation.id) / (size(obligation.id) - size(obligation.id)) == 1\n      output: '\"p\"'\n      explanation: '\"e\"'",
+                "condition = 'size(obligation.id) / (size(obligation.id) - size(obligation.id)) == 1'\noutput = '\"p\"'\nexplanation = '\"e\"'",
                 "the evaluation divided by zero",
             ),
             (
-                "condition: obligation.family == \"process\"\n      output: '\"p\"'\n      explanation: 'string(size(obligation.id) / (size(obligation.id) - size(obligation.id)))'",
+                "condition = 'obligation.family == \"process\"'\noutput = '\"p\"'\nexplanation = 'string(size(obligation.id) / (size(obligation.id) - size(obligation.id)))'",
                 "the evaluation divided by zero",
             ),
             (
-                "condition: obligation.family == \"process\"\n      output: 'string(size(obligation.id) / (size(obligation.id) - size(obligation.id)))'\n      explanation: '\"e\"'",
+                "condition = 'obligation.family == \"process\"'\noutput = 'string(size(obligation.id) / (size(obligation.id) - size(obligation.id)))'\nexplanation = '\"e\"'",
                 "the evaluation divided by zero",
             ),
         ],
@@ -1808,7 +1810,7 @@ class TestEvaluate:
         self, tmp_path: Path, host: CelHost, selected: Path, choice: str, message: str
     ) -> None:
         project = Project(tmp_path / "project")
-        text = f"name: dispatch\nrule:\n  match:\n    - {choice}\n    - output: '\"unknown\"'\n      explanation: '\"none\"'\n"
+        text = f"name = 'dispatch'\n\n[[rule.match]]\n{choice}\n\n[[rule.match]]\noutput = '\"unknown\"'\nexplanation = '\"none\"'\n"
         project.list_path.write_text(text, encoding="utf-8")
         report = load_rule_list(host, project.source, compiler=CountingCompiler())
         assert report.findings == ()
@@ -1826,7 +1828,10 @@ class TestEvaluate:
         self, tmp_path: Path, host: CelHost, selected: Path
     ) -> None:
         project = Project(tmp_path / "project")
-        text = 'name: dispatch\nrule:\n  match:\n    - condition: obligation.family == "process"\n      output: \'"p"\'\n    - output: \'"u"\'\n'
+        text = (
+            "name = 'dispatch'\n\n[[rule.match]]\ncondition = 'obligation.family == \"process\"'\noutput = '\"p\"'\n\n"
+            "[[rule.match]]\noutput = '\"u\"'\n"
+        )
         project.list_path.write_text(text, encoding="utf-8")
         report = load_rule_list(host, project.source, compiler=CountingCompiler())
         assert report.findings == ()
@@ -1871,7 +1876,7 @@ class TestEvaluate:
     def test_explanation_bounds(self, tmp_path: Path, host: CelHost, selected: Path) -> None:
         project = Project(tmp_path / "project")
         explanation = "'\"a\\nb\\u001b[2Jc\" + obligation.basis'"
-        text = f"name: dispatch\nrule:\n  match:\n    - output: '\"p\"'\n      explanation: {explanation}\n"
+        text = f"name = 'dispatch'\n\n[[rule.match]]\noutput = '\"p\"'\nexplanation = {explanation}\n"
         project.list_path.write_text(text, encoding="utf-8")
         loaded = load_rule_list(host, project.source, compiler=CountingCompiler()).lists[0]
 
@@ -1889,14 +1894,16 @@ class TestEvaluate:
         assert authored_text("x" * 1023 + "\n") == "x" * 1023  # nor does a two-character escape
 
 
-READS_BASIS = """name: dispatch
-rule:
-  match:
-    - condition: obligation.family == "process"
-      output: '"p"'
-      explanation: '"basis " + obligation.basis'
-    - output: '"unknown"'
-      explanation: '"no handler, basis " + obligation.basis'
+READS_BASIS = """name = 'dispatch'
+
+[[rule.match]]
+condition = 'obligation.family == "process"'
+output = '"p"'
+explanation = '"basis " + obligation.basis'
+
+[[rule.match]]
+output = '"unknown"'
+explanation = '"no handler, basis " + obligation.basis'
 """
 
 
@@ -2136,14 +2143,12 @@ class TestReport:
         """A list that isn't there refuses the load, and the report keeps every file read before it (FR-050)."""
         good = setup_for(tmp_path / "a", Origin.benchhand)
         good.publish()
-        absent = RuleListSource(
-            Origin.provider, RuleListKind.dispatch, "absent.celpolicy", tmp_path, PROVIDER
-        )
+        absent = RuleListSource(Origin.provider, RuleListKind.dispatch, "absent.cel.toml", tmp_path, PROVIDER)
 
         report = load_rule_lists(host, [good.source, absent])
 
         assert [(f.code, f.host_path) for f in report.findings] == [
-            ("cel.bundle.missing", "provider:absent.celpolicy")
+            ("cel.bundle.missing", "provider:absent.cel.toml")
         ]
         assert named(report) == [*PROFILE_FILES, ("package", LIST), ("package", BUNDLE)]
         assert [loaded.source for loaded in report.lists] == [good.source]
@@ -2168,7 +2173,9 @@ class TestReport:
         )
 
         assert report.findings == ()
-        assert project.snapshot(without_rules=True) == before  # design/, sealed, released and the flow state
+        assert (
+            project.snapshot(without_rules=True) == before
+        )  # the other project files, sealed, released and the flow state
         assert set(project.snapshot()) - set(before) == {PROJECT_BUNDLE_PATH}
         assert [(item.root, item.path) for item in report.written] == [(None, PROJECT_BUNDLE_PATH)]
 
@@ -2189,7 +2196,7 @@ class TestReport:
         findings += report.findings
         # ... and through one that fails and a bundle that is refused
         failing = Project(tmp_path / "failing")
-        failing.list_path.write_text(f"# {SECRET}-COMMENT\nname: dispatch\nrule: 1\n", encoding="utf-8")
+        failing.list_path.write_text(f"# {SECRET}-COMMENT\nname = 'dispatch'\nrule = 1\n", encoding="utf-8")
         select(
             monkeypatch,
             fake_tool(tmp_path / "tool2", f"sys.stderr.write({SECRET + '-STDERR'!r})\nsys.exit(1)"),
@@ -2224,69 +2231,3 @@ class TestReport:
 
 def _unexpected_read(*args: object, **kwargs: object) -> bytes:
     raise AssertionError("a file was read without the caller's opener")
-
-
-# --- spec 001's loader names a project's lists (bhn-mol-s83.3; FR-046) --------------------------------------------
-
-FLOW_NAMING_DISPATCH = b"rules:\n  dispatch: {file: dispatch.celpolicy, rules_version: 1}\n"
-
-
-class RecordingCompiler(CountingCompiler):
-    """``CountingCompiler`` that also keeps the source each compile was asked for."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.sources: list[RuleListSource] = []
-
-    def __call__(
-        self, source: RuleListSource, text: bytes, reason: CompileReason, profile: ScopeProfile
-    ) -> RuleListCompile:
-        self.sources.append(source)
-        return super().__call__(source, text, reason, profile)
-
-
-class TestLoaderProjectLists:
-    def test_loader_project_lists_pass_the_design_rules_list_with_origin_project(
-        self, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The loader, given only the project folder and flow.yaml's bytes, builds the source and hands it to
-        ``load_rule_lists``; the test builds none."""
-        seen: list[tuple[Origin, RuleListKind, str, Path, str]] = []
-
-        def spy(host: CelHost, sources: list[RuleListSource], **kwargs: Any) -> RuleLoadReport:
-            seen.extend((s.origin, s.kind, s.file, s.list_root, s.list_place.name) for s in sources)
-            return load_rule_lists(host, sources, **kwargs)
-
-        monkeypatch.setattr(project_lists, "load_rule_lists", spy)
-        project.publish()
-
-        lists = load_project_rule_lists(host, project.root, FLOW_NAMING_DISPATCH, compiler=CountingCompiler())
-
-        assert seen == [
-            (
-                Origin.project,
-                RuleListKind.dispatch,
-                "dispatch.celpolicy",
-                project.root / "design" / "rules",
-                "design/rules/dispatch.celpolicy",
-            )
-        ]
-        assert [kind.value for kind in lists] == ["dispatch"]
-        assert (
-            lists[next(iter(lists))].source == (project.root / "design/rules/dispatch.celpolicy").read_bytes()
-        )
-
-    def test_loader_project_lists_compile_once_into_benchhand_rules(
-        self, project: Project, host: CelHost, selected: Path
-    ) -> None:
-        compiler = RecordingCompiler()
-        before = project.snapshot()
-
-        load_project_rule_lists(host, project.root, FLOW_NAMING_DISPATCH, compiler=compiler)
-        load_project_rule_lists(host, project.root, FLOW_NAMING_DISPATCH, compiler=compiler)
-
-        assert compiler.calls == [CompileReason.missing]
-        assert [(s.origin, s.file, s.list_root) for s in compiler.sources] == [
-            (Origin.project, LIST, project.root / "design" / "rules")
-        ]
-        assert sorted(set(project.snapshot()) - set(before)) == [".benchhand/rules/dispatch.celbundle.json"]

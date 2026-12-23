@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+name = 'fidelity'
+
+[rule]
+
+[[rule.match]]
+condition = 'stage == "gate"'
+output = '3'
+
+[[rule.match]]
+output = '0'

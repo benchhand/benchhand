@@ -32,7 +32,7 @@ from benchhand_core.record import documents, formats
 from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH
 
 YAML_SUFFIXES = frozenset({".yaml", ".yml"})
-TEXT_SUFFIXES = YAML_SUFFIXES | {".md", ".csv", ".celpolicy", ".json"}
+TEXT_SUFFIXES = YAML_SUFFIXES | {".md", ".csv", ".cel.toml", ".json"}
 REPEATS = 3
 """Each timed bound is run this many times and the best time is kept."""
 STARTS = 300

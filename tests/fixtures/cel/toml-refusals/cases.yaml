@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Lists the TOML parser can't read, refused by the compile tool as cel.compile.failed. line and column are the
+# 1-based position the parser names, in the list file; the finding never quotes the parser's message.
+cases:
+  - {file: unclosed-array, kind: dispatch, code: cel.compile.failed, line: 11, column: 3}
+  - {file: duplicate-key, kind: dispatch, code: cel.compile.failed, line: 10, column: 1}

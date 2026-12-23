@@ -2,16 +2,16 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// Package policy compiles a rule list, a cel-policy file, in the restricted profile of ADR-0020 and nothing
-// else: it refuses an excluded feature before the policy compiler runs (FR-017), a result type other than the
-// list's kind's (FR-018), and a list with explanations on only some of its choices (FR-019).
+// Package policy compiles a rule list, a cel-policy document in TOML, in the restricted profile of ADR-0020 and
+// nothing else: it refuses an excluded feature before the policy compiler runs (FR-017), a result type other than
+// the list's kind's (FR-018), and a list with explanations on only some of its choices (FR-019). cel-go's policy
+// parser reads YAML only, so the list's TOML becomes the YAML node tree it reads (toml.go), and every finding names
+// the line and column of the list's TOML.
 package policy
 
 import (
 	"errors"
 	"fmt"
-	"regexp"
-	"strconv"
 
 	"cel.dev/cel-go/cel"
 	celpolicy "cel.dev/cel-go/policy"
@@ -35,14 +35,26 @@ type location struct{ line, column int }
 type Compiled struct {
 	Output      *cel.Ast
 	Explanation *cel.Ast
+	places      places
 }
+
+// At is the line and column of the list's TOML for a position in the checked expressions, which carry the
+// positions of the YAML text the policy compiler read.
+func (c *Compiled) At(line, column int) (int, int) { return c.places.at(line, column) }
 
 // reporter builds the findings about one list. A finding names the list's path as the caller gave it, in
 // host_path, with the line and column, and the scope as its subject.
 type reporter struct {
 	path  string
 	scope string
+	// places maps a position of the YAML text that the policy compiler read to the list's TOML; nil before the list
+	// is read.
+	places places
+	// choices is the place of each choice of the match block in the list's TOML, in order: its first key.
+	choices []location
 }
+
+// finding is a finding at a TOML line and column of the list.
 
 func (r reporter) finding(code string, line, column int, message string) contracts.Finding {
 	finding := r.unplaced(code, message)
@@ -62,20 +74,19 @@ func (r reporter) unplaced(code, message string) contracts.Finding {
 	}
 }
 
-// yamlErrorLine finds the line a YAML error names. The parser gives a line only in its message, as
-// "yaml: line N: ...", only for some errors, and never a column.
-var yamlErrorLine = regexp.MustCompile(`^yaml: line ([1-9][0-9]{0,8}): `)
-
-// notYAML refuses a list the YAML parser can't read, at the parser's line when it names one. The parser's own
+// notTOML refuses a list the TOML parser can't read, at the parser's line when it names one. The parser's own
 // message can quote the list, so the text is fixed (FR-049).
-func (r reporter) notYAML(err error) contracts.Finding {
-	finding := r.unplaced(codeFailed, "the list isn't valid YAML")
-	if match := yamlErrorLine.FindStringSubmatch(err.Error()); match != nil {
-		if line, parseErr := strconv.ParseInt(match[1], 10, 64); parseErr == nil {
-			finding.Line = &line
-		}
+func (r reporter) notTOML(refusal *tomlRefusal) contracts.Finding {
+	if refusal.line > 0 {
+		return r.finding(codeFailed, refusal.line, max(refusal.column, 1), "the list isn't valid TOML")
 	}
-	return finding
+	return r.unplaced(codeFailed, "the list isn't valid TOML")
+}
+
+// yamlFinding is a finding at a line and column of the YAML text that the policy compiler read.
+func (r reporter) yamlFinding(code string, line, column int, message string) contracts.Finding {
+	line, column = r.places.at(line, column)
+	return r.finding(code, line, column, message)
 }
 
 func (r reporter) refuse(findings ...contracts.Finding) *profile.Refusal {
@@ -93,36 +104,54 @@ func Compile(env *cel.Env, scope, path, name string, source []byte, kind contrac
 		return nil, fmt.Errorf("the tool knows no rule-list kind %q", kind)
 	}
 	r := reporter{path: path, scope: scope}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(source, &doc); err != nil {
-		return nil, r.refuse(r.notYAML(err))
-	}
-	if findings := check(r, &doc); len(findings) > 0 {
-		return nil, r.refuse(findings...)
-	}
-	parsed, err := parse(r, name, source)
+	list, err := readList(r, source)
 	if err != nil {
 		return nil, err
 	}
-	return compile(env, r, parsed, want, ruleLocation(&doc))
+	r.places, r.choices = list.places, list.choices()
+	if findings := check(r, list.doc); len(findings) > 0 {
+		return nil, r.refuse(findings...)
+	}
+	parsed, err := parse(r, name, list)
+	if err != nil {
+		return nil, err
+	}
+	return compile(env, r, parsed, want, ruleLocation(list.doc))
+}
+
+// readList reads the list's TOML. A text that isn't TOML gives a *profile.Refusal.
+func readList(r reporter, source []byte) (*tomlList, error) {
+	list, err := parseTOML(source)
+	var refusal *tomlRefusal
+	if errors.As(err, &refusal) {
+		return nil, r.refuse(r.notTOML(refusal))
+	}
+	return list, err
 }
 
 // HasExplanations reports whether the list's choices have explanations, reading the source as the compiler does.
 // name is the list's name; a source the tool refuses gives a *profile.Refusal.
 func HasExplanations(name string, source []byte) (bool, error) {
-	parsed, err := parse(reporter{path: name}, name, source)
+	r := reporter{path: name}
+	list, err := readList(r, source)
+	if err != nil {
+		return false, err
+	}
+	r.places = list.places
+	parsed, err := parse(r, name, list)
 	if err != nil {
 		return false, err
 	}
 	return hasExplanations(parsed), nil
 }
 
-func parse(r reporter, name string, source []byte) (*celpolicy.Policy, error) {
+// parse reads the YAML text of the list with the policy parser.
+func parse(r reporter, name string, list *tomlList) (*celpolicy.Policy, error) {
 	parser, err := celpolicy.NewParser()
 	if err != nil {
 		return nil, err
 	}
-	parsed, issues := parser.Parse(celpolicy.ByteSource(source, name))
+	parsed, issues := parser.Parse(celpolicy.ByteSource(list.text, name))
 	if issues != nil && issues.Err() != nil {
 		return nil, r.refuse(issueFindings(r, codeFailed, issues)...)
 	}
@@ -138,7 +167,7 @@ func compile(env *cel.Env, r reporter, parsed *celpolicy.Policy, want *cel.Type,
 		message := fmt.Sprintf("the list gives %s, not %s, the type of its kind's slot", output.OutputType(), want)
 		return nil, r.refuse(r.finding(codeSlotType, at.line, at.column, message))
 	}
-	compiled := &Compiled{Output: output}
+	compiled := &Compiled{Output: output, places: r.places}
 	if !hasExplanations(parsed) {
 		return compiled, nil
 	}
@@ -182,13 +211,12 @@ func compileOne(env *cel.Env, r reporter, parsed *celpolicy.Policy) (*cel.Ast, e
 // conditionTypes refuses each condition whose type isn't bool, at its choice.
 func conditionTypes(r reporter, parsed *celpolicy.Policy, rule *celpolicy.CompiledRule) []contracts.Finding {
 	var findings []contracts.Finding
-	for _, match := range rule.Matches() {
+	for i, match := range rule.Matches() {
 		condition := match.Condition()
-		if condition == nil || condition.OutputType().IsExactType(cel.BoolType) {
+		if condition == nil || condition.OutputType().IsExactType(cel.BoolType) || i >= len(r.choices) {
 			continue
 		}
-		at := parsed.SourceInfo().GetStartLocation(match.SourceID())
-		findings = append(findings, r.finding(codeCheck, at.Line(), at.Column()+1, "the condition of this choice isn't bool"))
+		findings = append(findings, r.finding(codeCheck, r.choices[i].line, r.choices[i].column, "the condition of this choice isn't bool"))
 	}
 	return findings
 }
@@ -200,13 +228,13 @@ func hasExplanations(parsed *celpolicy.Policy) bool {
 	return len(matches) > 0 && matches[0].HasExplanation()
 }
 
-// ruleLocation is the 1-based line and column of the list's rule key, where the type refusals point. The walker
-// has checked that the document has one.
+// ruleLocation is the 1-based line and column of the list's rule table in the TOML (its header), where the type refusals point.
+// The walker has checked that the document has one.
 func ruleLocation(doc *yaml.Node) location {
 	top := doc.Content[0].Content
 	for i := 0; i+1 < len(top); i += 2 {
 		if top[i].Value == "rule" {
-			return location{top[i].Line, top[i].Column}
+			return location{top[i+1].Line, top[i+1].Column}
 		}
 	}
 	return location{1, 1}
@@ -217,7 +245,7 @@ func ruleLocation(doc *yaml.Node) location {
 func issueFindings(r reporter, code string, issues *cel.Issues) []contracts.Finding {
 	var findings []contracts.Finding
 	for _, issue := range issues.Errors() {
-		findings = append(findings, r.finding(code, issue.Location.Line(), issue.Location.Column()+1, "the compiler refuses the list here"))
+		findings = append(findings, r.yamlFinding(code, issue.Location.Line(), issue.Location.Column()+1, "the compiler refuses the list here"))
 	}
 	return findings
 }

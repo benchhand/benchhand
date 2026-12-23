@@ -40,6 +40,7 @@ import base64
 import binascii
 import hashlib
 import json
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -74,7 +75,7 @@ from benchhand_core.cel.profile import ScopeProfile, ScopeRefused
 from benchhand_core.middleware.containment import InputOutsideRoots
 from benchhand_core.middleware.parse import nests_deeper_than
 from benchhand_core.record.finding import Finding, Severity
-from benchhand_core.record.formats import MAX_TEXT_BYTES, parse_yaml
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.storage.inside import (
     FileOverCapError,
     NotRegularFileError,
@@ -84,12 +85,10 @@ from benchhand_core.storage.inside import (
 )
 
 BUNDLE_SCHEMA_ID = "https://benchhand.dev/contracts/cel/bundle.schema.json"
-LIST_SUFFIX: Final = ".celpolicy"
+LIST_SUFFIX: Final = ".cel.toml"
 BUNDLE_SUFFIX: Final = ".celbundle.json"
-PROJECT_LISTS: Final = "design/rules"
-"""A project's lists, relative to the project folder."""
-PROJECT_BUNDLES: Final = ".benchhand/rules"
-"""A project's bundles, relative to the project folder (FR-013)."""
+PROJECT_LISTS: Final = "rules"
+"""A project's lists, relative to the project folder, with each bundle beside its list (design-v8.7 section 1)."""
 
 BUNDLE_MISSING = "cel.bundle.missing"
 BUNDLE_STALE = "cel.bundle.stale"
@@ -131,8 +130,7 @@ class BundleFile:
 class RuleListSource:
     """One rule list to load. ``file`` is the list's path relative to its origin's root, as ``CompiledRuleList.file``
     records it (FR-012). ``root`` is benchhand's package data folder, the provider's package folder, or the project
-    folder, whose list is then ``design/rules/<file>`` and whose bundle is ``.benchhand/rules/<stem>.celbundle.json``
-    (FR-013). The bundle of the other two origins sits beside the list."""
+    folder, whose list is then ``rules/<file>``. The bundle of every origin sits beside the list."""
 
     origin: Origin
     kind: RuleListKind
@@ -158,7 +156,7 @@ class RuleListSource:
 
     @property
     def bundle_file(self) -> str:
-        """The bundle's path relative to its folder: the list's, with ``.celpolicy`` replaced."""
+        """The bundle's path relative to its folder: the list's, with ``.cel.toml`` replaced."""
         return self.file.removesuffix(LIST_SUFFIX) + BUNDLE_SUFFIX
 
     @property
@@ -167,7 +165,7 @@ class RuleListSource:
 
     @property
     def bundle_root(self) -> Path:
-        return self.root / PROJECT_BUNDLES if self.origin is Origin.project else self.root
+        return self.list_root
 
     @property
     def list_place(self) -> BundleFile:
@@ -175,7 +173,7 @@ class RuleListSource:
 
     @property
     def bundle_place(self) -> BundleFile:
-        return self._place(PROJECT_BUNDLES, self.bundle_file)
+        return self._place(PROJECT_LISTS, self.bundle_file)
 
     def _place(self, project_folder: str, relative: str) -> BundleFile:
         if self.origin is Origin.project:
@@ -184,7 +182,7 @@ class RuleListSource:
 
 
 Compiler = Callable[[RuleListSource, bytes, CompileReason, ScopeProfile], RuleListCompile]
-"""Compiles a project's list once and writes its bundle under ``.benchhand/rules/``: given the source, the list's
+"""Compiles a project's list once and writes its bundle beside it under ``rules/``: given the source, the list's
 bytes (read once, FR-046), the reason and the scope's profile as the load read it, it returns the compile it ran,
 whose ``sha256`` the bundle the load then judges must match. It is ``compile.compile_rule_list``;
 a failed compile raises ``CompileRefused``, which stops the load with no older bundle evaluated (FR-040)."""
@@ -497,7 +495,7 @@ class _Judge:
 
     def _wrong_list(self, bundle: RulesBundle) -> None:
         """``rule_list`` against the list's path, scope, kind and output type. A project's path is the list's
-        under ``design/rules/``, never the bundle's folder."""
+        under ``rules/``."""
         named, source = bundle.rule_list, self._source
         for what, found, expected in (
             ("path", named.file, source.file),
@@ -573,8 +571,8 @@ def _calls_for_explanation(text: bytes) -> bool | None:
     the walker refuses a list where only some choices have one). None when the text isn't a list of that shape,
     which matches no bundle, so the judgement fails closed."""
     try:
-        document = parse_yaml(text.decode("utf-8"))
-    except ValueError:  # UnicodeDecodeError and FormatError, the bounded loader's refusals, are ValueErrors
+        document = tomllib.loads(text.decode("utf-8"))
+    except (ValueError, RecursionError):  # UnicodeDecodeError and TOMLDecodeError are ValueErrors
         return None
     rule = document.get("rule") if isinstance(document, dict) else None
     match = rule.get("match") if isinstance(rule, dict) else None

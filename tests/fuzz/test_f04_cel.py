@@ -196,7 +196,7 @@ def _bundle_edits() -> dict[str, Callable[[dict[str, Any]], None]]:
         "output_payload": set_at("output", "payload", value=base64.b64encode(b"not a checked expr").decode()),
         "profile_sha256": set_at("profile_sha256", value=other_hash),
         "checker_version": set_at("checker", "version", value="9.9.9"),
-        "rule_list_file": set_at("rule_list", "file", value="other.celpolicy"),
+        "rule_list_file": set_at("rule_list", "file", value="other.cel.toml"),
     }
 
 

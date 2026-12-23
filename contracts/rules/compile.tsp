@@ -15,7 +15,7 @@ namespace Rules.Compile;
 const rulesCompileTool: Tool.Descriptor.ToolDescriptor = #{
   name: "rules.compile",
   title: "Compile rule lists",
-  description: "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle next to its list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads nothing.",
+  description: "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle next to its list. Needs that tool installed. Downloads nothing.",
   access: "admin",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -31,12 +31,12 @@ const rulesCompileTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of rules.compile, which benchhand rules compile runs (spec 009, FR-043). The payload is RulesCompilePayload */
 @summary("benchhand rules compile arguments, provisional")
 @id("https://benchhand.dev/contracts/rules/compile.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", rulesCompileTool)
 @extension("x-tool-payload", RulesCompilePayload)
 model RulesCompileInput {
-  /** The directory that holds the rule lists: a policy provider's package, benchhand's own flow/, or a project's design/rules/ */
+  /** The directory that holds the rule lists: a policy provider's package, benchhand's own flow/, or a project's rules/ */
   @minLength(1)
   root: string;
 }
@@ -57,20 +57,20 @@ model RulesCompilePayload {
   bundles: Cel.Bundle.RuleListCompile[];
 }
 
-@@example(RulesCompileInput, #{ root: "design/rules" });
+@@example(RulesCompileInput, #{ root: "rules" });
 @@example(RulesCompilePayload, #{ bundles: #[] });
 @@example(
   RulesCompilePayload,
   #{
     bundles: #[
       #{
-        file: "checks_by_iteration.celpolicy",
+        file: "checks_by_iteration.cel.toml",
         reason: "requested",
         bundle: "checks_by_iteration.celbundle.json",
         sha256: "c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180f6e5d4c3b2a1908f7e6d5c",
       },
       #{
-        file: "dispatch.celpolicy",
+        file: "dispatch.cel.toml",
         reason: "requested",
         bundle: "dispatch.celbundle.json",
         sha256: "7f6e5d4c3b2a1908f7e6d5c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180",

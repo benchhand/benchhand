@@ -5,7 +5,7 @@
       "schema_id": "https://benchhand.dev/contracts/rules/compile.schema.json",
       "valid": [
         {
-          "root": "design/rules"
+          "root": "rules"
         }
       ],
       "invalid": [
@@ -20,7 +20,7 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "root": "design/rules",
+            "root": "rules",
             "x-conformance-unknown": true
           }
         },
@@ -43,13 +43,13 @@
         {
           "bundles": [
             {
-              "file": "checks_by_iteration.celpolicy",
+              "file": "checks_by_iteration.cel.toml",
               "reason": "requested",
               "bundle": "checks_by_iteration.celbundle.json",
               "sha256": "c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180f6e5d4c3b2a1908f7e6d5c"
             },
             {
-              "file": "dispatch.celpolicy",
+              "file": "dispatch.cel.toml",
               "reason": "requested",
               "bundle": "dispatch.celbundle.json",
               "sha256": "7f6e5d4c3b2a1908f7e6d5c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180"
@@ -90,13 +90,13 @@
           "instance": {
             "bundles": [
               {
-                "file": "checks_by_iteration.celpolicy",
+                "file": "checks_by_iteration.cel.toml",
                 "reason": "requested",
                 "bundle": "checks_by_iteration.celbundle.json",
                 "sha256": "c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180f6e5d4c3b2a1908f7e6d5c"
               },
               {
-                "file": "dispatch.celpolicy",
+                "file": "dispatch.cel.toml",
                 "reason": "requested",
                 "bundle": "dispatch.celbundle.json",
                 "sha256": "7f6e5d4c3b2a1908f7e6d5c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180"

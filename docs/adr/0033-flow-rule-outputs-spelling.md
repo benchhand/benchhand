@@ -1,6 +1,6 @@
 # ADR-0033: A flow condition reads a rule list's output as `rules.outputs.<name>`
 
-Status: proposed 2026-12-22, for the owner's review. It must be accepted or replaced before M2.14 ships a rule list. Source: the review of PR #940 (bead `bhn-gp6tx.14`, M2.13), which ruled that the phase summary's note doesn't authorize the spelling. It would amend the Rule lists bullet of design-v8.7 section 5 (Flow graph).
+Status: accepted 2026-12-23 by the lead, before M2.14 (bead `bhn-gp6tx.15`) shipped `fidelity`. Proposed 2026-12-22. Source: the review of PR #940 (bead `bhn-gp6tx.14`, M2.13), which ruled that the phase summary's note doesn't authorize the spelling. It would amend the Rule lists bullet of design-v8.7 section 5 (Flow graph).
 
 ## Context
 
@@ -8,7 +8,7 @@ Design-v8.7 section 5 says a condition of `flow.toml` may read `rules.<name>`, t
 
 M2.13 therefore made `rules` a `FlowRuleOutputs` message with one map field, `outputs`, and a condition reads `rules.outputs.fidelity`. The shipped `flow.toml` names no rule list yet, so no shipped condition reads one.
 
-## Decision (proposed)
+## Decision
 
 1. **A condition reads a rule list's output as `rules.outputs.<name>`.** `rules` is the message `FlowRuleOutputs`, and `outputs` maps each list's name to its output as text. This is the spelling the activation already has, and every other wrapped list or map of the flow's scopes follows the same rule.
 2. **Section 5's `rules.<name>` reads as `rules.outputs.<name>`.** The design text, `contracts/project/flow.tsp`'s description of `[rules]` and the guides change to match when this is accepted.

@@ -2,7 +2,7 @@
 
 Status: `cel/scope`, `cel/profile`, `cel/bundle` and `cel/settings` are provisional, version `0.1.0`. Phase 2 builds the generator targets, the compile tool and the host's loader on them (spec 002). Decisions: [ADR-0014](../adr/0014-flow-rules-cel.md), [ADR-0017](../adr/0017-contracts.md), [ADR-0020](../adr/0020-cel-rule-pipeline.md), [ADR-0024](../adr/0024-settings-tunable-limits.md). Sources: [`contracts/cel/scope.tsp`](../../contracts/cel/scope.tsp), [`contracts/cel/profile.tsp`](../../contracts/cel/profile.tsp), [`contracts/cel/bundle.tsp`](../../contracts/cel/bundle.tsp) and [`contracts/cel/settings.tsp`](../../contracts/cel/settings.tsp). Reference: [scope](generated/cel/scope.md), [profile](generated/cel/profile.md), [bundle](generated/cel/bundle.md) and [settings](generated/cel/settings.md).
 
-Every CEL expression is checked against the environment of its scope. A standalone expression, such as a gate's `requires` or an edge guard, is checked at load by cel-expr-python. A rule list, a [`*.celpolicy` file](flow.md#rule-lists), is compiled before load by the pinned cel-go tool into a bundle (ADR-0020).
+Every CEL expression is checked against the environment of its scope. A standalone expression, such as a gate's `requires` or an edge guard, is checked at load by cel-expr-python. A rule list, a `<name>.cel.toml` file (the gate machinery's `*.celpolicy` YAML lists, described in [flow](flow.md#rule-lists), go in M5.7e), is compiled before load by the pinned cel-go tool into a bundle (ADR-0020).
 
 ## The rule-scope file
 
@@ -49,8 +49,9 @@ Declarations are trusted installed-wheel data. Generation and the drift check ke
 
 Each rule list has its own bundle, in the shape of `Cel.Bundle.RulesBundle`:
 
-- A bundle of one of benchhand's own lists, or of a policy provider's, is `<stem>.celbundle.json` beside `<stem>.celpolicy`.
-- A project's own list lives under `design/rules/`. Its bundle is `.benchhand/rules/<path under design/rules>/<stem>.celbundle.json`.
+- A bundle of one of benchhand's own lists, of a policy provider's, or of a project's is `<stem>.celbundle.json` beside `<stem>.cel.toml`.
+- A project's own lists live under `rules/` (design-v8.7 section 1), and `benchhand rules compile` writes each bundle beside its list. A flow condition reads a list's output as `rules.outputs.<name>` ([ADR-0033](../adr/0033-flow-rule-outputs-spelling.md)).
+- `tools/celcheck` reads a list as TOML. It turns the document into the YAML node tree that cel-go's policy parser reads, keeps each node's TOML line and column, and gives every finding of a bad list the line of the TOML.
 
 A bundle isn't signed: there is no MAC and no per-user key (ADR-0026). The host's project compile is `benchhand_core.cel.compile.compile_rule_list`. It runs only a trusted `benchhand-celcheck`: the installed distribution's, else the development build that `BENCHHAND_CELCHECK` selects (an absolute path to a regular file outside the project). It runs the tool's `version` against the manifest's checkers of record, then the tool's `compile` on the list's bytes, which the host read once and passes on standard input. The tool publishes the bundle whole under `.benchhand/rules/`, and the host refuses a compile that passes the fixed time or output bound, with no bundle evaluated.
 

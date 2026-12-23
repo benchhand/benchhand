@@ -26,7 +26,7 @@ CELCHECK = REPO_ROOT / "tools" / "celcheck"
 CEL_DATA = Path(benchhand_contracts.__file__).parent / "cel"
 FINDING = "https://benchhand.dev/contracts/common/finding.schema.json"
 CEL_FIXTURES = REPO_ROOT / "tests" / "fixtures" / "cel"
-COMPILE_REFUSAL_FOLDERS = ("policy-refusals", "explanations", "yaml-refusals")
+COMPILE_REFUSAL_FOLDERS = ("policy-refusals", "explanations", "toml-refusals")
 
 pytestmark = pytest.mark.skipif(shutil.which("go") is None, reason="needs go (mise install)")
 
@@ -125,22 +125,26 @@ def test_every_refusal_line_is_a_finding_of_the_published_schema(
         assert line["subject"] == "flow.gate"
 
 
-def _compile_refusals() -> list[tuple[str, str, str]]:
-    """Each refusal case of the compile fixtures: its folder, file and kind. An explanations case without a code
-    is a list that compiles."""
+def _compile_refusals() -> list[tuple[str, str, str, int]]:
+    """Each refusal case of the compile fixtures: its folder, file, kind and the line of the list's TOML that its
+    first finding names. An explanations case without a code is a list that compiles."""
     refusals = []
     for folder in COMPILE_REFUSAL_FOLDERS:
         cases = yaml.safe_load((CEL_FIXTURES / folder / "cases.yaml").read_text(encoding="utf-8"))["cases"]
-        refusals += [(folder, case["file"], case["kind"]) for case in cases if "code" in case]
+        refusals += [
+            (folder, case["file"], case["kind"], case["line"] if "line" in case else case["at"][0]["line"])
+            for case in cases
+            if "code" in case
+        ]
     return refusals
 
 
-@pytest.mark.parametrize(("folder", "file", "kind"), _compile_refusals())
-def test_every_compile_refusal_line_is_a_finding_of_the_published_schema(
-    celcheck: Path, folder: str, file: str, kind: str
+@pytest.mark.parametrize(("folder", "file", "kind", "line_of_toml"), _compile_refusals())
+def test_every_compile_refusal_line_is_a_finding_of_the_published_schema_and_names_its_toml_line(
+    celcheck: Path, folder: str, file: str, kind: str, line_of_toml: int
 ) -> None:
     scope = CEL_DATA / f"rule_list.{kind}.profile.json"
-    rule_list = CEL_FIXTURES / folder / f"{file}.celpolicy"
+    rule_list = CEL_FIXTURES / folder / f"{file}.cel.toml"
     ran = subprocess.run(
         [celcheck, "compile", "--scope", str(scope), "--kind", kind, str(rule_list)],
         capture_output=True,
@@ -155,3 +159,32 @@ def test_every_compile_refusal_line_is_a_finding_of_the_published_schema(
         assert violations(FINDING, line) == []
         assert line["host_path"] == str(rule_list)
         assert line["subject"] == f"rule_list.{kind}"
+    assert (
+        lines[0]["line"] == line_of_toml
+    )  # the line of the list's own TOML, never of the YAML the tool makes
+
+
+def test_a_field_the_restricted_profile_excludes_is_refused_before_the_policy_compiler_runs(
+    celcheck: Path, tmp_path: Path
+) -> None:
+    # The condition below names a variable the scope doesn't hold, which the policy compiler would refuse too; the
+    # list's only finding is the excluded field's, at its line, so the compiler never ran.
+    rule_list = tmp_path / "excluded.cel.toml"
+    rule_list.write_text(
+        "name = 'dispatch'\n\n[[rule.variables]]\nname = 'family'\nexpression = 'obligation.family'\n\n"
+        "[[rule.match]]\ncondition = 'nothing_here == 1'\noutput = '\"x\"'\n\n[[rule.match]]\noutput = '\"y\"'\n",
+        encoding="utf-8",
+    )
+    scope = CEL_DATA / "rule_list.dispatch.profile.json"
+
+    ran = subprocess.run(
+        [celcheck, "compile", "--scope", str(scope), "--kind", "dispatch", str(rule_list)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+    assert ran.returncode == 1, ran.stderr
+    lines = [json.loads(line) for line in ran.stdout.splitlines()]
+    assert [(line["code"], line["line"]) for line in lines] == [("cel.policy.excluded_feature", 3)]

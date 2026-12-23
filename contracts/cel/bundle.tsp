@@ -13,10 +13,10 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.dev/contracts/cel/bundle/")
 namespace Cel.Bundle;
 
-/** Provisional: the rules bundle of one rule list, compiled by the pinned cel-go tool (ADR-0020). Every rule list has its own bundle, and its file name is the list's with .celpolicy replaced by .celbundle.json. The bundle of one of benchhand's own lists, or of a policy provider's, is <stem>.celbundle.json beside <stem>.celpolicy. A project's own list lives under design/rules/, and the host writes its bundle under .benchhand/rules/, at the list's path relative to design/rules/ with the bundle's file name, so no generated output goes into design/. Beside a project bundle the host keeps <stem>.celbundle.mac, the bundle's HMAC-SHA256 as a hex string under the per-user key, which isn't a contract shape. A bundle's identity is profile_sha256, checker and each payload's sha256. explanation is present exactly when every choice of the list has one */
+/** Provisional: the rules bundle of one rule list, compiled by the pinned cel-go tool (ADR-0020). Every rule list has its own bundle, and its file name is the list's with .cel.toml replaced by .celbundle.json, and it sits beside the list: <stem>.celbundle.json beside <stem>.cel.toml, for benchhand's own lists, a policy provider's and a project's, whose lists live under rules/ (design-v8.7 section 5) A bundle's identity is profile_sha256, checker and each payload's sha256. explanation is present exactly when every choice of the list has one */
 @summary("benchhand CEL rules bundle, provisional")
 @id("https://benchhand.dev/contracts/cel/bundle.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model RulesBundle {
   /** The profile digest the list was compiled against: the SHA-256 of the scope manifest's RFC 8785 bytes */
@@ -45,6 +45,11 @@ model BundleChecker {
   cel_go: Cel.Profile.Version;
 }
 
+/** A rule list's path: lowercase segments joined by slashes, ending in .cel.toml. The gate machinery's YAML lists, .celpolicy, still validate here until M5.7e deletes that machinery, and no host loads or compiles one. The not refuses a final newline, which a pattern's $ admits in some engines */
+@pattern("^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.(cel\\.toml|celpolicy)$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
+scalar RuleListPath extends string;
+
 /** The rule list the bundle was compiled from. The host compares file, scope, kind and output_type with the list it is loading */
 @extension(
   "if",
@@ -56,8 +61,8 @@ model BundleChecker {
 )
 @extension("else", #{ properties: #{ output_type: #{ `const`: "string" } } })
 model CompiledRuleList {
-  /** The list's path relative to its origin's root: benchhand's installed package data, the provider's package folder, or design/rules/ for a project's list, whose bundle is under .benchhand/rules/ */
-  file: Flow.Rules.RuleListFile;
+  /** The list's path relative to its origin's root: benchhand's installed package data, the provider's package folder, or rules/ for a project's list. The bundle sits beside the list */
+  file: RuleListPath;
 
   /** The SHA-256 of the list's exact source bytes */
   source_sha256: Provider.Protocol.Sha256;
@@ -94,12 +99,12 @@ model CompiledExpression {
 /** One compile of one rule list: by the host during a load, for a project's list whose bundle it judged missing, untrusted, malformed, of another list or stale, or one that benchhand rules compile asked for (requested) */
 model RuleListCompile {
   /** The list compiled, relative to its origin's root, as CompiledRuleList.file */
-  file: Flow.Rules.RuleListFile;
+  file: RuleListPath;
 
   reason: CompileReason;
 
-  /** The bundle written: relative to the origin's root beside the list, or for a project's list relative to the project root under .benchhand/rules/ */
-  @pattern("^(\\.benchhand/rules/)?([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celbundle\\.json$")
+  /** The bundle written, beside the list: relative to the origin's root, or for a project's list relative to the project root, under rules/ */
+  @pattern("^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celbundle\\.json$")
   @extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
   bundle: string;
 
@@ -136,7 +141,7 @@ union CompileReason {
       cel_go: "v0.33.4",
     },
     rule_list: #{
-      file: "checks_by_iteration.celpolicy",
+      file: "checks_by_iteration.cel.toml",
       source_sha256: "9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
       scope: "rule_list.checks_by_iteration",
       kind: "checks_by_iteration",
@@ -158,7 +163,7 @@ union CompileReason {
       cel_go: "v0.33.4",
     },
     rule_list: #{
-      file: "fixture/dispatch.celpolicy",
+      file: "fixture/dispatch.cel.toml",
       source_sha256: "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e",
       scope: "rule_list.dispatch",
       kind: "dispatch",
@@ -177,9 +182,9 @@ union CompileReason {
 @@example(
   RuleListCompile,
   #{
-    file: "fixture/dispatch.celpolicy",
+    file: "fixture/dispatch.cel.toml",
     reason: "source_changed",
-    bundle: ".benchhand/rules/fixture/dispatch.celbundle.json",
+    bundle: "rules/fixture/dispatch.celbundle.json",
     sha256: "c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180f6e5d4c3b2a1908f7e6d5c",
   }
 );

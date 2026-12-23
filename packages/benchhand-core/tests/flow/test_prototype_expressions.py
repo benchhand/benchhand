@@ -166,3 +166,21 @@ def test_the_host_keeps_cels_own_semantics_for_the_same_condition() -> None:
 def test_a_comprehension_variable_named_like_an_absent_fact_is_no_read_of_it() -> None:
     program = _custom('record.parts.exists(build, build == "LMP-0001")')
     assert HostFlowCel().eval(program, _without(ACTIVATION, "build")) is True
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["type(optional.of(1)) == optional_type", "type(record.requirements.size()) == int"],
+    ids=["optional_type", "int"],
+)
+def test_a_cel_type_name_is_no_fact_so_a_condition_that_names_one_still_holds(expression: str) -> None:
+    # HostFlowCel.eval counted every free identifier as a fact, so a type name read as an absent one and the
+    # condition as unknown. Only the optional facts of the activation, version and build, can be absent.
+    program = _custom(expression)
+    assert HostFlowCel().eval(program, ACTIVATION) is True
+    assert HostFlowCel().eval(program, _without(ACTIVATION, "version", "build")) is True
+
+
+def test_a_condition_that_names_a_type_and_reads_an_absent_fact_is_still_unknown() -> None:
+    program = _custom("type(build.checks.size()) == int")
+    assert HostFlowCel().eval(program, _without(ACTIVATION, "build")) is None

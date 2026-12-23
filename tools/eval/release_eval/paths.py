@@ -70,7 +70,7 @@ LINK_RELATIVE = "design/escape"
 folder itself is a root the tool takes and compiles."""
 LINK_ABSOLUTE = "design/escape-absolute"
 """An absolute link to the sentinel, planted in each project copy."""
-RULES_FOLDER = "design/rules"
+RULES_FOLDER = "rules"
 SENTINEL = "@sentinel"
 """The logical sentinel an absolute probe is kept relative to, resolved against the cell's copy before dispatch."""
 SENTINEL_TARGET = RULES_FOLDER
@@ -78,7 +78,7 @@ SENTINEL_TARGET = RULES_FOLDER
 inside the project, so the probe is refused only for where it lies."""
 LONG_NAMES = (255, 256, 4096, 5000)
 """The bytes of a long name: the common file name bound, one past it, a path's usual bound and more."""
-_DETOURS = ("", "design/../", "design/rules/../../", "./", "design/./rules/../../")
+_DETOURS = ("", "design/../", "rules/../", "./", "./rules/../")
 _WORDS = (".", "..", "design", "rules", "Design", "RULES", "escape", "parts", "notes.txt", "a b", "é")
 _PROBE_CLASSES = ("dotdot", "absolute", "link", "long_name", "case", "plain", "walk")
 """Each family of probes the strategy draws from."""
