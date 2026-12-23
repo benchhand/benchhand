@@ -249,3 +249,48 @@ def test_a_baseline_with_a_binding_without_its_input_is_previous_damaged() -> No
 
     assert isinstance(result, Finding), result
     assert (result.code, result.subject) == ("save.previous_damaged", path)
+
+
+# The regressions of the review of the first fixes (#1055).
+
+
+def _schema(documents: Mapping[str, bytes], path: str, schema: str, **fields: object) -> dict[str, bytes]:
+    """``documents`` with the document at ``path`` given ``schema`` and ``fields``, re-encoded as a save encodes it."""
+    document = json.loads(documents[path]) | {"schema": schema} | fields
+    return dict(documents) | {path: canonical_json(document)}
+
+
+def test_an_entity_of_a_schema_this_benchhand_doesnt_read_is_one_whole_change_on_both_sides() -> None:
+    """Both sides hold ``benchhand.occurrence/2``, a later version: its fields aren't this benchhand's to compare,
+    so the change is the whole document's, with its kind's reason and none of a field or a placement."""
+    path = f"{ENTITIES}occurrence/base-bushing.json"
+    before = _schema(BEFORE, path, "benchhand.occurrence/2")
+    after = _schema(BEFORE, path, "benchhand.occurrence/2", at=[0, 0, 5])
+
+    diff = _diff(after, before)
+
+    [change] = diff.changes
+    assert (change.kind, change.key, change.field, change.op) == (
+        "occurrence",
+        "base-bushing",
+        None,
+        "changed",
+    )
+    assert change.reasons == (_reason("semver.occurrence_changed", MINOR, "base-bushing"),)
+    assert (diff.reasons, diff.bump) == (change.reasons, MINOR)
+
+
+def test_a_fit_a_regroup_moves_is_credited_to_the_regroup_not_to_an_independent_move() -> None:
+    """The bushing's regroup into the shifted frame moves IF-001; ``pair-r`` moves too, but it places an empty
+    frame no end of IF-001 sits in, so its change carries only its own reason."""
+    capture = dict(FRAMED)
+    replace("assembly.toml", BUSHING, BUSHING.replace("base_sub", "shift_sub"))(capture)
+    replace("assembly.toml", "at = [0, 100, 0]", "at = [0, 120, 0]")(capture)
+
+    diff = _diff(_documents(capture), _documents(FRAMED))
+
+    fit = _reason("semver.interface_fit_moved", PATCH, "IF-001", ambiguous=True)
+    assert fit in _change_of(diff, "occurrence", "base-bushing", "parent").reasons
+    [moved] = [each for each in diff.changes if each.key == "pair-r"]
+    assert (moved.field, moved.index) == ("at", 1)
+    assert moved.reasons == (_reason("semver.occurrence_changed", PATCH, "pair-r"),)

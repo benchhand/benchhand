@@ -63,9 +63,11 @@ sides (design-v4 §8, "vectors per element"), with the values each side holds an
 that change: the reason a whole document takes for one kept ``raw`` or of another schema, a fitted part's material
 its ``semver.fit_material_changed`` as well, when the material it holds differs, and a parameter or input binding of
 a part an interface names its ``semver.interface_part_touched``. What a change to the assembly moved is the change's
-too: a role that changed is a reason of the occurrence's own placing change, and a fit an interface's ends moved, a
-role that changed because something else moved, and a regroup that couldn't be expanded are reasons of each change
-that places an instance, each named by its own subject. The diff's own ``reasons`` are the entity side's reasons of
+too: a role that changed is a reason of the occurrence's own placing change, and a fit an interface's ends moved or
+a role that changed because something else moved is a reason of the changes of the documents that can move the
+instances it is about (:class:`~benchhand_core.project.placement.Sources`), so an independent change elsewhere in
+the assembly doesn't carry it; one whose sources didn't change or can't be told, and a regroup that couldn't be
+expanded, are reasons of each change that places an instance. Each is named by its own subject. The diff's own ``reasons`` are the entity side's reasons of
 a suggestion, the regroups classified by world transforms included; the file rows and the machine snapshots are the
 manifest's, so they aren't the diff's.
 
@@ -73,7 +75,8 @@ manifest's, so they aren't the diff's.
 path. One whose schema is one the entity contract (``store/entities``) lists, a ``benchhand.<kind>/1`` or
 ``benchhand.hints.<process>/1``, must meet that contract too, so a binding without its ``input`` is damaged, not a
 removed field. A schema the contract doesn't list, a later version or a kind another parser makes, is read by its
-envelope alone, and its change is the whole document's."""
+envelope alone, and its change is the whole document's, with its kind's reason and none of a field, even when both
+sides hold that schema."""
 
 from __future__ import annotations
 
@@ -103,7 +106,7 @@ from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.entities import is_project_file
 from benchhand_core.project.entity_documents import HINTS
 from benchhand_core.project.manifest import ENTITIES_DIR, DerivedVersion
-from benchhand_core.project.placement import Fit, Placements, placements
+from benchhand_core.project.placement import Fit, Placements, Sources, placements
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.record.finding import error, info
 
@@ -473,21 +476,27 @@ def _rows(diff: _EntityDiff) -> dict[_Row, list[tuple[_Op, str | None]]]:
     rows: dict[_Row, list[tuple[_Op, str | None]]] = {}
     for path, name, op in diff.changes:
         rows.setdefault((path, name), []).append((op, None))
-    for owner, op, subject in diff.moved:
-        for row in _causes(rows, owner):
-            rows[row].append((op, subject))
+    for moved in diff.moved:
+        for row in _causes(rows, moved):
+            rows[row].append((moved.op, moved.subject))
     return rows
 
 
-def _causes(rows: Mapping[_Row, object], owner: str | None) -> list[_Row]:
-    """The changes that caused what an assembly's change moved: the placing changes of ``owner``, the document the
-    reason is of, when it has one; otherwise every change that places an instance (``_PLACING``, or an occurrence
-    or a subassembly added, removed or changed whole), and with none, every change of a kind the expanded assembly
-    is built from."""
+def _causes(rows: Mapping[_Row, object], moved: _Moved) -> list[_Row]:
+    """The changes that caused what an assembly's change moved: the placing changes of ``moved.owner``, the document
+    the reason is of, when it has one; otherwise the changes of the documents that can move what the reason is
+    about (``moved.sources``), those that place an instance first, so a change elsewhere in the assembly isn't
+    credited with it; and when none of those changed or they can't be told, every change that places an instance
+    (``_PLACING``, or an occurrence or a subassembly added, removed or changed whole), and with none, every change of
+    a kind the expanded assembly is built from."""
     placing = [row for row in rows if _places(row)]
-    own = [row for row in placing if row[0] == owner]
+    own = [row for row in placing if row[0] == moved.owner]
     if own:
         return own
+    if moved.sources is not None:
+        related = [row for row in rows if row[0] in moved.sources and row[0].split("/", 1)[0] in _LAYOUT]
+        if related:
+            return [row for row in related if _places(row)] or related
     return placing or [row for row in rows if row[0].split("/", 1)[0] in _LAYOUT]
 
 
@@ -677,11 +686,19 @@ def _enveloped(path: str, document: dict[str, Any]) -> bool:
     return re.fullmatch(rf"benchhand\.{re.escape(family)}/[1-9][0-9]*", schema) is not None
 
 
+def _read_schema(document: Mapping[str, Any]) -> bool:
+    """Whether ``document``'s schema is one the entity contract lists, so this benchhand reads its fields; one of
+    another schema, a later version or a kind another parser makes, is read by its envelope alone."""
+    schema = document.get("schema")
+    return isinstance(schema, str) and (
+        schema in _CONTRACT_SCHEMAS or _CONTRACT_HINTS.fullmatch(schema) is not None
+    )
+
+
 def _breaks(document: dict[str, Any]) -> bool:
     """Whether ``document``, of a schema the entity contract lists, breaks that contract. One of another schema is
     read by its envelope alone: a later version, or a kind another parser makes."""
-    schema = document["schema"]
-    if schema not in _CONTRACT_SCHEMAS and _CONTRACT_HINTS.fullmatch(schema) is None:
+    if not _read_schema(document):
         return False
     try:
         return bool(violations(ENTITIES_SCHEMA, document))
@@ -809,6 +826,17 @@ def _differs(before: Mapping[str, Any], after: Mapping[str, Any], name: str) -> 
     return name in before and canonical_json(before[name]) != canonical_json(after[name])
 
 
+@dataclass(frozen=True)
+class _Moved:
+    """A reason of what an assembly's change moved, ``op`` on ``subject``: ``owner`` is the document it is of, when
+    one is, and ``sources`` the documents whose change can cause it, None when they can't be told."""
+
+    op: _Op
+    subject: str
+    owner: str | None = None
+    sources: frozenset[str] | None = None
+
+
 @dataclass
 class _EntityDiff:
     """The entity side of the comparison: ``named`` are the PNs any interface names, ``fitted`` those a fit or
@@ -828,12 +856,14 @@ class _EntityDiff:
     placed: bool = False
     regrouped: list[tuple[str, str]] = field(default_factory=list)
     changes: list[tuple[str, str | None, _Op]] = field(default_factory=list)
-    moved: list[tuple[str | None, _Op, str]] = field(default_factory=list)
+    moved: list[_Moved] = field(default_factory=list)
 
-    def move(self, op: _Op, subject: str, owner: str | None = None) -> None:
+    def move(
+        self, op: _Op, subject: str, owner: str | None = None, sources: frozenset[str] | None = None
+    ) -> None:
         """A reason of what the assembly's change moved, on the entity side's reasons and kept for its changes."""
         self.reasons.add(op, subject)
-        self.moved.append((owner, op, subject))
+        self.moved.append(_Moved(op, subject, owner, sources))
 
     def entity(self, path: str, before: dict[str, Any] | None, after: dict[str, Any] | None) -> None:
         """The reasons of one entity document whose bytes changed, ``before`` and ``after`` the change, either
@@ -868,7 +898,12 @@ class _EntityDiff:
         found = [
             (name, self._field(kind, key, name, op)) for name, op in _field_ops(kind, rule, before, after)
         ]
-        if kind == "part" and key in self.fitted and _material_differs(before, after):
+        if (
+            kind == "part"
+            and key in self.fitted
+            and _readable(before, after)
+            and _material_differs(before, after)
+        ):
             whole = any(name is None for name, _ in found)
             found.append((None if whole else "material", _FIT_MATERIAL))
         return found
@@ -882,6 +917,12 @@ class _EntityDiff:
 
 
 _NO_MATERIAL = object()
+
+
+def _readable(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
+    """Whether this benchhand reads the fields of both sides' documents (:func:`_read_schema`): no field of one it
+    doesn't read is compared, so its change is the whole document's, with no reason of a field."""
+    return _read_schema(before) and _read_schema(after)
 
 
 def _material_differs(before: dict[str, Any], after: dict[str, Any]) -> bool:
@@ -914,8 +955,9 @@ def _field_ops(
     kind: str, rule: _Kind, before: dict[str, Any], after: dict[str, Any]
 ) -> Iterator[tuple[str | None, _Op]]:
     """The bump of each field that changed, by its name. A document kept ``raw`` on either side, or of another
-    schema, changes as a whole, named ``None``."""
-    if "raw" in before or "raw" in after or _differs(before, after, "schema"):
+    schema, or of a schema this benchhand doesn't read on either side, even one both sides share, changes as a
+    whole, named ``None``."""
+    if "raw" in before or "raw" in after or _differs(before, after, "schema") or not _readable(before, after):
         yield None, rule.changed
         return
     for name in sorted(before.keys() | after.keys()):
@@ -941,26 +983,27 @@ def _placements(
     both sides hold is asked about; so is each interface whose fit is unknown on either side."""
     old, new = placements(before), placements(after)
     shared = sorted(_interfaces(before) & _interfaces(after))
+    sources = Sources((before, after))
     if old is None or new is None:
-        _unexpanded(diff, shared)
+        _unexpanded(diff, shared, sources)
         return
     for op, ident in _roles(old, new):
-        diff.move(op, ident, f"occurrence/{ident}.json")
+        diff.move(op, ident, f"occurrence/{ident}.json", sources.of_occurrence(ident))
     for key in shared:
         was, now = _fit(old, key), _fit(new, key)
         moved = diff.placed if was is None or now is None else was.moved(now)
         if moved:
-            diff.move(_FIT_MOVED, key)
+            diff.move(_FIT_MOVED, key, sources=sources.of_interface(key))
 
 
-def _unexpanded(diff: _EntityDiff, shared: Iterable[str]) -> None:
+def _unexpanded(diff: _EntityDiff, shared: Iterable[str], sources: Sources) -> None:
     """A side that can't be expanded: each ``parent`` change takes its kind's minor and, when a placement changed,
     every interface both sides hold, ``shared``, is asked about."""
     for kind, key in diff.regrouped:
         diff.move(_KINDS[kind].changed, key, f"{kind}/{key}.json")
     if diff.placed:
         for key in shared:
-            diff.move(_FIT_MOVED, key)
+            diff.move(_FIT_MOVED, key, sources=sources.of_interface(key))
 
 
 def _fit(placed: Placements, key: str) -> Fit | None:

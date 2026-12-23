@@ -131,22 +131,23 @@ def _killed_before_the_link(folder: Path, path: str, start: bytes) -> None:
 def test_a_goal_a_kill_stopped_before_its_link_is_staged_and_one_its_path_holds_is_installed(
     linked: tuple[Path, str],
 ) -> None:
+    """The open can't tell whether the killed link happened, so it leaves the path empty: each goal of it stays
+    staged, and the one whose path holds it, B's, installed."""
     folder, _ = linked
     _killed_before_the_link(folder, A, (folder / A).read_bytes())
 
     pending = _listed(folder).slots.goals_kept
-    assert isinstance(open_project(folder), Opened)  # the open rolls the killed write back
+    opened = open_project(folder)
     reopened = _listed(folder).slots.goals_kept
 
-    # While the write is pending its path is empty, so the first plan's goal of it isn't there either.
-    assert sorted((goal.path, goal.state.value) for goal in pending) == sorted(
-        [(A, "staged"), (A, "staged"), (B, "installed")]
-    )
-    assert sorted((goal.path, goal.state.value) for goal in reopened) == sorted(
-        [(A, "installed"), (A, "staged"), (B, "installed")]
-    )
-    (staged,) = [goal for goal in reopened if goal.state.value == "staged"]
-    assert ((folder / staged.file).read_bytes(), staged.size) == (NEW, len(NEW))
+    assert isinstance(opened, Opened)
+    assert [finding.code for finding in opened.findings if finding.path == A] == ["write.not_restored"]
+    assert not (folder / A).exists()
+    # While the path is empty, the first plan's goal of it isn't there either.
+    states = sorted([(A, "staged"), (A, "staged"), (B, "installed")])
+    assert sorted((goal.path, goal.state.value) for goal in pending) == states
+    assert sorted((goal.path, goal.state.value) for goal in reopened) == states
+    assert NEW in {(folder / goal.file).read_bytes() for goal in reopened if goal.path == A}
 
 
 def test_a_legacy_goal_takes_its_path_from_its_plan_s_slot_records_and_is_unknown_without_them(

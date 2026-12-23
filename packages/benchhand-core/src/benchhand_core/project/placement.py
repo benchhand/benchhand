@@ -18,29 +18,32 @@ subassembly names every instance below it, or a PN, every instance of that part.
 in both versions, the pose of one relative to the other, with their parts, decides instead, so moving both ends
 together isn't a move of the fit.
 
-A document kept ``raw``, one its contract refuses, or an assembly the expansion refuses gives ``None``: the
+A document kept ``raw`` or of a schema this benchhand doesn't read, one its contract refuses, or an assembly the expansion refuses gives ``None``: the
 placements are unknown, and the suggester takes the larger bump. So does an interface whose end names no instance,
 for that interface, and fits that name more than ``ENDPOINT_BUDGET`` instance poses in all, for every interface."""
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 from benchhand_contracts.models.project.part_schema import PartFile
+from benchhand_contracts.models.store.entities_schema import EntityKindSchema
 from pydantic import ValidationError
 
 from benchhand_core.kernel.scene import Instance, Matrix, SceneRefusedError, build_scene
 
-__all__ = ["ENDPOINT_BUDGET", "Fit", "Placements", "placements"]
+__all__ = ["ENDPOINT_BUDGET", "Fit", "Placements", "Sources", "placements"]
 
 ENDPOINT_BUDGET = 100_000
 """The most instance poses the interface ends of one version name in all, counted before any is gathered: past
 it, every fit is unknown and the suggester asks about each."""
 _ENVELOPE = frozenset({"schema", "key"})
+_READ_SCHEMAS = frozenset(schema.value for schema in EntityKindSchema)
+"""The schema ids the entity contract lists, the only ones whose fields are read."""
 _TABLES = {"subassembly": "subassembly", "occurrence": "occurrence", "kit_line": "kit"}
 _DIGITS = 6
 """A pose is compared rounded to 10⁻⁶ of a millimetre; two poses that straddle a rounding edge read as moved, which
@@ -141,8 +144,9 @@ class _Index:
 
 
 def _fields(document: dict[str, Any]) -> dict[str, Any] | None:
-    """The authored fields of an entity document; none for a document kept ``raw``."""
-    if "raw" in document:
+    """The authored fields of an entity document; none for a document kept ``raw``, or of a schema this benchhand
+    doesn't read, such as a later version, whose fields it can't take as its own."""
+    if "raw" in document or document.get("schema") not in _READ_SCHEMAS:
         return None
     return {name: value for name, value in document.items() if name not in _ENVELOPE}
 
@@ -198,3 +202,87 @@ def _relative(a: Pose, b: Pose) -> Pose:
         pose.extend(sum(rotation[row][k] * b[4 * k + col] for k in range(3)) for col in range(3))
         pose.append(sum(rotation[row][k] * offset[k] for k in range(3)))
     return tuple(round(value, _DIGITS) + 0.0 for value in pose)
+
+
+class Sources:
+    """Which entity documents can move an instance, on either of two versions, by their paths below ``entities/``,
+    so a reason of what a regroup moved is attributed to the changes that could cause it and not to an independent
+    one. An occurrence's instances move with its own document, its part's, each subassembly it nests in, and each
+    occurrence that places one of those, up to the top; an interface end names an occurrence and every one below
+    the subassembly it places, or every occurrence of a part. Built from the readable documents only: one kept
+    ``raw`` or of a schema this benchhand doesn't read makes every answer None, unknown."""
+
+    def __init__(self, sides: Iterable[Mapping[str, dict[str, Any]]]) -> None:
+        self._up: dict[str, set[str]] = {}
+        """A document: the documents it moves with, the subassembly it sits in and an occurrence's part."""
+        self._down: dict[str, set[str]] = {}
+        """A document: the documents that move with it, what sits in a subassembly and what an occurrence places."""
+        self._placers: dict[str, set[str]] = {}
+        """A subassembly document: the occurrences that place it."""
+        self._by_pn: dict[str, set[str]] = {}
+        self._ends: dict[str, list[Any]] = {}
+        self.known = all(self._read(path, doc) for documents in sides for path, doc in documents.items())
+
+    def _read(self, path: str, document: dict[str, Any]) -> bool:
+        kind = path.split("/", 1)[0]
+        if kind not in ("occurrence", "subassembly", "interface"):
+            return True
+        fields = _fields(document)
+        if fields is None:
+            return False
+        if kind == "interface":
+            self._ends.setdefault(_key(path, document), []).extend((fields.get("a"), fields.get("b")))
+            return True
+        if isinstance(parent := fields.get("parent"), str):
+            self._link(path, f"subassembly/{parent}.json")
+        if kind == "occurrence":
+            self._occurrence(path, fields)
+        return True
+
+    def _link(self, child: str, container: str) -> None:
+        self._up.setdefault(child, set()).add(container)
+        self._down.setdefault(container, set()).add(child)
+
+    def _occurrence(self, path: str, fields: Mapping[str, Any]) -> None:
+        if isinstance(sub := fields.get("sub"), str):
+            placed = f"subassembly/{sub}.json"
+            self._placers.setdefault(placed, set()).add(path)
+            self._down.setdefault(path, set()).add(placed)
+        if isinstance(pn := fields.get("pn"), str):
+            self._by_pn.setdefault(pn, set()).add(path)
+            self._up.setdefault(path, set()).add(f"part/{pn}.json")
+
+    def of_occurrence(self, ident: str) -> frozenset[str] | None:
+        """The documents that can move or change the role of an instance of the occurrence ``ident``."""
+        return frozenset(self._above({f"occurrence/{ident}.json"})) if self.known else None
+
+    def of_interface(self, key: str) -> frozenset[str] | None:
+        """The documents that can move an instance an end of the interface ``key`` names."""
+        if not self.known:
+            return None
+        named: set[str] = set()
+        for end in self._ends.get(key, ()):
+            occ = end.get("occ") if isinstance(end, dict) else None
+            if isinstance(occ, str):
+                named |= self._by_pn.get(occ, set()) | self._below(f"occurrence/{occ}.json")
+        return frozenset(self._above(named))
+
+    def _above(self, start: set[str]) -> set[str]:
+        """``start``, with what each of them moves with, up to the top."""
+        return _closure(start, lambda path: [*self._up.get(path, ()), *self._placers.get(path, ())])
+
+    def _below(self, occurrence: str) -> set[str]:
+        """``occurrence`` and every occurrence and subassembly that moves with it."""
+        return _closure({occurrence}, lambda path: self._down.get(path, ()))
+
+
+def _closure(start: Iterable[str], step: Callable[[str], Iterable[str]]) -> set[str]:
+    """``start`` and everything ``step`` reaches from it, each visited once, so a cycle ends."""
+    found: set[str] = set()
+    work = list(start)
+    while work:
+        path = work.pop()
+        if path not in found:
+            found.add(path)
+            work.extend(step(path))
+    return found

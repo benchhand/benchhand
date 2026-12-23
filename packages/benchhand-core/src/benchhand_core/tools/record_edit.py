@@ -24,20 +24,26 @@ checked, then written:
    (design-v8.7 §5, "Every mutator … refuses while ``<W>/intent`` exists"). Then what a save reads beside the file
    is checked against the project as it is, a bounded view of it: an assembly file with the rest of the assembly,
    whose files share one namespace of ids and one byte budget, and a ``benchhand.toml`` whose ``[build.inputs]``
-   name a new path with that path, which must be a file of the project. A finding the edit causes refuses it.
+   name a new path with that path, which must be a file of the project that capture's own rules make source
+   (:meth:`~benchhand_core.project.capture.SourceRules.named`), so no ``.DS_Store``. A finding the edit causes
+   refuses it. The write runs both checks again as its ``recheck``, once its plan is staged and the path classified
+   and before anything moves, so a checkout or a save of another assembly file in between refuses the edit too.
 4. *The write.* The one-path write (:func:`~benchhand_core.project.onepath.write_one_path`) replaces only a file
    that exists: it installs the new bytes when the file holds ``start``, keeps those bytes in a slot under
    ``.benchhand/recovered/``, and succeeds at once when the file already holds the new bytes, as a retry's does.
    Bytes other than ``start``, such as an editor's save since the read, are ``write.conflict``: the call is
    ``refused`` with ``record.read`` of the path as its next action, and the bytes stay. A file that is gone, when
    it is classified or when it would be moved aside, is ``record.missing``: ``record.edit`` creates no file, and
-   the agent's own editor creates a new one [C-29]. Every read of the write stops past ``TOML_CAP_BYTES``.
+   the agent's own editor creates a new one [C-29]. Nor does it make a folder of the path that was removed during
+   the write: that is ``record.missing`` too, and ``write.not_restored`` names the slot that keeps the bytes the
+   file held. Every read of the write stops past ``TOML_CAP_BYTES``.
 
 The project must be open in this worktree; one that isn't is the inspection's refusal, such as
 ``project.not_opened``, and nothing is written."""
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import stat
 import tomllib
@@ -54,6 +60,7 @@ from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.project.assembly import ASSEMBLY_DIR, assembly_sources, is_assembly_file
+from benchhand_core.project.capture import source_rules
 from benchhand_core.project.entities import Unrepresentable, derive_entities, is_project_file
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.load import DECISIONS_DIR
@@ -101,8 +108,6 @@ _CHANGED = (
     "benchhand.toml names another project, or the project lives elsewhere, than when this call opened it, so "
     "nothing was written; open the folder again with project.open"
 )
-_NOT_SOURCE = frozenset({".benchhand", ".git", "exports"})
-"""A path's first folders that a save never captures, so a ``[build.inputs]`` file there is never one."""
 
 
 def _error(findings: Sequence[Finding]) -> Envelope:
@@ -164,15 +169,20 @@ def _assembly(folder: Path, path: str, goal: bytes) -> list[Finding]:
 
 def _inputs(folder: Path, goal: bytes) -> list[Finding]:
     """``record.missing`` for each ``[build.inputs]`` entry of ``goal`` that names another path than the file on
-    disk does and no file of the project: a save captures each one, so it couldn't be saved."""
+    disk does and no file a save would capture: a save captures each one, so it couldn't be saved. Whether a save
+    captures a path is capture's own rule, :meth:`~benchhand_core.project.capture.SourceRules.named` under the
+    rules of ``goal``, which leaves out ``.benchhand/``, ``exports/``, ``.git`` and OS or editor junk."""
     now = read_bytes(folder, CONFIG_FILE)
     was = _input_table(b"" if isinstance(now, Refused) else now)
+    rules = source_rules(goal)
     found: list[Finding] = []
     for name, target in _input_table(goal).items():
-        if isinstance(target, str) and was.get(name) != target and not _a_project_file(folder, target):
+        if not isinstance(target, str) or was.get(name) == target:
+            continue
+        if not rules.named(target) or not _a_project_file(folder, target):
             message = (
-                f"build.inputs.{name} names {target}, which isn't a file of the project, so no version could be "
-                "saved with it and nothing was written"
+                f"build.inputs.{name} names {target}, which isn't a file of the project that a save captures, so "
+                "no version could be saved with it and nothing was written"
             )
             found.append(error(MISSING, CONFIG_FILE, message, subject=name, action=f"Add {target} first."))
     return found
@@ -189,13 +199,9 @@ def _input_table(data: bytes) -> Mapping[str, Any]:
 
 
 def _a_project_file(folder: Path, target: str) -> bool:
-    """Whether ``target`` names a file, or a link, that a save captures: below the project folder, reached with no
-    link followed, and outside ``.benchhand/``, ``.git/`` and ``exports/``."""
+    """Whether ``target``, a path capture's rules name, holds a file, or a link, below the project folder, reached
+    with no link followed, as a save reads it."""
     parts = PurePosixPath(target).parts
-    if not parts or target.startswith("/") or any(part in ("", ".", "..") for part in target.split("/")):
-        return False
-    if parts[0] in _NOT_SOURCE:
-        return False
     try:
         fd = open_folder_below(folder, parts[:-1])
     except (LinkedFolderError, OSError):
@@ -230,19 +236,31 @@ def _admitted(opened: Opened, store: Store) -> Finding | None:
     return None if pending is None else pending.model_copy(update={"severity": Severity.error})
 
 
+def _refusals(opened: Opened, store: Store, write: OnePathWrite) -> list[Finding]:
+    """What refuses ``write`` in the project as it is now: its admission again, then the edit against the files a
+    save reads beside it."""
+    if (refusal := _admitted(opened, store)) is not None:
+        return [refusal]
+    return _with_project(opened.folder, write.path, write.goal)
+
+
 def _written(opened: Opened, write: OnePathWrite) -> Envelope:
-    """Under the project's store lock: admit the project again, check the edit against it, then run ``write``."""
+    """Under the project's store lock: admit the project again and check the edit against it, then run ``write``,
+    which checks both once more after its plan is staged and the path classified, before anything moves, so a
+    checkout or an editor's save in between refuses it too."""
     store = find_store(opened.folder)
     if not isinstance(store, Store):
         raise RuntimeError(f"{opened.folder} is no longer in the repository it was opened in")
+
+    def recheck() -> Finding | None:
+        return next(iter(_refusals(opened, store, write)), None)
+
     try:
         with hold_store_lock(store.common_dir, opened.project_id):
             fault_point("edit.locked")
-            if (refusal := _admitted(opened, store)) is not None:
-                return _error([refusal])
-            if found := _with_project(opened.folder, write.path, write.goal):
+            if found := _refusals(opened, store, write):
                 return _error(found)
-            result = write_one_path(opened.folder, write)
+            result = write_one_path(opened.folder, dataclasses.replace(write, recheck=recheck))
     except StorageBusyError as busy:
         return _error([busy.finding()])
     return _answer(write, result)
@@ -261,7 +279,7 @@ def _answer(write: OnePathWrite, result: OnePathResult) -> Envelope:
             )
         )
     if result.missing:
-        return _error([error(MISSING, write.path, _GONE, action=_GONE_ACTION)])
+        return _error([error(MISSING, write.path, _GONE, action=_GONE_ACTION), *result.findings])
     if any(each.code == CONFLICT for each in result.findings):
         reread = EnvelopeNextAction(
             tool=READ,

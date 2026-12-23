@@ -514,3 +514,144 @@ def test_an_assembly_file_whose_name_no_file_system_holds_is_refused_not_failed(
 
     assert (result.status, codes(result)) == (EnvelopeStatus.error, ["save.invalid"])
     assert not (root / "assembly").exists()
+
+
+# The P1 regressions of the review of the first fixes (#1055).
+
+
+@pytest.mark.parametrize(
+    ("install", "point"), [("rename", "goal.renamed"), ("link", "goal.linked")], ids=["rename", "link"]
+)
+def test_a_file_deleted_after_a_kill_right_after_the_install_stays_deleted_on_the_reopen(
+    root: Path, monkeypatch: pytest.MonkeyPatch, install: str, point: str
+) -> None:
+    """The kill comes right after the rename or the link that installs the edit, before the ``installed`` marker;
+    the user then deletes the file. The reopen puts nothing back: the old bytes stay in their slot."""
+    if install == "link":
+        _no_rename(monkeypatch)
+    text, start = read(root, PART)
+    goal = text.replace(OLD, NEW)
+    _killed_edit(root, PART, start, goal, point)
+    assert (root / PART).read_text() == goal
+    (root / PART).unlink()
+
+    opened = _opened(open_project(root))
+
+    assert not (root / PART).exists()
+    assert text.encode() in recovered(root)
+    assert "write.conflict" not in [finding.code for finding in opened.findings]
+    assert _tmp_writes(root) == []
+
+
+def test_a_part_folder_removed_as_the_edit_checks_the_old_bytes_is_not_made_again(root: Path) -> None:
+    """``record.edit`` only replaces a file that exists: a folder removed after the file was moved aside isn't made
+    again, and the bytes the file held stay in the slot the reply names."""
+    text, start = read(root, PART)
+    folder = root / "parts/LMP-0004"
+
+    with fault_hook(_at("checked", lambda: shutil.rmtree(folder))):
+        result = edit(root, PART, start, text.replace(OLD, NEW))
+
+    assert (result.status, codes(result)) == (EnvelopeStatus.error, ["record.missing", "write.not_restored"])
+    assert ".benchhand/recovered/" in result.findings[1].message
+    assert not folder.exists()
+    assert text.encode() in recovered(root)
+    assert _tmp_writes(root) == []
+
+
+@pytest.mark.parametrize("point", ["checked", "displaced"], ids=["checked", "editor-wrote-into-the-slot"])
+def test_a_part_folder_removed_after_a_killed_edit_is_not_made_again_by_the_reopen(
+    root: Path, point: str
+) -> None:
+    """Killed with the file moved aside, then the part folder is removed. Before its check, an editor's write
+    through a descriptor it held makes the slot differ from start, which the reopen's check puts back: into no
+    folder it would make again."""
+    text, start = read(root, PART)
+    folder = root / "parts/LMP-0004"
+    held = os.open(root / PART, os.O_WRONLY | os.O_APPEND)
+    _killed_edit(root, PART, start, text.replace(OLD, NEW), point)
+    os.write(held, b"# an editor's note\n" if point == "displaced" else b"")
+    os.close(held)
+    shutil.rmtree(folder)
+
+    opened = _opened(open_project(root))
+
+    assert [finding.code for finding in opened.findings] == ["write.not_restored"]
+    assert not folder.exists()
+    kept = text.encode() + (b"# an editor's note\n" if point == "displaced" else b"")
+    assert kept in recovered(root)
+    assert _tmp_writes(root) == []
+
+
+def test_a_checkout_that_switches_the_project_after_the_plan_is_staged_is_project_changed(root: Path) -> None:
+    """The checkout comes after the admission under the lock, once the plan is staged; the write's recheck, before
+    anything moves, finds it."""
+    own = (root / "benchhand.toml").read_text()
+    [own_id] = [line for line in own.splitlines() if line.startswith("id = ")]
+    other = own.replace(own_id, f'id = "{new_ulid()}"')
+    (root / "benchhand.toml").write_text(other)
+    _opened(open_project(root))
+    (root / "benchhand.toml").write_text(own)
+    text, start = read(root, PART)
+    kept = recovered(root)
+
+    with fault_hook(_at("plan.synced", lambda: (root / "benchhand.toml").write_text(other))):
+        result = edit(root, PART, start, text.replace(OLD, NEW))
+
+    assert (result.status, codes(result)) == (EnvelopeStatus.error, ["project.changed"])
+    assert (root / PART).read_text() == text
+    assert recovered(root) == kept
+    assert _tmp_writes(root) == []
+
+
+def test_a_split_file_saved_with_the_same_id_after_the_plan_is_staged_refuses_the_edit(root: Path) -> None:
+    """Another split assembly file, saved once the edit's plan is staged, declares the occurrence the edit adds:
+    the write's recheck judges the assembly again before anything moves."""
+    (root / "assembly").mkdir()
+    (root / SPLIT).write_text(SPARE)
+    text, start = read(root, SPLIT)
+    added = '\n[occurrence.spare-two]\npn = "LMP-0001"\nparent = "base_sub"\n'
+    other = root / "assembly" / "more.toml"
+    kept = recovered(root)
+
+    with fault_hook(_at("plan.synced", lambda: other.write_text(added.lstrip()))):
+        result = edit(root, SPLIT, start, text + added)
+
+    assert result.status is EnvelopeStatus.error
+    [finding] = result.findings
+    named = f"{finding.path}: {finding.message}"
+    assert finding.code == "save.invalid"
+    assert SPLIT in named and "assembly/more.toml" in named
+    assert (root / SPLIT).read_text() == text
+    assert recovered(root) == kept
+    assert _tmp_writes(root) == []
+
+
+def test_a_build_input_naming_a_file_a_save_never_captures_is_record_missing(root: Path) -> None:
+    """``assets/.DS_Store`` is a file of the project folder, and capture's rules leave it out as OS junk, so no
+    save could hash it as an input."""
+    (root / "assets/.DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+    text, start = read(root, "benchhand.toml")
+
+    result = edit(
+        root,
+        "benchhand.toml",
+        start,
+        text.replace('font = "assets/fonts/base-engraving.ttf"', 'font = "assets/.DS_Store"'),
+    )
+
+    assert (result.status, codes(result)) == (EnvelopeStatus.error, ["record.missing"])
+    assert (result.findings[0].path, result.findings[0].subject) == ("benchhand.toml", "font")
+    assert (root / "benchhand.toml").read_text() == text
+
+
+def test_a_text_nested_past_the_depth_bound_is_refused_for_its_depth(root: Path) -> None:
+    """The depth is checked before the walk for values no version can hold, which copies a key path per level."""
+    text, start = read(root, PART)
+    deep = "x = " + "[" * 80 + f"{2**60}" + "]" * 80 + "\n"
+
+    result = edit(root, PART, start, text.replace("[parameters]\n", f"[parameters]\n{deep}", 1))
+
+    assert (result.status, codes(result)) == (EnvelopeStatus.error, ["record.schema"])
+    assert "deeper than 64 levels" in result.findings[0].message
+    assert (root / PART).read_text() == text

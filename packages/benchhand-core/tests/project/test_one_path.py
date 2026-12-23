@@ -505,10 +505,11 @@ def test_a_linked_goal_whose_name_an_editor_created_meanwhile_is_a_conflict_and_
     assert _tmp_writes(folder) == []
 
 
-def test_killed_between_keeping_a_linked_goal_and_linking_it_open_rolls_back_and_names_the_kept_goal(
+def test_killed_between_keeping_a_linked_goal_and_linking_it_open_leaves_the_path_empty_and_names_both_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The open can't tell whether the link happened, so the kept name stays, and the open names it."""
+    """The open can't tell whether the link happened and the user deleted the file since, so it puts nothing at the
+    path: write.not_restored names the slot that keeps start, and write.goal_kept the kept name."""
     folder = _project(tmp_path)
     _no_rename(monkeypatch)
     _killed_write(folder, "goal.retired", tmp_path / "signals")
@@ -517,10 +518,68 @@ def test_killed_between_keeping_a_linked_goal_and_linking_it_open_rolls_back_and
 
     [kept] = _kept_goals(folder)
     [slot] = _slots(folder)
-    assert _codes(opened.findings) == [("write.goal_kept", "info")]
-    assert opened.findings[0].path == kept.relative_to(folder).as_posix()
+    assert _codes(opened.findings) == [("write.not_restored", "warning"), ("write.goal_kept", "info")]
+    assert slot.relative_to(folder).as_posix() in opened.findings[0].message
+    assert opened.findings[1].path == kept.relative_to(folder).as_posix()
     assert kept.read_bytes() == GOAL
-    assert (folder / SPEC).read_bytes() == START
+    assert not (folder / SPEC).exists()
+    assert slot.read_bytes() == START
+    assert _tmp_writes(folder) == []
+
+
+@pytest.mark.parametrize(
+    ("install", "point"), [("rename", "goal.renamed"), ("link", "goal.linked")], ids=["rename", "link"]
+)
+def test_killed_right_after_the_goal_is_published_a_deletion_of_the_path_stands_on_the_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, install: str, point: str
+) -> None:
+    """A kill after the rename or the link that installs the goal, before the ``installed`` marker, then the user
+    deletes the file: the open links start back to nothing. The rename leaves no staged and no kept goal, so the
+    install is known; a link leaves a kept name either way, so the open says it left the path empty."""
+    folder = _project(tmp_path)
+    if install == "link":
+        _no_rename(monkeypatch)
+    _killed_write(folder, point, tmp_path / "signals")
+    assert (folder / SPEC).read_bytes() == GOAL
+    (folder / SPEC).unlink()
+
+    opened = _opened(open_project(folder))
+
+    [slot] = _slots(folder)
+    assert not (folder / SPEC).exists()
+    assert slot.read_bytes() == START
+    assert _codes(opened.findings) == (
+        [] if install == "rename" else [("write.not_restored", "warning"), ("write.goal_kept", "info")]
+    )
+    assert _tmp_writes(folder) == []
+
+
+def test_a_link_install_that_fails_gives_the_goal_its_staged_name_back_so_the_open_restores_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link to the path that fails other than for a name an editor took leaves the plan; the goal is staged again,
+    so the open knows that nothing was installed and links start back."""
+    folder = _project(tmp_path)
+    _no_rename(monkeypatch)
+    real = os.link
+    retired: list[str] = []
+
+    def link(src: object, dst: object, **kwargs: object) -> None:
+        if retired:  # the first link after the goal's staged name went: the one to the path
+            retired.clear()
+            raise OSError(errno.EIO, "Input/output error")
+        real(src, dst, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "link", link)
+    with fault_hook(lambda point: retired.append(point) if point == "goal.retired" else None):
+        with pytest.raises(OSError, match="Input/output"):
+            _write(folder)
+    monkeypatch.setattr(os, "link", real)
+
+    opened = _opened(open_project(folder))
+
+    [slot] = _slots(folder)
+    assert (opened.findings, _kept_goals(folder)) == ((), [])
     assert os.path.samefile(folder / SPEC, slot)
     assert _tmp_writes(folder) == []
 

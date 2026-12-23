@@ -19,6 +19,7 @@ CODES: Mapping[str, str] = {
     "write.goal_kept": "the file system has no no-replace rename, so a write kept its new file under a second name under .benchhand/recovered/, which benchhand never removes",
     "write.interrupted": "a write plan was interrupted in this worktree; it is finished with --resume or --abort, and nothing else writes until then",
     "write.not_interrupted": "no write plan is interrupted in this worktree, so there is nothing to replay",
+    "write.not_restored": "a path a write replaces is empty, and benchhand can't tell that a user didn't empty it or remove its folder, so it puts nothing there; the bytes the path held are kept in a slot under .benchhand/recovered/",
     "write.path_outside": "a folder on the way to a path a write moves, .benchhand/recovered/ included, is a link or not a folder, so the write could leave the project, and nothing moved there",
     "write.plan_too_large": "a write plan's intent would be larger than benchhand reads back, so it wasn't started, and nothing moved",
     "write.record_invalid": "benchhand's record of a write, a plan.json, an intent, a stored reply or a slot record, can't be read or breaks its shape, so nothing was changed",

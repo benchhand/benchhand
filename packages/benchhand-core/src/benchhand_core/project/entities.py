@@ -68,6 +68,7 @@ from benchhand_core.project.load import (
     load_materials,
     load_part,
     load_requirements,
+    too_deep_finding,
 )
 from benchhand_core.project.read import TOML_CAP_BYTES, decode, read_text, too_large_finding
 from benchhand_core.project.settings import CONFIG_FILE, load_project_settings
@@ -403,8 +404,9 @@ def _with_ids(value: Any, *names: str) -> bool:
 
 def _preflight(path: str, data: bytes) -> tuple[list[Finding], dict[str, Any] | None]:
     """The project file ``path`` parsed from its captured bytes, with a ``save.invalid`` finding for a parse error
-    or for each value RFC 8785 can't hold, and ``record.too_large`` for one past the cap, before a byte of it is
-    copied anywhere. A file the loader refuses before it parses, empty or a decision with no front matter, is the
+    or for each value RFC 8785 can't hold, ``record.too_large`` for one past the cap, before a byte of it is
+    copied anywhere, and its loader's ``record.schema`` for one nested past ``MAX_DEPTH``, before any walk of it
+    copies a key path per level. A file the loader refuses before it parses, empty or a decision with no front matter, is the
     loader's to name."""
     if len(data) > TOML_CAP_BYTES:
         return [too_large_finding(path)], None
@@ -422,6 +424,8 @@ def _preflight(path: str, data: bytes) -> tuple[list[Finding], dict[str, Any] | 
     parsed = parse_toml(path, text, line_offset=offset)
     if isinstance(parsed, Finding):
         return [parsed], None
+    if depth_over(parsed, MAX_DEPTH) > MAX_DEPTH:  # before any walk that copies a key path per level
+        return [too_deep_finding(path)], None
     return _domain_findings(path, text, offset, parsed), parsed
 
 
@@ -430,9 +434,7 @@ def _domain_findings(path: str, text: str, offset: int, parsed: dict[str, Any]) 
     out_of_domain = _out_of_domain(parsed)
     if not out_of_domain:
         return []
-    # A document nested past MAX_DEPTH isn't indexed for lines, as its loader doesn't: the index of a deep header
-    # grows with the square of its depth.
-    positions = {} if depth_over(parsed, MAX_DEPTH) > MAX_DEPTH else key_positions(text)
+    positions = key_positions(text)
     return [
         error(
             SAVE_INVALID,
