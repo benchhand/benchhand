@@ -120,6 +120,27 @@ def test_a_mount_the_reply_doesnt_measure_is_unknown_never_a_pass(row: KernelMou
     assert "isn't measured" in result.message
 
 
+def test_a_joint_the_reply_measures_twice_is_unknown_never_the_last_row() -> None:
+    """Two rows for one joint: the second would pass, and the first fails. Neither is the one to trust."""
+    rows = [measure(1.0, 0.0), measure(0.0, 0.0)]
+    for ordered in (rows, rows[::-1]):
+        (result,) = mount_results([MOUNT], ordered, INSTANCES)
+        assert (result.status, result.reason) == (CheckResultStatus.unknown, UNMEASURED)
+        assert "measures it twice" in result.message
+
+
+def test_a_row_of_another_point_is_unknown_though_its_joint_and_distances_match() -> None:
+    row = measure(0.0, 0.0, world_mm=[3.935, 0.0, 22.5])
+    (result,) = mount_results([MOUNT], [row], INSTANCES)
+    assert (result.status, result.reason) == (CheckResultStatus.unknown, UNMEASURED)
+    assert "another point" in result.message
+
+
+def test_a_row_whose_world_point_is_the_mount_point_to_rounding_is_read() -> None:
+    row = measure(0.0, 0.0, world_mm=[3.935 + 1e-9, 0.0, 21.5])
+    assert judged(row).status is CheckResultStatus.pass_
+
+
 def test_each_mount_gets_its_own_result_in_order() -> None:
     other = Mount("j-008", "head", "head-bushing", (360.0, 0.0, 40.0))
     row = measure(0.0, 0.0)

@@ -14,15 +14,23 @@ radius of 2.5 and runs from z 2 to 12, two above the block. Its outer wall is th
 
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 from _builds import SUITE
+from benchhand_contracts.models.project.assembly_schema import ProjectRole
+from benchhand_contracts.models.provider.protocol_schema import KernelMountMeasure
+from benchhand_core.checks.mount import OFF_CONTACT, Mount, mount_results
+from benchhand_core.kernel.scene import Instance
 from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
 from benchhand_core.providers.manifests import load_manifest
+from benchhand_kernel import measure
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
 from test_inspect import IDENTITY, MANIFESTS, World, box
 
 BLOCK, SLEEVE = "TST-0001", "TST-0002"
@@ -78,9 +86,9 @@ def _distances(found: dict[str, Any]) -> tuple[float, float]:
     return found["parent"]["distance_mm"], found["child"]["distance_mm"]
 
 
-def test_a_point_on_the_seat_is_on_both_solids_through_the_real_host(world: World) -> None:
-    """The real host starts the provider from its manifest and negotiates with its own ``initialize``."""
-    request = _request(world, [SEAT_R, 0.0, 6.0])
+def _through_the_host(world: World, request: dict[str, Any]) -> Any:
+    """``request`` through the real host: it starts the provider from its manifest and negotiates with its own
+    ``initialize``. The hook's outcome."""
     out = world.out_path("unused").parent
     world.runs += 1
     manifest = load_manifest(MANIFESTS / f"kernel-{SUITE}.toml")
@@ -90,9 +98,13 @@ def test_a_point_on_the_seat_is_on_both_solids_through_the_real_host(world: Worl
     assert not isinstance(connection, ProviderFailure), connection
     try:
         params = {"projectRoot": str(world.project), "outDir": str(out), "input": request}
-        outcome = call_hook([connection], HookRequest("kernel", "inspect", params)).result(timeout=300)
+        return call_hook([connection], HookRequest("kernel", "inspect", params)).result(timeout=300)
     finally:
         connection.close()
+
+
+def test_a_point_on_the_seat_is_on_both_solids_through_the_real_host(world: World) -> None:
+    outcome = _through_the_host(world, _request(world, [SEAT_R, 0.0, 6.0]))
     assert outcome.failure is None, outcome.failure
     assert outcome.coverage == "pass"
     assert outcome.result is not None
@@ -163,6 +175,48 @@ def _bad_placement(request: dict[str, Any]) -> None:
     request["occurrences"][0]["placement"] = [*IDENTITY[:12], 0.0, 0.0, 0.0, 2.0]
 
 
+def _shear(request: dict[str, Any]) -> None:
+    request["occurrences"][1]["placement"] = [1.0, 0.5, 0.0, 0.0, *IDENTITY[4:]]
+
+
+def _mirror(request: dict[str, Any]) -> None:
+    request["occurrences"][0]["placement"] = [-1.0, *IDENTITY[1:]]
+
+
+def _far_translation(request: dict[str, Any]) -> None:
+    request["occurrences"][1]["placement"] = _at(1.7e308, 0.0, 0.0)
+
+
+def _far_point(request: dict[str, Any]) -> None:
+    request["mounts"][0]["point"] = [1.7e308, -1.7e308, 0.0]
+
+
+_C, _S = math.cos(math.pi / 4), math.sin(math.pi / 4)
+
+
+def _turned_far_point(request: dict[str, Any]) -> None:
+    """A finite point that a 45 degree turn about z carries past the largest float: infinity before OCCT."""
+    request["occurrences"][0]["placement"] = [
+        _C,
+        -_S,
+        0.0,
+        0.0,
+        _S,
+        _C,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    ]
+    _far_point(request)
+
+
 @pytest.mark.parametrize(
     ("break_it", "named"),
     [
@@ -171,6 +225,11 @@ def _bad_placement(request: dict[str, Any]) -> None:
         (_joint_twice, "a joint twice"),
         (_occurrence_twice, "an occurrence twice"),
         (_bad_placement, "placement of base"),
+        (_shear, "placement of base-bushing"),
+        (_mirror, "placement of base"),
+        (_far_translation, "placement of base-bushing isn't within"),
+        (_far_point, "mount point of j-007 isn't within"),
+        (_turned_far_point, "mount point of j-007 isn't within"),
     ],
 )
 def test_a_request_the_kernel_cant_answer_is_refused_never_answered_in_part(
@@ -198,3 +257,105 @@ def test_both_kernels_serve_it(world: World) -> None:
     output = world.inspect(_request(world, [SEAT_R, 0.0, 6.0])).result["output"]
     assert output["kernel"]["name"] == SUITE
     assert Path(world.project).exists()
+
+
+def _sheet() -> Any:
+    """The loose face of the inspect suite's planar sheet: 10 x 10 in the plane z 0, and no solid."""
+    return BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 0, 10, 0, 10).Face()
+
+
+def _pair(world: World, parent: Any, child: Any, point: list[float]) -> dict[str, Any]:
+    """A request for one mount of ``j-1``, both parts placed at the identity."""
+    return {
+        "operation": "mount_distance",
+        "geometry": [world.part("TST-0101", parent), world.part("TST-0102", child)],
+        "occurrences": [
+            {"occurrence": "a", "pn": "TST-0101", "placement": IDENTITY},
+            {"occurrence": "b", "pn": "TST-0102", "placement": IDENTITY},
+        ],
+        "mounts": [{"joint": "j-1", "parent": "a", "child": "b", "point": point}],
+    }
+
+
+def _refused(world: World, request: dict[str, Any]) -> dict[str, Any]:
+    output = world.inspect(request).result["output"]
+    assert output["operation"] == "mount_distance"
+    assert output["invalid"]["code"] == "kernel.query_invalid"
+    assert "values" not in output
+    return output["invalid"]
+
+
+def test_a_loose_face_is_no_boundary_of_a_solid_and_a_side_with_no_solid_is_refused(world: World) -> None:
+    """The parent is a planar sheet and the child a box whose bottom face lies on the sheet's plane: the point (5, 5, 0)
+    is on the sheet's face and the box's, and the old operation read both as 0."""
+    slab = box((0, 0, 0), (10, 10, 5))
+    loose_parent = _refused(world, _pair(world, _sheet(), slab, [5.0, 5.0, 0.0]))
+    assert loose_parent["message"] == "a: the shape holds no solid to measure to"
+    loose_child = _refused(world, _pair(world, slab, _sheet(), [5.0, 5.0, 0.0]))
+    assert loose_child["message"] == "b: the shape holds no solid to measure to"
+
+
+def test_the_boundary_of_a_side_is_its_solids_and_a_loose_face_beside_them_gets_no_credit(
+    world: World,
+) -> None:
+    """A parent compound of the same loose face and a solid 10 mm above it: the point on the loose face is 10 mm from
+    the solid, and the host's check reads it off contact."""
+    parent = measure.compound([_sheet(), box((0, 0, 10), (10, 10, 10))])
+    request = _pair(world, parent, box((0, 0, -5), (10, 10, 5)), [5.0, 5.0, 0.0])
+    (found,) = world.values(request)["mounts"]
+    assert _distances(found) == pytest.approx((10.0, 0.0), abs=1e-9)
+    (result,) = mount_results(
+        [Mount("j-1", "a", "b", (5.0, 5.0, 0.0))],
+        [KernelMountMeasure.model_validate(found)],
+        [
+            Instance("a", "TST-0101", ProjectRole.product, tuple(IDENTITY)),
+            Instance("b", "TST-0102", ProjectRole.product, tuple(IDENTITY)),
+        ],
+    )
+    assert result.reason == OFF_CONTACT
+    assert result.report is not None
+    assert result.report["missed"] == ["TST-0101"]
+
+
+def _shifted(x: float) -> list[float]:
+    return _at(x, 0.0, 0.0)
+
+
+@pytest.mark.parametrize("shift", [0.0, 10.0], ids=["identity", "both moved by 10 mm"])
+def test_a_common_translation_neither_rescues_nor_costs_a_point_at_the_tolerance_edge(
+    world: World, shift: float
+) -> None:
+    """Touching boxes meet in the plane x 0 of the parent's frame. A point 0.01 mm from it is within the tolerance; one
+    a ulp past is not, whatever the two are moved by together: the kernel measures in the parent's frame, where the
+    placement is not rounded into the point. Through the real host, judged by the host's check."""
+    edge, past = 0.01, math.nextafter(0.01, math.inf)
+    request = {
+        "operation": "mount_distance",
+        "geometry": [
+            world.part("TST-0101", box((-1, 0, 0), (1, 1, 1))),
+            world.part("TST-0102", box((0, 0, 0), (1, 1, 1))),
+        ],
+        "occurrences": [
+            {"occurrence": "a", "pn": "TST-0101", "placement": _shifted(shift)},
+            {"occurrence": "b", "pn": "TST-0102", "placement": _shifted(shift)},
+        ],
+        "mounts": [
+            {"joint": "j-1", "parent": "a", "child": "b", "point": [edge, 0.5, 0.5]},
+            {"joint": "j-2", "parent": "a", "child": "b", "point": [past, 0.5, 0.5]},
+        ],
+    }
+    outcome = _through_the_host(world, request)
+    assert outcome.failure is None, outcome.failure
+    assert outcome.result is not None
+    rows = outcome.result["output"]["values"]["mounts"]
+    instances = [
+        Instance("a", "TST-0101", ProjectRole.product, tuple(_shifted(shift))),
+        Instance("b", "TST-0102", ProjectRole.product, tuple(_shifted(shift))),
+    ]
+    mounts = [Mount("j-1", "a", "b", (edge, 0.5, 0.5)), Mount("j-2", "a", "b", (past, 0.5, 0.5))]
+    inside, outside = mount_results(
+        mounts, [KernelMountMeasure.model_validate(each) for each in rows], instances
+    )
+    assert (inside.status.value, inside.reason) == ("pass", None)
+    assert (outside.status.value, outside.reason) == ("fail", OFF_CONTACT)
+    assert rows[1]["world_mm"][0] == pytest.approx(shift + past)

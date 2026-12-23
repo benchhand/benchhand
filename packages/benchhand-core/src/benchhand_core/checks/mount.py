@@ -11,8 +11,9 @@ is mounted. The check passes when the point lies on the boundary of the parent's
 the kernel's ``mount_distance``, exact to each side's nearest face. The check establishes no quantity, and it judges
 only the declared point: the bore, shank and contact patch of the prototype's #341 are not ported.
 
-Fail closed. A mount the reply doesn't measure, or measures with an occurrence or a part number other than the one the
-joint names, or with a distance that isn't a finite number, is ``unknown`` with ``mount.unmeasured``. A joint with no
+Fail closed. A mount the reply doesn't measure, or measures twice, or measures with an occurrence or a part number other
+than the one the joint names, at a world point other than the mount point through the parent's placement, or with a
+distance that isn't a finite number, is ``unknown`` with ``mount.unmeasured``. A joint with no
 mount gets no result. ``distance <= TOLERANCE_MM`` passes: the figure is the kernel's exact one, so a point exactly the
 tolerance away is within it.
 
@@ -49,6 +50,8 @@ __all__ = [
 CHECK: Final = "mount"
 OFF_CONTACT: Final = "mount.off_contact"
 UNMEASURED: Final = "mount.unmeasured"
+WORLD_TOLERANCE_MM: Final = 1e-6
+"""How far the reply's world point may differ from the one the host computes: only the rounding of the arithmetic."""
 TOLERANCE_MM: Final = 0.01
 """How far a mount point may be from each solid's boundary and still lie on it (design-v8.7 §2, O28)."""
 
@@ -116,6 +119,32 @@ def _named(side: KernelMountSide, path: str, instances: Mapping[str, Instance]) 
     )
 
 
+def _world(mount: Mount, instances: Mapping[str, Instance]) -> list[float] | None:
+    """The mount point through its parent's placement, in mm, or None when the parent isn't in the scene."""
+    parent = instances.get(mount.parent)
+    if parent is None or len(parent.placement) != 16:
+        return None
+    matrix = parent.placement
+    return [
+        sum(matrix[4 * row + column] * mount.point[column] for column in range(3)) + matrix[4 * row + 3]
+        for row in range(3)
+    ]
+
+
+def _at_point(row: KernelMountMeasure, mount: Mount, instances: Mapping[str, Instance]) -> bool:
+    """Whether the row measured the requested point: its world point is the mount point through the parent's
+    placement."""
+    world = _world(mount, instances)
+    return (
+        world is not None
+        and len(row.world_mm) == 3
+        and all(
+            math.isclose(got, want, rel_tol=1e-9, abs_tol=WORLD_TOLERANCE_MM)
+            for got, want in zip(row.world_mm, world, strict=True)
+        )
+    )
+
+
 def _side(side: KernelMountSide) -> dict[str, Any]:
     return {"occurrence": side.occurrence, "pn": side.pn, "distance_mm": side.distance_mm}
 
@@ -174,18 +203,24 @@ def mount_results(
     """One ``mount`` result for each of ``mounts``, in order, judged against the kernel's ``measures`` and the scene's
     ``instances``. A mount the reply holds no row for, or holds a row that doesn't match, is unknown."""
     placed = {each.path: each for each in instances}
-    rows = {each.joint: each for each in measures}
+    rows: dict[str, KernelMountMeasure | None] = {}
+    for each in measures:
+        rows[each.joint] = None if each.joint in rows else each  # a joint measured twice has no row to trust
     found = []
     for mount in mounts:
         row = rows.get(mount.joint)
-        if row is None:
+        if mount.joint not in rows:
             found.append(_unmeasured(mount, "the kernel's reply has no measurement of it"))
+        elif row is None:
+            found.append(_unmeasured(mount, "the kernel's reply measures it twice"))
         elif not (_named(row.parent, mount.parent, placed) and _named(row.child, mount.child, placed)):
             found.append(
                 _unmeasured(
                     mount, "the kernel's measurement names another occurrence or part, or no finite distance"
                 )
             )
+        elif not _at_point(row, mount, placed):
+            found.append(_unmeasured(mount, "the kernel's measurement is of another point"))
         else:
             found.append(_judged(mount, row))
     return found
