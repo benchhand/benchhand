@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/machine.list.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineListInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of machine.list: none",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {}
+  ]
+}

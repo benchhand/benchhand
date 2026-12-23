@@ -273,6 +273,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | Contract |
 |---|
 | [`server/contracts-describe`](server/contracts-describe.md) |
+| [`server/machine-tools`](server/machine-tools.md) |
 | [`server/project-open`](server/project-open.md) |
 
 ### `solver`
@@ -288,6 +289,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`store/entities`](store/entities.md) |
 | [`store/features`](store/features.md) |
 | [`store/location`](store/location.md) |
+| [`store/machine-snapshot`](store/machine-snapshot.md) |
 | [`store/manifest`](store/manifest.md) |
 | [`store/one-path-plan`](store/one-path-plan.md) |
 | [`store/slot-check`](store/slot-check.md) |

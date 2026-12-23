@@ -1,0 +1,432 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/server/machine-tools.schema.json",
+  "title": "benchhand machine.new arguments, provisional",
+  "description": "Provisional: the arguments of machine.new, which adds a machine to the user's library (design-v8.7 §7). process names the process plugin, id the machine's id in the library, and fields the values known so far, any subset of the machine's fields. The root carries the machineNewTool descriptor, and the payload is MachineNewPayload. A call that leaves a required field out is refused with the missing fields and writes nothing",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "process",
+    "id"
+  ],
+  "properties": {
+    "process": {
+      "const": "fdm"
+    },
+    "id": {
+      "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
+    },
+    "fields": {
+      "$ref": "../process/fdm.schema.json#/$defs/FdmMachineOverride"
+    }
+  },
+  "examples": [
+    {
+      "process": "fdm",
+      "id": "h2d",
+      "fields": {
+        "build_volume_mm": [
+          325,
+          320,
+          325
+        ],
+        "nozzle_mm": [
+          0.4
+        ],
+        "hotend_max_c": 350
+      }
+    },
+    {
+      "process": "fdm",
+      "id": "h2d"
+    }
+  ],
+  "$defs": {
+    "MachineEditInput": {
+      "description": "The arguments of machine.edit: the machine's id and the fields to set. A field is set to the value given, and the machine that results must be complete and valid",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "fields"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
+        },
+        "fields": {
+          "$ref": "../process/fdm.schema.json#/$defs/FdmMachineOverride"
+        }
+      },
+      "examples": [
+        {
+          "id": "h2d",
+          "fields": {
+            "bed_max_c": 120
+          }
+        }
+      ]
+    },
+    "MachineListInput": {
+      "description": "The arguments of machine.list: none",
+      "type": "object",
+      "additionalProperties": false,
+      "examples": [
+        {}
+      ]
+    },
+    "MachineShowInput": {
+      "description": "The arguments of machine.show: the machine's id, or the process whose machine in use is shown",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The machine to show; absent shows the machine the project uses for process",
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
+        },
+        "process": {
+          "description": "The process whose machine the project uses, when no id is given; fdm when absent",
+          "const": "fdm"
+        }
+      },
+      "examples": [
+        {},
+        {
+          "id": "h2d"
+        }
+      ]
+    },
+    "MachineMissingField": {
+      "description": "One field that a machine.new call left out: its name, its type, its unit when it has one, what it means and an example value",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "type",
+        "help",
+        "example"
+      ],
+      "properties": {
+        "field": {
+          "description": "The field's name",
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "description": "The field's type: number, integer, boolean, string or a list of one",
+          "type": "string",
+          "minLength": 1
+        },
+        "unit": {
+          "description": "The unit of a number, such as mm or degC; absent for a field with none",
+          "type": "string"
+        },
+        "help": {
+          "description": "What the field means and where to read it",
+          "type": "string",
+          "minLength": 1
+        },
+        "example": {
+          "description": "A value that the field accepts"
+        }
+      },
+      "examples": [
+        {
+          "field": "hotend_max_c",
+          "type": "number",
+          "unit": "degC",
+          "help": "The hotend's highest temperature, from the vendor's spec sheet",
+          "example": 350
+        }
+      ]
+    },
+    "MachineNewPayload": {
+      "description": "What machine.new returns: the machine's id and process, whether it was written, and the machine that was written, or the required fields still missing. A written call has the machine and no missing field; a refused one has missing fields, or none when the id is taken or the machine is invalid, and no machine",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "process",
+        "written",
+        "missing"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
+        },
+        "process": {
+          "const": "fdm"
+        },
+        "written": {
+          "type": "boolean"
+        },
+        "machine": {
+          "$ref": "../process/fdm.schema.json#/$defs/FdmMachine"
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MachineMissingField"
+          }
+        }
+      },
+      "examples": [
+        {
+          "id": "h2d",
+          "process": "fdm",
+          "written": false,
+          "missing": [
+            {
+              "field": "hotend_max_c",
+              "type": "number",
+              "unit": "degC",
+              "help": "The hotend's highest temperature, from the vendor's spec sheet",
+              "example": 350
+            }
+          ]
+        },
+        {
+          "id": "h2d",
+          "process": "fdm",
+          "written": true,
+          "machine": {
+            "process": "fdm",
+            "build_volume_mm": [
+              325,
+              320,
+              325
+            ],
+            "nozzle_mm": [
+              0.4
+            ],
+            "hotend_max_c": 350
+          },
+          "missing": []
+        }
+      ]
+    },
+    "MachineEditPayload": {
+      "description": "What machine.edit returns: the machine as it is now, and the names of the fields the call set",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "process",
+        "machine",
+        "changed"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
+        },
+        "process": {
+          "const": "fdm"
+        },
+        "machine": {
+          "$ref": "../process/fdm.schema.json#/$defs/FdmMachine"
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "examples": [
+        {
+          "id": "h2d",
+          "process": "fdm",
+          "machine": {
+            "process": "fdm",
+            "build_volume_mm": [
+              325,
+              320,
+              325
+            ],
+            "nozzle_mm": [
+              0.4
+            ],
+            "hotend_max_c": 350,
+            "bed_max_c": 120
+          },
+          "changed": [
+            "bed_max_c"
+          ]
+        }
+      ]
+    },
+    "MachineEntry": {
+      "description": "One machine of the library or of the project's machines.toml. calibrated is whether it holds measured values",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "process",
+        "calibrated"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
+        },
+        "process": {
+          "const": "fdm"
+        },
+        "calibrated": {
+          "type": "boolean"
+        }
+      },
+      "examples": [
+        {
+          "id": "h2d",
+          "process": "fdm",
+          "calibrated": false
+        }
+      ]
+    },
+    "MachineInUse": {
+      "description": "The machine a project uses for a process: its id, and whether it resolves to a complete machine",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "process",
+        "id",
+        "resolved"
+      ],
+      "properties": {
+        "process": {
+          "const": "fdm"
+        },
+        "id": {
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
+        },
+        "resolved": {
+          "type": "boolean"
+        }
+      },
+      "examples": [
+        {
+          "process": "fdm",
+          "id": "h2d",
+          "resolved": true
+        }
+      ]
+    },
+    "MachineListPayload": {
+      "description": "What machine.list returns: the library's machines, the ids of the project's overrides, the machine each process uses, and the ids of the machines with no calibrated values",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "library",
+        "project",
+        "in_use",
+        "uncalibrated"
+      ],
+      "properties": {
+        "library": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MachineEntry"
+          }
+        },
+        "project": {
+          "description": "The ids that the project's machines.toml holds, in file order",
+          "type": "array",
+          "items": {
+            "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
+          }
+        },
+        "in_use": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MachineInUse"
+          }
+        },
+        "uncalibrated": {
+          "type": "array",
+          "items": {
+            "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
+          }
+        }
+      },
+      "examples": [
+        {
+          "library": [
+            {
+              "id": "h2d",
+              "process": "fdm",
+              "calibrated": false
+            }
+          ],
+          "project": [
+            "h2d"
+          ],
+          "in_use": [
+            {
+              "process": "fdm",
+              "id": "h2d",
+              "resolved": true
+            }
+          ],
+          "uncalibrated": [
+            "h2d"
+          ]
+        }
+      ]
+    },
+    "MachineShowPayload": {
+      "description": "What machine.show returns: the machine merged from the library and the project's override, and the source of each of its fields",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "process",
+        "machine",
+        "provenance"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
+        },
+        "process": {
+          "const": "fdm"
+        },
+        "machine": {
+          "$ref": "../process/fdm.schema.json#/$defs/FdmMachine"
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineSource"
+          }
+        }
+      },
+      "examples": [
+        {
+          "id": "h2d",
+          "process": "fdm",
+          "machine": {
+            "process": "fdm",
+            "build_volume_mm": [
+              325,
+              320,
+              325
+            ],
+            "nozzle_mm": [
+              0.4,
+              0.6
+            ],
+            "hotend_max_c": 350
+          },
+          "provenance": {
+            "process": "library",
+            "build_volume_mm": "library",
+            "nozzle_mm": "project",
+            "hotend_max_c": "library"
+          }
+        }
+      ]
+    }
+  }
+}

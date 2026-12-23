@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/machine-snapshot.schema.json",
+  "title": "MachineSnapshot",
+  "description": "Provisional: the resolved FDM machine of one version, benchhand.machine.fdm/1. id is the machine's id in the library and in machines.toml. machine holds the merged field values, a complete FdmMachine. provenance names where each field's value came from: the library entry or the project's machines.toml override. A key is a field's name, or for a field of the calibrated table calibrated.<field>, and a field the machine omits has no key. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §7)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "id",
+    "process",
+    "machine",
+    "provenance"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.machine.fdm/1"
+    },
+    "id": {
+      "$ref": "#/$defs/MachineName"
+    },
+    "process": {
+      "const": "fdm"
+    },
+    "machine": {
+      "$ref": "../process/fdm.schema.json#/$defs/FdmMachine"
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/MachineSource"
+      }
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.machine.fdm/1",
+      "id": "h2d",
+      "process": "fdm",
+      "machine": {
+        "process": "fdm",
+        "build_volume_mm": [
+          325,
+          320,
+          325
+        ],
+        "nozzle_mm": [
+          0.4,
+          0.6
+        ],
+        "hotend_max_c": 350,
+        "bed_max_c": 120
+      },
+      "provenance": {
+        "process": "library",
+        "build_volume_mm": "library",
+        "nozzle_mm": "project",
+        "hotend_max_c": "library",
+        "bed_max_c": "library"
+      }
+    }
+  ],
+  "$defs": {
+    "MachineName": {
+      "description": "A machine's id: lower case letters, digits, _ and -, starting with a letter or digit",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "MachineSource": {
+      "description": "Where a field's value came from: the user's machine library, or the project's machines.toml",
+      "enum": [
+        "library",
+        "project"
+      ]
+    }
+  }
+}

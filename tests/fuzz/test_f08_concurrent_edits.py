@@ -67,6 +67,16 @@ pytestmark = pytest.mark.fuzz
 WRITE_TOOLS = sorted(name for name, entry in ENTRIES.items() if entry["descriptor"]["access"] == "write")
 SNAPSHOT_MOVED = "recheck.snapshot_moved"
 UNSEEDED = {
+    "machine.edit": (
+        "it writes the user's machine library, outside the project, and the worker's host has no home folder, so the "
+        "call ends in machine.library_unavailable before any write; the editor-save orderings run on the library in "
+        "packages/benchhand-core/tests/machines"
+    ),
+    "machine.new": (
+        "it writes the user's machine library, outside the project, and the worker's host has no home folder, so the "
+        "call ends in machine.library_unavailable before any write; the editor-save orderings run on the library in "
+        "packages/benchhand-core/tests/machines"
+    ),
     "project.record_profile": (
         "the tool is bound (bhn-6bia) but its F8 fixture isn't written: its scripted orderings need one run of the "
         "fuzz suite to fix the files it writes"
