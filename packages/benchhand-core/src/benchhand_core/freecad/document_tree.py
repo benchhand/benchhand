@@ -23,7 +23,10 @@ provider's readback job reports ``CadAppDocumentExportOutput``, and this module 
   one solid is ``<PN> solid``, and several are ``<PN> solid 1`` to ``<PN> solid <n>``. Each solid's ``Placement`` in
   its App::Part is its pose in the STEP, in the order of the STEP's solids, as the caller measured it of the STEP; a
   part whose poses the caller doesn't give has its solids at the identity, where a STEP that the kernel writes puts
-  them (each solid in part coordinates as written), so a solid moved inside its App::Part reads as a mismatch;
+  them (each solid in part coordinates as written), so a solid moved inside its App::Part reads as a mismatch. Each
+  solid also has the bounding box that the caller measured of it in the STEP, which a translation baked into the
+  document's geometry moves although its ``Placement`` stays at the identity and its volume is the same; a part whose
+  boxes the caller doesn't give has solids with no expected box, which a readback that reports one never equals;
 - one ``App::Link`` labelled with its id for each occurrence, in the Assembly of its ``parent``, linked to its part's
   ``App::Part`` or its subassembly's Assembly definition, never to an instance, with the placement of its ``at`` and
   ``rot`` as a 4×4 row-major matrix in mm, the same shape as the placement of an ``ExportTreeLeaf`` (spec 016). Each
@@ -69,17 +72,26 @@ Poses = Mapping[str, Sequence[Sequence[float]]]
 """Each part's solids' poses in its STEP, by part number: a 4×4 row-major matrix for each solid, in the STEP's order."""
 
 
+Bounds = Mapping[str, Sequence[Sequence[float]]]
+"""Each part's solids' bounding boxes in its STEP, by part number: ``[xmin, ymin, zmin, xmax, ymax, zmax]`` in mm for
+each solid, in the STEP's order and in the part's frame."""
+
+
 def expected_document_tree(
-    scene: CadAppDocumentExportInput, solids: Mapping[str, int], poses: Poses | None = None
+    scene: CadAppDocumentExportInput,
+    solids: Mapping[str, int],
+    poses: Poses | None = None,
+    bounds: Bounds | None = None,
 ) -> CadAppDocumentExportOutput:
     """The tree that the document of ``scene`` reads back as, for parts of ``solids[pn]`` solids each (their
     ``PartBuildMetrics.solids``), each solid at its pose in ``poses[pn]`` or, for a part that ``poses`` doesn't name,
-    at the identity. Raises ``DocumentTreeError`` for a scene with none, or for poses that don't number the solids."""
+    at the identity, and with its box in ``bounds[pn]`` or, for a part that ``bounds`` doesn't name, with none.
+    Raises ``DocumentTreeError`` for a scene with none, or for poses or boxes that don't number the solids."""
     part_labels = {part.pn: f"{part.pn} {part.title}" for part in scene.parts}
     sub_labels = {sub.id: f"{sub.id} {sub.title}" for sub in scene.subassemblies}
     objects = [_object(ASSEMBLY_LABEL, ASSEMBLY_TYPE, None, _container(visibility=True))]
     objects += _subassemblies(scene, sub_labels)
-    objects += _parts(scene, part_labels, solids, poses or {})
+    objects += _parts(scene, part_labels, solids, poses or {}, bounds or {})
     objects += _links(scene, part_labels, sub_labels)
     meta = CadAppDocumentMeta(
         version=scene.version.name,
@@ -108,15 +120,27 @@ def _subassemblies(scene: CadAppDocumentExportInput, labels: dict[str, str]) -> 
 
 
 def _parts(
-    scene: CadAppDocumentExportInput, labels: dict[str, str], solids: Mapping[str, int], poses: Poses
+    scene: CadAppDocumentExportInput,
+    labels: dict[str, str],
+    solids: Mapping[str, int],
+    poses: Poses,
+    bounds: Bounds,
 ) -> list[CadAppDocumentObject]:
-    """One hidden App::Part for each part, with one Part::Feature for each of its solids, at its pose."""
+    """One hidden App::Part for each part, with one Part::Feature for each of its solids, at its pose and in its box."""
     found = []
     for part in scene.parts:
         found.append(_object(labels[part.pn], "App::Part", None, _container(visibility=False)))
         names = _solid_labels(part.pn, solids.get(part.pn))
-        for name, pose in zip(names, _solid_poses(part.pn, len(names), poses), strict=True):
-            solid = _properties(visibility=True, placement=pose, shape_type="Solid", material=part.material)
+        placed = zip(
+            names,
+            _solid_poses(part.pn, len(names), poses),
+            _solid_boxes(part.pn, len(names), bounds),
+            strict=True,
+        )
+        for name, pose, box in placed:
+            solid = _properties(
+                visibility=True, placement=pose, shape_type="Solid", bound_box=box, material=part.material
+            )
             found.append(_object(name, "Part::Feature", labels[part.pn], solid))
     return found
 
@@ -133,6 +157,31 @@ def _solid_poses(pn: str, count: int, poses: Poses) -> list[list[float]]:
     if any(len(pose) != len(IDENTITY) or not all(map(math.isfinite, pose)) for pose in given):
         raise DocumentTreeError(f"a pose of the part {pn} isn't a 4×4 matrix of finite numbers")
     return given
+
+
+def _solid_boxes(pn: str, count: int, bounds: Bounds) -> list[list[float] | None]:
+    """The boxes of part ``pn``'s ``count`` solids: none for each when ``bounds`` doesn't name the part."""
+    if pn not in bounds:
+        return [None] * count
+    given = [[float(value) for value in box] for box in bounds[pn]]
+    if len(given) != count:
+        raise DocumentTreeError(
+            f"the part {pn} has {count} measured solids and {len(given)} boxes, so its solids have no expected box"
+        )
+    if any(not _is_box(box) for box in given):
+        raise DocumentTreeError(
+            f"a box of the part {pn} isn't [xmin, ymin, zmin, xmax, ymax, zmax] of finite numbers"
+        )
+    return list(given)
+
+
+def _is_box(box: list[float]) -> bool:
+    """Whether ``box`` is six finite numbers that don't run backwards on any axis."""
+    return (
+        len(box) == 6
+        and all(map(math.isfinite, box))
+        and all(box[axis] <= box[axis + 3] for axis in range(3))
+    )
 
 
 def _links(

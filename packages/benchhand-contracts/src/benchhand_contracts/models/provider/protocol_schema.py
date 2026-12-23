@@ -1989,7 +1989,7 @@ class CadAppDocumentProperties(ContractModel):
     """
     The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are
     the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an
-    Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement` and its `ShapeType`, and the
+    Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement`, its `ShapeType` and, when it holds a shape, its `BoundBox`, and the
     solid of a part with a material has `Material`.
     """
 
@@ -2012,6 +2012,10 @@ class CadAppDocumentProperties(ContractModel):
     shape_type: Annotated[ShapeType | None, Field(alias="ShapeType")] = None
     """
     A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape
+    """
+    bound_box: Annotated[list[float] | None, Field(alias="BoundBox", max_length=6, min_length=6)] = None
+    """
+    A Part::Feature's bounding box, as FreeCAD reports it of the shape the feature holds, in the frame of its App::Part: a translation that is baked into the shape leaves its `Placement`, shape type and volume as they were, and moves this. Omitted when the feature holds no shape
     """
     material: Annotated[CadAppDocumentMaterial | None, Field(alias="Material")] = None
     """

@@ -1620,7 +1620,7 @@ What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6
 
 In diagram 15.
 
-The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement` and its `ShapeType`, and the solid of a part with a material has `Material`.
+The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement`, its `ShapeType` and, when it holds a shape, its `BoundBox`, and the solid of a part with a material has `Material`.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1628,6 +1628,7 @@ The properties of a read-back object that the readback reports. `Visibility` is 
 | `LinkedObject` | `CadAppObjectLabel` | no | An App::Link's linked object: its Label |
 | `Placement` | `CadAppMatrix4` | no | The Placement of an App::Link, an Assembly, an App::Part or a Part::Feature, as a matrix in its parent's frame: the document's own, so a shifted Assembly, or a solid moved inside its App::Part, reads as shifted |
 | `ShapeType` | `enum` | no | A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape |
+| `BoundBox` | `CadAppBounds` | no | A Part::Feature's bounding box, as FreeCAD reports it of the shape the feature holds, in the frame of its App::Part: a translation that is baked into the shape leaves its `Placement`, shape type and volume as they were, and moves this. Omitted when the feature holds no shape |
 | `Material` | `CadAppDocumentMaterial` | no | A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own |
 
 ### `CadAppDocumentMeta`

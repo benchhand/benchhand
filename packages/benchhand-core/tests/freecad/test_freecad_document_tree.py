@@ -362,6 +362,53 @@ def test_poses_that_dont_number_the_solids_or_arent_matrices_give_no_tree(
         expected_document_tree(scene(), {"LMP-0001": 2, "LMP-0004": 1}, poses)
 
 
+BOX = [0.0, 0.0, 0.0, 10.0, 10.0, 10.0]
+RAISED = [0.0, 0.0, 5.0, 10.0, 10.0, 15.0]
+"""A solid's bounding box in its STEP, and the same solid 5 mm up along z: a move baked into its geometry."""
+
+
+def solid_boxes(tree: CadAppDocumentExportOutput) -> dict[str, list[float] | None]:
+    return {each.label: each.properties.bound_box for each in tree.objects if each.type_id == "Part::Feature"}
+
+
+def test_each_solid_has_the_bounding_box_measured_of_it_in_the_step_and_a_part_with_none_given_has_no_box() -> (
+    None
+):
+    tree = expected_document_tree(scene(), {"LMP-0001": 2, "LMP-0004": 1}, bounds={"LMP-0001": [BOX, RAISED]})
+
+    assert solid_boxes(tree) == {"LMP-0001 solid 1": BOX, "LMP-0001 solid 2": RAISED, "LMP-0004 solid": None}
+    assert solid_placements(tree) == dict.fromkeys(solid_placements(tree), IDENTITY)
+
+
+def test_a_solid_moved_by_its_geometry_with_its_placement_at_the_identity_is_not_the_expected_tree() -> None:
+    """The document of a builder that bakes a 5 mm move into a solid's shape keeps its Placement at the identity, as
+    the expectation has it, and reports the moved box: only the box tells the two trees apart."""
+    expected = expected_document_tree(scene(), SOLIDS, bounds={"LMP-0001": [BOX], "LMP-0004": [BOX]})
+    baked = expected_document_tree(scene(), SOLIDS, bounds={"LMP-0001": [RAISED], "LMP-0004": [BOX]})
+
+    assert solid_placements(baked) == solid_placements(expected)
+    assert expected.model_dump(mode="json") != baked.model_dump(mode="json")
+    assert solid_boxes(baked) == {"LMP-0001 solid": RAISED, "LMP-0004 solid": BOX}
+
+
+@pytest.mark.parametrize(
+    ("bounds", "mentions"),
+    [
+        ({"LMP-0001": [BOX]}, "2 measured solids and 1 boxes"),
+        ({"LMP-0001": [BOX, BOX, BOX]}, "2 measured solids and 3 boxes"),
+        ({"LMP-0001": [BOX, BOX[:5]]}, "finite numbers"),
+        ({"LMP-0001": [BOX, [0.0, 0.0, 0.0, math.inf, 1.0, 1.0]]}, "finite numbers"),
+        ({"LMP-0001": [BOX, [0.0, 0.0, 0.0, math.nan, 1.0, 1.0]]}, "finite numbers"),
+        ({"LMP-0001": [BOX, [0.0, 0.0, 10.0, 1.0, 1.0, 0.0]]}, "finite numbers"),
+    ],
+)
+def test_boxes_that_dont_number_the_solids_or_arent_boxes_give_no_tree(
+    bounds: dict[str, list[list[float]]], mentions: str
+) -> None:
+    with pytest.raises(DocumentTreeError, match=mentions):
+        expected_document_tree(scene(), {"LMP-0001": 2, "LMP-0004": 1}, bounds=bounds)
+
+
 @pytest.mark.parametrize("solids", [{"LMP-0001": 1}, {"LMP-0001": 1, "LMP-0004": 0}])
 def test_a_part_with_no_measured_solid_has_no_expected_tree(solids: dict[str, int]) -> None:
     with pytest.raises(DocumentTreeError, match="LMP-0004"):

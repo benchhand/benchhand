@@ -192,6 +192,8 @@ def test_a_one_part_scene_gives_a_document_and_a_read_back_tree_with_one_app_par
     assert result["nondeterministic"] is True
     assert [(each["path"], each["role"]) for each in result["artifacts"]] == [(str(document), "document")]
     assert "Document.xml" in names
+    solid = next(each for each in result["output"]["objects"] if each["label"] == "CUB-0001 solid")
+    assert solid["properties"].pop("BoundBox") == pytest.approx([0, 0, 0, 10, 10, 10], abs=1e-6)
     assert result["output"] == {
         "label": "cube",
         "meta": {
@@ -467,6 +469,11 @@ def world(document):
     return found
 
 
+def bounds(shape):
+    box = shape.BoundBox
+    return [box.XMin, box.YMin, box.ZMin, box.XMax, box.YMax, box.ZMax]
+
+
 def measure(document):
     solid = {{}}
     for each in document.Objects:
@@ -500,7 +507,16 @@ def turn_twin_solid(document):
     by_label(document, "TWN-0001 solid 1").Placement = FreeCAD.Placement(FreeCAD.Vector(), turn)
 
 
+def bake_twin_solid(document):
+    '''Move the second solid 5 mm up by changing its geometry, not its Placement, which stays at the identity.'''
+    solid = by_label(document, "TWN-0001 solid 2")
+    solid.Shape = solid.Shape.transformGeometry(
+        FreeCAD.Matrix(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 5, 0, 0, 0, 1)
+    )
+
+
 MUTATIONS = {{
+    "bake_twin_solid": bake_twin_solid,
     "drop_shape": drop_shape,
     "shift_rail": shift_rail,
     "drop_twin_solid": drop_twin_solid,
@@ -515,6 +531,7 @@ for pn, path in steps.items():
         "volume": sum(solid.Volume for solid in solids),
         "solids": len(solids),
         "poses": [list(solid.Placement.toMatrix().A) for solid in solids],
+        "bounds": [bounds(solid) for solid in solids],
     }}
 document = FreeCAD.openDocument({document!r})
 found["document"] = measure(document)
@@ -533,7 +550,14 @@ for name in {mutations!r}:
 with open({out!r}, "w") as handle:
     json.dump(found, handle)
 """
-MUTATIONS = ["drop_shape", "shift_rail", "drop_twin_solid", "shift_twin_solid", "turn_twin_solid"]
+MUTATIONS = [
+    "drop_shape",
+    "shift_rail",
+    "drop_twin_solid",
+    "shift_twin_solid",
+    "turn_twin_solid",
+    "bake_twin_solid",
+]
 
 
 def measured_by_freecad(
@@ -594,10 +618,18 @@ def solid_poses(measured: dict[str, Any]) -> dict[str, list[list[float]]]:
     return {pn: step["poses"] for pn, step in measured["step"].items() if "poses" in step}
 
 
+def solid_bounds(measured: dict[str, Any]) -> dict[str, list[list[float]]]:
+    """Each part number's solids' bounding boxes, as the independent probe reads them of its STEP."""
+    return {pn: step["bounds"] for pn, step in measured["step"].items() if "bounds" in step}
+
+
 def expected_of(body: dict[str, Any], measured: dict[str, Any]) -> dict[str, Any]:
-    """The core's expected tree for ``body``, with the solids that the probe counted in each STEP at their poses."""
+    """The core's expected tree for ``body``, with the solids that the probe counted in each STEP at their poses and
+    in their bounding boxes."""
     scene = CadAppDocumentExportInput.model_validate(body)
-    tree = expected_document_tree(scene, solid_counts(measured), solid_poses(measured))
+    tree = expected_document_tree(
+        scene, solid_counts(measured), solid_poses(measured), solid_bounds(measured)
+    )
     return tree.model_dump(mode="json", by_alias=True, exclude_unset=True)
 
 
@@ -963,9 +995,53 @@ def test_a_document_with_a_solid_moved_inside_its_part_and_its_link_and_volume_u
     assert moved_from_kernel(lamp["scene"], lamp["measured"], changed) == [f"twin|{solid}"]
 
 
+def test_each_solid_reads_back_the_bounding_box_that_the_probe_measured_of_it_in_its_step(
+    lamp: dict[str, Any],
+) -> None:
+    """The box of each solid's shape in the document is the box of the same solid in its STEP, within 1e-9 mm."""
+    found = objects_of(lamp["results"][0])
+    boxes = {
+        label: box
+        for pn, step in lamp["measured"]["step"].items()
+        for label, box in zip(solid_labels(pn, step["solids"]), step["bounds"], strict=True)
+    }
+
+    assert sorted(boxes) == sorted(
+        label for label, each in found.items() if each["typeId"] == "Part::Feature"
+    )
+    assert {
+        label: differences(box, found[label]["properties"]["BoundBox"]) for label, box in boxes.items()
+    } == {label: [] for label in boxes}
+    assert boxes["TWN-0001 solid 2"] == pytest.approx([20.0, 0.0, 0.0, 30.0, 10.0, 10.0], abs=1e-6)
+
+
+def test_a_document_with_a_solid_moved_by_its_geometry_and_its_placement_at_the_identity_differs_in_that_solid(
+    lamp: dict[str, Any],
+) -> None:
+    """The move that a builder bug could bake into a solid's shape leaves everything else the readback checked as it
+    was: the solid's Placement, shape type, volume and its part's link. Only its bounding box shows it, and it
+    shows by the 5 mm that the shape was moved."""
+    changed = lamp["measured"]["mutated"]["bake_twin_solid"]
+    held = lamp["measured"]["document"]["solid"]
+    solid = "TWN-0001 solid 2"
+    read = objects_of({"output": changed["output"]})[solid]["properties"]
+    expected = objects_of({"output": lamp["expected"]})[solid]["properties"]
+
+    assert changed["solid"][solid]["type"] == held[solid]["type"] == "Solid"
+    assert changed["solid"][solid]["volume"] == pytest.approx(held[solid]["volume"], abs=1e-9)
+    assert differences(expected["Placement"], read["Placement"]) == []
+    assert differing(lamp["expected"], changed["output"]) == [solid]
+    assert differences(expected, read) == ["/BoundBox/2", "/BoundBox/5"]
+    assert read["BoundBox"] == pytest.approx([20.0, 0.0, 5.0, 30.0, 10.0, 15.0], abs=1e-6)
+
+
 def test_a_tree_expected_of_one_solid_for_the_part_of_two_is_not_the_documents(lamp: dict[str, Any]) -> None:
     """The expectation that the core held before it was given the measured count: one solid for every part."""
-    one = expected_of(lamp["scene"], {"step": {pn: {"solids": 1} for pn in solid_counts(lamp["measured"])}})
+    steps = lamp["measured"]["step"]
+    one = expected_of(
+        lamp["scene"],
+        {"step": {pn: {"solids": 1, "bounds": step["bounds"][:1]} for pn, step in steps.items()}},
+    )
 
     assert differing(one, lamp["results"][0]["output"]) == [
         "TWN-0001 solid",

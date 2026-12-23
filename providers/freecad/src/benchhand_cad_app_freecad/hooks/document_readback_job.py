@@ -10,7 +10,7 @@ document. It opens the staged file the hook named and reports its Label, its ``M
 ``CadAppDocumentExportOutput``. An App::Link also reports the Label of its ``LinkedObject`` and its ``Placement`` as a
 4×4 row-major matrix, an Assembly, an App::Part and a Part::Feature their own ``Placement`` (a solid's in its
 App::Part's frame, so a solid moved inside its part reads as moved), a Part::Feature the ``ShapeType`` of the shape it
-holds (``Null`` for none), and a solid with a material its name and density. Every document object has ``Visibility``;
+holds (``Null`` for none) and, for a shape, its ``BoundBox``, and a solid with a material its name and density. Every document object has ``Visibility``;
 one without it ends the job with no result, so the hook is ``unknown``. It reads what the document holds, solids
 included, and doesn't compare it with the STEP files or the scene: the core compares it with its expected tree. The origin FreeCAD makes with every App::Part, and the axes and planes in it, are
 FreeCAD's own and left out. A file FreeCAD can't open makes the result ``unknown``.
@@ -102,6 +102,19 @@ def entry(found: Any) -> dict[str, Any]:
     }
 
 
+def shape_properties(shape: Any) -> dict[str, Any]:
+    """A solid's ``ShapeType`` and, when it holds a shape, its ``BoundBox`` ``[xmin, ymin, zmin, xmax, ymax, zmax]``:
+    the shape's own, in its App::Part's frame, so a move that is baked into the geometry shows although the
+    ``Placement`` is the identity and the volume the same."""
+    if shape.isNull():
+        return {"ShapeType": "Null"}
+    box = shape.BoundBox
+    return {
+        "ShapeType": shape.ShapeType,
+        "BoundBox": [float(each) for each in (box.XMin, box.YMin, box.ZMin, box.XMax, box.YMax, box.ZMax)],
+    }
+
+
 def kind_properties(found: Any) -> dict[str, Any]:
     """The properties of ``found`` that only its kind has: a link's target, the placement of a link, an Assembly, an
     App::Part or a solid, a solid's shape type and, with a material, its material."""
@@ -113,7 +126,7 @@ def kind_properties(found: Any) -> dict[str, Any]:
         target = found.LinkedObject
         properties["LinkedObject"] = None if target is None else target.Label
     if found_type == "Part::Feature":
-        properties["ShapeType"] = "Null" if found.Shape.isNull() else found.Shape.ShapeType
+        properties.update(shape_properties(found.Shape))
     if MATERIAL_NAME_PROPERTY in found.PropertiesList:
         density = getattr(found, MATERIAL_DENSITY_PROPERTY).getValueAs(DENSITY_UNIT)
         properties["Material"] = {
