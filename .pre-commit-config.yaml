@@ -96,6 +96,13 @@ repos:
         pass_filenames: false
         files: ^(.*\.py|pyproject\.toml)$
         stages: [pre-push]
+      - id: complexity
+        name: complexipy (cognitive complexity 15)
+        entry: task complexity
+        language: system
+        pass_filenames: false
+        files: ^(.*\.py|pyproject\.toml)$
+        stages: [pre-push]
       - id: import-lint
         name: import contracts
         entry: task import-lint

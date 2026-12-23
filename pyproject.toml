@@ -69,6 +69,19 @@ ignore = ["E501"]
 [tool.ruff.lint.mccabe]
 max-complexity = 10
 
+# Cognitive complexity (complexipy, `task complexity`): ruff's mccabe count above ignores boolean operators and
+# comprehensions, so this is the limit that holds them. Enforced outright, like the ruff limits: a function over
+# 15 is split, not listed. Tests and their fixtures are out of scope.
+[tool.complexipy]
+paths = ["packages", "providers"]
+max-complexity-allowed = 15
+exclude = [
+  "**/tests/**",
+  # Temporary (bhn-drppz): `_methods` here is over 15 and PR 1002 moves this module into a `codes/` package, so a
+  # change here would collide with it. Drop this line once that PR lands and `_methods` is split in its new place.
+  "**/benchhand_core/codes.py",
+]
+
 # Single-module bans (import-linter's contracts in [tool.importlinter] take the rules about a package's imports). The
 # command line is the edge: it reaches the tools through the chain, and a dynamic import would hide its imports from
 # the contract (spec 011 FR-022). The ban is scoped to packages/benchhand by the per-file ignore below.
