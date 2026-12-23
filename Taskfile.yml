@@ -379,6 +379,13 @@ tasks:
     cmds:
       - uv run vulture
 
+  # Cognitive complexity of packages/ and providers/ at 15 ([tool.complexipy]). ruff's mccabe limit of 10 doesn't
+  # count boolean operators or comprehensions; this one does. `uvx` runs the pinned release, as `reuse` does.
+  complexity:
+    desc: Cognitive complexity over 15 in packages/ and providers/ (complexipy, [tool.complexipy]).
+    cmds:
+      - uvx complexipy==9.0.0 --plain
+
   # The import contracts of [tool.importlinter] (spec 010 FR-040, spec 011 FR-022): the core reaches no CAD kernel,
   # FreeCAD or provider package, and the edge reaches a tool body only through the gate. No cache: it would write
   # `.import_linter_cache/` into the checkout, which `reuse` flags.
