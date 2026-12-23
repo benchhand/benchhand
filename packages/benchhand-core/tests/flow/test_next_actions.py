@@ -37,7 +37,7 @@ from record.evidence.conftest import build
 
 from .test_escalation_regressions import _rerun
 from .test_gate_input_rehash import CAD, _rewrite_result
-from .test_transition import (
+from .transition_support import (
     APPROVAL,
     PRODUCT,
     _at,
@@ -54,7 +54,7 @@ from .test_transition import (
     _state,
     _with_edge,
 )
-from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
+from .transition_support import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 NEXT_ACTION = "https://benchhand.dev/contracts/envelope/envelope.schema.json#/$defs/EnvelopeNextAction"
 _HELD = (

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Where a hook's deadline comes from, and the timer thread (spec 010, FR-019, FR-064; research R6; security
-review S6). The behaviour of a connection under these deadlines is in ``tests/api/test_provider_host.py``."""
+review S6). The behaviour of a connection under these deadlines is in ``tests/api/provider_host/``."""
 
 from __future__ import annotations
 

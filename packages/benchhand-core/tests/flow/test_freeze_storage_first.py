@@ -22,7 +22,7 @@ from record.evidence.conftest import seal
 
 from .test_evidence_binding import FREEZE_REQUIRES, GATED_EDGES
 from .test_record_reconcile import FREEZE_OUTPUTS, VERSION, publish
-from .test_transition import _approval_request, _approve, _at, _edited_flow, _project, _stage_of, _state
+from .transition_support import _approval_request, _approve, _at, _edited_flow, _project, _stage_of, _state
 
 KEPT_REQUIRES = f"        - {FREEZE_OUTPUTS}\n        - answer.approved\n"
 STEP = "build/parts/LMP-0001.step"

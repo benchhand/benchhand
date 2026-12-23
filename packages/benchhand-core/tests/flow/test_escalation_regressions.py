@@ -41,7 +41,7 @@ from record.selection.test_assess import ready_use_case
 
 from .test_activation_facts import hybrid_flow as hybrid_flow  # noqa: F401 - the fixture
 from .test_obligations import ROUTE_FAIL, _waive
-from .test_transition import PRODUCT, _at, _decide, _record, _state
+from .transition_support import PRODUCT, _at, _decide, _record, _state
 
 _ASKED = "Ask the owner in chat about finding route_open"
 

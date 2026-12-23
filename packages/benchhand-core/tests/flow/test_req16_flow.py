@@ -53,7 +53,7 @@ from .test_freeze_check import FREEZE_EDGE, _freeze_flow
 from .test_item_states import INTERFACES, OUTSIDE, _edit_interface
 from .test_migrated_confirmation import _stage
 from .test_provisional_step import VERSION, _context, _flow, _recorded, _repeat, _request
-from .test_transition import _approval_request, _approve, _project, _stage_of, _state
+from .transition_support import _approval_request, _approve, _project, _stage_of, _state
 
 DECISIONS = documents.DECISIONS_DIR
 CHANGED_TEXT = "Grips the shaft harder."

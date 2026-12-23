@@ -86,31 +86,31 @@ packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_state
 packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_answers_the_first_call_before_any_of_three_missing_builds_finishes  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_never_runs_more_builds_or_resolutions_at_once_than_the_pool_bound  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_with_a_full_build_queue_warms_every_provider_once_space_opens  # 1.5 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_a_callback_that_calls_close_again_doesnt_hold_close_off_its_deadlines  # 1.8 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_a_second_close_waits_for_the_first_and_the_handshake_runs_to_exit  # 2.7 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_a_waiter_promoted_as_close_begins_sends_nothing  # 2.7 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_cancel_a_slow_progress_callback_doesnt_hold_off_the_reply_to_the_cancel_and_nothing_is_killed  # 2.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_close_kills_the_group_within_its_deadlines_while_a_hook_write_blocks_on_a_full_pipe  # 1.8 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_close_with_every_slot_taken_for_the_shutdown_timer_skips_shutdown_and_sends_exit  # 1.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_concurrent_sends_reach_the_wire_in_the_order_of_their_ids  # 1.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_connection_a_provider_that_stops_reading_mid_handshake_is_killed_when_the_initialize_timer_runs_out  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_connection_a_queued_request_with_a_reply_headroom_is_sent_when_its_frame_at_the_write_fits_the_limit  # 5.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_connection_the_message_limit_binds_the_frame_sent_with_its_send_budget_not_one_made_before_it  # 5.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_exit_never_overtakes_shutdown_when_a_hook_holds_the_write_lock_past_the_reply_timer  # 2.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_a_callback_that_calls_close_again_doesnt_hold_close_off_its_deadlines  # 1.8 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_a_second_close_waits_for_the_first_and_the_handshake_runs_to_exit  # 2.7 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_a_waiter_promoted_as_close_begins_sends_nothing  # 2.7 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_deadlines.py::test_cancel_a_slow_progress_callback_doesnt_hold_off_the_reply_to_the_cancel_and_nothing_is_killed  # 2.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_close_kills_the_group_within_its_deadlines_while_a_hook_write_blocks_on_a_full_pipe  # 1.8 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_close_with_every_slot_taken_for_the_shutdown_timer_skips_shutdown_and_sends_exit  # 1.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_concurrent_sends_reach_the_wire_in_the_order_of_their_ids  # 1.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_handshake.py::test_connection_a_provider_that_stops_reading_mid_handshake_is_killed_when_the_initialize_timer_runs_out  # 1.3 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_messages.py::test_connection_a_queued_request_with_a_reply_headroom_is_sent_when_its_frame_at_the_write_fits_the_limit  # 5.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_messages.py::test_connection_the_message_limit_binds_the_frame_sent_with_its_send_budget_not_one_made_before_it  # 5.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_exit_never_overtakes_shutdown_when_a_hook_holds_the_write_lock_past_the_reply_timer  # 2.2 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_host.py::test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_timer_plus_1_s_and_the_host_serves_another_provider  # 2.8 s slowest of 22 cases
-packages/benchhand-core/tests/api/test_provider_host.py::test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_request_goes_on  # 1.5 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_outcome_a_reply_accepted_during_the_grace_has_its_artifacts_verified  # 1.8 s slowest of 2 cases
-packages/benchhand-core/tests/api/test_provider_host.py::test_outcome_a_timeout_and_the_kill_after_its_grace_resolve_to_unknown_outcomes_and_raise_nothing  # 1.7 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_requests_a_provider_that_ignores_shutdown_gets_exit_after_5_s_and_its_group_is_killed_2_s_later  # 7.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_requests_a_queued_request_with_a_slot_whose_deadline_passes_behind_a_blocked_write_fails_at_once  # 2.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_requests_close_fails_every_queued_request_that_holds_a_slot_and_wasnt_sent_before_it_returns  # 1.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_requests_close_fails_the_waiting_requests_at_once_and_sends_nothing_for_them  # 2.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_requests_the_callback_of_a_queued_request_that_fails_unsent_can_wait_for_the_request_queued_after_it  # 2.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_timeout_a_deadline_that_passes_before_the_request_is_written_fails_it_unsent  # 2.0 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_timeout_a_request_that_waits_for_the_write_lock_behind_a_blocked_frame_fails_unsent_at_its_deadline  # 2.3 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_timeout_a_request_whose_frame_still_blocks_when_the_grace_kill_comes_ends_with_provider_timeout  # 1.8 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_timeout_an_answered_request_is_never_cancelled_after_its_deadline  # 1.9 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_timeout_callbacks_of_the_timed_out_and_the_displaced_request_that_wait_for_each_other_hold_off_neither  # 1.7 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_fake_provider.py::test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_request_goes_on  # 1.5 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_outcomes.py::test_outcome_a_reply_accepted_during_the_grace_has_its_artifacts_verified  # 1.8 s slowest of 2 cases
+packages/benchhand-core/tests/api/provider_host/test_outcomes.py::test_outcome_a_timeout_and_the_kill_after_its_grace_resolve_to_unknown_outcomes_and_raise_nothing  # 1.7 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_a_provider_that_ignores_shutdown_gets_exit_after_5_s_and_its_group_is_killed_2_s_later  # 7.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_a_queued_request_with_a_slot_whose_deadline_passes_behind_a_blocked_write_fails_at_once  # 2.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_close_fails_every_queued_request_that_holds_a_slot_and_wasnt_sent_before_it_returns  # 1.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_close_fails_the_waiting_requests_at_once_and_sends_nothing_for_them  # 2.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_the_callback_of_a_queued_request_that_fails_unsent_can_wait_for_the_request_queued_after_it  # 2.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_deadlines.py::test_timeout_a_deadline_that_passes_before_the_request_is_written_fails_it_unsent  # 2.0 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_deadlines.py::test_timeout_a_request_that_waits_for_the_write_lock_behind_a_blocked_frame_fails_unsent_at_its_deadline  # 2.3 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_deadlines.py::test_timeout_a_request_whose_frame_still_blocks_when_the_grace_kill_comes_ends_with_provider_timeout  # 1.8 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_deadlines.py::test_timeout_an_answered_request_is_never_cancelled_after_its_deadline  # 1.9 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_deadlines.py::test_timeout_callbacks_of_the_timed_out_and_the_displaced_request_that_wait_for_each_other_hold_off_neither  # 1.7 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_jobs.py::test_a_cancel_whose_terminate_times_out_on_the_answers_write_keeps_the_job_until_it_ends_cancelled  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_lifetime.py::test_a_provider_dies_with_its_server_killed_mid_call  # 3.0 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_lifetime.py::test_a_provider_holding_the_gil_dies_with_its_killed_server  # 3.3 s slowest of 1 case
@@ -233,27 +233,27 @@ packages/benchhand-core/tests/flow/test_sealed_upgrade_approval.py::test_an_appr
 packages/benchhand-core/tests/flow/test_sealed_upgrade_approval.py::test_an_approval_on_a_version_whose_extension_value_is_another_json_type_now_is_refused  # 2.6 s slowest of 2 cases
 packages/benchhand-core/tests/flow/test_sealed_upgrade_approval.py::test_an_approval_on_a_version_whose_limits_mm_differ_from_the_note_now_is_refused_naming_the_interface  # 2.6 s slowest of 1 case
 packages/benchhand-core/tests/flow/test_sealed_upgrade_approval.py::test_an_approval_on_a_version_whose_upgraded_assembly_breaks_its_contract_is_refused_naming_the_violation  # 1.5 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_call_the_reopened_state_refuses_writes_no_void_and_names_the_gates_first_step_first  # 1.2 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_pending_void_is_recorded_at_the_next_allowed_call_before_that_calls_step  # 1.8 s slowest of 2 cases
-packages/benchhand-core/tests/flow/test_transition.py::test_a_refresh_that_raises_after_the_commit_gives_the_committed_result_and_an_error_finding  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_refused_guard_names_the_profile_findings_whatever_its_spacing  # 1.6 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_replay_whose_provisional_decision_a_pending_void_withdrew_is_refused_and_the_stage_stays  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_requirement_of_the_human_step_that_fails_refuses_even_a_valid_approval  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_step_is_judged_on_the_record_its_pending_void_leaves_and_both_are_written_in_one_transaction  # 3.3 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_step_that_would_hide_a_pending_void_the_engine_cant_record_is_refused_and_the_gates_stay_void  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_user_void_on_an_old_version_is_refused_and_the_new_versions_approval_and_stage_stay  # 2.0 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_valid_approval_passes_the_gate_and_writes_one_decision_naming_its_gate_and_version  # 1.2 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_advance_whose_refresh_returns_findings_carries_them_in_its_result  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_agent_owned_staged_human_step_without_an_approval_records_one_auto_decision_and_a_retry_changes_nothing  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_earlier_human_step_still_resolves_after_a_later_advance_and_writes_only_its_decision  # 1.2 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_unreadable_parts_folder_gives_no_credit_out_of_specify  # 1.6 s slowest of 2 cases
-packages/benchhand-core/tests/flow/test_transition.py::test_decision_names_transition  # 1.5 s slowest of 3 cases
-packages/benchhand-core/tests/flow/test_transition.py::test_pending_void_then_invalid_request  # 2.0 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_profile_findings_block_from_specify  # 2.9 s slowest of 2 cases
-packages/benchhand-core/tests/flow/test_transition.py::test_the_human_step_on_the_recorded_edge_writes_its_decision_and_leaves_the_stage  # 1.5 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_the_human_step_passes_when_a_decision_on_its_version_accepts_the_unproved_intervals_and_cites_it  # 4.4 s slowest of 1 case
-packages/benchhand-core/tests/flow/test_transition.py::test_the_part_file_bound_refuses_the_edge_out_of_specify  # 1.6 s slowest of 2 cases
-packages/benchhand-core/tests/flow/test_transition.py::test_the_selection_refresh_of_the_project_runs_after_the_advance  # 1.3 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_void.py::test_a_call_the_reopened_state_refuses_writes_no_void_and_names_the_gates_first_step_first  # 1.2 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_void.py::test_a_pending_void_is_recorded_at_the_next_allowed_call_before_that_calls_step  # 1.8 s slowest of 2 cases
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_a_refresh_that_raises_after_the_commit_gives_the_committed_result_and_an_error_finding  # 1.1 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_profile_findings.py::test_a_refused_guard_names_the_profile_findings_whatever_its_spacing  # 1.6 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_provisional.py::test_a_replay_whose_provisional_decision_a_pending_void_withdrew_is_refused_and_the_stage_stays  # 1.0 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_edges.py::test_a_requirement_of_the_human_step_that_fails_refuses_even_a_valid_approval  # 1.3 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_void.py::test_a_step_is_judged_on_the_record_its_pending_void_leaves_and_both_are_written_in_one_transaction  # 3.3 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_void.py::test_a_step_that_would_hide_a_pending_void_the_engine_cant_record_is_refused_and_the_gates_stay_void  # 1.3 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_void.py::test_a_user_void_on_an_old_version_is_refused_and_the_new_versions_approval_and_stage_stay  # 2.0 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_edges.py::test_a_valid_approval_passes_the_gate_and_writes_one_decision_naming_its_gate_and_version  # 1.2 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_an_advance_whose_refresh_returns_findings_carries_them_in_its_result  # 1.1 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_human_step.py::test_an_agent_owned_staged_human_step_without_an_approval_records_one_auto_decision_and_a_retry_changes_nothing  # 1.0 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_an_earlier_human_step_still_resolves_after_a_later_advance_and_writes_only_its_decision  # 1.2 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_profile_findings.py::test_an_unreadable_parts_folder_gives_no_credit_out_of_specify  # 1.6 s slowest of 2 cases
+packages/benchhand-core/tests/flow/test_transition_human_step.py::test_decision_names_transition  # 1.5 s slowest of 3 cases
+packages/benchhand-core/tests/flow/test_transition_void.py::test_pending_void_then_invalid_request  # 2.0 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_profile_findings.py::test_profile_findings_block_from_specify  # 2.9 s slowest of 2 cases
+packages/benchhand-core/tests/flow/test_transition_human_step.py::test_the_human_step_on_the_recorded_edge_writes_its_decision_and_leaves_the_stage  # 1.5 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_human_step.py::test_the_human_step_passes_when_a_decision_on_its_version_accepts_the_unproved_intervals_and_cites_it  # 4.4 s slowest of 1 case
+packages/benchhand-core/tests/flow/test_transition_profile_findings.py::test_the_part_file_bound_refuses_the_edge_out_of_specify  # 1.6 s slowest of 2 cases
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_the_selection_refresh_of_the_project_runs_after_the_advance  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_changed_evidence_digest_is_listed_as_a_blocker_whether_or_not_an_item_changed  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/freecad/test_freecad_addons.py::test_a_stalled_transfer_ends_at_the_build_deadline_when_that_comes_first  # 1.0 s slowest of 1 case
 packages/benchhand-core/tests/freecad/test_freecad_addons.py::test_a_stalled_transfer_ends_at_the_fetch_timeout  # 1.5 s slowest of 1 case
@@ -753,7 +753,7 @@ packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_queue
 packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_replacement_for_a_cancelled_lease_whose_wait_has_not_woken_is_admitted_under_a_bound_of_one  # 1.2 s slowest case
 packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_never_resolves_or_builds_an_unauthorized_project_named_provider  # 1.1 s slowest case
 packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_start_while_one_runs_reuses_it_and_says_so  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_provider_host.py::test_fake_provider_an_invalid_example_of_the_schema_is_refused_with_its_schema_path  # 1.3 s slowest case
+packages/benchhand-core/tests/api/provider_host/test_fake_provider.py::test_fake_provider_an_invalid_example_of_the_schema_is_refused_with_its_schema_path  # 1.3 s slowest case
 packages/benchhand-core/tests/api/test_provider_lifetime.py::test_a_provider_that_answers_term_runs_its_cleanup_when_its_server_is_killed_outright  # 1.1 s slowest case
 packages/benchhand-core/tests/api/test_provider_residency.py::test_residency_one_deadline_bounds_the_whole_close_the_kill_of_a_start_included  # 1.5 s slowest case
 packages/benchhand-core/tests/api/test_provider_residency.py::test_residency_the_next_lease_starts_no_replacement_until_the_stopping_process_is_reaped  # 1.1 s slowest case
@@ -1021,103 +1021,103 @@ packages/benchhand-core/tests/flow/test_recheck_threshold.py::test_a_recheck_dec
 packages/benchhand-core/tests/flow/test_recheck_threshold.py::test_a_refused_call_writes_no_lowered_threshold  # 1.2 s slowest case
 packages/benchhand-core/tests/flow/test_recheck_threshold.py::test_an_equal_later_or_absent_proposal_writes_no_decision_and_keeps_recheck_from  # 1.7 s slowest case
 packages/benchhand-core/tests/flow/test_sealed_upgrade_approval.py::test_an_auto_approval_on_a_version_whose_limits_mm_differ_from_the_note_now_is_refused_naming_the_interface  # 3.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_call_and_its_request_naming_two_targets_is_refused  # 1.0 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_complete_recheck_window_refuses_no_gate_step  # 2.5 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_decision_for_an_edge_ahead_of_the_stage_does_not_close_the_gate_behind_it  # 1.5 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_decision_for_one_edge_through_a_gate_does_not_approve_another_edge_through_it  # 1.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_decision_with_no_transition_does_not_approve_a_non_release_gate_on_no_edge  # 1.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_fact_reader_given_synthetic_parts_puts_them_into_the_activation  # 2.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_failed_full_packet_voids_the_recorded_gate_before_its_human_step  # 4.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_failed_or_stale_fast_check_refuses_the_provisional_step  # 3.9 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_failing_full_check_is_a_pending_void_before_any_void_is_written  # 1.7 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_failure_that_arrives_after_approval_is_a_pending_void  # 3.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_full_check_on_another_version_does_not_count  # 3.7 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_full_check_on_another_version_does_not_open_the_human_step  # 3.7 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_gate_decision_counts_only_while_its_interval_acceptance_resolves_on_its_version  # 1.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_gate_on_two_edges_is_closed_by_a_decision_naming_the_edge_the_record_took  # 1.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_gate_on_two_edges_is_not_closed_by_a_decision_naming_neither  # 1.4 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_gate_step_over_an_incomplete_recheck_window_is_refused_even_when_the_selection_is_current  # 2.8 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_guarded_read_of_the_selection_currency_fact_loads_and_evaluates_on_the_cel_host  # 2.2 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_hand_edit_to_the_last_stage_reports_the_unapproved_gates_not_a_missing_edge  # 1.2 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_human_gate_without_an_approval_is_refused_and_the_stage_stays  # 3.4 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_human_step_on_another_version_binds_its_replacement_to_the_provisional_version  # 3.0 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_major_light_review_finding_is_a_pending_void  # 1.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_missing_or_malformed_decision_never_approves_and_says_why  # 2.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_passing_full_check_of_another_version_is_not_full_passed  # 1.4 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_passing_full_check_on_the_provisional_version_is_full_passed  # 1.5 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_passing_full_packet_is_not_full_passed_while_the_full_step_fails  # 3.5 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_plain_edge_moves_at_once_and_writes_no_decision  # 1.7 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_plain_edge_whose_guard_fails_is_refused  # 1.4 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_profile_warning_is_no_open_finding  # 1.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_provisional_decision_on_a_single_human_gate_is_ignored  # 1.7 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_provisional_decision_without_a_full_check_is_provisional  # 1.2 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_provisional_recorded_for_another_edge_of_the_gate_is_never_reused_for_this_one  # 3.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_provisional_step_carrying_an_approval_is_refused  # 1.9 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_provisional_step_on_a_version_whose_full_check_failed_is_refused  # 2.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_provisional_step_on_a_version_whose_snapshot_was_edited_is_refused_as_evidence_unavailable  # 1.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_provisional_step_on_main_is_refused_until_its_required_checks_are_derived  # 2.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_provisional_step_that_names_no_version_is_refused  # 1.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_provisional_step_with_passing_current_fast_checks_records_one_auto_decision_and_advances_the_edge  # 3.4 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_record_past_the_assembly_budget_is_an_error_with_one_too_large_finding_and_no_write  # 1.2 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_refusal_names_no_step_the_transition_refuses_even_with_the_users_approval  # 3.7 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_refusal_never_recommends_a_step_through_a_gate_whose_pending_void_the_engine_cant_record  # 3.8 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_refusal_whose_next_action_is_vetted_runs_the_profile_check_once  # 3.8 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_repeated_provisional_step_from_its_own_stage_moves_the_stage_and_records_no_second_decision  # 2.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_replay_whose_provisional_decision_a_later_approval_supersedes_is_refused_and_the_stage_stays  # 3.0 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_sealed_bundle_whose_name_is_no_check_id_leaves_the_fast_checks_incomplete  # 1.8 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_skipped_gate_is_refused_naming_the_missing_step_and_the_stage_stays  # 3.8 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_staged_decision_naming_its_own_edge_closes_its_gate_for_the_order_check  # 1.7 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_staged_decision_with_no_transition_does_not_close_its_gate_for_the_order_check  # 1.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_step_past_a_held_gate_names_the_hold_in_its_reason_as_its_action_does  # 3.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_step_the_profile_marks_agent_owned_moves_with_no_approval_and_records_the_profile  # 2.0 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_sweep_not_assessed_refuses_the_human_step  # 2.5 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_sweep_requirement_that_never_fails_still_leaves_the_human_step_refused_on_unproved_intervals  # 1.9 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_targetless_agent_owned_human_step_at_a_stage_no_edge_leaves_is_retried_with_no_change  # 3.7 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_user_void_with_an_approval_reopens_the_stages_the_void_scope_selects_and_moves_the_stage_back  # 3.9 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_user_void_without_an_approval_is_refused_and_writes_nothing  # 2.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_version_that_failed_a_check_for_good_takes_no_human_step_once_its_rerun_passed  # 2.3 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_versionless_plain_edge_on_a_record_past_the_assembly_budget_is_an_error_and_writes_nothing  # 1.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_void_decision_is_void  # 1.3 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_void_reopens_the_stages_its_void_scope_selects  # 3.4 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_void_request_on_a_plain_edge_is_refused_and_the_stage_and_files_stay  # 2.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_a_void_superseded_by_a_decision_on_another_gate_still_voids_its_own_gate  # 1.4 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_absent_selection_currency_fact_fails_each_rule_that_reads_it  # 1.9 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_acceptance_on_the_version_never_stands_in_for_a_sweep_that_was_not_assessed  # 4.5 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_agent_owned_staged_human_step_with_an_approval_records_an_auto_decision  # 3.4 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_alternate_edge_that_would_skip_an_open_gate_is_refused  # 3.0 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_ambiguous_refusal_names_no_step_through_or_past_a_held_gate  # 5.9 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_approval_cites_the_provisional_the_activation_resolves  # 3.2 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_approval_with_no_resolved_provisional_cites_nothing_and_fails_closed  # 2.4 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_approval_with_no_version_is_refused_as_evidence_unavailable_and_the_stage_stays  # 1.8 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_approved_decision_for_the_edge_approves_the_stage_past_it  # 1.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_empty_blank_or_declined_answer_records_nothing_and_leaves_the_gate_open  # 3.7 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_ignored_provisional_decision_on_another_gate_leaves_the_activation_its_provisional  # 4.0 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_ordered_commit_refuses_a_design_decision_with_a_migrated_gate_trace_as_commit_does  # 1.0 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_ordered_commit_whose_id_moved_writes_none_of_its_decisions  # 1.6 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_undeclared_target_is_refused_naming_the_next_valid_call  # 2.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_unknown_full_check_is_not_full_passed_while_the_full_step_holds  # 2.3 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_an_unrecorded_void_finding_names_no_line_when_the_withdrawn_decisions_file_doesnt_read  # 2.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_any_other_status_approves_nothing  # 1.2 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_approving_another_edge_through_a_gate_moves_its_approval_to_that_edge  # 1.4 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_asking_twice_for_the_provisional_step_of_one_gate_and_version_changes_nothing  # 3.9 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_deleting_state_and_caches_changes_no_derived_state  # 4.7 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_drawings_not_assessed_refuse_the_detail_full_step  # 3.3 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_each_built_activation_validates_against_flow_activation  # 2.2 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_every_step_through_a_gate_whose_pending_void_the_engine_cant_record_is_refused_and_the_void_stays  # 5.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_hand_edited_stage  # 1.9 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_no_refresh_runs_for_a_refused_call_or_a_step_that_moves_no_stage  # 1.8 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_only_an_approval_with_the_users_words_reads_approved  # 1.2 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_staged_check_results_that_no_seal_carries_do_not_count  # 3.0 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_the_default_fact_reader_gives_no_late_fact_and_a_requirement_on_one_fails  # 1.3 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_the_human_step_is_refused_before_the_full_check_passes  # 2.1 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_the_human_step_is_refused_when_the_only_acceptance_of_the_unproved_intervals_is_on_another_version  # 3.8 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_the_human_step_is_refused_while_unproved_intervals_remain_and_its_first_call_offers_no_view  # 2.9 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_the_replacement_of_a_void_on_an_old_version_binds_to_the_active_version  # 2.3 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_under_a_cited_auto_mode_a_middle_single_human_gate_closes_with_an_auto_decision  # 2.3 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_under_default_auto_the_hybrid_approach_commitment_still_needs_the_user  # 4.2 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_under_default_auto_the_hybrid_detail_gate_closes_on_its_passing_full_check_without_the_user  # 2.7 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_under_the_legacy_key_gates_policy_intent_and_variant_still_need_the_user  # 5.3 s slowest case
-packages/benchhand-core/tests/flow/test_transition.py::test_under_the_legacy_key_gates_policy_the_detail_gate_closes_on_its_passing_full_check_without_the_user  # 2.8 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_a_call_and_its_request_naming_two_targets_is_refused  # 1.0 s slowest case
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_a_complete_recheck_window_refuses_no_gate_step  # 2.5 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_a_decision_for_an_edge_ahead_of_the_stage_does_not_close_the_gate_behind_it  # 1.5 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_decision_for_one_edge_through_a_gate_does_not_approve_another_edge_through_it  # 1.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_decision_with_no_transition_does_not_approve_a_non_release_gate_on_no_edge  # 1.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_profile_findings.py::test_a_fact_reader_given_synthetic_parts_puts_them_into_the_activation  # 2.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_a_failed_full_packet_voids_the_recorded_gate_before_its_human_step  # 4.6 s slowest case
+packages/benchhand-core/tests/flow/test_transition_provisional.py::test_a_failed_or_stale_fast_check_refuses_the_provisional_step  # 3.9 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_failing_full_check_is_a_pending_void_before_any_void_is_written  # 1.7 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_failure_that_arrives_after_approval_is_a_pending_void  # 3.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_full_check_on_another_version_does_not_count  # 3.7 s slowest case
+packages/benchhand-core/tests/flow/test_transition_provisional.py::test_a_full_check_on_another_version_does_not_open_the_human_step  # 3.7 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_gate_decision_counts_only_while_its_interval_acceptance_resolves_on_its_version  # 1.6 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_a_gate_on_two_edges_is_closed_by_a_decision_naming_the_edge_the_record_took  # 1.6 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_a_gate_on_two_edges_is_not_closed_by_a_decision_naming_neither  # 1.4 s slowest case
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_a_gate_step_over_an_incomplete_recheck_window_is_refused_even_when_the_selection_is_current  # 2.8 s slowest case
+packages/benchhand-core/tests/flow/test_transition_activations.py::test_a_guarded_read_of_the_selection_currency_fact_loads_and_evaluates_on_the_cel_host  # 2.2 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_a_hand_edit_to_the_last_stage_reports_the_unapproved_gates_not_a_missing_edge  # 1.2 s slowest case
+packages/benchhand-core/tests/flow/test_transition_edges.py::test_a_human_gate_without_an_approval_is_refused_and_the_stage_stays  # 3.4 s slowest case
+packages/benchhand-core/tests/flow/test_transition_provisional.py::test_a_human_step_on_another_version_binds_its_replacement_to_the_provisional_version  # 3.0 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_major_light_review_finding_is_a_pending_void  # 1.6 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_a_missing_or_malformed_decision_never_approves_and_says_why  # 2.6 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_passing_full_check_of_another_version_is_not_full_passed  # 1.4 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_passing_full_check_on_the_provisional_version_is_full_passed  # 1.5 s slowest case
+packages/benchhand-core/tests/flow/test_transition_activations.py::test_a_passing_full_packet_is_not_full_passed_while_the_full_step_fails  # 3.5 s slowest case
+packages/benchhand-core/tests/flow/test_transition_edges.py::test_a_plain_edge_moves_at_once_and_writes_no_decision  # 1.7 s slowest case
+packages/benchhand-core/tests/flow/test_transition_edges.py::test_a_plain_edge_whose_guard_fails_is_refused  # 1.4 s slowest case
+packages/benchhand-core/tests/flow/test_transition_profile_findings.py::test_a_profile_warning_is_no_open_finding  # 1.6 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_provisional_decision_on_a_single_human_gate_is_ignored  # 1.7 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_provisional_decision_without_a_full_check_is_provisional  # 1.2 s slowest case
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_a_provisional_recorded_for_another_edge_of_the_gate_is_never_reused_for_this_one  # 3.6 s slowest case
+packages/benchhand-core/tests/flow/test_transition_provisional.py::test_a_provisional_step_carrying_an_approval_is_refused  # 1.9 s slowest case
+packages/benchhand-core/tests/flow/test_transition_provisional.py::test_a_provisional_step_on_a_version_whose_full_check_failed_is_refused  # 2.6 s slowest case
+packages/benchhand-core/tests/flow/test_transition_provisional.py::test_a_provisional_step_on_a_version_whose_snapshot_was_edited_is_refused_as_evidence_unavailable  # 1.6 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_a_provisional_step_on_main_is_refused_until_its_required_checks_are_derived  # 2.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_provisional.py::test_a_provisional_step_that_names_no_version_is_refused  # 1.6 s slowest case
+packages/benchhand-core/tests/flow/test_transition_provisional.py::test_a_provisional_step_with_passing_current_fast_checks_records_one_auto_decision_and_advances_the_edge  # 3.4 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_a_record_past_the_assembly_budget_is_an_error_with_one_too_large_finding_and_no_write  # 1.2 s slowest case
+packages/benchhand-core/tests/flow/test_transition_edges.py::test_a_refusal_names_no_step_the_transition_refuses_even_with_the_users_approval  # 3.7 s slowest case
+packages/benchhand-core/tests/flow/test_transition_void.py::test_a_refusal_never_recommends_a_step_through_a_gate_whose_pending_void_the_engine_cant_record  # 3.8 s slowest case
+packages/benchhand-core/tests/flow/test_transition_profile_findings.py::test_a_refusal_whose_next_action_is_vetted_runs_the_profile_check_once  # 3.8 s slowest case
+packages/benchhand-core/tests/flow/test_transition_provisional.py::test_a_repeated_provisional_step_from_its_own_stage_moves_the_stage_and_records_no_second_decision  # 2.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_provisional.py::test_a_replay_whose_provisional_decision_a_later_approval_supersedes_is_refused_and_the_stage_stays  # 3.0 s slowest case
+packages/benchhand-core/tests/flow/test_transition_profile_findings.py::test_a_sealed_bundle_whose_name_is_no_check_id_leaves_the_fast_checks_incomplete  # 1.8 s slowest case
+packages/benchhand-core/tests/flow/test_transition_edges.py::test_a_skipped_gate_is_refused_naming_the_missing_step_and_the_stage_stays  # 3.8 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_a_staged_decision_naming_its_own_edge_closes_its_gate_for_the_order_check  # 1.7 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_a_staged_decision_with_no_transition_does_not_close_its_gate_for_the_order_check  # 1.6 s slowest case
+packages/benchhand-core/tests/flow/test_transition_void.py::test_a_step_past_a_held_gate_names_the_hold_in_its_reason_as_its_action_does  # 3.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_a_step_the_profile_marks_agent_owned_moves_with_no_approval_and_records_the_profile  # 2.0 s slowest case
+packages/benchhand-core/tests/flow/test_transition_profile_findings.py::test_a_sweep_not_assessed_refuses_the_human_step  # 2.5 s slowest case
+packages/benchhand-core/tests/flow/test_transition_human_step.py::test_a_sweep_requirement_that_never_fails_still_leaves_the_human_step_refused_on_unproved_intervals  # 1.9 s slowest case
+packages/benchhand-core/tests/flow/test_transition_human_step.py::test_a_targetless_agent_owned_human_step_at_a_stage_no_edge_leaves_is_retried_with_no_change  # 3.7 s slowest case
+packages/benchhand-core/tests/flow/test_transition_void.py::test_a_user_void_with_an_approval_reopens_the_stages_the_void_scope_selects_and_moves_the_stage_back  # 3.9 s slowest case
+packages/benchhand-core/tests/flow/test_transition_void.py::test_a_user_void_without_an_approval_is_refused_and_writes_nothing  # 2.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_human_step.py::test_a_version_that_failed_a_check_for_good_takes_no_human_step_once_its_rerun_passed  # 2.3 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_a_versionless_plain_edge_on_a_record_past_the_assembly_budget_is_an_error_and_writes_nothing  # 1.6 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_void_decision_is_void  # 1.3 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_void_reopens_the_stages_its_void_scope_selects  # 3.4 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_a_void_request_on_a_plain_edge_is_refused_and_the_stage_and_files_stay  # 2.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_a_void_superseded_by_a_decision_on_another_gate_still_voids_its_own_gate  # 1.4 s slowest case
+packages/benchhand-core/tests/flow/test_transition_activations.py::test_an_absent_selection_currency_fact_fails_each_rule_that_reads_it  # 1.9 s slowest case
+packages/benchhand-core/tests/flow/test_transition_human_step.py::test_an_acceptance_on_the_version_never_stands_in_for_a_sweep_that_was_not_assessed  # 4.5 s slowest case
+packages/benchhand-core/tests/flow/test_transition_human_step.py::test_an_agent_owned_staged_human_step_with_an_approval_records_an_auto_decision  # 3.4 s slowest case
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_an_alternate_edge_that_would_skip_an_open_gate_is_refused  # 3.0 s slowest case
+packages/benchhand-core/tests/flow/test_transition_void.py::test_an_ambiguous_refusal_names_no_step_through_or_past_a_held_gate  # 5.9 s slowest case
+packages/benchhand-core/tests/flow/test_transition_profile_findings.py::test_an_approval_cites_the_provisional_the_activation_resolves  # 3.2 s slowest case
+packages/benchhand-core/tests/flow/test_transition_profile_findings.py::test_an_approval_with_no_resolved_provisional_cites_nothing_and_fails_closed  # 2.4 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_an_approval_with_no_version_is_refused_as_evidence_unavailable_and_the_stage_stays  # 1.8 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_an_approved_decision_for_the_edge_approves_the_stage_past_it  # 1.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_edges.py::test_an_empty_blank_or_declined_answer_records_nothing_and_leaves_the_gate_open  # 3.7 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_an_ignored_provisional_decision_on_another_gate_leaves_the_activation_its_provisional  # 4.0 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_an_ordered_commit_refuses_a_design_decision_with_a_migrated_gate_trace_as_commit_does  # 1.0 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_an_ordered_commit_whose_id_moved_writes_none_of_its_decisions  # 1.6 s slowest case
+packages/benchhand-core/tests/flow/test_transition_edges.py::test_an_undeclared_target_is_refused_naming_the_next_valid_call  # 2.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_an_unknown_full_check_is_not_full_passed_while_the_full_step_holds  # 2.3 s slowest case
+packages/benchhand-core/tests/flow/test_transition_void.py::test_an_unrecorded_void_finding_names_no_line_when_the_withdrawn_decisions_file_doesnt_read  # 2.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_any_other_status_approves_nothing  # 1.2 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_approving_another_edge_through_a_gate_moves_its_approval_to_that_edge  # 1.4 s slowest case
+packages/benchhand-core/tests/flow/test_transition_provisional.py::test_asking_twice_for_the_provisional_step_of_one_gate_and_version_changes_nothing  # 3.9 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_deleting_state_and_caches_changes_no_derived_state  # 4.7 s slowest case
+packages/benchhand-core/tests/flow/test_transition_profile_findings.py::test_drawings_not_assessed_refuse_the_detail_full_step  # 3.3 s slowest case
+packages/benchhand-core/tests/flow/test_transition_activations.py::test_each_built_activation_validates_against_flow_activation  # 2.2 s slowest case
+packages/benchhand-core/tests/flow/test_transition_void.py::test_every_step_through_a_gate_whose_pending_void_the_engine_cant_record_is_refused_and_the_void_stays  # 5.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_guards.py::test_hand_edited_stage  # 1.9 s slowest case
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_no_refresh_runs_for_a_refused_call_or_a_step_that_moves_no_stage  # 1.8 s slowest case
+packages/benchhand-core/tests/flow/test_transition_activations.py::test_only_an_approval_with_the_users_words_reads_approved  # 1.2 s slowest case
+packages/benchhand-core/tests/flow/test_transition_gate_state.py::test_staged_check_results_that_no_seal_carries_do_not_count  # 3.0 s slowest case
+packages/benchhand-core/tests/flow/test_transition_activations.py::test_the_default_fact_reader_gives_no_late_fact_and_a_requirement_on_one_fails  # 1.3 s slowest case
+packages/benchhand-core/tests/flow/test_transition_provisional.py::test_the_human_step_is_refused_before_the_full_check_passes  # 2.1 s slowest case
+packages/benchhand-core/tests/flow/test_transition_human_step.py::test_the_human_step_is_refused_when_the_only_acceptance_of_the_unproved_intervals_is_on_another_version  # 3.8 s slowest case
+packages/benchhand-core/tests/flow/test_transition_human_step.py::test_the_human_step_is_refused_while_unproved_intervals_remain_and_its_first_call_offers_no_view  # 2.9 s slowest case
+packages/benchhand-core/tests/flow/test_transition_void.py::test_the_replacement_of_a_void_on_an_old_version_binds_to_the_active_version  # 2.3 s slowest case
+packages/benchhand-core/tests/flow/test_transition_edges.py::test_under_a_cited_auto_mode_a_middle_single_human_gate_closes_with_an_auto_decision  # 2.3 s slowest case
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_under_default_auto_the_hybrid_approach_commitment_still_needs_the_user  # 4.2 s slowest case
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_under_default_auto_the_hybrid_detail_gate_closes_on_its_passing_full_check_without_the_user  # 2.7 s slowest case
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_under_the_legacy_key_gates_policy_intent_and_variant_still_need_the_user  # 5.3 s slowest case
+packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_under_the_legacy_key_gates_policy_the_detail_gate_closes_on_its_passing_full_check_without_the_user  # 2.8 s slowest case
 packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_changed_item_is_listed_before_the_next_gate_and_nothing_is_listed_after_its_reapproval  # 1.1 s slowest case
 packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_confirms_on_a_design_decision_that_isnt_accepted_confirms_nothing  # 1.3 s slowest case
 packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_confirms_on_a_gate_decision_a_void_withdraws_confirms_nothing  # 1.3 s slowest case
@@ -1377,7 +1377,7 @@ packages/benchhand-core/tests/record/test_work_limits.py::test_notes_that_name_n
 packages/benchhand-core/tests/record/test_work_limits.py::test_notes_within_the_bound_give_one_duplicate_id_per_repeat  # 7.7 s slowest case
 packages/benchhand-core/tests/rules/test_rules_compile.py::test_provider_lists_compile_beside_them  # 2.0 s slowest case
 packages/benchhand-core/tests/storage/test_project_lock.py::test_a_wait_past_the_bound_is_refused_with_storage_busy  # 1.3 s slowest case
-packages/benchhand-core/tests/storage/test_seal.py::test_a_version_manifest_over_the_reader_cap_is_refused_before_the_publish  # 1.1 s slowest case
+packages/benchhand-core/tests/storage/seal/test_publish.py::test_a_version_manifest_over_the_reader_cap_is_refused_before_the_publish  # 1.1 s slowest case
 packages/benchhand-core/tests/test_codes.py::test_a_code_listed_as_unemitted_has_no_emission_site  # 10.7 s slowest case
 packages/benchhand-core/tests/test_codes.py::test_the_provider_host_emits_derived_codes_the_registry_holds  # 8.2 s slowest case
 packages/benchhand-core/tests/test_job_interrupted.py::test_a_killed_services_running_jobs_answer_interrupted_with_the_call_that_started_them  # 1.1 s slowest case

@@ -22,14 +22,14 @@ from benchhand_core.flow.transition import transition
 from benchhand_core.gateflow.definition import LoadedFlow
 from record.evidence.conftest import build_legacy, seal
 
-from .test_transition import (
+from .transition_support import (
     POLICY_FILE,
     _at,
     _project,
     _stage_of,
     _state,
 )
-from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
+from .transition_support import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 VERSION = "hw/versions/v1"
 

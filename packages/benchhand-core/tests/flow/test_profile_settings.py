@@ -41,8 +41,8 @@ from cel.test_shipped_rule_lists import host as host  # noqa: F401 - the fixture
 from cel.test_shipped_rule_lists import lists as lists  # noqa: F401 - the fixture
 
 from .conftest import SyntaxOnlyCel
-from .test_transition import _policy, _record
-from .test_transition import shipped_flow as shipped_flow  # noqa: F401 - the fixture
+from .transition_support import _policy, _record
+from .transition_support import shipped_flow as shipped_flow  # noqa: F401 - the fixture
 
 PRODUCT = "design/product.yaml"
 POLICY = "design/policy.yaml"

@@ -20,8 +20,8 @@ from benchhand_core.gateflow.definition import LoadedFlow
 from record.evidence.conftest import build, build_legacy, stage_results
 from record.test_record_commitments import set_flow, write_freeze_decision
 
-from .test_transition import _record, _state
-from .test_transition import flow as flow  # noqa: F401 - the fixture
+from .transition_support import _record, _state
+from .transition_support import flow as flow  # noqa: F401 - the fixture
 
 DECISION = "DR-031"
 OTHER = "ab" * 32

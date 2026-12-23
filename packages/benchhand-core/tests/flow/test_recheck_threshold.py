@@ -32,7 +32,7 @@ from benchhand_core.record.model import Decision
 from benchhand_core.record.store import decision_from_text
 from benchhand_core.record.validate import validate
 
-from .test_transition import (
+from .transition_support import (
     PRODUCT,
     _approve_gates_before_bom,
     _bom_edge_flow,
@@ -44,7 +44,7 @@ from .test_transition import (
     _state,
     _written,
 )
-from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
+from .transition_support import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 INDEX = "design/decisions/index.md"
 RECHECK_FILE = "design/decisions/DR-016-recheck-threshold.md"

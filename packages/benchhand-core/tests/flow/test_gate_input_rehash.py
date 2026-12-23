@@ -34,9 +34,9 @@ from benchhand_core.record.formats import MAX_TEXT_BYTES
 from record.evidence.conftest import build, build_legacy, host_seal, seal, seal_check
 
 from .test_approval_scope import _approve_intent
-from .test_transition import _at, _bundle, _decide, _derive, _gates, _packet, _record
-from .test_transition import flow as flow  # noqa: F401 - the fixture
-from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
+from .transition_support import _at, _bundle, _decide, _derive, _gates, _packet, _record
+from .transition_support import flow as flow  # noqa: F401 - the fixture
+from .transition_support import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 FULL = ".benchhand/sealed/checks/v1/full"
 CAD = ".benchhand/sealed/checks/v1/build"
