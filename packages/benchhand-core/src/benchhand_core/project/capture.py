@@ -1,0 +1,574 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Capture: the project's source as blobs, a snapshot of files that coexisted on disk (design-v8.7 §§1, 5 Capture;
+bead bhn-gp6tx.4).
+
+- **The path set** is the union of the source paths under the current ``benchhand.toml`` and under the one in
+  ``<W>/head``'s tree H, over the files on disk and the paths of H's tree (RI-1). A path of the set that holds no
+  file now is recorded as absent, so H's source that was deleted since leaves the next tree. The current rules
+  come from the very bytes of ``benchhand.toml`` that are staged, read once.
+- **Source** is the authored files of §1's tree, the *named paths*: the project files, ``decisions/DR-*.md``,
+  ``assembly/*.toml``, each part's ``part.toml``, ``model.py`` or STEP, the rule lists and the ``[build.inputs]``
+  files. *Glob matches* add ``lib/**``, ``assets/**`` and the ``[source] extra`` globs. ``.benchhand/``,
+  ``exports/``, a nested ``.git`` and OS or editor junk (:func:`~benchhand_core.record.ignore.is_junk`) are never
+  source.
+- **Ignore rules [INV-10].** A named path is captured whatever the repository's ignore rules say, and each one a
+  rule hides is a ``save.source_ignored`` warning. A glob match that a rule hides is left out, one H holds
+  included: it is recorded as absent, unread. libgit2 answers (``Repository.path_is_ignored``), so no system git
+  runs.
+- **The spelling on disk.** A path of H that the walk didn't find is absent when the walk lists its folder, so a
+  case-only rename on a case-insensitive volume leaves the listed spelling alone, not a copy under each. Only a path
+  below a folder the walk didn't enter is read, and a link there is ``record.path_refused``. The config is the
+  entry the project folder lists as ``benchhand.toml``; a spelling a case-insensitive volume would open as it is
+  only a file of the walk, so the config is never drafted under two names.
+- **Links are leaves.** The walk lists a link as a file whatever it points to (a file, a folder, nothing, or
+  nothing until a folder appears), never enters it, and the capture keeps its target text as mode 120000. The walk
+  and every read go through one descriptor of the project folder.
+- **Contained, bounded reads** (:mod:`~benchhand_core.project.source_read`). Each read opens the path folder by
+  folder from the project folder with no link followed, and reads at most ``TOML_CAP_BYTES`` of a project file a
+  loader reads and ``SOURCE_CAP_BYTES`` of other source; a file past its cap is ``record.too_large``. Only a
+  confirmed missing path is absent: a folder or file the operating system won't search or read is
+  ``record.unreadable``, never a deletion.
+- **A whole snapshot.** Each file is staged once, with its stamp (device, inode, size, mtime, ctime, mode) taken
+  before and after its read. After the last one the attempt walks again and stats every staged path, and a path
+  whose mtime or ctime is within a coarse clock's reach of the attempt's start is hashed again. Anything that moved
+  starts the attempt over, up to three more times, and then the capture stops with ``save.files_changing``, before
+  any ref is written. A link is captured as git keeps one, its target; anything else that isn't a regular file
+  counts as absent. Nothing is parsed: a file that isn't valid TOML is captured as it is.
+
+A ``benchhand.toml`` that can't be parsed or is a link, here or in H, adds no globs or inputs, so the capture goes
+on with the named paths and the other config's."""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import os
+import stat
+import time
+import tomllib
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
+from pathlib import Path, PurePosixPath
+
+import pydantic
+import pygit2
+from benchhand_contracts import Finding
+from benchhand_contracts.models.config.benchhand_schema import BuildSettings, SourceSettings
+from pygit2.enums import FileMode
+
+from benchhand_core.project.read import TOML_CAP_BYTES
+from benchhand_core.project.settings import CONFIG_FILE
+from benchhand_core.project.source_read import (
+    Entry,
+    LinkedFolder,
+    Moved,
+    Stamp,
+    TooLarge,
+    Unreadable,
+    entries,
+    load,
+    probe,
+    project_root,
+)
+from benchhand_core.record.finding import error, warning
+from benchhand_core.record.ignore import is_junk
+
+__all__ = [
+    "FILES_CHANGING",
+    "RESTAGES",
+    "SOURCE_CAP_BYTES",
+    "SOURCE_IGNORED",
+    "Captured",
+    "CapturedFile",
+    "SourceRules",
+    "capture",
+    "source_rules",
+]
+
+FILES_CHANGING = "save.files_changing"
+SOURCE_IGNORED = "save.source_ignored"
+RESTAGES = 3  # attempts after the first that saw something move, before save.files_changing
+SOURCE_CAP_BYTES = 100 * 1024 * 1024
+"""The most bytes of one source file that isn't a project file a loader reads, such as a STEP model: GitHub's
+limit for one file, past which no push of a version would succeed."""
+COARSE_NS = 2_000_000_000  # FAT keeps mtime to 2 s, the coarsest of the volumes a project may lie on
+
+_NAMED_FILES = (
+    CONFIG_FILE,
+    "flow.toml",
+    "spec.md",
+    "requirements.toml",
+    "assembly.toml",
+    "materials.toml",
+    "interfaces.toml",
+    "machines.toml",
+)
+_NAMED_GLOBS = (
+    "decisions/DR-*.md",
+    "assembly/*.toml",
+    "parts/*/part.toml",
+    "parts/*/model.py",
+    "parts/*/*.step",
+    "rules/*.cel.toml",
+    "rules/*.celbundle.json",
+)
+_TEXT_GLOBS = ("decisions/DR-*.md", "assembly/*.toml", "parts/*/part.toml", "rules/*.cel.toml")
+_SOURCE_GLOBS = ("lib/**", "assets/**")
+_NOT_SOURCE = frozenset({".benchhand", "exports"})  # first segments: local state and release zips (§1)
+_GIT = ".git"
+_SEARCH = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+@dataclass(frozen=True)
+class SourceRules:
+    """What one ``benchhand.toml`` makes source: the named paths, with its ``[build.inputs]`` files, and the glob
+    matches, with its ``[source] extra`` globs. Paths are relative to the project folder, with ``/``."""
+
+    extra: tuple[str, ...] = ()
+    inputs: tuple[str, ...] = ()
+
+    def named(self, path: str) -> bool:
+        """Whether ``path`` is a named path: captured whatever the ignore rules say."""
+        if _excluded(path):
+            return False
+        return (
+            path in _NAMED_FILES or path in self.inputs or any(_matches(glob, path) for glob in _NAMED_GLOBS)
+        )
+
+    def glob_matched(self, path: str) -> bool:
+        """Whether ``path`` is a glob match: captured unless an ignore rule hides it."""
+        if _excluded(path):
+            return False
+        return any(_matches(glob, path) for glob in (*_SOURCE_GLOBS, *self.extra))
+
+    def may_hold_named(self, folder: str) -> bool:
+        """Whether a named path can lie below the folder ``folder``, so a walk enters it though a rule ignores it."""
+        parts = folder.split("/")
+        patterns = (*_NAMED_GLOBS, *self.inputs)
+        return any(_may_match_below(pattern.split("/"), parts) for pattern in patterns)
+
+    def may_hold(self, folder: str) -> bool:
+        """Whether any source path can lie below the folder ``folder``, so a walk enters it."""
+        parts = folder.split("/")
+        patterns = (*_NAMED_GLOBS, *self.inputs, *_SOURCE_GLOBS, *self.extra)
+        return any(_may_match_below(pattern.split("/"), parts) for pattern in patterns)
+
+
+def source_rules(data: bytes | None) -> SourceRules:
+    """The :class:`SourceRules` of a ``benchhand.toml`` holding ``data``. No file, bytes that aren't TOML, and a
+    ``[source]`` or ``[build]`` table its contract refuses each add nothing; an input or glob with a ``.`` or
+    ``..`` segment names nothing in the project and is dropped."""
+    if data is None or len(data) > TOML_CAP_BYTES:
+        return SourceRules()
+    try:
+        document = tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return SourceRules()
+    extra = _table(SourceSettings, document.get("source")).extra or []
+    inputs = _table(BuildSettings, document.get("build")).inputs or {}
+    return SourceRules(
+        tuple(glob for glob in extra if _relative(glob)),
+        tuple(path for path in inputs.values() if _relative(path)),
+    )
+
+
+def _table[T: pydantic.BaseModel](model: type[T], value: object) -> T:
+    try:
+        return model.model_validate(value if isinstance(value, Mapping) else {})
+    except pydantic.ValidationError:
+        return model.model_validate({})
+
+
+def _relative(path: str) -> bool:
+    return not path.startswith("/") and all(part not in ("", ".", "..") for part in path.split("/"))
+
+
+@dataclass(frozen=True)
+class CapturedFile:
+    """One captured file: its blob and its git file mode."""
+
+    oid: pygit2.Oid
+    mode: FileMode
+
+
+@dataclass(frozen=True)
+class Captured:
+    """A capture: each path of the set, relative to the worktree root, with its file, or None when it is absent;
+    and a ``save.source_ignored`` warning for each named path a rule hides."""
+
+    files: Mapping[str, CapturedFile | None]
+    findings: tuple[Finding, ...] = ()
+
+    def blobs(self) -> list[pygit2.Oid]:
+        """The blob of each captured file."""
+        return [file.oid for file in self.files.values() if file is not None]
+
+
+@dataclass
+class _Listing:
+    """What one walk saw: the folders it listed and those it entered, the folders it left out on purpose (never
+    source, a nested repository, or ignored with no named path below), and each file and link. A linked folder is
+    listed, neither entered nor left out."""
+
+    entered: set[str] = field(default_factory=set)
+    folders: set[str] = field(default_factory=set)
+    pruned: set[str] = field(default_factory=set)
+    files: list[str] = field(default_factory=list)
+
+    def shows_absent(self, path: str) -> bool:
+        """Whether the walk shows that ``path``, which it didn't list as a file, is absent: a folder of it isn't
+        listed, or was left out on purpose, or every folder of it was entered. The spelling the folder lists is the
+        one on disk, so a path that a case- or normalisation-insensitive volume would open as another listed
+        name is absent too. False only when a folder of the path was listed and not entered: a link."""
+        parts = path.split("/")
+        for depth in range(1, len(parts)):
+            folder = "/".join(parts[:depth])
+            if folder not in self.entered:
+                return folder not in self.folders or folder in self.pruned
+        return True
+
+
+@dataclass(frozen=True)
+class _Staged:
+    """A path as an attempt captured it: its file, or None, and the stamp of what was there, or None when absent."""
+
+    file: CapturedFile | None
+    stamp: Stamp | None
+
+
+@dataclass(frozen=True)
+class _Source:
+    """The paths a walk makes source under a pair of rules: the named paths and the glob matches no rule hides."""
+
+    named: frozenset[str]
+    matched: frozenset[str]
+
+    def paths(self) -> frozenset[str]:
+        return self.named | self.matched
+
+
+def capture(
+    repo: pygit2.Repository, folder: Path, project_path: str, head: pygit2.Tree | None
+) -> Captured | Finding:
+    """Capture the source of the project in ``folder``, which lies at ``project_path`` in the worktree of ``repo``,
+    against H's tree ``head`` (None when ``<W>/head`` is absent). Source that changes on every attempt gives
+    ``save.files_changing`` naming a path that moved; a folder of a source path that is a link
+    ``record.path_refused``; a file past its cap ``record.too_large``; and a folder or file the operating system
+    won't search or read ``record.unreadable``. The caller holds the project lock."""
+    prefix = "" if project_path == "." else f"{project_path}/"
+    try:
+        with project_root(folder) as root:
+            run = _Capture(repo, root, prefix, head)
+            moved = ""
+            for _ in range(1 + RESTAGES):
+                try:
+                    return run.attempt()
+                except Moved as changed:
+                    moved = changed.path
+            return _changing(moved)
+    except LinkedFolder as linked:
+        return _linked(linked.path)
+    except TooLarge as large:
+        return _too_large(large.path, large.cap)
+    except Unreadable as unreadable:
+        return _unreadable(unreadable.path, unreadable.reason)
+
+
+class _Capture:
+    """One capture's attempts, each a whole snapshot: an attempt that sees anything move raises :class:`Moved`."""
+
+    def __init__(self, repo: pygit2.Repository, root: int, prefix: str, head: pygit2.Tree | None) -> None:
+        self.repo = repo
+        self.root = root
+        self.prefix = prefix
+        self.head_paths = _in_head(head, prefix)
+        self.head_rules = _head_rules(head, prefix)
+
+    def attempt(self) -> Captured:
+        """Read ``benchhand.toml``, if the project folder lists that exact name, once and take the rules from the
+        bytes it stages: a name that only a case-insensitive volume would open as it is a file of its own to the
+        walk, never a second entry for the config. Walk; stage each path of the
+        set; then walk again and stat every staged path, and hash again each one a coarse clock could hide a
+        write to. Anything that moved raises :class:`Moved`, so the capture holds files that coexisted."""
+        started = time.time_ns()
+        config = _read_source(self.root, CONFIG_FILE) if CONFIG_FILE in entries(self.root) else None
+        staged = {CONFIG_FILE: self._staged(CONFIG_FILE, config)} if config is not None else {}
+        own = source_rules(config.data if config is not None and config.kind == "file" else None)
+        rules = (own, self.head_rules)
+        source, listing = self._source(rules)
+        to_read, absent = self._historical(source, listing, rules)
+        if (
+            CONFIG_FILE in source.paths() and CONFIG_FILE not in staged
+        ):  # it appeared since the rules were taken
+            raise Moved(CONFIG_FILE)
+        for path in sorted((source.paths() | to_read) - set(staged)):
+            staged[path] = self._staged(path, _read_source(self.root, path))
+        self._recheck(rules, source, staged, started)
+        files: dict[str, CapturedFile | None] = {self.prefix + CONFIG_FILE: None}  # absent unless staged
+        files.update((self.prefix + path, kept.file) for path, kept in staged.items())
+        files.update((self.prefix + path, None) for path in absent)
+        ignored = [
+            path
+            for path in sorted(source.named)
+            if staged[path].file and self.repo.path_is_ignored(self.prefix + path)
+        ]
+        return Captured(dict(sorted(files.items())), tuple(_ignored(path) for path in ignored))
+
+    def _source(self, rules: tuple[SourceRules, ...]) -> tuple[_Source, _Listing]:
+        listing = _walk(self.repo, self.root, self.prefix, rules)
+        named: set[str] = set()
+        matched: set[str] = set()
+        for path in listing.files:
+            if any(r.named(path) for r in rules):
+                named.add(path)
+            elif any(r.glob_matched(path) for r in rules) and not self.repo.path_is_ignored(
+                self.prefix + path
+            ):
+                matched.add(path)
+        return _Source(frozenset(named), frozenset(matched)), listing
+
+    def _historical(
+        self, source: _Source, listing: _Listing, rules: tuple[SourceRules, ...]
+    ) -> tuple[set[str], set[str]]:
+        """H's source paths the walk didn't find as source: those to read, below a folder the walk didn't enter,
+        and those absent. A glob match a rule now hides is absent unread, and so is a path the walk shows absent,
+        a spelling a case-insensitive volume would open as the listed one included."""
+        to_read: set[str] = set()
+        absent: set[str] = set()
+        for path in self.head_paths:
+            named = any(r.named(path) for r in rules)
+            if path in source.paths() or not (named or any(r.glob_matched(path) for r in rules)):
+                continue
+            hidden = not named and self.repo.path_is_ignored(self.prefix + path)
+            (absent if hidden or listing.shows_absent(path) else to_read).add(path)
+        return to_read, absent
+
+    def _staged(self, path: str, entry: Entry | None) -> _Staged:
+        if entry is None:
+            return _Staged(None, None)
+        if not entry.steady:
+            raise Moved(path)
+        if entry.kind == "link":
+            return _Staged(CapturedFile(self.repo.create_blob(entry.data), FileMode.LINK), entry.stamp)
+        if entry.kind != "file":
+            return _Staged(None, entry.stamp)
+        mode = FileMode.BLOB_EXECUTABLE if entry.mode & stat.S_IXUSR else FileMode.BLOB
+        return _Staged(CapturedFile(self.repo.create_blob(entry.data), mode), entry.stamp)
+
+    def _recheck(
+        self, rules: tuple[SourceRules, ...], source: _Source, staged: Mapping[str, _Staged], started: int
+    ) -> None:
+        again, _ = self._source(rules)
+        if again != source:
+            raise Moved(min((again.named ^ source.named) | (again.matched ^ source.matched)))
+        for path, kept in staged.items():
+            if probe(self.root, path) != kept.stamp:
+                raise Moved(path)
+            if kept.file is not None and kept.stamp is not None and _coarse(kept.stamp, started):
+                entry = load(self.root, path, _cap(path))
+                if entry is None or not entry.steady or pygit2.hash(entry.data) != kept.file.oid:
+                    raise Moved(path)
+
+
+def _read_source(root: int, path: str) -> Entry | None:
+    """The entry at the source path ``path``, read under its cap."""
+    return load(root, path, _cap(path))
+
+
+def _cap(path: str) -> int:
+    """The most bytes of ``path`` read: a project file a loader reads has the TOML cap, other source its own."""
+    if path in _NAMED_FILES or any(_matches(glob, path) for glob in _TEXT_GLOBS):
+        return TOML_CAP_BYTES
+    return SOURCE_CAP_BYTES
+
+
+def _coarse(stamp: Stamp, started: int) -> bool:
+    """Whether a write during the attempt could leave ``stamp`` as it was: its mtime or ctime falls within
+    ``COARSE_NS`` of the attempt's start, the granularity of the coarsest clock a volume keeps (FAT's 2 s)."""
+    return max(stamp[3], stamp[4]) >= started - COARSE_NS  # mtime_ns, ctime_ns
+
+
+def _head_rules(head: pygit2.Tree | None, prefix: str) -> SourceRules:
+    if head is None:
+        return SourceRules()
+    with contextlib.suppress(KeyError):
+        entry = head[prefix + CONFIG_FILE]
+        if isinstance(entry, pygit2.Blob) and entry.size <= TOML_CAP_BYTES:
+            return source_rules(entry.data)
+    return SourceRules()
+
+
+def _in_head(head: pygit2.Tree | None, prefix: str) -> tuple[str, ...]:
+    """The paths of H's tree under the project folder."""
+    if head is None:
+        return ()
+    subtree: object = head
+    if prefix:
+        try:
+            subtree = head[prefix.rstrip("/")]
+        except KeyError:
+            return ()
+    if not isinstance(subtree, pygit2.Tree):
+        return ()
+    return tuple(_tree_paths(subtree, ""))
+
+
+def _tree_paths(tree: pygit2.Tree, base: str) -> Iterator[str]:
+    for entry in tree:
+        path = f"{base}{entry.name}"
+        if isinstance(entry, pygit2.Tree):
+            yield from _tree_paths(entry, f"{path}/")
+        else:
+            yield path
+
+
+def _walk(repo: pygit2.Repository, root: int, prefix: str, rules: tuple[SourceRules, ...]) -> _Listing:
+    """Walk below the project folder ``root``, through the descriptor every read uses, so the walk and the reads
+    see one folder. A walk enters no linked folder, nested repository, folder that can hold no source, folder that is
+    never source, or ignored folder that can hold no named path. A link is listed as a file whatever it points
+    to, and never entered. A folder it can't list stops the capture with :class:`Unreadable`, so its files are
+    never taken for deleted."""
+    walker = _Walker(repo, prefix, rules)
+    top = _open_folder(root, ".", ".")
+    try:
+        walker.scan(top, "")
+    finally:
+        os.close(top)
+    return walker.listing
+
+
+def _open_folder(parent: int, name: str, path: str) -> int:
+    try:
+        return os.open(name, _SEARCH, dir_fd=parent)
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.ENOTDIR, errno.ENOENT):  # replaced since it was listed
+            raise Moved(path) from error
+        raise Unreadable(path, error) from error
+
+
+class _Walker:
+    """One walk: the listing it builds, under the repository's ignore rules and the source rules."""
+
+    def __init__(self, repo: pygit2.Repository, prefix: str, rules: tuple[SourceRules, ...]) -> None:
+        self.repo = repo
+        self.prefix = prefix
+        self.rules = rules
+        self.listing = _Listing()
+
+    def scan(self, fd: int, base: str) -> None:
+        """List the folder ``base`` (``""`` or ending in ``/``) held by ``fd``, and enter each folder worth it."""
+        self.listing.entered.add(base.rstrip("/"))
+        try:
+            with os.scandir(fd) as found:
+                children = list(found)
+        except OSError as error:
+            raise Unreadable(base.rstrip("/") or ".", error) from error
+        for child in children:
+            path = f"{base}{child.name}"
+            if child.is_symlink():
+                self.listing.files.append(path)  # a link is a leaf, whatever it points to
+                if child.is_dir():
+                    self.listing.folders.add(path)
+            elif child.is_dir(follow_symlinks=False):
+                self.listing.folders.add(path)
+                if self._enters(fd, child.name, path):
+                    self._enter(fd, child.name, path)
+                else:
+                    self.listing.pruned.add(path)
+            else:
+                self.listing.files.append(path)
+
+    def _enter(self, parent: int, name: str, path: str) -> None:
+        fd = _open_folder(parent, name, path)
+        try:
+            self.scan(fd, f"{path}/")
+        finally:
+            os.close(fd)
+
+    def _enters(self, parent: int, name: str, path: str) -> bool:
+        rules = self.rules
+        if _excluded(path) or not any(r.may_hold(path) for r in rules) or _nested_repository(parent, name):
+            return False
+        return not self.repo.path_is_ignored(f"{self.prefix}{path}/") or any(
+            r.may_hold_named(path) for r in rules
+        )
+
+
+def _nested_repository(parent: int, name: str) -> bool:
+    try:
+        os.stat(f"{name}/{_GIT}", dir_fd=parent, follow_symlinks=False)
+    except OSError:
+        return False
+    return True
+
+
+def _excluded(path: str) -> bool:
+    parts = path.split("/")
+    return parts[0] in _NOT_SOURCE or _GIT in parts or is_junk(PurePosixPath(path))
+
+
+def _matches(pattern: str, path: str) -> bool:
+    """Whether ``path`` matches the glob ``pattern``, segment by segment: ``*`` and ``?`` within one segment, and a
+    ``**`` segment over any number of them, at least one at the end (``lib/**`` holds what is in ``lib/``).
+    Python 3.12 has no ``PurePath.full_match``."""
+    return _match_parts(pattern.split("/"), path.split("/"))
+
+
+def _match_parts(pattern: list[str], parts: list[str]) -> bool:
+    if not pattern:
+        return not parts
+    head, rest = pattern[0], pattern[1:]
+    if head == "**":
+        start = 0 if rest else 1
+        return any(_match_parts(rest, parts[index:]) for index in range(start, len(parts) + 1))
+    return bool(parts) and fnmatchcase(parts[0], head) and _match_parts(rest, parts[1:])
+
+
+def _may_match_below(pattern: list[str], folder: list[str]) -> bool:
+    """Whether a path below the folder ``folder`` can match ``pattern``."""
+    for index, part in enumerate(folder):
+        if index >= len(pattern) - 1:
+            return pattern[min(index, len(pattern) - 1)] == "**"
+        if pattern[index] == "**":
+            return True
+        if not fnmatchcase(part, pattern[index]):
+            return False
+    return True
+
+
+def _changing(path: str) -> Finding:
+    message = (
+        f"{path} changed during each of {1 + RESTAGES} captures, so nothing was captured; "
+        "let the program writing it finish, then try again"
+    )
+    return error(FILES_CHANGING, path, message, subject="source")
+
+
+def _ignored(path: str) -> Finding:
+    message = (
+        f"{path} is source, so it is captured, though a git ignore rule hides it; "
+        "git add leaves it out of a commit of your own until git add -f"
+    )
+    return warning(SOURCE_IGNORED, path, message, subject="source")
+
+
+def _linked(path: str) -> Finding:
+    message = (
+        f"{path} is a link, so the source below it that the last draft holds isn't read through it; "
+        "replace the link with the folder, then try again"
+    )
+    return error("record.path_refused", path, message, subject="source")
+
+
+def _too_large(path: str, cap: int) -> Finding:
+    message = f"{path} is past the limit of {cap:,} bytes for one source file, so nothing was captured"
+    return error("record.too_large", path, message, subject="source")
+
+
+def _unreadable(path: str, reason: str) -> Finding:
+    message = f"{path} can't be read: {reason}; nothing was captured, so none of its files counts as deleted"
+    return error("record.unreadable", path, message, subject="source")
