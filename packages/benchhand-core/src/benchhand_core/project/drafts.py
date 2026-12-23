@@ -59,7 +59,15 @@ from benchhand_core.project.store import Store, find_store, location_ref, read_l
 from benchhand_core.project.ulid import is_project_id, new_ulid
 from benchhand_core.storage.lock import hold_store_lock
 
-__all__ = ["DRAFT_MESSAGE", "STALE_OPEN", "Drafted", "captured_project_id", "draft_captured", "take_draft"]
+__all__ = [
+    "DRAFT_MESSAGE",
+    "STALE_OPEN",
+    "Drafted",
+    "captured_project_id",
+    "draft_captured",
+    "found_again",
+    "take_draft",
+]
 
 DRAFT_MESSAGE = "benchhand: draft\n"
 _SIGNATURE = ("benchhand", "benchhand@localhost")  # when the repository's config names no user
@@ -87,7 +95,7 @@ def take_draft(opened: Opened) -> Drafted | Finding:
         return _stale(opened, "is no longer in a git repository")
     state = WorktreeState(opened.project_id, opened.worktree_id)
     with hold_store_lock(found.common_dir, opened.project_id):
-        store = _found_again(opened, found)
+        store = found_again(opened, found)
         if isinstance(store, Finding):
             return store
         settled = admit(PlanSite(store, state, opened.folder, opened.project_path))
@@ -109,7 +117,7 @@ def _stale(opened: Opened, what: str) -> Finding:
     return Finding(code=STALE_OPEN, severity=Severity.error, subject="project", message=message)
 
 
-def _found_again(opened: Opened, held: Store) -> Store | Finding:
+def found_again(opened: Opened, held: Store) -> Store | Finding:
     """The repository of the folder ``opened`` found again: ``project.stale_open`` unless it is still the
     repository and worktree of ``held``, the store whose lock is held or that the capture read, and the folder
     still holds what ``opened`` opened (:func:`_changed`)."""
@@ -173,7 +181,7 @@ def _draft(store: Store, state: WorktreeState, opened: Opened) -> Drafted | Find
     if head is not None and _unchanged(captured, tree, head):
         return Drafted(None, head.id, captured.findings)
     draft, written = _commit(store.repo, captured, tree)
-    moved = _found_again(opened, store)
+    moved = found_again(opened, store)
     if isinstance(moved, Finding):
         return moved
     _publish(store, state, head, draft, written)

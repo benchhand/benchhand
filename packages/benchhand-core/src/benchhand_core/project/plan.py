@@ -53,10 +53,13 @@ that a replay finds in place is synced again first, since the run that wrote it 
 the result exists a replay only resumes: ``abort`` is ``write.result_recorded``, and ``resume`` finishes the
 stored reply [C-18]. A stored reply that another plan wrote is ``write.record_invalid``, and nothing moves.
 ``resume`` refuses with ``write.checkout_changed`` when git's ``HEAD`` names another ref than the intent recorded,
-or is detached at another commit, whether or not the result exists; ``abort`` always runs [FI-4].
+or is detached at another commit, whether or not the result exists; ``abort`` always runs [FI-4]. A replay whose
+project folder isn't the one the intent names is ``project.moved``, and nothing moves (design-v8.7 §1, Project
+location).
 
 :func:`begin_plan` with an ``op_id`` whose result exists returns that stored reply and touches nothing, before it
-reads ``<W>/head`` or creates an intent (design-v8.7 §5 Restore, step 1).
+reads ``<W>/head`` or creates an intent (design-v8.7 §5 Restore, step 1). A plan with no path creates no intent:
+``<W>/head`` moves to its goal, then its result is created.
 
 :func:`run_path` runs one path of a plan that another record holds, such as a named save's worktree plan, which
 its pending-save record keeps (design-v8.7 §12 step 4): steps 0 to 5 as above, with no intent, result or
@@ -73,7 +76,7 @@ import errno
 import hashlib
 import os
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Protocol
@@ -156,6 +159,8 @@ __all__ = [
     "interrupted",
     "replay",
     "run_path",
+    "run_plan",
+    "stored_reply",
 ]
 
 RESUME = "resume"
@@ -166,6 +171,7 @@ RECOVERED = "write.recovered"
 RESULT_RECORDED = "write.result_recorded"
 CHECKOUT_CHANGED = "write.checkout_changed"
 NOT_INTERRUPTED = "write.not_interrupted"
+MOVED = "project.moved"
 
 _RESULT_KIND = {
     PlanKind.restore: Kind.restore,
@@ -216,6 +222,9 @@ class Replayed:
     finished: bool
     findings: tuple[Finding, ...]
     to: str | None = None
+    notes: tuple[Finding, ...] = field(default=(), kw_only=True)
+    """The call's own warnings, such as a settlement's or a capture's, which aren't part of the plan's reply: a
+    retry of the ``op_id`` gives the stored reply's ``findings`` and none of these."""
 
 
 @dataclass(frozen=True)
@@ -274,16 +283,50 @@ def begin_plan(site: PlanSite, plan: Plan) -> Replayed | Finding:
             found = read_intent(site)
             if found is not None:
                 return found if isinstance(found, Finding) else _interrupted(found[1])
-            head = site.store.repo.references.get(site.state.ref("head"))
-            if head is None or head.target != plan.start:
-                raise ValueError("a write plan starts from the commit <W>/head names")
-            written = write_intent(site, _new_intent(site, plan))
-            if isinstance(written, Finding):
-                return written
-            pause("intent.created")
-            return _replay(site, RESUME)
+            return run_plan(site, plan)
     except StorageBusyError as busy:
         return busy.finding()
+
+
+def run_plan(site: PlanSite, plan: Plan) -> Replayed | Finding:
+    """Create ``<W>/intent`` for ``plan`` and run it to its goal, for a caller that holds the project lock and has
+    admitted the write: no intent is there, and ``<W>/head`` names the plan's start. A plan with no path, every path
+    at its goal already, needs no intent: ``<W>/head`` moves to the goal, then the result is created."""
+    head = site.store.repo.references.get(site.state.ref("head"))
+    if head is None or head.target != plan.start:
+        raise ValueError("a write plan starts from the commit <W>/head names")
+    if not plan.steps:
+        return _no_paths(site, plan)
+    written = write_intent(site, _new_intent(site, plan))
+    if isinstance(written, Finding):
+        return written
+    pause("intent.created")
+    return _replay(site, RESUME)
+
+
+def _no_paths(site: PlanSite, plan: Plan) -> Replayed | Finding:
+    """A plan with no path: ``<W>/head`` moves from start to goal by matching update, then the result is created.
+    A kill between the two leaves ``<W>/head`` at the goal and no result, so a retry plans nothing again and
+    creates it, after it syncs ``<W>/head`` again, since the run that moved it may have failed its B2."""
+    if plan.goal != plan.start:
+        update_ref(site.store, site.state.ref("head"), plan.start, plan.goal)
+    else:
+        sync_ref(site.store, site.state.ref("head"))  # an earlier run may have moved it and failed its B2
+    result = ResultRecord(
+        format="benchhand.result/1",
+        op_id=plan.op_id,
+        kind=_RESULT_KIND[plan.kind],
+        plan_id=new_ulid(),
+        at=utc_now(),
+        reply=PlanReply(direction=Direction(RESUME), to=str(plan.goal), recovered=[], recovered_omitted=0),
+    )
+    stored = write_result(site, result)
+    return stored if isinstance(stored, Finding) else _reply(site, stored)
+
+
+def stored_reply(site: PlanSite, stored: ResultRecord) -> Replayed:
+    """The reply a finished plan stored as ``stored``, as a retry of its ``op_id`` gives it."""
+    return _reply(site, stored)
 
 
 def _new_intent(site: PlanSite, plan: Plan) -> IntentRecord:
@@ -352,6 +395,8 @@ def _replay(site: PlanSite, direction: str) -> Replayed | Finding:
     if isinstance(found, Finding):
         return found
     commit, intent = found
+    if intent.project_path != site.project_path:
+        return _elsewhere(site, intent)
     stored = read_result(site, intent.op_id)
     if isinstance(stored, Finding):
         return stored
@@ -402,6 +447,17 @@ def _not_this_plan(site: PlanSite, intent: IntentRecord) -> Finding:
         "so nothing was changed; it is benchhand's own record"
     )
     return Finding(code=RECORD_INVALID, severity=Severity.error, subject=name, message=message)
+
+
+def _elsewhere(site: PlanSite, intent: IntentRecord) -> Finding:
+    """``project.moved`` for an intent that names another project folder than the replay's: its paths are that
+    folder's, so nothing moves here."""
+    message = (
+        f"the interrupted {intent.kind.value} (op_id {intent.op_id}) ran in the project folder "
+        f"{intent.project_path}, not in {site.project_path}, so it is replayed only there and nothing was changed; "
+        f"open {intent.project_path}"
+    )
+    return _finding(MOVED, message)
 
 
 def _refuse_abort(intent: IntentRecord) -> Finding:

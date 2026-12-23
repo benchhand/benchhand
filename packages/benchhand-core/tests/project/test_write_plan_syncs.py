@@ -261,3 +261,47 @@ def test_a_packed_ref_whose_packed_refs_is_a_link_at_the_retry_barrier_fails_it_
     assert moved and packed.is_symlink()
     assert _identity_of(moved[0]) not in synced
     assert intent_exists(folder)
+
+
+def test_a_plan_with_no_path_whose_head_sync_failed_syncs_the_head_again_before_its_retry_creates_the_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plan with no path moves ``<W>/head`` from D to T, and the sync of the head's loose file fails, so no result
+    is created. The retry of its ``op_id`` plans nothing from T to T, moves nothing, yet syncs the head's loose file
+    before it creates the result, so no power loss takes the head back once the reply is stored."""
+    fixture = two_paths(tmp_path)
+    folder = fixture.folder
+    op_id = new_ulid()
+    loose = site_at(folder).store.common_dir.joinpath(*_head_name(fixture).split("/"))
+    real_sync_file = refs.sync_file
+
+    def loose_fails(path: Path) -> None:
+        if path == loose:
+            raise _injected()
+        real_sync_file(path)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(refs, "sync_file", loose_fails)
+        with pytest.raises(OSError) as caught:
+            begin_plan(site_at(folder), Plan(PlanKind.restore, op_id, fixture.d, fixture.t, ()))
+    assert caught.value.errno == errno.EIO
+    assert head(folder) == str(fixture.t) and not intent_exists(folder)
+
+    events: list[object] = []
+    real_sync_found = refs._sync_ref_file
+    real_write_result = plan.write_result
+
+    def recording(fd: int, path: Path) -> None:
+        real_sync_found(fd, path)
+        events.append(path)
+
+    def writing(*args: Any) -> Any:
+        events.append("result created")
+        return real_write_result(*args)
+
+    monkeypatch.setattr(refs, "_sync_ref_file", recording)
+    monkeypatch.setattr(plan, "write_result", writing)
+    again = begin_plan(site_at(folder), Plan(PlanKind.restore, op_id, fixture.t, fixture.t, ()))
+
+    assert isinstance(again, Replayed) and again.finished and again.to == str(fixture.t)
+    assert loose in events[: events.index("result created")]
