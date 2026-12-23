@@ -354,7 +354,7 @@ def test_write_new_refuses_a_taken_name_and_leaves_it_as_it_was(tmp_path: Path, 
     if taken_by == "file":
         target.write_bytes(b"01ARZ3NDEKTSV4RRFFQ69G5FAV\n")
     elif taken_by == "link":
-        target.symlink_to(tmp_path / "elsewhere")  # dangling: os.link must not follow it
+        target.symlink_to(tmp_path / "elsewhere")  # dangling: the rename must not follow it
     else:
         target.mkdir()
         (target / "inside").write_bytes(b"kept\n")
@@ -408,23 +408,167 @@ def test_write_new_raises_published_sync_error_when_the_folder_sync_fails(
     assert target.read_bytes() == b"01ARZ3NDEKTSV4RRFFQ69G5FAV\n"  # in place, though perhaps not on disk
 
 
-def test_write_new_syncs_the_file_before_the_link_and_the_folder_after(
+def test_write_new_syncs_the_file_before_the_rename_and_the_folder_after(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target = tmp_path / "worktree-id"
     trace = _traced(monkeypatch)
-    real_link = os.link
+    real_rename = atomic.rename_new
 
-    def link(source: Path, destination: Path) -> None:
-        trace.append(("link", _identity(Path(source))))
-        real_link(source, destination)
+    def rename_new(source: Path, destination: Path) -> bool:
+        trace.append(("rename", _identity(source)))
+        return real_rename(source, destination)
 
-    monkeypatch.setattr(atomic.os, "link", link)
+    monkeypatch.setattr(atomic, "rename_new", rename_new)
 
     atomic.write_new(target, b"01ARZ3NDEKTSV4RRFFQ69G5FAV\n")
 
     written = _identity(target)  # the temporary file's inode, now at the target's name
-    assert trace == [("sync", written), ("link", written), ("sync", _identity(tmp_path))]
+    assert trace == [("sync", written), ("rename", written), ("sync", _identity(tmp_path))]
+
+
+# The publication boundary of write_new (design-v8.7 §5, Write plans step 4; bead bhn-gp6tx.2) [FI-1]: an editor
+# that saves the file in place and then saves over it by a rename, both at once after the file is published, never
+# loses the first save to a name benchhand removes.
+
+
+def _editor_saves_after(target: Path, events: list[str]) -> None:
+    """The editor's two saves, at once after `write_new` publishes `target`: the first in place, through the name,
+    the second by a rename over it."""
+    events.append(f"published, {os.stat(target).st_nlink} names")
+    with target.open("r+b") as held:
+        held.truncate(0)
+        held.write(b"first save\n")
+    beside = target.with_name("editor.swp")
+    beside.write_bytes(b"second save\n")
+    os.replace(beside, target)
+
+
+def _trace_unlinks(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> None:
+    real_unlink = Path.unlink
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        events.append(f"unlink {self.name}")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+
+def test_write_new_removes_no_name_once_the_file_is_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a no-replace rename, the published file has no second name for benchhand to remove later."""
+    target = tmp_path / "base.toml"
+    events: list[str] = []
+    real_rename, real_link = atomic.rename_new, os.link
+
+    def rename_new(source: Path, destination: Path) -> bool:
+        done = real_rename(source, destination)
+        if done and destination == target:
+            _editor_saves_after(target, events)
+        return done
+
+    def link(source: Path, destination: Path, **flags: bool) -> None:  # the prototype's publication
+        real_link(source, destination, **flags)
+        if Path(destination) == target:
+            _editor_saves_after(target, events)
+
+    monkeypatch.setattr(atomic, "rename_new", rename_new, raising=False)
+    monkeypatch.setattr(atomic.os, "link", link)
+    _trace_unlinks(monkeypatch, events)
+
+    atomic.write_new(target, b"goal\n")
+
+    assert events == ["published, 1 names"]
+    assert target.read_bytes() == b"second save\n"
+    assert sorted(os.listdir(tmp_path)) == ["base.toml"]
+
+
+def test_write_new_without_a_no_replace_rename_keeps_the_first_save_under_a_second_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where the file system has no no-replace rename, the file is published by a link and keeps its other name,
+    which holds the editor's in-place save after the rename-save took the path."""
+    target = tmp_path / "base.toml"
+    events: list[str] = []
+    real_link = os.link
+
+    def link(source: Path, destination: Path, **flags: bool) -> None:
+        real_link(source, destination, **flags)
+        if Path(destination) == target:
+            _editor_saves_after(target, events)
+
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: None, raising=False)
+    monkeypatch.setattr(atomic.os, "link", link)
+    _trace_unlinks(monkeypatch, events)
+    kept_at = tmp_path / "kept"
+    kept_at.mkdir()
+
+    kept = atomic.write_new(target, b"goal\n", keep=lambda: kept_at / "base.toml")
+
+    assert events[-1] == "published, 2 names"  # the temporary name went before the link, never after
+    assert target.read_bytes() == b"second save\n"
+    assert kept == kept_at / "base.toml"
+    assert (kept_at / "base.toml").read_bytes() == b"first save\n"
+    assert sorted(os.listdir(tmp_path)) == ["base.toml", "kept"]
+
+
+def test_write_new_interrupted_after_its_link_publishes_keeps_the_first_save_under_a_second_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An interrupt that arrives once the kernel made the publishing link, before the call returns, leaves the
+    kept name, the only name of the editor's in-place save."""
+    target = tmp_path / "base.toml"
+    events: list[str] = []
+    real_link = os.link
+
+    def link(source: Path, destination: Path, **flags: bool) -> None:
+        real_link(source, destination, **flags)
+        if Path(destination) == target:
+            _editor_saves_after(target, events)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: None, raising=False)
+    monkeypatch.setattr(atomic.os, "link", link)
+    kept_at = tmp_path / "kept"
+    kept_at.mkdir()
+
+    with pytest.raises(KeyboardInterrupt):
+        atomic.write_new(target, b"goal\n", keep=lambda: kept_at / "base.toml")
+
+    assert target.read_bytes() == b"second save\n"
+    assert (kept_at / "base.toml").read_bytes() == b"first save\n"
+    assert sorted(os.listdir(tmp_path)) == ["base.toml", "kept"]
+
+
+def test_write_new_without_a_no_replace_rename_keeps_its_temporary_name_beside_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "worktree-id"
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: None)
+
+    kept = atomic.write_new(target, b"01ARZ3NDEKTSV4RRFFQ69G5FAV\n")
+
+    assert kept is not None
+    assert kept.parent == tmp_path
+    assert kept.name.startswith(".worktree-id.")
+    assert kept.name.endswith(".kept")
+    assert os.path.samefile(kept, target)
+    assert _temporary_names(tmp_path) == []
+
+
+def test_write_new_without_a_no_replace_rename_onto_a_taken_name_keeps_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "worktree-id"
+    target.write_bytes(b"editor\n")
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: None)
+
+    with pytest.raises(FileExistsError):
+        atomic.write_new(target, b"new\n")
+
+    assert target.read_bytes() == b"editor\n"
+    assert os.listdir(tmp_path) == ["worktree-id"]
 
 
 def test_sync_folder_flushes_the_folder_itself(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
