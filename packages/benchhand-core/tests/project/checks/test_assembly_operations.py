@@ -709,6 +709,20 @@ def test_a_sub_build_join_fails_a_unit_its_unit_holds_twice(tmp_path: Path) -> N
     assert operations(once) == []
 
 
+def test_a_sub_build_join_fails_to_install_its_own_unit(tmp_path: Path) -> None:
+    """A unit holds its parts, not another instance of itself. A join of arm_sub in arm_sub's own build fails,
+    though arm_left and arm_right place two arms and neither holds the other: the unit's own count of one, which
+    counts its contents, is no count of what the step installs."""
+    join = step("join", ident="install_arm", part="arm_sub", into="LMP-0009", sub_build="arm_sub")
+    root = steps_project(tmp_path, [join], tables={"occurrence": REPEATED})
+    results = save_checks(root)
+
+    assert results["schema"].status.value == "pass"
+    assert findings(results["assembly_operations"]) == [("fail", "operation.reference_unknown", "install_arm")]
+    [message] = messages(root, "operation.reference_unknown")
+    assert message.startswith("install_arm names part arm_sub,")
+
+
 def test_a_top_level_install_fails_a_unit_the_assembly_places_twice(tmp_path: Path) -> None:
     """arm_left and arm_right each place arm_sub, so a top-level place of the unit arm_sub names neither."""
     install = step("place", part="arm_sub", retained_by=OPEN)

@@ -225,7 +225,7 @@ class _Project:
         """How many instances the subassembly ``unit`` has, counted to ``MANY``, within one instance of the unit
         ``scope`` when it holds one there, else over the whole assembly; ``None`` while that can't be counted."""
         inside = self._inside(scope)
-        if inside is not None and inside.get(unit, 0) != 0:
+        if inside is not None and unit != scope and inside.get(unit, 0) != 0:
             return inside[unit]
         return self.expansions.get(unit)
 
@@ -589,6 +589,12 @@ def _references(step: _Step, op: AssemblyOperation, facts: _Project) -> Iterator
             f"{op.id} is a {op.kind} of the unit {op.part}, which only a place or a joining step installs"
         )
         yield _fail(step, "operation.unit_not_installing", message)
+    elif op.names_unit and op.part == op.sub_build:
+        message = (
+            f"{op.id} names part {op.part}, the unit its own build is of: a unit holds its parts, not another "
+            "instance of itself, so the step installs no instance of it"
+        )
+        yield _fail(step, "operation.reference_unknown", message)
     elif op.names_unit and facts.unit_placements(op.part, op.sub_build) != 1:
         yield _unit_unresolved(step, op, facts.unit_placements(op.part, op.sub_build))
     named = [("into", op.into), *(("closes", each) for each in op.closes)]
