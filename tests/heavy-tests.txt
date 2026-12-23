@@ -1323,7 +1323,7 @@ packages/benchhand-core/tests/record/selection/test_refresh.py::test_a_refresh_r
 packages/benchhand-core/tests/record/test_annotation_edits.py::test_the_fixture_assembly_annotations_validate_with_no_finding  # 1.2 s slowest case
 packages/benchhand-core/tests/record/test_annotations.py::test_a_bare_pn_of_one_explicit_placement_has_its_occurrences_identity_and_its_parts  # 1.6 s slowest case
 packages/benchhand-core/tests/record/test_assembly_order.py::TestNeverInstalledPacket::test_removing_the_sole_installer_of_a_two_part_assembly_fails_the_product_order  # 2.4 s slowest case
-packages/benchhand-core/tests/record/test_assembly_steps.py::test_validate_gives_base_absent_and_declared_interference_none_for_a_heat_set_install  # 1.2 s slowest case
+packages/benchhand-core/tests/record/test_assembly_steps_unit_base.py::test_validate_gives_base_absent_and_declared_interference_none_for_a_heat_set_install  # 1.2 s slowest case
 packages/benchhand-core/tests/record/test_decision_citations.py::test_a_cited_version_that_is_no_string_is_one_reference_finding  # 1.1 s slowest case
 packages/benchhand-core/tests/record/test_decision_citations.py::test_a_relaxation_reads_no_version_from_the_cited_scope  # 1.1 s slowest case
 packages/benchhand-core/tests/record/test_migrate_hand_edits.py::test_a_dry_run_leaves_a_linked_assembly_and_its_target_as_they_were  # 1.1 s slowest case

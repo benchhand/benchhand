@@ -1031,6 +1031,54 @@ bead = "M4.8"
 reason = "assembly steps and bench state are ADR-0021's operations, which the owner chose under O13 (b): M4.8 ports `normalize` and the `assembly_operations` save check, and M4.9 ports the order and access cases"
 
 [[module]]
+path = "packages/benchhand-core/tests/record/test_assembly_steps_closed.py"
+disposition = "port"
+bead = "M4.8"
+reason = "assembly steps and bench state are ADR-0021's operations, which the owner chose under O13 (b): M4.8 ports `normalize` and the `assembly_operations` save check, and M4.9 ports the order and access cases; split from test_assembly_steps.py by bhn-43eli"
+
+[[module]]
+path = "packages/benchhand-core/tests/record/test_assembly_steps_envelope.py"
+disposition = "port"
+bead = "M4.8"
+reason = "assembly steps and bench state are ADR-0021's operations, which the owner chose under O13 (b): M4.8 ports `normalize` and the `assembly_operations` save check, and M4.9 ports the order and access cases; split from test_assembly_steps.py by bhn-43eli"
+
+[[module]]
+path = "packages/benchhand-core/tests/record/test_assembly_steps_existing.py"
+disposition = "port"
+bead = "M4.8"
+reason = "assembly steps and bench state are ADR-0021's operations, which the owner chose under O13 (b): M4.8 ports `normalize` and the `assembly_operations` save check, and M4.9 ports the order and access cases; split from test_assembly_steps.py by bhn-43eli"
+
+[[module]]
+path = "packages/benchhand-core/tests/record/test_assembly_steps_holds.py"
+disposition = "port"
+bead = "M4.8"
+reason = "assembly steps and bench state are ADR-0021's operations, which the owner chose under O13 (b): M4.8 ports `normalize` and the `assembly_operations` save check, and M4.9 ports the order and access cases; split from test_assembly_steps.py by bhn-43eli"
+
+[[module]]
+path = "packages/benchhand-core/tests/record/test_assembly_steps_place.py"
+disposition = "port"
+bead = "M4.8"
+reason = "assembly steps and bench state are ADR-0021's operations, which the owner chose under O13 (b): M4.8 ports `normalize` and the `assembly_operations` save check, and M4.9 ports the order and access cases; split from test_assembly_steps.py by bhn-43eli"
+
+[[module]]
+path = "packages/benchhand-core/tests/record/test_assembly_steps_summary.py"
+disposition = "port"
+bead = "M4.8"
+reason = "assembly steps and bench state are ADR-0021's operations, which the owner chose under O13 (b): M4.8 ports `normalize` and the `assembly_operations` save check, and M4.9 ports the order and access cases; split from test_assembly_steps.py by bhn-43eli"
+
+[[module]]
+path = "packages/benchhand-core/tests/record/test_assembly_steps_unit_base.py"
+disposition = "port"
+bead = "M4.8"
+reason = "assembly steps and bench state are ADR-0021's operations, which the owner chose under O13 (b): M4.8 ports `normalize` and the `assembly_operations` save check, and M4.9 ports the order and access cases; split from test_assembly_steps.py by bhn-43eli"
+
+[[module]]
+path = "packages/benchhand-core/tests/record/test_assembly_steps_units.py"
+disposition = "port"
+bead = "M4.8"
+reason = "assembly steps and bench state are ADR-0021's operations, which the owner chose under O13 (b): M4.8 ports `normalize` and the `assembly_operations` save check, and M4.9 ports the order and access cases; split from test_assembly_steps.py by bhn-43eli"
+
+[[module]]
 path = "packages/benchhand-core/tests/record/test_assembly_structure.py"
 disposition = "port"
 bead = "M1.4"
@@ -1129,6 +1177,11 @@ reason = "record/migrate/ is dropped after M5; no importer (O, §13)"
 path = "packages/benchhand-core/tests/record/test_migrate_yaml_edit.py"
 disposition = "retire"
 reason = "record/migrate/ is dropped after M5; no importer (O, §13)"
+
+[[module]]
+path = "packages/benchhand-core/tests/record/test_module_size.py"
+disposition = "keep"
+reason = "new v8 test module: assembly_steps, fingerprints and the evidence reader stay split into modules under 600 lines (code health C, bhn-43eli)"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_no_hw_writes.py"
