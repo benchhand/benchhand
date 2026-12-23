@@ -733,3 +733,5 @@ The owner decided the project storage layout on 2026-11-27, which also decides D
 - **Phase 4:** the `facts` table with the fact cache, the `renders` table with render output, the STEP `FILE_NAME` timestamp fixed in kernel export, docsets, and release packaging into `releases/<REV>/`.
 - **Phase 5:** the `preview` table with the preview host.
 - The `search` table lands with `standards.search`, `parts.search` and `docs.get`, and `work_units` with the scratch workspaces.
+
+<!-- macos proof run: a docs-only change on a scratch branch. -->
