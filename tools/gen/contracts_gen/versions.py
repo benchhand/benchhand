@@ -37,9 +37,8 @@ def render_versions_index(contracts: list[Contract], versions_dir: Path) -> str:
     lines = [
         "# Version history",
         "",
-        f"{GENERATED_NOTICE} Source: the published schemas and the pages under "
-        f"[`{VERSIONS_DIR}/`]({_UP}/). [Versioning](../versioning.md#version-history) says how a change records "
-        "its version.",
+        f"{GENERATED_NOTICE} Source: the published schemas and the pages under `{VERSIONS_DIR}/`. "
+        "[Versioning](../versioning.md#version-history) says how a change records its version.",
         "",
         "| Contract | Version | History | Notes |",
         "|---|---|---|---|",
