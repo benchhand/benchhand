@@ -86,7 +86,7 @@ jobs:
   # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@eb63735ff426eb8373feadb52f2de828c5398242 # v3.5.2
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@16834d4a6a9f9ac5842d8d380c5cdaac929750f2 # v3.6.0
     permissions:
       contents: read
       actions: read
@@ -123,7 +123,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
       - id: tier
-        uses: sjors-agentic/ci-workflows/actions/plan@eb63735ff426eb8373feadb52f2de828c5398242 # v3.5.2
+        uses: sjors-agentic/ci-workflows/actions/plan@16834d4a6a9f9ac5842d8d380c5cdaac929750f2 # v3.6.0
         with:
           lanes: '{"lanes": {"heavy": {"tier": "heavy", "class": "hosted"}}}'
           contracts: none
@@ -172,7 +172,7 @@ jobs:
             exit 1
           fi
           groups=$(seq -s, 1 "$SPLITS")
-          plan='{"lint":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"provider-conformance":'"$heavy"'}'
+          plan='{"lint":true,"hygiene":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"provider-conformance":'"$heavy"'}'
           echo "$plan"
           {
             echo "plan=$plan"
@@ -186,8 +186,8 @@ jobs:
   # Stays local: the shards need
   # the prototype checkout, Chrome and the coverage data steps below.
   # Each shard spends about 30 s on setup and 25 s on pytest's start-up, and the rest on its tests, so more shards
-  # shorten the run until that fixed part dominates. Eight shards in a run, with the three `lint` parts, `shards`, `wheels`,
-  # `fuzz` and the control jobs, make a run of 14 to 16 jobs against the 20 concurrent jobs of the org (GitHub Free). The count is set once, in `changes`: the matrix below, the `shards` job and `check`'s coverage step all read it.
+  # shorten the run until that fixed part dominates. Eight shards in a run, with the three `lint` parts, `hygiene`, `shards`, `wheels`,
+  # `fuzz` and the control jobs, make a run of 15 to 17 jobs against the 20 concurrent jobs of the org (GitHub Free). The count is set once, in `changes`: the matrix below, the `shards` job and `check`'s coverage step all read it.
   # pytest-split deals the tests out by the
   # durations committed in tests/.test_durations (`task test-durations` refreshes them; a test missing from the file
   # counts as an average one, so a stale file costs balance, never coverage of a test). Each shard runs its tests in
@@ -645,6 +645,43 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: task lint-workflows-online
 
+  # The shared hygiene checks (ci-workflows v3.6.0, docs/hygiene.md) in a job of their own, through hygiene.yml with
+  # lint.yml's rules (`policy: ratchet`): a pull request and a merge group fail only on what their base lacks, and
+  # every other event checks the whole tree, a same-repository `release-please--*` pull request included. Not lint.yml's `hygiene` input: lint.yml always runs its own lint task
+  # first, and `lint` stays local (above). Python only, as the checks this replaces were.
+  # - vulture at 100% confidence in each package's `src`, enforced (it is at 0). The parameters a protocol names but
+  #   its body ignores are listed in .ciwf/vulture-whitelist.py.
+  # - deptry, warn-only: it syncs the root without the workspace members (`uv sync --locked`), so the root's tools/
+  #   report every import of a member, and it doesn't check the members themselves.
+  # - complexity (complexipy at 15), warn-only. It measures tests and fixtures too, and has no committed baseline
+  #   yet, so `task complexity` in `lint` stays the complexity gate.
+  # The bespoke `dead-code` (vulture at 60 with [tool.vulture]) and `complexity` tasks still run in `lint (hooks)`.
+  # exclude-paths drops the findings in the prototype's oracle, the research spikes, the provider lock projects and
+  # the generated contract trees.
+  hygiene:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).hygiene }}
+    uses: sjors-agentic/ci-workflows/.github/workflows/hygiene.yml@16834d4a6a9f9ac5842d8d380c5cdaac929750f2 # v3.6.0
+    permissions:
+      contents: read
+    with:
+      policy: ratchet
+      languages: '["python"]'
+      checks: vulture deptry complexity
+      enforce: vulture
+      vulture-whitelist: .ciwf/vulture-whitelist.py
+      exclude-paths: |
+        reference/**
+        research/**
+        providers/freecad/lock/**
+        providers/kernel/locks/**
+        packages/benchhand-contracts/src/benchhand_contracts/models/**
+        packages/benchhand-contracts/src/benchhand_contracts/schemas/**
+        packages/benchhand-contracts/src/benchhand_contracts/examples/**
+        ui/shared/contracts/**
+        tools/celcheck/internal/contracts/**
+        docs/contract/generated/**
+
   # The context the `main` ruleset requires, and the gate of the run: the last step is the shared ci-gate
   # (ci-workflows v3.0.0, actions/ci-gate), so the context keeps the name `check` and the run needs no aggregator job
   # for the tests, no fast gate and no chained gate. It fails unless every job the plan selected passed and every job
@@ -654,7 +691,7 @@ jobs:
   # and the gate accepts its skipped heavy job, so `check` passes there without them. Stays local: no shared block
   # merges coverage.py data.
   check:
-    needs: [changes, lint, test-shard, test-retry-plan, test-retry, shards, wheels, provider-conformance, fuzz]
+    needs: [changes, lint, hygiene, test-shard, test-retry-plan, test-retry, shards, wheels, provider-conformance, fuzz]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -693,7 +730,7 @@ jobs:
       # After the coverage report, so a failed gate still leaves the report in the summary; a failed report fails the job too.
       - name: The shared ci-gate
         if: ${{ !cancelled() }}
-        uses: sjors-agentic/ci-workflows/actions/ci-gate@eb63735ff426eb8373feadb52f2de828c5398242 # v3.5.2
+        uses: sjors-agentic/ci-workflows/actions/ci-gate@16834d4a6a9f9ac5842d8d380c5cdaac929750f2 # v3.6.0
         with:
           needs: ${{ toJSON(needs) }}
           plan: ${{ needs.changes.outputs.plan }}

@@ -23,14 +23,14 @@ CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encodi
 JOBS: dict[str, Any] = CI["jobs"]
 
 # The jobs the gate checks, each with its plan key.
-GATED = ("lint", "tests", "shards", "wheels", "provider-conformance", "fuzz")
+GATED = ("lint", "hygiene", "tests", "shards", "wheels", "provider-conformance", "fuzz")
 # Planned only outside pull requests.
 FULL_ONLY = {"shards", "wheels"}
 # Planned only when the heavy tier runs (docs/tooling.md); every other gated job runs on every event.
 HEAVY_ONLY = {"provider-conformance"}
 EVENTS = ("pull_request", "merge_group", "schedule", "workflow_dispatch", "push")
 
-# The org runs 20 jobs at once (GitHub Free). A run's shards, three lint parts and other jobs make 14 to 16 jobs, so the
+# The org runs 20 jobs at once (GitHub Free). A run's shards, three lint parts and other jobs make 15 to 17 jobs, so the
 # test matrix stops here (bead grp-tmu.40.1).
 MAX_SHARDS_PER_RUN = 8
 
@@ -297,6 +297,13 @@ def test_no_job_selects_a_runner() -> None:
         "runs-on-heavy",
     ):
         assert leftover not in text, leftover
+
+
+def test_the_gate_judges_every_job() -> None:
+    # `since` only feeds `changes`. A job missing from `check`'s needs would never fail the required check.
+    assert set(JOBS) - {"since", "check"} <= set(JOBS["check"]["needs"])
+    # Each gated job but the shards (the plan's `tests`, judged with their retry) is a job of the same name.
+    assert set(GATED) - {"tests"} <= set(JOBS)
 
 
 def test_every_other_shard_count_reads_the_plan() -> None:
