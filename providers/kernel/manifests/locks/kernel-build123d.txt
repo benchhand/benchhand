@@ -332,7 +332,9 @@ lib3mf==2.5.0 ; platform_machine != 'aarch64' or sys_platform != 'linux' \
     --hash=sha256:b4c00033c47cfeac93b7daa069fb46e8dea4391d5522b79cd6e9f6af75e33013 \
     --hash=sha256:e378470855d634708c6ae7f2f2c6fcd89e4996350de86020849e7b2d51ffe6ac \
     --hash=sha256:f7dc57ea22214fa92dac728ba66e58c4b24b775d467888262a820338d7d84145
-    # via build123d
+    # via
+    #   build123d
+    #   kernel-build123d-lock
 libcoal==3.0.3 \
     --hash=sha256:18e203ed53da8b96b192a74c4c041fe33f98b0249bb7ec27a3b67397ce1ecc4d \
     --hash=sha256:28fa1473d80728994f7275b8c8797858959ab77a643f07f2222feb6de155bb8e \
@@ -396,6 +398,7 @@ numpy==2.5.5 \
     #   scipy
     #   svgpathtools
     #   threejs-materials
+    #   trimesh
 ocp-gordon==0.3.1 \
     --hash=sha256:5df14c38032dcca582ba788e53f8d2e8b39a646a5ea786a0309e8494b3061a81 \
     --hash=sha256:e55e695fd421e4dc10fe91636e7f2fa376ad81572faaf74e7bbed4b78c7918b7
@@ -628,6 +631,10 @@ trianglesolver==1.2 \
     --hash=sha256:4af18aade579d5c0d64389b3e65aeaf06cff26319762ccd859e3268559a76aea \
     --hash=sha256:aa0903c3708b4e2b496f06d490cae72c6ff6274b00d1edce420fcfa3b2b76682
     # via build123d
+trimesh==5.2.6 \
+    --hash=sha256:157a7a72b69928e3664e308635e9ab70cd494fa49d6dbaab8882b6d1e65a7ae4 \
+    --hash=sha256:f2ddfe848cc820a70f33a97223cc927b680a71c12037322dd8b8093f8b699e3f
+    # via kernel-build123d-lock
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5

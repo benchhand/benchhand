@@ -211,7 +211,8 @@ def _pin_drift(suite: Suite, root: Path, environment: dict[str, object], lock: P
     locked = _exported_versions(lock)
     problems: list[str] = []
     for requirement in declared if isinstance(declared, list) else []:
-        name, _, version = str(requirement).partition("==")
+        name, _, pinned = str(requirement).partition("==")
+        version = pinned.partition(";")[0].strip()  # a pin with an environment marker, such as lib3mf's
         if version and _canonical(name) != PACKAGE and locked.get(_canonical(name)) != version:
             problems.append(f"{suite.manifest}.toml: {lock.name} doesn't pin {requirement}")
     return problems
