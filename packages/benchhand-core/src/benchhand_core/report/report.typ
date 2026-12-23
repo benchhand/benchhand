@@ -1,0 +1,135 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// report/report.pdf of a build, set from the report.json bytes that sys.inputs.report holds (design-v8.7 §10 PDF).
+// It imports no package and reads no file, so the compile touches nothing outside this text and its input. Every
+// string from the report is set as text, never as markup.
+
+#let report = json(bytes(sys.inputs.report))
+#let identity = report.identity
+#let unknown = "unknown"
+
+#set document(title: "Build report " + report.version, author: "benchhand", date: none)
+#set page(paper: "a4", margin: 18mm, numbering: "1 / 1")
+#set text(font: "Libertinus Serif", size: 10pt, lang: "en")
+#set table(stroke: 0.4pt, inset: 4pt)
+#show table.cell.where(y: 0): set text(weight: "bold")
+
+#let value(entry, key) = entry.at(key, default: "")
+#let known(key) = identity.at(key, default: unknown)
+
+= Build report
+
+#table(
+  columns: (auto, 1fr),
+  [Field], [Value],
+  [Product], [#known("title")],
+  [Version], [#report.version],
+  [Maker], [#known("maker")],
+  [Contact], [#known("contact")],
+  [Licensor], [#known("licensor")],
+)
+
+== Safety
+
+#block[benchhand v1 records no hazards, and no release waits on a safety assessment, so this report reads:
+#report.safety.] <safety>
+
+== Bill of materials
+
+// Eleven columns: the authored purchasing fields stand apart from the derived order identity and sourcing.
+#[
+#set text(size: 7pt)
+#table(
+  columns: (auto, auto, 1fr, auto, auto, 1fr, auto, auto, auto, 1fr, auto),
+  [PN], [Rev], [Title], [Qty], [Supply], [Designation], [Manufacturer], [MPN], [Supplier], [Order identity], [Sourcing],
+  ..report.bom
+    .map(row => (
+      row.pn,
+      row.revision,
+      row.title,
+      str(row.quantity),
+      row.supply,
+      value(row, "designation"),
+      value(row, "manufacturer"),
+      value(row, "mpn"),
+      value(row, "supplier"),
+      value(row, "order_identity"),
+      row.sourcing,
+    ))
+    .flatten(),
+)
+]
+
+== Customer-furnished equipment (not supplied)
+
+These parts are the customer's. Their ranges are authored and unchecked: every result is as modelled, and no check
+runs at either end of a range.
+
+#if report.furnished.len() == 0 [
+  None.
+] else {
+  table(
+    columns: (auto, 1fr, auto, auto, auto, auto, 1fr),
+    [PN], [Title], [Dimension], [Min], [Max], [Unit], [Basis],
+    ..report
+      .furnished
+      .map(part => if part.ranges.len() == 0 {
+        ((part.pn, part.title, "no ranges stated", "", "", "", ""),)
+      } else {
+        part.ranges.map(r => (part.pn, part.title, r.dimension, str(r.min), str(r.max), r.unit, r.basis))
+      })
+      .flatten(),
+  )
+}
+
+== Static analysis
+
+#let solve(s) = {
+  if s == none [
+    #block[Solve: not assessed: no solver report exists for this load case.] <fea-solve>
+  ] else {
+    let code = if "code" in s { " " + s.code } else { "" }
+    [#block[Solve: #s.status#code] <fea-solve>]
+    if "displacement_mm" in s [
+      #block[Displacement: #str(s.displacement_mm) mm (#s.label)] <fea-value>
+    ]
+    if "safety_factor" in s [
+      #block[Safety factor: #str(s.safety_factor) (#s.label)] <fea-value>
+    ]
+    figure(
+      table(
+        columns: 5,
+        [Level], [Size (mm)], [Nodes], [Max displacement (mm)], [Max von Mises (MPa)],
+        ..s
+          .levels
+          .map(l => (
+            str(l.level),
+            str(l.size_mm),
+            str(l.nodes),
+            str(l.max_displacement_mm),
+            str(l.max_von_mises_mpa),
+          ))
+          .flatten(),
+      ),
+      caption: [Values per mesh level: #s.label],
+    )
+  }
+}
+
+#let check(c) = {
+  let reason = if "reason" in c { " (" + c.reason + ")" } else { "" }
+  [#block[Check #c.check: #c.status#reason. #c.message] <fea-check>]
+}
+
+#if report.analyses.len() == 0 [
+  #block[Not assessed: no made part has a load case.] <fea-none>
+] else {
+  for a in report.analyses {
+    heading(level: 3, a.part + " " + a.load_case)
+    solve(a.at("solve", default: none))
+    check(a.strength)
+    check(a.stiffness)
+  }
+}

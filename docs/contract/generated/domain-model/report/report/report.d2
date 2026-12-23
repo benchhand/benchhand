@@ -1,0 +1,86 @@
+...@../../classes
+direction: right
+
+"aggregate__report_report": {
+  class: aggregate
+  label: "report"
+  "report_report": {
+    class: document
+    label: "report  «document»"
+    shape: sql_table
+    "format": "const benchhand.report/1" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+    "identity": "ReportIdentity" { constraint: "req" }
+    "safety": "const safety not assessed" { constraint: "req" }
+    "bom": "ReportBomRow[]" { constraint: "req" }
+    "furnished": "ReportFurnishedPart[]" { constraint: "req" }
+    "analyses": "ReportAnalysisCase[]" { constraint: "req" }
+  }
+  "report_report__ReportIdentity": {
+    class: owned
+    label: "ReportIdentity  «type»"
+    shape: sql_table
+    "title": "string"
+    "maker": "string"
+    "contact": "string"
+    "licensor": "string"
+  }
+  "report_report__ReportBomRow": {
+    class: owned
+    label: "ReportBomRow  «type»"
+    shape: sql_table
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "revision": "string" { constraint: "req" }
+    "title": "string" { constraint: "req" }
+    "quantity": "integer" { constraint: "req" }
+    "supply": "ReportSupply = make|buy" { constraint: "req" }
+    "designation": "string"
+    "manufacturer": "string"
+    "mpn": "string"
+    "supplier": "string"
+    "order_identity": "string"
+    "sourcing": "ReportSourcing = made|orderable|to drawing|not orderable" { constraint: "req" }
+  }
+  "report_report__ReportFurnishedPart": {
+    class: owned
+    label: "ReportFurnishedPart  «type»"
+    shape: sql_table
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "title": "string" { constraint: "req" }
+    "description": "string"
+    "ranges": "PartFurnishedRange[]" { constraint: "req" }
+  }
+  "report_report__ReportAnalysisCase": {
+    class: owned
+    label: "ReportAnalysisCase  «type»"
+    shape: sql_table
+    "part": "ProjectPartNumber" { constraint: "req" }
+    "load_case": "LoadCaseId" { constraint: "req" }
+    "solve": "analysis"
+    "strength": "check-result" { constraint: "req" }
+    "stiffness": "check-result" { constraint: "req" }
+  }
+}
+"stub__process_check_result": {
+  class: stub
+  label: "check-result\n(process/check-result)"
+  link: "../../process/check-result/check-result.svg"
+}
+"stub__project_part__PartFurnishedRange": {
+  class: stub
+  label: "PartFurnishedRange\n(project/part)"
+  link: "../../project/part/part.svg"
+}
+"stub__solver_analysis": {
+  class: stub
+  label: "analysis\n(solver/analysis)"
+  link: "../../solver/analysis/analysis.svg"
+}
+
+"aggregate__report_report"."report_report"."identity" -> "aggregate__report_report"."report_report__ReportIdentity": "identity [1]" { class: composition }
+"aggregate__report_report"."report_report"."bom" -> "aggregate__report_report"."report_report__ReportBomRow": "bom [0..*]" { class: composition }
+"aggregate__report_report"."report_report__ReportFurnishedPart"."ranges" -> "stub__project_part__PartFurnishedRange": "ranges [0..*]" { class: association }
+"aggregate__report_report"."report_report"."furnished" -> "aggregate__report_report"."report_report__ReportFurnishedPart": "furnished [0..*]" { class: composition }
+"aggregate__report_report"."report_report__ReportAnalysisCase"."solve" -> "stub__solver_analysis": "solve [0..1]" { class: association }
+"aggregate__report_report"."report_report__ReportAnalysisCase" -> "stub__process_check_result": "strength, stiffness [1]" { class: association }
+"aggregate__report_report"."report_report"."analyses" -> "aggregate__report_report"."report_report__ReportAnalysisCase": "analyses [0..*]" { class: composition }

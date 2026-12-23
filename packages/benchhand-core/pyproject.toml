@@ -22,6 +22,7 @@ dependencies = [
   # A part's script header (spec 016, FR-008, FR-072): its specifiers, requirements and markers, read as pip reads them.
   "packaging>=24",
   "pygit2==1.21.1",
+  "typst==0.15.2",
 ]
 
 [tool.uv.sources]

@@ -49,6 +49,7 @@ __all__ = [
     "Gap",
     "ExpectedSet",
     "expected_set",
+    "load_case_subject",
     "names",
     "made_parts",
 ]
@@ -114,6 +115,12 @@ class ExpectedSet:
 def made_parts(parts: Parts) -> list[tuple[str, PartFile]]:
     """The parts the build makes, by part number."""
     return [(pn, part) for pn, part in sorted(parts.items()) if part.supply is PartSupply.make]
+
+
+def load_case_subject(pn: str, case: str) -> str:
+    """The subject of ``fea.strength`` and ``fea.stiffness`` on the load case ``case`` of the part ``pn``, as
+    ``<PN>/<case>`` (design-v8.7 §2 Expected set, §6), like a joint side's ``<joint>/low``."""
+    return f"{pn}/{case}"
 
 
 def _readback(parts: Parts) -> list[ExpectedPair]:
