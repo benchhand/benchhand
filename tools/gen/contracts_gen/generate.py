@@ -45,6 +45,7 @@ from .sources import (
 )
 from .tools import write_tool_registry
 from .typescript import write_typescript
+from .versions import write_versions_index
 
 
 def generate(out_root: Path, contracts_dir: Path = REPO_ROOT / CONTRACTS_DIR) -> None:
@@ -117,6 +118,7 @@ def generate_from_schemas(
         write_examples(contracts, out_root / EXAMPLES_OUT)
         write_typescript(contracts, schemas_dir, out_root / TYPESCRIPT_OUT, named_dir, names)
     write_docs(contracts, out_root / DOCS_OUT)
+    write_versions_index(contracts, out_root / DOCS_OUT)
 
 
 def drift(tree_root: Path = REPO_ROOT, contracts_dir: Path = REPO_ROOT / CONTRACTS_DIR) -> list[str]:

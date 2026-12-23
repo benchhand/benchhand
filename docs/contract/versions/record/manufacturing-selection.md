@@ -1,0 +1,3 @@
+# `record/manufacturing-selection` version history
+
+`record/manufacturing-selection.schema.json` 1.1.0 declares `x-dimension` on its three quantity properties (spec 005, FR-053; lead decision 005-Q3). A candidate's `quantity` is a `count` and its `lead_time` a `time`. An evaluation's `value` takes `any`, because the requirement it evaluates names the dimension. This is the one exception of FR-060 to FR-046: the Python validator gives `record.unit_dimension_mismatch` for a listed unit of the wrong dimension, and the generated TypeScript validators accept it (FR-086). The validator keyword lands with bead `bhn-gi0j`. Migration note: none, apart from a quantity whose unit has the wrong dimension for its field.
