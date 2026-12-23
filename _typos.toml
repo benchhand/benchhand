@@ -51,6 +51,8 @@ extend-ignore-re = [
 ]
 
 [default.extend-identifiers]
+# scikit-topt's own method name, FEMDomain.exlude_dirichlet_from_design (providers/topopt-scikit).
+exlude_dirichlet_from_design = "exlude_dirichlet_from_design"
 # typeshed's name for a writable buffer type (_typeshed.WriteableBuffer).
 WriteableBuffer = "WriteableBuffer"
 
