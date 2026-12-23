@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -422,7 +423,9 @@ def test_the_enumeration_yields_no_more_entries_than_the_cap_allows_and_one(
         with real(folder) as scan:
             yield (yielded.append(entry.name) or entry for entry in scan)
 
-    monkeypatch.setattr(assembly.os, "scandir", counting)
+    # A module-level stand-in for `os`, not a patch of the process-wide `os.scandir`: other callers (a plugin, a
+    # background thread) listing during the test must not count toward the cap.
+    monkeypatch.setattr(assembly, "os", SimpleNamespace(scandir=counting))
 
     assert shape(load_assembly(project)) == [("record.too_large", "assembly", None, None, None)]
     assert len(yielded) == MAX_SPLIT_ENTRIES + 1
