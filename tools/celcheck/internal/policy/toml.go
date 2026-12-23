@@ -43,7 +43,7 @@ func parseTOML(source []byte) (*tomlList, error) {
 	if err := validTOML(source); err != nil {
 		var refusal *tomlRefusal
 		if errors.As(err, &refusal) && refusal.line == 0 && built.read() == nil && built.repeated != nil {
-			// the decoder names no place for a repeated key, so the line is the second one's
+			// the decoder names no place for a repeated key or table header, so the place is the second one's
 			return nil, &tomlRefusal{line: built.repeated.Line, column: built.repeated.Column}
 		}
 		return nil, err
@@ -124,8 +124,12 @@ type builder struct {
 	starts []int
 	root   *yaml.Node
 	shapes map[*yaml.Node]scalarShape
-	// repeated is the first key of the list that a table already holds, if there is one.
+	// repeated is the place of the first key, or table header, of the list that names a key or table it already
+	// defined, if there is one.
 	repeated *yaml.Node
+	// defined holds each table a header or a dotted key defined, which no later header may define again; a table a
+	// longer header only implied isn't in it.
+	defined map[*yaml.Node]bool
 }
 
 func newBuilder(source []byte) *builder {
@@ -136,10 +140,11 @@ func newBuilder(source []byte) *builder {
 		}
 	}
 	return &builder{
-		source: source,
-		starts: starts,
-		root:   &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Line: 1, Column: 1},
-		shapes: map[*yaml.Node]scalarShape{},
+		source:  source,
+		starts:  starts,
+		root:    &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Line: 1, Column: 1},
+		shapes:  map[*yaml.Node]scalarShape{},
+		defined: map[*yaml.Node]bool{},
 	}
 }
 
@@ -185,10 +190,28 @@ func (b *builder) table(root *yaml.Node, header *unstable.Node, array bool) *yam
 		at := key
 		if last {
 			at = start
+			b.redefines(lookup(current, key.Value), start, array)
 		}
 		current = b.step(current, key, at, last && array)
 	}
+	b.defined[current] = true
 	return current
+}
+
+// redefines records the header at start as the first repeated place when the value its last key names already
+// exists and the header can't define it: a table one defined before, or a value that isn't a table, for a table
+// header; anything but an array of tables, for an array-of-tables header.
+func (b *builder) redefines(existing, start *yaml.Node, array bool) {
+	if existing == nil || b.repeated != nil {
+		return
+	}
+	if array && existing.Kind == yaml.SequenceNode {
+		return
+	}
+	if !array && existing.Kind == yaml.MappingNode && !b.defined[existing] {
+		return
+	}
+	b.repeated = start
 }
 
 func (b *builder) keys(iterator unstable.Iterator) []*yaml.Node {
@@ -253,6 +276,7 @@ func (b *builder) assign(table *yaml.Node, key unstable.Iterator, value *unstabl
 	keys := b.keys(key)
 	for _, part := range keys[:len(keys)-1] {
 		table = b.step(table, part, part, false)
+		b.defined[table] = true
 	}
 	last := keys[len(keys)-1]
 	if lookup(table, last.Value) != nil && b.repeated == nil {

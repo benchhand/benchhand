@@ -55,8 +55,13 @@ from benchhand_core.cel.rule_lists import (
 from benchhand_core.codes import CODES
 from benchhand_core.middleware.containment import NamedRoot
 from benchhand_core.middleware.step import CallContext, Surface, ToolReport
+from benchhand_core.project.faults import fault_hook
+from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.store import Store, find_store
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
+from benchhand_core.storage import lock as lock_module
+from benchhand_core.storage.lock import hold_store_lock
 from job_support import wait_until
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -936,18 +941,101 @@ class TestCompile:
         written = set(project.snapshot()) - set(before)
         assert written == {"rules/sub/dispatch.celbundle.json"}
 
-    def test_compile_same_bytes(
+    def test_a_list_saved_during_its_compile_publishes_nothing(
         self, tmp_path: Path, project: Project, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         original = project.list_path.read_bytes()
         edit = f"open({str(project.list_path)!r}, 'ab').write(b'# edited during the compile\\n')"
         select(monkeypatch, fake_tool(tmp_path / "tool", edit, real=celcheck))
 
-        load_bundle(host, project.source, compiler=CountingCompiler())
+        found = only(refused_load(host, project))
 
+        assert (found.code, found.path) == ("write.conflict", f"rules/{LIST}")
         assert project.list_path.read_bytes() != original
+        assert not project.bundle.exists()
+
+    @pytest.mark.parametrize("undone", [False, True], ids=["saved", "saved-then-undone"])
+    def test_an_older_compile_never_replaces_a_newer_bundle(  # noqa: PLR0913 - the fixtures and the case
+        self,
+        tmp_path: Path,
+        project: Project,
+        host: CelHost,
+        celcheck: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        undone: bool,
+    ) -> None:
+        """Compile A has read the list when an editor saves a new one and compile B publishes its bundle; only
+        then does A's tool run. A must not replace B's bundle, nor report success. With the save undone, the list
+        holds A's bytes again, and the bundle B published still stops A."""
+        older = project.list_path.read_bytes()
+        newer = older + b"# saved by an editor\n"
+        undo = f"open({str(project.list_path)!r}, 'wb').write({older!r})" if undone else ""
+        compile_b = f"""
+            import subprocess
+            open({str(project.list_path)!r}, 'wb').write({newer!r})
+            b = sys.argv[1:]
+            b[b.index('--root') + 1] = {str(project.bundle.parent)!r}
+            b[b.index('--out') + 1] = {str(project.bundle)!r}
+            subprocess.run([{str(celcheck)!r}, *b], input={newer!r}, stdout=subprocess.DEVNULL, check=True)
+            {undo}
+        """
+        select(monkeypatch, fake_tool(tmp_path / "tool", compile_b, real=celcheck))
+
+        found = only(refused_load(host, project))
+
+        conflicted = PROJECT_BUNDLE if undone else f"rules/{LIST}"
+        assert (found.code, found.path) == ("write.conflict", conflicted)
         published = json.loads(project.bundle.read_text(encoding="utf-8"))
-        assert published["rule_list"]["source_sha256"] == hashlib.sha256(original).hexdigest()
+        assert published["rule_list"]["source_sha256"] == hashlib.sha256(newer).hexdigest()
+
+    def test_a_compile_paused_before_its_publish_never_replaces_the_bundle_of_a_later_one(
+        self, project: Project, host: CelHost, selected: Path
+    ) -> None:
+        """The review's case through the host on both sides: compile A stops at the seam between its tool's run
+        and its publish, an editor saves the list and compile B runs to its end, then A goes on."""
+        newer = project.list_path.read_bytes() + b"# saved by an editor\n"
+        b_ran: list[RuleListCompile | None] = []
+
+        def pause_a(point: str) -> None:
+            if point != celcompile.COMPILED_POINT or b_ran:
+                return
+            b_ran.append(None)
+            project.list_path.write_bytes(newer)
+            b_ran[0] = load_bundle(host, project.source, compiler=CountingCompiler()).compiled
+
+        with fault_hook(pause_a):
+            found = only(refused_load(host, project))
+
+        assert (found.code, found.path) == ("write.conflict", f"rules/{LIST}")
+        b = b_ran[0]
+        assert b is not None
+        assert hashlib.sha256(project.bundle.read_bytes()).hexdigest() == b.sha256
+        published = json.loads(project.bundle.read_text(encoding="utf-8"))
+        assert published["rule_list"]["source_sha256"] == hashlib.sha256(newer).hexdigest()
+
+    def test_an_opened_projects_compile_publishes_under_its_store_lock(
+        self, tmp_path: Path, host: CelHost, selected: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The publish is a one-path write, which runs under the store lock that an open's recovery takes: while
+        another step holds it, the compile is ``storage.busy`` and publishes nothing."""
+        folder = tmp_path / "lamp"
+        (folder / "rules").mkdir(parents=True)
+        shutil.copy(FIXTURES / LIST, folder / "rules" / LIST)
+        opened = open_project(folder, init=True)
+        assert isinstance(opened, Opened), opened
+        store = find_store(folder)
+        assert isinstance(store, Store)
+        source = RuleListSource(Origin.project, RuleListKind.dispatch, LIST, folder)
+        monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.2)
+
+        with hold_store_lock(store.common_dir, opened.project_id), pytest.raises(BundleRefused) as raised:
+            load_bundle(host, source, compiler=CountingCompiler())
+
+        assert [finding.code for finding in raised.value.findings] == ["storage.busy"]
+        assert not (folder / PROJECT_BUNDLE).exists()
+        loaded = load_bundle(host, source, compiler=CountingCompiler())
+        assert loaded.compiled is not None
+        assert (folder / PROJECT_BUNDLE).is_file()
 
     def test_a_bundle_of_another_source_is_refused(
         self, tmp_path: Path, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch
@@ -1340,11 +1428,11 @@ class TestCompileLaunch:
         load_bundle(host, project.source, compiler=CountingCompiler())
 
         launch = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
-        rules = str(project.root / "rules")
+        out = f"{launch['cwd']}/out"  # the tool publishes into its own folder, never the project's
         manifest = f"{launch['cwd']}/profile/{MANIFEST.name}"  # the copy of the profile the load read
         assert launch["argv"] == [
             str(tool), "compile", "--scope", manifest, "--kind", "dispatch",
-            "--root", rules, "--file", LIST, "--out", f"{rules}/dispatch.celbundle.json",
+            "--root", out, "--file", LIST, "--out", f"{out}/dispatch.celbundle.json",
             "--project-path", f"rules/{LIST}", "-",
         ]  # fmt: skip
         assert launch["stdin"] == (FIXTURES / LIST).read_text(encoding="utf-8")

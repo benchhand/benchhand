@@ -19,7 +19,7 @@ Type: object
 | `args` | object | no | Each check's arguments, by check id, such as [args.mass_target] tolerance_pct |
 | `stages` | array of [`FlowFileStage`](#flowfilestage) | no | The stages, in flow order; omitted, the shipped flow's `minItems: 1` |
 | `transitions` | array of [`FlowFileTransition`](#flowfiletransition) | no | The transitions between stages |
-| `rules` | object | no | The CEL rule lists a condition may read as rules.\<name> |
+| `rules` | object | no | The CEL rule lists, by name; a condition reads a list's output as rules.outputs.\<name> |
 
 No other properties are allowed.
 

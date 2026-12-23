@@ -22,6 +22,7 @@ from benchhand_core.cel.compile import ENVIRONMENT_VARIABLE, compile_rule_list
 from benchhand_core.cel.profile import ScopeProfile
 from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.flow.project_lists import load_project_rule_lists
+from benchhand_core.project.read import TOML_CAP_BYTES
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SHIPPED = REPO_ROOT / "packages" / "benchhand-core" / "src" / "benchhand_core" / "flow" / "data"
@@ -86,7 +87,8 @@ def test_a_project_bundle_is_the_compile_tools_and_sits_beside_its_list(project:
     written = json.loads((project / "rules/fidelity.celbundle.json").read_text(encoding="utf-8"))
     assert written["rule_list"]["file"] == "fidelity.cel.toml"
     assert written["checker"]["engine"] == "benchhand-celcheck"
-    assert not (project / ".benchhand").exists()
+    # the one-path write that installed it left no plan or goal behind
+    assert [path for path in (project / ".benchhand").rglob("*") if not path.is_dir()] == []
 
 
 def test_a_list_is_compiled_once_and_judged_again(project: Path, host: CelHost) -> None:
@@ -164,11 +166,32 @@ def test_a_name_that_is_no_kind_refuses_before_anything_is_read(project: Path, h
     assert refused.read == ()
 
 
-@pytest.mark.parametrize("path", ["fidelity.cel.toml", "lists/fidelity.cel.toml", "rules/fidelity.celpolicy"])
+@pytest.mark.parametrize("path", ["fidelity.cel.toml", "lists/fidelity.cel.toml"])
 def test_a_path_outside_rules_refuses(project: Path, host: CelHost, path: str) -> None:
     refused = refusal(host, project, f'[rules.fidelity]\npath = "{path}"\n'.encode())
 
     assert [finding.code for finding in refused.findings] == ["cel.path.outside_root"]
+
+
+@pytest.mark.parametrize(
+    ("flow", "code"),
+    [
+        (b"[rules.fidelity]\npath = 42\n", "record.schema"),
+        (b'[rules.fidelity]\npath = "rules/fidelity.celpolicy"\n', "record.schema"),
+        (b'[rules]\nfidelity = "rules/fidelity.cel.toml"\n', "record.schema"),
+        (b"[rules.fidelity\n", "save.invalid"),
+        (b"\xff\n", "save.invalid"),
+        (b"#" * (TOML_CAP_BYTES + 1), "record.too_large"),
+    ],
+    ids=["path-not-text", "path-not-a-list", "entry-not-a-table", "not-toml", "not-utf8", "past-the-cap"],
+)
+def test_a_flow_toml_the_flow_loader_refuses_gives_its_findings_before_any_list(
+    project: Path, host: CelHost, flow: bytes, code: str
+) -> None:
+    refused = refusal(host, project, flow)
+
+    assert {(finding.code, finding.path) for finding in refused.findings} == {(code, "flow.toml")}
+    assert refused.read == ()
 
 
 def test_each_list_is_read_once_through_the_opener(project: Path, host: CelHost) -> None:

@@ -140,5 +140,5 @@ class FlowFile(ContractModel):
         None
     )
     """
-    The CEL rule lists a condition may read as rules.<name>
+    The CEL rule lists, by name; a condition reads a list's output as rules.outputs.<name>
     """

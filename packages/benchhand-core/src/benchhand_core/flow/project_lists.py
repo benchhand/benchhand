@@ -11,15 +11,16 @@ reads it as ``rules.outputs.<name>``. Each list is judged with ``cel.rule_lists.
 call so that every refusal is reported, and the host's compile tool: a list whose bundle isn't valid is compiled once
 there, as ``benchhand rules compile`` would, and the bundle it wrote beside the list is judged again. A list that
 isn't there, a name that is no kind, a path outside ``rules/`` and a list whose bundle still isn't valid refuse the
-whole load with the findings of every list. The list's bytes are the ones the load read once and judged.
+whole load with the findings of every list. The list's bytes are the ones the load read once and judged. The
+declarations come from the flow loader's judgement of flow.toml (``project.load.judge``): a flow.toml past its cap,
+that doesn't parse or that breaks its contract, such as a ``path`` that isn't text, refuses the load with that
+judgement's findings before any list is read.
 
 The compile tool is the one ``cel.compile.find_celcheck`` finds: the installed distribution or the
 ``BENCHHAND_CELCHECK`` development build. No ``benchhand.toml`` setting selects one (ADR-0026, FR-052)."""
 
 from __future__ import annotations
 
-import tomllib
-from collections.abc import Iterator
 from pathlib import Path
 
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
@@ -41,6 +42,8 @@ from benchhand_core.cel.bundle import (
 from benchhand_core.cel.compile import compile_rule_list
 from benchhand_core.cel.host import CelHost
 from benchhand_core.cel.rule_lists import load_rule_lists
+from benchhand_core.project.load import FLOW, FLOW_FILE, judge
+from benchhand_core.project.read import TOML_CAP_BYTES, decode, too_large_finding
 from benchhand_core.record.finding import Finding
 
 __all__ = ["KIND_UNKNOWN", "load_project_rule_lists"]
@@ -50,19 +53,20 @@ MISSING_ACTION = "Write the list flow.toml names, or name the list that is there
 _FOLDER = f"{PROJECT_LISTS}/"
 
 
-def _named_lists(flow_source: bytes) -> Iterator[tuple[str, str]]:
-    """Each ``[rules.<name>]`` table of flow.toml with a text ``path``, in the order the file has them. A flow.toml
-    that doesn't parse, and an entry that is no table with a ``path``, give nothing: ``load_flow`` reports them and
-    refuses the flow."""
-    try:
-        document = tomllib.loads(flow_source.decode("utf-8"))
-    except (ValueError, RecursionError):
-        return
-    rules = document.get("rules")
-    for name, entry in rules.items() if isinstance(rules, dict) else ():
-        path = entry.get("path") if isinstance(entry, dict) else None
-        if isinstance(path, str):
-            yield name, path
+def _named_lists(flow_source: bytes) -> list[tuple[str, str]]:
+    """Each ``[rules.<name>]`` table of flow.toml with its ``path``, in the order the file has them, from the flow
+    loader's judgement of the bytes: under the project-file cap, UTF-8, TOML, and the ``project/flow`` contract. A
+    flow.toml that fails any of them refuses the load with the loader's findings, so a bad declaration never reads
+    as no list at all."""
+    if len(flow_source) > TOML_CAP_BYTES:
+        raise BundleRefused([too_large_finding(FLOW_FILE)], [])
+    text = decode(FLOW_FILE, flow_source)
+    if isinstance(text, Finding):
+        raise BundleRefused([text], [])
+    loaded = judge(FLOW_FILE, text, FLOW)
+    if loaded.model is None:
+        raise BundleRefused(list(loaded.findings), [])
+    return [(name, entry.path) for name, entry in (loaded.model.rules or {}).items()]
 
 
 def _source(name: str, path: str, project: Path) -> RuleListSource | Finding:
@@ -108,7 +112,7 @@ def load_project_rule_lists(
     ``host`` types the scopes ``rule_list.<kind>``. ``opener`` is the step interface's (spec 011's
     ``ToolReport.open_input``) and reads the lists and bundles; ``compiler`` compiles a list whose bundle isn't
     valid. Raises one ``BundleRefused`` holding the findings of every list that refused, in the order flow.toml
-    names them."""
+    names them; a flow.toml the flow loader refuses gives its findings, before any list is read."""
     verified: dict[RuleListKind, LoadedBundle] = {}
     findings: list[Finding] = []
     reads: list[BundleFile] = []

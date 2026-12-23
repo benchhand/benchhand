@@ -19,7 +19,12 @@ The host reads the list's bytes once and feeds them to the tool on standard inpu
 ``source_sha256`` is the hash of those bytes (FR-046). A load hands the compile the scope's profile as the load
 read it: the version check reads that manifest's checkers of record, and the tool reads copies of those manifest
 and descriptor-set bytes, written to its working folder, so it compiles against the profile the load reported. The tool publishes the bundle whole, a temporary file in
-the destination folder and a rename inside the confined open of that folder; the host publishes nothing itself.
+the destination folder and a rename inside the confined open of that folder. A project's bundle is a file Git or an
+editor may touch, so the tool publishes it into its own working folder, never the project, and the host installs it
+at ``rules/<name>.celbundle.json`` by a one-path write (``project.onepath``) under the project's lock, only while the
+list still holds the bytes this compile read and the path the bundle it held when the compile began: otherwise the
+compile is ``write.conflict`` and nothing is replaced, so an older compile never overwrites a newer bundle
+(ADR-0026). Benchhand's and a provider's bundles are published by the tool in place.
 The tool runs from a direct argument list, in a fresh working folder, with an environment of ``HOME`` and
 ``TMPDIR`` only. It has ``COMPILE_TIMEOUT_SECONDS`` and ``MAX_OUTPUT_BYTES``; a child past either is killed with its
 process group, the compile is refused and nothing is evaluated. Its error stream goes to ``/dev/null``: it is
@@ -28,6 +33,7 @@ finding codes, when they are known compile codes, and line and column, and its t
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.metadata
 import json
@@ -38,7 +44,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -60,8 +66,15 @@ from benchhand_core.cel.findings import COMPILE_FAILED, LIMIT_EXCEEDED
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.limits import COMPILE_TIMEOUT_SECONDS, MAX_ARTIFACT_BYTES, MAX_OUTPUT_BYTES
 from benchhand_core.cel.profile import PROFILE_SUFFIX, ScopeProfile, ScopeRefused, read_scope_profile
+from benchhand_core.project.faults import fault_point
+from benchhand_core.project.onepath import OnePathWrite, conflict, sha256_of, write_one_path
+from benchhand_core.project.open import Opened, inspect_project
+from benchhand_core.project.slots import OTHER, observe
+from benchhand_core.project.store import Store, find_store
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.storage.inside import PathOutsideRootError, inside, read_regular
+from benchhand_core.storage.lock import StorageBusyError, hold_folder_lock, hold_store_lock
 
 DISTRIBUTION: Final = "benchhand-celcheck"
 """The distribution that ships the compile tool, and the name of its executable (research R11)."""
@@ -273,7 +286,8 @@ def compile_rule_list(
 ) -> RuleListCompile:
     """Compile ``source`` from ``text``, the list's bytes as the caller read them once, and return the compile it
     ran. ``profile`` is the scope's profile as the caller read it; without one the packaged profile is read here.
-    The bundle is published by the tool at ``source.bundle_root``. Raises ``CompileRefused`` for no trusted
+    The bundle of a project's list is installed by ``publish_project_bundle``; any other the tool publishes at
+    ``source.bundle_root``. Raises ``CompileRefused`` for no trusted
     tool, a tool that isn't of record, a list that doesn't compile, a bound passed and a bundle that isn't the
     list's."""
     try:
@@ -288,7 +302,10 @@ def compile_rule_list(
         profile = profile if profile is not None else _packaged_profile(source)
         _confirm_version(source, tool, work, profile)
         manifest = _write_profile(source, profile, work)
-        root = _destination(source)
+        destination = _destination(source)
+        project = source.origin is Origin.project
+        start = _destination_start(source) if project else None
+        root = _output_folder(work) if project else destination
         argv = [
             str(tool),
             "compile",
@@ -301,13 +318,19 @@ def compile_rule_list(
             "-",
         ]  # fmt: skip
         ran = _start(source, argv, text, work)
-    _judge_run(source, ran)
+        _judge_run(source, ran)
+        if project:
+            goal = _bundle_bytes(source, root, text)
+            fault_point(COMPILED_POINT)
+            published = publish_project_bundle(source, text, start, goal)
+        else:
+            published = _bundle_sha256(source, source.bundle_root, text)
     return RuleListCompile.model_validate(
         {
             "file": source.file,
             "reason": reason.value,
             "bundle": _bundle_name(source),
-            "sha256": _published_sha256(source, text),
+            "sha256": published,
         }
     )
 
@@ -476,10 +499,10 @@ def _tool_finding(line: bytes) -> _ToolFinding | None:
     return _ToolFinding(document["code"], where)
 
 
-def _published_sha256(source: RuleListSource, text: bytes) -> str:
-    """The SHA-256 of the bundle the tool published, once its ``source_sha256`` is the hash of ``text`` (FR-046)."""
+def _bundle_bytes(source: RuleListSource, root: Path, text: bytes) -> bytes:
+    """The bundle the tool published under ``root``, once its ``source_sha256`` is the hash of ``text`` (FR-046)."""
     try:
-        data = read_regular(inside(source.bundle_root, source.bundle_file), MAX_ARTIFACT_BYTES)
+        data = read_regular(inside(root, source.bundle_file), MAX_ARTIFACT_BYTES)
         recorded = json.loads(data)["rule_list"]["source_sha256"]
     except PathOutsideRootError:
         raise CompileRefused(
@@ -489,4 +512,84 @@ def _published_sha256(source: RuleListSource, text: bytes) -> str:
         raise _refusal(source, COMPILE_FAILED, "the compile tool published no readable bundle") from None
     if recorded != hashlib.sha256(text).hexdigest():
         raise _refusal(source, COMPILE_FAILED, "the bundle records another source hash than the list's bytes")
-    return hashlib.sha256(data).hexdigest()
+    return data
+
+
+def _bundle_sha256(source: RuleListSource, root: Path, text: bytes) -> str:
+    return hashlib.sha256(_bundle_bytes(source, root, text)).hexdigest()
+
+
+# --- a project's bundle: a one-path write (ADR-0026; design-v8.7 section 5, One-path writes) ------------------
+
+
+COMPILED_POINT: Final = "compile.ran"
+"""The fault point between the tool's run and the publish of a project's bundle, for the race tests."""
+OUTPUT_FOLDER: Final = "out"
+"""The folder in the tool's working folder that a project's compile publishes its bundle into."""
+
+
+def _output_folder(work: Path) -> Path:
+    folder = work / OUTPUT_FOLDER
+    folder.mkdir()
+    return folder
+
+
+def _destination_start(source: RuleListSource) -> str | None:
+    """The sha256 of the bundle the project holds before the compile, or None for none: the start of the one-path
+    write that publishes the new one. A name that holds no regular file, such as a folder or a link, is refused, as
+    a bundle never replaces one (FR-046)."""
+    place = source.bundle_place
+    try:
+        seen = observe(inside(source.bundle_root, source.bundle_file))
+    except PathOutsideRootError:
+        raise CompileRefused(
+            [_finding(source, None, PATH_OUTSIDE_ROOT, "the bundle resolves outside its root")]
+        ) from None
+    if seen.sha256 == OTHER:
+        message = f"{place.name} isn't a regular file, which a bundle never replaces"
+        raise CompileRefused([_finding(source, None, PATH_OUTSIDE_ROOT, message)])
+    return seen.sha256
+
+
+def publish_project_bundle(source: RuleListSource, text: bytes, start: str | None, goal: bytes) -> str:
+    """Install ``goal`` as the bundle of the project's list ``source`` by a one-path write, and return its sha256.
+
+    ``text`` is the list's bytes the compile read and ``start`` the sha256 of the bundle the path held when it
+    began, or None for none. Under the project's lock, the list must still hold ``text`` and the path ``start``
+    (or ``goal`` already): a list an editor saved meanwhile, or a bundle another compile published, is
+    ``write.conflict``, and nothing is replaced, so an older compile never overwrites a newer bundle."""
+    path = f"{PROJECT_LISTS}/{source.bundle_file}"
+    with _project_lock(source):
+        if _list_sha256(source) != hashlib.sha256(text).hexdigest():
+            place = source.list_place
+            raise CompileRefused([conflict(place.name, ())])
+        written = write_one_path(source.root, OnePathWrite(path, start, goal))
+    if not written.written:
+        raise CompileRefused(list(written.findings))
+    return sha256_of(goal)
+
+
+def _list_sha256(source: RuleListSource) -> str | None:
+    """The sha256 of the list's bytes now, or None when they can't be read."""
+    try:
+        return hashlib.sha256(read_regular(inside(source.list_root, source.file), MAX_TEXT_BYTES)).hexdigest()
+    except (OSError, PathOutsideRootError):
+        return None
+
+
+@contextlib.contextmanager
+def _project_lock(source: RuleListSource) -> Iterator[None]:
+    """Hold the lock a one-path write of ``source``'s project runs under: the store lock of the project an open
+    recorded in this worktree, else the folder lock of a folder no open recorded, which every open's first recovery
+    holds too. A lock held past its wait is ``storage.busy``. The caller holds neither lock."""
+    opened = inspect_project(source.root)
+    store = find_store(opened.folder) if isinstance(opened, Opened) else None
+    try:
+        if isinstance(opened, Opened) and isinstance(store, Store):
+            with hold_store_lock(store.common_dir, opened.project_id):
+                yield
+        else:
+            with hold_folder_lock(source.root):
+                yield
+    except StorageBusyError as busy:
+        raise CompileRefused([busy.finding()]) from None
