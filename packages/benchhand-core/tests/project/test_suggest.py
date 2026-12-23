@@ -9,7 +9,13 @@ and the suggestion it gives. The capture adds a made clip, LMP-0011, that no int
 lib file, a kit line and a decision, so each row has a subject of its own. A parameter of a part an interface names
 gives ``semver.interface_part_touched``. Equal source and snapshots give ``save.no_change``, and a snapshot-only
 difference a patch with ``machine.changed``. An override below ``previous`` is ``save.version_order``. The
-capability row reads a build receipt, which nothing attaches before M4.3, so it has no golden here."""
+capability row reads a build receipt, which nothing attaches before M4.3, so each suggestion carries a
+``semver.capability_not_assessed`` note in its place.
+
+A regroup is judged by what it moves: a ``parent`` change is a patch when the world pose and the effective role
+stay, a minor when the role or the instance count changes, and ``semver.interface_fit_moved`` when an interface's
+ends sit at another pose relative to each other. ``previous`` is read bounded, and a damaged one is
+``save.previous_damaged``."""
 
 from __future__ import annotations
 
@@ -35,7 +41,14 @@ from benchhand_core.project.manifest import (
     derive_version,
     version_manifest,
 )
-from benchhand_core.project.suggest import Baseline, Suggestion, manifest_bump, suggest, version_order
+from benchhand_core.project.suggest import (
+    DOCUMENT_CAP_BYTES,
+    Baseline,
+    Suggestion,
+    manifest_bump,
+    suggest,
+    version_order,
+)
 
 LAMP_FDM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm"
 COMMIT = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -105,8 +118,8 @@ def _derived(capture: Mapping[str, bytes]) -> DerivedVersion:
     return result
 
 
-def _baseline(version: str = "1.2.3") -> Baseline:
-    derived = _derived(LAMP)
+def _baseline(version: str = "1.2.3", capture: Mapping[str, bytes] = LAMP) -> Baseline:
+    derived = _derived(capture)
     edge = LineEdge(version="1.2.2", version_commit=COMMIT)
     facts = SaveFacts(
         project_id="01JH0000000000000000000000",
@@ -126,8 +139,13 @@ def _baseline(version: str = "1.2.3") -> Baseline:
 BASELINE = _baseline()
 
 
-def _suggest(edit: Edit, machines: Mapping[str, str] = MACHINES, baseline: Baseline = BASELINE) -> Suggestion:
-    capture = dict(LAMP)
+def _suggest(
+    edit: Edit,
+    machines: Mapping[str, str] = MACHINES,
+    baseline: Baseline = BASELINE,
+    capture: Mapping[str, bytes] = LAMP,
+) -> Suggestion:
+    capture = dict(capture)
     edit(capture)
     result = suggest(_derived(capture), machines, baseline)
     assert isinstance(result, Suggestion), result
@@ -155,6 +173,14 @@ def remove(path: str) -> Edit:
         del capture[path]
 
     return edit
+
+
+def edited(*edits: Edit) -> dict[str, bytes]:
+    """``LAMP`` with ``edits`` applied, as the capture a baseline of its own is saved from."""
+    capture = dict(LAMP)
+    for each in edits:
+        each(capture)
+    return capture
 
 
 def reasons(suggestion: Suggestion) -> list[dict[str, Any]]:
@@ -195,12 +221,51 @@ ROWS: list[tuple[str, Edit, str, list[dict[str, Any]]]] = [
         "2.0.0",
         [major("semver.requirement_changed", "REQ-007")],
     ),
+    (
+        "requirement-removed",
+        replace(
+            "requirements.toml",
+            '[REQ-006]\ntext = "User-accessible edges shall not have sharp burrs."\n'
+            'rationale = "Prevent injury during assembly and adjustment."\npriority = "should"\n'
+            'criteria = "Inspect and deburr every user-accessible edge."\n',
+            "",
+        ),
+        "2.0.0",
+        [major("semver.requirement_removed", "REQ-006")],
+    ),
+    (
+        "requirement-priority",
+        replace(
+            "requirements.toml",
+            'priority = "should"\ncriteria = "Inspect mounting',
+            'priority = "must"\ncriteria = "Inspect mounting',
+        ),
+        "2.0.0",
+        [major("semver.requirement_changed", "REQ-005")],
+    ),
+    (
+        "requirement-criteria",
+        replace("requirements.toml", "Inspect and deburr every user-accessible edge.", "Inspect every edge."),
+        "2.0.0",
+        [major("semver.requirement_changed", "REQ-006")],
+    ),
     # v4: Interface added or removed, or any of its fields changed: major
     (
         "interface-field",
         replace("interfaces.toml", "clearance_mm = 0.2", "clearance_mm = 0.3"),
         "2.0.0",
         [major("semver.interface_changed", "IF-006")],
+    ),
+    (
+        "interface-removed",
+        replace(
+            "interfaces.toml",
+            '[IF-005]\nkind = "fit"\na = { occ = "head", feature = "insert_hole" }\n'
+            'b = { occ = "head-insert", feature = "knurl" }\n',
+            "",
+        ),
+        "2.0.0",
+        [major("semver.interface_removed", "IF-005")],
     ),
     # v4: Part added (made or bought), or removed: minor
     (
@@ -242,6 +307,12 @@ ROWS: list[tuple[str, Edit, str, list[dict[str, Any]]]] = [
         "1.3.0",
         [minor("semver.parameter_added", "LMP-0011/depth")],
     ),
+    (
+        "parameter-removed",
+        replace("parts/LMP-0011/part.toml", "width = 6.0\n", ""),
+        "1.3.0",
+        [minor("semver.parameter_removed", "LMP-0011/width")],
+    ),
     # v4: Subassembly, occurrence, joint or BOM line added or removed; joint type, axis, parent or child: minor
     (
         "subassembly-added",
@@ -271,6 +342,17 @@ ROWS: list[tuple[str, Edit, str, list[dict[str, Any]]]] = [
         "1.3.0",
         [minor("semver.joint_changed", "j-007")],
     ),
+    (
+        "joint-removed",
+        replace(
+            "assembly.toml",
+            '[joint.j-009]\ntype = "fixed"\nparent = "head"\nchild = "head-insert"\naxis = [0, 0, 1]\n'
+            "origin = [430, 0, 50]\nnominal = 0\nrange = [0, 0]\n",
+            "",
+        ),
+        "1.3.0",
+        [minor("semver.joint_removed", "j-009")],
+    ),
     # v4: Parameter value, min or max changed: patch
     (
         "parameter-value",
@@ -288,6 +370,33 @@ ROWS: list[tuple[str, Edit, str, list[dict[str, Any]]]] = [
         ),
         "1.2.4",
         [patch("semver.occurrence_changed", "clip")],
+    ),
+    (
+        "occurrence-rot",
+        replace(
+            "assembly.toml",
+            '[occurrence.clip]\npn = "LMP-0011"\n',
+            '[occurrence.clip]\npn = "LMP-0011"\nrot = { axis = [0, 0, 1], deg = 90 }\n',
+        ),
+        "1.2.4",
+        [patch("semver.occurrence_changed", "clip")],
+    ),
+    # v4 (ambiguous cases): a regroup is classified by world transforms, so a pure regroup is a patch
+    (
+        "occurrence-regroup",
+        replace(
+            "assembly.toml",
+            '[occurrence.clip]\npn = "LMP-0011"\nparent = "base_sub"',
+            '[occurrence.clip]\npn = "LMP-0011"\nparent = "arm_sub"',
+        ),
+        "1.2.4",
+        [patch("semver.occurrence_changed", "clip")],
+    ),
+    (
+        "subassembly-regroup",
+        replace("assembly.toml", "[subassembly.arm_sub]\n", '[subassembly.arm_sub]\nparent = "base_sub"\n'),
+        "1.2.4",
+        [patch("semver.subassembly_changed", "arm_sub")],
     ),
     (
         "joint-origin",
@@ -375,6 +484,12 @@ ROWS: list[tuple[str, Edit, str, list[dict[str, Any]]]] = [
         append("assembly.toml", '\n[kit.spare-pin]\npn = "LMP-0012"\nqty = 1\n'),
         "1.3.0",
         [minor("semver.kit_line_added", "spare-pin")],
+    ),
+    (
+        "kit-line-removed",
+        replace("assembly.toml", '\n[kit.spare-clip]\npn = "LMP-0011"\nqty = 2\n', ""),
+        "1.3.0",
+        [minor("semver.kit_line_removed", "spare-clip")],
     ),
     # v8.7: Bytes of a [build.inputs] file changed: minor; LMP-0001, which binds it, is a fitted part
     (
@@ -466,6 +581,10 @@ ROWS: list[tuple[str, Edit, str, list[dict[str, Any]]]] = [
 ]
 
 
+BUMPS = {"2.0.0": ManifestBumpLevel.major, "1.3.0": ManifestBumpLevel.minor, "1.2.4": ManifestBumpLevel.patch}
+"""The bump each golden's suggestion after 1.2.3 names."""
+
+
 @pytest.mark.parametrize(
     ("edit", "suggested", "expected"), [row[1:] for row in ROWS], ids=[row[0] for row in ROWS]
 )
@@ -474,7 +593,12 @@ def test_each_row_of_the_bump_table_gives_its_golden(
 ) -> None:
     suggestion = _suggest(edit)
 
-    assert (suggestion.previous, suggestion.suggested, reasons(suggestion)) == ("1.2.3", suggested, expected)
+    assert (suggestion.previous, suggestion.suggested, suggestion.bump, reasons(suggestion)) == (
+        "1.2.3",
+        suggested,
+        BUMPS[suggested],
+        expected,
+    )
 
 
 def test_a_parameter_of_a_fitted_part_is_flagged_as_touching_its_interface() -> None:
@@ -579,6 +703,28 @@ def test_an_override_that_isnt_a_mainline_version_above_previous_is_refused(chos
     assert (refusal.code, refusal.subject) == ("save.version_order", chosen)
 
 
+LONG = "1" * 4301 + ".0.0"
+"""A version whose major has more digits than Python converts by default, which the manifest's pattern allows."""
+
+
+@pytest.mark.parametrize(
+    ("chosen", "previous", "subject"),
+    [("", "1.2.3", None), (LONG, "1.2.3", "1" * 64 + "…"), ("2.0.0", LONG, "2.0.0")],
+    ids=["empty", "long-override", "long-previous"],
+)
+def test_an_empty_or_overlong_override_is_refused_not_raised(
+    chosen: str, previous: str, subject: str | None
+) -> None:
+    refusal = version_order(chosen, previous)
+
+    assert refusal is not None
+    assert (refusal.code, refusal.subject, len(refusal.message) < 200) == (
+        "save.version_order",
+        subject,
+        True,
+    )
+
+
 def test_an_override_above_previous_is_taken_and_recorded_as_its_own_bump() -> None:
     suggestion = _suggest(replace("parts/LMP-0011/part.toml", "width = 6.0", "width = 6.5"))
 
@@ -592,3 +738,229 @@ def test_an_override_above_previous_is_taken_and_recorded_as_its_own_bump() -> N
             )
         ],
     )
+
+
+# The P1 regressions of review round 1: each change under-bumped or lost its confirmation before.
+
+BUSHING = '[occurrence.base-bushing]\npn = "LMP-0008"\nparent = "base_sub"\n'
+CLIP_IN_BASE = '[occurrence.clip]\npn = "LMP-0011"\nparent = "base_sub"\n'
+FRAMES = """
+[subassembly.context_sub]
+title = "Context"
+role = "context"
+
+[subassembly.shift_sub]
+title = "Shifted frame"
+
+[occurrence.shift]
+sub = "shift_sub"
+parent = "base_sub"
+at = [10, 0, 0]
+
+[subassembly.pair_sub]
+title = "Pair"
+
+[occurrence.pair-l]
+sub = "pair_sub"
+
+[occurrence.pair-r]
+sub = "pair_sub"
+at = [0, 100, 0]
+"""
+"""Frames no occurrence of ``LAMP`` sits in: a ``context`` subassembly, one placed 10 mm along x, and one placed
+twice."""
+FRAMED = edited(append("assembly.toml", FRAMES))
+FRAMED_BASELINE = _baseline(capture=FRAMED)
+
+
+@pytest.mark.parametrize(
+    "named_by",
+    [lambda capture: None, replace("interfaces.toml", 'occ = "base-bushing"', 'occ = "LMP-0008"')],
+    ids=["by-occurrence", "by-pn"],
+)
+def test_removing_a_part_an_interface_names_is_a_major(named_by: Edit) -> None:
+    capture = edited(named_by)
+
+    suggestion = _suggest(
+        remove("parts/LMP-0008/part.toml"), baseline=_baseline(capture=capture), capture=capture
+    )
+
+    assert (suggestion.suggested, suggestion.bump, reasons(suggestion)) == (
+        "2.0.0",
+        ManifestBumpLevel.major,
+        [
+            major("semver.part_removed", "LMP-0008"),
+            minor("semver.interface_part_touched", "LMP-0008", ambiguous=True),
+            *(
+                minor("semver.parameter_removed", f"LMP-0008/{name}")
+                for name in ("axis", "bore_d", "face_offset", "knurl_d", "length", "origin")
+            ),
+        ],
+    )
+
+
+def test_a_regroup_into_a_context_subassembly_is_a_minor_role_change() -> None:
+    to_context = replace("assembly.toml", BUSHING, BUSHING.replace("base_sub", "context_sub"))
+
+    suggestion = _suggest(to_context, baseline=FRAMED_BASELINE, capture=FRAMED)
+
+    assert (suggestion.suggested, suggestion.bump, reasons(suggestion)) == (
+        "1.3.0",
+        ManifestBumpLevel.minor,
+        [minor("semver.occurrence_changed", "base-bushing")],
+    )
+
+
+def test_a_regroup_into_a_subassembly_placed_twice_is_a_minor() -> None:
+    to_pair = replace("assembly.toml", CLIP_IN_BASE, CLIP_IN_BASE.replace("base_sub", "pair_sub"))
+
+    suggestion = _suggest(to_pair, baseline=FRAMED_BASELINE, capture=FRAMED)
+
+    assert reasons(suggestion) == [minor("semver.occurrence_changed", "clip")]
+
+
+def test_a_regroup_that_moves_one_end_of_a_fit_asks_about_the_fit() -> None:
+    to_shifted = replace("assembly.toml", BUSHING, BUSHING.replace("base_sub", "shift_sub"))
+
+    suggestion = _suggest(to_shifted, baseline=FRAMED_BASELINE, capture=FRAMED)
+
+    assert (suggestion.suggested, reasons(suggestion)) == (
+        "1.2.4",
+        [
+            patch("semver.interface_fit_moved", "IF-001", ambiguous=True),
+            patch("semver.occurrence_changed", "base-bushing"),
+        ],
+    )
+
+
+def test_a_regroup_to_the_same_world_pose_and_role_is_a_plain_patch() -> None:
+    same_pose = replace(
+        "assembly.toml", BUSHING, BUSHING.replace("base_sub", "shift_sub") + "at = [-10, 0, 0]\n"
+    )
+
+    suggestion = _suggest(same_pose, baseline=FRAMED_BASELINE, capture=FRAMED)
+
+    assert (suggestion.suggested, reasons(suggestion)) == (
+        "1.2.4",
+        [patch("semver.occurrence_changed", "base-bushing")],
+    )
+
+
+def test_a_parameter_that_changes_type_alone_is_a_parameter_change() -> None:
+    numeric = edited(replace("parts/LMP-0001/part.toml", "[parameters]\n", "[parameters]\nseat_mode = 1\n"))
+
+    suggestion = _suggest(
+        replace("parts/LMP-0001/part.toml", "seat_mode = 1\n", "seat_mode = true\n"),
+        baseline=_baseline(capture=numeric),
+        capture=numeric,
+    )
+
+    assert (suggestion.suggested, reasons(suggestion)) == (
+        "1.2.4",
+        [
+            patch("semver.interface_part_touched", "LMP-0001", ambiguous=True),
+            patch("semver.parameter_changed", "LMP-0001/seat_mode"),
+        ],
+    )
+
+
+def test_a_model_declared_as_a_build_input_is_still_its_parts_model() -> None:
+    declared = edited(
+        replace(
+            "benchhand.toml", "[build.inputs]\n", '[build.inputs]\nseat_model = "parts/LMP-0001/model.py"\n'
+        )
+    )
+
+    suggestion = _suggest(
+        append("parts/LMP-0001/model.py", "\n# deeper seat\n"),
+        baseline=_baseline(capture=declared),
+        capture=declared,
+    )
+
+    assert (suggestion.suggested, reasons(suggestion)) == (
+        "1.3.0",
+        [
+            minor("semver.input_changed", "seat_model"),
+            minor("semver.interface_part_touched", "LMP-0001", ambiguous=True),
+            minor("semver.model_changed", "LMP-0001"),
+        ],
+    )
+
+
+# The P2 regressions: refusals and bounds.
+
+
+def test_an_interface_kind_its_schema_refuses_is_still_a_major_interface_change() -> None:
+    capture = dict(LAMP)
+    replace(
+        "interfaces.toml", 'kind = "fit"\na = { occ = "upper-link"', 'kind = []\na = { occ = "upper-link"'
+    )(capture)
+    derived = _derived(capture)
+
+    suggestion = suggest(derived, MACHINES, BASELINE)
+
+    assert isinstance(suggestion, Suggestion)
+    assert reasons(suggestion) == [major("semver.interface_changed", "IF-006")]
+    assert [(each.code, each.path) for each in derived.findings if each.path == "interfaces.toml"] == [
+        ("record.schema", "interfaces.toml")
+    ]
+
+
+def _damaged(path: str, data: bytes) -> Baseline:
+    return Baseline(
+        BASELINE.version,
+        BASELINE.source,
+        BASELINE.inputs,
+        BASELINE.machines,
+        {**BASELINE.documents, path: data},
+    )
+
+
+REQ = ".benchhand/version/entities/requirement/REQ-001.json"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"{not json",
+        b'{"key": "REQ-001", "schema": "benchhand.requirement/1"}',
+        b'{"key":"REQ-001","schema":"benchhand.requirement/1","limit":' + b"9" * 5000 + b"}",
+        b'{"key":"REQ-001","schema":"benchhand.requirement/1","x":' + b"[" * 300 + b"]" * 300 + b"}",
+        b'{"key":"REQ-001","schema":"benchhand.requirement/1","x":' + b"[" * 5000 + b"]" * 5000 + b"}",
+        b"[]",
+        b'{"text":"no key or schema"}',
+        b" " * (DOCUMENT_CAP_BYTES + 1),
+    ],
+    ids=[
+        "bad-json",
+        "not-canonical",
+        "long-integer",
+        "deep",
+        "deeper-than-python",
+        "array",
+        "no-envelope",
+        "too-big",
+    ],
+)
+def test_a_damaged_entity_document_of_previous_is_refused_not_compared(data: bytes) -> None:
+    result = suggest(_derived(dict(LAMP)), MACHINES, _damaged(REQ, data))
+
+    assert isinstance(result, Finding)
+    assert (result.code, result.severity.value, result.subject) == ("save.previous_damaged", "error", REQ)
+
+
+def test_a_previous_version_past_the_bound_is_refused_not_raised() -> None:
+    baseline = Baseline(LONG, BASELINE.source, BASELINE.inputs, BASELINE.machines, BASELINE.documents)
+
+    result = suggest(_derived(dict(LAMP)), MACHINES, baseline)
+
+    assert isinstance(result, Finding)
+    assert (result.code, len(result.message) < 200) == ("save.previous_damaged", True)
+
+
+def test_a_suggestion_notes_that_no_build_capability_was_assessed() -> None:
+    suggestion = _suggest(replace("parts/LMP-0011/part.toml", "width = 6.0", "width = 6.5"))
+
+    assert [(note.code, note.severity.value, note.subject) for note in suggestion.notes] == [
+        ("semver.capability_not_assessed", "info", "1.2.3")
+    ]
