@@ -9,6 +9,7 @@ C-16, C-38). Each case runs the production plugin through ``run_processes`` with
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -23,11 +24,13 @@ from benchhand_contracts.models.process.check_result_schema import (
 )
 from benchhand_contracts.models.process.fdm_schema import FdmMachine, FdmMaterial
 from benchhand_contracts.models.project.part_schema import PartFile
+from benchhand_contracts.models.project.shared_schema import ProjectRotation
 from benchhand_core.checks.expected import ExpectedSet, Parts, Record, expected_set
 from benchhand_core.checks.mass import mass_target
 from benchhand_core.checks.matching import match
 from benchhand_core.process.fdm import FdmPlugin, hints_document
 from benchhand_core.process.fdm.judge import Limit, mm, standing
+from benchhand_core.process.fdm.orientation import oriented_extent
 from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, PartMeasurements
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import BuildContext, DispatchPlan, planned_outputs, run_processes
@@ -217,6 +220,32 @@ def test_a_rotation_near_a_quarter_turn_is_no_exact_turn_and_cannot_fail_a_part(
 def test_a_tilted_part_whose_rotated_box_fits_passes_on_the_upper_bound(tmp_path: Path) -> None:
     tilted = part_file(orientation={"axis": [0, 0, 1], "deg": 45})
     assert one(tmp_path, tilted, measured())["fdm.fits_build_volume"].status.value == "pass"
+
+
+def test_a_narrow_part_tilted_about_a_tiny_axis_fits_on_its_rotated_box(tmp_path: Path) -> None:
+    """A 300 x 1 x 10 mm part turned 45 degrees about ``[0, 0, 1e-200]`` spans about 213 mm on x and y, inside the
+    256 mm machine: a tiny axis is still an axis."""
+    box = {"bounds_mm": {"min": [0, 0, 0], "max": [300, 1, 10]}}
+    tilted = part_file(orientation={"axis": [0, 0, 1e-200], "deg": 45})
+    assert one(tmp_path, tilted, measured(box=box))["fdm.fits_build_volume"].status.value == "pass"
+
+
+def test_a_box_far_from_the_origin_keeps_its_rotated_spans() -> None:
+    """The rotated extent comes from the box's sides, not its coordinates: at x = 2**62 a double's spacing is 512 mm,
+    which would round the 936 mm spans of this box turned 45 degrees down to 768 mm."""
+    box = ((2.0**62, 0.0, 0.0), (2.0**62 + 1024, 300.0, 10.0))
+    rotation = ProjectRotation.model_validate({"axis": [0, 0, 1e-200], "deg": 45})
+    extent = oriented_extent(box, rotation)
+    assert extent is not None and not extent.exact
+    expected = (1024 + 300) / math.sqrt(2)
+    assert extent.mm[0] == pytest.approx(expected) and extent.mm[1] == pytest.approx(expected)
+
+
+def test_an_axis_with_a_small_off_axis_component_is_no_exact_quarter_turn(tmp_path: Path) -> None:
+    box = {"bounds_mm": {"min": [0, 0, 0], "max": [300, 10, 10]}}
+    rotation = {"axis": [1e-200, 0, 1e200], "deg": 90}
+    found = one(tmp_path, part_file(orientation=rotation), measured(box=box))["fdm.fits_build_volume"]
+    assert (found.status.value, found.reason) == ("unknown", "orientation.unexact")
 
 
 def test_the_0_3_mm_fin_fails_fdm_min_feature(tmp_path: Path) -> None:

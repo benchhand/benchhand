@@ -13,6 +13,7 @@ angle, gives no extent at all."""
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import product
 
@@ -64,9 +65,10 @@ def _rotate(
     )
 
 
-def _permuted(box: Box, axis: tuple[float, float, float], deg: float) -> tuple[float, float, float] | None:
-    """The exact extent when ``axis`` is a coordinate axis and ``deg`` a whole number of quarter turns, else None. An
-    odd number of quarter turns swaps the two sides across the axis; an even number keeps them."""
+def _permuted(box: Box, axis: Sequence[float], deg: float) -> tuple[float, float, float] | None:
+    """The exact extent when ``axis``, as authored, is a coordinate axis and ``deg`` a whole number of quarter turns,
+    else None. An odd number of quarter turns swaps the two sides across the axis; an even number keeps them. The
+    authored axis is read, not its unit vector, so a small component that normalising would erase still counts."""
     along = [index for index, each in enumerate(axis) if each != 0]
     if len(along) != 1 or deg % 90 != 0:
         return None
@@ -78,8 +80,10 @@ def _permuted(box: Box, axis: tuple[float, float, float], deg: float) -> tuple[f
 
 
 def _rotated_extent(box: Box, axis: tuple[float, float, float], deg: float) -> tuple[float, float, float]:
-    low, high = box
-    corners = [_rotate((x, y, z), axis, deg) for x, y, z in product(*zip(low, high, strict=True))]
+    """The extent of the box's sides rotated about ``axis``. The box is anchored at the origin first, so a box far
+    from it can't lose its spans to the rounding of large coordinates."""
+    size = _size(box)
+    corners = [_rotate((x, y, z), axis, deg) for x, y, z in product(*zip((0.0, 0.0, 0.0), size, strict=True))]
     spans = [max(c[i] for c in corners) - min(c[i] for c in corners) for i in range(3)]
     return (spans[0], spans[1], spans[2])
 
@@ -92,7 +96,7 @@ def oriented_extent(box: Box, orientation: str | ProjectRotation | None) -> Exte
     axis = _unit(orientation.axis)
     if axis is None or not math.isfinite(orientation.deg):
         return None
-    exact = _permuted(box, axis, orientation.deg)
+    exact = _permuted(box, orientation.axis, orientation.deg)
     if exact is not None:
         return Extent(exact, True)
     return Extent(_rotated_extent(box, axis, orientation.deg), False)
