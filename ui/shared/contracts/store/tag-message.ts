@@ -2,7 +2,7 @@
 // Source: contracts/store/tag-message.tsp
 
 /**
- * Provisional: the JSON message of a version's annotated tag object. op_id is the save call's id, author who asked for the save, bump the suggested and chosen bumps, null on a line's first version, and project_id the project the version belongs to. The object is closed
+ * Provisional: the JSON message of a version's annotated tag object. op_id is the save call's id, author who asked for the save, bump the suggested and chosen bumps, null on a line's first version, project_id the project the version belongs to, and project_path the project folder's path in the worktree where the save ran, absent in a message a 0.1.0 writer wrote. The object is closed
  */
 export interface VersionTagMessage {
   /**
@@ -18,6 +18,10 @@ export interface VersionTagMessage {
    * The project id, the ULID of benchhand.toml [project] id
    */
   project_id: string;
+  /**
+   * The project folder's path in the worktree where the save ran, / separated, or . for its root: where the version commit holds the version's manifest
+   */
+  project_path?: string | ".";
 }
 /**
  * The bump the suggester proposed and the one the version's name took

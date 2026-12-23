@@ -12,8 +12,8 @@ worktree move`` and a new worktree at the old path leave it, or another path is 
 state the save writes is always the worktree's it runs in. The machine library is read then too, before the project
 lock, since its read can take the library's own lock (design-v8.7 §7). Under the project lock, after the admission
 every mutator runs first (:mod:`~benchhand_core.project.admission`); a refusal there, or at step 0, says
-``published: true`` when a tag of the call's ``op_id`` is in place, as a retry of a save whose settlement keeps
-failing finds it:
+``published: true`` when a tag of the call's ``op_id`` is in place and isn't damaged (step 1), as a retry of a save
+whose settlement keeps failing finds it:
 
 0. **The site again.** The open's checks of the folder run again, since a handle outlives them: no tracked path of
    the folder hidden by sparse checkout (``git.sparse_checkout``), and this worktree's location ref still naming the
@@ -22,9 +22,15 @@ failing finds it:
    result: a retry after a lost reply returns the same version, findings, checks and suggestion, and nothing else
    runs. The tag is synced again first (B2), since the save that wrote it may have failed its barrier. A save of
    that ``op_id`` that another worktree still settles is ``save.pending_elsewhere`` with ``published: true``, and
-   its state is left to that worktree; a result another worktree's settlement wrote is the reply. A tag of this
-   project whose version holds no manifest in this folder was saved from another folder, which a save doesn't
-   follow yet: ``save.saved_elsewhere``, unless it carries the ``op_id`` and its result is stored.
+   its state is left to that worktree; a result another worktree's settlement wrote is the reply. Each tag's version
+   is read in the folder its message records, so a version saved before the project folder was renamed is this
+   project's, and the save follows it. A tag of this project whose message records no folder, as a 0.1.0 writer
+   wrote it, and whose version holds no manifest in this folder was saved from a folder no record names:
+   ``save.saved_elsewhere``, unless it carries the ``op_id`` and its stored result names the tag object its ref
+   names now. One whose version holds no manifest in the folder its message records, or another project's manifest
+   there, or one that isn't what a save writes, is damaged: ``save.saved_elsewhere`` too, with no stored reply and
+   ``published: false``, so it never starts a new line and never reads as this ``op_id``'s version, at step 1 or in
+   a refusal before it.
 2. **Lock HEAD, then pin.** Benchhand's token goes into ``<gitdir>/HEAD.lock`` by ``link()``; one that is there
    already is ``save.git_busy`` with nothing written. While the lock exists, git refuses every command in this
    worktree that moves ``HEAD``. The pin reads what ``HEAD`` names: a branch B, an unborn B or a detached ``HEAD``,
@@ -171,7 +177,7 @@ from benchhand_core.project.suggest import (
 from benchhand_core.project.tombstones import deleted_versions
 from benchhand_core.project.toml import SAVE_INVALID
 from benchhand_core.project.ulid import is_ulid
-from benchhand_core.project.version_tree import GITIGNORE, VersionTree, not_portable, version_tree
+from benchhand_core.project.version_tree import GITIGNORE, VersionTree, case_clash, not_portable, version_tree
 from benchhand_core.project.versions import (
     DOCUMENTS_BYTES_CAP,
     DOCUMENTS_CAP,
@@ -439,7 +445,7 @@ class _Save:
             if found is not None and found.target == pygit2.Oid(hex=pending[1].tag_object):
                 return True
         saved = saved_versions(self.repo, self.site.project_id, self.site.project_path)
-        return saved.with_op_id(op_id) is not None or any(tag.op_id == op_id for tag in saved.elsewhere)
+        return saved.with_op_id(op_id) is not None or any(self._credited(tag)[0] for tag in saved.elsewhere)
 
     def _retried(self, tag: VersionTag) -> Saved | SaveStopped:
         """Step 1: the tag of this ``op_id``, whichever worktree saved it, synced again before it counts (B2). A
@@ -476,16 +482,32 @@ class _Save:
         return stored if stored is not None else result_elsewhere(self.site, self.request.op_id)
 
     def _elsewhere(self, tags: tuple[ElsewhereTag, ...]) -> Saved | SaveStopped:
-        """A version of this project saved from another folder: a retry of it gets its stored reply, and anything
-        else ``save.saved_elsewhere``, since a save doesn't follow a renamed folder yet."""
+        """A version of this project saved from a folder no record names: a retry of it gets its stored reply, and
+        anything else ``save.saved_elsewhere``, since its line can't be followed. A damaged tag never counts as this
+        ``op_id``'s version (:meth:`_credited`)."""
         mine = next((tag for tag in tags if tag.op_id == self.request.op_id), None)
-        stored = None if mine is None else self._stored()
-        if isinstance(stored, SaveResultRecord):
+        credited, stored = self._credited(mine)
+        if stored is not None:
             return _replied(stored.reply, self.settled)
         found = mine or tags[0]
         return SaveStopped(
-            _saved_elsewhere(found.name, self.site.project_path), self.settled, published=bool(mine)
+            _saved_elsewhere(found, self.site.project_id, self.site.project_path),
+            self.settled,
+            published=credited,
         )
+
+    def _credited(self, tag: ElsewhereTag | None) -> tuple[bool, SaveResultRecord | None]:
+        """Whether ``tag``, saved from a folder no record names, shows that this ``op_id``'s save published it, and
+        the stored reply to give. A damaged tag never does, since a save never writes one. Nor does one whose stored
+        reply names another tag object than its ref does now: the tag was made again since, and the reply is stale."""
+        if tag is None or tag.op_id != self.request.op_id or tag.damaged:
+            return False, None
+        stored = self._stored()
+        if not isinstance(stored, SaveResultRecord):
+            return True, None
+        if stored.reply.tag_object != str(tag.target):
+            return False, None
+        return True, stored
 
     # Steps 2 to 9, under HEAD.lock
 
@@ -636,7 +658,7 @@ class _Save:
         settings = self._settings(derived, saved)
         versions = project_versions(self.repo, settings.prefix, self.site.project_id, self.site.project_path)
         if versions.foreign:
-            raise _Refused(_foreign(versions.foreign[0], settings.prefix))
+            raise _Refused(_foreign(versions.foreign[0], settings.prefix, self.site.project_id))
         previous = self._previous(versions)
         machines, machine_findings, checks = self._judged(source)
         suggestion = suggest(derived, snapshot_hashes(machines), None if previous is None else previous[0])
@@ -700,7 +722,7 @@ class _Save:
             sync_ref(self.store, f"{TAGS}{tag.name}")
         except RefSyncError as failed:
             raise _Refused(_sync_failed(failed, published=False)) from failed
-        found = None if tag.damaged else baseline_of(self.repo, tag, self.site.project_path)
+        found = None if tag.damaged else baseline_of(self.repo, tag)
         if found is None:
             message = f"the version {tag.name} that this save follows isn't what a save writes, so no version is made"
             raise _Refused(error(PREVIOUS_DAMAGED, PROJECT, message, subject=tag.name))
@@ -764,6 +786,10 @@ class _Save:
         }
         base = None if pin.old_tip is None else self.repo[pin.old_tip].peel(pygit2.Tree)
         tree = version_tree(self.repo, base, captured, self.prefix, documents)
+        written = (*captured.files, *(f"{self.prefix}{path}" for path in (*documents, GITIGNORE)))
+        clash = case_clash(self.repo, tree.tree, written, self.prefix)
+        if clash is not None:
+            raise _Refused(clash)
         message = f"benchhand: {named.tag}: {self.request.message.strip()}\n"
         parents = [] if pin.old_tip is None else [pin.old_tip]
         identity = self.identity
@@ -776,6 +802,7 @@ class _Save:
             author=self.request.author,
             bump=None if bump is None else TagBump(suggested=bump.suggested, chosen=bump.chosen),
             project_id=self.site.project_id,
+            project_path=self.site.project_path,
         )
         text = canonical_json(tag_message.model_dump(mode="json")).decode()
         try:
@@ -1076,19 +1103,33 @@ def _pending_elsewhere(tag: str) -> Finding:
     return error(PENDING_ELSEWHERE, PROJECT, message, subject=tag)
 
 
-def _saved_elsewhere(tag: str, project_path: str) -> Finding:
+def _saved_elsewhere(tag: ElsewhereTag, project_id: str, project_path: str) -> Finding:
+    if tag.other is not None:
+        held = (
+            f"its version holds the manifest of another project, {tag.other}, in {tag.folder}, the folder its tag "
+            "records, so it is no version of this project"
+        )
+    elif tag.damaged and tag.missing:
+        held = f"its version holds no manifest in {tag.folder}, the folder its tag records, so a save never wrote it"
+    elif tag.damaged:
+        held = f"its version's manifest in {tag.folder}, the folder its tag records, isn't what a save writes"
+    else:
+        held = (
+            f"its tag records no folder and its version holds no manifest in {project_path}, so it was saved from a "
+            "folder no record names"
+        )
     message = (
-        f"the tag {tag} is a version of this project, and its version holds no manifest in {project_path}, so it "
-        "was saved from another folder of the project; a save doesn't follow a renamed project folder yet, so no "
-        "version is made here"
+        f"the tag {tag.name} names this project, {project_id}, and {held}; its version line can't be followed, so "
+        "no version is made here"
     )
-    return error(SAVED_ELSEWHERE, PROJECT, message, subject=tag)
+    return error(SAVED_ELSEWHERE, PROJECT, message, subject=tag.name)
 
 
-def _foreign(tag: VersionTag, prefix: str) -> Finding:
+def _foreign(tag: VersionTag, prefix: str, project_id: str) -> Finding:
+    names = "no version of this project" if tag.other is None else f"the project {tag.other}, not this one"
     message = (
-        f"the tag {tag.name} is under this project's tag prefix {prefix!r} and names no version of this project, so "
-        "no version is made; give this project a [git] tag_prefix no other tag uses"
+        f"the tag {tag.name} is under the tag prefix {prefix!r} of this project, {project_id}, and names {names}, "
+        "so no version is made; give this project a [git] tag_prefix no other tag uses"
     )
     return error(TAG_PREFIX_CONFLICT, PROJECT, message, subject=tag.name)
 
