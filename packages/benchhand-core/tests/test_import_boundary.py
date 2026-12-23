@@ -187,14 +187,16 @@ def test_benchhand_kernel_is_in_the_forbidden_set_as_the_kernel_manifests_module
     assert "benchhand_kernel" in contract_forbidden_modules(PROVIDER_PACKAGES_CONTRACT)
 
 
-def test_benchhand_cad_app_freecad_is_in_the_forbidden_set_as_the_builtin_manifests_module() -> None:
-    """FR-034: the FreeCAD provider's package is named by the shipped manifest's ``-c`` program, so no core module
-    may import it."""
+def test_the_builtin_manifests_modules_are_in_the_forbidden_set() -> None:
+    """FR-034: the FreeCAD provider's package is named by the shipped manifest's ``-c`` program, and the sheet
+    provider's by its ``-m``, so no core module may import either."""
     root = Path(builtin.__file__).parent
-    assert builtin_provider_modules(root) == {"benchhand_cad_app_freecad"}
+    modules = {"benchhand_cad_app_freecad", "benchhand_sheet_flatmat"}
+    assert builtin_provider_modules(root) == modules
     forbidden = forbidden_tops(root)
-    assert forbidden["benchhand_cad_app_freecad"] == BUILTIN
-    assert "benchhand_cad_app_freecad" in contract_forbidden_modules(PROVIDER_PACKAGES_CONTRACT)
+    for module in modules:
+        assert forbidden[module] == BUILTIN
+        assert module in contract_forbidden_modules(PROVIDER_PACKAGES_CONTRACT)
 
 
 def test_the_kernel_contract_names_every_kernel_the_runtime_probe_forbids() -> None:

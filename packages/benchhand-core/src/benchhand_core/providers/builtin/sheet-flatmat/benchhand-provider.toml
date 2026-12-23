@@ -2,6 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
+# The sheet-flatmat provider (providers/sheet-flatmat/README.md). Discovery reads this file as package data, but the
+# host can't build its environment yet: requirements.txt names the provider and its two packages by source paths in
+# the checkout, which the host's lock reader refuses. M3.24 packages it as a wheel with a release lock; until then its
+# tests start it from its own uv project (`task provider-sheet-flatmat`).
 name = "sheet-flatmat"
 version = "1.0.0"
 summary = "Unfolds a sheet-metal part with flatmat 0.2.1 into a DXF and a bend table."
@@ -22,8 +26,8 @@ requires-python = ">=3.12"
 dependencies = ["benchhand-sheet-flatmat"]
 
 [environment.lock]
-path = "locks/requirements.txt"
-sha256 = "2760398f146695196a8f0edad2a2a5518dd5aaf7649c37f95876e8b4c3f43b01"
+path = "requirements.txt"
+sha256 = "5281b1c62960cef3c79b14f2cc279bcfefceb80dae7b1095c2c480042ad31040"
 
 [needs]
 freecad = false

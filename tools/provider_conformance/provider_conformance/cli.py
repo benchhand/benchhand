@@ -134,17 +134,25 @@ def run_provider(
     return manifest["name"], report.exit_code, report.to_text()
 
 
-def _skipped_for_freecad(manifest_path: Path) -> str | None:
-    """The name of a built-in provider of environment kind ``freecad``, which this run can't start: it needs
-    FreeCAD's Python. Spec 015's tests run the kit against it with a stand-in ``freecadcmd``. A manifest that can't be
-    read isn't skipped, so ``run_provider`` reports it."""
+OWN_PROJECT = {"sheet-flatmat": "task provider-sheet-flatmat"}
+"""The built-in providers that run in a uv project of their own, which this run's environment lacks, and the task that
+runs the kit against each one there."""
+
+
+def _skipped_for_environment(manifest_path: Path) -> tuple[str, str] | None:
+    """The name of a built-in provider this run can't start, and why: one of environment kind ``freecad`` needs
+    FreeCAD's Python (spec 015's tests run the kit against it with a stand-in ``freecadcmd``), and one in
+    ``OWN_PROJECT`` needs its own uv project. A manifest that can't be read isn't skipped, so ``run_provider``
+    reports it."""
     try:
         manifest = load_manifest(manifest_path)
     except (SuiteError, OSError, ValueError):
         return None
     environment = manifest.get("environment")
     if isinstance(environment, dict) and environment.get("kind") == "freecad":
-        return str(manifest["name"])
+        return str(manifest["name"]), "it runs under FreeCAD's Python, which this run lacks"
+    if manifest.get("name") in OWN_PROJECT:
+        return str(manifest["name"]), f"it runs in its own uv project: `{OWN_PROJECT[manifest['name']]}`"
     return None
 
 
@@ -166,11 +174,10 @@ def run_all(
     statuses: list[tuple[str, int]] = []
     for manifest in manifests:
         label = "reference provider" if manifest.parent == reference else "built-in provider"
-        if (skipped := _skipped_for_freecad(manifest)) is not None:
-            out(
-                f"\n== {skipped} ({label}, {manifest})\nskipped: it runs under FreeCAD's Python, which this run lacks"
-            )
-            statuses.append((skipped, SKIPPED))
+        if (skipped := _skipped_for_environment(manifest)) is not None:
+            name, why = skipped
+            out(f"\n== {name} ({label}, {manifest})\nskipped: {why}")
+            statuses.append((name, SKIPPED))
             continue
         name, status, text = run_provider(manifest, timers, only)
         out(f"\n== {name} ({label}, {manifest})\n{text}")

@@ -1,0 +1,82 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__CadAppUnfoldCheckOutput": {
+  class: aggregate
+  label: "CadAppUnfoldCheckOutput"
+  "provider_protocol__CadAppUnfoldCheckOutput": {
+    class: owned
+    label: "CadAppUnfoldCheckOutput  «type»"
+    shape: sql_table
+    "material": "string" { constraint: "req" }
+    "dieV": "number" { constraint: "req" }
+    "findings": "CadAppUnfoldFinding[]" { constraint: "req" }
+    "bends": "CadAppUnfoldBendCheck[]" { constraint: "req" }
+    "sequence": "CadAppUnfoldBendPlan"
+    "notRun": "CadAppUnfoldRuleNotRun[]" { constraint: "req" }
+  }
+  "provider_protocol__CadAppUnfoldFinding": {
+    class: owned
+    label: "CadAppUnfoldFinding  «type»"
+    shape: sql_table
+    "code": "CadAppUnfoldDfmCode" { constraint: "req" }
+    "severity": "enum info|warning|error" { constraint: "req" }
+    "message": "string" { constraint: "req" }
+    "bend": "integer"
+    "at": "number[2]"
+  }
+  "provider_protocol__CadAppUnfoldBendCheck": {
+    class: owned
+    label: "CadAppUnfoldBendCheck  «type»"
+    shape: sql_table
+    "id": "integer" { constraint: "req" }
+    "dieV": "number" { constraint: "req" }
+    "airRadius": "number" { constraint: "req" }
+    "forceKn": "number" { constraint: "req" }
+    "minFlange": "number" { constraint: "req" }
+    "flanges": "number[2]" { constraint: "req" }
+  }
+  "provider_protocol__CadAppUnfoldBendPlan": {
+    class: owned
+    label: "CadAppUnfoldBendPlan  «type»"
+    shape: sql_table
+    "feasible": "boolean" { constraint: "req" }
+    "order": "integer[]" { constraint: "req" }
+    "steps": "CadAppUnfoldBendStep[]" { constraint: "req" }
+    "collisions": "CadAppUnfoldCollision[]" { constraint: "req" }
+    "unchecked": "integer[]" { constraint: "req" }
+    "nodes": "integer" { constraint: "req" }
+  }
+  "provider_protocol__CadAppUnfoldBendStep": {
+    class: owned
+    label: "CadAppUnfoldBendStep  «type»"
+    shape: sql_table
+    "bend": "integer" { constraint: "req" }
+    "flip": "boolean" { constraint: "req" }
+    "turned": "boolean" { constraint: "req" }
+  }
+  "provider_protocol__CadAppUnfoldCollision": {
+    class: owned
+    label: "CadAppUnfoldCollision  «type»"
+    shape: sql_table
+    "bend": "integer" { constraint: "req" }
+    "tool": "enum punch|clamp|die|beam" { constraint: "req" }
+    "angleDeg": "number" { constraint: "req" }
+    "at": "number[2]" { constraint: "req" }
+    "done": "integer[]" { constraint: "req" }
+  }
+  "provider_protocol__CadAppUnfoldRuleNotRun": {
+    class: owned
+    label: "CadAppUnfoldRuleNotRun  «type»"
+    shape: sql_table
+    "code": "CadAppUnfoldDfmCode" { constraint: "req" }
+    "needs": "string" { constraint: "req" }
+  }
+}
+
+"aggregate__provider_protocol__CadAppUnfoldCheckOutput"."provider_protocol__CadAppUnfoldCheckOutput"."findings" -> "aggregate__provider_protocol__CadAppUnfoldCheckOutput"."provider_protocol__CadAppUnfoldFinding": "findings [0..*]" { class: composition }
+"aggregate__provider_protocol__CadAppUnfoldCheckOutput"."provider_protocol__CadAppUnfoldCheckOutput"."bends" -> "aggregate__provider_protocol__CadAppUnfoldCheckOutput"."provider_protocol__CadAppUnfoldBendCheck": "bends [0..*]" { class: composition }
+"aggregate__provider_protocol__CadAppUnfoldCheckOutput"."provider_protocol__CadAppUnfoldBendPlan"."steps" -> "aggregate__provider_protocol__CadAppUnfoldCheckOutput"."provider_protocol__CadAppUnfoldBendStep": "steps [0..*]" { class: composition }
+"aggregate__provider_protocol__CadAppUnfoldCheckOutput"."provider_protocol__CadAppUnfoldBendPlan"."collisions" -> "aggregate__provider_protocol__CadAppUnfoldCheckOutput"."provider_protocol__CadAppUnfoldCollision": "collisions [0..*]" { class: composition }
+"aggregate__provider_protocol__CadAppUnfoldCheckOutput"."provider_protocol__CadAppUnfoldCheckOutput"."sequence" -> "aggregate__provider_protocol__CadAppUnfoldCheckOutput"."provider_protocol__CadAppUnfoldBendPlan": "sequence [0..1]" { class: composition }
+"aggregate__provider_protocol__CadAppUnfoldCheckOutput"."provider_protocol__CadAppUnfoldCheckOutput"."notRun" -> "aggregate__provider_protocol__CadAppUnfoldCheckOutput"."provider_protocol__CadAppUnfoldRuleNotRun": "notRun [0..*]" { class: composition }

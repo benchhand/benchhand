@@ -13,7 +13,13 @@ section in a canonical order (``canonical_dxf``), so the same part gives the sam
   ``output``.
 - A flat pattern flatmat warns about is ``unknown``. It carries its output, its warnings and its DXF, so a reviewer
   can see them, but it isn't a pass.
-- A flat pattern with no warnings is ``pass``.
+- A flat pattern with no warnings, whose DXF reads back as the pattern (``readback.py``), is ``pass``.
+- A DXF whose readback disagrees is ``fail``. One over ``MAX_DXF_BYTES`` is neither read back nor published, and one
+  over the readback's entity, point or pair budget isn't published either (``OVER_LIMIT``): a DXF the provider
+  couldn't compare with the pattern isn't handed over.
+
+Each phase, flatmat's unfold and check, the DXF's write and its readback, runs under ``cancellable``, and the cancel
+flag is looked at once more before the DXF is published, so a cancelled call writes no artifact.
 
 The request is refused with ``invalid-params``, before flatmat or OCP sees anything, when:
 
@@ -48,6 +54,12 @@ from benchhand_provider import (
     contract,
 )
 
+from benchhand_sheet_flatmat.cancel import cancellable
+from benchhand_sheet_flatmat.check import checked_spec, rounded, run_check
+from benchhand_sheet_flatmat.kmodel import k_model
+from benchhand_sheet_flatmat.readback import OVER_BUDGET, read_back
+from benchhand_sheet_flatmat.refusals import invalid
+
 NAME = "sheet-flatmat"
 VERSION = "1.0.0"
 INPUT_DEFINITION = "CadAppUnfoldInput"
@@ -55,8 +67,11 @@ OUTPUT_DEFINITION = "CadAppUnfoldOutput"
 DXF_MEDIA_TYPE = "image/vnd.dxf"
 MAX_STEP_BYTES = 256 * 1024**2
 """The largest STEP the provider hands to OCP: a fixed read cap (ADR-0026), far above a sheet-metal part's size."""
-DECIMALS = 6
-"""Every number of the output is rounded to this many decimal places, as ``CadAppUnfoldOutput`` states."""
+MAX_DXF_BYTES = 64 * 1024**2
+"""The largest DXF the provider reads back and publishes: a fixed read cap, far above one flat pattern's."""
+TOO_LARGE = "too-large"
+OVER_LIMIT = frozenset({TOO_LARGE, OVER_BUDGET})
+"""The readback problems of a DXF over a limit, which isn't published (``CadAppUnfoldReadback``)."""
 CLASSES_START = "  0\nSECTION\n  2\nCLASSES\n"
 SECTION_END = "  0\nENDSEC\n"
 CLASS_START = "  0\nCLASS\n"
@@ -77,10 +92,6 @@ provider = Provider(
 )
 
 
-def _invalid(message: str) -> ProtocolError:
-    return ProtocolError("invalid-params", message)
-
-
 def checked_input(params: HookParamsBase) -> dict[str, Any]:
     """The request's ``input`` as a receiver reads it, with the properties ``CadAppUnfoldInput`` doesn't define
     dropped (protocol section 9). Refused with ``invalid-params`` when what is left breaks the definition, with the
@@ -94,7 +105,9 @@ def checked_input(params: HookParamsBase) -> dict[str, Any]:
             detail={"pointer": f"/input{first.pointer}", "schemaPath": first.schema_path},
         )
     if "flatStep" in received:
-        raise _invalid(NO_FLAT_STEP)
+        raise invalid(NO_FLAT_STEP)
+    k_model(received)
+    checked_spec(received.get("check", {}))
     return received
 
 
@@ -104,7 +117,7 @@ def destination(out_dir: str, path: str) -> str:
     prefix = out_dir.rstrip("/") + "/"
     name = path[len(prefix) :] if path.startswith(prefix) else ""
     if not name or "\0" in name or any(part in {"", ".", ".."} for part in name.split("/")):
-        raise _invalid("the input's dxf is not a plain path beneath the request's outDir")
+        raise invalid("the input's dxf is not a plain path beneath the request's outDir")
     return name
 
 
@@ -120,7 +133,7 @@ def refuse_links(out_dir: str, name: str) -> None:
         except FileNotFoundError:
             return
         if stat.S_ISLNK(mode):
-            raise _invalid("the input's dxf passes through a symbolic link beneath the request's outDir")
+            raise invalid("the input's dxf passes through a symbolic link beneath the request's outDir")
 
 
 def check_step(path: str) -> None:
@@ -129,30 +142,52 @@ def check_step(path: str) -> None:
     try:
         found = os.lstat(path)
     except OSError:
-        raise _invalid("the input's step doesn't exist") from None
+        raise invalid("the input's step doesn't exist") from None
     if not stat.S_ISREG(found.st_mode):
-        raise _invalid("the input's step is not a regular file: a link, a pipe or a device is refused")
+        raise invalid("the input's step is not a regular file: a link, a pipe or a device is refused")
     if found.st_size > MAX_STEP_BYTES:
-        raise _invalid(f"the input's step is {found.st_size} bytes, over the limit of {MAX_STEP_BYTES}")
+        raise invalid(f"the input's step is {found.st_size} bytes, over the limit of {MAX_STEP_BYTES}")
     if not os.access(path, os.R_OK):
-        raise _invalid("the input's step can't be read")
+        raise invalid("the input's step can't be read")
 
 
-def rendered_dxf(pattern: Any, out_dir: str) -> bytes:
-    """The flat pattern's DXF, canonical. flatmat writes only to a path, so it writes to a fresh name under
-    ``out_dir``, made with ``O_EXCL``, which is read back and removed."""
+def _write_dxf(pattern: Any, path: str) -> None:
+    flatmat.write_dxf(pattern, path, deterministic=True)
+
+
+def rendered_dxf(pattern: Any, out_dir: str, ctx: Context | None = None) -> bytes | None:
+    """The flat pattern's DXF, canonical, or None when it is over ``MAX_DXF_BYTES``. flatmat writes only to a
+    path, so it writes to a fresh name under ``out_dir``, made with ``O_EXCL``, which is read back, at most one byte
+    over the cap, and removed. With ``ctx``, a cancel stops flatmat's write, and the fresh name is still removed:
+    only the write runs under ``cancellable``, never the removal."""
     handle, scratch = tempfile.mkstemp(prefix=".sheet-flatmat-", suffix=".dxf", dir=out_dir)
     try:
         os.close(handle)
-        flatmat.write_dxf(pattern, scratch, deterministic=True)
-        return canonical_dxf(Path(scratch).read_text(encoding="utf-8")).encode()
+        if ctx is None:
+            _write_dxf(pattern, scratch)
+        else:
+            cancellable(ctx, _write_dxf, pattern, scratch)
+        with Path(scratch).open("rb") as stream:
+            data = stream.read(MAX_DXF_BYTES + 1)
     finally:
         Path(scratch).unlink(missing_ok=True)
+    return None if len(data) > MAX_DXF_BYTES else canonical_dxf(data.decode()).encode()
 
 
-def rounded(value: float) -> float:
-    """``value`` to 6 decimal places, with no negative zero."""
-    return round(value, DECIMALS) + 0.0
+def checked_dxf(body: bytes | None, pattern: Any) -> list[dict[str, str]]:
+    """The readback's problems with the DXF ``body``: one, ``too-large``, for a DXF over the cap."""
+    if body is None:
+        return [
+            {"code": TOO_LARGE, "message": f"the DXF is over {MAX_DXF_BYTES} bytes, so it isn't read back"}
+        ]
+    return read_back(body.decode(), pattern)
+
+
+def published(body: bytes | None, problems: list[dict[str, str]]) -> bytes | None:
+    """The DXF to hand over: None for one over the read cap or the readback's budget, which wasn't compared."""
+    if body is None or any(problem["code"] in OVER_LIMIT for problem in problems):
+        return None
+    return body
 
 
 def _maybe_rounded(value: float | None) -> float | None:
@@ -162,6 +197,7 @@ def _maybe_rounded(value: float | None) -> float | None:
 def bend_row(bend: Any) -> dict[str, Any]:
     """One row of the bend table, from a bend of flatmat's flat pattern."""
     return {
+        "id": bend.id,
         "kind": bend.kind,
         "direction": bend.direction,
         "angle": rounded(bend.angle_deg),
@@ -182,10 +218,18 @@ def output_of(pattern: Any) -> dict[str, Any]:
         "flatArea": rounded(pattern.area),
         "bends": [bend_row(bend) for bend in pattern.bends],
         "warnings": [{"code": d.code.value, "message": d.message} for d in pattern.diagnostics],
+        "kModel": pattern.k_model,
     }
 
 
 def coverage_of(output: dict[str, Any]) -> Coverage:
+    """``fail`` when the DXF's readback disagrees with the flat pattern, else ``unknown`` when flatmat warned, else
+    ``pass``: a DXF that isn't the flat pattern is never a pass, whatever flatmat said."""
+    problems = output["readback"]["problems"]
+    if problems:
+        more = f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""
+        reason = f"the DXF's readback disagrees with the flat pattern: {problems[0]['message']}{more}"
+        return Coverage.model_validate({"status": "fail", "reason": reason})
     if not output["warnings"]:
         return Coverage.model_validate({"status": "pass"})
     codes = ", ".join(warning["code"] for warning in output["warnings"])
@@ -224,23 +268,36 @@ def canonical_dxf(text: str) -> str:
     return text[:start] + "".join(CLASS_START + record for record in sorted(records)) + text[end:]
 
 
+def _flattened(request: dict[str, Any]) -> tuple[Any, dict[str, Any] | None]:
+    """The flat pattern of the request's part and, when asked, its ``check``: flatmat's work."""
+    pattern = flatmat.unfold_step(request["step"], k=k_model(request))
+    return pattern, run_check(pattern, request["check"]) if "check" in request else None
+
+
 @provider.hook("cad-app", "unfold")
 def unfold(params: HookParamsBase, ctx: Context) -> HookResultBase:
+    """Each phase of flatmat's and the DXF's work runs under ``cancellable``, and a cancel is looked at once more
+    before the DXF is published: a cancelled call writes no artifact."""
     request = checked_input(params)
     dxf = destination(params.out_dir, request["dxf"])
     refuse_links(params.out_dir, dxf)
     check_step(request["step"])
     try:
-        pattern = flatmat.unfold_step(request["step"], k=request["kFactor"])
+        pattern, check = cancellable(ctx, _flattened, request)
     except flatmat.FlatmatError as refusal:
         found = refusal.diagnostic
         reason = f"flatmat refused the part: {found.code.value}: {found.message}"
         return HookResultBase(
             coverage=Coverage.model_validate({"status": "fail", "reason": reason}), artifacts=[]
         )
+    body = rendered_dxf(pattern, params.out_dir, ctx)
+    problems = cancellable(ctx, checked_dxf, body, pattern)
+    output = output_of(pattern) | {"readback": {"agrees": not problems, "problems": problems}}
+    if check is not None:
+        output["check"] = check
+    output = _checked_output(output)
     ctx.raise_if_cancelled()
-    output = _checked_output(output_of(pattern))
-    body = rendered_dxf(pattern, params.out_dir)
+    body = published(body, problems)
     # A new O_EXCL file beside the destination, renamed onto it; described from these bytes, never reopened.
-    artifact = ctx.write_artifact(dxf, body, DXF_MEDIA_TYPE, "dxf")
-    return HookResultBase(coverage=coverage_of(output), artifacts=[artifact], output=output)
+    artifacts = [] if body is None else [ctx.write_artifact(dxf, body, DXF_MEDIA_TYPE, "dxf")]
+    return HookResultBase(coverage=coverage_of(output), artifacts=artifacts, output=output)
