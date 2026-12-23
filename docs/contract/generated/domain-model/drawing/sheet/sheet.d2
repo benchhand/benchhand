@@ -16,6 +16,7 @@ direction: right
     "font": "const DejaVu Sans Mono" { constraint: "req" }
     "fields": "SheetField[1..32]" { constraint: "req" }
     "views": "SheetView[1..16]" { constraint: "req" }
+    "details": "SheetDetail[0..15]"
     "items": "SheetItem[0..20000]" { constraint: "req" }
   }
   "drawing_sheet__SheetPage": {
@@ -39,7 +40,7 @@ direction: right
     label: "SheetView  «type»"
     shape: sql_table
     "id": "SheetSlug" { constraint: "req" }
-    "beside": "enum principal|above|below|left|right" { constraint: "req" }
+    "beside": "enum principal|above|below|left|right|detail" { constraint: "req" }
     "direction": "SheetVec3" { constraint: "req" }
     "up": "SheetVec3" { constraint: "req" }
     "origin_mm": "SheetPoint" { constraint: "req" }
@@ -54,6 +55,16 @@ direction: right
     "y0": "number" { constraint: "req" }
     "x1": "number" { constraint: "req" }
     "y1": "number" { constraint: "req" }
+  }
+  "drawing_sheet__SheetDetail": {
+    class: owned
+    label: "SheetDetail  «type»"
+    shape: sql_table
+    "view": "SheetSlug" { constraint: "req" }
+    "parent": "SheetSlug" { constraint: "req" }
+    "feature": "SheetSlug" { constraint: "req" }
+    "letter": "SheetLetter" { constraint: "req" }
+    "scale": "SheetScale" { constraint: "req" }
   }
   "drawing_sheet__SheetItem": {
     class: union
@@ -128,6 +139,7 @@ direction: right
 "aggregate__drawing_sheet"."drawing_sheet"."fields" -> "aggregate__drawing_sheet"."drawing_sheet__SheetField": "fields [1..32]" { class: composition }
 "aggregate__drawing_sheet"."drawing_sheet__SheetView"."box" -> "aggregate__drawing_sheet"."drawing_sheet__SheetBox": "box [1]" { class: composition }
 "aggregate__drawing_sheet"."drawing_sheet"."views" -> "aggregate__drawing_sheet"."drawing_sheet__SheetView": "views [1..16]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet"."details" -> "aggregate__drawing_sheet"."drawing_sheet__SheetDetail": "details [0..15]" { class: composition }
 "aggregate__drawing_sheet"."drawing_sheet__SheetRect"."box" -> "aggregate__drawing_sheet"."drawing_sheet__SheetBox": "box [1]" { class: composition }
 "aggregate__drawing_sheet"."drawing_sheet__SheetText"."box" -> "aggregate__drawing_sheet"."drawing_sheet__SheetBox": "box [1]" { class: composition }
 "aggregate__drawing_sheet"."drawing_sheet"."items" -> "aggregate__drawing_sheet"."drawing_sheet__SheetItem": "items [0..20000]" { class: composition }
