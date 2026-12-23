@@ -97,7 +97,7 @@ from benchhand_core.providers.process import Cancellation
 from job_support import wait_until
 
 from .host_support import call_lease
-from .wheel_support import FIXTURES, FakeUv, lock_for, make_wheel, sha
+from .wheel_support import FIXTURES, FakeUv, lock_for, make_wheel, sha, wheel_sha
 
 WHEEL_A = "a" * 64
 WHEEL_B = "b" * 64
@@ -928,6 +928,24 @@ def test_build_an_unlocked_provider_that_resolves_the_same_set_keeps_its_key_and
     second = builder.build(request("synthpkg"))
     assert (second.key, second.built, second.changed_from) == (first.key, False, None)
     assert fake_uv.commands().count("venv") == 1
+
+
+def test_build_a_locked_pin_on_no_index_installs_from_the_wheelhouse_and_fails_without_it(
+    tmp_path: Path, wheels: Path
+) -> None:
+    """An installed candidate's lock pins its own wheels, which no index has; the wheelhouse, the downloaded
+    folder, is where the sync finds them by their sha256 (``BENCHHAND_WHEELHOUSE``)."""
+    house = tmp_path / "bh-rc1"
+    house.mkdir()
+    make_wheel(house, "synthpkg", "3.0")
+    lock = f"--index-url https://index.test/simple\nsynthpkg==3.0 \\\n    --hash=sha256:{wheel_sha(house, '3.0')}\n"
+    without = builder_in(tmp_path)
+    with pytest.raises(EnvironmentBuildFailure, match="uv pip ended with status"):
+        without.build(request("synthpkg", lock=lock))
+    built = builder_in(tmp_path, wheelhouse=house).build(request("synthpkg", lock=lock))
+    key = without.resolve(request("synthpkg", lock=lock)).key
+    assert built.key == key  # the folder isn't part of the key
+    assert answer(built, tmp_path, "from-house")["version"] == "3.0"
 
 
 def test_build_a_failing_build_gives_environment_failed_with_a_short_tail_unknown_hooks_and_leaves_others_alone(

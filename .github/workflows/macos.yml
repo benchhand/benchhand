@@ -69,3 +69,7 @@ jobs:
           providers/freecad/tests/test_job_guard.py
       - name: The sheet-flatmat provider's tests, in its own uv project
         run: task provider-sheet-flatmat
+      # The host builds sheet-flatmat's environment from its shipped manifest and lock and unfolds sheet-bracket
+      # (design-v8.7 §6 Sheet metal, C-15): a `wheel` test, which the default selection leaves out.
+      - name: The sheet-flatmat provider through the real provider host
+        run: uv run pytest --timeout=0 -m wheel packages/benchhand-core/tests/api/test_sheet_flatmat_host.py

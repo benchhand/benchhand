@@ -59,15 +59,30 @@ flatmat writes the DXF to a new file under `outDir`, created with `O_EXCL`. The 
 
 The provider requires the `artifacts` feature. A host that doesn't offer it gets `required-feature-missing` from `initialize`. The provider takes one request at a time, because OCP's STEP reader keeps global state.
 
+## Negotiation
+
+The provider lists the optional feature `rich-unfold` in its `initialize` reply (design-v8.7 §6 Sheet metal, C-24). The host sends `kTable`, `kStandard` and `check` only to a provider that lists it. To an older provider it sends only a scalar-K request without a check. It doesn't send any other request, and the call is UNKNOWN with `sheet.provider_outdated` and the fields that needed the feature in `detail.needs` (`benchhand_core/providers/unfold.py`). An older provider would drop those fields and unfold with a K of its own, and its missing findings list must never read as zero findings. The provider needs nothing from a host that doesn't offer the feature. An older host sends `step`, `kFactor` and `dxf`, and the provider unfolds them as before. It checks the session's negotiated features too: a `kTable`, `kStandard` or `check` from a host that didn't offer `rich-unfold` is refused with `invalid-params` before flatmat runs, since such a host can't read the evidence the reply would carry.
+
 ## Why its own package
 
 This is a small, single-purpose provider rather than a hook of the build123d kernel provider. That keeps flatmat's exact pin, and the OCP build that flatmat brings, out of every other environment. The folder is its own uv project with its own `uv.lock`. It isn't a member of the root workspace, so `uv sync --all-packages` never installs OCP.
 
+It ships as the wheel `benchhand-flatmat`, the owner's PyPI name, and the provider id stays `sheet-flatmat` (C-15). Its version is its own, in `pyproject.toml`, not benchhand's, so an older provider can meet a newer host.
+
+## Packaging
+
+`requirements.txt`, beside the built-in manifest, is the lock the host builds the environment from. It holds an exact, hashed pin of every distribution. benchhand's own three come last: `benchhand-flatmat` at its own version, and `benchhand-contracts` and `benchhand-provider` at benchhand's, the placeholder `0.0.0`. Each is pinned at the empty file's sha256, which no wheel has.
+
+- **A release** (`release-candidate.yml`) stamps the release version into `benchhand-contracts` and `benchhand-provider`, and sets each of the three pins to the sha256 of its release wheel, then the manifest's lock sha256 to the stamped lock's (`tools/release/release_gate/dist.py`, `stamp_flatmat_lock`). It builds `benchhand-flatmat` by path, `uv build providers/sheet-flatmat`, because it is outside the workspace. `check-dist` checks the built `benchhand-core` wheel's manifest and lock against the built wheels. The release publishes the wheel and sdist with the others.
+- **An installed candidate** has the three wheels on no index. The host's wheel folder, `BENCHHAND_WHEELHOUSE`, names the downloaded wheels, and the build passes it to `uv pip sync --require-hashes` as `--find-links`, so each pin installs the wheel its sha256 names (docs/release/candidates.md, Install a candidate). The host's own environment never holds `benchhand-flatmat`, flatmat or OCP. `tests/test_release_sheet_flatmat.py` stamps and builds a copy of the checkout as the release does, installs the host outside it with fresh caches and unfolds BRK-0001 through the installed host.
+- **From a source checkout** the host builds those three wheels from the checkout and pins each by its sha256 in place of the placeholder (`benchhand_core/freecad/workspace.py`, `uv_lock_with_workspace_wheels`). Only the lock of a built-in provider that `CHECKOUT_PROVIDERS` names, at the manifest it names in the checkout, is rewritten, and only its pins at the empty file's sha256 of the distributions that entry lists: a listed or installed provider's lock reaches the builder as it is, whatever version it pins. A lock without placeholder pins, such as a release's, is built as it is. An installed release refuses a placeholder pin, so it never installs an unchecked wheel.
+- **The supply-chain audit** reads `uv.lock` in this folder, which names every distribution the lock pins: pip-audit leaves out benchhand's own path packages, which have no version, and audits the rest. The built-in `requirements.txt` is derived from it, a test keeps the two in step, and the audit leaves it out, since its pins of benchhand's own distributions are on no index (`.github/workflows/security.yml`).
+
 ## Layout
 
-- `packages/benchhand-core/src/benchhand_core/providers/builtin/sheet-flatmat/benchhand-provider.toml`: the manifest, a built-in one that discovery reads as package data. Its command is `python -m benchhand_sheet_flatmat`, and its environment is `uv` with a hashed lock, `requirements.txt` beside it, written by `lock.py` from `uv.lock`. Its path requirements are relative to that folder.
+- `packages/benchhand-core/src/benchhand_core/providers/builtin/sheet-flatmat/benchhand-provider.toml`: the manifest, a built-in one that discovery reads as package data. Its command is `python -m benchhand_sheet_flatmat`, and its environment is `uv` with a hashed lock, `requirements.txt` beside it, written by `lock.py` from `uv.lock`. The lock pins benchhand's own three distributions as the Packaging section says.
 - `src/benchhand_sheet_flatmat/provider.py`: the hook. `kmodel.py` reads the K model, `check.py` runs flatmat's rules and bend search, `readback.py` reads the DXF back (`overlap.py` finds curves cut twice) and `cancel.py` stops flatmat's work on a cancel.
-- `tests/`: the provider process run through the conformance kit, with STEP parts that OCP writes at test time.
+- `tests/`: the provider process run through the conformance kit, with STEP parts that OCP writes at test time. `tests/fixtures/BRK-0001.step` is `sheet-bracket`'s part, as CadQuery builds it from `tests/fixtures/sheet-bracket/parts/BRK-0001/model.py`. `tests/test_wheelhouse.py` builds the three wheels into a wheelhouse, stamps a copy of the lock with the release's function, installs it into a venv in an empty folder and unfolds BRK-0001 from there.
 
 ## Tests
 
@@ -75,7 +90,7 @@ This is a small, single-purpose provider rather than a hook of the build123d ker
 task provider-sheet-flatmat
 ```
 
-The task runs `uv run --project providers/sheet-flatmat --locked pytest`. `task check` and CI run it too. `task provider-conformance` lists this provider as skipped, because flatmat and OCP exist only in its own project; `tests/test_kit_cases.py` runs every case of the kit against it there, with the inputs of real parts. CI runs the suite on Linux x86-64 in the `provider-conformance` job and on macOS arm64 in `macos.yml`.
+The task runs `uv run --project providers/sheet-flatmat --locked pytest`. `task check` and CI run it too. `task provider-conformance` lists this provider as skipped, because flatmat and OCP exist only in its own project; `tests/test_kit_cases.py` runs every case of the kit against it there, with the inputs of real parts. CI runs the suite on Linux x86-64 in the `provider-conformance` job and on macOS arm64 in `macos.yml`. `packages/benchhand-core/tests/api/test_sheet_flatmat_host.py`, a `wheel` test, starts the provider through the real provider host from the shipped manifest and lock. CI's `wheels` job and `macos.yml` run it.
 
 ## Bumping flatmat
 
@@ -83,13 +98,12 @@ The task runs `uv run --project providers/sheet-flatmat --locked pytest`. `task 
 2. In `pyproject.toml`, change `flatmat==0.2.1` to the new exact version. `git grep -n '0\.2\.1' providers/sheet-flatmat docs` lists the other places that name the version.
 3. Run `uv lock --project providers/sheet-flatmat`.
 4. Run `uv run --project providers/sheet-flatmat python providers/sheet-flatmat/lock.py`. It rewrites `requirements.txt` beside the manifest and the manifest's `sha256`.
-5. Bump `version` in `pyproject.toml`, in `benchhand-provider.toml` and in `provider.py` (`VERSION`), so the provider's stamp shows the change.
+5. Bump `version` in `pyproject.toml`, in `benchhand-provider.toml` and in `provider.py` (`VERSION`), so the provider's stamp shows the change. Run `uv lock --project providers/sheet-flatmat` and `lock.py` again, because the lock pins `benchhand-flatmat` at that version.
 6. Run `task provider-sheet-flatmat`. Each expected value in `tests/test_unfold.py` is flatmat's own answer. When one changes, check the new value against the analytic flat length of the part (`tests/parts.py`). Change the test only when the new value is the right one, and give the reason in the commit.
 7. If the bend kinds changed, change the `CadAppUnfoldBend` kind enum in `contracts/provider/protocol.tsp` and run `task contracts`. `test_the_contracts_bend_kinds_are_flatmats_bend_kinds` fails until they agree.
 
 ## Not built yet
 
 - The flat STEP, extruded from the pattern's outline and holes.
-- The negotiation of the richer input with a host that doesn't advertise it, and the wheel `benchhand-flatmat` with its release lock (M3.24). Until then, discovery finds the built-in manifest and `benchhand doctor` lists it, but the host can't build its environment. `requirements.txt` names the provider and its two packages by source paths in the checkout, and the host's lock reader refuses those: a build fails with `a lock line isn't an exact pin or a direct URL`. Its tests start it from its own uv project instead.
 - The golden fixtures for the five trial parts and a vendor STEP, with FreeCAD SheetMetal as the oracle.
 - A probe of formed features.

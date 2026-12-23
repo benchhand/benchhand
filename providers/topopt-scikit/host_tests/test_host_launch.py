@@ -5,10 +5,11 @@
 """The shipped manifest and lock started through the real host (spec 010, FR-030, FR-060, FR-076).
 
 These run in the root workspace's environment, which has ``benchhand_core`` and not scikit-topt: ``task
-provider-topopt-scikit`` runs them after the provider's own suite. A user's ``benchhand.toml`` lists a copy of the
-manifest and its lock, away from this folder, and the host builds the environment from the lock's bytes through
-spec 010's builder: the index's pins as they are, and benchhand's own distributions and the provider's package as
-wheels built from this checkout in place of their placeholder pins. The provider then starts from that
+provider-topopt-scikit`` runs them after the provider's own suite. The host finds the shipped manifest built-in, at
+the path its ``CHECKOUT_PROVIDERS`` entry names (``benchhand_core.freecad.workspace``), and builds the environment
+from the lock's bytes through spec 010's builder: the index's pins as they are, and benchhand's own distributions and
+the provider's package as wheels built from this checkout in place of their placeholder pins. A copy of the manifest
+listed elsewhere gets its lock as it is, and no checkout wheel. The provider then starts from that
 environment's Python and answers a ``solver/density`` call on the cantilever. The build fetches scikit-topt, numba
 and scipy from the index, so these need the network and take a minute or more on a cold cache.
 """
@@ -16,7 +17,6 @@ and scipy from the index, so these need the network and take a minute or more on
 from __future__ import annotations
 
 import hashlib
-import json
 import shutil
 import tomllib
 from pathlib import Path
@@ -33,6 +33,7 @@ from benchhand_core.providers.environments.lock import parse_resolved_set
 from benchhand_core.providers.environments.store import MARKER_FILE, environments_folder
 
 FOLDER = Path(__file__).resolve().parents[1]
+PROVIDERS = FOLDER.parent
 MANIFEST = FOLDER / "benchhand-provider.toml"
 FIXTURES = FOLDER / "tests" / "fixtures"
 NAME = "topopt-scikit"
@@ -55,16 +56,11 @@ def test_the_shipped_lock_is_a_resolved_set_the_host_can_key() -> None:
 
 
 def _host(root: Path, cache: Path) -> ProviderHost:
-    """The host over a user folder whose ``benchhand.toml`` lists a copy of the shipped manifest and its lock."""
+    """The host over this checkout's ``providers/`` as its built-in root, so it finds the shipped manifest and its
+    lock where they are."""
     user, project = root / "user", root / "project"
-    (user / NAME / "locks").mkdir(parents=True)
+    user.mkdir()
     project.mkdir()
-    shutil.copyfile(MANIFEST, user / NAME / "benchhand-provider.toml")
-    lock = tomllib.loads(MANIFEST.read_text(encoding="utf-8"))["environment"]["lock"]["path"]
-    shutil.copyfile(FOLDER / lock, user / NAME / lock)
-    (user / "benchhand.toml").write_text(
-        f"[providers]\nmanifests = {json.dumps([f'{NAME}/benchhand-provider.toml'])}\n", encoding="utf-8"
-    )
     loaded = load_config(
         ConfigPaths(
             user_file=user / "benchhand.toml", project_file=project / "benchhand.toml", home=root / "home"
@@ -74,10 +70,10 @@ def _host(root: Path, cache: Path) -> ProviderHost:
     return ProviderHost(
         loaded,
         project_root=project,
-        builtin_root=root / "builtin",
+        builtin_root=PROVIDERS,
         roots=[],
         builder=EnvironmentBuilder(UV, cache, build_timeout_s=BUILD_WAIT_S),
-        input_roots=InputRoots(project=project, user_config=user, package=(root / "builtin",)),
+        input_roots=InputRoots(project=project, user_config=user, package=(PROVIDERS,)),
     )
 
 
@@ -106,7 +102,6 @@ def _call(host: ProviderHost, root: Path, density_input: dict[str, Any]) -> tupl
 
 
 def test_the_host_builds_the_shipped_lock_and_the_provider_answers_a_density_call(tmp_path: Path) -> None:
-    (tmp_path / "builtin").mkdir()
     cache = tmp_path / "cache"
     host = _host(tmp_path, cache)
     mesh = tmp_path / "project" / "mesh.msh"

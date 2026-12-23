@@ -3,10 +3,12 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The sheet-flatmat provider: its own uv project, outside the root workspace, so flatmat's OCP stays out of every
-# other environment. `task provider-sheet-flatmat` runs its tests.
+# other environment. `task provider-sheet-flatmat` runs its tests. The distribution is benchhand-flatmat, the
+# owner's PyPI name, and the provider id stays sheet-flatmat (design-v8.7 §6 Sheet metal, C-15). Its version is its
+# own, not benchhand's: a release builds its wheel at this version and pins it in the built-in lock.
 [project]
-name = "benchhand-sheet-flatmat"
-version = "1.0.0"
+name = "benchhand-flatmat"
+version = "1.1.0"
 license = "MPL-2.0"
 description = "The sheet provider: cad-app/unfold with flatmat, pinned exactly."
 requires-python = ">=3.12"

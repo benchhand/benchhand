@@ -7,9 +7,11 @@ runs", steps 2 to 4).
 
 The round downloads the prerelease's wheels and ``SHA256SUMS`` with ``gh release download``, and refuses a wheel
 whose sum is missing from the file or differs from it. The owner's 2026-12-06 cut removed the per-wheel
-attestation, so no attestation check runs (SEC-009). It then installs every wheel by path into a fresh Python 3.12
-environment outside the checkout, with the test dependencies at the versions ``uv.lock`` pins, and refuses when
-``benchhand version`` doesn't print the tag's version. The suites run from a scratch copy of ``tests/eval/`` and
+attestation, so no attestation check runs (SEC-009). It then installs every host wheel by path into a fresh Python
+3.12 environment outside the checkout, with the test dependencies at the versions ``uv.lock`` pins, and refuses when
+``benchhand version`` doesn't print the tag's version. ``benchhand-flatmat``, the sheet-flatmat provider, stays in
+the verified wheel folder only: the host builds the provider's own environment from its lock, with that folder as
+``BENCHHAND_WHEELHOUSE``, so flatmat and OCP never enter the host's. The suites run from a scratch copy of ``tests/eval/`` and
 ``tests/fuzz/`` beside a copy of this package. ``python -m pytest`` from that copy puts it on the path, since
 the environment clears ``PYTHONPATH``.
 
@@ -35,6 +37,8 @@ from release_gate.tags import parse_tag
 from release_eval.runner import child_environment
 
 SUMS_FILE = "SHA256SUMS"
+PROVIDER_ONLY = ("benchhand_flatmat-",)
+"""The wheels a provider's own environment installs from the wheel folder, which the host environment leaves out."""
 PYTHON_VERSION = "3.12"
 COMMAND_SECONDS = 900
 CHECKOUT = Path(__file__).resolve().parents[3]
@@ -222,7 +226,8 @@ def install_candidate(tag_name: str, scratch: Path, command: Command = run_comma
     download = ["gh", "release", "download", tag.name, "-R", release_repo(), "-p", "*.whl", "-p", SUMS_FILE]
     command([*download, "-D", wheels], scratch)
     sums = verify_wheels(wheels)
-    environment = create_environment(scratch, [wheels / name for name in sums], command)
+    host = [wheels / name for name in sums if not name.startswith(PROVIDER_ONLY)]
+    environment = create_environment(scratch, host, command)
     installation_python = environment / "bin" / "python"
     check_version(environment / "bin" / "benchhand", tag.python_version, command)
     manifest = RoundManifest(

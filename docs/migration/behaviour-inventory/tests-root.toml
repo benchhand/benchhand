@@ -552,6 +552,12 @@ disposition = "keep"
 reason = "release tooling"
 
 [[module]]
+path = "tests/test_release_sheet_flatmat.py"
+disposition = "keep"
+bead = "M3.24"
+reason = "new v8 test module: a stamped candidate installed outside the checkout builds sheet-flatmat from its wheel folder and unfolds sheet-bracket"
+
+[[module]]
 path = "tests/test_release_gate.py"
 disposition = "keep"
 reason = "release tooling"

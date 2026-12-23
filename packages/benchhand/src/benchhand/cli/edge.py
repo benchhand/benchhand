@@ -78,7 +78,7 @@ from benchhand_core.middleware.parse import ArgumentBounds
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import InputRoots, ProviderHost, builtin, discovery
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
-from benchhand_core.providers.environments.store import CacheDirRefused, cache_root
+from benchhand_core.providers.environments.store import CacheDirRefused, cache_root, wheelhouse_root
 from benchhand_core.record.finding import error as finding_error
 from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
@@ -619,7 +619,9 @@ def _provider_host(
 def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
     """The environment builder of the run's provider host: the host's ``uv``, the user cache folder of
     ``BENCHHAND_CACHE_DIR`` or the platform's with its links resolved, which the tool body checks before any build,
-    and the limits the run resolved. None when the host has no ``uv``, or when ``BENCHHAND_CACHE_DIR`` can't name the
+    the limits the run resolved, and ``BENCHHAND_WHEELHOUSE`` relative to the working directory, with its links
+    resolved: the folder of a release candidate's wheels, which a locked build installs benchhand's own pins from
+    (docs/release/candidates.md). None when the host has no ``uv``, or when ``BENCHHAND_CACHE_DIR`` can't name the
     cache: no ``uv`` provider is started then, and the tool body refuses the call with the cache's own finding first
     (spec 010, FR-030, FR-075; A-3)."""
     if host.uv is None:
@@ -632,9 +634,11 @@ def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
     def value(name: str) -> int:
         return limits.values[name].value
 
+    wheelhouse = wheelhouse_root(host.environ)
     return EnvironmentBuilder(
         host.uv,
         cache,
+        wheelhouse=None if wheelhouse is None else _resolved(host.cwd / wheelhouse),
         build_timeout_s=value("providers.build_timeout_s"),
         lock_wait_s=value("providers.build_lock_wait_s"),
         download_timeout_s=value("providers.download_timeout_s"),

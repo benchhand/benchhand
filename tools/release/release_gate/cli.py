@@ -85,16 +85,20 @@ def _in_workspace(args: argparse.Namespace) -> int:
 
 def _check_dist(args: argparse.Namespace) -> int:
     freecad = (args.root / dist.CORE_SOURCE / dist.FREECAD_BUILTIN / dist.MANIFEST_FILE).is_file()
-    if freecad and importlib.util.find_spec("benchhand_core") is None:
+    flatmat = (args.root / dist.CORE_SOURCE / dist.FLATMAT_BUILTIN / dist.MANIFEST_FILE).is_file()
+    if (freecad or flatmat) and importlib.util.find_spec("benchhand_core") is None:
         return _in_workspace(args)
     packages = set(dist.workspace_packages(args.root))
-    problems = dist.check_dist(args.dist, args.version, packages)
+    own = {dist.FLATMAT_PROJECT: dist.flatmat_version(args.root)} if flatmat else {}
+    problems = dist.check_dist(args.dist, args.version, packages, own)
     if freecad:
         problems += dist.check_freecad_dist(args.dist, args.version)
+    if flatmat:
+        problems += dist.check_flatmat_dist(args.dist, args.version, own[dist.FLATMAT_PROJECT])
     for problem in problems:
         print(f"release-gate: {problem}", file=sys.stderr)
     if not problems:
-        print(f"dist: one wheel and one sdist of each of {len(packages)} packages, all at {args.version}")
+        print(f"dist: one wheel and one sdist of each of {len(packages) + len(own)} packages, as stamped")
     return 1 if problems else 0
 
 

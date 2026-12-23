@@ -1,10 +1,4 @@
-# The sheet-flatmat provider's lock, written by `lock.py` from uv.lock.
-# Its paths are relative to the folder of benchhand-provider.toml: install it from there.
-../../../../../../../providers/sheet-flatmat
-../../../../../../benchhand-contracts
-    # via benchhand-provider
-../../../../../../benchhand-provider
-    # via benchhand-sheet-flatmat
+# The sheet-flatmat provider's lock, written by `lock.py` from providers/sheet-flatmat/uv.lock.
 annotated-types==0.8.0 \
     --hash=sha256:13b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7 \
     --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
@@ -75,7 +69,7 @@ ezdxf==1.4.5 \
 flatmat==0.2.1 \
     --hash=sha256:25f761683f336cc7661bda682d69aecd5abeb67aecc94b895dffce85f2472d6d \
     --hash=sha256:797d46f05454a9d875fed0ad13f27d0a8e2091aff99f4c3e2c5408709a521aa0
-    # via benchhand-sheet-flatmat
+    # via benchhand-flatmat
 fonttools==4.69.1 \
     --hash=sha256:017ef6361db599dd1f16c6508cc929607d690abdb66824997582819a21457b9d \
     --hash=sha256:0c5bd43871a8b763ed7c3e19320e7293cb758bf0cc3f38dfa9621e45be415f07 \
@@ -720,3 +714,9 @@ typing-inspection==0.4.5 \
     --hash=sha256:7f16c411e7930dc79596d42ab44672a3fe5f60eb34b781a1647e7872363120c7 \
     --hash=sha256:bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39
     # via pydantic
+# benchhand's own distributions. A release stamps each one's version and its release wheel's sha256. Until then
+# the sha256 is the empty file's, which no wheel has, and the environment build replaces each entry with a wheel
+# built from the source checkout.
+benchhand-contracts==0.0.0 --hash=sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+benchhand-flatmat==1.1.0 --hash=sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+benchhand-provider==0.0.0 --hash=sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
