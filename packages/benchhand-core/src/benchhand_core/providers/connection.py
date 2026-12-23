@@ -1276,14 +1276,22 @@ class Connection:
             failure = wire.violation_failure(found, f"the {wire.LABELS[envelope]}")
             if pending is None:
                 raise failure
-            _fail(pending.future, failure)
+            self._refuse(pending, failure)
         elif pending is None:
             _log_ignored(request_id)
         else:
             try:
                 outcome(pending, message, body)
             except ProviderFailure as failure:
-                _fail(pending.future, failure)
+                self._refuse(pending, failure)
+
+    def _refuse(self, pending: _Pending, failure: ProviderFailure) -> None:
+        """Fail `pending` with `failure`. A refused `initialize` ends the connection first, here on the reader
+        thread: the start that waits on it is on another thread, and the provider's exit, which this thread reads
+        next, must not become the first reason the connection ended (FR-005, FR-023)."""
+        if pending.method == "initialize":
+            failure = self._stop(failure)
+        _fail(pending.future, failure)
 
     def _result_of(self, pending: _Pending, message: dict[str, Any], body: bytes) -> None:
         accepted = wire.accept_payload(message, body, "SuccessResponse", wire.result_payload(pending.method))
