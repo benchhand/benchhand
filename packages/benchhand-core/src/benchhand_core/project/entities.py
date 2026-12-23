@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import itertools
 import math
 import os
 import tempfile
@@ -41,7 +42,7 @@ from typing import Any
 from benchhand_contracts import Finding
 
 from benchhand_core.config.lines import MAX_DEPTH, KeyPath, depth_over, key_positions, locate
-from benchhand_core.project.assembly import is_assembly_file, load_assembly
+from benchhand_core.project.assembly import OPERATIONS, is_assembly_file, load_assembly
 from benchhand_core.project.entity_documents import (
     KINDS,
     Collector,
@@ -251,8 +252,9 @@ def _derive(root: Path, sources: list[str], settings: dict[str, Any]) -> Entitie
     if loads.refusals:
         return Unrepresentable(tuple(loads.refusals))
     collector = Collector(lambda path, keys: _line(root, path, keys))
+    sequence = itertools.count(1)
     for path, document in documents:
-        _derive_file(collector, loads, path, document)
+        _derive_file(collector, loads, path, document, sequence)
     collector.check_folders()
     if collector.refusals:
         return Unrepresentable(tuple(collector.refusals))
@@ -297,7 +299,9 @@ def _part_number(relative: str) -> str | None:
     return None
 
 
-def _derive_file(collector: Collector, loads: _Loads, path: str, document: dict[str, Any]) -> None:
+def _derive_file(
+    collector: Collector, loads: _Loads, path: str, document: dict[str, Any], sequence: Iterator[int]
+) -> None:
     if path in _KEYED_FILES:
         kind = _KEYED_FILES[path][0]
         for key, value in document.items():
@@ -310,7 +314,7 @@ def _derive_file(collector: Collector, loads: _Loads, path: str, document: dict[
     elif path == FLOW_FILE:
         _derive_flow(collector, document)
     elif is_assembly_file(path):
-        _derive_assembly(collector, path, document)
+        _derive_assembly(collector, path, document, sequence)
     else:
         _derive_decision(collector, path, document, loads.bodies.get(path, ""))
 
@@ -382,11 +386,19 @@ def _derive_flow(collector: Collector, document: dict[str, Any]) -> None:
             collector.add(Entity("flow", key, envelope("flow", key, value)), FLOW_FILE, (key,))
 
 
-def _derive_assembly(collector: Collector, path: str, document: dict[str, Any]) -> None:
-    """The keyed tables of one assembly file, and each other top-level name as an ``assembly`` entity."""
+def _derive_assembly(
+    collector: Collector, path: str, document: dict[str, Any], sequence: Iterator[int]
+) -> None:
+    """The keyed tables of one assembly file, its ``[[operation]]`` tables by id with ``order``, the place in the
+    assembly sequence that ``sequence`` counts through the files in the order they are read, and each other
+    top-level name as an ``assembly`` entity."""
     for table, value in document.items():
         kind = _ASSEMBLY_TABLES.get(table)
-        if kind is not None and isinstance(value, dict):
+        if table == OPERATIONS and _with_ids(value, "id"):
+            for index, step in enumerate(value):
+                built = envelope("operation", step["id"], step, order=next(sequence))
+                collector.add(Entity("operation", step["id"], built), path, (table, index))
+        elif kind is not None and isinstance(value, dict):
             for key, entry in value.items():
                 collector.add(Entity(kind, key, envelope(kind, key, entry)), path, (table, key))
         else:

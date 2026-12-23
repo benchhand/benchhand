@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Annotated
-from pydantic import ConfigDict, Field, StringConstraints
+from typing import Annotated, Literal
+from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
 from . import shared_schema
+from ..record import common_schema
+from ..record.common_schema import Criterion as Criterion_1
 
 
 class ProjectRole(Enum):
@@ -29,6 +31,55 @@ class ProjectJointType(Enum):
     revolute = "revolute"
     prismatic = "prismatic"
     fixed = "fixed"
+
+
+class ProjectOperationKind(Enum):
+    """
+    An operation's kind: ADR-0021's 13
+    """
+
+    press_fit = "press_fit"
+    heat_set = "heat_set"
+    retaining_ring = "retaining_ring"
+    insert = "insert"
+    fasten = "fasten"
+    join_ = "join"
+    close = "close"
+    adjust = "adjust"
+    inspect = "inspect"
+    disassemble = "disassemble"
+    place = "place"
+    bench = "bench"
+    hold = "hold"
+
+
+class Kind(Enum):
+    seated = "seated"
+    standoff = "standoff"
+    flush = "flush"
+    engaged = "engaged"
+    torqued = "torqued"
+    adjusted = "adjusted"
+    inspected = "inspected"
+
+
+class Operator(Enum):
+    """
+    > and < are strict: a value equal to the limit does not meet them
+    """
+
+    field__ = ">="
+    between = "between"
+
+
+class Units(Enum):
+    """
+    The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+    """
+
+    mm = "mm"
+    um = "um"
+    m = "m"
 
 
 class ProjectSubassembly(ContractModel):
@@ -153,6 +204,53 @@ class ProjectKitLine(ContractModel):
     note: str | None = None
 
 
+class ProjectAcceptance(ContractModel):
+    """
+    When a step is done: its kind and the one or two features it is judged on
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: Kind
+    features: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]],
+        Field(max_length=2, min_length=1),
+    ]
+
+
+class ProjectInsertionPath(ContractModel):
+    """
+    An insertion path: where it starts and the points it passes, as offsets from the installed pose
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    start: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in project units
+    """
+    via: Annotated[list[shared_schema.ProjectVec3] | None, Field(min_length=1)] = None
+
+
+class ProjectRetainingSteps(
+    RootModel[list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]]]
+):
+    """
+    The ids of the joining steps that retain a placed part, each once
+    """
+
+    root: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]], Field(min_length=1)
+    ]
+    """
+    The ids of the joining steps that retain a placed part, each once
+    """
+
+
 class ProjectJoint(ContractModel):
     """
     A joint between two instance paths. Every field is required (design-v8.3 §2): nominal is the pose the scene is built in, and range is only its travel
@@ -193,6 +291,226 @@ class ProjectJoint(ContractModel):
     """
 
 
+class ProjectToolAccess(ContractModel):
+    """
+    A tool that must reach the step
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    tool: Annotated[str, Field(min_length=1)]
+    capability: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    """
+    A capability or material profile id: it names a record, never a process
+    """
+    approach: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
+    """
+    The direction the tool approaches along, in the receiving part's model frame
+    """
+    reach: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    envelope: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    """
+    The tool's envelope geometry file, in the operated part's model frame at the engaged pose
+    """
+    envelope_part: Annotated[str | None, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")] = None
+    """
+    The part number of a project part whose built geometry is the tool's envelope, in place of envelope
+    """
+
+
+class Criterion(Criterion_1):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    property: Literal["edge_distance"]
+    """
+    what is measured or judged, such as service_temperature or clearance
+    """
+    operator: Operator
+    """
+    > and < are strict: a value equal to the limit does not meet them
+    """
+    units: Annotated[Units, Field(examples=["N_m"])]
+    """
+    The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+    """
+
+
+class ProjectEdgeDistance(ContractModel):
+    """
+    A joint's edge distance: the criterion (property edge_distance, a length bound with its source) and the distance the design gives
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    criterion: Criterion
+    distance: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+
+
+class ProjectCure(ContractModel):
+    """
+    A hold's cure: the time and, optionally, the temperature
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    time: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable,
+        Field(discriminator="status"),
+    ]
+    temperature: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+
+
+class ProjectOperation(ContractModel):
+    """
+    One assembly operation, ADR-0021's step, as record/assembly's assembly_operation states it. A joining step (press_fit, heat_set, retaining_ring, insert, fasten or join) puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path. A place step installs `part` without a joint, and retained_by names the later joining steps of its build that hold it. A bench step opens the sub-build named by sub_build on its base `part`, and the unit's steps carry that sub_build. A hold step keeps `part` in its fixture, in orientation, for duration. instructions are written guidance that only the build guide reads. The schema refuses a field a kind forbids; the assembly_operations save check judges what needs the whole project
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    The step's id, unique across the assembly files
+    """
+    kind: ProjectOperationKind
+    part: (
+        Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]
+        | Annotated[str, StringConstraints(pattern=r"^@[a-z][a-z0-9_-]*$")]
+        | Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]
+    )
+    """
+    The part the step moves or works on, or the subassembly id of a sub-build that a place or joining step installs as one unit
+    """
+    sub_build: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    """
+    The sub-build unit the step belongs to: the id of the subassembly the unit builds. A bench step opens the unit
+    """
+    into: (
+        Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]
+        | Annotated[str, StringConstraints(pattern=r"^@[a-z][a-z0-9_-]*$")]
+        | None
+    ) = None
+    """
+    The part that receives `part`
+    """
+    interface: Annotated[str | None, Field(pattern="^IF-[0-9]{3}$")] = None
+    """
+    An interface id, IF- and three digits
+    """
+    direction: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
+    """
+    The direction `part` travels to its installed pose, in the receiving part's model frame
+    """
+    acceptance: ProjectAcceptance | None = None
+    tools: list[Annotated[str, StringConstraints(min_length=1)]] | None = None
+    consumables: list[Annotated[str, StringConstraints(min_length=1)]] | None = None
+    verify_joint: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    """
+    The joint the step makes, by its id
+    """
+    predecessors: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]] | None, Field(min_length=1)
+    ] = None
+    closes: Annotated[
+        list[
+            Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]
+            | Annotated[str, StringConstraints(pattern=r"^@[a-z][a-z0-9_-]*$")]
+        ]
+        | None,
+        Field(min_length=1),
+    ] = None
+    """
+    The parts this step encloses: no later step reaches them
+    """
+    tool_access: Annotated[list[ProjectToolAccess] | None, Field(min_length=1)] = None
+    engagement: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    torque: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    retention: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    service_access: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    edge_distance: ProjectEdgeDistance | None = None
+    """
+    The joint's edge distance: the criterion it must meet and the distance the design gives
+    """
+    path: ProjectInsertionPath | None = None
+    """
+    The insertion path of `part`: its offsets from the installed pose, in the receiving part's model frame, keeping the installed orientation. The part starts at start, passes via in order and arrives installed; the last leg runs along direction
+    """
+    inspection: Annotated[str | None, Field(min_length=1)] = None
+    retained_by: (
+        ProjectRetainingSteps | common_schema.FactUnknown | common_schema.FactNotApplicable | None
+    ) = None
+    """
+    place only: the later joining steps of its build that hold the placed part, or an open fact with its reason when no step holds it
+    """
+    instructions: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    min_length=1,
+                    pattern=r"[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]",
+                ),
+            ]
+        ]
+        | None,
+        Field(min_length=1),
+    ] = None
+    """
+    Written guidance for the step, which the build guide prints. No check reads it
+    """
+    duration: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    """
+    hold: how long the part stays in its fixture, a time
+    """
+    fixture: Annotated[str | None, Field(min_length=1)] = None
+    """
+    hold or bench: what holds the part
+    """
+    orientation: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
+    """
+    hold or bench: the part's up direction while it is held, in its own model frame
+    """
+    cure: ProjectCure | None = None
+    """
+    hold: the cure time and temperature of the adhesive or potting. Each counts only as a known fact with a datasheet source, and the hold lasts at least the cure time
+    """
+
+
 class AssemblyFile(ContractModel):
     """
     Provisional: one assembly file, assembly.toml or assembly/<sub>.toml. Every table is keyed by its entity's id, so an edit touches one table. The object is closed (design-v8.3 §2)
@@ -226,4 +544,8 @@ class AssemblyFile(ContractModel):
     kit: dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")], ProjectKitLine] | None = None
     """
     The kit lines, unplaced items that ship with the product, by id
+    """
+    operation: list[ProjectOperation] | None = None
+    """
+    The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps
     """

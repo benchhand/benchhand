@@ -274,6 +274,7 @@ _KINDS: Mapping[str, _Kind] = {
     "machine": _same(_Op("semver.machine_override_changed", PATCH)),
     "decision": _same(_Op("semver.decision_changed", PATCH, ambiguous=True)),
     "assembly": _same(_Op("semver.operation_changed", PATCH)),
+    "operation": _same(_Op("semver.operation_changed", PATCH)),
     "stage": _same(_Op("semver.flow_changed", PATCH)),
     "transition": _same(_Op("semver.flow_changed", PATCH)),
     "flow": _same(_Op("semver.flow_changed", PATCH)),

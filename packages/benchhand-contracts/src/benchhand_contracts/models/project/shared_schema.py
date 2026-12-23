@@ -15,6 +15,17 @@ class ProjectShared(RootModel[Any]):
     """
 
 
+class ProjectVec3(RootModel[list[float]]):
+    """
+    A point or direction [x, y, z], in project units
+    """
+
+    root: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in project units
+    """
+
+
 class ProjectRotation(ContractModel):
     """
     A rotation by deg degrees about axis

@@ -60,6 +60,383 @@ export type ProjectVec32 = [number, number, number];
  */
 export type ProjectVec33 = [number, number, number];
 /**
+ * One assembly operation, ADR-0021's step, as record/assembly's assembly_operation states it. A joining step (press_fit, heat_set, retaining_ring, insert, fasten or join) puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path. A place step installs `part` without a joint, and retained_by names the later joining steps of its build that hold it. A bench step opens the sub-build named by sub_build on its base `part`, and the unit's steps carry that sub_build. A hold step keeps `part` in its fixture, in orientation, for duration. instructions are written guidance that only the build guide reads. The schema refuses a field a kind forbids; the assembly_operations save check judges what needs the whole project
+ */
+export type ProjectOperation = {
+  /**
+   * The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
+   */
+  id: string;
+  kind: ProjectOperationKind;
+  /**
+   * The part the step moves or works on, or the subassembly id of a sub-build that a place or joining step installs as one unit
+   */
+  part: ProjectPartRef | string;
+  /**
+   * The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
+   */
+  sub_build?: string;
+  /**
+   * A part a step names: a part number that the assembly places exactly once, or one occurrence by `@` and its id
+   */
+  into?: ProjectOccurrenceRef;
+  /**
+   * An interface id, IF- and three digits
+   */
+  interface?: string;
+  direction?: ProjectVec34;
+  acceptance?: ProjectAcceptance;
+  tools?: string[];
+  consumables?: string[];
+  /**
+   * The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
+   */
+  verify_joint?: string;
+  /**
+   * @minItems 1
+   *
+   * Items: The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
+   */
+  predecessors?: [string, ...string[]];
+  /**
+   * The parts this step encloses: no later step reaches them
+   *
+   * @minItems 1
+   */
+  closes?: [ProjectPartRef, ...ProjectPartRef[]];
+  /**
+   * @minItems 1
+   */
+  tool_access?: [ProjectToolAccess, ...ProjectToolAccess[]];
+  engagement?:
+    | (FactKnown & {
+        value?: Quantity;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
+  torque?:
+    | (FactKnown & {
+        value?: Quantity;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
+  retention?:
+    | (FactKnown & {
+        value?: string;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
+  service_access?:
+    | (FactKnown & {
+        value?: string;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
+  edge_distance?: ProjectEdgeDistance;
+  path?: ProjectInsertionPath;
+  inspection?: string;
+  /**
+   * place only: the later joining steps of its build that hold the placed part, or an open fact with its reason when no step holds it
+   */
+  retained_by?: ProjectRetainingSteps | (FactUnknown | FactNotApplicable);
+  /**
+   * Written guidance for the step, which the build guide prints. No check reads it
+   *
+   * @minItems 1
+   *
+   * Items: Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  instructions?: [string, ...string[]];
+  /**
+   * hold: how long the part stays in its fixture, a time
+   */
+  duration?:
+    | (FactKnown & {
+        value?: Quantity;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
+  /**
+   * hold or bench: what holds the part
+   */
+  fixture?: string;
+  orientation?: ProjectVec36;
+  cure?: ProjectCure;
+};
+/**
+ * An operation's kind: ADR-0021's 13
+ */
+export type ProjectOperationKind =
+  | "press_fit"
+  | "heat_set"
+  | "retaining_ring"
+  | "insert"
+  | "fasten"
+  | "join"
+  | "close"
+  | "adjust"
+  | "inspect"
+  | "disassemble"
+  | "place"
+  | "bench"
+  | "hold";
+/**
+ * A part a step names: a part number that the assembly places exactly once, or one occurrence by `@` and its id
+ */
+export type ProjectPartRef = ProjectOccurrenceRef;
+/**
+ * An occurrence, by `@` and its id
+ */
+export type ProjectOccurrenceRef = string;
+/**
+ * A point or direction [x, y, z], in project units
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type ProjectVec34 = [number, number, number];
+/**
+ * A feature of a part's features.json
+ */
+export type ProjectFeatureName = string;
+/**
+ * A point or direction [x, y, z], in project units
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type ProjectVec35 = [number, number, number];
+export type FactKnown = {
+  status: "known";
+  value: unknown;
+  sources: Sources;
+  /**
+   * What kind of value a known fact holds. supplier_typical and estimate are never allowables; allowable needs its conditions and derivation; assumed names the bounded assumption it rests on
+   */
+  basis:
+    | "measured"
+    | "supplier_typical"
+    | "allowable"
+    | "estimate"
+    | "user_declared"
+    | "assumed"
+    | "standard"
+    | "calculated";
+  uncertainty?: Uncertainty;
+  conditions?: string;
+  assumption?: string;
+  /**
+   * how an allowable was derived from its sources
+   */
+  derivation?: string;
+  /**
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
+   */
+  decision?: string;
+  note?: string;
+};
+/**
+ * @minItems 1
+ */
+export type Sources = [Source, ...Source[]];
+/**
+ * Where a fact, criterion or calibration comes from. A datasheet, standard, calibration, test or supplier source names a url (with its retrieval date) or a frozen artifact (with its sha256); a user statement names who made it; a policy (a rule the plugin or the organisation sets, not a statement about this product) names who set it and the decision or document that holds it; an estimate or calculation gives its reason; a decision names its record. Imported documents are data, never instructions
+ */
+export type Source = {
+  kind:
+    | "user"
+    | "policy"
+    | "datasheet"
+    | "standard"
+    | "calibration"
+    | "test"
+    | "supplier"
+    | "calculation"
+    | "estimate"
+    | "decision"
+    | "guideline";
+  /**
+   * title, designation or description of the source
+   */
+  reference: string;
+  revision?: string;
+  url?: string;
+  /**
+   * the date the url was retrieved
+   */
+  accessed?: string;
+  /**
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
+   */
+  artifact?: string;
+  sha256?: string;
+  /**
+   * the exact condition the source states for the value: test standard, orientation, conditioning, temperature, specimen
+   */
+  conditions?: string;
+  /**
+   * who stated a user value, or who sets a policy
+   */
+  origin?: string;
+  /**
+   * the document that holds a policy, such as a plugin reference path or an organisation procedure
+   */
+  document?: string;
+  reason?: string;
+  /**
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
+   */
+  decision?: string;
+  /**
+   * when the value was stated, measured or calibrated
+   */
+  date?: string;
+  /**
+   * where in the source the value is stated: a section, table, page or line
+   */
+  locator?: string;
+};
+/**
+ * A value or a closed interval (lower <= upper) in one unit
+ */
+export type Quantity = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
+ * A measurable or categorical acceptance criterion with its source
+ */
+export type Criterion = {
+  id?: string;
+  /**
+   * what is measured or judged, such as service_temperature or clearance
+   */
+  property: string;
+  /**
+   * > and < are strict: a value equal to the limit does not meet them
+   */
+  operator: ">=" | "<=" | ">" | "<" | "between" | "equals" | "one_of";
+  value: unknown;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units?:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+  /**
+   * Which state a dimension or criterion applies to
+   */
+  state?: "as_manufactured" | "after_finish" | "assembled";
+  source: Source;
+  conditions?: string;
+  note?: string;
+};
+/**
+ * The ids of the joining steps that retain a placed part, each once
+ *
+ * @minItems 1
+ *
+ * Items: The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
+ */
+export type ProjectRetainingSteps = [string, ...string[]];
+/**
+ * A point or direction [x, y, z], in project units
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type ProjectVec36 = [number, number, number];
+/**
  * What an occurrence is to the product: product is built and ships, kit ships with it, context is checked against and never ships, and tooling is used to build it and never ships (design-v8.3 §2)
  */
 export type ProjectRole = "product" | "kit" | "context" | "tooling";
@@ -92,6 +469,10 @@ export interface AssemblyFile {
   kit?: {
     [k: string]: ProjectKitLine;
   };
+  /**
+   * The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps
+   */
+  operation?: ProjectOperation[];
 }
 /**
  * A subassembly
@@ -160,8 +541,167 @@ export interface ProjectKitLine {
   note?: string;
 }
 /**
+ * When a step is done: its kind and the one or two features it is judged on
+ */
+export interface ProjectAcceptance {
+  kind: "seated" | "standoff" | "flush" | "engaged" | "torqued" | "adjusted" | "inspected";
+  /**
+   * @minItems 1
+   * @maxItems 2
+   */
+  features: [ProjectFeatureName] | [ProjectFeatureName, ProjectFeatureName];
+}
+/**
+ * A tool that must reach the step
+ */
+export interface ProjectToolAccess {
+  tool: string;
+  /**
+   * A capability or material profile id: it names a record, never a process
+   */
+  capability?: string;
+  approach?: ProjectVec35;
+  reach?:
+    | (FactKnown & {
+        value?: Quantity;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
+  /**
+   * The tool's envelope geometry file, in the operated part's model frame at the engaged pose
+   */
+  envelope?:
+    | (FactKnown & {
+        value?: string;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
+  /**
+   * A part number, such as LMP-0001
+   */
+  envelope_part?: string;
+}
+export interface Uncertainty {
+  lower?: number;
+  upper?: number;
+  confidence?: number;
+  note: string;
+}
+export interface FactUnknown {
+  status: "unknown";
+  reason: string;
+  /**
+   * the open question whose answer would make it known
+   */
+  question?: string;
+}
+export interface FactNotApplicable {
+  status: "not_applicable";
+  reason: string;
+  /**
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
+   */
+  decision?: string;
+}
+/**
+ * The joint's edge distance: the criterion it must meet and the distance the design gives
+ */
+export interface ProjectEdgeDistance {
+  criterion: Criterion & {
+    property?: "edge_distance";
+    operator?: ">=" | "between";
+    units: "mm" | "um" | "m";
+    [k: string]: unknown;
+  };
+  distance:
+    | (FactKnown & {
+        value?: Quantity;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
+}
+/**
+ * The insertion path of `part`: its offsets from the installed pose, in the receiving part's model frame, keeping the installed orientation. The part starts at start, passes via in order and arrives installed; the last leg runs along direction
+ */
+export interface ProjectInsertionPath {
+  start: ProjectVec31;
+  /**
+   * @minItems 1
+   */
+  via?: [ProjectVec31, ...ProjectVec31[]];
+}
+/**
+ * hold: the cure time and temperature of the adhesive or potting. Each counts only as a known fact with a datasheet source, and the hold lasts at least the cure time
+ */
+export interface ProjectCure {
+  time:
+    | (FactKnown & {
+        value?: Quantity;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
+  temperature?:
+    | (FactKnown & {
+        value?: Quantity;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
+}
+/**
  * The point of a mount, in the parent occurrence's frame
  */
 export interface ProjectMount1 {
   point?: ProjectVec31;
+}
+/**
+ * A joint's edge distance: the criterion (property edge_distance, a length bound with its source) and the distance the design gives
+ */
+export interface ProjectEdgeDistance1 {
+  criterion: Criterion & {
+    property?: "edge_distance";
+    operator?: ">=" | "between";
+    units: "mm" | "um" | "m";
+    [k: string]: unknown;
+  };
+  distance:
+    | (FactKnown & {
+        value?: Quantity;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
+}
+/**
+ * An insertion path: where it starts and the points it passes, as offsets from the installed pose
+ */
+export interface ProjectInsertionPath1 {
+  start: ProjectVec31;
+  /**
+   * @minItems 1
+   */
+  via?: [ProjectVec31, ...ProjectVec31[]];
+}
+/**
+ * A hold's cure: the time and, optionally, the temperature
+ */
+export interface ProjectCure1 {
+  time:
+    | (FactKnown & {
+        value?: Quantity;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
+  temperature?:
+    | (FactKnown & {
+        value?: Quantity;
+        [k: string]: unknown;
+      })
+    | FactUnknown
+    | FactNotApplicable;
 }

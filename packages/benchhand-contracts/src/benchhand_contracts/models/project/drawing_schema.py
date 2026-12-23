@@ -157,7 +157,7 @@ class Note(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    kind: drawing_schema.Kind8
+    kind: drawing_schema.Kind9
     text: Annotated[str, Field(min_length=1)]
     reference: Annotated[str | None, Field(min_length=1)] = None
 

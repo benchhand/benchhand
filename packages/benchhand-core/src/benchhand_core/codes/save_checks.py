@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The finding codes of save checks: schema, references and assembly_lint over a project's files (design-v8.7 §2, M2.7)."""
+"""The finding codes of save checks: schema, references and assembly_lint over a project's files (design-v8.7 §2, M2.7),
+and assembly_operations over its assembly steps (M4.8)."""
 
 from __future__ import annotations
 
@@ -16,6 +17,9 @@ CODES: Mapping[str, str] = {
     "interface.end_unknown": "an interface end names no part of the project and no occurrence of one",
     "joint.mount_not_fixed": "a joint that isn't fixed declares a mount",
     "joint.mount_point_missing": "a joint's mount names no point",
+    "operation.fields": "an assembly step breaks its kind's field rules: a field it needs is missing, one it can't carry is there, or a value has the wrong shape",
+    "operation.input_invalid": "the assembly isn't one readable document, so its operations aren't judged",
+    "operation.reference_unknown": "an assembly step's part, receiver or closed part names no part, occurrence or subassembly of the project",
     "parameters.bad_range": "a parameter's min is above its max",
     "parameters.out_of_range": "a parameter's value is above its max or below its min",
     "parameters.unrepresentable": "a parameter's value, min or max is a number that no float holds, so its range isn't checked",

@@ -24,6 +24,32 @@
               }
             }
           }
+        },
+        {
+          "operation": [
+            {
+              "id": "heat_set_base_bushing",
+              "kind": "heat_set",
+              "part": "LMP-0008",
+              "into": "LMP-0001",
+              "interface": "IF-001",
+              "direction": [
+                0,
+                0,
+                -1
+              ],
+              "acceptance": {
+                "kind": "flush",
+                "features": [
+                  "top_end",
+                  "boss_top_face"
+                ]
+              },
+              "instructions": [
+                "Press the bushing in with the iron at the insert's temperature until it sits flush"
+              ]
+            }
+          ]
         }
       ],
       "invalid": [
@@ -62,6 +88,48 @@
             "occurrence": [
               "not-an-object"
             ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": [
+              {
+                "id": "heat_set_base_bushing",
+                "kind": "heat_set",
+                "part": "LMP-0008",
+                "into": "LMP-0001",
+                "interface": "IF-001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "flush",
+                  "features": [
+                    "top_end",
+                    "boss_top_face"
+                  ]
+                },
+                "instructions": [
+                  "Press the bushing in with the iron at the insert's temperature until it sits flush"
+                ]
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": {
+              "not": "an-array"
+            }
           }
         }
       ]

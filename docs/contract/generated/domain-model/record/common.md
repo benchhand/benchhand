@@ -32,6 +32,7 @@ Relationships in diagram 1:
 | finding | composition via `alternatives` | finding.alternatives | 0..* |
 | finding.recheck | composition via `scope` | subject | 0..* |
 | finding | composition via `recheck` | finding.recheck | 1 |
+| criterion | inheritance (the source is the parent) | ProjectEdgeDistance.criterion (project/assembly) | — |
 | criterion | inheritance (the source is the parent) | assembly_operation.edge_distance.criterion (record/assembly) | — |
 | fact | inheritance (the source is the parent) | fact_unknown | — |
 | texts_fact | inheritance (the source is the parent) | fact_unknown | — |
@@ -111,7 +112,7 @@ Relationships in diagram 3:
 | boolean_fact | inheritance (the source is the parent) | fact_not_applicable | — |
 | waiver | composition via `subject` | subject | 1 |
 
-Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity.md), [`record/assembly`](assembly.md), [`record/part`](part.md), [`record/product`](product.md).
+Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity.md), [`project/assembly`](../project/assembly.md), [`record/assembly`](assembly.md), [`record/part`](part.md), [`record/product`](product.md).
 
 ## Types
 

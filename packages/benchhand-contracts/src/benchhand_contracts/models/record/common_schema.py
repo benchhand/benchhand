@@ -565,7 +565,7 @@ class Target(ContractModel):
     component: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
 
 
-class Kind6(Enum):
+class Kind7(Enum):
     static = "static"
     sustained = "sustained"
     cyclic = "cyclic"
@@ -840,7 +840,7 @@ class Load(ContractModel):
         populate_by_name=True,
     )
     id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    kind: Kind6
+    kind: Kind7
     magnitude: Annotated[QuantityFact2 | FactUnknown | FactNotApplicable, Field(discriminator="status")]
     """
     a force (N, kN) or torque (N_mm, N_m)

@@ -5,10 +5,14 @@
 // assembly.toml and assembly/<sub>.toml (design-v8.3 §2; bead bhn-yxm1r.3): keyed tables of subassemblies,
 // occurrences, joints and kit lines. Ids are unique across the files; a duplicate and a cycle through parent
 // or sub are unrepresentable input, which the loader refuses (M1.4), not the schema. The operations of
-// ADR-0021, [[operation]], arrive in M4.8.
+// ADR-0021, [[operation]], are an array of tables whose order is the assembly sequence (design-v8.7 §2, Assembly
+// operations; M4.8, bead bhn-hdcaj.8): each kind's field rules are those record/assembly's assembly_operation
+// states, moved here, so the facts are record/common's.
 
 import "@typespec/json-schema";
 import "./shared.tsp";
+import "./interfaces.tsp";
+import "../record/common.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -17,6 +21,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.2.0",
+      note: """
+        `project/assembly.schema.json` 0.2.0 adds ADR-0021's operations, `[[operation]]`, an array of `ProjectOperation` tables whose order is the assembly sequence (design-v8.7 §2, Assembly operations; M4.8, bead `bhn-hdcaj.8`). An operation has an `id`, one of the 13 kinds (`press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble`, `place`, `bench` and `hold`) and a `part`, then the fields of `record/assembly`'s `assembly_operation`, with the same per-kind rules, moved here. `part`, `into` and `closes` name a part number with one occurrence or `@` and an occurrence id, and `part` may also name the subassembly a unit builds. `interface` is an `IF-nnn`, `verify_joint` a joint id, and the facts are `record/common`'s. `instructions` is a list of non-blank strings. The new property is optional, so the change is additive. Migration note: none.
+        """,
+    },
     #{
       version: "0.1.0",
       note: """
@@ -30,7 +40,7 @@ namespace Project.Assembly;
 /** Provisional: one assembly file, assembly.toml or assembly/<sub>.toml. Every table is keyed by its entity's id, so an edit touches one table. The object is closed (design-v8.3 §2) */
 @summary("AssemblyFile")
 @id("https://benchhand.dev/contracts/project/assembly.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model AssemblyFile {
   /** The subassemblies, by id */
@@ -48,6 +58,9 @@ model AssemblyFile {
   /** The kit lines, unplaced items that ship with the product, by id */
   @extension("propertyNames", Project.Shared.ProjectEntityId)
   kit?: Record<ProjectKitLine>;
+
+  /** The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps */
+  operation?: ProjectOperation[];
 }
 
 /** What an occurrence is to the product: product is built and ships, kit ships with it, context is checked against and never ships, and tooling is used to build it and never ships (design-v8.3 §2) */
@@ -144,6 +157,317 @@ union ProjectJointType {
   "fixed",
 }
 
+/** An occurrence, by `@` and its id */
+@pattern("^@[a-z][a-z0-9_-]*$")
+scalar ProjectOccurrenceRef extends string;
+
+/** A part a step names: a part number that the assembly places exactly once, or one occurrence by `@` and its id */
+union ProjectPartRef {
+  Project.Shared.ProjectPartNumber,
+  ProjectOccurrenceRef,
+}
+
+/** One assembly operation, ADR-0021's step, as record/assembly's assembly_operation states it. A joining step (press_fit, heat_set, retaining_ring, insert, fasten or join) puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path. A place step installs `part` without a joint, and retained_by names the later joining steps of its build that hold it. A bench step opens the sub-build named by sub_build on its base `part`, and the unit's steps carry that sub_build. A hold step keeps `part` in its fixture, in orientation, for duration. instructions are written guidance that only the build guide reads. The schema refuses a field a kind forbids; the assembly_operations save check judges what needs the whole project */
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{
+        properties: #{
+          kind: #{ `enum`: #["press_fit", "heat_set", "retaining_ring"] },
+        },
+      },
+      then: #{ required: #["into", "interface", "direction", "acceptance"] },
+    },
+    #{
+      `if`: #{
+        properties: #{ kind: #{ `enum`: #["insert", "fasten", "join"] } },
+      },
+      then: #{ required: #["into", "direction", "acceptance"] },
+    },
+    #{
+      `if`: #{ properties: #{ kind: #{ `const`: "close" } } },
+      then: #{ required: #["into", "closes"] },
+    },
+    #{
+      `if`: #{ properties: #{ kind: #{ `enum`: #["adjust", "inspect"] } } },
+      then: #{ required: #["acceptance"] },
+    },
+    #{
+      `if`: #{ properties: #{ kind: #{ `const`: "disassemble" } } },
+      then: #{ required: #["into", "direction"] },
+    },
+    #{
+      `if`: #{
+        properties: #{
+          kind: #{ `enum`: #["close", "adjust", "inspect", "disassemble"] },
+        },
+      },
+      then: #{ not: #{ required: #["edge_distance"] } },
+    },
+    #{
+      `if`: #{ required: #["path"] },
+      then: #{
+        required: #["direction"],
+        properties: #{
+          kind: #{
+            `enum`: #[
+              "press_fit",
+              "heat_set",
+              "retaining_ring",
+              "insert",
+              "fasten",
+              "join",
+              "close",
+              "place"
+            ],
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ kind: #{ `const`: "place" } } },
+      then: #{
+        required: #["into", "direction", "acceptance"],
+        not: #{
+          anyOf: #[
+            #{ required: #["edge_distance"] },
+            #{ required: #["engagement"] },
+            #{ required: #["torque"] },
+            #{ required: #["retention"] },
+            #{ required: #["closes"] }
+          ],
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ kind: #{ `const`: "bench" } } },
+      then: #{
+        required: #["sub_build"],
+        propertyNames: #{
+          `enum`: #[
+            "id",
+            "kind",
+            "part",
+            "sub_build",
+            "fixture",
+            "orientation",
+            "instructions"
+          ],
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ kind: #{ `const`: "hold" } } },
+      then: #{
+        required: #["duration", "fixture", "orientation"],
+        not: #{
+          anyOf: #[
+            #{ required: #["into"] },
+            #{ required: #["direction"] },
+            #{ required: #["path"] },
+            #{ required: #["edge_distance"] }
+          ],
+        },
+      },
+    },
+    #{
+      `if`: #{ required: #["retained_by"] },
+      then: #{ properties: #{ kind: #{ `const`: "place" } } },
+    },
+    #{
+      `if`: #{
+        anyOf: #[#{ required: #["duration"] }, #{ required: #["cure"] }],
+      },
+      then: #{ properties: #{ kind: #{ `const`: "hold" } } },
+    },
+    #{
+      `if`: #{
+        anyOf: #[#{ required: #["fixture"] }, #{ required: #["orientation"] }],
+      },
+      then: #{ properties: #{ kind: #{ `enum`: #["hold", "bench"] } } },
+    }
+  ]
+)
+model ProjectOperation {
+  /** The step's id, unique across the assembly files */
+  id: Project.Shared.ProjectEntityId;
+
+  kind: ProjectOperationKind;
+
+  /** The part the step moves or works on, or the subassembly id of a sub-build that a place or joining step installs as one unit */
+  part: ProjectPartRef | Project.Shared.ProjectEntityId;
+
+  /** The sub-build unit the step belongs to: the id of the subassembly the unit builds. A bench step opens the unit */
+  sub_build?: Project.Shared.ProjectEntityId;
+
+  /** The part that receives `part` */
+  into?: ProjectPartRef;
+
+  `interface`?: Project.Interfaces.ProjectInterfaceId;
+
+  /** The direction `part` travels to its installed pose, in the receiving part's model frame */
+  direction?: Project.Shared.ProjectVec3;
+
+  acceptance?: ProjectAcceptance;
+  tools?: Records.Common.text[];
+  consumables?: Records.Common.text[];
+
+  /** The joint the step makes, by its id */
+  verify_joint?: Project.Shared.ProjectEntityId;
+
+  @minItems(1)
+  @uniqueItems
+  predecessors?: Project.Shared.ProjectEntityId[];
+
+  /** The parts this step encloses: no later step reaches them */
+  @minItems(1)
+  @uniqueItems
+  closes?: ProjectPartRef[];
+
+  @minItems(1)
+  tool_access?: ProjectToolAccess[];
+
+  @extension("x-dimension", "length")
+  engagement?: Records.Common.quantity_fact;
+
+  @extension("x-dimension", "torque")
+  torque?: Records.Common.quantity_fact;
+
+  retention?: Records.Common.text_fact;
+  service_access?: Records.Common.text_fact;
+
+  /** The joint's edge distance: the criterion it must meet and the distance the design gives */
+  edge_distance?: ProjectEdgeDistance;
+
+  /** The insertion path of `part`: its offsets from the installed pose, in the receiving part's model frame, keeping the installed orientation. The part starts at start, passes via in order and arrives installed; the last leg runs along direction */
+  path?: ProjectInsertionPath;
+
+  @minLength(1)
+  inspection?: string;
+
+  /** place only: the later joining steps of its build that hold the placed part, or an open fact with its reason when no step holds it */
+  retained_by?: ProjectRetainingSteps | Records.Common.fact_open;
+
+  /** Written guidance for the step, which the build guide prints. No check reads it */
+  @minItems(1)
+  instructions?: Records.Common.nonblank_text[];
+
+  /** hold: how long the part stays in its fixture, a time */
+  @extension("x-dimension", "time")
+  duration?: Records.Common.quantity_fact;
+
+  /** hold or bench: what holds the part */
+  fixture?: Records.Common.text;
+
+  /** hold or bench: the part's up direction while it is held, in its own model frame */
+  orientation?: Project.Shared.ProjectVec3;
+
+  /** hold: the cure time and temperature of the adhesive or potting. Each counts only as a known fact with a datasheet source, and the hold lasts at least the cure time */
+  cure?: ProjectCure;
+}
+
+/** An operation's kind: ADR-0021's 13 */
+union ProjectOperationKind {
+  "press_fit",
+  "heat_set",
+  "retaining_ring",
+  "insert",
+  "fasten",
+  "join",
+  "close",
+  "adjust",
+  "inspect",
+  "disassemble",
+  "place",
+  "bench",
+  "hold",
+}
+
+/** When a step is done: its kind and the one or two features it is judged on */
+model ProjectAcceptance {
+  kind:
+    | "seated"
+    | "standoff"
+    | "flush"
+    | "engaged"
+    | "torqued"
+    | "adjusted"
+    | "inspected";
+
+  @minItems(1)
+  @maxItems(2)
+  features: ProjectFeatureName[];
+}
+
+/** A feature of a part's features.json */
+@pattern("^[a-z][a-z0-9_]*$")
+scalar ProjectFeatureName extends string;
+
+/** A tool that must reach the step */
+model ProjectToolAccess {
+  @minLength(1)
+  tool: string;
+
+  capability?: Records.Common.profile_id;
+
+  /** The direction the tool approaches along, in the receiving part's model frame */
+  approach?: Project.Shared.ProjectVec3;
+
+  @extension("x-dimension", "length")
+  reach?: Records.Common.quantity_fact;
+
+  /** The tool's envelope geometry file, in the operated part's model frame at the engaged pose */
+  envelope?: Records.Common.text_fact;
+
+  /** The part number of a project part whose built geometry is the tool's envelope, in place of envelope */
+  envelope_part?: Project.Shared.ProjectPartNumber;
+}
+
+/** A joint's edge distance: the criterion (property edge_distance, a length bound with its source) and the distance the design gives */
+model ProjectEdgeDistance {
+  @extension(
+    "allOf",
+    #[
+      #{ $ref: "../record/common.schema.json#/$defs/criterion" },
+      #{
+        required: #["units"],
+        properties: #{
+          property: #{ `const`: "edge_distance" },
+          operator: #{ `enum`: #[">=", "between"] },
+          units: #{ `enum`: #["mm", "um", "m"] },
+        },
+      }
+    ]
+  )
+  criterion: unknown;
+
+  @extension("x-dimension", "length")
+  distance: Records.Common.quantity_fact;
+}
+
+/** An insertion path: where it starts and the points it passes, as offsets from the installed pose */
+model ProjectInsertionPath {
+  start: Project.Shared.ProjectVec3;
+
+  @minItems(1)
+  via?: Project.Shared.ProjectVec3[];
+}
+
+/** A hold's cure: the time and, optionally, the temperature */
+model ProjectCure {
+  @extension("x-dimension", "time")
+  time: Records.Common.quantity_fact;
+
+  @extension("x-dimension", "temperature")
+  temperature?: Records.Common.quantity_fact;
+}
+
+/** The ids of the joining steps that retain a placed part, each once */
+@minItems(1)
+@uniqueItems
+model ProjectRetainingSteps is Project.Shared.ProjectEntityId[];
+
 @@example(
   AssemblyFile,
   #{
@@ -155,5 +479,25 @@ union ProjectJointType {
         rot: #{ axis: #[1, 0, 0], deg: 90 },
       },
     },
+  }
+);
+
+@@example(
+  AssemblyFile,
+  #{
+    operation: #[
+      #{
+        id: "heat_set_base_bushing",
+        kind: "heat_set",
+        part: "LMP-0008",
+        into: "LMP-0001",
+        `interface`: "IF-001",
+        direction: #[0, 0, -1],
+        acceptance: #{ kind: "flush", features: #["top_end", "boss_top_face"] },
+        instructions: #[
+          "Press the bushing in with the iron at the insert's temperature until it sits flush"
+        ],
+      }
+    ],
   }
 );

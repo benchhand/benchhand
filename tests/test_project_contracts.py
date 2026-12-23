@@ -4,7 +4,7 @@
 
 """The v8 project-file contracts against design-v8.3's own TOML examples (bead bhn-yxm1r.3, M1.3).
 
-Each TOML example of §§2, 6 and 7, except §2's operation example, which M4.8 adds, is a fixture under
+Each TOML example of §§2, 6 and 7, §2's operation example included (M4.8), is a fixture under
 tests/fixtures/project/; tomllib parses it and the generated model and the published schema both accept it. §5's
 flow-graph example and a materials, interfaces and decision file are fixtures too. v4's ``process = "fdm"`` with
 ``[process.fdm]`` gives the named ``save.invalid`` finding."""
@@ -46,6 +46,7 @@ CASES: list[tuple[str, str, type[BaseModel]]] = [
     ("flow-graph.toml", "project/flow", FlowFile),
     ("requirements-req-007.toml", "project/requirements", RequirementsFile),
     ("assembly-occurrence.toml", "project/assembly", AssemblyFile),
+    ("assembly-operation.toml", "project/assembly", AssemblyFile),
     ("machines-h2d.toml", "config/machine-library", MachineLibrary),
     ("machines-h2d.toml", "project/machines", ProjectMachines),
     ("materials.toml", "project/materials", MaterialsFile),
