@@ -16,7 +16,8 @@ features are, and the painted list decides whether it is there and attached.
 - **The title block**: no placeholder, no claim of approval, a scale every view is drawn at, every value in its cell.
 - **Reconciliation [C-21]**: each ``[drawing]`` dimension painted on its own features with its value, its
   dimension line and its two arrows on its extension lines, its basic box when it is basic, and for a diameter or
-  radius a leader that ends with its arrow where the view draws the feature's circle and a shoulder under its value;
+  radius a leader that ends with its arrow where a view that sees the feature's own rim draws its circle (not a coaxial
+  feature's rim on the same circle) and a shoulder under its value;
   each tolerance frame with its characteristic's symbol, its zone and its datums, every compartment stroke for
   stroke, on its feature; each datum indicator on its plane, with its stem to its frame; the centre lines of each
   feature of size; the general texture, its symbol stroke for stroke, the notes, the edges' indication, and the title
