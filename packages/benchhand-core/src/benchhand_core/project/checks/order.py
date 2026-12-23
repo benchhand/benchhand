@@ -5,32 +5,42 @@
 """The ``assembly_order`` save check: the order, closure and access rules of ADR-0021's steps over the TOML
 layout (design-v8.7 §2, Assembly operations; §14, M4.9, bead bhn-hdcaj.9).
 
-The rules are ``record/rules/assembly_steps.py``'s, unchanged: ``sequence``, ``check_order`` and ``access_plan``.
-This module gives them the project as they read a record:
+The rules are ``record/rules/assembly_steps.py``'s: ``sequence`` and ``check_order``, and the in-place obstacles of
+``access_plan``. This module gives them the project as they read a record:
 
 - **The steps** are those of each ``assembly/<sub>.toml`` in name order, then of ``assembly.toml``
   (``project.assembly.in_sequence``), each read by the one step normalizer with ``ProjectOperation``'s rules, as
-  ``assembly_operations`` reads them.
+  ``assembly_operations`` reads them, once the record's admission check (``too_large``: FR-055's 2,000 steps and
+  10,000 ``retained_by`` ids) passes, before any is read.
 - **The inventory** is one occurrence per expanded part instance, as ``kernel/scene.py`` expands the assembly,
   each named ``@`` and its id, and a part number names the one occurrence that places it. An occurrence belongs to
   the subassembly its ``parent`` names, so a ``bench`` unit owns that subassembly's occurrences.
-- **The facts** are the scene's effective roles, the ``existing`` parts, each joint's child (by instance path), and
-  the ends of each interface of ``interfaces.toml`` (an occurrence id or a part number).
+- **The facts** are the scene's effective roles, the ``existing`` parts, each joint's child (by instance path; a
+  child that names no instance is known to name none, so a unit-joining step that verifies it fails), and the ends of
+  each interface of ``interfaces.toml`` (an occurrence id or a part number). An end is read only once it is a
+  string: one that isn't, a schema failure the save still records, names nothing, so the interface's ends are
+  unresolved.
 
-Each step gets one result, whose subject is its id, and the product one more, whose subject is ``product``
-(``check_order``'s ``assembly.order@op:<id>`` and ``assembly.order@product``). A result passes when the declared
-sequence is possible, each step judged in its own build (``assembly_steps.py`` ``check_order``); it fails with the
-rule's findings, and is ``unknown`` with ``order.undecided`` and the rule's reason when a fact it needs is open. The
-product result's ``assembly.never_installed`` names the part number of each occurrence no step installs. A step
-with ``tool_access`` is ``unknown`` with ``access.reach_unknown`` too: a tool's reach is no fact the contract holds
-(``assembly.tsp``), and no geometric access check runs on a save.
+Each step gets one result, whose subject is its id, and the product one more, whose subject is ``PRODUCT``
+(``check_order``'s ``assembly.order@op:<id>`` and ``assembly.order@product``). No step id is ``PRODUCT``, since an id
+is lower case; a step whose id the schema refuses as ``PRODUCT`` takes its file and index as its subject instead. A
+result passes when the declared sequence is possible, each step judged in its own build (``assembly_steps.py``
+``check_order``); it fails with the rule's findings, and is ``unknown`` with ``order.undecided`` and the rule's
+reason when a fact it needs is open. A place whose ``retained_by`` is an open fact is ``unknown`` too, with the
+fact's reason: the field is complete (FR-017), but no step is known to hold the part. The product result's
+``assembly.never_installed`` names the part number of each occurrence no step installs. A step with
+``tool_access`` is ``unknown`` with ``access.reach_unknown``: a tool's reach is no fact the contract holds
+(``assembly.tsp``), and no geometric access check runs on a save. Only such a step's obstacles are counted, from
+the walk's shared snapshots.
 
 Never a pass on what isn't judged. Every result is ``unknown``, with a named reason, when the sequence can't be
-read as a whole (``order.steps_unread``: a step that breaks its kind's rules, an ``operation`` that isn't an array
-of tables, or a step named ``product``), when the assembly or a part record it places doesn't
-load or the scene refuses it (``order.input_invalid``), when a subassembly placed more than once makes one
-occurrence two instances, which the rules' one-instance inventory can't hold (``order.instances_repeated``), and
-when the walk's states pass their fixed bound (``assembly.too_large``)."""
+read as a whole (``order.steps_unread``: a step that breaks its kind's rules, or an ``operation`` that isn't an
+array of tables), when the steps pass the admission check (``assembly.too_large``), when the assembly or a part
+record it places doesn't load or the scene refuses it (``order.input_invalid``), when a subassembly placed more than
+once makes one occurrence two instances, which the rules' one-instance inventory can't hold
+(``order.instances_repeated``), and when the walk's states pass their fixed bound (``assembly.too_large``). A known
+failure stays one [C-09]: once the steps are read, a step whose predecessor comes after it fails whatever else is
+open, since that needs only the step ids and their order."""
 
 from __future__ import annotations
 
@@ -39,6 +49,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
@@ -51,21 +62,22 @@ from benchhand_core.project.checks.operations import RULES
 from benchhand_core.project.checks.status import FAIL, UNKNOWN, Issue, issue, result
 from benchhand_core.project.load import Loaded
 from benchhand_core.record.finding import pointer
-from benchhand_core.record.rules.assembly import Inventory, Occurrence
-from benchhand_core.record.rules.steps.access import AccessRequest, access_plan
+from benchhand_core.record.rules.assembly import ASSEMBLY, TOO_LARGE, Inventory, Occurrence, too_large
 from benchhand_core.record.rules.steps.model import (
     PRODUCT_ORDER,
     AssemblyOperation,
     Operations,
     OperationsError,
+    Problem,
+    StepState,
 )
 from benchhand_core.record.rules.steps.normalize import normalize_step
-from benchhand_core.record.rules.steps.order import check_order
-from benchhand_core.record.rules.steps.sequence import BuildFacts, InterfaceEnds
+from benchhand_core.record.rules.steps.order import check_order, predecessor_problems
+from benchhand_core.record.rules.steps.sequence import BuildFacts, InterfaceEnds, sequence
 
 ASSEMBLY_ORDER = "assembly_order"
-PRODUCT = "product"
-"""The subject of the product's result."""
+PRODUCT = "PRODUCT"
+"""The subject of the product's result. A step id is lower case (``ProjectEntityId``), so it is never this."""
 OPERATIONS = "operation"
 _STEP = "assembly.order@op:"
 _NO_STEPS = "intent.assembly_operations@product"
@@ -76,11 +88,17 @@ JsonDict = dict[str, Any]
 
 @dataclass(frozen=True)
 class _Place:
-    """Where a step stands: the subject of its result, its file and its index in that file's array."""
+    """Where a step stands: the subject of its result, its id (``None`` while it has none), its file and its index in
+    that file's array."""
 
     subject: str
+    ident: str | None
     path: str
     index: int
+
+
+Why = Callable[[str, str, str | None], Issue]
+"""An unknown issue for a result whose subject, file and pointer are given."""
 
 
 @dataclass(frozen=True)
@@ -89,7 +107,7 @@ class _Read:
 
     places: tuple[_Place, ...]
     operations: Operations | None
-    problem: str | None
+    why: Why | None
 
 
 @dataclass(frozen=True)
@@ -100,8 +118,12 @@ class _Placed:
     facts: BuildFacts
 
 
-Why = Callable[[str, str, str | None], Issue]
-"""An unknown issue for a result whose subject, file and pointer are given."""
+@dataclass(frozen=True)
+class _Reach:
+    """A step's tools declared in ``tool_access``, and how many occurrences are in place around it."""
+
+    tools: tuple[str, ...]
+    obstacles: int
 
 
 def assembly_order_results(project: LoadedProject, also: Sequence[Issue] = ()) -> tuple[CheckResult, ...]:
@@ -119,61 +141,70 @@ def _judged(project: LoadedProject) -> dict[str, list[Issue]]:
         return {PRODUCT: [_input_invalid(message)(PRODUCT, assembly.path, None)]}
     read = _read(assembly)
     if read.operations is None:
-        return _every(read, assembly.path, _steps_unread(read.problem or "the steps aren't read"))
+        return _every(read, assembly.path, read.why or _steps_unread("the steps aren't read"))
     placed = _placed(project)
     if not isinstance(placed, _Placed):
-        return _every(read, assembly.path, placed)
+        return _every(read, assembly.path, placed, read.operations)
     try:
         report = check_order(read.operations, placed.inventory, placed.facts)
-        plan = access_plan(read.operations, placed.inventory, placed.facts.existing)
+        reach = _reach(read.operations, placed)
     except OperationsError as refused:
-        return _every(read, assembly.path, _refused(refused))
-    return _results(read, assembly.path, (report.outcomes, report.findings), plan)
+        return _every(read, assembly.path, _refused(refused), read.operations)
+    return _results(read, (assembly.path, read.operations), (report.outcomes, report.findings), reach)
 
 
 # --------------------------------------------------------------------------- the steps
 
 
 def _read(assembly: Loaded[Any]) -> _Read:
-    """Every step of the sequence, normalized; the first reason the sequence can't be read as a whole."""
-    places: list[_Place] = []
+    """Every step of the sequence, normalized once the admission check passes; the first reason the sequence can't be
+    read as a whole."""
+    documents = _documents(assembly)
+    entries, problems = _entries(documents)
+    places = tuple(place for place, _ in entries)
+    refusal = too_large({"operations": [entry for _, entry in entries]})
+    if refusal is not None:
+        return _Read(places, None, _too_large(refusal))
     items: list[AssemblyOperation] = []
+    for number, (place, entry) in enumerate(entries):
+        problems.extend(_normalized(entry, number, place.subject, items))
+    if problems:
+        return _Read(places, None, _steps_unread(problems[0]))
+    if not any(OPERATIONS in document for document in documents.values()):
+        return _Read((), Operations("none", (), "the assembly holds no steps"), None)
+    return _Read(places, Operations("operations", tuple(items)), None)
+
+
+def _entries(documents: Mapping[str, Mapping[str, Any]]) -> tuple[list[tuple[_Place, Any]], list[str]]:
+    """Each step's place and raw table, in the order of the sequence; a file whose ``operation`` isn't an array."""
+    entries: list[tuple[_Place, Any]] = []
     problems: list[str] = []
-    for path, document in _documents(assembly).items():
+    for path, document in documents.items():
         tables = document.get(OPERATIONS, [])
         if not isinstance(tables, list):
             problems.append(f"{path} holds {OPERATIONS} as something other than an array of tables")
             continue
-        for index, entry in enumerate(tables):
-            places.append(_place(path, index, entry))
-            problems.extend(_normalized(entry, places, items))
-    problem = next(iter(problems), None) or _named_product([each.subject for each in places])
-    if problem is not None:
-        return _Read(tuple(places), None, problem)
-    if not any(OPERATIONS in document for document in _documents(assembly).values()):
-        return _Read((), Operations("none", (), "the assembly holds no steps"), None)
-    return _Read(tuple(places), Operations("operations", tuple(items)), None)
+        entries.extend((_place(path, index, entry), entry) for index, entry in enumerate(tables))
+    return entries, problems
 
 
 def _place(path: str, index: int, entry: Any) -> _Place:
-    """Where a step stands; its subject is its id, or its file and index while it has none."""
-    ident = entry.get("id") if isinstance(entry, Mapping) else None
-    return _Place(ident if isinstance(ident, str) and ident else f"{path}/{OPERATIONS}/{index}", path, index)
+    """Where a step stands; its subject is its id, or its file and index while it has none or its id is the
+    product's subject, which only an id the schema refuses can be."""
+    raw = entry.get("id") if isinstance(entry, Mapping) else None
+    ident = raw if isinstance(raw, str) and raw else None
+    subject = ident if ident is not None and ident != PRODUCT else f"{path}/{OPERATIONS}/{index}"
+    return _Place(subject, ident, path, index)
 
 
-def _normalized(entry: Any, places: list[_Place], items: list[AssemblyOperation]) -> list[str]:
-    """The step ``entry``, the last of ``places``, normalized onto ``items``; why it can't be, else nothing."""
-    subject = places[-1].subject
+def _normalized(entry: Any, number: int, subject: str, items: list[AssemblyOperation]) -> list[str]:
+    """The step ``entry``, the ``number``-th of the sequence, normalized onto ``items``; why it can't be, else
+    nothing."""
     try:
-        items.append(normalize_step(entry, len(places) - 1, subject, RULES, intervals=True))
+        items.append(normalize_step(entry, number, subject, RULES, intervals=True))
     except OperationsError as broken:
         return [f"{subject} breaks its kind's rules ({broken}): see assembly_operations"]
     return []
-
-
-def _named_product(subjects: list[str]) -> str | None:
-    """Why a step's result would share the product's subject. The loader refuses a repeated step id."""
-    return f"a step is named {PRODUCT}, the subject of the product's result" if PRODUCT in subjects else None
 
 
 def _documents(assembly: Loaded[Any]) -> Mapping[str, Mapping[str, Any]]:
@@ -203,8 +234,7 @@ def _placed(project: LoadedProject) -> _Placed | Why:
             "more than once, and the order rules hold one instance per occurrence"
         )
         return _instances_repeated(message)
-    merged = project.assembly.document or {}
-    return _Placed(_inventory(merged, built, project), _facts(merged, built, parts, project))
+    return _Placed(_inventory(model, built, project), _facts(model, built, parts, project))
 
 
 def _occurrence(path: str) -> str:
@@ -215,17 +245,18 @@ def _mapping(value: Any) -> Mapping[Any, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
-def _inventory(merged: Mapping[str, Any], built: Built, project: LoadedProject) -> Inventory:
+def _inventory(model: AssemblyFile, built: Built, project: LoadedProject) -> Inventory:
     """One explicit occurrence per part instance, in the order the assembly files hold them, each in the
     subassembly its ``parent`` names."""
     pns = {_occurrence(each.path): each.pn for each in built.instances}
-    occurrences = _mapping(merged.get("occurrence"))
-    subs = _mapping(merged.get("subassembly"))
+    occurrences = model.occurrence or {}
+    subs = model.subassembly or {}
     order = [*(key for key in occurrences if key in pns), *(key for key in pns if key not in occurrences)]
     belongs = {}
     for key in order:
-        parent = _mapping(occurrences.get(key)).get("parent")
-        if isinstance(parent, str) and parent in subs:
+        entry = occurrences.get(key)
+        parent = None if entry is None else entry.parent
+        if parent is not None and parent in subs:
             belongs[key] = parent
     return Inventory(
         {key: Occurrence(key, pns[key], explicit=True) for key in order},
@@ -235,7 +266,7 @@ def _inventory(merged: Mapping[str, Any], built: Built, project: LoadedProject) 
 
 
 def _facts(
-    merged: Mapping[str, Any], built: Built, parts: Mapping[str, PartFile], project: LoadedProject
+    model: AssemblyFile, built: Built, parts: Mapping[str, PartFile], project: LoadedProject
 ) -> BuildFacts:
     """The roles, existing parts, joint children and interface ends, by occurrence id."""
     instances = {_occurrence(each.path): each for each in built.instances}
@@ -243,20 +274,17 @@ def _facts(
     existing = frozenset(
         key for key, each in instances.items() if parts[each.pn].supply is PartSupply.existing
     )
-    joints = _mapping(merged.get("joint"))
-    children = {}
-    for ident, joint in joints.items():
-        child = _mapping(joint).get("child")
-        if isinstance(ident, str) and isinstance(child, str) and child in by_path:
-            children[ident] = by_path[child]
+    joints = model.joint or {}
+    children = {ident: by_path[joint.child] for ident, joint in joints.items() if joint.child in by_path}
     return BuildFacts(
-        frozenset(key for key in _mapping(merged.get("subassembly")) if isinstance(key, str)),
+        frozenset(model.subassembly or {}),
         {key: Role(each.role.value) for key, each in instances.items()},
         existing,
         children,
-        frozenset(key for key in joints if isinstance(key, str)),
+        frozenset(joints),
         _interface_ends(project, instances.keys(), {each.pn for each in instances.values()}),
         {key: each.pn for key, each in instances.items()},
+        frozenset(joints.keys() - children.keys()),
     )
 
 
@@ -264,8 +292,9 @@ def _interface_ends(
     project: LoadedProject, occurrences: Iterable[str], pns: set[str]
 ) -> Mapping[str, InterfaceEnds] | None:
     """Each interface id -> what its ends name: an occurrence id, or a part number some occurrence places. An end
-    that names neither leaves the interface unresolved. ``None`` while interfaces.toml isn't one readable
-    document, so no end is judged."""
+    that names neither, or isn't a string, leaves the interface unresolved; whether each end resolves is decided
+    before the ends that do are collected, so two ends that name one part are both resolved. ``None`` while
+    interfaces.toml isn't one readable document, so no end is judged."""
     document = project.interfaces.document
     if document is None:
         return None
@@ -273,12 +302,30 @@ def _interface_ends(
     ends: dict[str, InterfaceEnds] = {}
     for ident, interface in document.items():
         named = [_mapping(_mapping(interface).get(side)).get("occ") for side in ("a", "b")]
-        at = frozenset(each for each in named if each in known)
-        by_pn = frozenset(
-            each for each in named if isinstance(each, str) and each not in known and each in pns
-        )
-        ends[str(ident)] = InterfaceEnds(at, by_pn, len(at) + len(by_pn) == len(named))
+        at = [each for each in named if isinstance(each, str) and each in known]
+        by_pn = [each for each in named if isinstance(each, str) and each not in known and each in pns]
+        ends[str(ident)] = InterfaceEnds(frozenset(at), frozenset(by_pn), len(at) + len(by_pn) == len(named))
     return ends
+
+
+def _reach(operations: Operations, placed: _Placed) -> dict[str, _Reach]:
+    """Each step that declares a tool in ``tool_access`` -> its tools and the occurrences in place around it, the
+    tool obstacles of ``access_plan``: those present before it, less its own part. The walk runs only when some step
+    declares a tool, and its snapshots are shared; no other step's obstacles are made."""
+    declared = {op.id: tuple(tool.name for tool in op.tools if tool.declared) for op in operations.items}
+    wanted = {ident: tools for ident, tools in declared.items() if tools}
+    if not wanted:
+        return {}
+    state = sequence(operations, placed.inventory, placed.facts.existing)
+    return {
+        step.operation.id: _Reach(wanted[step.operation.id], _obstacles(step))
+        for step in state.steps
+        if step.operation.id in wanted
+    }
+
+
+def _obstacles(step: StepState) -> int:
+    return len(step.present) - (step.part in step.present)
 
 
 # --------------------------------------------------------------------------- the results
@@ -286,24 +333,24 @@ def _interface_ends(
 
 def _results(
     read: _Read,
-    path: str,
+    sequence_read: tuple[str, Operations],
     report: tuple[Sequence[JsonDict], Sequence[JsonDict]],
-    plan: Sequence[AccessRequest],
+    reach: Mapping[str, _Reach],
 ) -> dict[str, list[Issue]]:
+    path, operations = sequence_read
     outcomes, findings = report
     rows = {row["obligation"]: row for row in outcomes}
     mine: dict[str, list[JsonDict]] = {}
     for each in findings:
         mine.setdefault(each["obligation"], []).append(each)
-    reach = {request.operation.id: request for request in plan}
+    steps = {op.id: op for op in operations.items}
     judged: dict[str, list[Issue]] = {}
     for place in read.places:
-        obligation = _STEP + place.subject
-        at = pointer(OPERATIONS, place.index)
-        issues = list(
-            _row_issues(rows.get(obligation), mine.get(obligation, []), (place.subject, place.path, at))
-        )
-        issues.extend(_reach(reach.get(place.subject), (place.subject, place.path, at)))
+        obligation = _STEP + str(place.ident)
+        where = (place.subject, place.path, pointer(OPERATIONS, place.index))
+        issues = list(_row_issues(rows.get(obligation), mine.get(obligation, []), where))
+        issues.extend(_open_retention(steps.get(str(place.ident)), where))
+        issues.extend(_reach_issue(reach.get(str(place.ident)), where))
         judged[place.subject] = issues
     product = rows.get(PRODUCT_ORDER) or rows.get(_NO_STEPS)
     judged[PRODUCT] = list(_row_issues(product, mine.get(PRODUCT_ORDER, []), (PRODUCT, path, None)))
@@ -341,29 +388,50 @@ def _from_finding(found: JsonDict, subject: str, path: str, at: str | None) -> I
     return issue(FAIL, found["code"], path, text, pointer=at, subject=subject)
 
 
-def _reach(request: AccessRequest | None, where: tuple[str, str, str | None]) -> Iterator[Issue]:
-    """``unknown`` for a step with ``tool_access``: no check establishes a tool's reach past what is in place."""
-    if request is None:
+def _open_retention(op: AssemblyOperation | None, where: tuple[str, str, str | None]) -> Iterator[Issue]:
+    """``unknown`` for a place whose ``retained_by`` is an open fact, with the fact's reason: the field is complete
+    (FR-017), but no step is known to hold what it places."""
+    if op is None or op.kind != "place" or not isinstance(op.retained_by, Mapping):
         return
-    declared = [tool.name for tool in request.tools if tool.declared]
-    if not declared:
+    subject, path, at = where
+    reason = op.retained_by.get("reason")
+    message = f"{subject}'s retained_by is an open fact, so no step is known to hold the placed part"
+    yield _undecided(
+        f"{message}: {reason}" if isinstance(reason, str) and reason else message, subject, path, at
+    )
+
+
+def _reach_issue(reach: _Reach | None, where: tuple[str, str, str | None]) -> Iterator[Issue]:
+    """``unknown`` for a step with ``tool_access``: no check establishes a tool's reach past what is in place."""
+    if reach is None:
         return
     subject, path, at = where
     message = (
-        f"{subject} needs {', '.join(declared)} to reach it past {len(request.tool_obstacles):,} occurrence(s) in "
-        "place, and no check establishes a tool's reach: waive it at release"
+        f"{subject} needs {', '.join(reach.tools)} to reach it past {reach.obstacles:,} occurrence(s) in place, and "
+        "no check establishes a tool's reach: waive it at release"
     )
     yield issue(UNKNOWN, "access.reach_unknown", path, message, pointer=at, subject=subject)
 
 
-def _every(read: _Read, path: str, why: Why) -> dict[str, list[Issue]]:
-    """Every step's result and the product's, each ``unknown`` for the same reason."""
-    judged = {
-        place.subject: [why(place.subject, place.path, pointer(OPERATIONS, place.index))]
-        for place in read.places
-    }
+def _every(read: _Read, path: str, why: Why, operations: Operations | None = None) -> dict[str, list[Issue]]:
+    """Every step's result and the product's, each ``unknown`` for the same reason; a step whose predecessor comes
+    after it, once ``operations`` are read, fails as well, since that needs no build state."""
+    late = predecessor_problems(operations) if operations is not None else {}
+    judged: dict[str, list[Issue]] = {}
+    for place in read.places:
+        at = pointer(OPERATIONS, place.index)
+        failed = [
+            _from_problem(each, (place.subject, place.path, at)) for each in late.get(str(place.ident), ())
+        ]
+        judged[place.subject] = [*failed, why(place.subject, place.path, at)]
     judged[PRODUCT] = [why(PRODUCT, path, None)]
     return judged
+
+
+def _from_problem(problem: Problem, where: tuple[str, str, str | None]) -> Issue:
+    subject, path, at = where
+    message = f"{problem.measured}: {problem.remedy}"
+    return issue(FAIL, problem.code, path, message, pointer=at, subject=subject)
 
 
 def _undecided(message: str, subject: str, path: str, at: str | None) -> Issue:
@@ -375,6 +443,13 @@ def _steps_unread(problem: str) -> Why:
     return lambda subject, path, at: issue(
         UNKNOWN, "order.steps_unread", path, message, pointer=at, subject=subject
     )
+
+
+def _too_large(refusal: Finding) -> Why:
+    """The admission check's refusal, naming the bound and the count, and no record value."""
+    counted = refusal.message.removeprefix(f"{ASSEMBLY} has ")
+    message = f"the order isn't judged: the assembly files hold {counted}, so no step is read"
+    return lambda subject, path, at: issue(UNKNOWN, TOO_LARGE, path, message, pointer=at, subject=subject)
 
 
 def _input_invalid(problem: str) -> Why:

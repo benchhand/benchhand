@@ -24,6 +24,7 @@ from benchhand_core.record.rules.steps.build_rules import (
     PLACE_UNRETAINED,
     RETAINED_BY_NOT_JOINING,
     RETAINED_BY_UNKNOWN,
+    RETAINED_PART_ABSENT,
     STEP_REFERENCE,
     SUB_BUILD_BASE_ABSENT,
     SUB_BUILD_BASE_REMOVED,
@@ -62,8 +63,8 @@ VALIDATE_TEXT = types.MappingProxyType(
             "move the step after its predecessors, or correct its predecessors",
         ),
         "assembly.closed_before_install": (
-            "the step reaches a part that an earlier close step encloses",
-            "install the part before the close step, or give it an access path the close step doesn't close",
+            "the step reaches a part that an earlier step's closes encloses",
+            "install the part before the step that encloses it, or give it an access path that step doesn't close",
         ),
         "assembly.into_absent": (
             "the step's receiving part isn't in place at this step",
@@ -96,6 +97,10 @@ VALIDATE_TEXT = types.MappingProxyType(
         RETAINED_BY_NOT_JOINING: (
             "a retained_by id of the place step names no later joining step of its build before its unit is installed",
             "name a joining step of the same build that comes later, and before the build's unit is installed",
+        ),
+        RETAINED_PART_ABSENT: (
+            "a retained_by id of the place step names a step that comes once the placed part is no longer in place",
+            "name a joining step that comes while the placed part is still in place",
         ),
         PLACE_INTERFACE_END: (
             "the interface the place step cites doesn't have the placed part at either end",

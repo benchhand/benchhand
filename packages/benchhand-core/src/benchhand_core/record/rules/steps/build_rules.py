@@ -94,6 +94,9 @@ RETAINED_BY_UNKNOWN = "assembly.retained_by_unknown"
 RETAINED_BY_NOT_JOINING = "assembly.retained_by_not_joining"
 
 
+RETAINED_PART_ABSENT = "assembly.retained_part_absent"
+
+
 PLACE_INTERFACE_END = "assembly.place_interface_end"
 
 
@@ -445,6 +448,15 @@ def _unit_joint_end(step: StepState, context: _Context) -> list[Problem]:
                 "the step names no joint of the record, so its unit's base can't be shown to be the joint's part end",
                 "the joint that holds the unit is unknown, so the unit may be joined through a member instead of its base",
                 "set verify_joint to the record's joint whose child is the base occurrence of the unit the step installs",
+            )
+        ]
+    if op.verify_joint in facts.childless_joints:
+        return [
+            Problem(
+                SUB_BUILD_JOINT_END,
+                "the joint the step verifies has a child that names no placed part, so it has no part end",
+                "the joint holds nothing of the unit, so the unit's base isn't shown to be joined",
+                "name as the joint's child the base occurrence of the unit the step installs",
             )
         ]
     child = facts.joint_children.get(op.verify_joint)

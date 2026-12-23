@@ -25,6 +25,7 @@ from benchhand_core.record.rules.steps.build_rules import (
     PLACE_UNRETAINED,
     RETAINED_BY_NOT_JOINING,
     RETAINED_BY_UNKNOWN,
+    RETAINED_PART_ABSENT,
     UNKNOWN_CURE,
     _Context,
 )
@@ -251,31 +252,44 @@ def _retains(step: StepState, retainer: StepState, context: _Context) -> bool:
 
 
 def _place_retainers(step: StepState, context: _Context) -> list[Problem]:
-    """FR-018: one problem per `retained_by` id that names no step, or a step that can't retain the place."""
+    """FR-018: one problem per `retained_by` id that names no step, a step that can't retain the place, or one that
+    comes once the placed part is no longer in place."""
     ids = step.operation.retained_by
-    problems: list[Problem] = []
-    for ident in ids if isinstance(ids, tuple) else ():
-        retainer = context.steps_by_id.get(ident)
-        if retainer is None:
-            problems.append(
-                Problem(
-                    RETAINED_BY_UNKNOWN,
-                    f"retained_by names {ident}, which is no step of the assembly",
-                    "the step that holds the placed part is unknown, so nothing is shown to hold it",
-                    "name the id of the joining step that retains the part",
-                )
-            )
-        elif not _retains(step, retainer, context):
-            problems.append(
-                Problem(
-                    RETAINED_BY_NOT_JOINING,
-                    f"retained_by names {ident}, which isn't a later joining step of the place's build before "
-                    "its unit is installed",
-                    "the named step doesn't hold the placed part, so it can shift or fall out",
-                    "name a joining step of the same build that comes later, and before the build's unit is installed",
-                )
-            )
-    return problems
+    found = (_retainer_problem(step, ident, context) for ident in (ids if isinstance(ids, tuple) else ()))
+    return [problem for problem in found if problem is not None]
+
+
+def _retainer_problem(step: StepState, ident: str, context: _Context) -> Problem | None:
+    retainer = context.steps_by_id.get(ident)
+    if retainer is None:
+        return Problem(
+            RETAINED_BY_UNKNOWN,
+            f"retained_by names {ident}, which is no step of the assembly",
+            "the step that holds the placed part is unknown, so nothing is shown to hold it",
+            "name the id of the joining step that retains the part",
+        )
+    if not _retains(step, retainer, context):
+        return Problem(
+            RETAINED_BY_NOT_JOINING,
+            f"retained_by names {ident}, which isn't a later joining step of the place's build before "
+            "its unit is installed",
+            "the named step doesn't hold the placed part, so it can shift or fall out",
+            "name a joining step of the same build that comes later, and before the build's unit is installed",
+        )
+    if _retained_absent(step, retainer, context):
+        return Problem(
+            RETAINED_PART_ABSENT,
+            f"retained_by names {ident}, which comes once the placed part is no longer in place",
+            "the retaining step holds nothing of the placed part, so nothing is shown to hold it",
+            "name a joining step that comes while the placed part is still in place",
+        )
+    return None
+
+
+def _retained_absent(step: StepState, retainer: StepState, context: _Context) -> bool:
+    """Whether the placed part, a unit's base for a unit, is out of the place's build just before its retainer."""
+    placed = unit_base(context.state, step.part) if step.operation.names_unit else step.part
+    return placed is not None and placed not in retainer.present
 
 
 def _interface_end(

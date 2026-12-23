@@ -94,6 +94,16 @@ def test_a_place_retained_by_a_later_fasten_in_its_build_gives_no_finding() -> N
     assert report.outcome("assembly.order@op:place-tab")["outcome"] == "pass"
 
 
+def test_retained_part_absent_for_a_retainer_that_comes_once_the_part_is_removed() -> None:
+    """FR-018: the tab is placed, taken off again, and only then is the lid fastened that retains it. The fasten holds
+    nothing of the tab, so the place fails; fastened before the tab comes off, it passes."""
+    pull = {"id": "pull-tab", "kind": "disassemble", "part": "@tab", "into": HOUSING, "direction": [0, 0, 1]}
+    removed = order([place_tab(retained_by=["fasten-lid"]), pull, FASTEN_LID], tab_record())
+    assert codes(removed, "place-tab") == ["assembly.retained_part_absent"]
+    held = order([place_tab(retained_by=["fasten-lid"]), FASTEN_LID, pull], tab_record())
+    assert held.outcome("assembly.order@op:place-tab")["outcome"] == "pass"
+
+
 @pytest.mark.parametrize(
     ("steps", "record"),
     [
