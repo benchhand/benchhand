@@ -65,6 +65,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
+# The viewer bundle: three.js (MIT) and ui/viewer's page script, written by `task viewer`. `task viewer-check`
+# compares it byte for byte, so it takes no header.
+[[annotations]]
+path = "packages/benchhand-core/src/benchhand_core/viewer/viewer.js"
+precedence = "closest"
+SPDX-FileCopyrightText = ["2010-2026 three.js authors", "2026 Sjors Robroek"]
+SPDX-License-Identifier = "MIT AND MPL-2.0"
+
 # The prototype's tests and fixtures (reference/, read-only, ADR-0015). The fixtures and the files the
 # tests compare byte for byte cannot take a header.
 [[annotations]]

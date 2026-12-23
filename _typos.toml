@@ -13,6 +13,8 @@ extend-exclude = [
   "packages/benchhand-contracts/src/benchhand_contracts/internal_tools/",
   "packages/benchhand-contracts/src/benchhand_contracts/cel/",
   "ui/shared/contracts/",
+  # Written by `task viewer` from three.js, minified; a fix belongs in ui/viewer.
+  "packages/benchhand-core/src/benchhand_core/viewer/viewer.js",
   "docs/contract/generated/",
   "docs/**/*.svg",
   # Written by tools/inventory from the prototype's docstrings, kept verbatim; a fix belongs in the prototype.
@@ -53,6 +55,8 @@ extend-ignore-re = [
 WriteableBuffer = "WriteableBuffer"
 
 [default.extend-words]
+# three.js's material property (ui/viewer).
+metalness = "metalness"
 # PN is a part number, PN-prefixed ids and `pn` as its short name.
 PN = "PN"
 Pn = "Pn"

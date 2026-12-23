@@ -194,6 +194,7 @@ What CI doesn't run:
 
 - The site build and its link and `$id` checks, outside `docs-site.yml` and `release-docs.yml`.
 - A UI build: no package under `ui/` has a `build` script, so the type check is all there is.
+- The viewer bundle: `ui/viewer` bundles three.js and its page script into `packages/benchhand-core/src/benchhand_core/viewer/viewer.js` (`task viewer`), committed so a wheel needs no Node. `task viewer-check`, in `task check`, fails when it is stale. Its test opens the page in Chrome through `ui/viewer/scripts/probe.mjs`, with `PUPPETEER_EXECUTABLE_PATH` as the mermaid tests use.
 - End-to-end tests: there are none yet (`docs/testing.md`).
 - The vulnerability audit as part of the gate: `security.yml` reports it on pull requests, nightly and on demand, outside `check`. The `task audit` step in the `lint` job reports on a pull request (`continue-on-error`) and fails the nightly and on-demand runs.
 - `issues-sync`, `contracts-equivalence` and `reference-changes`: these are on demand, and need private files, half an hour, or the network.

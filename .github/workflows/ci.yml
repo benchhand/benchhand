@@ -565,6 +565,10 @@ jobs:
       - name: TypeScript types, the generated contract types included
         if: matrix.part == 'contracts'
         run: task typecheck-ui
+      # The viewer bundle benchhand-core ships is committed; a source or lockfile change must come with a fresh one.
+      - name: Viewer bundle is fresh
+        if: matrix.part == 'contracts'
+        run: task viewer-check
       # On a clean checkout the drift half of contracts-check (a fresh generation compared with the tree) is
       # what `task contracts-drift` checks, so CI runs it once.
       - name: Contract format, schema lint, drift and breaking changes (ADR-0017)

@@ -1,0 +1,19 @@
+{
+  "name": "@benchhand/viewer",
+  "license": "MPL-2.0",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "The offline viewer of a build (design-v8.7 §10, M4.2): three.js and a small page, bundled into one script that benchhand-core inlines into viewer/index.html.",
+  "scripts": {
+    "bundle": "node scripts/bundle.mjs",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/three": "0.188.0",
+    "esbuild": "0.28.2",
+    "puppeteer-core": "25.19.0",
+    "three": "0.188.0",
+    "typescript": "7.0.2"
+  }
+}
