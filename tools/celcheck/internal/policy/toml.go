@@ -243,15 +243,19 @@ func (b *builder) step(parent, key, start *yaml.Node, newElement bool) *yaml.Nod
 	return value
 }
 
-// headerStart is the place of a table header's opening bracket, as a node named only by its first key.
+// headerStart is the place of a table header's opening bracket, as a node named only by its first key. A header
+// begins its line, after any indentation, and its first key is on the same line, after any spaces inside the
+// brackets, as in [ rule ].
 func (b *builder) headerStart(first *yaml.Node, array bool) *yaml.Node {
-	brackets := 1
+	brackets := []byte("[")
 	if array {
-		brackets = 2
+		brackets = []byte("[[")
 	}
-	column := first.Column - brackets
-	if column < 1 || !bytes.HasPrefix(b.source[b.starts[first.Line-1]+column-1:], bytes.Repeat([]byte("["), brackets)) {
-		column = first.Column
+	line := b.source[b.starts[first.Line-1]:]
+	indent := len(line) - len(bytes.TrimLeft(line, " \t"))
+	column := first.Column
+	if indent+1 < first.Column && bytes.HasPrefix(line[indent:], brackets) {
+		column = indent + 1
 	}
 	return &yaml.Node{Line: first.Line, Column: column}
 }

@@ -43,7 +43,7 @@ from benchhand_core.cel.compile import compile_rule_list
 from benchhand_core.cel.host import CelHost
 from benchhand_core.cel.rule_lists import load_rule_lists
 from benchhand_core.project.load import FLOW, FLOW_FILE, judge
-from benchhand_core.project.read import TOML_CAP_BYTES, decode, too_large_finding
+from benchhand_core.project.read import TOML_CAP_BYTES, decode, empty_finding, too_large_finding
 from benchhand_core.record.finding import Finding
 
 __all__ = ["KIND_UNKNOWN", "load_project_rule_lists"]
@@ -55,11 +55,13 @@ _FOLDER = f"{PROJECT_LISTS}/"
 
 def _named_lists(flow_source: bytes) -> list[tuple[str, str]]:
     """Each ``[rules.<name>]`` table of flow.toml with its ``path``, in the order the file has them, from the flow
-    loader's judgement of the bytes: under the project-file cap, UTF-8, TOML, and the ``project/flow`` contract. A
-    flow.toml that fails any of them refuses the load with the loader's findings, so a bad declaration never reads
-    as no list at all."""
+    loader's judgement of the bytes: under the project-file cap, not empty, UTF-8, TOML, and the ``project/flow``
+    contract. A flow.toml that fails any of them refuses the load with the loader's findings, so a bad declaration
+    never reads as no list at all."""
     if len(flow_source) > TOML_CAP_BYTES:
         raise BundleRefused([too_large_finding(FLOW_FILE)], [])
+    if not flow_source:
+        raise BundleRefused([empty_finding(FLOW_FILE)], [])
     text = decode(FLOW_FILE, flow_source)
     if isinstance(text, Finding):
         raise BundleRefused([text], [])

@@ -24,6 +24,114 @@ export type CompileReason =
   | "payload_mismatch"
   | "requested";
 /**
+ * The measured value of a finding about a measured quantity; the message still names it
+ */
+export type Quantity = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
+ * The limit the measured value was judged against; the message still names it
+ */
+export type Quantity1 = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
  * Base64 bytes, standard alphabet with padding. TypeSpec's bytes would publish the same schema, but an example can't give a bytes value
  */
 export type Base64 = string;
@@ -147,4 +255,74 @@ export interface RuleListCompile {
    * The SHA-256 of the bundle's bytes
    */
   sha256: string;
+  /**
+   * The warnings of the write that installed a project's bundle, such as write.recovered for bytes an editor wrote into the bundle it replaced, which name where they are kept. Absent when it gave none
+   */
+  findings?: Finding[];
+}
+/**
+ * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
+ */
+export interface Finding {
+  /**
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   *
+   * This interface was referenced by `Finding`'s JSON-Schema
+   * via the `definition` "FindingCode".
+   */
+  code: string;
+  severity: "error" | "warning" | "info";
+  /**
+   * The project file the finding is about
+   */
+  path?: string;
+  argument?: FindingArgument;
+  /**
+   * A JSON Pointer (RFC 6901) into the document at path; for a CSV file /<row index>/<column>
+   */
+  pointer?: string;
+  /**
+   * The 1-based line in the file at path or at host_path
+   */
+  line?: number;
+  /**
+   * The 1-based column on line
+   */
+  column?: number;
+  /**
+   * A file outside the project, such as one in the user's configuration or a provider's package, shown as read; never with path
+   */
+  host_path?: string;
+  message: string;
+  /**
+   * What fixes it
+   */
+  action?: string;
+  /**
+   * What the finding is about, for grouping: a part number, a document id, or the machine or tool a host diagnostic is about
+   */
+  subject?: string;
+  measured?: Quantity;
+  limit?: Quantity1;
+  /**
+   * The finding stands in for saved items that a part of a cut result doesn't show; only ever true
+   */
+  synthetic?: true;
+  /**
+   * A step of the tool-call chain added the finding after the result was cut, so the saved result doesn't hold it; only ever true
+   */
+  after_cut?: true;
+}
+/**
+ * The tool argument the finding is about
+ */
+export interface FindingArgument {
+  /**
+   * A JSON Pointer (RFC 6901) to the argument in the call's arguments; "" is the whole arguments object
+   */
+  pointer: string;
+  /**
+   * Where the failing rule is: the $id of the schema that holds it, a #, and a JSON Pointer
+   */
+  schema_path: string;
 }

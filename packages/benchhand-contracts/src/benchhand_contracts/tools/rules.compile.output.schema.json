@@ -218,6 +218,13 @@
         "sha256": {
           "description": "The SHA-256 of the bundle's bytes",
           "$ref": "#/$defs/provider.protocol.Sha256"
+        },
+        "findings": {
+          "description": "The warnings of the write that installed a project's bundle, such as write.recovered for bytes an editor wrote into the bundle it replaced, which name where they are kept. Absent when it gave none",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/common.finding"
+          }
         }
       },
       "examples": [

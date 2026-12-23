@@ -54,6 +54,8 @@ from benchhand_core.storage.inside import read_regular
 
 __all__ = [
     "CROSS_DEVICE",
+    "OTHER",
+    "OVERSIZE",
     "RECORD_INVALID",
     "RECOVERED_DIR",
     "Observed",
@@ -90,6 +92,9 @@ _GOAL_PREFIX = "goal-"
 OTHER = "other"
 """What :func:`observe` reports for a name that holds no regular file, such as a folder or a link: it never equals
 a sha256, so it classifies as an editor's change."""
+OVERSIZE = "oversize"
+"""What :func:`observe` reports for a regular file past the read's ``limit``, which it stops reading: it never
+equals a sha256 either."""
 
 
 @dataclass(frozen=True)
@@ -102,8 +107,10 @@ class Observed:
     identity: tuple[int, int] | None = None
 
 
-def observe(path: Path) -> Observed:
-    """Hash the file at ``path``, following no link, and read its mode and identity from the descriptor it hashed."""
+def observe(path: Path, limit: int | None = None) -> Observed:
+    """Hash the file at ``path``, following no link, and read its mode and identity from the descriptor it hashed.
+    With ``limit``, it reads at most ``limit`` bytes and one more: a longer file is ``OVERSIZE``, with its mode and
+    identity."""
     try:
         fd = os.open(path, _READ)
     except FileNotFoundError:
@@ -116,12 +123,22 @@ def observe(path: Path) -> Observed:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             return Observed(OTHER)
-        digest = hashlib.sha256()
-        while chunk := os.read(fd, _CHUNK):
-            digest.update(chunk)
+        hashed = _hash(fd, limit)
     finally:
         os.close(fd)
-    return Observed(digest.hexdigest(), stat.S_IMODE(info.st_mode), (info.st_dev, info.st_ino))
+    return Observed(hashed, stat.S_IMODE(info.st_mode), (info.st_dev, info.st_ino))
+
+
+def _hash(fd: int, limit: int | None) -> str:
+    """The sha256 of what ``fd`` holds, or ``OVERSIZE`` once it gave more than ``limit`` bytes."""
+    digest = hashlib.sha256()
+    taken = 0
+    while chunk := os.read(fd, _CHUNK if limit is None else min(_CHUNK, limit + 1 - taken)):
+        taken += len(chunk)
+        if limit is not None and taken > limit:
+            return OVERSIZE
+        digest.update(chunk)
+    return digest.hexdigest()
 
 
 @dataclass(frozen=True)

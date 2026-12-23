@@ -23,7 +23,13 @@ Relationships in diagram 1:
 
 ![Diagram 2 of cel/bundle, RuleListCompile: the table below lists its relationships](bundle/rulelistcompile.svg)
 
-Diagram 2 has no relationships.
+Relationships in diagram 2:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| RuleListCompile | association via `findings` | finding (common/finding) | 0..* |
+
+Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.md).
 
 ## Types
 
@@ -88,6 +94,7 @@ One compile of one rule list: by the host during a load, for a project's list wh
 | `reason` | `CompileReason` | yes |  |
 | `bundle` | `string` | yes | The bundle written, beside the list: relative to the origin's root, or for a project's list relative to the project root, under rules/ |
 | `sha256` | `Sha256` | yes | The SHA-256 of the bundle's bytes |
+| `findings` | `finding[]` | no | The warnings of the write that installed a project's bundle, such as write.recovered for bytes an editor wrote into the bundle it replaced, which name where they are kept. Absent when it gave none |
 
 ## Enums
 

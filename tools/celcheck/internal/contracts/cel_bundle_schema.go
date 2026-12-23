@@ -115,6 +115,9 @@ type RuleListCompile struct {
 	Bundle string `json:"bundle"`
 	// The SHA-256 of the bundle's bytes
 	Sha256 Sha256 `json:"sha256"`
+	// The warnings of the write that installed a project's bundle, such as write.recovered for bytes an
+	// editor wrote into the bundle it replaced, which name where they are kept. Absent when it gave none
+	Findings *[]Finding `json:"findings,omitempty"`
 }
 
 // RuleListKind is cel/bundle.schema.json#/$defs/RuleListKind.

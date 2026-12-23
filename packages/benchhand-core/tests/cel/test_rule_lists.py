@@ -16,6 +16,7 @@ import os
 import re
 import selectors
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -61,7 +62,7 @@ from benchhand_core.project.store import Store, find_store
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.storage import lock as lock_module
-from benchhand_core.storage.lock import hold_store_lock
+from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 from job_support import wait_until
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -1037,33 +1038,57 @@ class TestCompile:
         assert loaded.compiled is not None
         assert (folder / PROJECT_BUNDLE).is_file()
 
-    def test_a_bundle_of_another_source_is_refused(
-        self, tmp_path: Path, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("other", [True, False], ids=["other-source", "this-source"])
+    def test_a_bundle_of_another_source_is_refused(  # noqa: PLR0913 - the fixtures and the case
+        self,
+        tmp_path: Path,
+        project: Project,
+        host: CelHost,
+        monkeypatch: pytest.MonkeyPatch,
+        other: bool,
     ) -> None:
-        bundle = json.dumps(_valid() | {"rule_list": _valid()["rule_list"] | {"source_sha256": "e" * 64}})
-        publish = f"open({str(project.bundle)!r}, 'w').write({bundle!r})"
+        """The tool publishes at ``--out`` a bundle that is valid but for its ``source_sha256``: refused, and
+        with the list's own hash the same bundle is installed, so the hash alone refuses it."""
+        valid = _valid()
+        recorded = "e" * 64 if other else valid["rule_list"]["source_sha256"]
+        bundle = json.dumps(valid | {"rule_list": valid["rule_list"] | {"source_sha256": recorded}})
+        publish = f"open(sys.argv[sys.argv.index('--out') + 1], 'w').write({bundle!r})"
         select(monkeypatch, fake_tool(tmp_path / "tool", publish))
 
-        found = only(refused_load(host, project))
-
-        assert (found.code, found.path) == ("cel.compile.failed", "rules/dispatch.cel.toml")
+        if other:
+            found = only(refused_load(host, project))
+            assert (found.code, found.path) == ("cel.compile.failed", "rules/dispatch.cel.toml")
+            assert not project.bundle.exists()
+        else:
+            loaded = load_bundle(host, project.source, compiler=CountingCompiler())
+            assert loaded.compiled is not None
+            assert project.bundle.read_text(encoding="utf-8") == bundle
 
     @pytest.mark.parametrize("old", [True, False])
     def test_compile_atomic_publish(
         self, tmp_path: Path, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch, old: bool
     ) -> None:
+        """The tool writes half a bundle at ``--out`` and stalls: it is killed, and the project's bundle is the one
+        it held before, or none."""
         if old:
             project.publish(_set(("profile_sha256",), "a" * 64))
         before = project.bundle.read_bytes() if old else None
-        partial = project.bundle.with_name(".dispatch.celbundle.json.partial.tmp")
-        stall = f"os.makedirs({str(partial.parent)!r}, exist_ok=True)\nopen({str(partial)!r}, 'w').write('{{\"profile')\ntime.sleep(60)"
+        stalled = tmp_path / "stalled"
+        stall = f"""
+            out = sys.argv[sys.argv.index('--out') + 1]
+            open(out, 'w').write('{{"profile')
+            open({str(stalled)!r}, 'w').write(out)
+            time.sleep(60)
+        """
         select(monkeypatch, fake_tool(tmp_path / "tool", stall))
-        bound_the_compile_after(monkeypatch, partial)
+        bound_the_compile_after(monkeypatch, stalled)
 
         found = only(refused_load(host, project))
 
         assert found.code == "cel.compile.timeout"
-        assert partial.exists()  # the tool was killed with its half-written file in place
+        assert not Path(stalled.read_text()).is_relative_to(
+            project.root
+        )  # the half bundle was the tool's own
         assert (project.bundle.read_bytes() if project.bundle.exists() else None) == before
 
     def test_compile_destination_outside_root(
@@ -1079,6 +1104,219 @@ class TestCompile:
 
         assert found.code == "cel.path.outside_root"
         assert (sorted(path.name for path in elsewhere.iterdir()), project.snapshot()) == (kept, before)
+
+
+def opened_project(tmp_path: Path) -> tuple[Path, RuleListSource, Opened, Store]:
+    """A project folder with the list under ``rules/``, opened with init, and its store."""
+    folder = tmp_path / "lamp"
+    (folder / "rules").mkdir(parents=True)
+    shutil.copy(FIXTURES / LIST, folder / "rules" / LIST)
+    opened = open_project(folder, init=True)
+    assert isinstance(opened, Opened), opened
+    store = find_store(folder)
+    assert isinstance(store, Store)
+    return folder, RuleListSource(Origin.project, RuleListKind.dispatch, LIST, folder), opened, store
+
+
+def killed_at(point: str, work: Callable[[], object]) -> None:
+    """Run ``work`` in a forked child that stops itself with SIGKILL at the fault point ``point``."""
+    pid = os.fork()
+    if pid == 0:
+
+        def kill(name: str) -> None:
+            if name == point:
+                os.kill(os.getpid(), signal.SIGKILL)
+
+        try:
+            with fault_hook(kill):
+                work()
+        finally:
+            os._exit(1)
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL, status
+
+
+def stale(document: dict[str, Any]) -> None:
+    document["profile_sha256"] = "a" * 64
+
+
+class TestProjectPublish:
+    """The one-path write that installs a project's bundle (ADR-0026; design-v8.7 section 5, One-path writes)."""
+
+    @pytest.mark.parametrize("held", [False, True], ids=["no-bundle", "stale-bundle"])
+    def test_a_list_saved_once_the_write_has_its_plan_publishes_nothing(
+        self, project: Project, host: CelHost, selected: Path, held: bool
+    ) -> None:
+        """The list is checked again inside the write, after its plan is synced and the path classified, before
+        anything moves: a save there is ``write.conflict``, and the bundle, the slots and ``tmp/`` are untouched."""
+        if held:
+            project.publish(stale)
+        before = project.bundle.read_bytes() if held else None
+        saved = project.list_path.read_bytes() + b"# saved by an editor\n"
+
+        def editor(point: str) -> None:
+            if point == "plan.synced":
+                project.list_path.write_bytes(saved)
+
+        with fault_hook(editor):
+            found = only(refused_load(host, project))
+
+        assert (found.code, found.path) == ("write.conflict", f"rules/{LIST}")
+        assert (project.bundle.read_bytes() if project.bundle.exists() else None) == before
+        assert not (project.root / ".benchhand" / "recovered").exists()
+        assert list((project.root / ".benchhand" / "tmp").iterdir()) == []
+
+    @pytest.mark.parametrize("system", [True, False], ids=["system-temp", "none-outside"])
+    def test_a_tmpdir_inside_the_project_is_never_where_the_tool_works(  # noqa: PLR0913 - the fixtures and the case
+        self,
+        tmp_path: Path,
+        project: Project,
+        host: CelHost,
+        celcheck: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        system: bool,
+    ) -> None:
+        """With ``TMPDIR`` inside the project the tool works in a system temporary folder outside it, and with
+        none there the compile is refused, naming ``TMPDIR``; either way nothing is written under ``TMPDIR``."""
+        inner = project.root / "tmp"
+        inner.mkdir()
+        outer = tmp_path / "system"
+        outer.mkdir()
+        worked = tmp_path / "worked"
+        select(
+            monkeypatch,
+            fake_tool(tmp_path / "tool", f"open({str(worked)!r}, 'w').write(os.getcwd())", real=celcheck),
+        )
+        monkeypatch.setenv("TMPDIR", str(inner))
+        monkeypatch.setattr(tempfile, "tempdir", None)
+        monkeypatch.setattr(celcompile, "SYSTEM_TEMP", (str(outer) if system else str(inner),))
+
+        if system:
+            loaded = load_bundle(host, project.source, compiler=CountingCompiler())
+            assert loaded.compiled is not None
+            assert Path(worked.read_text()).is_relative_to(outer)
+        else:
+            found = only(refused_load(host, project))
+            assert (found.code, found.action) == (
+                "cel.compile.failed",
+                "Set TMPDIR to a folder outside the project.",
+            )
+            assert not worked.exists()
+        assert list(inner.iterdir()) == []
+
+    def test_a_bundle_past_its_bound_is_refused_by_name_and_kept(
+        self, project: Project, host: CelHost, selected: Path
+    ) -> None:
+        oversized = b" " * (MAX_ARTIFACT_BYTES + 1)
+        project.bundle.write_bytes(oversized)
+
+        found = only(refused_load(host, project))
+
+        assert (found.code, found.path) == ("cel.limit.exceeded", PROJECT_BUNDLE)
+        assert project.bundle.read_bytes() == oversized
+
+    def test_bytes_an_editor_wrote_into_the_replaced_bundle_are_named_by_the_compile(
+        self, project: Project, host: CelHost, selected: Path
+    ) -> None:
+        """An editor that held the old bundle open writes into it once the new one is installed: the compile
+        succeeds, and its result names the slot that keeps those bytes as ``write.recovered``."""
+        project.publish(stale)
+        held = os.open(project.bundle, os.O_WRONLY | os.O_APPEND)
+
+        def editor(point: str) -> None:
+            if point == "installed":
+                os.write(held, b"\n")
+
+        try:
+            with fault_hook(editor):
+                loaded = load_bundle(host, project.source, compiler=CountingCompiler())
+        finally:
+            os.close(held)
+
+        assert loaded.compiled is not None
+        findings = loaded.compiled.findings or []
+        assert [(finding.code, finding.severity.value) for finding in findings] == [
+            ("write.recovered", "warning")
+        ]
+        [slot] = (project.root / ".benchhand" / "recovered").glob("*/*/dispatch.celbundle.json")
+        assert findings[0].path == slot.relative_to(project.root).as_posix()
+
+    def test_a_folder_an_open_records_after_the_first_look_publishes_under_its_store_lock(
+        self, tmp_path: Path, host: CelHost, selected: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An open records the folder between the compile's first look and its folder lock: the compile looks
+        again under that lock and takes the project's store lock too, so the write holds the lock another step
+        of the project would take."""
+        folder = tmp_path / "lamp"
+        (folder / "rules").mkdir(parents=True)
+        shutil.copy(FIXTURES / LIST, folder / "rules" / LIST)
+        source = RuleListSource(Origin.project, RuleListKind.dispatch, LIST, folder)
+        first_look = celcompile.inspect_project
+        opened: list[Opened] = []
+
+        def look(root: Path) -> Any:
+            seen = first_look(root)
+            if not opened:
+                recorded = open_project(folder, init=True)
+                assert isinstance(recorded, Opened), recorded
+                opened.append(recorded)
+            return seen
+
+        monkeypatch.setattr(celcompile, "inspect_project", look)
+        monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.2)
+        busy: list[bool] = []
+
+        def probe(point: str) -> None:
+            if point != "plan.synced" or not opened:  # the open's own write of benchhand.toml comes first
+                return
+            store = find_store(folder)
+            assert isinstance(store, Store)
+            try:
+                with hold_store_lock(store.common_dir, opened[0].project_id):
+                    busy.append(False)
+            except StorageBusyError:
+                busy.append(True)
+
+        with fault_hook(probe):
+            loaded = load_bundle(host, source, compiler=CountingCompiler())
+
+        assert loaded.compiled is not None
+        assert busy == [True]
+
+    def test_a_project_whose_write_is_pending_recovery_publishes_nothing(
+        self, tmp_path: Path, host: CelHost, selected: Path
+    ) -> None:
+        """An inspection that finds a recorded project it can't name, here a ``benchhand.toml`` a write left
+        displaced, refuses the publish with its finding rather than fall back to the folder lock."""
+        folder, source, _, _ = opened_project(tmp_path)
+        (folder / "benchhand.toml").unlink()
+
+        with pytest.raises(BundleRefused) as raised:
+            load_bundle(host, source, compiler=CountingCompiler())
+
+        assert [finding.code for finding in raised.value.findings] == ["project.pending_recovery"]
+        assert not (folder / PROJECT_BUNDLE).exists()
+
+    @pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
+    def test_a_compile_killed_after_displacing_the_bundle_has_it_back_on_the_next_open(
+        self, tmp_path: Path, host: CelHost, selected: Path
+    ) -> None:
+        """A kill after the old bundle moved into its slot and before the new one is installed leaves the path
+        empty; the next open of the project puts the old bundle back (recover on open)."""
+        folder, source, _, _ = opened_project(tmp_path)
+        bundle = folder / PROJECT_BUNDLE
+        document = _valid()
+        stale(document)
+        _write(bundle, document)
+        old = bundle.read_bytes()
+
+        killed_at("displaced", lambda: load_bundle(host, source, compiler=CountingCompiler()))
+        assert not bundle.exists()
+
+        reopened = open_project(folder)
+
+        assert isinstance(reopened, Opened), reopened
+        assert bundle.read_bytes() == old
 
 
 class TestCompileFailures:

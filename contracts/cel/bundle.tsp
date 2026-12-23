@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
+import "../common/finding.tsp";
 import "../flow/rules.tsp";
 import "../provider/protocol.tsp";
 import "./profile.tsp";
@@ -110,6 +111,9 @@ model RuleListCompile {
 
   /** The SHA-256 of the bundle's bytes */
   sha256: Provider.Protocol.Sha256;
+
+  /** The warnings of the write that installed a project's bundle, such as write.recovered for bytes an editor wrote into the bundle it replaced, which name where they are kept. Absent when it gave none */
+  findings?: Common.Finding.Finding[];
 }
 
 /** Base64 bytes, standard alphabet with padding. TypeSpec's bytes would publish the same schema, but an example can't give a bytes value */

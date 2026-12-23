@@ -179,6 +179,7 @@ Type: object
 | `reason` | [`CompileReason`](#compilereason) | yes |  |
 | `bundle` | string | yes | The bundle written, beside the list: relative to the origin's root, or for a project's list relative to the project root, under rules/ `pattern: "^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celbundle\\.json$"`, `not: {"pattern": "[\\u0000-\\u001f\\u007f]"}` |
 | `sha256` | [`Sha256`](../provider/protocol.md#sha256) | yes | The SHA-256 of the bundle's bytes |
+| `findings` | array of [`finding.schema.json`](../common/finding.md) | no | The warnings of the write that installed a project's bundle, such as write.recovered for bytes an editor wrote into the bundle it replaced, which name where they are kept. Absent when it gave none |
 
 No other properties are allowed.
 

@@ -182,8 +182,17 @@ def test_a_path_outside_rules_refuses(project: Path, host: CelHost, path: str) -
         (b"[rules.fidelity\n", "save.invalid"),
         (b"\xff\n", "save.invalid"),
         (b"#" * (TOML_CAP_BYTES + 1), "record.too_large"),
+        (b"", "record.empty"),
     ],
-    ids=["path-not-text", "path-not-a-list", "entry-not-a-table", "not-toml", "not-utf8", "past-the-cap"],
+    ids=[
+        "path-not-text",
+        "path-not-a-list",
+        "entry-not-a-table",
+        "not-toml",
+        "not-utf8",
+        "past-the-cap",
+        "empty",
+    ],
 )
 def test_a_flow_toml_the_flow_loader_refuses_gives_its_findings_before_any_list(
     project: Path, host: CelHost, flow: bytes, code: str
