@@ -9,7 +9,9 @@ lib3mf and trimesh read its files back.
 A part with a rotation gets an STL turned by it and a 3MF that keeps the mesh and carries the rotation as its build
 item's transform, and both read back as a pass. Then C-12's cases, each a generated file changed in one way, each
 failing by the field it breaks; pairs exported from a wrong shape, which agree with each other and fail against the
-intended STEP; a 3MF whose transform is a little off; the readback's limits; a part exported in one format, which
+intended STEP, among them a bore left out and a plate's holes turned, whose volume, centre and bounds agree, and a
+filled hole beside a distant body; a 3MF whose transform is a little off; the readback's limits and its bounded
+comparison; a part far from the origin, turned; a part exported in one format, which
 earns no readback; and a Linux arm64 host, where build123d's ``py-lib3mf`` is installed and the readback is unknown
 and never a pass. The cases that read files back with lib3mf don't run on Linux arm64, which has no lib3mf; the
 arm64 workflow runs the module there (``.github/workflows/print-oracles.yml``)."""
@@ -29,13 +31,13 @@ from typing import Any
 
 import pytest
 from benchhand_contracts.models.project.part_schema import PartFile
-from benchhand_contracts.models.provider.protocol_schema import KernelExportOutput
+from benchhand_contracts.models.provider.protocol_schema import KernelExportOutput, KernelPrintReadback
 from benchhand_core.process.fdm import FdmPlugin
 from benchhand_core.process.fdm import readback as fdm_readback
 from benchhand_core.process.plugin import Part
 from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
 from benchhand_core.providers.manifests import load_manifest
-from benchhand_kernel import export, mesh, print_readback, rotation, step, threemf
+from benchhand_kernel import export, mesh, print_readback, print_shapes, rotation, step, threemf
 from OCP.BRep import BRep_Builder
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
@@ -119,6 +121,32 @@ def turned_ell() -> Any:
     trsf = gp_Trsf()
     trsf.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 1.5707963267948966)
     return moved(ell(), trsf)
+
+
+def bored_cylinder() -> Any:
+    """A cylinder 20 mm across and 20 mm high with a through bore 1 mm across on its axis: a mesh without the bore
+    is within its curved area's volume allowance, and has its centre and bounds."""
+    return BRepAlgoAPI_Cut(cylinder(10.0, 20.0), cylinder(0.5, 22.0, (0.0, 0.0, -1.0))).Shape()
+
+
+def two_holed_plate() -> Any:
+    """A 60 by 60 by 2 mm plate centred on the z axis with two 10 mm square through holes at x = ±15 mm."""
+    holes = [box((10.0, 10.0, 4.0), (x, -5.0, -1.0)) for x in (-20.0, 10.0)]
+    return BRepAlgoAPI_Cut(
+        BRepAlgoAPI_Cut(box((60.0, 60.0, 2.0), (-30.0, -30.0, 0.0)), holes[0]).Shape(), holes[1]
+    ).Shape()
+
+
+def quarter_turned(shape: Any) -> Any:
+    """``shape`` turned a quarter about the z axis before it is placed."""
+    trsf = gp_Trsf()
+    trsf.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 1.5707963267948966)
+    return moved(shape, trsf)
+
+
+def distant_box() -> Any:
+    """A 5 by 5 by 4 mm box at x = 50,000 mm, its corners whole numbers."""
+    return box((5.0, 5.0, 4.0), (50_000.0, 0.0, 0.0))
 
 
 def prepared(
@@ -272,7 +300,7 @@ CASES: dict[str, tuple[Callable[[bytes, bytes], tuple[bytes, bytes]], list[str]]
     ),
     "an STL with one face removed": (
         lambda stl, package: (_stl_edited(stl, lambda v, t: (v, t[1:])), package),
-        ["stl.closed", "stl.triangles"],
+        ["stl.closed", "stl.bodies", "stl.triangles"],
     ),
     "an STL with one face flipped": (
         lambda stl, package: (_stl_edited(stl, lambda v, t: (v, [t[0][::-1], *t[1:]])), package),
@@ -357,6 +385,15 @@ WRONG: dict[str, tuple[Callable[[], Any], Callable[[], Any]]] = {
     ),
     "the L mirrored before it is placed": (ell, mirrored_ell),
     "the L turned before it is placed": (ell, turned_ell),
+    "a 1 mm bore left out of a 20 mm cylinder": (bored_cylinder, lambda: cylinder(10.0, 20.0)),
+    "a plate with two holes turned a quarter about its centre": (
+        two_holed_plate,
+        lambda: quarter_turned(two_holed_plate()),
+    ),
+    "the plate's hole filled beside a distant box": (
+        lambda: compound(holed_plate(), distant_box()),
+        lambda: compound(plate(), distant_box()),
+    ),
 }
 
 
@@ -379,7 +416,17 @@ def test_a_pair_made_from_a_wrong_shape_agrees_with_itself_and_fails_against_the
 @needs_oracle
 @pytest.mark.parametrize(
     "case",
-    ["the plate with its hole", "the plate and a separate body", "a thin plate", "the L", "a 10 mm cylinder"],
+    [
+        "the plate with its hole",
+        "the plate and a separate body",
+        "a thin plate",
+        "the L",
+        "a 10 mm cylinder",
+        "a 20 mm cylinder with its bore",
+        "a plate with two holes",
+        "a cylinder turned about its own axis",
+        "the plate with its hole beside a distant box",
+    ],
 )
 def test_the_intended_shapes_and_a_real_cylinder_read_back_as_a_pass(
     case: str, exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]]
@@ -392,9 +439,54 @@ def test_the_intended_shapes_and_a_real_cylinder_read_back_as_a_pass(
         "a thin plate": lambda: box((100.0, 100.0, 0.05)),
         "the L": ell,
         "a 10 mm cylinder": lambda: cylinder(5.0, 10.0),
+        "a 20 mm cylinder with its bore": bored_cylinder,
+        "a plate with two holes": two_holed_plate,
+        "a cylinder turned about its own axis": lambda: quarter_turned(cylinder(5.0, 10.0)),
+        "the plate with its hole beside a distant box": lambda: compound(holed_plate(), distant_box()),
     }[case]()
     _, _, result = exporter(shape)
     assert result["output"]["readback"] == [PASS]
+
+
+@needs_oracle
+def test_a_distant_body_widens_no_other_bodys_allowance_so_a_filled_hole_beside_it_fails_on_its_volume(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
+) -> None:
+    """Filling the plate's hole adds 157 mm3 and keeps its centre and bounds. A box at x = 50,000 mm rounds to about
+    0.01 mm in the files' 32-bit floats; taken for the plate too, that would admit 214 mm3. Each shell takes its own,
+    so the 3MF's whole volume fails as well as each file's bodies."""
+    stl, package, _ = exporter(compound(plate(), distant_box()))
+    found = print_readback.read_back(PN, stl, package, expected(compound(holed_plate(), distant_box())))
+    assert found["status"] == "fail"
+    assert {"3mf.volume", "3mf.bodies", "stl.bodies"} <= {each["field"] for each in found["failures"]}
+
+
+@needs_oracle
+def test_a_pair_the_bounded_comparison_cant_judge_is_unknown_with_not_compared_and_never_a_pass(
+    turned: tuple[bytes, bytes, dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Past the comparison's work, the files' bodies can't be held to the STEP in space, so the readback is unknown,
+    and ``fdm.print_readback`` with it."""
+    monkeypatch.setattr(print_shapes, "MAX_WORK", 0)
+    found = print_readback.read_back(PN, turned[0], turned[1], expected())
+    assert found == {"pn": PN, "status": "unknown", "failures": [], "reason": "readback.not_compared"}
+    result = fdm_readback.print_readback(PN, [KernelPrintReadback.model_validate(found)])
+    assert (result.status.value, result.reason) == ("unknown", "readback.not_compared")
+
+
+@needs_oracle
+def test_a_part_far_from_the_origin_turned_45_degrees_is_written_and_its_readback_keeps_its_0_001_mm(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
+) -> None:
+    """A corner at x = 50,000 mm turned 45° about z lands at x = 35355.35 mm, which a binary STL stores as
+    35355.3515625. The export holds the STL to the 3MF by the 32-bit floats the STL can hold, so it writes both
+    files; the readback keeps its 0.001 mm between the STL and the placed 3MF, so it fails there and never passes."""
+    _, _, result = exporter(box((10.0, 20.0, 30.0), (50_000.0, 0.0, 0.0)), {"axis": [0, 0, 1], "deg": 45})
+    assert result["coverage"] == {"status": "pass"}
+    assert sorted(each["format"] for each in result["output"]["files"]) == ["3mf", "stl"]
+    (found,) = result["output"]["readback"]
+    assert found["status"] == "fail"
+    assert [each["field"] for each in found["failures"]] == ["stl.bounds", "stl.triangles"]
 
 
 @needs_oracle

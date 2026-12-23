@@ -16,8 +16,8 @@ its verified bytes, tessellates it once, and writes from that one mesh:
   were. The record's finish isn't in the request, so no finish change can reach a file (FR-032).
 
 Whichever formats are asked for, both are made, read back and held against each other: the triangles of the 3MF as
-``threemf.read`` gives them, placed by its build item's transform, and those of the STL as ``mesh.read_stl`` gives
-them must be the same, or the export fails with ``kernel.export_failed`` and writes nothing. A part with a
+``threemf.read`` gives them, placed by its build item's transform and held as the 32-bit floats a binary STL stores,
+and those of the STL as ``mesh.read_stl`` gives them must be the same, or the export fails with ``kernel.export_failed`` and writes nothing. A part with a
 ``rotation``, its print orientation (M3.20a), has its STL's corners turned by it about the origin, and its 3MF keeps
 the mesh as modelled with the rotation as its build item's transform (``benchhand_kernel.rotation``). A part
 asked for in both formats has its files then read back by lib3mf and trimesh, each against the request's STEP
@@ -54,7 +54,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import glb, mesh, print_bodies, print_readback, rotation, threemf
+from benchhand_kernel import glb, mesh, print_bodies, print_readback, print_shapes, rotation, threemf
 from benchhand_kernel.inspection import Parts, Refusal, scratch
 
 EXPORT_FAILED = "kernel.export_failed"
@@ -185,6 +185,14 @@ def _placed_mesh(package: bytes) -> Mesh:
     return [(x + dx, y + dy, z + dz) for x, y, z in turned], list(written.triangles)
 
 
+def _as_stl(meshed: Mesh) -> Mesh:
+    """``meshed`` with each corner at the 32-bit floats a binary STL stores it as. The STL is held to the 3MF by
+    what it can hold: a corner 35 m from the origin is a 32-bit float up to 0.002 mm from its number."""
+    vertices, triangles = meshed
+    corner = struct.Struct("<3f")
+    return [corner.unpack(corner.pack(*each)) for each in vertices], triangles
+
+
 def _columns(numbers: Sequence[float]) -> rotation.Matrix:
     """The rotation whose columns are the rows of a 3MF transform."""
     a, b, c = ((numbers[row], numbers[row + 3], numbers[row + 6]) for row in range(3))
@@ -204,9 +212,14 @@ def _turn_of(pn: str, declared: Mapping[str, Any]) -> rotation.Matrix:
 
 def readback_expected(shape: Any, turn: rotation.Matrix) -> print_readback.Expected:
     """What the part's print files must hold, from the request's STEP and not from the files: the rotation as the
-    export writes it, at six decimals, each shell of the B-rep, and the deflection the part is meshed at."""
+    export writes it, at six decimals, each shell of the B-rep and its reference mesh, and the deflection the part is
+    meshed at."""
+    deflection = glb.deflection_mm(shape)
     return print_readback.Expected(
-        rotation.rounded(turn), print_bodies.step_bodies(shape), glb.deflection_mm(shape)
+        rotation.rounded(turn),
+        print_bodies.step_bodies(shape),
+        print_shapes.references(shape, deflection),
+        deflection,
     )
 
 
@@ -233,7 +246,7 @@ def _both(pn: str, meshed: Mesh, declared: Mapping[str, Any], turn: rotation.Mat
             color=declared.get("colour"),
             transform=rotation.transform_numbers(written),
         )
-        difference = mesh.same_triangles(_placed_mesh(package), mesh.read_stl(stl))
+        difference = mesh.same_triangles(_as_stl(_placed_mesh(package)), mesh.read_stl(stl))
     except (threemf.ThreeMFError, mesh.MeshError) as failure:
         raise Refusal(EXPORT_FAILED, f"the 3MF of {pn} can't be written: {failure}") from None
     if difference is not None:

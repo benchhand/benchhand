@@ -16,12 +16,12 @@ opens both again: lib3mf reads the 3MF, trimesh the STL. Each field found wrong 
   within ``TRANSFORM_TOLERANCE`` an entry, with no shift;
 - ``3mf.volume``: the mesh's volume is farther from the STEP's than ``print_bodies.volume_tolerance`` allows;
 - ``3mf.bodies``: the mesh, as modelled, doesn't hold the STEP's shells, each with its volume, centre and bounds
-  (``print_bodies``);
+  (``print_bodies``) and each within reach of its shell's surface, both ways (``print_shapes``);
 - ``stl.read``: the STL isn't the binary STL the export writes, it is past the ``Limits``, a corner isn't a finite
   number, or trimesh can't read a mesh from it;
 - ``stl.closed``, ``stl.winding``, ``stl.degenerate``: the STL is open, wound inconsistently, or has a face of no area;
 - ``stl.volume``: the STL's signed volume isn't positive, so its faces are wound inward;
-- ``stl.bodies``: the STL, turned back by the part's rotation, doesn't hold the STEP's shells;
+- ``stl.bodies``: the STL, turned back by the part's rotation, doesn't hold the STEP's shells, as for the 3MF;
 - ``stl.bounds``: a side of its bounding box is more than ``BOUNDS_TOLERANCE_MM`` from that of the 3MF mesh placed
   by the transform the 3MF carries;
 - ``stl.triangles``: the STL and that placed 3MF mesh don't hold the same triangles (spec 016 FR-033).
@@ -33,7 +33,9 @@ the STL.
 The oracles. lib3mf is the official ``lib3mf`` distribution; Linux arm64 has no wheel of it, and build123d installs
 ``py-lib3mf`` there, which has a module of the same name and another interface. So on Linux arm64, or wherever the
 ``lib3mf`` or ``trimesh`` distribution isn't installed or doesn't load, the readback is ``unknown`` with
-``readback.oracle_missing`` and no failure, and the files are still written: never a pass."""
+``readback.oracle_missing`` and no failure, and the files are still written: never a pass. A file with no failure whose
+bodies the bounded comparison can't judge (``print_shapes.NotCompared``) is ``unknown`` with
+``readback.not_compared``."""
 
 from __future__ import annotations
 
@@ -47,10 +49,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from benchhand_kernel import mesh, print_bodies
+from benchhand_kernel import mesh, print_bodies, print_shapes
 from benchhand_kernel.rotation import Matrix
 
 ORACLE_MISSING = "readback.oracle_missing"
+NOT_COMPARED = print_shapes.NOT_COMPARED
+"""The reason of a readback whose bodies the bounded comparison couldn't judge, and the field of that row until the
+readback's row is made: never a field of a ``KernelPrintReadback``."""
 ORACLES = ("lib3mf", "trimesh")
 """The distributions the readback needs, by their own names, not their modules'."""
 TRANSFORM_TOLERANCE = 1e-7
@@ -68,7 +73,10 @@ Failure = tuple[str, str]
 class Limits:
     """The most the readback reads [E]: the bytes of each file and what the 3MF unpacks to (1 GiB, the bound on a
     provider's file), the 3MF's entries and build items, the triangles and corners of a mesh, and the bodies one is
-    split into. A file past one fails on its read field, so nothing past them is allocated."""
+    split into. A file past one fails on its field. The bytes and what the 3MF unpacks to are checked before lib3mf
+    parses it, and the STL's size, triangle count and corners before trimesh reads it. lib3mf then builds its whole
+    model, the native parser's own allocation, bounded only by those bytes; its build items and the mesh's triangles
+    and corners are checked before the readback copies a corner. The bodies are counted before any is measured."""
 
     file_bytes: int = 1 << 30
     unpacked_bytes: int = 1 << 30
@@ -84,19 +92,12 @@ LIMITS = Limits()
 @dataclass(frozen=True)
 class Expected:
     """What the part's files must hold: the ``rotation`` as the export writes it (``rotation.rounded``), the STEP's
-    shells, and the deflection the export meshed it at."""
+    shells, the reference mesh of each, in the same order, and the deflection the export meshed it at."""
 
     rotation: Matrix
     bodies: tuple[print_bodies.Body, ...]
+    references: tuple[print_shapes.Reference, ...]
     deflection_mm: float
-
-    @property
-    def whole(self) -> print_bodies.Body:
-        """The STEP as one body: its volume and areas summed, for the 3MF's whole volume."""
-        total = sum(each.volume_mm3 for each in self.bodies)
-        area = sum(each.area_mm2 for each in self.bodies)
-        curved = sum(each.curved_area_mm2 for each in self.bodies)
-        return print_bodies.Body(total, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), area, curved)
 
 
 class _Unreadable(Exception):
@@ -212,24 +213,33 @@ def _model_checks(model: Any, lib3mf: Any, limits: Limits) -> tuple[list[Failure
 
 
 def _bodies_failure(
-    field: str, pieces: Sequence[print_bodies.Body], expected: Expected, limits: Limits
+    field: str, vertices: Any, faces: Any, expected: Expected, limits: Limits
 ) -> Failure | None:
-    """The failure of a file whose mesh, as modelled, doesn't hold the STEP's shells."""
-    if len(pieces) > limits.bodies:
-        return (field, f"the file holds {len(pieces)} bodies, past the readback's {limits.bodies}")
-    difference = print_bodies.mismatch(expected.bodies, pieces, expected.deflection_mm)
+    """The failure of a file whose mesh, as modelled, doesn't hold the STEP's shells, by their figures or in space;
+    a ``NOT_COMPARED`` row when the bounded comparison can't judge them."""
+    pieces = print_bodies.mesh_bodies(vertices, faces, limits.bodies)
+    if isinstance(pieces, int):
+        return (field, f"the file holds {pieces} bodies, past the readback's {limits.bodies}")
+    difference, pairs = print_bodies.pair_up(expected.bodies, pieces.bodies, expected.deflection_mm)
+    if difference is None:
+        held = [
+            print_shapes.Pair(expected.bodies[shell], expected.references[shell], pieces.corners_of(piece))
+            for shell, piece in pairs
+        ]
+        try:
+            difference = print_shapes.apart(held, expected.deflection_mm)
+        except print_shapes.NotCompared as doubt:
+            return (NOT_COMPARED, f"{field}: {doubt}")
     return None if difference is None else (field, f"the file isn't the STEP's geometry: {difference}")
 
 
-def _volume_failure(pieces: Sequence[print_bodies.Body], expected: Expected) -> Failure | None:
-    whole = expected.whole
-    volume = sum(each.volume_mm3 for each in pieces)
-    tolerance = print_bodies.volume_tolerance(
-        whole, expected.deflection_mm, print_bodies.quantum(expected.bodies)
-    )
-    if abs(volume - whole.volume_mm3) <= tolerance:  # NaN is never within it
+def _volume_failure(vertices: Any, faces: Any, expected: Expected) -> Failure | None:
+    volume = print_bodies.signed_volume(vertices, faces)
+    step = sum(each.volume_mm3 for each in expected.bodies)
+    tolerance = print_bodies.whole_tolerance(expected.bodies, expected.deflection_mm)
+    if abs(volume - step) <= tolerance:  # NaN is never within it
         return None
-    return ("3mf.volume", f"the 3MF's volume is {volume:.6g} mm3 and the STEP's {whole.volume_mm3:.6g} mm3")
+    return ("3mf.volume", f"the 3MF's volume is {volume:.6g} mm3 and the STEP's {step:.6g} mm3")
 
 
 def _read_model(
@@ -261,11 +271,11 @@ def _read_3mf(
         vertices, faces = _mesh_of(model, item, limits)
     except (_Unreadable, oracles[0].ELib3MFException) as failure:
         return [("3mf.read", f"lib3mf can't read the 3MF's mesh: {failure}")], None
-    written, pieces = _transform(item), print_bodies.mesh_bodies(vertices, faces)
+    written = _transform(item)
     found = [
         _transform_failure(written, expected.rotation),
-        _volume_failure(pieces, expected),
-        _bodies_failure("3mf.bodies", pieces, expected, limits),
+        _volume_failure(vertices, faces, expected),
+        _bodies_failure("3mf.bodies", vertices, faces, expected, limits),
     ]
     failures += [each for each in found if each is not None]
     if not numpy.isfinite(written).all():
@@ -352,8 +362,7 @@ def _read_stl(
         found = _load_stl(stl, trimesh, limits)
     except _Unreadable as failure:
         return [("stl.read", str(failure))]
-    pieces = print_bodies.mesh_bodies(_unplaced(found, expected), _faces(found))
-    bodies = _bodies_failure("stl.bodies", pieces, expected, limits)
+    bodies = _bodies_failure("stl.bodies", _unplaced(found, expected), _faces(found), expected, limits)
     failures = _stl_shape(found) + ([bodies] if bodies is not None else [])
     return failures + (_against_3mf(found, placed) if placed is not None else [])
 
@@ -365,12 +374,17 @@ def _faces(found: Any) -> Any:
     return numpy.asarray(found.faces, dtype=int)
 
 
-def _row(pn: str, failures: Sequence[Failure]) -> dict[str, Any]:
-    return {
+def _row(pn: str, found: Sequence[Failure]) -> dict[str, Any]:
+    """A fail with each field found wrong; else unknown when a file's bodies couldn't be judged; else a pass."""
+    failures = [each for each in found if each[0] != NOT_COMPARED]
+    row: dict[str, Any] = {
         "pn": pn,
         "status": "fail" if failures else "pass",
         "failures": [{"field": field, "message": message[:MESSAGE_CHARS]} for field, message in failures],
     }
+    if not failures and len(found) > len(failures):
+        row.update(status="unknown", reason=NOT_COMPARED)
+    return row
 
 
 def missing(pn: str) -> dict[str, Any]:

@@ -1067,7 +1067,7 @@ export interface KernelReadbackFailure {
   message: string;
 }
 /**
- * One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL, and each file is held against the request's STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64). A `pass` with a `reason` is no pass
+ * One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL, and each file is held against the request's STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code: `readback.oracle_missing` when an oracle isn't installed, as on Linux arm64, or `readback.not_compared` when the files' bodies are past the bounded comparison with the STEP's shells. A `pass` with a `reason` is no pass
  */
 export interface KernelPrintReadback {
   pn: KernelPartNumber;

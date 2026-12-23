@@ -52,6 +52,7 @@ CODES: Mapping[str, str] = {
     "process.unsupported": "a made part's process has no plugin, so its process checks are unknown",
     "readback.inconsistent": "a kernel's print-file readback for a part contradicts itself, such as a pass that lists a failure or gives a reason, a fail that lists none, or two readbacks of one part, so fdm.print_readback is unknown",
     "readback.missing": "no print-file readback came back for a part, as for a part exported in one format only, so fdm.print_readback has nothing to judge and is unknown",
+    "readback.not_compared": "the kernel couldn't hold a part's print files to its STEP in space, as the meshes were past its bounded comparison or the STEP's reference mesh lay beyond its budget, so fdm.print_readback is unknown",
     "readback.oracle_missing": "the kernel host lacks lib3mf or trimesh, the libraries that read print files back, as lib3mf is missing on Linux arm64, so fdm.print_readback is unknown",
     "sweep.clearance_unbounded": "the clearance bound of a joint's sweep reached its floor with neither a collision nor a clear bound on an interval, so its travel isn't certified and the result is unknown",
     "sweep.collision": "a joint's sweep found an unintended overlap at a pose before the end of its range, so the side fails with the travel certified clear up to it",

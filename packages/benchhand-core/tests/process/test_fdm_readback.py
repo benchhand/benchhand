@@ -82,6 +82,8 @@ def test_a_fail_that_also_names_a_reason_still_fails() -> None:
         ([row("unknown", "stl.closed", reason="readback.oracle_missing")], "readback.oracle_missing"),
         ([row("pass"), row("pass")], "readback.inconsistent"),
         ([row("pass"), row("fail", "stl.closed")], "readback.inconsistent"),
+        ([row("unknown", reason="readback.not_compared")], "readback.not_compared"),
+        ([row("pass", reason="readback.not_compared")], "readback.inconsistent"),
     ],
     ids=[
         "no readback",
@@ -95,6 +97,8 @@ def test_a_fail_that_also_names_a_reason_still_fails() -> None:
         "an oracle missing that lists a failure",
         "two passes for the part",
         "a pass and a fail for the part",
+        "bodies the kernel couldn't compare",
+        "a pass that names an uncompared body",
     ],
 )
 def test_a_readback_that_is_absent_or_contradicts_itself_is_unknown_never_a_pass(

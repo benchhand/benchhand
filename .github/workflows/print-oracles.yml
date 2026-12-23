@@ -14,24 +14,13 @@ name: print-oracles
 # - Linux arm64: lib3mf has no wheel, and build123d installs py-lib3mf, whose `lib3mf` module has another interface.
 #   The export must still write both files, with the readback unknown with `readback.oracle_missing`.
 #
-# It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. Hosted
-# macOS capacity is scarce and the environment downloads OCP, so a pull request runs it only when it changes the
-# readback, the export, the kernel's locks or manifests, or this file; the nightly run, a release-candidate tag and a
-# dispatch run it too. `merge_group` takes no path filter, so a queue entry doesn't.
+# It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. It runs
+# on the nightly run, on a release-candidate tag and on a dispatch, never on a pull request or a merge-queue entry:
+# hosted macOS capacity is scarce, and waiting for it held up landing (owner, 2026-12-23: macOS runs nightly and on
+# release only, as macos.yml does). A regression in the readback's oracles shows up in the next nightly run and on the
+# release-candidate tag. On Linux x86-64, ci.yml's heavy tier runs the readback suite (a dispatch, the `ci:heavy` label, the
+# nightly run and a release candidate).
 on:
-  pull_request:
-    paths:
-      - providers/kernel/src/benchhand_kernel/print_readback.py
-      - providers/kernel/src/benchhand_kernel/print_bodies.py
-      - providers/kernel/src/benchhand_kernel/export.py
-      - providers/kernel/src/benchhand_kernel/threemf.py
-      - providers/kernel/src/benchhand_kernel/rotation.py
-      - providers/kernel/tests/kernel/test_print_readback.py
-      - providers/kernel/tests/kernel/test_environment.py
-      - providers/kernel/locks/**
-      - providers/kernel/manifests/**
-      - tools/kernel_env/**
-      - .github/workflows/print-oracles.yml
   schedule:
     - cron: "41 3 * * *"
   push:
@@ -40,7 +29,8 @@ on:
 
 concurrency:
   group: print-oracles-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # One group per ref and event; nothing is cancelled.
+  cancel-in-progress: false
 
 permissions:
   contents: read

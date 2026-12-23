@@ -14,7 +14,8 @@ the export request, and :func:`print_readback` turns the part's readback into th
 - ``pass`` only for one readback of the part that passed with no failure and no reason;
 - ``fail`` for one that failed, naming each field found wrong;
 - ``unknown`` with ``readback.oracle_missing`` on a host without lib3mf, whatever status the row claims short of a
-  failure found, with ``readback.missing`` when the part has no readback (a part exported in one format has none), and
+  failure found, with ``readback.not_compared`` when the kernel couldn't hold the files' bodies to the STEP within
+  its bounded comparison, with ``readback.missing`` when the part has no readback (a part exported in one format has none), and
   with ``readback.inconsistent`` for a readback that contradicts itself, such as a pass with a reason, or a part read
   back twice.
 
@@ -35,6 +36,7 @@ __all__ = [
     "PRINT_READBACK",
     "READBACK_INCONSISTENT",
     "READBACK_MISSING",
+    "READBACK_NOT_COMPARED",
     "READBACK_ORACLE_MISSING",
     "export_rotation",
     "print_readback",
@@ -43,6 +45,7 @@ __all__ = [
 PRINT_READBACK = "fdm.print_readback"
 READBACK_INCONSISTENT = "readback.inconsistent"
 READBACK_MISSING = "readback.missing"
+READBACK_NOT_COMPARED = "readback.not_compared"
 READBACK_ORACLE_MISSING = "readback.oracle_missing"
 
 
@@ -66,6 +69,11 @@ def _step(found: KernelPrintReadback) -> Step:
         return unknown(
             "the kernel host has no lib3mf or trimesh to read the print files back",
             READBACK_ORACLE_MISSING,
+        )
+    if found.reason == READBACK_NOT_COMPARED and found.status is not KernelReadbackStatus.pass_:
+        return unknown(
+            "the kernel couldn't hold the print files' bodies to the STEP within its bounded comparison",
+            READBACK_NOT_COMPARED,
         )
     if found.status is KernelReadbackStatus.unknown:
         return unknown(f"the readback is unknown with {found.reason}", READBACK_MISSING)

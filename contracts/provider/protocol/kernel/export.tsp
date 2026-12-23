@@ -72,7 +72,7 @@ union KernelReadbackField {
   /** The 3MF's volume differs from the STEP's by more than the tolerance */
   "3mf.volume",
 
-  /** The 3MF's mesh, as modelled, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds */
+  /** The 3MF's mesh, as modelled, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds, and each within reach of its shell's surface both ways, at points sampled on each */
   "3mf.bodies",
 
   /** The STL isn't the binary STL the export writes, is past the readback's limits, has a corner that isn't a finite number, or isn't a mesh trimesh reads */
@@ -96,7 +96,7 @@ union KernelReadbackField {
   /** The STL's signed volume isn't positive */
   "stl.volume",
 
-  /** The STL, turned back by the part's rotation, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds */
+  /** The STL, turned back by the part's rotation, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds, and each within reach of its shell's surface both ways, at points sampled on each */
   "stl.bodies",
 }
 
@@ -116,7 +116,7 @@ model KernelReadbackFailure {
   message: string;
 }
 
-/** One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL, and each file is held against the request's STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64). A `pass` with a `reason` is no pass */
+/** One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL, and each file is held against the request's STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code: `readback.oracle_missing` when an oracle isn't installed, as on Linux arm64, or `readback.not_compared` when the files' bodies are past the bounded comparison with the STEP's shells. A `pass` with a `reason` is no pass */
 model KernelPrintReadback {
   pn: KernelPartNumber;
   status: KernelReadbackStatus;

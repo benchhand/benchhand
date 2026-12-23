@@ -1787,7 +1787,7 @@ Variants:
 - `"3mf.build_items"`: The 3MF has other than one build item
 - `"3mf.transform"`: The build item's transform isn't the part's rotation as the export writes it, at six decimals, with no shift
 - `"3mf.volume"`: The 3MF's volume differs from the STEP's by more than the tolerance
-- `"3mf.bodies"`: The 3MF's mesh, as modelled, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds
+- `"3mf.bodies"`: The 3MF's mesh, as modelled, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds, and each within reach of its shell's surface both ways, at points sampled on each
 - `"stl.read"`: The STL isn't the binary STL the export writes, is past the readback's limits, has a corner that isn't a finite number, or isn't a mesh trimesh reads
 - `"stl.closed"`: The STL is open
 - `"stl.winding"`: The STL's faces aren't wound consistently
@@ -1795,7 +1795,7 @@ Variants:
 - `"stl.bounds"`: The STL's bounding box is more than 0.001 mm from that of the 3MF's mesh placed by the transform the 3MF carries
 - `"stl.triangles"`: The STL and the placed 3MF don't hold the same triangles
 - `"stl.volume"`: The STL's signed volume isn't positive
-- `"stl.bodies"`: The STL, turned back by the part's rotation, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds
+- `"stl.bodies"`: The STL, turned back by the part's rotation, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds, and each within reach of its shell's surface both ways, at points sampled on each
 
 ### `KernelReadbackStatus`
 
@@ -1827,7 +1827,7 @@ Example:
 
 ### `KernelPrintReadback`
 
-One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL, and each file is held against the request's STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64). A `pass` with a `reason` is no pass
+One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL, and each file is held against the request's STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code: `readback.oracle_missing` when an oracle isn't installed, as on Linux arm64, or `readback.not_compared` when the files' bodies are past the bounded comparison with the STEP's shells. A `pass` with a `reason` is no pass
 
 Type: object
 

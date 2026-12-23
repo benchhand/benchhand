@@ -8,9 +8,10 @@ M3.20a).
 Two print files that agree with each other can both be wrong, so each one is also held against the part's STEP: the
 geometry the request named, not the files. ``step_bodies`` measures each shell of the STEP's B-rep with OCCT: its
 signed volume (an inner shell's is negative), its centre of mass, its bounding box, its area and the area of its faces
-other than planes. ``mesh_bodies`` splits a mesh into its connected pieces, each one shell, and measures them alike.
-``mismatch`` pairs each STEP shell with one piece of the same volume, centre and bounds, and names the first shell
-that has none, or the piece left over.
+other than planes. ``mesh_bodies`` splits a mesh into its connected pieces, each one shell, and measures them alike,
+once it knows there are no more of them than the readback reads. ``pair_up`` pairs each STEP shell with one piece of
+the same volume, centre and bounds, and names the first shell that has none, or the piece left over; the pairs it
+makes are then held together in space (``print_shapes``), since those figures can agree for another shape.
 
 How far a piece may be from its shell [E]. A mesh lies on its B-rep's planes and within the deflection ``d`` of its
 other faces, so the volume between the two is at most the curved area times ``d``: ``deviation``. A piece's volume
@@ -18,9 +19,11 @@ may differ from its shell's by the larger of ``VOLUME_SHARE`` of the shell's and
 design-v8.7, which a curved part's mesh can miss: a 10 mm cylinder's holds 0.114 % less). Its centre may move by the
 deviation times the shell's diagonal over its volume, and a side of its bounds by ``d`` when the shell has a curved
 face. Every bound also takes ``BOUNDS_TOLERANCE_MM`` and the files' precision, ``quantum``: six decimals, and the
-32-bit floats of the STL and of lib3mf. A plane meshes exactly, so a box's mesh must hold its volume to
-``VOLUME_SHARE`` and its centre and bounds to about 0.001 mm, and a filled hole, a missing or extra solid, a part
-shrunk by 1 %, a part in another unit, or one mirrored or turned before it was placed fails."""
+32-bit floats of the STL and of lib3mf. The precision is each shell's own, from its own extent, so a body far from the
+origin doesn't widen the allowance of a body near it; the whole mesh's volume takes the sum of the shells' own
+(``whole_tolerance``). A plane meshes exactly, so a box's mesh must hold its volume to ``VOLUME_SHARE`` and its
+centre and bounds to about 0.001 mm, and a filled hole, a missing or extra solid, a part shrunk by 1 %, a part in
+another unit, or one mirrored or turned before it was placed fails."""
 
 from __future__ import annotations
 
@@ -122,13 +125,38 @@ def _pieces(vertices: Any, faces: Any) -> tuple[int, Any]:
     return len(used), piece
 
 
-def mesh_bodies(vertices: Any, faces: Any) -> list[Body]:
+@dataclass(frozen=True)
+class Pieces:
+    """A mesh split into its connected pieces: each face's three corners (an m by 3 by 3 array), each face's piece,
+    and each piece's ``Body``."""
+
+    corners: Any
+    piece: Any
+    bodies: list[Body]
+
+    def corners_of(self, index: int) -> Any:
+        """The corners of the faces of piece ``index``, in the mesh's order."""
+        return self.corners[self.piece == index]
+
+
+def signed_volume(vertices: Any, faces: Any) -> float:
+    """The signed volume of the whole mesh, taken from its low corner."""
+    import numpy  # noqa: PLC0415
+
+    near = vertices[faces] - vertices.min(axis=0)
+    return float(numpy.einsum("ij,ij->i", near[:, 0], numpy.cross(near[:, 1], near[:, 2])).sum() / 6)
+
+
+def mesh_bodies(vertices: Any, faces: Any, most: int) -> Pieces | int:
     """Each connected piece of the mesh (``vertices`` an n by 3 array of floats, ``faces`` an m by 3 array of
-    indices): its signed volume, centre of mass and bounds. The integrals are taken from each piece's low corner, so
-    a part far from the origin loses no precision."""
+    indices) with its signed volume, centre of mass and bounds; or, for a mesh of more than ``most`` pieces, their
+    count, before any piece is measured. The integrals are taken from each piece's low corner, so a part far from the
+    origin loses no precision."""
     import numpy  # noqa: PLC0415
 
     count, piece = _pieces(vertices, faces)
+    if count > most:
+        return count
     corners = vertices[faces]
     low = numpy.full((count, 3), numpy.inf)
     high = numpy.full((count, 3), -numpy.inf)
@@ -143,9 +171,10 @@ def mesh_bodies(vertices: Any, faces: Any) -> list[Body]:
     )
     with numpy.errstate(divide="ignore", invalid="ignore"):
         centre = low + moment / 24 / volume[:, None]
-    return [
+    bodies = [
         Body(float(volume[i]), _triple(centre[i]), _triple(low[i]), _triple(high[i])) for i in range(count)
     ]
+    return Pieces(corners, piece, bodies)
 
 
 def _triple(values: Any) -> Vertex:
@@ -153,7 +182,10 @@ def _triple(values: Any) -> Vertex:
 
 
 def quantum(bodies: Sequence[Body]) -> float:
-    """How far a corner of either file may lie from where the export meant it, from rounding alone."""
+    """How far a corner of either file may lie from where the export meant it, from rounding alone, for the corners
+    of ``bodies``: the readback takes it for each shell alone, from that shell's own extent, so a body far away
+    widens no other's allowance. A rotation keeps a corner's distance from the origin, so it holds in either file's
+    frame."""
     reach = max((abs(value) for body in bodies for value in (*body.low, *body.high)), default=0.0)
     return QUANTUM_FLOOR_MM + math.sqrt(3) * reach * FLOAT32_SHARE
 
@@ -169,6 +201,16 @@ def volume_tolerance(body: Body, deflection_mm: float, precision_mm: float) -> f
     and the precision's share."""
     return max(VOLUME_SHARE * abs(body.volume_mm3), body.curved_area_mm2 * deflection_mm) + (
         body.area_mm2 * precision_mm
+    )
+
+
+def whole_tolerance(shells: Sequence[Body], deflection_mm: float) -> float:
+    """How far the whole mesh's volume may be from the STEP's: ``VOLUME_SHARE`` of it or the curved deviation of
+    every shell, the larger, and each shell's area times its own precision."""
+    volume = abs(sum(each.volume_mm3 for each in shells))
+    curved = sum(each.curved_area_mm2 for each in shells)
+    return max(VOLUME_SHARE * volume, curved * deflection_mm) + sum(
+        each.area_mm2 * quantum([each]) for each in shells
     )
 
 
@@ -205,7 +247,8 @@ def _fits(shell: Body, piece: Body, reach: _Reach) -> bool:
     )
 
 
-def _describe(body: Body) -> str:
+def describe(body: Body) -> str:
+    """A body's volume and centre, for a message."""
     centre = ", ".join(f"{value:.6g}" for value in body.centre)
     return f"{body.volume_mm3:.6g} mm3 at ({centre})"
 
@@ -214,18 +257,24 @@ def _count(number: int, one: str, more: str) -> str:
     return f"{number} {one if number == 1 else more}"
 
 
-def mismatch(shells: Sequence[Body], pieces: Sequence[Body], deflection_mm: float) -> str | None:
-    """None when each STEP shell has its own piece of the mesh within reach, and no piece is left over; else a
-    sentence naming the first shell without one, or the count that differs. The largest shells choose first, each
-    the nearest piece that fits."""
+def pair_up(
+    shells: Sequence[Body], pieces: Sequence[Body], deflection_mm: float
+) -> tuple[str | None, list[tuple[int, int]]]:
+    """Each STEP shell's own piece of the mesh within reach, as (shell, piece) indices, with no piece left over;
+    or a sentence naming the first shell without one, or the count that differs. The largest shells choose first,
+    each the nearest piece that fits. Each shell's precision is its own (``quantum``)."""
     if len(pieces) != len(shells):
-        return f"it holds {_count(len(pieces), 'body', 'bodies')} and the STEP {_count(len(shells), 'shell', 'shells')}"
-    precision = quantum(shells)
-    left = list(pieces)
-    for shell in sorted(shells, key=lambda each: -abs(each.volume_mm3)):
-        reach = _reach(shell, deflection_mm, precision)
-        fitting = [each for each in left if _fits(shell, each, reach)]
+        count = f"it holds {_count(len(pieces), 'body', 'bodies')}"
+        return f"{count} and the STEP {_count(len(shells), 'shell', 'shells')}", []
+    left = list(range(len(pieces)))
+    pairs: list[tuple[int, int]] = []
+    for index in sorted(range(len(shells)), key=lambda each: -abs(shells[each].volume_mm3)):
+        shell = shells[index]
+        reach = _reach(shell, deflection_mm, quantum([shell]))
+        fitting = [each for each in left if _fits(shell, pieces[each], reach)]
         if not fitting:
-            return f"no body of it matches the STEP's shell of {_describe(shell)}"
-        left.remove(min(fitting, key=lambda each: math.dist(each.centre, shell.centre)))
-    return None
+            return f"no body of it matches the STEP's shell of {describe(shell)}", pairs
+        chosen = min(fitting, key=lambda each: math.dist(pieces[each].centre, shell.centre))
+        left.remove(chosen)
+        pairs.append((index, chosen))
+    return None, pairs
