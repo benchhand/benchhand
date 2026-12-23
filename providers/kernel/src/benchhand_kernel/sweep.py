@@ -16,21 +16,26 @@
   (in radians) from where it was, ``r`` being the farthest corner of its bounding box from the axis, or half the step
   for a prismatic joint. A pair is certified clear on the interval when its exact distance at both samples exceeds
   that bound. Otherwise the step is halved, only for the pairs not yet certified, down to 1/64 of the first step. At
-  the floor an uncertified pair leaves the interval unbounded. The distance is the exact one between the boundaries
+  the floor an uncertified pair leaves the interval unbounded. The search goes from ``nominal`` outwards: an interval
+  is searched, its middle sample and then its earlier half first, before the sample at its end, so the collision a
+  side reports is the earliest the search reaches. The distance is the exact one between the boundaries
   (``measure.distance``), or the gap of the two bounding boxes where that already exceeds the bound, which is never
   more than it.
 - **Fit regions.** A ``fit`` or ``contact`` interface whose regions all contain the joint's origin touches at every
-  pose by design. Only those regions leave the clearance bound: each region is cut from the occurrence it is stated on,
-  in that occurrence's own frame, so the rest of both occurrences is bounded like any other pair. When the cut fails,
-  the pair has no bound and every interval is unbounded. At a sample, a component inside every region of a qualified
-  fit, to within a rounding of the kernel's bounds, is intended. Unlike ``no_interference`` (M3.3b), a component that
-  reaches a region's face is inside it, not on its boundary: a region is the box of its feature, and the overlap ends at
-  the feature.
-- **Result of a side.** ``fail`` at the first sample (halved ones included) with an unintended overlap, naming the
-  pair, with ``measured`` the last first-step sample up to which every interval is certified clear. ``pass`` when
-  every interval is certified. ``unknown`` otherwise: some interval or pair has no bound. A fixed joint is
-  ``not_applicable``. Nothing is guessed: no interval is certified without a bound, and no overlap is dropped without
-  a region.
+  pose by design. Its regions leave the clearance bound as the sample rule allows and no further: a component the fit
+  doesn't explain reaches outside one of its regions, so it meets what is left of that region's occurrence once the
+  region is cut, in that occurrence's own frame. The fit's bound is each such remainder against the whole of the
+  other occurrence; a remainder with nothing left can't meet it. A pair is certified on an interval when one fit's
+  bound, or with no fit the plain one, clears it. A fit whose cut fails bounds nothing and isn't left out. At a
+  sample, a component inside every region of a qualified fit, to within a rounding of the kernel's bounds, is
+  intended; a component whose world box isn't is read again in the region's own frame. Unlike ``no_interference``
+  (M3.3b), a component that reaches a region's face is inside it, not on its boundary: a region is the box of its
+  feature, and the overlap ends at the feature.
+- **Result of a side.** ``fail`` at the earliest sample the search reaches with an unintended overlap, naming the
+  pair, with ``measured`` the travel from ``nominal`` up to which every interval, halved ones included, is certified
+  clear. ``pass`` when every interval is certified. ``unknown`` otherwise: some interval has no bound. A side with any
+  travel at all has its end sampled and bounded. A fixed joint is ``not_applicable``. Nothing is guessed: no interval
+  is certified without a bound, and no overlap is dropped without a region.
 
 The kernel needs python-fcl and pin for it: the build123d provider has both and the cadquery provider neither."""
 
@@ -111,19 +116,33 @@ class Gap:
     end: float
 
 
+@dataclass(frozen=True)
+class Piece:
+    """One distance a clearance bound takes. With no ``path``, the whole of both occurrences. Otherwise what is left
+    of the occurrence ``path`` once a fit region is cut, in its own frame, against the whole of the other one;
+    ``shape`` is None when nothing is left, which meets nothing."""
+
+    path: str | None = None
+    shape: Any = None
+
+
+WHOLE: Final = (Piece(),)
+"""The bound of a pair with no fit that cuts: the distance of the two occurrences."""
+
+
 @dataclass
 class Pair:
     """A moving occurrence and one that doesn't move with the joint, with the qualified fits that name them. ``rate``
     is how far, in mm, a point of the moving occurrence travels for one unit of the joint's travel at most.
-    ``pieces`` is what each occurrence has left once its fit regions are cut, None for an occurrence with nothing
-    left, or None as a whole for a pair with no fit to cut; ``separable`` is False when a cut failed."""
+    ``bounds`` holds the pair's clearance bounds, one per fit whose regions were cut (``applied``), or the plain one:
+    an interval is certified when every piece of one of them clears it."""
 
     moving: str
     other: str
     rate: float
     fits: tuple[Fit, ...] = ()
-    pieces: tuple[Any, Any] | None = None
-    separable: bool = True
+    bounds: tuple[tuple[Piece, ...], ...] = (WHOLE,)
+    applied: tuple[Fit, ...] = ()
 
 
 def _local(point: Sequence[float], matrix: Sequence[float], who: str) -> Point:
@@ -243,16 +262,15 @@ class Pose:
         """The distance of the two bounding boxes, which never exceeds the distance of what they hold."""
         return float(self.box(pair.moving).Distance(self.box(pair.other)))
 
-    def apart(self, pair: Pair) -> float:
-        """The exact distance of the pair, less its fit regions: inf when one occurrence has nothing left."""
-        if pair.pieces is None:
+    def apart(self, pair: Pair, piece: Piece) -> float:
+        """The exact distance ``piece`` of the pair takes: inf when its remainder has nothing left."""
+        if piece.path is None:
             return measure.distance(self.shape(pair.moving), self.shape(pair.other))
-        shapes = []
-        for path, piece in zip((pair.moving, pair.other), pair.pieces, strict=True):
-            if piece is None:
-                return math.inf
-            shapes.append(self.scene.moved(path, self.matrix(path), piece))
-        return measure.distance(*shapes)
+        if piece.shape is None:
+            return math.inf
+        opposite = pair.other if piece.path == pair.moving else pair.moving
+        cut = self.scene.moved(piece.path, self.matrix(piece.path), piece.shape)
+        return measure.distance(cut, self.shape(opposite))
 
 
 def _within(bounds: tuple[Point, Point], region: Region) -> bool:
@@ -276,47 +294,27 @@ def _inverse(matrix: Sequence[float], who: str) -> Matrix:
     return (*rows, 0.0, 0.0, 0.0, 1.0)
 
 
-class _Frames:
-    """A pair's overlap components read in the frame of each occurrence a fit states a region on. A rotated
-    occurrence's region is a box in its own frame, and a world box round a component says too little of it: the
-    component's tight bounds are those of the overlap taken there. The components are matched by their order, the
-    largest first, and unmatched ones are never read as inside."""
-
-    def __init__(self, pair: Pair, pose: Pose, count: int) -> None:
-        self._pair, self._pose, self._count = pair, pose, count
-        self._found: dict[str, list[measure.Component]] = {}
-
-    def bounds(self, path: str, index: int) -> tuple[Point, Point] | None:
-        if path not in self._found:
-            back = _inverse(self._pose.matrix(path), path)
-            scene, pair, pose = self._pose.scene, self._pair, self._pose
-            one, other = (scene.moved(each, back, pose.shape(each)) for each in (pair.moving, pair.other))
-            self._found[path] = measure.overlap_components(one, other)
-        found = self._found[path]
-        return found[index].bounds if len(found) == self._count else None
-
-    def holds(self, index: int, component: measure.Component, path: str, region: Region) -> bool:
-        """Whether the component lies inside ``region`` of the occurrence ``path``: by its world box, else by its
-        bounds in that occurrence's frame."""
-        if _inside(component.bounds, region, self._pose.matrix(path), path):
-            return True
-        local = self.bounds(path, index)
-        return local is not None and _within(local, region)
-
-
-def _explained(index: int, component: measure.Component, pair: Pair, frames: _Frames) -> bool:
-    """Whether a qualified fit of the pair explains the component: it lies inside every region the fit states."""
-    return any(
-        all(frames.holds(index, component, path, region) for path, region in fit.regions) for fit in pair.fits
-    )
+def _holds(component: measure.Component, pose: Pose, path: str, region: Region) -> bool:
+    """Whether the component lies inside ``region`` of the occurrence ``path``: by its world box, else by the tight
+    bounds of the component itself taken back to that occurrence's frame. A rotated occurrence's region is a box in
+    its own frame, and a world box round a component says too little of it."""
+    matrix = pose.matrix(path)
+    if _inside(component.bounds, region, matrix, path):
+        return True
+    if component.solid is None:
+        return False
+    back = pose.scene.moved(path, _inverse(matrix, path), component.solid)
+    return _within(measure.bounds_of(back), region)
 
 
 def _loose(pair: Pair, pose: Pose, found: Sequence[measure.Component]) -> list[measure.Component]:
-    """The components of ``found`` that no qualified fit of the pair explains."""
-    if not pair.fits:
-        return list(found)
-    frames = _Frames(pair, pose, len(found))
-    return [each for index, each in enumerate(found) if not _explained(index, each, pair, frames)]
+    """The components of ``found`` that no qualified fit of the pair explains: none lies inside every region the fit
+    states."""
+    return [
+        each
+        for each in found
+        if not any(all(_holds(each, pose, path, region) for path, region in fit.regions) for fit in pair.fits)
+    ]
 
 
 @dataclass(frozen=True)
@@ -353,12 +351,17 @@ class Joint:
 
 @dataclass
 class Outcome:
-    """What a side's sweep found: a collision, or the uncertified intervals, and how far it was certified."""
+    """What a side's sweep found: a collision, or the uncertified intervals, and the travel from nominal up to which
+    every interval is certified."""
 
     certified: float = 0.0
     hit: Hit | None = None
     gaps: list[Gap] = field(default_factory=list)
-    unbounded: bool = False
+
+    def clear(self, start: float, end: float) -> None:
+        """Record ``start`` to ``end`` certified: the certified travel grows when it reaches ``start``."""
+        if self.certified == start:
+            self.certified = end
 
 
 @dataclass(frozen=True)
@@ -385,10 +388,9 @@ class Side:
             self.joint.nominal - self.joint.low if side == "low" else self.joint.high - self.joint.nominal
         )
         self.pairs = list(pairs)
-        self.bounded = [each for each in pairs if each.separable]
         self.samples = 0
         self._poses: dict[float, Pose] = {}
-        self._apart: dict[tuple[float, str, str], float] = {}
+        self._apart: dict[tuple[float, str, str, int, int], float] = {}
         self._fcl = collision.CollisionModel(self.scene.shape_of)
 
     def pose(self, travel: float) -> Pose:
@@ -399,10 +401,9 @@ class Side:
         return self._poses[travel]
 
     def stops(self) -> list[float]:
-        """The first-step samples: every whole step from nominal, then the end."""
-        whole = list(range(int(math.floor(self.travel + 1e-9)) + 1))
-        stops = [float(each) * STEP for each in whole]
-        if self.travel - stops[-1] > 1e-9:
+        """The first-step samples: every whole step from nominal, then the end whenever it lies past the last."""
+        stops = [float(each) * STEP for each in range(int(math.floor(self.travel / STEP)) + 1)]
+        if self.travel > stops[-1]:
             stops.append(self.travel)
         return stops
 
@@ -422,53 +423,56 @@ class Side:
         one, other = ((self.scene.pn[path], pose.matrix(path)) for path in (pair.moving, pair.other))
         return self._fcl.mesh_distance(one, other)
 
-    def _far(self, pair: Pair, travel: float, bound: float) -> bool:
-        """Whether the pair's distance at ``travel`` exceeds ``bound``: by the boxes' gap when that does, else exactly."""
-        pose = self.pose(travel)
-        if pose.gap(pair) - CLEAR_SLACK_MM > bound:
-            return True
-        key = (travel, pair.moving, pair.other)
-        if key not in self._apart:
-            self._apart[key] = pose.apart(pair)
-        return self._apart[key] - CLEAR_SLACK_MM > bound
+    def _far(self, pair: Pair, key: tuple[int, int], travel: float, bound: float) -> bool:
+        """Whether the piece ``key`` of the pair's bounds is farther than ``bound`` at ``travel``."""
+        cached = (travel, pair.moving, pair.other, *key)
+        if cached not in self._apart:
+            self._apart[cached] = self.pose(travel).apart(pair, pair.bounds[key[0]][key[1]])
+        return self._apart[cached] - CLEAR_SLACK_MM > bound
 
     def cleared(self, pair: Pair, start: float, end: float) -> bool:
-        """Whether no pose from ``start`` to ``end`` can bring the pair into contact."""
+        """Whether no pose from ``start`` to ``end`` can bring the pair into an unintended overlap: the boxes are
+        apart by more than the bound at both ends, or every piece of one of the pair's bounds is."""
         bound = pair.rate * (end - start) / 2
-        return self._far(pair, start, bound) and self._far(pair, end, bound)
+        if all(self.pose(each).gap(pair) - CLEAR_SLACK_MM > bound for each in (start, end)):
+            return True
+        return any(
+            all(
+                self._far(pair, (which, index), each, bound)
+                for index in range(len(pieces))
+                for each in (start, end)
+            )
+            for which, pieces in enumerate(pair.bounds)
+        )
 
     def certify(self, start: float, end: float, pairs: Sequence[Pair], found: Outcome) -> Hit | None:
-        """Certify ``pairs`` clear from ``start`` to ``end``, halving where a bound is missing. The first collision
-        found is returned; the intervals left unbounded are added to ``found``."""
+        """Certify ``pairs`` clear from ``start`` to ``end``, whose start is a clear sample, halving where a bound is
+        missing. The earlier half is searched before the later one, and before a hit at the middle is returned, so
+        the hit is the earliest the search reaches. Certified intervals extend ``found.certified``; those left
+        unbounded are added to ``found``."""
         open_ = [each for each in pairs if not self.cleared(each, start, end)]
         if not open_:
+            found.clear(start, end)
             return None
         if (end - start) / 2 < FLOOR - 1e-12 or len(found.gaps) >= MAX_UNBOUNDED:
             found.gaps.extend(Gap(each.moving, each.other, start, end) for each in open_)
-            found.unbounded = True
             return None
         middle = (start + end) / 2
         hit = self.sample(middle, open_)
-        if hit is not None:
-            return hit
-        return self.certify(start, middle, open_, found) or self.certify(middle, end, open_, found)
+        earlier = self.certify(start, middle, open_, found)
+        if earlier is not None or hit is not None:
+            return earlier or hit
+        return self.certify(middle, end, open_, found)
 
     def walk(self) -> Outcome:
-        """The sweep from nominal to the end: first-step samples in order, each interval certified once its end
-        sample is clear."""
+        """The sweep from nominal to the end: each first-step interval searched, then the sample at its end."""
         found = Outcome()
-        for pair in self.pairs:
-            if not pair.separable:
-                found.gaps.append(Gap(pair.moving, pair.other, 0.0, self.travel))
-                found.unbounded = True
         stops = self.stops()
         found.hit = self.sample(stops[0], self.pairs)
         for start, end in itertools.pairwise(stops):
             if found.hit is not None:
                 break
-            found.hit = self.sample(end, self.pairs) or self.certify(start, end, self.bounded, found)
-            if found.hit is None and not found.unbounded:
-                found.certified = end
+            found.hit = self.certify(start, end, self.pairs, found) or self.sample(end, self.pairs)
         return found
 
 
@@ -482,28 +486,22 @@ def _qualified(fits: Sequence[Fit], joint: Joint, scene: Scene) -> list[Fit]:
     ]
 
 
-def _remainder(scene: Scene, path: str, regions: Sequence[Region]) -> Any:
-    """The part of ``path`` with ``regions`` cut from it, in its own frame: None when nothing is left."""
-    shape: Any = scene.part(path)
-    for region in regions:
-        shape = measure.cut_box(shape, region.low, region.high)
-        if shape is None:
-            return None
-    return shape
+def _remainder(scene: Scene, path: str, region: Region) -> Piece:
+    """What is left of the part of ``path`` once ``region`` is cut, in its own frame."""
+    return Piece(path, measure.cut_box(scene.part(path), region.low, region.high))
 
 
 def _pair(scene: Scene, moving: str, other: str, rate: float, named: tuple[Fit, ...]) -> Pair:
-    pair = Pair(moving, other, rate, named)
-    if not named:
-        return pair
-    try:
-        pair.pieces = (
-            _remainder(scene, moving, [r for each in named for p, r in each.regions if p == moving]),
-            _remainder(scene, other, [r for each in named for p, r in each.regions if p == other]),
-        )
-    except measure.MeasureError:
-        pair.separable = False
-    return pair
+    """The pair with a bound for each fit whose regions cut: each region's remainder against the whole of the other
+    occurrence. A fit whose cut fails gives no bound and stays out of ``applied``."""
+    bounds, applied = [], []
+    for fit in named:
+        try:
+            bounds.append(tuple(_remainder(scene, path, region) for path, region in fit.regions))
+        except measure.MeasureError:
+            continue
+        applied.append(fit)
+    return Pair(moving, other, rate, named, tuple(bounds) or (WHOLE,), tuple(applied))
 
 
 def _pairs(scene: Scene, joint: Joint, moving: frozenset[str], fits: Sequence[Fit]) -> list[Pair]:
@@ -592,7 +590,7 @@ def _subject(side: Side, found: Outcome, left_out: list[dict[str, Any]]) -> dict
             "measured": found.certified,
             "collision": collided,
         }
-    if found.unbounded:
+    if found.gaps:
         gaps = sorted(found.gaps, key=lambda each: (each.start, each.moving, each.other))
         rows = [_gap_row(each) for each in gaps[:MAX_UNBOUNDED]]
         return {**record, "status": "unknown", "reason": UNBOUNDED, "unbounded": rows}
@@ -606,7 +604,7 @@ def _joint_subjects(each: Any, scene: Scene, model: Any, fits: Sequence[Fit]) ->
     moving = model.moving(joint.ident)
     qualified = _qualified(fits, joint, scene)
     pairs = _pairs(scene, joint, moving, qualified)
-    used = [each for each in qualified if any(pair.fits and each in pair.fits for pair in pairs)]
+    used = [each for each in qualified if any(each in pair.applied for pair in pairs)]
     left_out = [fit.raw.model_dump(mode="json", exclude_none=True) for fit in used]
     subjects = []
     for name in ("low", "high"):

@@ -28,7 +28,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 Vector = tuple[float, float, float]
@@ -225,10 +225,12 @@ def placed(shape: Any, matrix: Sequence[float]) -> Any:
 
 @dataclass(frozen=True)
 class Component:
-    """One disjoint solid of an overlap: its volume and its tight axis-aligned bounds, in the shapes' own frame."""
+    """One disjoint solid of an overlap: its volume and its tight axis-aligned bounds, in the shapes' own frame, and
+    the solid itself, for a caller that reads it in another frame."""
 
     volume_mm3: float
     bounds: Bounds
+    solid: Any = field(default=None, compare=False, repr=False)
 
 
 def box(shape: Any) -> Any:
@@ -256,7 +258,7 @@ def overlap_components(one: Any, other: Any) -> list[Component]:
         raise MeasureError("OCCT couldn't intersect the two shapes")
     solids = _sub_shapes(common.Shape(), TopAbs_SOLID)
     found = [
-        Component(mass_of(solid).volume_mm3, bounds_of(solid))
+        Component(mass_of(solid).volume_mm3, bounds_of(solid), solid)
         for solid in (solids.FindKey(index) for index in range(1, int(solids.Extent()) + 1))
     ]
     return sorted(found, key=lambda each: -each.volume_mm3)

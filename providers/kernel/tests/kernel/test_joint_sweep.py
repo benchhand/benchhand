@@ -10,8 +10,9 @@ pin are in the build123d environment only. Each sweep runs once per module, beca
 range takes seconds in OCCT: a kernel suite never runs on a pull request (docs/testing.md), so no case is a PR case.
 
 The hinge fixtures touch at exactly 60.0 deg and the slider's carriage at exactly 20.0 mm: a face meeting a face. A
-touch has no overlap, and its distance of 0 never certifies the interval beside it, so the sweep finds the first
-overlap at the next sample and ``measured`` is the last first-step sample whose intervals are all certified."""
+touch has no overlap, and its distance of 0 never certifies the interval beside it, so the halving reaches its floor of
+1/64 on both sides of it: ``measured`` is the last halved sample before the touch whose intervals are all certified,
+and the collision is the first halved sample past it."""
 
 from __future__ import annotations
 
@@ -135,17 +136,17 @@ def test_each_result_names_the_fit_region_left_out_of_the_bound_and_records_the_
     assert {each["deflection_mm"] for each in clear.values()} == {0.05}
 
 
-def test_in_hinge_sweep_high_fails_with_a_collision_at_the_first_sample_at_or_past_60_deg_naming_the_block(
+def test_in_hinge_sweep_high_fails_with_a_collision_at_the_first_halved_sample_past_60_deg_naming_the_block(
     hinge: dict[str, Any],
 ) -> None:
     high = _subjects(hinge["runs"][0])["j-001/high"]
 
     assert high["status"] == "fail"
     assert high["reason"] == "sweep.collision"
-    assert high["collision"]["pose"] == 61.0
+    assert high["collision"]["pose"] == 60 + FLOOR
     assert (high["collision"]["a"], high["collision"]["b"]) == ("moving", "stop-block")
-    assert high["collision"]["overlap_mm3"] == pytest.approx(2.8732944919760643, rel=1e-9)
-    assert high["measured"] == 59.0
+    assert high["measured"] == 60 - 2 * FLOOR
+    assert high["collision"]["overlap_mm3"] == pytest.approx(0.0006872123811414914, rel=1e-6)
 
 
 def test_in_hinge_sweep_low_passes_with_the_stop_block_on_the_other_side(hinge: dict[str, Any]) -> None:
@@ -182,9 +183,10 @@ def test_a_block_that_the_plate_clears_by_a_micron_leaves_the_halving_at_its_flo
     assert last["to"] - last["from"] == FLOOR
 
 
-def _fin_scene(world: World, revolute: bool) -> dict[str, Any]:
+def _fin_scene(world: World, revolute: bool, post_at: float = 10.5) -> dict[str, Any]:
     """A fin 0.05 mm thick on a joint and a post 0.05 mm thick in its way, which meet only between the samples at
-    30 and 31 deg, or 10 and 11 mm, on a joint with a fixed ``base`` as its parent."""
+    30 and 31 deg, or 10 and 11 mm, on a joint with a fixed ``base`` as its parent. A prismatic post stands at
+    ``post_at`` mm."""
     parts = {
         "TST-0001": box((100, 100, 100), (1, 1, 1)),
         "TST-0002": box((-1, 20, -0.025), (2, 10, 0.05)) if revolute else box((-0.025, -1, -1), (0.05, 2, 2)),
@@ -195,7 +197,7 @@ def _fin_scene(world: World, revolute: bool) -> dict[str, Any]:
         c, s = math.cos(math.radians(30.5)), math.sin(math.radians(30.5))
         post[5], post[6], post[9], post[10] = c, -s, s, c
     else:
-        post[3] = 10.5
+        post[3] = post_at
     return {
         "operation": "joint_sweep",
         "geometry": [world.part(pn, shape) for pn, shape in parts.items()],
@@ -219,20 +221,107 @@ def _fin_scene(world: World, revolute: bool) -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize(("revolute", "unit", "pose"), [(True, "deg", 30.5), (False, "mm", 10.5)])
+@pytest.mark.parametrize(
+    ("revolute", "unit", "pose", "measured"),
+    [(True, "deg", 30.359375, 30.34375), (False, "mm", 10.453125, 10.4375)],
+)
 def test_a_thin_fin_that_meets_a_thin_post_only_between_two_first_step_samples_is_never_a_pass(
-    make_world: Any, revolute: bool, unit: str, pose: float
+    make_world: Any, revolute: bool, unit: str, pose: float, measured: float
 ) -> None:
+    """The prismatic fin first reaches the post at 10.45 mm: the halving certifies up to 10.4375, and its next sample,
+    1/64 mm on, overlaps."""
     world = make_world()
 
     subjects = _sweep(world, _fin_scene(world, revolute))
 
     high = subjects["j-001/high"]
     assert (high["status"], high["reason"], high["unit"]) == ("fail", "sweep.collision", unit)
-    assert (high["collision"]["pose"], high["measured"]) == (pose, pose - 0.5)
+    assert (high["collision"]["pose"], high["measured"]) == (pose, measured)
     assert (high["collision"]["a"], high["collision"]["b"]) == ("fin", "post")
     assert subjects["j-001/low"]["status"] == "pass"
     assert subjects["j-001/low"]["measured"] == 10.0
+
+
+def test_a_collision_at_a_first_step_sample_never_hides_an_earlier_one_between_samples(
+    make_world: Any,
+) -> None:
+    """A second post at 11 mm overlaps the fin at the sample at 11; the one at 10.5 mm meets it before."""
+    world = make_world()
+    request = _fin_scene(world, False)
+    later = IDENTITY.copy()
+    later[3] = 11.0
+    request["occurrences"].append({"occurrence": "post-2", "pn": "TST-0003", "placement": later})
+
+    high = _sweep(world, request)["j-001/high"]
+
+    assert (high["status"], high["collision"]["a"], high["collision"]["b"]) == ("fail", "fin", "post")
+    assert (high["collision"]["pose"], high["measured"]) == (10.453125, 10.4375)
+
+
+def test_a_fit_whose_region_holds_the_whole_post_still_bounds_the_fin_outside_its_own_region(
+    make_world: Any,
+) -> None:
+    """The post's region holds the whole post and the joint's origin, and the fin's holds the origin and only the
+    fin's middle. The overlap at 10.5 mm lies outside the fin's region, so the fit doesn't explain it."""
+    world = make_world()
+    request = _fin_scene(world, False)
+    fit = {
+        "id": "IF-002",
+        "kind": "fit",
+        "a": "fin",
+        "b": "post",
+        "a_region": {"min": [-0.01, -0.5, -0.5], "max": [0.01, 0.5, 0.5]},
+        "b_region": {"min": [-11.0, -2.0, -2.0], "max": [1.0, 2.0, 2.0]},
+    }
+    request["fits"] = [fit]
+
+    subjects = _sweep(world, request)
+
+    high = subjects["j-001/high"]
+    assert (high["status"], high["collision"]["a"], high["collision"]["b"]) == ("fail", "fin", "post")
+    assert high["collision"]["pose"] < 10.55
+    assert high["left_out"] == [fit]
+    assert (subjects["j-001/low"]["status"], subjects["j-001/low"]["measured"]) == ("pass", 10.0)
+
+
+def test_a_side_shorter_than_the_rounding_of_a_step_is_still_bounded_and_a_touch_leaves_it_unknown(
+    make_world: Any,
+) -> None:
+    """The post touches the fin at nominal, and the high side moves 5e-10 mm into it."""
+    world = make_world()
+    request = _fin_scene(world, False, post_at=0.05)
+    request["joints"][0]["range"] = [0, 5e-10]
+
+    subjects = _sweep(world, request)
+
+    high = subjects["j-001/high"]
+    assert (high["status"], high["reason"]) == ("unknown", "sweep.clearance_unbounded")
+    assert [(each["from"], each["to"]) for each in high["unbounded"]] == [(0.0, 5e-10)]
+    assert (subjects["j-001/low"]["status"], subjects["j-001/low"]["measured"]) == ("pass", 0.0)
+
+
+def test_a_fit_whose_region_can_t_be_cut_is_not_left_out_and_bounds_nothing(make_world: Any) -> None:
+    """A region of no thickness holds the joint's origin, so the fit qualifies, but OCCT has no box to cut."""
+    world = make_world()
+    request = _fin_scene(world, False)
+    request["fits"] = [
+        {
+            "id": "IF-003",
+            "kind": "fit",
+            "a": "fin",
+            "b": "post",
+            "a_region": {"min": [-0.01, -0.5, 0.0], "max": [0.01, 0.5, 0.0]},
+        }
+    ]
+
+    subjects = _sweep(world, request)
+
+    assert [each["left_out"] for each in subjects.values()] == [[], []]
+    assert (subjects["j-001/low"]["status"], subjects["j-001/low"]["measured"]) == ("pass", 10.0)
+    assert (subjects["j-001/high"]["status"], subjects["j-001/high"]["collision"]["pose"]) == (
+        "fail",
+        10.453125,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -249,9 +338,9 @@ def test_in_hinge_sweep_lug_the_lug_outside_the_fit_region_never_passes_on_the_h
     high = lug["j-001/high"]
 
     assert (high["status"], high["reason"]) == ("fail", "sweep.collision")
-    assert high["collision"]["pose"] == 30.5
+    assert high["collision"]["pose"] == 30.46875
     assert (high["collision"]["a"], high["collision"]["b"]) == ("moving", "fixed")
-    assert high["measured"] == 30.0
+    assert high["measured"] == 30.453125
     assert high["left_out"] == [FIT]
 
 
@@ -307,9 +396,9 @@ def test_in_slider_sweep_the_low_side_passes_in_mm_and_the_high_side_fails_at_th
         "mm",
     )
     high = subjects["j-001/high"]
-    assert (high["status"], high["unit"], high["measured"]) == ("fail", "mm", 19.0)
+    assert (high["status"], high["unit"], high["measured"]) == ("fail", "mm", 20 - FLOOR)
     assert (high["collision"]["pose"], high["collision"]["a"], high["collision"]["b"]) == (
-        21.0,
+        20 + FLOOR,
         "carriage",
         "end-stop",
     )
