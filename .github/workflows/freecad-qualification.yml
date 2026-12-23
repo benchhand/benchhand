@@ -17,6 +17,9 @@ name: freecad-qualification
 # - runs `cad-app/document-export` and its read-back through the shipped host hand-off
 #   (providers/freecad/tests/test_document_export_freecad.py): spec 010's host builds the shipped lock, with this
 #   checkout's workspace wheels, and hands the environment to the shipped manifest's command;
+# - stamps and builds a candidate from a copy of this checkout, installs its host wheels outside the checkout with
+#   fresh caches, and runs the same export through the installed host, whose FreeCAD build takes the stamped pins
+#   from the downloaded wheel folder that BENCHHAND_WHEELHOUSE names (tests/test_release_freecad.py; bead bhn-rz58t);
 # - runs the gmsh and CalculiX that the bundle ships beside `freecadcmd` (providers/freecad/tests/test_solver_tools_freecad.py
 #   and the last case of tests/test_solver_calculix_host.py): each starts with nothing but PATH, reports the version the
 #   solver provider accepts, and the provider finds both in the managed install through the real host (bead bhn-u9dh5);
@@ -83,6 +86,7 @@ jobs:
           uv run pytest -m wheel -p no:cacheprovider -rs --timeout=0 --junitxml=freecad-tests.xml
           providers/freecad/tests/test_base_cases_freecad.py
           providers/freecad/tests/test_document_export_freecad.py
+          tests/test_release_freecad.py
           providers/freecad/tests/test_solver_tools_freecad.py
           tests/test_solver_calculix_host.py
       - name: The evidence record

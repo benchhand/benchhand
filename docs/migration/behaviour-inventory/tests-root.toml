@@ -558,6 +558,11 @@ bead = "M3.24"
 reason = "new v8 test module: a stamped candidate installed outside the checkout builds sheet-flatmat from its wheel folder and unfolds sheet-bracket"
 
 [[module]]
+path = "tests/test_release_freecad.py"
+disposition = "keep"
+reason = "new v8 test module (bhn-rz58t): a stamped candidate installed outside the checkout builds the FreeCAD environment from its downloaded wheel folder and exports a document under the real FreeCAD"
+
+[[module]]
 path = "tests/test_release_gate.py"
 disposition = "keep"
 reason = "release tooling"

@@ -23,8 +23,10 @@ until the compatibility suite lands it (``bhn-marll``); the gate job that reads 
 The result is ``pass`` only when both steps, ``install`` and ``tests``, are given and succeeded, the shipped lock
 matches its manifest's sha256, the platform is the leg's, the JUnit report holds no failure, error or skip (a skipped
 FreeCAD test is no evidence), and each case of ``REQUIRED_CASES`` is in it and passed: the version, lookup, import and
-template checks, and the export and read-back through the host's hand-off. A green run of other tests is no evidence. Exit 0 for a pass and 1 otherwise, after the record is written and, on a runner, added to the step summary;
-2 for bad arguments.
+template checks, the export and read-back through the host's hand-off, and the same export through a stamped
+candidate's installed host, whose FreeCAD build takes benchhand's own pins from the downloaded wheel folder. A green
+run of other tests is no evidence. Exit 0 for a pass and 1 otherwise, after the record is written and, on a runner,
+added to the step summary; 2 for bad arguments.
 
 Usage: ``python tools/ci/freecad_evidence.py --version 1.1.4 --platform linux-x86_64 --junit freecad-tests.xml
 --step install=success --step tests=success --out evidence.json``.
@@ -67,17 +69,20 @@ SUITE_PATHS = (
     "providers/freecad/tests/test_document_export_freecad.py",
     "providers/freecad/tests/test_solver_tools_freecad.py",
     "tests/test_solver_calculix_host.py",
+    "tests/test_release_freecad.py",
     "providers/freecad/tests/freecad_stand_in.py",
+    "tests/_rc_wheels.py",
     "tools/ci/install_freecad.py",
     "tools/ci/freecad_evidence.py",
     WORKFLOW,
 )
-"""The suite the workflow runs: the base cases, the document export and read-back case, the gmsh and CalculiX of the
-bundle, and the steps around them."""
+"""The suite the workflow runs: the base cases, the document export and read-back case, that export from an installed
+candidate, the gmsh and CalculiX of the bundle, and the steps around them."""
 REQUIRED_STEPS = ("install", "tests")
 """The steps a leg has to give, each ``success``: the pinned archive's install, and the tests run on it."""
 BASE_CASES = "test_base_cases_freecad"
 EXPORT_CASES = "test_document_export_freecad"
+CANDIDATE_CASES = "test_release_freecad"
 SOLVER_CASES = "test_solver_tools_freecad"
 SOLVER_HOST_CASES = "test_solver_calculix_host"
 SOLVER_TOOLS = ("ccx", "gmsh")
@@ -88,6 +93,10 @@ REQUIRED_CASES = (
     (BASE_CASES, "test_part_techdraw_and_assembly_import"),
     (BASE_CASES, "test_the_techdraw_templates_are_there_and_a_page_loads_one"),
     (EXPORT_CASES, "test_the_host_builds_the_shipped_lock_and_exports_a_read_back_document"),
+    (
+        CANDIDATE_CASES,
+        "test_an_installed_candidate_builds_freecad_from_the_downloaded_wheelhouse_and_exports_a_document",
+    ),
     *(
         (SOLVER_CASES, f"{case}[{tool}]")
         for case in (
