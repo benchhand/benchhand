@@ -307,18 +307,29 @@ def test_a_census_that_fails_throughout_never_ends_the_call(
 def test_a_census_in_the_shutdown_grace_does_not_make_a_call_monitored(
     placement: Placement, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    lingers = (
-        "import subprocess, sys, time\n"
-        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(1)'])\n"
-        "time.sleep(0.3)\n"
+    """The call ends before any census answered, and a census in the grace finds what the child launched. Each
+    process waits for a file the census writes, not for a time, so a loaded host can't end one early."""
+    parent_may_exit, grandchild_may_exit = (
+        placement.cwd / "parent-may-exit",
+        placement.cwd / "grandchild-may-exit",
     )
-    child = Lane().start([sys.executable, "-c", lingers], placement, ChildLimits(CAP))
+    lingers = (
+        "import pathlib, subprocess, sys, time\n"
+        "wait = 'import pathlib, sys, time\\nwhile not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.01)'\n"
+        "subprocess.Popen([sys.executable, '-c', wait, sys.argv[2]])\n"
+        "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.01)\n"
+    )
+    argv = [sys.executable, "-c", lingers, str(parent_may_exit), str(grandchild_may_exit)]
+    child = Lane().start(argv, placement, ChildLimits(CAP))
     real = runner.process_table
 
     def silent_while_the_call_runs(timeout: float = 5.0) -> list[runner.Process]:
         if child.process.poll() is None:
+            parent_may_exit.touch()
             raise subprocess.TimeoutExpired(["ps"], timeout)
-        return real(timeout)
+        table = real(timeout)
+        grandchild_may_exit.touch()
+        return table
 
     monkeypatch.setattr(runner, "process_table", silent_while_the_call_runs)
     with child:
