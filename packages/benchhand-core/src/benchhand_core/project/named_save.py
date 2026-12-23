@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The named save, tag only: ``version.save(message, version?, op_id)`` (design-v8.7 §§4, 5 Named save; bead
-bhn-gp6tx.9, M2.8) [VI-RI3, V7-3, V7-4, FI-6, FI-7, FI-9, C-55].
+"""The named save: ``version.save(message, version?, op_id)`` (design-v8.7 §§4, 5 Named save, 12; beads
+bhn-gp6tx.9, M2.8, and bhn-gp6tx.10, M2.9) [VI-RI3, V7-3, V7-4, FI-6, FI-7, FI-9, C-55].
 
 Before any lock the request is checked: an empty message or an ``op_id`` that is no ULID is the caller's bug
 (``ValueError``), and a message past :data:`MESSAGE_CAP_BYTES` is ``save.too_large``. The handle's folder is found
@@ -58,9 +58,13 @@ failing finds it:
    namespace: the overlap check of step 5 again, then ``refs/tags/<pfx><semver>``, create-only, then B2. A tag
    another project published since step 5 under an overlapping prefix is ``git.tag_prefix_conflict``, and a name
    another worktree took ``save.version_taken``; each deletes the record.
-8. **Tag only.** This benchhand moves no branch, index or worktree file yet (M2.9 builds §12): the disposition is a
-   skip, ``detached`` for a detached ``HEAD`` and ``tag_only`` otherwise, recorded by matching update and B2. The
-   reply says ``git.branch_skipped``, except under ``[git] branch = "never"``, where nothing was asked of the branch.
+8. **Branch, worktree files and index** (:mod:`~benchhand_core.project.branch_update`, §12): with ``[git] branch =
+   "always"`` in the captured config and ``HEAD`` on a branch, the branch moves from H0 to C, the worktree plan
+   runs and the index gets C's entries for the managed paths; otherwise, or when a precondition, the index or the
+   branch says no, the version is its tag only. The disposition is recorded by matching update and B2 before the
+   lock it was decided under is released, and the reply names it: ``git.branch_skipped`` with its reason (none
+   under ``[git] branch = "never"``, where nothing was asked of the branch), ``save.worktree_conflict`` for a file
+   whose bytes were kept, or ``save.checkout_not_updated``.
 9. **Finish**: the result, ``<W>/head`` to C, the record deleted, ``HEAD.lock`` unlinked.
 
 **Refusals [FI-9].** Every refusal that promises no version happens before step 7, and leaves through one exit:
@@ -105,6 +109,7 @@ from benchhand_core.machines.resolve import ResolvedMachine
 from benchhand_core.machines.snapshot import snapshot_documents, snapshot_hashes
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.admission import admit
+from benchhand_core.project.branch_update import step8
 from benchhand_core.project.capture import Captured, Widened, capture
 from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.checks.run import run_save_checks
@@ -137,15 +142,12 @@ from benchhand_core.project.pending_save import (
     WRITE_FAILED,
     RecordTooLarge,
     crossed,
-    decided,
     delete_pending,
     finish_save,
     pending_elsewhere,
     read_pending,
     read_save_result,
     result_elsewhere,
-    skipped,
-    update_pending,
     write_pending,
 )
 from benchhand_core.project.plan_records import PlanSite, utc_now
@@ -157,6 +159,7 @@ from benchhand_core.project.refs import (
     sync_ref,
     write_tag,
 )
+from benchhand_core.project.save_outcome import outcome_findings
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.suggest import (
     DOCUMENT_CAP_BYTES,
@@ -324,10 +327,11 @@ class _Source(Mapping[str, bytes]):
 @dataclass(frozen=True)
 class _Settings:
     """What the captured ``benchhand.toml`` decides for the save: the tag prefix, and whether the branch is never
-    moved."""
+    moved, or always."""
 
     prefix: str
     branch_never: bool
+    branch_always: bool
 
 
 @dataclass
@@ -341,6 +345,7 @@ class _Named:
     machines: dict[str, ResolvedMachine]
     checks: tuple[CheckResult, ...]
     branch_never: bool
+    branch_always: bool
     own: frozenset[str] = frozenset()
     findings: list[Finding] = field(default_factory=list)
 
@@ -519,6 +524,7 @@ class _Save:
             checks=list(named.checks),
             suggestion=_suggestion_record(named.suggestion),
             branch_never=named.branch_never,
+            branch_always=named.branch_always,
         )
         pending = self._record(record, [*tree.written, commit, tag_object, *captured.blobs()])
         crossed("step6.recorded")
@@ -635,6 +641,7 @@ class _Save:
             machines,
             checks,
             settings.branch_never,
+            settings.branch_always,
             own,
         )
         named.findings.extend((*machine_findings, *suggestion.notes))
@@ -655,7 +662,11 @@ class _Save:
             raise _Refused(_git_invalid(invalid)) from invalid
         if saved.prefixes and settings.tag_prefix not in saved.prefixes:
             raise _Refused(_prefix_changed(settings.tag_prefix, saved.prefixes))
-        return _Settings(settings.tag_prefix, settings.branch == GitBranchMode.never)
+        return _Settings(
+            settings.tag_prefix,
+            settings.branch == GitBranchMode.never,
+            settings.branch == GitBranchMode.always,
+        )
 
     def _free(self, tag: str, version: str, own: frozenset[str]) -> None:
         """The tag name is one git takes, no tag or tombstone of the project holds it, and no other tag shares a
@@ -799,8 +810,7 @@ class _Save:
         record, pending = prepared.record, prepared.pending
         try:
             crossed("published")
-            record = record.model_copy(update={"disposition": decided(record)})
-            pending = update_pending(self.site, pending, record)
+            pending, record = step8(self.site, pending, record)
             crossed("step8.recorded")
             disposition = finish_save(self.site, pending, record)
         except (OSError, pygit2.GitError, RefMovedError, ValueError) as failed:
@@ -816,7 +826,7 @@ class _Save:
                 *self.settled,
                 *self.findings,
                 *prepared.named.findings,
-                *skipped(disposition, record.branch_never),
+                *outcome_findings(self.repo, record, disposition),
             ),
             prepared.named.checks,
             replace(prepared.named.suggestion, notes=()),

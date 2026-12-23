@@ -1352,12 +1352,13 @@
       "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
     },
     "store.slot.SlotPlanKind": {
-      "description": "The write whose plan displaced the file: a one-path write, or a multi-file plan's restore, decision retitle or flow loop back",
+      "description": "The write whose plan displaced the file: a one-path write, a multi-file plan's restore, decision retitle or flow loop back, or a named save's worktree plan",
       "enum": [
         "single",
         "restore",
         "decision.rename",
-        "flow.loop_back"
+        "flow.loop_back",
+        "save"
       ]
     },
     "tool.descriptor.ToolName": {

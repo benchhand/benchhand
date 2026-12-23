@@ -20,11 +20,12 @@ bhn-gp6tx.9) [FI-6, FI-7, C-40].
   ``project.moved``, and nothing changes (design-v8.7 §1). The record is judged by the OID its tag ref holds, never
   by the name existing: a tag ref that is absent or holds another tag object means nothing was published, and the
   record is deleted after benchhand's own locks are unlinked; a tag ref that holds the recorded tag object means
-  the version exists, and step 9 runs with the recorded ``disposition``, or, when none is recorded yet, with the
-  one an uninterrupted save gives (this benchhand saves tag only: ``detached`` or ``tag_only``). A stray benchhand
+  the version exists, and step 9 runs with the recorded ``disposition``, or, when none is recorded yet, after step 8
+  by §12's recovery table (:func:`~benchhand_core.project.branch_update.resume_step8`), which may be ``git.busy``
+  while another tool holds a git lock, with the record kept. A stray benchhand
   token of the project in this worktree's ``HEAD.lock`` or ``index.lock`` that no record names is unlinked too,
   once the record's deletion barrier has run again, since the run that deleted it may have died or failed before
-  its B2.
+  its B2. A leftover copy of the index from a killed step 8 is removed too, while no ``index.lock`` exists.
 - **A ref in place is synced again before it counts as done.** The run that wrote the tag, the result or
   ``<W>/head`` may have died, or failed, before that ref's B2, so settling runs B2 again
   (:func:`~benchhand_core.project.refs.sync_ref`) on each one it finds in place before it goes on. A sync or write
@@ -46,19 +47,25 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.pending_save_schema import (
-    Kind,
     Outcome,
     PendingSaveRecord,
     SaveDisposition,
-    SkipReason,
 )
+from benchhand_contracts.models.store.result_schema import RecoveredSlot
 from benchhand_contracts.models.store.save_result_schema import SaveReply, SaveResultRecord
 from benchhand_contracts.validation import violations
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.formats import dispatch
-from benchhand_core.project.git_locks import HEAD_LOCK, INDEX_LOCK, release_lock, stray_tokens, token
+from benchhand_core.project.git_locks import (
+    HEAD_LOCK,
+    INDEX_LOCK,
+    release_lock,
+    remove_index_copies,
+    stray_tokens,
+    token,
+)
 from benchhand_core.project.pause import pause
 from benchhand_core.project.plan_records import PlanSite, result_ref, utc_now
 from benchhand_core.project.refs import (
@@ -72,9 +79,10 @@ from benchhand_core.project.refs import (
     sync_ref,
     update_ref,
 )
+from benchhand_core.project.save_outcome import BRANCH_SKIPPED, outcome_findings
 from benchhand_core.project.slots import RECORD_INVALID
 from benchhand_core.project.versions import object_header, read_manifest
-from benchhand_core.record.finding import error, info, warning
+from benchhand_core.record.finding import error, info
 
 __all__ = [
     "BRANCH_SKIPPED",
@@ -87,7 +95,6 @@ __all__ = [
     "PendingSave",
     "RecordTooLarge",
     "crossed",
-    "decided",
     "delete_pending",
     "finish_save",
     "parse_record",
@@ -96,8 +103,8 @@ __all__ = [
     "read_save_result",
     "result_elsewhere",
     "settle_pending",
-    "skipped",
     "update_pending",
+    "widest",
     "write_pending",
 ]
 
@@ -105,7 +112,6 @@ SAVE_FILE = "save.json"
 SETTLED = "save.settled"
 SYNC_FAILED = "store.sync_failed"
 WRITE_FAILED = "save.write_failed"
-BRANCH_SKIPPED = "git.branch_skipped"
 MOVED = "project.moved"
 TAGS = "refs/tags/"
 _PENDING = "benchhand.pending-save/1"
@@ -203,12 +209,11 @@ def write_pending(site: PlanSite, record: PendingSaveRecord, written: list[pygit
     save's own objects, too. A record that is there raises ``pygit2.AlreadyExistsError``; a record, the record step
     8 rewrites with its disposition, or the result it settles to, past its reader's cap raises
     :class:`RecordTooLarge`, and no ref is written."""
+    disposition = record.disposition or widest(record)
     if record.disposition is None:  # step 8 rewrites it with its disposition, after the tag
-        updated = record.model_copy(update={"disposition": decided(record)})
+        updated = record.model_copy(update={"disposition": disposition, "index_installed": True})
         _written(updated, "pending-save", "pending-save record", RECORD_CAP)
-    _written(
-        _result(site, record, record.disposition or decided(record)), "save-result", "save result", RESULT_CAP
-    )
+    _written(_result(site, record, disposition), "save-result", "save result", RESULT_CAP)
     commit, objects = _record_commit(site, record)
     create_ref(site.store, site.state.ref("pending-save"), commit, written=[*objects, *written])
     return commit
@@ -293,21 +298,6 @@ def pending_elsewhere(site: PlanSite, op_id: str) -> bool:
     return False
 
 
-def skipped(disposition: SaveDisposition, branch_never: bool) -> list[Finding]:
-    """The ``git.branch_skipped`` warning of a skip, or none: a tag-only skip under ``[git] branch = "never"`` is
-    what the user asked for."""
-    if disposition.outcome != Outcome.skipped or (disposition.reason == SkipReason.tag_only and branch_never):
-        return []
-    reason = "detached" if disposition.reason == SkipReason.detached else "tag_only"
-    message = (
-        "HEAD names no branch, so the version is its tag only, and HEAD, the index and the files are as they were"
-        if reason == "detached"
-        else "this benchhand saves the version as its tag only, and the branch, the index and the files are as "
-        "they were"
-    )
-    return [warning(BRANCH_SKIPPED, _PROJECT, message, subject=reason)]
-
-
 def _result(site: PlanSite, record: PendingSaveRecord, disposition: SaveDisposition) -> SaveResultRecord:
     reply = SaveReply(
         version=_version_of(site, record),
@@ -316,7 +306,7 @@ def _result(site: PlanSite, record: PendingSaveRecord, disposition: SaveDisposit
         version_commit=record.version_commit,
         base=record.old_tip,
         disposition=disposition,
-        findings=[*record.findings, *skipped(disposition, record.branch_never)],
+        findings=[*record.findings, *outcome_findings(site.store.repo, record, disposition)],
         checks=record.checks,
         suggestion=record.suggestion,
     )
@@ -345,17 +335,27 @@ def _version_of(site: PlanSite, record: PendingSaveRecord) -> str:
 # Settling
 
 
-def decided(record: PendingSaveRecord) -> SaveDisposition:
-    """The disposition step 8 gives the save ``record`` in this benchhand, which saves tag only."""
-    reason = SkipReason.detached if record.head.kind == Kind.detached else SkipReason.tag_only
-    return SaveDisposition(outcome=Outcome.skipped, reason=reason)
+def widest(record: PendingSaveRecord) -> SaveDisposition:
+    """The largest disposition step 8 can record for the save ``record``: integrated, with every worktree-plan path
+    kept and a slot named for each, which step 8 bounds its list of slots to. A record and a result within their
+    caps with it stay within them whatever step 8 decides."""
+    paths = [entry.path for entry in record.worktree_plan]
+    slots = [
+        RecoveredSlot(
+            path=path, slot=f".benchhand/recovered/{record.op_id}/{record.op_id}/{path.rsplit('/', 1)[-1]}"
+        )
+        for path in paths
+    ]
+    return SaveDisposition(outcome=Outcome.integrated, reason=None, worktree_conflicts=paths, recovered=slots)
 
 
 def finish_save(site: PlanSite, commit: pygit2.Oid, record: PendingSaveRecord) -> SaveDisposition:
     """Step 9 with the recorded disposition: (a) the result, (b) ``<W>/head`` to C, (c) the record deleted, (d)
     benchhand's own locks unlinked. Each part finds the state an earlier run left and goes on from there, and a ref
     it finds in place is synced again first."""
-    disposition = record.disposition or decided(record)
+    disposition = record.disposition
+    if disposition is None:
+        raise ValueError(f"the save of {record.tag} reached step 9 with no disposition recorded")
     _write_result(site, record, disposition)
     crossed("step9.result")
     _head_to(site, pygit2.Oid(hex=record.version_commit))
@@ -397,6 +397,7 @@ def settle_pending(site: PlanSite) -> list[Finding] | Finding:
             sync_deleted(site.store, site.state.ref("pending-save"))
         for name, held in strays:
             release_lock(site.store.git_dir, name, held)
+        remove_index_copies(site.store.git_dir)
     except (OSError, pygit2.GitError, RefMovedError, ValueError) as failed:
         return _unsettled(None if pending is None else pending[1], failed)
     return [] if settled is None else [settled]
@@ -415,8 +416,13 @@ def _settle(site: PlanSite, commit: pygit2.Oid, record: PendingSaveRecord) -> Fi
         return info(SETTLED, _PROJECT, message, subject=record.tag)
     sync_ref(site.store, f"{TAGS}{record.tag}", published=True)
     if record.disposition is None:
-        record = record.model_copy(update={"disposition": decided(record)})
-        commit = update_pending(site, commit, record)
+        # branch_update runs step 8 through this module's record helpers, so it is imported where it is used
+        from benchhand_core.project.branch_update import resume_step8  # noqa: PLC0415 - it imports this module
+
+        resumed = resume_step8(site, commit, record)
+        if isinstance(resumed, Finding):
+            return resumed
+        commit, record = resumed
     finish_save(site, commit, record)
     message = f"a save of {record.tag} was interrupted after its tag was created; the version is saved"
     return info(SETTLED, _PROJECT, message, subject=record.tag)

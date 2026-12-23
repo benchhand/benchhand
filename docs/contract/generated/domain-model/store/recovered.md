@@ -37,7 +37,7 @@ One slot. plan_id and attempt name it, as .benchhand/recovered/\<plan_id>/\<atte
 | `attempt` | `PlanUlid` | yes |  |
 | `path` | `ReportFilePath` | yes |  |
 | `slot` | `ReportFilePath` | yes |  |
-| `plan_kind` | `SlotPlanKind = single\|restore\|decision.rename\|flow.loop_back` | yes |  |
+| `plan_kind` | `SlotPlanKind = single\|restore\|decision.rename\|flow.loop_back\|save` | yes |  |
 | `direction` | `enum resume\|abort` | yes |  |
 | `start` | `FileSha256` | yes |  |
 | `start_held_by` | `GitOid or const none` | yes |  |

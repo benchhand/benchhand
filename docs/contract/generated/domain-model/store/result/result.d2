@@ -4,6 +4,13 @@ direction: right
 "aggregate__store_result": {
   class: aggregate
   label: "result"
+  "store_result__RecoveredSlot": {
+    class: owned
+    label: "RecoveredSlot  «type»"
+    shape: sql_table
+    "path": "ResultFilePath" { constraint: "req" }
+    "slot": "ResultFilePath" { constraint: "req" }
+  }
   "store_result": {
     class: document
     label: "result  «document»"
@@ -23,13 +30,6 @@ direction: right
     "to": "string" { constraint: "req" }
     "recovered": "RecoveredSlot[]" { constraint: "req" }
     "recovered_omitted": "integer" { constraint: "req" }
-  }
-  "store_result__RecoveredSlot": {
-    class: owned
-    label: "RecoveredSlot  «type»"
-    shape: sql_table
-    "path": "ResultFilePath" { constraint: "req" }
-    "slot": "ResultFilePath" { constraint: "req" }
   }
 }
 

@@ -50,6 +50,10 @@ or is detached at another commit, whether or not the result exists; ``abort`` al
 :func:`begin_plan` with an ``op_id`` whose result exists returns that stored reply and touches nothing, before it
 reads ``<W>/head`` or creates an intent (design-v8.7 §5 Restore, step 1).
 
+:func:`run_path` runs one path of a plan that another record holds, such as a named save's worktree plan, which
+its pending-save record keeps (design-v8.7 §12 step 4): steps 0 to 5 as above, with no intent, result or
+completion, which the caller owns.
+
 Each step boundary calls :func:`~benchhand_core.project.pause.pause` with its name, such as ``displaced(a)``, for
 the kill and race tests: a fault point of :mod:`~benchhand_core.project.slots` named ``displaced`` pauses as
 ``displaced(<path>)`` while the plan works on that path."""
@@ -62,7 +66,9 @@ import hashlib
 import os
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path, PurePosixPath
+from typing import Protocol
 
 import pygit2
 from benchhand_contracts import Finding
@@ -133,11 +139,13 @@ __all__ = [
     "RECOVERED",
     "RESULT_RECORDED",
     "RESUME",
+    "PlanOwner",
     "PlanStep",
     "Replayed",
     "begin_plan",
     "interrupted",
     "replay",
+    "run_path",
 ]
 
 RESUME = "resume"
@@ -168,6 +176,24 @@ class PlanStep:
     target: pygit2.Oid | None
     expect_mode: int | None = None
     target_mode: int | None = None
+
+
+class PlanOwner(Protocol):
+    """What one path's run reads of the plan it belongs to: the plan's id, which names its folder of slots, its
+    kind, which its slot records name, and the commits it runs between, ``from_`` holding start on resume and ``to``
+    the goal. An intent is one; a named save's worktree plan is another."""
+
+    @property
+    def plan_id(self) -> str: ...
+
+    @property
+    def kind(self) -> Enum: ...
+
+    @property
+    def from_(self) -> str: ...
+
+    @property
+    def to(self) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -345,6 +371,17 @@ def _run(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, direction: st
     return _complete(site, commit, intent, direction)
 
 
+def run_path(site: PlanSite, owner: PlanOwner, entry: PlanPath) -> list[Finding] | Finding:
+    """Steps 0 to 5 of one path of ``owner``'s plan in the resume direction, under the project lock the caller
+    holds: the findings it gives, empty when the path reached its goal. Slot records that can't be read are the
+    refusal, and nothing moves."""
+    entries = read_slots(site.folder, owner.plan_id)
+    if isinstance(entries, Finding):
+        return entries
+    unchecked = [slot for slot in entries if slot.record.path == entry.path and slot.check is None]
+    return _run_path(site, owner, entry, _sides(site, owner, entry, RESUME), unchecked)
+
+
 def _not_this_plan(site: PlanSite, intent: IntentRecord) -> Finding:
     """``write.record_invalid`` for a stored result of the intent's ``op_id`` that another plan wrote."""
     name = result_ref(site, intent.op_id)
@@ -363,7 +400,7 @@ def _refuse_abort(intent: IntentRecord) -> Finding:
     return _finding(RESULT_RECORDED, message)
 
 
-def _sides(site: PlanSite, intent: IntentRecord, entry: PlanPath, direction: str) -> _Sides:
+def _sides(site: PlanSite, intent: PlanOwner, entry: PlanPath, direction: str) -> _Sides:
     expect_mode = None if entry.expect_mode is None else entry.expect_mode.root
     target_mode = None if entry.target_mode is None else entry.target_mode.root
     repo = site.store.repo
@@ -387,7 +424,7 @@ def _sha256(repo: pygit2.Repository, side: str) -> str | None:
 
 
 def _run_path(
-    site: PlanSite, intent: IntentRecord, entry: PlanPath, sides: _Sides, unchecked: list[Slot]
+    site: PlanSite, intent: PlanOwner, entry: PlanPath, sides: _Sides, unchecked: list[Slot]
 ) -> list[Finding]:
     """Steps 0 to 5 for one path; the findings it gives, empty when the path reached its goal. Each fault point
     crossed meanwhile pauses as ``<name>(<path>)``."""
@@ -399,7 +436,7 @@ def _run_path(
 
 
 def _steps(
-    site: PlanSite, intent: IntentRecord, entry: PlanPath, sides: _Sides, unchecked: list[Slot]
+    site: PlanSite, intent: PlanOwner, entry: PlanPath, sides: _Sides, unchecked: list[Slot]
 ) -> list[Finding]:
     settled = [found for slot in unchecked if (found := _settle(slot)) is not None]
     if settled:
@@ -451,7 +488,7 @@ def _settle(slot: Slot) -> Finding | None:
 
 
 def _displace(
-    site: PlanSite, intent: IntentRecord, path: str, sides: _Sides, mode: int
+    site: PlanSite, intent: PlanOwner, path: str, sides: _Sides, mode: int
 ) -> Slot | Finding | None:
     """Step 2: the slot record, a fresh slot folder, then the rename. None when the path went away meanwhile."""
     record = SlotRecord.model_validate(
@@ -493,7 +530,7 @@ def _displaced_other(slot: Slot) -> Finding:
     return _conflict(path, why)
 
 
-def _install(site: PlanSite, intent: IntentRecord, path: str, sides: _Sides) -> list[Finding]:
+def _install(site: PlanSite, intent: PlanOwner, path: str, sides: _Sides) -> list[Finding]:
     """Step 4: the goal's bytes, created only, at the plan's mode, after each folder above the path is checked and
     each missing one made. A file system with no no-replace rename keeps the goal's other name beside the plan's
     slots, as ``write.goal_kept``."""
@@ -519,7 +556,7 @@ def _install(site: PlanSite, intent: IntentRecord, path: str, sides: _Sides) -> 
     return [] if kept is None else [goal_kept(site.folder, path, kept)]
 
 
-def _prune(site: PlanSite, intent: IntentRecord, path: str, sides: _Sides) -> None:
+def _prune(site: PlanSite, intent: PlanOwner, path: str, sides: _Sides) -> None:
     """Step 5: after a deletion, remove each folder above the path that is empty and absent from the goal tree,
     each through the descriptor of the folder above it."""
     goal = intent.to if sides.direction == RESUME else intent.from_

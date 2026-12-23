@@ -6,9 +6,20 @@
  */
 export type TagName = string;
 /**
- * Why step 8 left the checkout: detached, HEAD named no branch, so the save is tag only; tag_only, this benchhand saves tag only and moves no branch yet (M2.9 builds the branch update)
+ * Why step 8 left the branch or the checkout (design-v8.7 §12): detached, HEAD named no branch; tag_only, the captured config's [git] branch isn't always; in_progress, a merge, rebase, cherry-pick, revert or bisect is in progress; filtered_path, a managed path has a filter, text or eol attribute, or core.autocrlf is on; index_busy, another tool holds index.lock; index_too_large, the index is past the bytes a save reads; index_differs, a managed path's index entry is neither H0's nor, on a recovery with the branch at C, C's, or a staged entry and a managed path are a file and a folder at one name; branch_moved, the branch holds neither H0 nor C; lock_lost, a lock benchhand held no longer holds its token; index_lock_lost, the branch is at C and index.lock was lost, so the index isn't written; head_moved, HEAD names another branch than the save pinned
  */
-export type SkipReason = "detached" | "tag_only";
+export type SkipReason =
+  | "detached"
+  | "tag_only"
+  | "in_progress"
+  | "filtered_path"
+  | "index_busy"
+  | "index_too_large"
+  | "index_differs"
+  | "branch_moved"
+  | "lock_lost"
+  | "index_lock_lost"
+  | "head_moved";
 /**
  * The measured value of a finding about a measured quantity; the message still names it
  */
@@ -119,7 +130,7 @@ export type Quantity1 = {
 };
 
 /**
- * Provisional: a running named save, save.json of the commit that <W>/pending-save names (design-v8.7 §5 Named save). op_id is the caller's id of the call, which the tag object carries and which keys its result. tag is the version tag's name, without refs/tags/, and tag_object the annotated tag object its create publishes. version_commit is the version commit C. head is what HEAD named at the pin, and old_tip the commit it resolved to then, H0, or null for an unborn branch. disposition is null until the save decides what step 8 does with the branch, the index and the worktree files; index_installed says whether §12 installed C's entries in the index. worktree_plan is the write plan for .gitignore and .benchhand/version/**. findings, checks, suggestion and branch_never are what the reply says besides the version: the warnings and notes of the capture, the derivation, the machines and the suggestion; the save checks; the suggestion; and whether the captured config's [git] branch is never, so a tag-only skip is what the user asked for and the reply names no git.branch_skipped. The object is closed
+ * Provisional: a running named save, save.json of the commit that <W>/pending-save names (design-v8.7 §5 Named save). op_id is the caller's id of the call, which the tag object carries and which keys its result. tag is the version tag's name, without refs/tags/, and tag_object the annotated tag object its create publishes. version_commit is the version commit C. head is what HEAD named at the pin, and old_tip the commit it resolved to then, H0, or null for an unborn branch. disposition is null until the save decides what step 8 does with the branch, the index and the worktree files; index_installed says whether §12 installed C's entries in the index. worktree_plan is the write plan for .gitignore and .benchhand/version/**. findings, checks, suggestion and branch_never are what the reply says besides the version: the warnings and notes of the capture, the derivation, the machines and the suggestion; the save checks; the suggestion; and whether the captured config's [git] branch is never, so a tag-only skip is what the user asked for and the reply names no git.branch_skipped. branch_always says whether that [git] branch is always, so step 8 may move the branch; absent, as in a record of 0.1.0, it is false. The object is closed
  */
 export interface PendingSaveRecord {
   format: "benchhand.pending-save/1";
@@ -149,6 +160,7 @@ export interface PendingSaveRecord {
   checks: CheckResult[];
   suggestion: SaveSuggestion;
   branch_never: boolean;
+  branch_always?: boolean;
 }
 /**
  * What HEAD named at the pin: a branch, by its full ref name, or detached, with branch null. oid is the commit it resolved to, or null for an unborn branch
@@ -159,11 +171,29 @@ export interface PinnedHead {
   oid: string | null;
 }
 /**
- * What step 8 of a named save decided for the branch, the index and the worktree files. outcome integrated moved them to C; skipped left them, with the reason; checkout_not_updated saved the version and left the checkout, with the reason (design-v8.7 §12)
+ * What step 8 of a named save decided for the branch, the index and the worktree files. outcome integrated moved them to C; skipped left them, with the reason; checkout_not_updated saved the version and left the checkout, with the reason (design-v8.7 §12). For integrated, worktree_conflicts lists each worktree-plan path whose bytes step 4 kept as the user's, with C's blob in the index, and recovered each slot step 4 named as write.recovered
  */
 export interface SaveDisposition {
   outcome: "integrated" | "skipped" | "checkout_not_updated";
   reason: SkipReason | null;
+  /**
+   * Items: A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+   */
+  worktree_conflicts?: string[];
+  recovered?: RecoveredSlot[];
+}
+/**
+ * A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder
+ */
+export interface RecoveredSlot {
+  /**
+   * A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+   */
+  path: string;
+  /**
+   * A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+   */
+  slot: string;
 }
 /**
  * One path of a plan and its two sides. expect is the blob the path holds before the plan (abort's goal), target the blob it holds after (resume's goal); absent means no file. expect_mode and target_mode are the permission bits an install of that side gives the file, null for an absent side. path is relative to the project folder, with / separators, normalised, and no control character

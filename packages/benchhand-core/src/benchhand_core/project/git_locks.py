@@ -19,6 +19,9 @@ bead bhn-gp6tx.9).
   length, so a lock that is a FIFO or a link reads as a lock that isn't benchhand's and never blocks.
 - **The hold** of each lock this process took, from just after its ``link()`` to just after its unlink, is logged at
   ``INFO`` when this process unlinks it (design-v8.7 §21, the lock-cost measurement). No duration is claimed.
+- **Index copies** (:func:`remove_index_copies`): a save's step 2 copies the index to
+  ``<gitdir>/benchhand/index-<ulid>.new``, and its step 5 renames the written copy over the index; a kill leaves
+  one, which the settlement removes while no ``index.lock`` exists, so no save is between its steps 1 and 7.
 - **Stray tokens** (:func:`stray_tokens`): a lock of this worktree that holds a benchhand token of a project, which
   Open step 3 removes once no pending save names it: the project lock is held, so its writer is gone.
 
@@ -40,11 +43,16 @@ from benchhand_core.storage.atomic import sync_fd, sync_folder
 __all__ = [
     "HEAD_LOCK",
     "INDEX_LOCK",
+    "INDEX",
+    "INDEX_COPY_PREFIX",
+    "INDEX_COPY_SUFFIX",
+    "TEMPORARY_FOLDER",
     "IndexStat",
     "holds",
     "index_stat",
     "read_token",
     "release_lock",
+    "remove_index_copies",
     "stray_tokens",
     "take_lock",
     "token",
@@ -53,7 +61,9 @@ __all__ = [
 HEAD_LOCK = "HEAD.lock"
 INDEX_LOCK = "index.lock"
 INDEX = "index"
-_TEMPORARY_FOLDER = "benchhand"
+TEMPORARY_FOLDER = "benchhand"
+INDEX_COPY_PREFIX = "index-"
+INDEX_COPY_SUFFIX = ".new"
 _TOKEN_CAP = 256  # bytes of a lock read; a token is about 70
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
 _PREFIX = "benchhand "
@@ -71,7 +81,7 @@ def take_lock(git_dir: Path, name: str, held: bytes) -> bool:
     """Create ``<git_dir>/<name>`` holding ``held``, create-only; False, with nothing written, when a lock is
     there already. A take that raises leaves no lock of its own: a removal of the temporary name or a sync that
     fails after the ``link()`` unlinks the lock again first."""
-    folder = git_dir / _TEMPORARY_FOLDER
+    folder = git_dir / TEMPORARY_FOLDER
     folder.mkdir(exist_ok=True)
     temporary = folder / f"{name}-{secrets.token_hex(8)}.tmp"
     fd = os.open(temporary, _CREATE, 0o644)
@@ -143,6 +153,17 @@ def stray_tokens(git_dir: Path, project_id: str) -> list[tuple[str, bytes]]:
         if held is not None and _of_project(held, project_id):
             found.append((name, held))
     return found
+
+
+def remove_index_copies(git_dir: Path) -> None:
+    """Remove each leftover index copy in ``<gitdir>/benchhand/``, and libgit2's lock of one, while no
+    ``index.lock`` exists."""
+    folder = git_dir / TEMPORARY_FOLDER
+    if os.path.lexists(git_dir / INDEX_LOCK) or not folder.is_dir():
+        return
+    for path in folder.iterdir():
+        if path.name.startswith(INDEX_COPY_PREFIX) and INDEX_COPY_SUFFIX in path.name:
+            path.unlink(missing_ok=True)
 
 
 def _of_project(held: bytes, project_id: str) -> bool:

@@ -23,6 +23,7 @@ direction: right
     "checks": "check-result[]" { constraint: "req" }
     "suggestion": "SaveSuggestion" { constraint: "req" }
     "branch_never": "boolean" { constraint: "req" }
+    "branch_always": "boolean"
   }
   "store_pending_save__PinnedHead": {
     class: owned
@@ -37,7 +38,9 @@ direction: right
     label: "SaveDisposition  «type»"
     shape: sql_table
     "outcome": "enum integrated|skipped|checkout_not_updated" { constraint: "req" }
-    "reason": "SkipReason = detached|tag_only or null" { constraint: "req" }
+    "reason": "SkipReason or null" { constraint: "req" }
+    "worktree_conflicts": "PlanFilePath[]"
+    "recovered": "RecoveredSlot[]"
   }
   "store_pending_save__SaveSuggestion": {
     class: owned
@@ -69,8 +72,14 @@ direction: right
   label: "ManifestBumpReason\n(store/manifest)"
   link: "../manifest/manifest.svg"
 }
+"stub__store_result__RecoveredSlot": {
+  class: stub
+  label: "RecoveredSlot\n(store/result)"
+  link: "../result/result.svg"
+}
 
 "aggregate__store_pending_save"."store_pending_save"."head" -> "aggregate__store_pending_save"."store_pending_save__PinnedHead": "head [1]" { class: composition }
+"aggregate__store_pending_save"."store_pending_save__SaveDisposition"."recovered" -> "stub__store_result__RecoveredSlot": "recovered [0..*]" { class: association }
 "aggregate__store_pending_save"."store_pending_save"."disposition" -> "aggregate__store_pending_save"."store_pending_save__SaveDisposition": "disposition [0..1]" { class: composition }
 "aggregate__store_pending_save"."store_pending_save"."worktree_plan" -> "stub__store_intent__PlanPath": "worktree_plan [0..*]" { class: association }
 "aggregate__store_pending_save"."store_pending_save"."findings" -> "stub__common_finding": "findings [0..*]" { class: association }

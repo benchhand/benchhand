@@ -11,6 +11,7 @@ import "../common/finding.tsp";
 import "../process/check-result.tsp";
 import "./intent.tsp";
 import "./manifest.tsp";
+import "./result.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -19,6 +20,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.2.0",
+      note: """
+        `store/pending-save.schema.json` version `0.2.0` is additive (design-v8.7 §12; bead `bhn-gp6tx.10`, M2.9, which builds the branch, worktree-file and index update of save step 8). `PendingSaveRecord` gains the optional `branch_always`, whether the captured config's `[git] branch` is `always`, so the step 8 a recovery runs decides as the save would; a `0.1.0` record has none, which reads as false, so it stays tag only. `SaveDisposition` gains the optional `worktree_conflicts`, the paths step 4 kept with the user's bytes, and `recovered`, the slots it named, for an `integrated` outcome. `SkipReason` gains `in_progress`, `filtered_path`, `index_busy`, `index_too_large`, `index_differs`, `branch_moved` and `lock_lost` for a skip, and `index_lock_lost` and `head_moved`, with `branch_moved`, for `checkout_not_updated`. Migration note: none, because a reader of `0.1.0` records reads them unchanged.
+        """,
+    },
     #{
       version: "0.1.0",
       note: """
@@ -29,10 +36,10 @@ using TypeSpec.JsonSchema;
 )
 namespace Store.PendingSave;
 
-/** Provisional: a running named save, save.json of the commit that <W>/pending-save names (design-v8.7 §5 Named save). op_id is the caller's id of the call, which the tag object carries and which keys its result. tag is the version tag's name, without refs/tags/, and tag_object the annotated tag object its create publishes. version_commit is the version commit C. head is what HEAD named at the pin, and old_tip the commit it resolved to then, H0, or null for an unborn branch. disposition is null until the save decides what step 8 does with the branch, the index and the worktree files; index_installed says whether §12 installed C's entries in the index. worktree_plan is the write plan for .gitignore and .benchhand/version/**. findings, checks, suggestion and branch_never are what the reply says besides the version: the warnings and notes of the capture, the derivation, the machines and the suggestion; the save checks; the suggestion; and whether the captured config's [git] branch is never, so a tag-only skip is what the user asked for and the reply names no git.branch_skipped. The object is closed */
+/** Provisional: a running named save, save.json of the commit that <W>/pending-save names (design-v8.7 §5 Named save). op_id is the caller's id of the call, which the tag object carries and which keys its result. tag is the version tag's name, without refs/tags/, and tag_object the annotated tag object its create publishes. version_commit is the version commit C. head is what HEAD named at the pin, and old_tip the commit it resolved to then, H0, or null for an unborn branch. disposition is null until the save decides what step 8 does with the branch, the index and the worktree files; index_installed says whether §12 installed C's entries in the index. worktree_plan is the write plan for .gitignore and .benchhand/version/**. findings, checks, suggestion and branch_never are what the reply says besides the version: the warnings and notes of the capture, the derivation, the machines and the suggestion; the save checks; the suggestion; and whether the captured config's [git] branch is never, so a tag-only skip is what the user asked for and the reply names no git.branch_skipped. branch_always says whether that [git] branch is always, so step 8 may move the branch; absent, as in a record of 0.1.0, it is false. The object is closed */
 @summary("PendingSaveRecord")
 @id("https://benchhand.dev/contracts/store/pending-save.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model PendingSaveRecord {
   format: "benchhand.pending-save/1";
@@ -53,6 +60,7 @@ model PendingSaveRecord {
   checks: Process.CheckResult.CheckResult[];
   suggestion: SaveSuggestion;
   branch_never: boolean;
+  branch_always?: boolean;
 }
 
 /** The suggested next version of a save: previous, the version it follows, or null for the first; suggested, the version the suggester gave; bump and reasons, the bump it suggested and why, null and empty for the first version */
@@ -76,16 +84,27 @@ model PinnedHead {
   oid: Store.Intent.ObjectId | null;
 }
 
-/** What step 8 of a named save decided for the branch, the index and the worktree files. outcome integrated moved them to C; skipped left them, with the reason; checkout_not_updated saved the version and left the checkout, with the reason (design-v8.7 §12) */
+/** What step 8 of a named save decided for the branch, the index and the worktree files. outcome integrated moved them to C; skipped left them, with the reason; checkout_not_updated saved the version and left the checkout, with the reason (design-v8.7 §12). For integrated, worktree_conflicts lists each worktree-plan path whose bytes step 4 kept as the user's, with C's blob in the index, and recovered each slot step 4 named as write.recovered */
 model SaveDisposition {
   outcome: "integrated" | "skipped" | "checkout_not_updated";
   reason: SkipReason | null;
+  worktree_conflicts?: Store.Intent.PlanFilePath[];
+  recovered?: Store.Result.RecoveredSlot[];
 }
 
-/** Why step 8 left the checkout: detached, HEAD named no branch, so the save is tag only; tag_only, this benchhand saves tag only and moves no branch yet (M2.9 builds the branch update) */
+/** Why step 8 left the branch or the checkout (design-v8.7 §12): detached, HEAD named no branch; tag_only, the captured config's [git] branch isn't always; in_progress, a merge, rebase, cherry-pick, revert or bisect is in progress; filtered_path, a managed path has a filter, text or eol attribute, or core.autocrlf is on; index_busy, another tool holds index.lock; index_too_large, the index is past the bytes a save reads; index_differs, a managed path's index entry is neither H0's nor, on a recovery with the branch at C, C's, or a staged entry and a managed path are a file and a folder at one name; branch_moved, the branch holds neither H0 nor C; lock_lost, a lock benchhand held no longer holds its token; index_lock_lost, the branch is at C and index.lock was lost, so the index isn't written; head_moved, HEAD names another branch than the save pinned */
 union SkipReason {
   "detached",
   "tag_only",
+  "in_progress",
+  "filtered_path",
+  "index_busy",
+  "index_too_large",
+  "index_differs",
+  "branch_moved",
+  "lock_lost",
+  "index_lock_lost",
+  "head_moved",
 }
 
 @@example(
@@ -155,5 +174,46 @@ union SkipReason {
       ],
     },
     branch_never: false,
+  }
+);
+
+@@example(
+  PendingSaveRecord,
+  #{
+    format: "benchhand.pending-save/1",
+    op_id: "01JH0000000000000000000001",
+    project_path: ".",
+    tag: "v0.3.0",
+    tag_object: "1111111111111111111111111111111111111111",
+    version_commit: "2222222222222222222222222222222222222222",
+    head: #{
+      kind: "branch",
+      branch: "refs/heads/main",
+      oid: "3333333333333333333333333333333333333333",
+    },
+    old_tip: "3333333333333333333333333333333333333333",
+    disposition: #{
+      outcome: "integrated",
+      reason: null,
+      worktree_conflicts: #[".gitignore"],
+      recovered: #[
+        #{
+          path: ".benchhand/version/manifest.json",
+          slot: ".benchhand/recovered/01JH0000000000000000000001/01JH0000000000000000000002/.benchhand/version/manifest.json",
+        }
+      ],
+    },
+    index_installed: true,
+    worktree_plan: #[],
+    findings: #[],
+    checks: #[],
+    suggestion: #{
+      previous: "0.2.0",
+      suggested: "0.3.0",
+      bump: "minor",
+      reasons: #[],
+    },
+    branch_never: false,
+    branch_always: true,
   }
 );

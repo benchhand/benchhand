@@ -16,13 +16,14 @@ class Direction(Enum):
 
 class SlotPlanKind(Enum):
     """
-    The write whose plan displaced the file: a one-path write, or a multi-file plan's restore, decision retitle or flow loop back
+    The write whose plan displaced the file: a one-path write, a multi-file plan's restore, decision retitle or flow loop back, or a named save's worktree plan
     """
 
     single = "single"
     restore = "restore"
     decision_rename = "decision.rename"
     flow_loop_back = "flow.loop_back"
+    save = "save"
 
 
 class SlotRecord(ContractModel):
