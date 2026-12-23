@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GIT = shutil.which("git")
 pytestmark = pytest.mark.skipif(GIT is None, reason="needs git")
 EXPORT = "test_the_host_builds_the_shipped_lock_and_exports_a_read_back_document"
+CANDIDATE = "test_an_installed_candidate_builds_freecad_from_the_downloaded_wheelhouse_and_exports_a_document"
 
 
 def report(
@@ -168,14 +169,18 @@ def test_a_failed_install_and_no_junit_report_fail_the_leg(tmp_path: Path) -> No
 def test_the_required_cases_are_the_base_checks_the_export_and_read_back_and_the_bundles_solver_tools() -> (
     None
 ):
-    assert REQUIRED[:6] == [*((BASE, name) for name in BASE_NAMES), ("test_document_export_freecad", EXPORT)]
-    assert REQUIRED[6:] == SOLVER
+    assert REQUIRED[:7] == [
+        *((BASE, name) for name in BASE_NAMES),
+        ("test_document_export_freecad", EXPORT),
+        ("test_release_freecad", CANDIDATE),
+    ]
+    assert REQUIRED[7:] == SOLVER
 
 
 def test_a_green_leg_without_solver_cases_is_not_qualified(tmp_path: Path) -> None:
-    """The six cases of FreeCAD itself, all passed, with both steps a success: no evidence that the bundle's gmsh
-    and ccx start, so no pass."""
-    code, evidence = run(tmp_path, report(REQUIRED[:6]), "install=success", "tests=success")
+    """The seven cases of FreeCAD and the provider, all passed, with both steps a success: no evidence that the
+    bundle's gmsh and ccx start, so no pass."""
+    code, evidence = run(tmp_path, report(REQUIRED[:7]), "install=success", "tests=success")
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
         f"the required case {module}::{name} is not in the report" for module, name in SOLVER
@@ -211,6 +216,17 @@ def test_a_green_run_without_the_host_export_and_read_back_fails_the_leg(tmp_pat
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
         f"the required case test_document_export_freecad::{EXPORT} is not in the report"
+    ]
+
+
+def test_a_green_run_without_the_installed_candidates_export_fails_the_leg(tmp_path: Path) -> None:
+    """The checkout's export passes and the candidate's doesn't run: no evidence that an installed release builds
+    the FreeCAD environment from its own wheels, so no pass."""
+    without = report([case for case in REQUIRED if case[1] != CANDIDATE])
+    code, evidence = run(tmp_path, without, "install=success", "tests=success")
+    assert (code, evidence["result"]) == (1, "fail")
+    assert evidence["reasons"] == [
+        f"the required case test_release_freecad::{CANDIDATE} is not in the report"
     ]
 
 

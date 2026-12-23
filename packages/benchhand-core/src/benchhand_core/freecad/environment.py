@@ -126,6 +126,7 @@ class FreecadSteps:
             bounds=context.bounds,
             cwd=context.cwd,
             held_fds=context.held_fds,
+            wheelhouse=context.wheelhouse,
         )
         (partial / MOD_FOLDER).mkdir()
         install_addons(

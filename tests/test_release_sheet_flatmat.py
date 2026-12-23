@@ -16,15 +16,12 @@ provider then unfolds sheet-bracket's BRK-0001. The builds and the install of fl
 from __future__ import annotations
 
 import json
-import os
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
-from _rc_wheels import UV, host_wheels, ok
-from release_gate.dist import FLATMAT_FOLDER, check_flatmat_dist, flatmat_version, stamp, workspace_packages
+from _rc_wheels import UV, copy_sources, install_host, ok, ok_in, outside_env, stamp_and_build
+from release_gate.dist import FLATMAT_FOLDER, check_flatmat_dist, flatmat_version
 
 pytestmark = [pytest.mark.wheel, pytest.mark.skipif(UV is None, reason="needs uv")]
 
@@ -64,28 +61,11 @@ print(json.dumps({
 over the call's opened inputs, and one unfold, printed as JSON."""
 
 
-def _copy_sources(target: Path) -> None:
-    """Every tracked file of the workspace's members and of providers/sheet-flatmat, from the working tree, and the
-    root's pyproject.toml: what the release's stamp and builds read."""
-    members = [path.parent.relative_to(ROOT) for path in workspace_packages(ROOT).values()]
-    listed = subprocess.run(
-        ["git", "-C", str(ROOT), "ls-files", "-z", *map(str, [*members, FLATMAT_FOLDER])],
-        check=True,
-        capture_output=True,
-    ).stdout.decode()
-    for name in ["pyproject.toml", *listed.split("\0")]:
-        if name and (ROOT / name).is_file():
-            (target / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(ROOT / name, target / name)
-
-
 def _release(root: Path, dist: Path) -> None:
     """The candidate's stamp and builds on ``root``, as release-candidate.yml runs them, into ``dist``."""
     assert UV is not None
-    stamp(root, VERSION)
-    ok(root, UV, "build", "--all-packages", "--wheel", "--quiet", "--out-dir", dist, timeout=1800)
+    stamp_and_build(root, dist, VERSION)
     ok(root, UV, "build", root / FLATMAT_FOLDER, "--wheel", "--quiet", "--out-dir", dist, timeout=600)
-    (dist / ".gitignore").unlink(missing_ok=True)
 
 
 def test_an_installed_candidate_builds_sheet_flatmat_from_its_wheel_folder_and_unfolds_sheet_bracket(
@@ -95,14 +75,14 @@ def test_an_installed_candidate_builds_sheet_flatmat_from_its_wheel_folder_and_u
     assert not tmp_path.resolve().is_relative_to(ROOT)
     root, dist = tmp_path / "root", tmp_path / "wheels"
     root.mkdir()
-    _copy_sources(root)
+    copy_sources(root)
     _release(root, dist)
     own = flatmat_version(root)
     assert check_flatmat_dist(dist, VERSION, own) == []
 
     caches = {name: tmp_path / name for name in ("uv-cache", "benchhand-cache", "config", "state")}
     env = {
-        **_outside_env(),
+        **outside_env(),
         "UV_CACHE_DIR": str(caches["uv-cache"]),
         "UV_NO_CONFIG": "1",
         "XDG_CONFIG_HOME": str(caches["config"]),
@@ -110,19 +90,7 @@ def test_an_installed_candidate_builds_sheet_flatmat_from_its_wheel_folder_and_u
         "BENCHHAND_STATE_DIR": str(caches["state"]),
         "BENCHHAND_WHEELHOUSE": str(dist),
     }
-    venv = tmp_path / "venv"
-    _ok(tmp_path, env, UV, "venv", "--quiet", "--python", sys.executable, venv)
-    _ok(
-        tmp_path,
-        env,
-        UV,
-        "pip",
-        "install",
-        "--quiet",
-        "--python",
-        venv / "bin" / "python",
-        *host_wheels(dist),
-    )
+    venv = install_host(tmp_path, env, dist)
     host_site = {path.name.split("-")[0] for path in venv.glob("lib/python*/site-packages/*.dist-info")}
     assert not {"benchhand_flatmat", "flatmat"} & host_site  # the provider's code stays out of the host
 
@@ -133,7 +101,7 @@ def test_an_installed_candidate_builds_sheet_flatmat_from_its_wheel_folder_and_u
     script = tmp_path / "script" / "unfold.py"
     script.parent.mkdir()
     script.write_text(UNFOLD, encoding="utf-8")
-    found = json.loads(_ok(project, env, venv / "bin" / "python", script).strip().splitlines()[-1])
+    found = json.loads(ok_in(project, env, venv / "bin" / "python", script).strip().splitlines()[-1])
 
     assert found["failure"] is None, found["failure"]
     assert found["coverage"] == "pass"
@@ -150,17 +118,3 @@ def test_an_installed_candidate_builds_sheet_flatmat_from_its_wheel_folder_and_u
     assert not (
         caches["benchhand-cache"] / "workspace-wheels"
     ).exists()  # no checkout wheel took a pin's place
-
-
-def _ok(cwd: Path, env: dict[str, str], *command: str | Path) -> str:
-    done = subprocess.run(
-        command, cwd=cwd, env=env, capture_output=True, text=True, check=False, timeout=1800
-    )
-    assert done.returncode == 0, f"{command}:\n{done.stdout}{done.stderr}"
-    return done.stdout
-
-
-def _outside_env() -> dict[str, str]:
-    """This process's environment without what ties a child to this checkout, its venv or its caches."""
-    tied = ("PYTHONPATH", "VIRTUAL_ENV", "UV_", "BENCHHAND_", "XDG_CACHE_HOME")
-    return {key: value for key, value in os.environ.items() if not key.startswith(tied)}

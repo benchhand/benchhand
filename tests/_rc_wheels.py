@@ -23,6 +23,7 @@ import tomllib
 from pathlib import Path
 from typing import IO
 
+from release_gate.dist import FLATMAT_FOLDER, stamp, workspace_packages
 from release_gate.pypi import OWN, inventory
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,3 +93,51 @@ def host_wheels(dist: Path) -> list[Path]:
     as the smoke install leaves it out."""
     own = {source.project.replace("-", "_") for source in inventory(ROOT) if source.kind == OWN}
     return sorted(wheel for wheel in dist.glob("*.whl") if wheel.name.split("-")[0] not in own)
+
+
+def copy_sources(target: Path) -> None:
+    """Every tracked file of the workspace's members and of providers/sheet-flatmat, from the working tree, and the
+    root's pyproject.toml: what the release's stamp and builds read."""
+    members = [path.parent.relative_to(ROOT) for path in workspace_packages(ROOT).values()]
+    listed = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "-z", *map(str, [*members, FLATMAT_FOLDER])],
+        check=True,
+        capture_output=True,
+    ).stdout.decode()
+    for name in ["pyproject.toml", *listed.split("\0")]:
+        if name and (ROOT / name).is_file():
+            (target / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, target / name)
+
+
+def stamp_and_build(root: Path, dist: Path, version: str) -> None:
+    """The candidate's stamp of ``root`` at ``version`` and its ``uv build --all-packages``, as
+    release-candidate.yml runs them, into ``dist``."""
+    assert UV is not None
+    stamp(root, version)
+    ok(root, UV, "build", "--all-packages", "--wheel", "--quiet", "--out-dir", dist, timeout=1800)
+    (dist / ".gitignore").unlink(missing_ok=True)
+
+
+def outside_env() -> dict[str, str]:
+    """This process's environment without what ties a child to this checkout, its venv or its caches."""
+    tied = ("PYTHONPATH", "VIRTUAL_ENV", "UV_", "BENCHHAND_", "XDG_CACHE_HOME")
+    return {key: value for key, value in os.environ.items() if not key.startswith(tied)}
+
+
+def ok_in(cwd: Path, env: dict[str, str], *command: str | Path) -> str:
+    """``command``'s stdout, run in ``cwd`` with exactly ``env``; it must exit 0 within 30 minutes."""
+    done = subprocess.run(
+        command, cwd=cwd, env=env, capture_output=True, text=True, check=False, timeout=1800
+    )
+    assert done.returncode == 0, f"{command}:\n{done.stdout}{done.stderr}"
+    return done.stdout
+
+
+def install_host(root: Path, env: dict[str, str], dist: Path) -> Path:
+    """A fresh venv at ``root / "venv"``, made and filled with ``env``, holding the host wheels of ``dist``."""
+    assert UV is not None
+    venv = root / "venv"
+    ok_in(root, env, UV, "venv", "--quiet", "--python", sys.executable, venv)
+    ok_in(root, env, UV, "pip", "install", "--quiet", "--python", venv / "bin" / "python", *host_wheels(dist))
+    return venv

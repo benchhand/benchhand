@@ -183,6 +183,8 @@ class StepContext:
     """The key of the environment being built, which a step may record in the folder."""
     held_fds: tuple[int, ...] = ()
     """The build lock's descriptor: a tool a step starts keeps it open until its group is gone, as the builder's own."""
+    wheelhouse: Path | None = None
+    """The builder's ``wheelhouse``: a step that installs pinned wheels passes it as ``--find-links``."""
 
     @property
     def cancel(self) -> threading.Event:
@@ -514,7 +516,9 @@ class EnvironmentBuilder:
         self._download(plan, partial, call)
         if plan.steps is not None:
             held = () if call.lock_fd is None else (call.lock_fd,)
-            plan.steps(partial, StepContext(self.uv, partial.parent, call.bounds(), plan.key, held))
+            plan.steps(
+                partial, StepContext(self.uv, partial.parent, call.bounds(), plan.key, held, self.wheelhouse)
+            )
         write_marker(partial, plan.key)  # last: a folder without it isn't finished
 
     def _sync(self, plan: ResolvedBuild, partial: Path, call: _Call, envs: Path) -> None:

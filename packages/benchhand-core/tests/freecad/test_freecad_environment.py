@@ -559,6 +559,63 @@ def test_another_glibc_with_the_same_lock_and_cache_misses_and_its_cold_build_re
     assert world.build(environment).built is False, "the glibc 2.35 build stays as it was"
 
 
+def test_a_candidates_lock_with_no_find_links_builds_from_the_builders_wheelhouse_and_not_without_it(
+    world: World,
+) -> None:
+    """A stamped, installed candidate pins its own wheels by hash with no ``--find-links`` line and no checkout
+    wheels: the builder's wheelhouse (``BENCHHAND_WHEELHOUSE``) reaches the FreeCAD installer, and the key is the
+    lock's whatever the folder."""
+    lock = (
+        f"fastcore==1.0 --hash=sha256:{world.fastcore}\npurepkg==2.0 --hash=sha256:{world.purepkg}\n".encode()
+    )
+    make_wheel(world.wheels, "stray", "1.0", "py3-none-any")
+    environment = FreecadEnvironment("fcad", world.interpreter, "1.1.4", lock, sha(lock), (), (), 10.0)
+    with pytest.raises(EnvironmentBuildFailure):
+        world.build(environment)
+    assert world.builder.found(resolve_freecad_environment(world.builder, environment)) is None
+
+    with_house = replace(world.builder, wheelhouse=world.wheels)
+    built = build_freecad_environment(with_house, environment)
+
+    assert built.built is True
+    assert f"TAG = '{FASTCORE_TAG}'" in (built.path / "site/fastcore/__init__.py").read_text()
+    assert "TAG = 'py3-none-any'" in (built.path / "site/purepkg/__init__.py").read_text()
+    assert not list(built.path.glob("site/stray*")), "a wheelhouse wheel the lock doesn't pin stays out"
+    assert resolve_freecad_environment(world.builder, environment).key == built.key
+
+
+def test_a_wheelhouse_wheel_of_a_pinned_name_and_version_with_other_bytes_is_refused_and_nothing_is_finished(
+    world: World, tmp_path: Path
+) -> None:
+    """The builder's wheelhouse is one more place to look, not a new pin: a wheel there of purepkg 2.0, for FreeCAD's
+    tags, whose bytes aren't the sha256 the lock (with no ``--find-links`` line) pins, is refused, and the build
+    leaves no environment and no installed package. The same lock pinning that wheel's own sha256 builds from the same
+    wheelhouse, so its digest alone refused it."""
+    house = tmp_path / "house"
+    house.mkdir()
+    other = make_wheel(house, "purepkg", "2.0", "py3-none-any", body="REBUILT = True\n")
+    assert other != world.purepkg
+    builder = replace(world.builder, wheelhouse=house)
+
+    def lock_of(digest: str) -> FreecadEnvironment:
+        lock = f"purepkg==2.0 --hash=sha256:{digest}\n".encode()
+        return FreecadEnvironment("fcad", world.interpreter, "1.1.4", lock, sha(lock), (), (), 10.0)
+
+    pinned = lock_of(world.purepkg)
+    with pytest.raises(EnvironmentBuildFailure) as refused:
+        build_freecad_environment(builder, pinned)
+    assert not isinstance(refused.value, LockAbiMismatch)
+    assert builder.found(resolve_freecad_environment(builder, pinned)) is None
+    envs = environments_folder(builder.cache)
+    assert [path.name for path in envs.iterdir() if path.is_dir()] == [], (
+        "no partial or finished folder is left"
+    )
+    assert not list(envs.rglob("purepkg*")), "nothing of it is installed"
+
+    built = build_freecad_environment(builder, lock_of(other))
+    assert "REBUILT = True" in (built.path / "site/purepkg/__init__.py").read_text()
+
+
 def test_two_addons_with_one_mod_folder_are_refused_cold_and_warm(world: World) -> None:
     """Two manifest entries for one addon's commit, one url with a trailing ``/``, name one ``Mod/`` folder and
     one key entry. They are refused before the key is looked up, so a ready environment of that key can't skip the
