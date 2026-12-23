@@ -396,8 +396,7 @@ The descriptions, each saying what the tool does and its preconditions (FR-057):
 - `env.warm`: "Starts building the missing provider environments in the background, or reuses a warm-up that
   already runs, and reports each environment's state and progress."
 - `rules.compile`: "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle
-  next to its list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads
-  nothing."
+  next to its list. Needs that tool installed. Downloads nothing."
 
 The `config` tools (FR-054). The earlier `provider.trust` column is removed (ADR-0026; see FR-078): its descriptor, `ProviderTrustInput` and `ProviderTrustResult` contracts and `benchhand provider trust` command no longer exist. Their titles, hints and descriptions are provisional, pending
 owner review (bead `bhn-xb05`):
