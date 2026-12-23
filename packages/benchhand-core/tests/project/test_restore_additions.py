@@ -26,7 +26,7 @@ from .restore_support import Restorable, build, clone, copy_of, killed_at, resto
 _D, _E, _C = "lib/a_deleted.py", "lib/b_replaced.py", "lib/c_added.py"
 _ED, _EE = b"# d as the user has it\n", b"# e as the user has it\n"
 _TE, _TC = b"# e as saved\n", b"# c as saved\n"
-_NC, _ND = b"# c as an editor made it\n", b"# d as an editor made it\n"
+_MADE_C, _MADE_D = b"# c as an editor made it\n", b"# d as an editor made it\n"
 
 
 def _saved_state(folder: Path) -> None:
@@ -102,7 +102,7 @@ def test_wb19_killed_after_the_addition_resume_keeps_it_executable_and_abort_mov
 
 @pytest.mark.parametrize(
     ("direction", "path", "made"),
-    [(RESUME, _C, _NC), (ABORT, _D, _ND)],
+    [(RESUME, _C, _MADE_C), (ABORT, _D, _MADE_D)],
     ids=["resume-adds", "abort-restores"],
 )
 def test_wb19_a_name_an_editor_creates_during_a_replay_is_a_conflict_and_keeps_the_editors_bytes(

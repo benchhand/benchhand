@@ -44,7 +44,7 @@ from benchhand_contracts.models.store.result_schema import Kind
 from pygit2.enums import FileMode
 
 from benchhand_core.project.admission import admit
-from benchhand_core.project.capture import Captured, Widened, capture
+from benchhand_core.project.capture import Captured, CapturedFile, Widened, capture
 from benchhand_core.project.drafts import captured_project_id, draft_captured
 from benchhand_core.project.open import STALE_OPEN, Opened, handle_site, recheck_site
 from benchhand_core.project.pause import pause
@@ -193,35 +193,35 @@ def _steps(captured: Captured, tree: pygit2.Tree, prefix: str) -> list[PlanStep]
     steps: list[PlanStep] = []
     for path, file in captured.files.items():
         entry = _blob_entry(tree, path)
+        expect = None if file is None else file.oid
         target = None if entry is None else entry.id
-        if (None if file is None else file.oid) == target:
+        if expect == target:
             continue
-        if (file is not None and file.mode == FileMode.LINK) or (
-            entry is not None and entry.filemode == FileMode.LINK
-        ):
+        relative = path.removeprefix(prefix)
+        if _is_link(file) or (entry is not None and entry.filemode == FileMode.LINK):
             message = (
-                f"{path} is a symbolic link here or in the version, and a restore writes regular files only, so "
-                "nothing was restored"
+                f"{relative} is a symbolic link here or in the version, and a restore writes regular files only, "
+                "so nothing was restored"
             )
-            return _finding(LINK_UNSUPPORTED, message, path=path.removeprefix(prefix))
+            return _finding(LINK_UNSUPPORTED, message, path=relative)
         expect_mode = None if file is None else file.permissions
-        if entry is None:
-            target_mode = None
-        elif file is not None:
-            target_mode = file.permissions
-        else:
-            added = _ADDED_EXECUTABLE_MODE if entry.filemode == FileMode.BLOB_EXECUTABLE else _ADDED_MODE
-            target_mode = added & ~umask
-        steps.append(
-            PlanStep(
-                path.removeprefix(prefix),
-                None if file is None else file.oid,
-                target,
-                expect_mode,
-                target_mode,
-            )
-        )
+        steps.append(PlanStep(relative, expect, target, expect_mode, _target_mode(file, entry, umask)))
     return steps
+
+
+def _is_link(file: CapturedFile | None) -> bool:
+    return file is not None and file.mode == FileMode.LINK
+
+
+def _target_mode(file: CapturedFile | None, entry: pygit2.Object | None, umask: int) -> int | None:
+    """The mode the install of T's side gives the path: the captured file's, so a replaced file keeps its mode, or
+    for an addition 0644, or 0755 when T's entry is executable, less the umask; None when T holds no file."""
+    if entry is None:
+        return None
+    if file is not None:
+        return file.permissions
+    added = _ADDED_EXECUTABLE_MODE if entry.filemode == FileMode.BLOB_EXECUTABLE else _ADDED_MODE
+    return added & ~umask
 
 
 def _blob_entry(tree: pygit2.Tree, path: str) -> pygit2.Object | None:
