@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The finding codes of version names: the suggester's bump reasons and the save's refusals of a name
-(design-v8.7 §4, M2.6)."""
+"""The finding codes of version names: the suggester's bump reasons, the save's refusals of a name and
+the entity diff's refusal of a damaged side (design-v8.7 §4, M2.6, M2.11a)."""
 
 from __future__ import annotations
 
@@ -62,4 +62,5 @@ CODES: Mapping[str, str] = {
     "semver.subassembly_added": "a subassembly was added, which is a minor bump",
     "semver.subassembly_changed": "a subassembly changed: its title or parent is a patch, its role a minor bump",
     "semver.subassembly_removed": "a subassembly was removed, which is a minor bump",
+    "version.entities_damaged": "an entity document of a version compared isn't what a save writes, bounded RFC 8785 JSON with the schema and key of its path, so the versions aren't compared",
 }
