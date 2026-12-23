@@ -1935,11 +1935,28 @@ class CadAppDocumentExportInput(ContractModel):
     joints: Annotated[list[CadAppDocumentJoint], Field(max_length=5000)]
 
 
+class ShapeType(Enum):
+    """
+    A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape
+    """
+
+    null = "Null"
+    compound = "Compound"
+    comp_solid = "CompSolid"
+    solid = "Solid"
+    shell = "Shell"
+    face = "Face"
+    wire = "Wire"
+    edge = "Edge"
+    vertex = "Vertex"
+
+
 class CadAppDocumentProperties(ContractModel):
     """
     The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are
-    the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, and the
-    solid of a part with a material has `Material`.
+    the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an
+    Assembly and an App::Part have a `Placement`, a Part::Feature has its `ShapeType`, and the solid of a part with a
+    material has `Material`.
     """
 
     model_config = ConfigDict(
@@ -1950,13 +1967,17 @@ class CadAppDocumentProperties(ContractModel):
     """
     Whether the object is shown
     """
-    linked_object: Annotated[str | None, Field(alias="LinkedObject", max_length=256, min_length=1)] = None
+    linked_object: Annotated[str | None, Field(alias="LinkedObject", max_length=265, min_length=1)] = None
     """
     An App::Link's linked object: its Label
     """
     placement: Annotated[list[float] | None, Field(alias="Placement", max_length=16, min_length=16)] = None
     """
-    An App::Link's Placement, as a matrix in its parent's frame
+    The Placement of an App::Link, an Assembly or an App::Part, as a matrix in its parent's frame: the document's own, so a shifted Assembly reads as shifted
+    """
+    shape_type: Annotated[ShapeType | None, Field(alias="ShapeType")] = None
+    """
+    A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape
     """
     material: Annotated[CadAppDocumentMaterial | None, Field(alias="Material")] = None
     """
@@ -1991,9 +2012,9 @@ class CadAppDocumentObject(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    label: Annotated[str, Field(max_length=256, min_length=1)]
+    label: Annotated[str, Field(max_length=265, min_length=1)]
     """
-    An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit
+    An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit, and so does a subassembly's id (64), a space and its title (200), which is 265
     """
     type_id: Annotated[
         str, Field(alias="typeId", max_length=128, pattern="^[A-Za-z][A-Za-z0-9_]*::[A-Za-z][A-Za-z0-9_]*$")
@@ -2001,7 +2022,7 @@ class CadAppDocumentObject(ContractModel):
     """
     A FreeCAD type id, such as App::Part
     """
-    parent: Annotated[str, StringConstraints(min_length=1, max_length=256)] | None
+    parent: Annotated[str, StringConstraints(min_length=1, max_length=265)] | None
     properties: CadAppDocumentProperties
 
 

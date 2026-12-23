@@ -144,6 +144,14 @@ class HungKit:
                     subassemblies=[{"id": "loop_sub", "title": "Loop"}],
                     occurrences=[occurrence("loop", sub="loop_sub", parent="loop_sub")],
                 ),
+                "deep": scene(
+                    step,
+                    subassemblies=[
+                        {"id": f"s{level}", "title": "S"} | ({"parent": f"s{level - 1}"} if level else {})
+                        for level in range(257)
+                    ],
+                    occurrences=[occurrence("cube", pn="CUB-0001", parent="s256")],
+                ),
             },
             "cli/run": {"outside": {"command": "probe", "args": []}},
         }
@@ -351,6 +359,10 @@ def test_an_input_outside_the_hooks_coverage_is_unknown_and_starts_no_job(hung: 
     [
         ("dangling", "the occurrence ghost is of the part NOT-0001, which the scene doesn't list"),
         ("cyclic", "the subassemblies loop_sub contain themselves"),
+        (
+            "deep",
+            "the scene nests subassembly instances 257 levels deep, past 256, so no document was written",
+        ),
     ],
 )
 def test_a_scene_that_cant_be_built_is_unknown_naming_why_and_starts_no_job(

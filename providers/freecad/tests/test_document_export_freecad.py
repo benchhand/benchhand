@@ -19,10 +19,15 @@ document export and read-back case of the qualification workflow (``freecad-qual
 this FreeCAD as ``supported``, since the case asks whether the hook passes under it: under the listed ``candidate``
 status the host makes every verdict UNKNOWN, which the host's own tests cover.
 
-The document builder's tests (M4.18a) export one scene of three parts, whose STEPs the kernel provider exported
-(``providers/kernel``'s conformance geometry and its mixed-kernel fixture), with a subassembly nested in another and
-placed twice. They read the saved document back, with the hook's own readback and with a ``freecadcmd`` of their own for
-the solids' volumes, and compare the tree with the one the core expects (``benchhand_core.freecad.document_tree``).
+The document builder's tests (M4.18a) export one scene of four parts, the STEPs of three of which the kernel provider
+exported (``providers/kernel``'s conformance geometry and its mixed-kernel fixture) and one of two solids, with a
+subassembly nested in another, one placed twice and one that nothing places. They read the saved document back, with
+the hook's own readback and with a ``freecadcmd`` of their own for the STEPs' volumes and solid counts, each solid's
+shape type and volume, and each solid's world matrix as FreeCAD composes it through the links. They compare the tree
+with the one the core expects (``benchhand_core.freecad.document_tree``, built from that count of solids), and the
+world matrices with the instances of M3.3a's ``build_scene``. Copies with a shape removed, a nested Assembly shifted
+and a solid dropped must differ from both. A second scene holds the longest Labels and a subassembly defined under
+one that it is placed in.
 """
 
 from __future__ import annotations
@@ -40,10 +45,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts.models.project.assembly_schema import AssemblyFile
+from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput
 from benchhand_core.freecad.document_tree import expected_document_tree
 from benchhand_core.freecad.environment import FreecadEnvironment, build_freecad_environment
 from benchhand_core.freecad.workspace import checkout_wheels
+from benchhand_core.kernel.scene import build_scene
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.freecad import FREECAD_ENVIRONMENT_VARIABLE
 from benchhand_provider.conformance import load_manifest, run_conformance
@@ -61,6 +69,7 @@ REPO = Path(__file__).resolve().parents[3]
 BUILTIN = REPO / "packages/benchhand-core/src/benchhand_core/providers/builtin/freecad"
 SHIPPED = BUILTIN / "benchhand-provider.toml"
 METHOD = "cad-app/document-export"
+IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 VERSION = "FreeCAD 1.1.4"
 UV = shutil.which("uv")
 
@@ -196,19 +205,19 @@ def test_a_one_part_scene_gives_a_document_and_a_read_back_tree_with_one_app_par
                 "label": "Assembly",
                 "typeId": "Assembly::AssemblyObject",
                 "parent": None,
-                "properties": {"Visibility": True},
+                "properties": {"Visibility": True, "Placement": IDENTITY},
             },
             {
                 "label": "CUB-0001 Cube",
                 "typeId": "App::Part",
                 "parent": None,
-                "properties": {"Visibility": False},
+                "properties": {"Visibility": False, "Placement": IDENTITY},
             },
             {
                 "label": "CUB-0001 solid",
                 "typeId": "Part::Feature",
                 "parent": "CUB-0001 Cube",
-                "properties": {"Visibility": True},
+                "properties": {"Visibility": True, "ShapeType": "Solid"},
             },
             {
                 "label": "cube",
@@ -217,24 +226,7 @@ def test_a_one_part_scene_gives_a_document_and_a_read_back_tree_with_one_app_par
                 "properties": {
                     "Visibility": True,
                     "LinkedObject": "CUB-0001 Cube",
-                    "Placement": [
-                        1.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                    ],
+                    "Placement": IDENTITY,
                 },
             },
         ],
@@ -315,14 +307,34 @@ KERNEL_STEPS = {
 """STEPs that the kernel provider exported: a box, a plate with a hole and a part of the mixed-kernel fixture."""
 COMMIT = "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
 HALF_ROOT = math.sqrt(0.5)
+TWIN = "TWN-0001"
+OUTER, INNER = "o" * 64, "i" * 64
+"""Subassembly ids of the longest length, which make Labels of 265 characters with titles of 200."""
+
+
+@pytest.fixture(scope="module")
+def twin_step(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A STEP of two separate 10 mm cubes, 20 mm apart, as FreeCAD writes it: one part with two solids."""
+    assert FREECADCMD is not None
+    root = tmp_path_factory.mktemp("twin")
+    step, script = root / "twin.step", root / "twin.py"
+    script.write_text(
+        "import FreeCAD, Part\n"
+        "one = Part.makeBox(10, 10, 10)\n"
+        "two = Part.makeBox(10, 10, 10, FreeCAD.Vector(20, 0, 0))\n"
+        f"Part.makeCompound([one, two]).exportStep({str(step)!r})\n"
+    )
+    subprocess.run([FREECADCMD, str(script)], check=True, capture_output=True, cwd=root, timeout=120)
+    return step
 
 
 def occurrence(id_: str, at: list[float], axis: list[float], deg: float, **fields: Any) -> dict[str, Any]:
     return {"id": id_, "at": at, "rot": {"axis": axis, "deg": deg}, "role": "product"} | fields
 
 
-def lamp_scene() -> dict[str, Any]:
-    """Three parts, an Arm subassembly placed twice with an Elbow nested in it, and a part at the top."""
+def lamp_scene(twin: Path) -> dict[str, Any]:
+    """Four parts, one of two solids; an Arm subassembly placed twice with an Elbow placed in it and a Rail that
+    nothing places, nested in it; and two parts at the top."""
     return {
         "project": "lamp-fdm",
         "version": {"name": "0.1.0", "commit": COMMIT},
@@ -347,10 +359,18 @@ def lamp_scene() -> dict[str, Any]:
                 "material": {"name": "Steel", "density_g_cm3": 7.85},
                 "step": str(KERNEL_STEPS["BD-0001"]),
             },
+            {
+                "pn": TWIN,
+                "title": "Twin cubes",
+                "supply": "make",
+                "material": {"name": "PLA", "density_g_cm3": 1.24},
+                "step": str(twin),
+            },
         ],
         "subassemblies": [
             {"id": "arm_sub", "title": "Arm"},
             {"id": "elbow_sub", "title": "Elbow", "parent": "arm_sub"},
+            {"id": "rail_sub", "title": "Rail", "parent": "arm_sub"},
         ],
         "occurrences": [
             occurrence("base", [0, 0, 0], [0, 0, 1], 0, pn="BOX-0001"),
@@ -359,6 +379,34 @@ def lamp_scene() -> dict[str, Any]:
             occurrence("plate", [1, 2, 3], [0, 0, 1], 0, pn="HOL-0001", parent="arm_sub"),
             occurrence("elbow", [10, 0, 0], [0, 2, 0], 45, sub="elbow_sub", parent="arm_sub"),
             occurrence("pin", [0, 0, 5], [0, 0, 1], 0, pn="BD-0001", parent="elbow_sub"),
+            occurrence("rail", [0, 5, 0], [1, 1, 0], 20, pn="HOL-0001", parent="rail_sub"),
+            occurrence("twin", [5, 6, 7], [1, 1, 0], 30, pn=TWIN),
+        ],
+        "joints": [],
+    }
+
+
+def edge_scene() -> dict[str, Any]:
+    """The two cases that a Label or an expansion could get wrong: ``a`` defined under ``b``, placed at the top, with
+    ``b`` placed inside it; and a subassembly of the longest Label, placed, with another of it nested in it."""
+    return {
+        "project": "edge",
+        "version": {"name": "0.1.0", "commit": COMMIT},
+        "parts": [
+            {"pn": "BOX-0001", "title": "Base box", "supply": "make", "step": str(KERNEL_STEPS["BOX-0001"])}
+        ],
+        "subassemblies": [
+            {"id": "a", "title": "A", "parent": "b"},
+            {"id": "b", "title": "B"},
+            {"id": OUTER, "title": "T" * 200},
+            {"id": INNER, "title": "U" * 200, "parent": OUTER},
+        ],
+        "occurrences": [
+            occurrence("top-a", [1, 0, 0], [0, 0, 1], 0, sub="a"),
+            occurrence("in-a", [0, 2, 0], [0, 0, 1], 90, sub="b", parent="a"),
+            occurrence("pin", [0, 0, 3], [0, 0, 1], 0, pn="BOX-0001", parent="b"),
+            occurrence("hold", [5, 5, 5], [1, 0, 0], 45, sub=OUTER),
+            occurrence("inside", [0, 0, 1], [0, 0, 1], 0, pn="BOX-0001", parent=INNER),
         ],
         "joints": [],
     }
@@ -386,40 +434,206 @@ def export(tmp_path: Path, input_: dict[str, Any]) -> tuple[dict[str, Any], Path
 
 MEASURE = """\
 import json
+import os
+import sys
+
+sys.path.insert(0, {site!r})
 import FreeCAD
 import Part
+from benchhand_cad_app_freecad.hooks.document_readback_job import read_document
 
+
+def by_label(document, label):
+    return next(each for each in document.Objects if each.Label == label)
+
+
+def world(document):
+    '''Each solid's matrix, by its instance path and its Label, as FreeCAD composes it through the links and the
+    Assemblies: the path is the Labels of the links on the way, and the matrix is FreeCAD's own getSubObject's.'''
+    root = by_label(document, "Assembly")
+    found = {{}}
+    stack = [(root, "", "")]
+    while stack:
+        holder, subname, prefix = stack.pop()
+        for child in holder.Group:
+            below = subname + child.Name + "."
+            if child.TypeId == "App::Link":
+                stack.append((child.LinkedObject, below, prefix + "/" + child.Label if prefix else child.Label))
+            elif child.TypeId == "Assembly::AssemblyObject":
+                stack.append((child, below, prefix))
+            elif child.TypeId == "Part::Feature":
+                found[prefix + "|" + child.Label] = list(root.getSubObject(below, 2)[1].A)
+    return found
+
+
+def measure(document):
+    solid = {{}}
+    for each in document.Objects:
+        if each.TypeId == "Part::Feature":
+            empty = each.Shape.isNull()
+            solid[each.Label] = {{
+                "type": "Null" if empty else each.Shape.ShapeType,
+                "volume": 0.0 if empty else each.Shape.Volume,
+            }}
+    return {{"label": document.Label, "solid": solid, "world": world(document)}}
+
+
+def drop_shape(document):
+    by_label(document, "BOX-0001 solid").Shape = Part.Shape()
+
+
+def shift_rail(document):
+    by_label(document, "rail_sub Rail").Placement = FreeCAD.Placement(FreeCAD.Vector(0, 0, 50), FreeCAD.Rotation())
+
+
+def drop_twin_solid(document):
+    document.removeObject(by_label(document, "TWN-0001 solid 2").Name)
+
+
+MUTATIONS = {{"drop_shape": drop_shape, "shift_rail": shift_rail, "drop_twin_solid": drop_twin_solid}}
 steps = {steps!r}
+found = {{"step": {{}}}}
+for pn, path in steps.items():
+    solids = Part.read(path).Solids
+    found["step"][pn] = {{"volume": sum(solid.Volume for solid in solids), "solids": len(solids)}}
 document = FreeCAD.openDocument({document!r})
-found = {{"label": document.Label}}
-found["step"] = {{pn: sum(solid.Volume for solid in Part.read(path).Solids) for pn, path in steps.items()}}
-found["solid"] = {{
-    each.Label: each.Shape.Volume for each in document.Objects if each.TypeId == "Part::Feature"
-}}
+found["document"] = measure(document)
+FreeCAD.closeDocument(document.Name)
+found["mutated"] = {{}}
+for name in {mutations!r}:
+    copy = os.path.join({scratch!r}, name, os.path.basename({document!r}))
+    os.makedirs(os.path.dirname(copy))
+    document = FreeCAD.openDocument({document!r})
+    MUTATIONS[name](document)
+    measured = measure(document)
+    document.saveAs(copy)
+    FreeCAD.closeDocument(document.Name)
+    measured["output"] = read_document(copy)
+    found["mutated"][name] = measured
 with open({out!r}, "w") as handle:
     json.dump(found, handle)
 """
+MUTATIONS = ["drop_shape", "shift_rail", "drop_twin_solid"]
 
 
-@pytest.fixture(scope="module")
-def lamp(built: tuple[Path, Path], tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    """Two exports of ``lamp_scene`` through the shipped provider: each result, and the measures of the first
-    document, which a ``freecadcmd`` of its own opened."""
+def measured_by_freecad(
+    root: Path, environment: Path, document: Path, steps: dict[str, Path], mutations: list[str]
+) -> dict[str, Any]:
+    """What a ``freecadcmd`` of its own finds in ``document``: each STEP's volume and solid count, each solid's shape
+    type and volume, each solid's world matrix as FreeCAD composes it, and the same, with the read-back, of copies
+    of the document with each of ``mutations`` made. It shares nothing with the hook's two jobs but the reader."""
     assert FREECADCMD is not None
-    root = tmp_path_factory.mktemp("lamp")
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv(FREECAD_ENVIRONMENT_VARIABLE, str(built[0]))
-        results = [export(root / name, lamp_scene()) for name in ("first", "second")]
     script, out = root / "measure.py", root / "measure.json"
     script.write_text(
         MEASURE.format(
-            steps={pn: str(path) for pn, path in KERNEL_STEPS.items()},
-            document=str(results[0][1]),
+            site=str(environment / "site"),
+            steps={pn: str(path) for pn, path in steps.items()},
+            document=str(document),
+            scratch=str(root / "mutated"),
+            mutations=mutations,
             out=str(out),
         )
     )
-    subprocess.run([FREECADCMD, str(script)], check=True, capture_output=True, cwd=root, timeout=120)
-    return {"results": [result for result, _ in results], "measured": json.loads(out.read_text())}
+    subprocess.run([FREECADCMD, str(script)], check=True, capture_output=True, cwd=root, timeout=300)
+    return json.loads(out.read_text())
+
+
+def kernel_instances(body: dict[str, Any]) -> dict[str, tuple[str, list[float]]]:
+    """The instances that M3.3a's ``build_scene`` gives the scene: its instance paths, part numbers and world
+    placements, composed by the kernel and not by FreeCAD."""
+    assembly = AssemblyFile.model_validate(
+        {
+            "subassembly": {
+                each["id"]: {"title": each["title"]}
+                | ({"parent": each["parent"]} if "parent" in each else {})
+                for each in body["subassemblies"]
+            },
+            "occurrence": {
+                each["id"]: {"at": each["at"], "rot": each["rot"]}
+                | {key: each[key] for key in ("pn", "sub", "parent") if key in each}
+                for each in body["occurrences"]
+            },
+        }
+    )
+    parts = {
+        each["pn"]: PartFile.model_validate({"title": each["title"], "supply": "make", "process": "fdm"})
+        for each in body["parts"]
+    }
+    return {
+        each.path: (each.pn, list(each.placement)) for each in build_scene("lamp", assembly, parts).instances
+    }
+
+
+def solid_counts(measured: dict[str, Any]) -> dict[str, int]:
+    """Each part number's solid count, as the independent probe counts the solids of its STEP."""
+    return {pn: step["solids"] for pn, step in measured["step"].items()}
+
+
+def expected_of(body: dict[str, Any], measured: dict[str, Any]) -> dict[str, Any]:
+    """The core's expected tree for ``body``, with the solids that the probe counted in each STEP."""
+    tree = expected_document_tree(CadAppDocumentExportInput.model_validate(body), solid_counts(measured))
+    return tree.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+
+def kernel_worlds(body: dict[str, Any], expected: dict[str, Any]) -> dict[str, list[float]]:
+    """Each solid's world placement by ``<instance path>|<solid Label>``: the kernel's placement of each instance
+    of the solid's part, for each solid that the expected tree holds in that part."""
+    label_of = {part["pn"]: f"{part['pn']} {part['title']}" for part in body["parts"]}
+    solids = {
+        pn: [each["label"] for each in expected["objects"] if each["parent"] == label]
+        for pn, label in label_of.items()
+    }
+    return {
+        f"{path}|{solid}": placement
+        for path, (pn, placement) in kernel_instances(body).items()
+        for solid in solids[pn]
+    }
+
+
+def differing(expected: Any, actual: Any) -> list[str]:
+    """The Labels of the objects of two trees that differ: one that only one tree has, or whose properties,
+    parent or type differ, numbers by 1e-9, as the design's tolerance for a placement, all else exactly."""
+    left = {each["label"]: each for each in expected["objects"]}
+    right = {each["label"]: each for each in actual["objects"]}
+    return sorted(
+        label
+        for label in left.keys() | right.keys()
+        if label not in left or label not in right or differences(left[label], right[label])
+    )
+
+
+@pytest.fixture(scope="module")
+def lamp(
+    built: tuple[Path, Path], twin_step: Path, tmp_path_factory: pytest.TempPathFactory
+) -> dict[str, Any]:
+    """Two exports of ``lamp_scene`` through the shipped provider: each result, the scene, and the measures of the
+    first document, which a ``freecadcmd`` of its own opened, with copies of it changed three ways."""
+    root = tmp_path_factory.mktemp("lamp")
+    body = lamp_scene(twin_step)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(FREECAD_ENVIRONMENT_VARIABLE, str(built[0]))
+        results = [export(root / name, body) for name in ("first", "second")]
+    steps = {part["pn"]: Path(part["step"]) for part in body["parts"]}
+    measured = measured_by_freecad(root, built[0], results[0][1], steps, MUTATIONS)
+    return {
+        "results": [result for result, _ in results],
+        "measured": measured,
+        "scene": body,
+        "expected": expected_of(body, measured),
+    }
+
+
+@pytest.fixture(scope="module")
+def edge(built: tuple[Path, Path], tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """One export of ``edge_scene``, and the measures of its document."""
+    root = tmp_path_factory.mktemp("edge")
+    body = edge_scene()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(FREECAD_ENVIRONMENT_VARIABLE, str(built[0]))
+        result, copy = export(root / "export", body)
+    steps = {part["pn"]: Path(part["step"]) for part in body["parts"]}
+    measured = measured_by_freecad(root, built[0], copy, steps, [])
+    return {"result": result, "measured": measured, "scene": body, "expected": expected_of(body, measured)}
 
 
 def flat(value: Any, path: str = "") -> dict[str, Any]:
@@ -457,6 +671,18 @@ def objects_of(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {each["label"]: each for each in result["output"]["objects"]}
 
 
+def moved_from_kernel(scene: dict[str, Any], expected: dict[str, Any], measured: dict[str, Any]) -> list[str]:
+    """The ``<path>|<solid>`` keys where FreeCAD's world matrix isn't the kernel's within 1e-9, or only one has."""
+    kernel = kernel_worlds(scene, expected)
+    return sorted(
+        key
+        for key in kernel.keys() | measured["world"].keys()
+        if key not in kernel
+        or key not in measured["world"]
+        or differences(kernel[key], measured["world"][key])
+    )
+
+
 def test_the_document_is_labelled_with_the_project_and_its_root_holds_one_assembly(
     lamp: dict[str, Any],
 ) -> None:
@@ -464,16 +690,19 @@ def test_the_document_is_labelled_with_the_project_and_its_root_holds_one_assemb
     roots = [(label, each["typeId"]) for label, each in found.items() if each["parent"] is None]
 
     assert lamp["results"][0]["output"]["label"] == "lamp-fdm"
-    assert lamp["measured"]["label"] == "lamp-fdm"
+    assert lamp["measured"]["document"]["label"] == "lamp-fdm"
     assert sorted(roots) == [
         ("Assembly", "Assembly::AssemblyObject"),
         ("BD-0001 Pin", "App::Part"),
         ("BOX-0001 Base box", "App::Part"),
         ("HOL-0001 Holed plate", "App::Part"),
+        ("TWN-0001 Twin cubes", "App::Part"),
+        ("arm_sub Arm", "Assembly::AssemblyObject"),
+        ("elbow_sub Elbow", "Assembly::AssemblyObject"),
     ]
 
 
-def test_each_part_number_has_one_app_part_labelled_with_its_title_that_holds_its_solid(
+def test_each_part_number_has_one_app_part_labelled_with_its_title_that_holds_a_solid_for_each_of_its_steps(
     lamp: dict[str, Any],
 ) -> None:
     found = objects_of(lamp["results"][0])
@@ -489,22 +718,36 @@ def test_each_part_number_has_one_app_part_labelled_with_its_title_that_holds_it
         "BOX-0001 solid": ("Part::Feature", "BOX-0001 Base box"),
         "HOL-0001 Holed plate": ("App::Part", None),
         "HOL-0001 solid": ("Part::Feature", "HOL-0001 Holed plate"),
+        "TWN-0001 Twin cubes": ("App::Part", None),
+        "TWN-0001 solid 1": ("Part::Feature", "TWN-0001 Twin cubes"),
+        "TWN-0001 solid 2": ("Part::Feature", "TWN-0001 Twin cubes"),
     }
     assert [
         found[label]["properties"]["Visibility"] for label in ("BOX-0001 Base box", "BOX-0001 solid")
     ] == [False, True]
 
 
-def test_a_solid_has_the_volume_of_its_step_within_one_thousandth_of_a_percent(lamp: dict[str, Any]) -> None:
+def test_each_solid_holds_a_solid_and_each_part_has_the_volume_of_its_step_within_one_thousandth_of_a_percent(
+    lamp: dict[str, Any],
+) -> None:
     measured = lamp["measured"]
+    held = measured["document"]["solid"]
 
+    assert solid_counts(measured) == {"BD-0001": 1, "BOX-0001": 1, "HOL-0001": 1, TWIN: 2}
+    assert {each["type"] for each in held.values()} == {"Solid"}
+    assert all(each["volume"] > 0 for each in held.values())
     assert {
-        pn: measured["solid"][f"{pn} solid"] / volume - 1 for pn, volume in measured["step"].items()
-    } == pytest.approx({"BD-0001": 0, "BOX-0001": 0, "HOL-0001": 0}, abs=1e-5)
-    assert measured["step"]["BOX-0001"] > 0
+        pn: sum(each["volume"] for label, each in held.items() if label.startswith(f"{pn} solid"))
+        / step["volume"]
+        - 1
+        for pn, step in measured["step"].items()
+    } == pytest.approx(dict.fromkeys(measured["step"], 0), abs=1e-5)
+    assert measured["step"]["BOX-0001"]["volume"] > 0
 
 
-def test_a_solid_reads_back_the_name_and_density_of_its_parts_material(lamp: dict[str, Any]) -> None:
+def test_a_solid_reads_back_the_name_and_density_of_its_parts_material_and_each_solid_of_a_part_has_it(
+    lamp: dict[str, Any],
+) -> None:
     found = objects_of(lamp["results"][0])
 
     assert found["BOX-0001 solid"]["properties"]["Material"]["name"] == "PETG"
@@ -513,6 +756,7 @@ def test_a_solid_reads_back_the_name_and_density_of_its_parts_material(lamp: dic
     )
     assert found["BD-0001 solid"]["properties"]["Material"]["name"] == "Steel"
     assert found["BD-0001 solid"]["properties"]["Material"]["density_g_cm3"] == pytest.approx(7.85, abs=1e-12)
+    assert [found[f"TWN-0001 solid {n}"]["properties"]["Material"]["name"] for n in (1, 2)] == ["PLA", "PLA"]
     assert "Material" not in found["HOL-0001 solid"]["properties"]
 
 
@@ -532,6 +776,8 @@ def test_each_occurrence_has_a_link_labelled_with_its_id_in_the_assembly_of_its_
         "plate": ("arm_sub Arm", "HOL-0001 Holed plate"),
         "elbow": ("arm_sub Arm", "elbow_sub Elbow"),
         "pin": ("elbow_sub Elbow", "BD-0001 Pin"),
+        "rail": ("rail_sub Rail", "HOL-0001 Holed plate"),
+        "twin": ("Assembly", "TWN-0001 Twin cubes"),
     }
 
 
@@ -543,32 +789,33 @@ def test_a_links_placement_is_its_at_and_rot_within_1e_9(lamp: dict[str, Any]) -
         if each["typeId"] == "App::Link"
     }
 
-    assert placed == {
-        "base": pytest.approx([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], abs=1e-9),
-        "arm": pytest.approx([1, 0, 0, 160, 0, 0, -1, -11.005, 0, 1, 0, 40, 0, 0, 0, 1], abs=1e-9),
-        "arm2": pytest.approx(
-            [math.sqrt(3) / 2, -0.5, 0, 0, 0.5, math.sqrt(3) / 2, 0, 100, 0, 0, 1, 0, 0, 0, 0, 1], abs=1e-9
-        ),
-        "plate": pytest.approx([1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1, 3, 0, 0, 0, 1], abs=1e-9),
-        "elbow": pytest.approx(
-            [HALF_ROOT, 0, HALF_ROOT, 10, 0, 1, 0, 0, -HALF_ROOT, 0, HALF_ROOT, 0, 0, 0, 0, 1], abs=1e-9
-        ),
-        "pin": pytest.approx([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 5, 0, 0, 0, 1], abs=1e-9),
-    }
+    assert placed["base"] == pytest.approx(IDENTITY, abs=1e-9)
+    assert placed["arm"] == pytest.approx(
+        [1, 0, 0, 160, 0, 0, -1, -11.005, 0, 1, 0, 40, 0, 0, 0, 1], abs=1e-9
+    )
+    assert placed["arm2"] == pytest.approx(
+        [math.sqrt(3) / 2, -0.5, 0, 0, 0.5, math.sqrt(3) / 2, 0, 100, 0, 0, 1, 0, 0, 0, 0, 1], abs=1e-9
+    )
+    assert placed["plate"] == pytest.approx([1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1, 3, 0, 0, 0, 1], abs=1e-9)
+    assert placed["elbow"] == pytest.approx(
+        [HALF_ROOT, 0, HALF_ROOT, 10, 0, 1, 0, 0, -HALF_ROOT, 0, HALF_ROOT, 0, 0, 0, 0, 1], abs=1e-9
+    )
+    assert placed["pin"] == pytest.approx([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 5, 0, 0, 0, 1], abs=1e-9)
 
 
-def test_each_subassembly_is_an_assembly_labelled_with_its_id_and_title_inside_its_parents(
+def test_a_subassembly_that_an_occurrence_places_is_a_hidden_definition_and_one_that_none_places_is_shown(
     lamp: dict[str, Any],
 ) -> None:
     found = objects_of(lamp["results"][0])
 
     assert {
-        label: (each["typeId"], each["parent"])
+        label: (each["parent"], each["properties"]["Visibility"])
         for label, each in found.items()
         if "_sub" in label and each["typeId"] != "App::Link"
     } == {
-        "arm_sub Arm": ("Assembly::AssemblyObject", "Assembly"),
-        "elbow_sub Elbow": ("Assembly::AssemblyObject", "arm_sub Arm"),
+        "arm_sub Arm": (None, False),
+        "elbow_sub Elbow": (None, False),
+        "rail_sub Rail": ("arm_sub Arm", True),
     }
 
 
@@ -588,15 +835,71 @@ def test_meta_holds_the_version_name_and_commit_and_draft_and_no_field_claims_ap
     assert "approv" not in meta["comment"].replace("NOT APPROVED", "").lower()
 
 
-def test_the_read_back_tree_equals_the_cores_expected_tree(lamp: dict[str, Any]) -> None:
-    expected = expected_document_tree(CadAppDocumentExportInput.model_validate(lamp_scene()))
+def test_the_read_back_tree_equals_the_cores_expected_tree_built_from_the_measured_solid_counts(
+    lamp: dict[str, Any],
+) -> None:
+    assert differences(lamp["expected"], lamp["results"][0]["output"]) == []
+    assert differing(lamp["expected"], lamp["results"][0]["output"]) == []
 
-    assert (
-        differences(
-            expected.model_dump(mode="json", by_alias=True, exclude_unset=True), lamp["results"][0]["output"]
-        )
-        == []
-    )
+
+def test_each_solid_is_at_the_world_placement_that_the_kernel_composes_for_its_instance(
+    lamp: dict[str, Any],
+) -> None:
+    """FreeCAD's own composition through links and Assemblies against M3.3a's instances: the paths are exactly the
+    kernel's, so the Arm placed twice is two instances, and the Rail that nothing places is in both."""
+    assert sorted(kernel_instances(lamp["scene"])) == [
+        "arm/elbow/pin",
+        "arm/plate",
+        "arm/rail",
+        "arm2/elbow/pin",
+        "arm2/plate",
+        "arm2/rail",
+        "base",
+        "twin",
+    ]
+    assert moved_from_kernel(lamp["scene"], lamp["expected"], lamp["measured"]["document"]) == []
+    assert len(lamp["measured"]["document"]["world"]) == 9
+
+
+def test_a_document_that_has_lost_a_shape_reads_back_a_tree_that_differs_in_that_solid_alone(
+    lamp: dict[str, Any],
+) -> None:
+    changed = lamp["measured"]["mutated"]["drop_shape"]
+
+    assert changed["solid"]["BOX-0001 solid"]["type"] == "Null"
+    assert objects_of({"output": changed["output"]})["BOX-0001 solid"]["properties"]["ShapeType"] == "Null"
+    assert differing(lamp["expected"], changed["output"]) == ["BOX-0001 solid"]
+
+
+def test_a_document_with_a_nested_assembly_shifted_and_its_links_unchanged_differs_in_the_tree_and_in_the_world(
+    lamp: dict[str, Any],
+) -> None:
+    changed = lamp["measured"]["mutated"]["shift_rail"]
+
+    assert differing(lamp["expected"], changed["output"]) == ["rail_sub Rail"]
+    assert moved_from_kernel(lamp["scene"], lamp["expected"], changed) == [
+        "arm/rail|HOL-0001 solid",
+        "arm2/rail|HOL-0001 solid",
+    ]
+
+
+def test_a_document_that_has_dropped_one_solid_of_a_part_of_two_differs_in_that_solid(
+    lamp: dict[str, Any],
+) -> None:
+    changed = lamp["measured"]["mutated"]["drop_twin_solid"]
+
+    assert differing(lamp["expected"], changed["output"]) == ["TWN-0001 solid 2"]
+
+
+def test_a_tree_expected_of_one_solid_for_the_part_of_two_is_not_the_documents(lamp: dict[str, Any]) -> None:
+    """The expectation that the core held before it was given the measured count: one solid for every part."""
+    one = expected_of(lamp["scene"], {"step": {pn: {"solids": 1} for pn in solid_counts(lamp["measured"])}})
+
+    assert differing(one, lamp["results"][0]["output"]) == [
+        "TWN-0001 solid",
+        "TWN-0001 solid 1",
+        "TWN-0001 solid 2",
+    ]
 
 
 def test_two_exports_of_one_scene_give_equal_trees(lamp: dict[str, Any]) -> None:
@@ -604,3 +907,16 @@ def test_two_exports_of_one_scene_give_equal_trees(lamp: dict[str, Any]) -> None
 
     assert differences(first, second) == []
     assert first["objects"]
+
+
+def test_labels_of_265_characters_and_a_subassembly_under_one_it_is_placed_in_are_exported(
+    edge: dict[str, Any],
+) -> None:
+    output = edge["result"]["output"]
+    longest = max(len(each["label"]) for each in output["objects"])
+
+    assert edge["result"]["coverage"] == {"status": "pass"}
+    assert longest == 265
+    assert differences(edge["expected"], output) == []
+    assert sorted(kernel_instances(edge["scene"])) == ["hold/inside", "top-a/in-a/pin"]
+    assert moved_from_kernel(edge["scene"], edge["expected"], edge["measured"]["document"]) == []

@@ -9,8 +9,10 @@ its ``Meta`` with the version's name and commit and the status DRAFT, and builds
 
 - a hidden App::Part labelled ``<PN> <title>`` for each part, holding each solid of the part's STEP as a Part::Feature
   labelled ``<PN> solid``, with the part's material when the record gives it one;
-- the one ``Assembly::AssemblyObject``, labelled ``Assembly``, and one labelled ``<id> <title>`` for each subassembly,
-  inside its parent's;
+- the one ``Assembly::AssemblyObject``, labelled ``Assembly``, and one labelled ``<id> <title>`` for each subassembly.
+  A subassembly that an occurrence places is a definition, hidden at the root as a part's App::Part is; one that no
+  occurrence places sits in its parent's Assembly (M3.3a's placement rule, so the scene has the instances the kernel's
+  has, and a link's target is never a second instance);
 - an App::Link labelled with its id for each occurrence, in the Assembly of its ``parent``, linked to its part's
   App::Part or its subassembly's Assembly, at its ``at`` and ``rot``.
 
@@ -149,8 +151,14 @@ def add_assemblies(document: Any, scene: dict[str, Any], containers: dict[str, A
         assemblies[sub["id"]] = document.addObject(ASSEMBLY_TYPE, "Assembly")
         if (problem := label(assemblies[sub["id"]], subassembly_label(sub["id"], sub["title"]))) is not None:
             return problem
+    placed = {each["sub"] for each in scene["occurrences"] if "sub" in each}
     for sub in scene["subassemblies"]:
-        assemblies[sub.get("parent")].addObject(assemblies[sub["id"]])
+        if (
+            sub["id"] in placed
+        ):  # a definition: it appears where its links put it, so it is kept hidden at the root
+            assemblies[sub["id"]].Visibility = False
+        else:  # it appears once, in its parent's Assembly, as M3.3a expands a subassembly that nothing places
+            assemblies[sub.get("parent")].addObject(assemblies[sub["id"]])
     targets = {**containers, **{key: found for key, found in assemblies.items() if key is not None}}
     for each in scene["occurrences"]:
         found = add_link(document, each, targets[each.get("pn") or each["sub"]])

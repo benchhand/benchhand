@@ -228,7 +228,7 @@ export type CadAppEntityId = string;
  */
 export type CadAppInstancePath = string;
 /**
- * An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit
+ * An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit, and so does a subassembly's id (64), a space and its title (200), which is 265
  */
 export type CadAppObjectLabel = string;
 /**
@@ -285,7 +285,7 @@ export type CadAppMatrix4 = [
   number
 ];
 /**
- * An App::Link's Placement, as a matrix in its parent's frame
+ * The Placement of an App::Link, an Assembly or an App::Part, as a matrix in its parent's frame: the document's own, so a shifted Assembly reads as shifted
  *
  * @minItems 16
  * @maxItems 16
@@ -1933,8 +1933,9 @@ export interface CadAppDocumentExportInput {
 }
 /**
  * The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are
- * the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, and the
- * solid of a part with a material has `Material`.
+ * the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an
+ * Assembly and an App::Part have a `Placement`, a Part::Feature has its `ShapeType`, and the solid of a part with a
+ * material has `Material`.
  */
 export interface CadAppDocumentProperties {
   /**
@@ -1946,6 +1947,10 @@ export interface CadAppDocumentProperties {
    */
   LinkedObject?: string;
   Placement?: CadAppMatrix41;
+  /**
+   * A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape
+   */
+  ShapeType?: "Null" | "Compound" | "CompSolid" | "Solid" | "Shell" | "Face" | "Wire" | "Edge" | "Vertex";
   Material?: CadAppDocumentMaterial2;
 }
 /**

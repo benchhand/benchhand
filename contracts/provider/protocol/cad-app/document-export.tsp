@@ -54,9 +54,9 @@ scalar CadAppEntityId extends string;
 @pattern("^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$")
 scalar CadAppInstancePath extends string;
 
-/** An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit */
+/** An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit, and so does a subassembly's id (64), a space and its title (200), which is 265 */
 @minLength(1)
-@maxLength(256)
+@maxLength(265)
 scalar CadAppObjectLabel extends string;
 
 /** A FreeCAD type id, such as App::Part */
@@ -175,8 +175,9 @@ model CadAppMatrix4 is float64[];
 
 /**
  * The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are
- * the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, and the
- * solid of a part with a material has `Material`.
+ * the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an
+ * Assembly and an App::Part have a `Placement`, a Part::Feature has its `ShapeType`, and the solid of a part with a
+ * material has `Material`.
  */
 model CadAppDocumentProperties {
   /** Whether the object is shown */
@@ -185,8 +186,20 @@ model CadAppDocumentProperties {
   /** An App::Link's linked object: its Label */
   LinkedObject?: CadAppObjectLabel;
 
-  /** An App::Link's Placement, as a matrix in its parent's frame */
+  /** The Placement of an App::Link, an Assembly or an App::Part, as a matrix in its parent's frame: the document's own, so a shifted Assembly reads as shifted */
   Placement?: CadAppMatrix4;
+
+  /** A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape */
+  ShapeType?:
+    | "Null"
+    | "Compound"
+    | "CompSolid"
+    | "Solid"
+    | "Shell"
+    | "Face"
+    | "Wire"
+    | "Edge"
+    | "Vertex";
 
   /** A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own */
   Material?: CadAppDocumentMaterial;
@@ -307,7 +320,7 @@ model CadAppDocumentExportOutput {
     label: "LMP-0004 solid",
     typeId: "Part::Feature",
     parent: "LMP-0004 Lamp head",
-    properties: #{ Visibility: true },
+    properties: #{ Visibility: true, ShapeType: "Solid" },
   }
 );
 
@@ -358,13 +371,19 @@ model CadAppDocumentExportOutput {
         label: "Assembly",
         typeId: "Assembly::AssemblyObject",
         parent: null,
-        properties: #{ Visibility: true },
+        properties: #{
+          Visibility: true,
+          Placement: #[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        },
       },
       #{
         label: "LMP-0001 Base plate and pivot boss",
         typeId: "App::Part",
         parent: null,
-        properties: #{ Visibility: false },
+        properties: #{
+          Visibility: false,
+          Placement: #[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        },
       },
       #{
         label: "LMP-0001 solid",
@@ -372,6 +391,7 @@ model CadAppDocumentExportOutput {
         parent: "LMP-0001 Base plate and pivot boss",
         properties: #{
           Visibility: true,
+          ShapeType: "Solid",
           Material: #{ name: "PETG", density_g_cm3: 1.27 },
         },
       },

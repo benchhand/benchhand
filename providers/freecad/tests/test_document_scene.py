@@ -6,10 +6,14 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
-from benchhand_cad_app_freecad.hooks.document_scene import scene_problem
+from benchhand_cad_app_freecad.hooks.document_scene import MAX_NESTING, MAX_PATHS, scene_problem
+from benchhand_contracts import kernel_tree_limits
+from benchhand_core.record.limits import ENTRIES
+from benchhand_core.record.rules.assembly import MAX_OCCURRENCES
 
 
 def occurrence(id_: str, **fields: Any) -> dict[str, Any]:
@@ -91,7 +95,7 @@ def test_a_subassembly_that_contains_itself_has_no_finite_document(change: dict[
     problem = scene_problem(scene(**change))
 
     assert problem is not None
-    assert "contain themselves" in problem
+    assert re.search(r"contains? (itself|themselves)", problem)
 
 
 def test_a_subassembly_placed_twice_in_different_holders_is_not_a_cycle() -> None:
@@ -104,3 +108,77 @@ def test_a_subassembly_placed_twice_in_different_holders_is_not_a_cycle() -> Non
     )
 
     assert scene_problem(placed) is None
+
+
+def test_a_subassembly_defined_under_one_it_is_placed_in_is_not_a_cycle() -> None:
+    """``a`` sits under ``b``, an occurrence places ``a`` at the top and another places ``b`` inside ``a``: M3.3a's
+    chain is ``root → a → b``, since a subassembly that an occurrence places has no implicit place under its parent."""
+    chain = scene(
+        subassemblies=[{"id": "a", "title": "A", "parent": "b"}, {"id": "b", "title": "B"}],
+        occurrences=[occurrence("top-a", sub="a"), occurrence("in-a", sub="b", parent="a")],
+    )
+
+    assert scene_problem(chain) is None
+
+
+def nested(depth: int) -> dict[str, Any]:
+    """``depth`` subassemblies, each nested in the one before, and a part in the last."""
+    ids = [f"s{level}" for level in range(depth)]
+    return scene(
+        subassemblies=[
+            {"id": ident, "title": "S"} | ({"parent": ids[level - 1]} if level else {})
+            for level, ident in enumerate(ids)
+        ],
+        occurrences=[occurrence("pin", pn="LMP-0001", parent=ids[-1])],
+    )
+
+
+def test_a_scene_nested_to_the_ceiling_is_built_and_one_level_deeper_is_refused_before_any_job() -> None:
+    assert scene_problem(nested(MAX_NESTING)) is None
+
+    problem = scene_problem(nested(MAX_NESTING + 1))
+
+    assert problem is not None
+    assert f"{MAX_NESTING + 1} levels deep" in problem
+
+
+def fan_out() -> dict[str, Any]:
+    """122 authored occurrences that expand to 7,322 paths: two of ``mid``, each placing ``leaf`` 60 times, whose 60
+    parts each stay below FR-055's authored bound."""
+    return scene(
+        subassemblies=[{"id": "mid", "title": "M"}, {"id": "leaf", "title": "L"}],
+        occurrences=[
+            occurrence("m1", sub="mid"),
+            occurrence("m2", sub="mid"),
+            *(occurrence(f"l{index}", sub="leaf", parent="mid") for index in range(60)),
+            *(occurrence(f"p{index}", pn="LMP-0001", parent="leaf") for index in range(60)),
+        ],
+    )
+
+
+def test_a_small_scene_whose_subassemblies_expand_past_the_path_bound_is_refused_before_any_job() -> None:
+    problem = scene_problem(fan_out())
+
+    assert problem is not None
+    assert "7,322 occurrence instance paths" in problem
+
+
+def test_a_scene_whose_unplaced_subassemblies_expand_past_the_node_bound_is_refused_before_any_job() -> None:
+    """One subassembly placed 40 times, with 1,000 unplaced ones in it: 40 paths and 40,041 nodes."""
+    _, max_nodes = kernel_tree_limits()
+    packed = scene(
+        subassemblies=[{"id": "box", "title": "B"}]
+        + [{"id": f"in{index}", "title": "I", "parent": "box"} for index in range(1000)],
+        occurrences=[occurrence(f"b{index}", sub="box") for index in range(40)],
+    )
+
+    problem = scene_problem(packed)
+
+    assert max_nodes < 40_041
+    assert problem is not None
+    assert "40,041 nodes" in problem
+
+
+def test_the_hooks_bounds_are_the_cores() -> None:
+    assert MAX_PATHS == MAX_OCCURRENCES
+    assert MAX_NESTING == ENTRIES["assembly.max_depth"].ceiling

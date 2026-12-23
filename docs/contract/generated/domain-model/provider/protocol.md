@@ -1549,13 +1549,14 @@ What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6
 
 In diagram 14.
 
-The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, and the solid of a part with a material has `Material`.
+The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an Assembly and an App::Part have a `Placement`, a Part::Feature has its `ShapeType`, and the solid of a part with a material has `Material`.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `Visibility` | `boolean` | yes | Whether the object is shown |
 | `LinkedObject` | `CadAppObjectLabel` | no | An App::Link's linked object: its Label |
-| `Placement` | `CadAppMatrix4` | no | An App::Link's Placement, as a matrix in its parent's frame |
+| `Placement` | `CadAppMatrix4` | no | The Placement of an App::Link, an Assembly or an App::Part, as a matrix in its parent's frame: the document's own, so a shifted Assembly reads as shifted |
+| `ShapeType` | `enum` | no | A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape |
 | `Material` | `CadAppDocumentMaterial` | no | A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own |
 
 ### `CadAppDocumentMeta`
@@ -2128,3 +2129,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `Method` | `initialize`, `initialized`, `shutdown`, `exit`, `$/cancelRequest`, `$/progress`, `$/log`, `kernel/build`, `kernel/export`, `kernel/inspect`, `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold`, `cad-app/document-export`, `solver/solve`, `solver/mesh`, `solver/density`, `collision/check`, `collision/sweep`, `renderer/render`, `renderer/snapshot`, `viewer/show`, `viewer/compare`, `viewer/capture`, `process-check/check`, `store/put`, `store/get`, `store/list`, `policy/evaluate`, `cli/run` |  |
 | `ErrorObject.data.code` | `parse-error`, `invalid-request`, `method-not-found`, `invalid-params`, `internal-error`, `protocol-version-unsupported`, `required-feature-missing`, `not-initialized`, `message-too-large`, `request-cancelled`, `input-unsupported`, `external-missing` |  |
 | `KernelQueryInvalidOutput.operation` | `measure`, `section`, `mass_props`, `interference`, `inspect`, `wall_thickness`, `joint_sweep`, `step_query`, `diff` |  |
+| `CadAppDocumentProperties.ShapeType` | `Null`, `Compound`, `CompSolid`, `Solid`, `Shell`, `Face`, `Wire`, `Edge`, `Vertex` | A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape |
