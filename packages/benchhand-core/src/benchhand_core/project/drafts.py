@@ -14,31 +14,37 @@ repository (RI-5). Then B1, create ``<P>/drafts/<wtid>/<ulid>``, move ``<W>/head
 update (create-only when H is absent), and B2; the ref helpers run both barriers. ``<wtid>`` is the worktree's id
 (:mod:`~benchhand_core.project.retention`). Nothing is parsed, so a file that isn't valid TOML is drafted as it is.
 
-Before anything else, under the lock, :func:`take_draft` checks that the folder still holds what was opened: the
-same worktree, by its id, the same project path in it, which ``<W>/location`` still records, and no other project's
-``benchhand.toml``. A folder that moved, or that now holds another worktree or project, gives
-``project.stale_open`` and nothing is written, so an :class:`~benchhand_core.project.open.Opened` kept across a
-``git worktree move`` never drafts another worktree's files into its own head. A ``benchhand.toml`` that can't be
-read, or that names no project id, is no other project, and is drafted as it is.
+Once it holds the lock, :func:`take_draft` finds the repository of the folder again, so a worktree that moved
+while it waited is never drafted from the one found before, and checks that the folder still holds what was
+opened: the same repository as the lock it holds, the same worktree, by its id, the same project path in it, and
+the one ``<W>/location`` still records. It checks that again right before it publishes the draft, and the
+captured ``benchhand.toml`` must name no other project: its ``[project] id`` is read from the captured bytes on
+their own, apart from the rest of the settings, so a valid id of another project counts whatever else the file
+holds. A folder that moved, or that now holds another worktree or project, gives ``project.stale_open`` and no
+ref is written, so an :class:`~benchhand_core.project.open.Opened` kept across a ``git worktree move`` never
+drafts another worktree's files into its own head. A ``benchhand.toml`` that isn't TOML, or that names no project
+id, is no other project, and is drafted as it is.
 
 While ``<W>/intent`` exists, :func:`take_draft` refuses with the plan's ``write.interrupted`` and writes nothing
 (design-v8.7 §5 Write plans: every mutator, the autosaver included, refuses while an intent exists).
 
 Each :func:`take_draft` that reaches the capture, whether it drafts or skips, then runs
 :func:`~benchhand_core.project.retention.prune_drafts` over its own worktree's bucket under the same lock; a root
-it can't read adds its ``gc.root_unreadable`` to the findings, and nothing is pruned.
+it can't read adds its ``gc.root_unreadable`` to the findings, and the pass prunes no more drafts.
 
 The pending-save recovery every mutator runs first arrives with M2.8."""
 
 from __future__ import annotations
 
 import os
+import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
+from pygit2.enums import FileMode
 
 from benchhand_core.project.capture import Captured, capture
 from benchhand_core.project.open import ROOT_PATH, Opened
@@ -46,9 +52,9 @@ from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.refs import WorktreeState, create_ref, update_ref
 from benchhand_core.project.retention import draft_refs, prune_drafts
-from benchhand_core.project.settings import load_project_settings
+from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.store import Store, find_store, location_ref, read_location, read_worktree_id
-from benchhand_core.project.ulid import new_ulid
+from benchhand_core.project.ulid import is_project_id, new_ulid
 from benchhand_core.storage.lock import hold_store_lock
 
 __all__ = ["DRAFT_MESSAGE", "STALE_OPEN", "Drafted", "take_draft"]
@@ -75,23 +81,23 @@ def take_draft(opened: Opened) -> Drafted | Finding:
     what was opened gives ``project.stale_open``; a capture that refuses (source that changes on every attempt, a
     linked folder, a file past its cap, a folder that can't be read) gives its finding, and so does an existing
     ``<W>/intent``; no ref is written then. A store lock held past its wait raises ``StorageBusyError``."""
-    store = find_store(opened.folder)
-    if not isinstance(store, Store):
+    found = find_store(opened.folder)
+    if not isinstance(found, Store):
         return _stale(opened, "is no longer in a git repository")
     state = WorktreeState(opened.project_id, opened.worktree_id)
-    with hold_store_lock(store.common_dir, opened.project_id):
-        refused = _changed(store, opened) or interrupted(
-            PlanSite(store, state, opened.folder, opened.project_path)
-        )
+    with hold_store_lock(found.common_dir, opened.project_id):
+        store = _found_again(opened, found)
+        if isinstance(store, Finding):
+            return store
+        refused = interrupted(PlanSite(store, state, opened.folder, opened.project_path))
         if refused is not None:
             return refused
         drafted = _draft(store, state, opened)
         if isinstance(drafted, Finding):
             return drafted
         pruned = prune_drafts(store, opened.project_id, opened.worktree_id)
-    if isinstance(pruned, Finding):
-        return replace(drafted, findings=(*drafted.findings, pruned))
-    return replace(drafted, pruned=pruned)
+    findings = drafted.findings if pruned.finding is None else (*drafted.findings, pruned.finding)
+    return replace(drafted, findings=findings, pruned=pruned.names)
 
 
 def _stale(opened: Opened, what: str) -> Finding:
@@ -102,20 +108,47 @@ def _stale(opened: Opened, what: str) -> Finding:
     return Finding(code=STALE_OPEN, severity=Severity.error, subject="project", message=message)
 
 
+def _found_again(opened: Opened, held: Store) -> Store | Finding:
+    """The repository of the folder ``opened`` found again: ``project.stale_open`` unless it is still the
+    repository and worktree of ``held``, the store whose lock is held or that the capture read, and the folder
+    still holds what ``opened`` opened (:func:`_changed`)."""
+    store = find_store(opened.folder)
+    if not isinstance(store, Store):
+        return _stale(opened, "is no longer in a git repository")
+    if store.common_dir != held.common_dir:
+        return _stale(opened, "is now in another repository")
+    if store.git_dir != held.git_dir:
+        return _stale(opened, "now holds another worktree")
+    changed = _changed(store, opened)
+    return store if changed is None else changed
+
+
 def _changed(store: Store, opened: Opened) -> Finding | None:
     """``project.stale_open`` when the folder no longer holds what ``opened`` opened: another worktree, another
-    path in it, a location ``<W>/location`` no longer records, or another project's ``benchhand.toml``."""
+    path in it, or a location ``<W>/location`` no longer records."""
     if read_worktree_id(store) != opened.worktree_id:
         return _stale(opened, "now holds another worktree")
     if _path_in(store, opened.folder) != opened.project_path:
         return _stale(opened, "is at another place in its worktree")
     if read_location(store, location_ref(opened.project_id, opened.worktree_id)) != opened.project_path:
         return _stale(opened, "is no longer where this worktree records the project")
-    model = load_project_settings(opened.folder).model
-    named = None if model is None or model.project is None else model.project.id
-    if named not in (None, opened.project_id):
-        return _stale(opened, "now holds another project")
     return None
+
+
+def _named_project(repo: pygit2.Repository, captured: Captured, project_path: str) -> str | None:
+    """The project id the captured ``benchhand.toml`` names in ``[project] id``, read from its bytes on their own;
+    None when it is absent, a link, not TOML, or names no project id."""
+    file = captured.files.get(CONFIG_FILE if project_path == ROOT_PATH else f"{project_path}/{CONFIG_FILE}")
+    blob = None if file is None or file.mode == FileMode.LINK else repo.get(file.oid)
+    if not isinstance(blob, pygit2.Blob):
+        return None
+    try:
+        document = tomllib.loads(blob.data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+    project = document.get("project")
+    named = project.get("id") if isinstance(project, dict) else None
+    return named if is_project_id(named) else None
 
 
 def _path_in(store: Store, folder: Path) -> str | None:
@@ -133,10 +166,15 @@ def _draft(store: Store, state: WorktreeState, opened: Opened) -> Drafted | Find
     captured = capture(store.repo, opened.folder, opened.project_path, None if head is None else head.tree)
     if isinstance(captured, Finding):
         return captured
+    if _named_project(store.repo, captured, opened.project_path) not in (None, opened.project_id):
+        return _stale(opened, "now holds another project")
     tree = _tree(store.repo, captured)
     if head is not None and _unchanged(captured, tree, head):
         return Drafted(None, head.id, captured.findings)
     draft, written = _commit(store.repo, captured, tree)
+    moved = _found_again(opened, store)
+    if isinstance(moved, Finding):
+        return moved
     ref = f"{draft_refs(opened.project_id, opened.worktree_id)}{new_ulid()}"
     create_ref(store, ref, draft, written=written)
     if head is None:

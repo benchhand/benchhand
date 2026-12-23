@@ -19,11 +19,11 @@ from pathlib import Path
 import pygit2
 import pytest
 from benchhand_contracts import Finding
-from benchhand_core.project import drafts
+from benchhand_core.project import drafts, retention
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.refs import WorktreeState
-from benchhand_core.project.retention import DRAFT_LIMIT, PRUNE_BATCH, prune_drafts
+from benchhand_core.project.retention import DRAFT_LIMIT, PRUNE_BATCH, Pruned, prune_drafts
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.ulid import new_ulid, ulid_ms
 from benchhand_core.storage.lock import hold_store_lock
@@ -107,8 +107,10 @@ def _draft_of(opened: Opened, store: Store, data: bytes) -> tuple[str, Drafted]:
 
 
 def _prune(store: Store, opened: Opened, now: int) -> tuple[str, ...] | Finding:
+    """Prune the worktree's drafts as of ``now``: the refs deleted, or the finding that stopped the pass."""
     with hold_store_lock(store.common_dir, opened.project_id):
-        return prune_drafts(store, opened.project_id, opened.worktree_id, now_ms=now)
+        pruned = prune_drafts(store, opened.project_id, opened.worktree_id, now_ms=now)
+    return pruned.names if pruned.finding is None else pruned.finding
 
 
 def test_201_drafts_prune_to_200(tmp_path: Path) -> None:
@@ -117,13 +119,14 @@ def test_201_drafts_prune_to_200(tmp_path: Path) -> None:
     prefix = _bucket(first)
     start = _now_ms() - 60_000
     seeded = _seed(store, prefix, [start + step for step in range(DRAFT_LIMIT - 1)])
-    _, drafted = _draft_of(opened, store, b"# two\n")
+    second, drafted = _draft_of(opened, store, b"# two\n")
     assert drafted.draft is not None
     assert drafted.pruned == (seeded[0],)
     remaining = _in(store, prefix)
     assert len(remaining) == DRAFT_LIMIT
     assert seeded[0] not in remaining
-    assert store.repo.references[remaining[-1]].target == drafted.draft
+    assert first in remaining
+    assert store.repo.references[second].target == drafted.draft
 
 
 def test_a_head_s_target_is_never_pruned(tmp_path: Path) -> None:
@@ -151,7 +154,7 @@ def test_the_from_and_to_of_an_intent_are_never_pruned(tmp_path: Path) -> None:
     now = ulid_ms(other[len(prefix) :]) + _FIFTEEN_DAYS_MS
     with hold_store_lock(store.common_dir, site.project_id):
         pruned = prune_drafts(store, site.project_id, site.state.worktree_id, now_ms=now)
-    assert pruned == (other,)
+    assert pruned == Pruned((other,))
     assert _in(store, prefix) == sorted(names.values())
 
 
@@ -247,18 +250,106 @@ def test_a_worktree_ref_of_an_unknown_kind_stops_the_prune(tmp_path: Path) -> No
     assert _in(store, prefix) == before
 
 
-def test_a_root_retention_can_t_read_is_a_finding_of_the_draft(tmp_path: Path) -> None:
-    opened, store, prefix, _ = _aged(tmp_path)
+def _with_an_unknown_worktree_ref(store: Store, opened: Opened) -> None:
     store.repo.references.create(
         f"refs/benchhand/{opened.project_id}/wt/{opened.worktree_id}/later", _loose_commit(store)
     )
-    (opened.folder / "spec.md").write_bytes(b"# changed\n")
 
-    drafted = _drafted(opened)
+
+def test_a_root_retention_can_t_read_is_a_finding_of_the_draft(tmp_path: Path) -> None:
+    opened, store = _project(tmp_path)
+    head, _ = _draft_of(opened, store, b"# head\n")
+    prefix = _bucket(head)
+    old = _seed(store, prefix, [_now_ms() - _FIFTEEN_DAYS_MS])
+    _with_an_unknown_worktree_ref(store, opened)
+
+    _, drafted = _draft_of(opened, store, b"# changed\n")
 
     assert drafted.draft is not None
     assert [finding.code for finding in drafted.findings] == ["gc.root_unreadable"]
     assert drafted.pruned == ()
+    assert set(old) <= set(_in(store, prefix))
+
+
+def test_a_pass_with_no_draft_to_reclaim_reads_no_root(tmp_path: Path) -> None:
+    """Every draft is within the quota and the age, so the root that can't be read is never read."""
+    opened, store = _project(tmp_path)
+    _draft_of(opened, store, b"# head\n")
+    _with_an_unknown_worktree_ref(store, opened)
+
+    _, drafted = _draft_of(opened, store, b"# changed\n")
+
+    assert drafted.draft is not None
+    assert drafted.findings == ()
+    assert drafted.pruned == ()
+
+
+def test_a_bookmark_made_during_a_pass_keeps_its_draft(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three equally old drafts nothing names; as the pass deletes the first, a user bookmarks the second with a
+    symbolic ref. The pass reads the roots again before the next delete, so it keeps the second and deletes the
+    third."""
+    opened, store = _project(tmp_path)
+    head, _ = _draft_of(opened, store, b"# head\n")
+    prefix = _bucket(head)
+    seeded = _seed(store, prefix, [_now_ms() - 3, _now_ms() - 2, _now_ms() - 1])
+    now = ulid_ms(head[len(prefix) :]) + _FIFTEEN_DAYS_MS
+    real_delete = retention.delete_ref
+    deletes: list[str] = []
+
+    def bookmark_then_delete(at: Store, name: str, old: pygit2.Oid) -> None:
+        if not deletes:
+            git(opened.folder, "symbolic-ref", "refs/bookmarks/late", seeded[1])
+        deletes.append(name)
+        real_delete(at, name, old)
+
+    monkeypatch.setattr(retention, "delete_ref", bookmark_then_delete)
+
+    assert _prune(store, opened, now) == (seeded[0], seeded[2])
+    assert _in(store, prefix) == sorted([head, seeded[1]])
+
+
+def test_an_annotated_tag_of_a_draft_keeps_it(tmp_path: Path) -> None:
+    opened, store = _project(tmp_path)
+    tagged, first = _draft_of(opened, store, b"# tagged\n")
+    head, _ = _draft_of(opened, store, b"# head\n")
+    git(opened.folder, "tag", "-a", "-m", "keep this one", "keep", str(first.draft))
+    prefix = _bucket(head)
+
+    assert _prune(store, opened, ulid_ms(head[len(prefix) :]) + _FIFTEEN_DAYS_MS) == ()
+    assert _in(store, prefix) == sorted([tagged, head])
+
+
+def test_a_pending_save_that_names_a_tag_keeps_its_commit_s_parent(tmp_path: Path) -> None:
+    """Another worktree's ``<W>/pending-save`` names an annotated tag of a version whose parent is a draft: that
+    draft stays, and an equally old one nothing names is pruned."""
+    opened, store = _project(tmp_path)
+    parent, first = _draft_of(opened, store, b"# parent\n")
+    unnamed, _ = _draft_of(opened, store, b"# unnamed\n")
+    head, _ = _draft_of(opened, store, b"# head\n")
+    assert first.draft is not None
+    signature = pygit2.Signature("Test", "test@example.invalid", 1767225600, 0)
+    tree = store.repo[first.draft].peel(pygit2.Tree).id
+    version = store.repo.create_commit(None, signature, signature, "v1", tree, [first.draft])
+    tag = store.repo.create_tag("v1", version, pygit2.enums.ObjectType.COMMIT, signature, "v1\n")
+    store.repo.references.delete("refs/tags/v1")
+    store.repo.references.create(WorktreeState(opened.project_id, new_ulid()).ref("pending-save"), tag)
+    prefix = _bucket(head)
+
+    assert _prune(store, opened, ulid_ms(head[len(prefix) :]) + _FIFTEEN_DAYS_MS) == (unnamed,)
+    assert _in(store, prefix) == sorted([parent, head])
+
+
+def test_a_ref_to_an_object_the_store_lacks_stops_the_prune(tmp_path: Path) -> None:
+    opened, store, prefix, now = _aged(tmp_path)
+    before = _in(store, prefix)
+    (store.common_dir / "refs" / "heads" / "broken").write_text(f"{'1' * 40}\n")
+
+    pruned = _prune(store, opened, now)
+
+    assert isinstance(pruned, Finding) and pruned.code == "gc.root_unreadable", pruned
+    assert _in(store, prefix) == before
 
 
 def test_a_draft_ref_that_names_no_commit_is_kept(tmp_path: Path) -> None:

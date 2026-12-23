@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,15 @@ _PASS_WAIT_SECONDS = 20.0
 def _drafts(folder: Path, project_id: str) -> list[str]:
     prefix = f"refs/benchhand/{project_id}/drafts/"
     return [line for line in refs(folder) if line.startswith(prefix)]
+
+
+def _ended(autosaver: Autosaver) -> bool:
+    """Whether the autosaver's passes end within the liveness bound; the pass that reported may still be
+    returning."""
+    deadline = time.monotonic() + _PASS_WAIT_SECONDS
+    while autosaver.running and time.monotonic() < deadline:
+        time.sleep(0.001)
+    return not autosaver.running
 
 
 def _next(outcomes: queue.Queue[Drafted | Finding]) -> Drafted | Finding:
@@ -96,12 +106,16 @@ def test_a_stale_open_drafts_nothing_and_ends_the_passes(tmp_path: Path) -> None
     outcomes: queue.Queue[Drafted | Finding] = queue.Queue()
     autosaver = Autosaver(opened, interval=0.001, on_pass=outcomes.put)
     autosaver.start()
-    outcome = _next(outcomes)
-    autosaver.stop()
+    try:
+        outcome = _next(outcomes)
+        ended = _ended(autosaver)
+        passes_after = outcomes.qsize()
+    finally:
+        autosaver.stop()
 
     assert isinstance(outcome, Finding) and outcome.code == "project.stale_open", outcome
-    assert outcomes.empty()
-    assert not autosaver.running
+    assert ended  # the passes ended on their own, before stop()
+    assert passes_after == 0
     assert refs(primary) == before
 
 

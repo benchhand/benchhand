@@ -8,22 +8,27 @@ A worktree's drafts live in its own bucket, ``<P>/drafts/<wtid>/<ulid>``: ``<wti
 ``git worktree move`` keeps and no two live worktrees share, so one worktree's drafts never count against
 another's quota, whatever the worktrees' folders are called.
 
-:func:`prune_drafts`, under the project lock, reads its roots first and stops on the first that can't be read,
-with ``gc.root_unreadable`` and nothing deleted:
+Of the bucket's drafts, newest first by ULID, one past the newest :data:`DRAFT_LIMIT` or older than
+:data:`DRAFT_MAX_AGE_DAYS` is eligible; a draft ref whose name ends in no ULID, that is symbolic, or that names
+anything but a commit the store holds, never is. When none is, :func:`prune_drafts`, under the project lock, reads
+no root and deletes nothing. Otherwise it reads its roots, and stops on the first that can't be read, with
+``gc.root_unreadable``:
 
 - every ``<W>`` ref of the project, each worktree's: a ref under ``<P>/wt/`` that is no ``<W>/<kind>`` of
   :data:`~benchhand_core.project.refs.WORKTREE_REF_KINDS`, or that names no object the store holds, stops it; a
-  ``head`` must name a commit and keeps it, an ``intent`` must name a commit and keeps its parents, the plan's
-  ``from`` and ``to``, and a ``pending-save`` keeps what it names and, when that is a commit, its parents;
-- every ref of every live worktree, ``HEAD`` included: a draft whose commit a ref outside the bucket names is kept,
-  and so is a draft ref that a symbolic ref names, directly or through other symbolic refs, so a user's symbolic
-  bookmark of a draft never dangles. A chain longer than git's own limit, or a ref that can't be read, stops it.
+  ``head`` must name a commit, through annotated tags, and keeps it, an ``intent`` must name one and keeps its
+  parents too, the plan's ``from`` and ``to``, and a ``pending-save`` keeps the commit it names, if it names one,
+  and its parents;
+- every ref of every live worktree, ``HEAD`` included: a draft whose commit a ref outside the bucket names, through
+  annotated tags, is kept, and so is a draft ref that a symbolic ref names, directly or through other symbolic refs,
+  so a user's symbolic bookmark of a draft never dangles. A direct ref that names no object the store holds, a
+  chain longer than git's own limit, or a ref that can't be read, stops it.
 
-Then, of the bucket's drafts, newest first by ULID, one past the newest :data:`DRAFT_LIMIT` or older than
-:data:`DRAFT_MAX_AGE_DAYS` is reclaimed unless a root keeps it. A draft ref whose name ends in no ULID, that is
-symbolic, or that names anything but a commit the store holds, is kept. At most :data:`PRUNE_BATCH` are deleted in
-one pass, oldest first, each by matching delete; the rest wait for the next pass, so a backlog never holds the lock
-for long. A kill between deletes leaves a smaller backlog, which the next pass goes on with."""
+An eligible draft no root keeps is reclaimed. At most :data:`PRUNE_BATCH` are deleted in one pass, oldest first,
+each by matching delete; the rest wait for the next pass, so a backlog never holds the lock for long. The roots are
+read again right before each delete after the first, and a draft that a root found since keeps, such as a bookmark
+a user made during the pass, is skipped; a root that can't be read then stops the pass with the drafts deleted so
+far. A kill between deletes leaves a smaller backlog, which the next pass goes on with."""
 
 from __future__ import annotations
 
@@ -41,7 +46,7 @@ from benchhand_core.project.store import Store
 from benchhand_core.project.ulid import is_ulid, ulid_ms
 from benchhand_core.storage.inside import read_regular
 
-__all__ = ["DRAFT_LIMIT", "DRAFT_MAX_AGE_DAYS", "PRUNE_BATCH", "draft_refs", "prune_drafts"]
+__all__ = ["DRAFT_LIMIT", "DRAFT_MAX_AGE_DAYS", "PRUNE_BATCH", "Pruned", "draft_refs", "prune_drafts"]
 
 DRAFT_LIMIT = 200
 DRAFT_MAX_AGE_DAYS = 14
@@ -59,12 +64,25 @@ def draft_refs(project_id: str, worktree_id: str) -> str:
     return f"{REF_ROOT}{project_id}/drafts/{worktree_id}/"
 
 
+@dataclass(frozen=True)
+class Pruned:
+    """A pass of retention: the draft refs it deleted, oldest first, and its ``gc.root_unreadable`` when a root
+    couldn't be read, which stopped it."""
+
+    names: tuple[str, ...] = ()
+    finding: Finding | None = None
+
+
 @dataclass
 class _Roots:
     """What retention keeps: commits that a root names, and draft ref names that a symbolic ref names."""
 
     commits: set[pygit2.Oid] = field(default_factory=set)
     names: set[str] = field(default_factory=set)
+
+    def keep(self, name: str, target: pygit2.Oid) -> bool:
+        """Whether a root keeps the draft ref ``name``, which names ``target``."""
+        return name in self.names or target in self.commits
 
 
 class _Unreadable(Exception):
@@ -75,42 +93,47 @@ class _Unreadable(Exception):
         self.what = what
 
 
-def prune_drafts(
-    store: Store, project_id: str, worktree_id: str, *, now_ms: int | None = None
-) -> tuple[str, ...] | Finding:
-    """Delete the drafts of the worktree ``worktree_id`` that retention reclaims (the module's rules), and give
-    their ref names, oldest first; ``gc.root_unreadable`` when a root can't be read, with nothing deleted. The
-    caller holds the project lock. ``now_ms`` is the time the age is measured at, by default now."""
+def prune_drafts(store: Store, project_id: str, worktree_id: str, *, now_ms: int | None = None) -> Pruned:
+    """Delete the drafts of the worktree ``worktree_id`` that retention reclaims (the module's rules). The caller
+    holds the project lock. ``now_ms`` is the time the age is measured at, by default now."""
     prefix = draft_refs(project_id, worktree_id)
+    oldest = (time.time_ns() // 1_000_000 if now_ms is None else now_ms) - DRAFT_MAX_AGE_DAYS * _DAY_MS
+    eligible = _eligible(store, prefix, oldest)
+    if not eligible:
+        return Pruned()
+    deleted: list[str] = []
     try:
         roots = _roots(store, project_id, prefix)
+        reclaimed = [(name, target) for name, target in eligible if not roots.keep(name, target)]
+        for index, (name, target) in enumerate(reclaimed[:PRUNE_BATCH]):
+            if index and _roots(store, project_id, prefix).keep(name, target):
+                continue
+            if _deleted(store, name, target):
+                deleted.append(name)
     except _Unreadable as unreadable:
-        return _unreadable(unreadable.what)
-    oldest = (time.time_ns() // 1_000_000 if now_ms is None else now_ms) - DRAFT_MAX_AGE_DAYS * _DAY_MS
-    reclaimed = _reclaimed(store, prefix, roots, oldest)
-    return tuple(name for name, target in reclaimed[:PRUNE_BATCH] if _deleted(store, name, target))
+        return Pruned(tuple(deleted), _unreadable(unreadable.what))
+    return Pruned(tuple(deleted))
 
 
 def _unreadable(what: str) -> Finding:
-    message = f"benchhand can't read {what}, a root of the store, so retention pruned no draft"
+    message = f"benchhand can't read {what}, a root of the store, so retention pruned no more drafts"
     return Finding(code=ROOT_UNREADABLE, severity=Severity.warning, subject="repository", message=message)
 
 
-def _reclaimed(store: Store, prefix: str, roots: _Roots, oldest: int) -> list[tuple[str, pygit2.Oid]]:
-    """The bucket's drafts that retention reclaims and no root keeps, oldest first."""
+def _eligible(store: Store, prefix: str, oldest: int) -> list[tuple[str, pygit2.Oid]]:
+    """The bucket's drafts past the quota or the age, each a direct ref to a commit the store holds, oldest
+    first."""
     drafts = sorted(
         ((name, reference.target) for name, reference in _bucket(store, prefix)),
         reverse=True,
     )
-    reclaimed: list[tuple[str, pygit2.Oid]] = []
+    eligible: list[tuple[str, pygit2.Oid]] = []
     for rank, (name, target) in enumerate(drafts):
         if rank < DRAFT_LIMIT and ulid_ms(name[len(prefix) :]) >= oldest:
             continue
-        if name in roots.names or not isinstance(target, pygit2.Oid) or target in roots.commits:
-            continue
-        if isinstance(store.repo.get(target), pygit2.Commit):
-            reclaimed.append((name, target))
-    return list(reversed(reclaimed))
+        if isinstance(target, pygit2.Oid) and isinstance(store.repo.get(target), pygit2.Commit):
+            eligible.append((name, target))
+    return list(reversed(eligible))
 
 
 def _bucket(store: Store, prefix: str) -> list[tuple[str, pygit2.Reference]]:
@@ -151,24 +174,37 @@ def _state_roots(store: Store, project_id: str, roots: _Roots) -> None:
         parsed = WorktreeState.of(reference.name, project_id)
         if parsed is None:
             raise _Unreadable(f"the ref {reference.name}, which is no worktree state benchhand knows")
-        target = reference.target
-        held = store.repo.get(target) if isinstance(target, pygit2.Oid) else None
-        if held is None:
-            raise _Unreadable(f"the ref {reference.name}")
+        held = _held(store.repo, reference.name, reference.target)
         roots.commits.update(_kept_by(reference.name, parsed[1], held))
+
+
+def _held(repo: pygit2.Repository, name: str, target: object) -> pygit2.Object:
+    """The object the direct ref ``name`` names; one the store doesn't hold raises :class:`_Unreadable`."""
+    held = repo.get(target) if isinstance(target, pygit2.Oid) else None
+    if held is None:
+        raise _Unreadable(f"the ref {name}, which names no object the store holds")
+    return held
+
+
+def _commit_of(held: pygit2.Object) -> pygit2.Commit | None:
+    """The commit ``held`` is, or names through annotated tags; None when it leads to no commit."""
+    while isinstance(held, pygit2.Tag):
+        held = held.get_object()
+    return held if isinstance(held, pygit2.Commit) else None
 
 
 def _kept_by(name: str, kind: str, held: pygit2.Object) -> list[pygit2.Oid]:
     """The commits the ``<W>/<kind>`` ref ``name``, naming ``held``, keeps."""
     if kind == "location":
         return []
-    if not isinstance(held, pygit2.Commit):
+    commit = _commit_of(held)
+    if commit is None:
         if kind == "pending-save":
-            return [held.id]
+            return []
         raise _Unreadable(f"the ref {name}, which names no commit")
     if kind == "head":
-        return [held.id]
-    return [held.id, *held.parent_ids]
+        return [commit.id]
+    return [commit.id, *commit.parent_ids]
 
 
 def _live_git_dirs(store: Store) -> list[Path]:
@@ -186,13 +222,21 @@ def _ref_roots(store: Store, git_dir: Path, prefix: str, roots: _Roots) -> None:
     for reference in repo.references.iterator():
         if reference.type == ReferenceType.SYMBOLIC:
             roots.names.update(_chain(repo, str(reference.target)))
-        elif not reference.name.startswith(prefix) and isinstance(reference.target, pygit2.Oid):
-            roots.commits.add(reference.target)
+        elif not reference.name.startswith(prefix):
+            roots.commits.update(_named(repo, reference.name, reference.target))
     head = read_regular(git_dir / "HEAD", _HEAD_CAP).decode("utf-8", errors="strict").strip()
     if head.startswith(_SYMBOLIC_PREFIX):
         roots.names.update(_chain(repo, head[len(_SYMBOLIC_PREFIX) :]))
     else:
-        roots.commits.add(pygit2.Oid(hex=head))
+        roots.commits.update(_named(repo, str(git_dir / "HEAD"), pygit2.Oid(hex=head)))
+
+
+def _named(repo: pygit2.Repository, name: str, target: object) -> list[pygit2.Oid]:
+    """What the direct ref ``name`` to ``target`` keeps: the object it names and, when that is an annotated tag,
+    the commit the tag leads to."""
+    held = _held(repo, name, target)
+    commit = _commit_of(held)
+    return [held.id] if commit is None or commit.id == held.id else [held.id, commit.id]
 
 
 def _chain(repo: pygit2.Repository, name: str) -> list[str]:
