@@ -10,11 +10,14 @@ under the project's store lock, which its caller holds:
 
 1. Write ``plan.json`` (the ``store/one-path-plan`` contract) and the goal's bytes into a new
    ``.benchhand/tmp/write-<ulid>/``, and sync them.
-2. Classify by the bytes X at the path: X = goal succeeds at once, as a retry whose edit already landed does; X other
+2. Classify by the bytes X at the path: X = goal succeeds at once, as a retry whose edit already landed does, once
+   the path's folder is synced, since that edit's write may have failed before its own sync; X other
    than start is ``write.conflict``, and nothing moves; X = start, or nothing at the path, displaces the file into a
    slot (:mod:`~benchhand_core.project.slots`), checks it, and installs the goal by
    :func:`~benchhand_core.storage.atomic.rename_new_at`, the no-replace rename, which never replaces a name an
-   editor recreated and leaves the installed file no second name in ``tmp/``. The goal takes the permission bits of
+   editor recreated and leaves the installed file no second name in ``tmp/``. The walk to the path's folder syncs each
+   folder that holds the next, the project folder first, so a folder an earlier write made and whose sync failed is
+   on disk before the goal goes into it. The goal takes the permission bits of
    the file it replaces, read from the displaced file, so a mode an editor set after the plan was written stays. A
    displaced entry that isn't a regular file is put back, never replaced, and a goal that can't be moved to the path
    (``EXDEV``) has the displaced file linked back first. A caller's ``recheck`` runs after the classification and
@@ -99,6 +102,7 @@ from benchhand_core.project.slots import (
     remove_unfilled,
     retained_goal,
     retained_goals,
+    sync_nearest,
 )
 from benchhand_core.project.ulid import is_ulid, new_ulid
 from benchhand_core.storage.atomic import kept_names, rename_new_at, sync_fd, sync_folder
@@ -269,7 +273,7 @@ def _apply(staged: _Staged, plan: OnePathPlan, write: OnePathWrite) -> tuple[One
     except PathOutsideError:
         return OnePathResult(False, (path_outside(plan.path),)), True
     if (settled := _classified(plan, write, seen)) is not None:
-        return settled, True
+        return (_landed(staged.folder, plan.path) if settled.written else settled), True
     fault_point("classified")
     if write.recheck is not None and (changed := write.recheck()) is not None:
         return OnePathResult(False, (changed,)), True
@@ -285,6 +289,16 @@ def _apply(staged: _Staged, plan: OnePathPlan, write: OnePathWrite) -> tuple[One
         return _check_and_install(staged, plan, slots)
     except PathOutsideError:
         return OnePathResult(False, (_outside_after(plan.path, slots),)), not slots
+
+
+def _landed(folder: Path, path: str) -> OnePathResult:
+    """The path holds the goal already: an earlier write may have put it there and failed before its folder sync,
+    so the path's folder is synced before this write's plan goes and the reply says the edit landed."""
+    try:
+        sync_nearest(folder, path)
+    except PathOutsideError:
+        return OnePathResult(False, (path_outside(path),))
+    return OnePathResult(True)
 
 
 def _classified(plan: OnePathPlan, write: OnePathWrite, seen: Observed) -> OnePathResult | None:
@@ -391,7 +405,7 @@ def _install(
     folder = staged.folder
     parts = PurePosixPath(path).parts
     with (
-        contained(folder, parts[:-1], path, create=create) as target_fd,
+        contained(folder, parts[:-1], path, create=create, sync_above=True) as target_fd,
         contained(folder, staged.parts, path) as tmp_fd,
     ):
         if target_fd is None:

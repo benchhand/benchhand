@@ -202,18 +202,22 @@ def refuse_links_below(folder: Path, parts: Sequence[str]) -> None:
         os.close(fd)
 
 
-def open_folder_below(root: Path, parts: Sequence[str], *, create: bool = False) -> int | None:
+def open_folder_below(
+    root: Path, parts: Sequence[str], *, create: bool = False, sync_above: bool = False
+) -> int | None:
     """A descriptor of the folder `root/parts`, which the caller closes: `root` is opened as it is, and each folder
     of `parts` from the one before it with no link followed. `LinkedFolderError` when one is a link or not a folder,
     perhaps swapped in since the caller looked, and nothing below it is opened; a name of `parts` that is empty,
     `.` or `..` is refused the same way. None when one is missing; with `create` each missing one is made, and the
-    folder above it synced, so it is on disk before anything goes into it."""
+    folder above it synced, so it is on disk before anything goes into it. With `sync_above` each folder that holds
+    the next one is synced too, `root` first, though that one was there already: an earlier write may have made it
+    and failed that sync, so a write that then puts a file in it puts it on disk. The walk opens each folder once."""
     fd = os.open(root, _WRITE_FOLDER & ~os.O_NOFOLLOW)
     try:
         for name in parts:
             if name in ("", ".", "..") or "/" in name:
                 raise LinkedFolderError(f"{name!r}: not a folder name")
-            child = _open_child(fd, name, create=create)
+            child = _open_child(fd, name, create=create, sync=sync_above)
             if child is None:
                 os.close(fd)
                 return None
@@ -231,24 +235,49 @@ def open_folder_at(fd: int, name: str) -> int | None:
     return _open_child(fd, name, create=False)
 
 
-def _open_child(fd: int, name: str, *, create: bool) -> int | None:
-    """The folder `name` in the open folder `fd`, opened with no link followed, and made first with `create`."""
-    for attempt in range(2):
-        try:
-            return os.open(name, _WRITE_FOLDER, dir_fd=fd)
-        except FileNotFoundError:
-            if not create or attempt:
-                return None
-        except OSError as failed:
-            if failed.errno in _NOT_A_FOLDER:
-                raise LinkedFolderError(f"{name}: a link or not a folder") from failed
-            raise
-        try:
-            os.mkdir(name, dir_fd=fd)
-        except FileExistsError:
-            continue  # made meanwhile: the open that follows refuses a link
+def _open_child(fd: int, name: str, *, create: bool, sync: bool = False) -> int | None:
+    """The folder `name` in the open folder `fd`, opened with no link followed, and made first with `create`. With
+    `sync`, `fd` is synced once the child is open, unless making the child synced it already."""
+    child = _opened(fd, name)
+    made = False
+    if child is None and create:
+        made = _made(fd, name)  # False when made meanwhile: the open that follows refuses a link
+        child = _opened(fd, name)
+    if child is not None and sync and not made:
+        _sync_holding(fd, child)
+    return child
+
+
+def _opened(fd: int, name: str) -> int | None:
+    """The folder `name` in the open folder `fd`, opened with no link followed; None when it is missing, and
+    `LinkedFolderError` when it is a link or not a folder."""
+    try:
+        return os.open(name, _WRITE_FOLDER, dir_fd=fd)
+    except FileNotFoundError:
+        return None
+    except OSError as failed:
+        if failed.errno in _NOT_A_FOLDER:
+            raise LinkedFolderError(f"{name}: a link or not a folder") from failed
+        raise
+
+
+def _made(fd: int, name: str) -> bool:
+    """Make the folder `name` in the open folder `fd` and sync `fd`; False when `name` is there already."""
+    try:
+        os.mkdir(name, dir_fd=fd)
+    except FileExistsError:
+        return False
+    sync_fd(fd)
+    return True
+
+
+def _sync_holding(fd: int, child: int) -> None:
+    """Sync the open folder `fd`, which holds the open folder `child`; a failed sync closes `child`, then raises."""
+    try:
         sync_fd(fd)
-    return None
+    except BaseException:
+        os.close(child)
+        raise
 
 
 def _sha256_served(opener: Opener, path: Path) -> str:

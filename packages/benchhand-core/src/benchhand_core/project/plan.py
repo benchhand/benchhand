@@ -30,6 +30,8 @@ start bytes, so a path is classified by the sha256 of its bytes against those of
    leaves it no second name for benchhand to remove; an editor that recreated the path keeps it, as
    ``write.conflict``. On a file system without that rename the goal's other name is kept under
    ``.benchhand/recovered/<plan-ulid>/kept-<ulid>/<path>``, as ``write.goal_kept``. A deletion installs nothing.
+   Before the install, each folder that holds a folder above the path is synced, so a folder an earlier run made
+   and whose sync it failed is on disk before the intent goes.
 5. Remove a folder only when it is empty and absent from the goal's tree.
 
 Every step works only below the project folder. Each rename, link and removal goes through folder descriptors,
@@ -45,7 +47,8 @@ and the intent stays.
 is named as ``write.recovered``, and each goal name a link install kept as ``write.goal_kept``, read from
 ``.benchhand/recovered/`` whenever a reply is given, so a replay or a retry names them too. Then the result
 ``<P>/results/<wt>/<op_id>`` is created, ``<W>/head`` is moved by matching update to the goal commit (``to`` on
-resume; abort leaves it at ``from``), and the intent is deleted. Once
+resume; abort leaves it at ``from``), and the intent is deleted. A result, or a ``<W>/head`` already at its commit,
+that a replay finds in place is synced again first, since the run that wrote it may have failed its sync. Once
 the result exists a replay only resumes: ``abort`` is ``write.result_recorded``, and ``resume`` finishes the
 stored reply [C-18]. A stored reply that another plan wrote is ``write.record_invalid``, and nothing moves.
 ``resume`` refuses with ``write.checkout_changed`` when git's ``HEAD`` names another ref than the intent recorded,
@@ -96,7 +99,7 @@ from benchhand_core.project.plan_records import (
     write_intent,
     write_result,
 )
-from benchhand_core.project.refs import delete_ref, update_ref
+from benchhand_core.project.refs import delete_ref, sync_ref, update_ref
 from benchhand_core.project.slots import (
     CROSS_DEVICE,
     OTHER,
@@ -332,6 +335,8 @@ def _replay(site: PlanSite, direction: str) -> Replayed | Finding:
     if direction == RESUME and (changed := _checkout_changed(site, intent)) is not None:
         return changed
     if stored is not None:
+        # An earlier run may have created the result and failed its B2: sync it again before the intent goes.
+        sync_ref(site.store, result_ref(site, intent.op_id))
         return _finish(site, commit, intent, stored)
     return _run(site, commit, intent, direction)
 
@@ -510,9 +515,8 @@ def _install(site: PlanSite, intent: IntentRecord, path: str, sides: _Sides) -> 
     slots, as ``write.goal_kept``."""
     blob = site.store.repo[pygit2.Oid(hex=sides.goal)]
     assert isinstance(blob, pygit2.Blob)  # a plan's side is a blob id
-    parts = PurePosixPath(path).parts
-    with contained(site.folder, parts[:-1], path, create=True):
-        pass  # every folder above the path is a real one
+    with contained(site.folder, PurePosixPath(path).parts[:-1], path, create=True, sync_above=True):
+        pass  # every folder above the path is a real one, and each that holds one of them is synced
     try:
         kept = write_new(
             site.folder / path,
@@ -599,6 +603,8 @@ def _finish(
     reference = site.store.repo.references.get(head)
     if reference is None or str(reference.target) != to:
         update_ref(site.store, head, pygit2.Oid(hex=intent.from_), pygit2.Oid(hex=to))
+    else:
+        sync_ref(site.store, head)  # an earlier run may have moved it and failed its B2
     pause("head.moved")
     delete_ref(site.store, site.state.ref("intent"), commit)
     return _reply(site, stored)

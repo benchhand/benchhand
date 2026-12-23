@@ -1150,16 +1150,23 @@ def _is_head(path: str) -> bool:
 
 
 def _failing_sync(monkeypatch: pytest.MonkeyPatch, failing: Callable[[str], bool]) -> dict[str, bool]:
-    """A ref sync that fails on each path ``failing`` names while the returned switch is on."""
+    """A ref sync that fails on each path ``failing`` names while the returned switch is on: a written ref's B2, and
+    the B2 that :func:`~benchhand_core.project.refs.sync_ref` runs again on a ref it finds in place."""
     fault = {"on": True}
-    synced = refs.sync_file
+    synced, synced_found = refs.sync_file, refs._sync_ref_file
 
     def sync_file(path: Path) -> None:
         if fault["on"] and failing(path.as_posix()):
             raise OSError(errno.EIO, "Input/output error")
         synced(path)
 
+    def sync_found(fd: int, path: Path) -> None:
+        if fault["on"] and failing(path.as_posix()):
+            raise OSError(errno.EIO, "Input/output error")
+        synced_found(fd, path)
+
     monkeypatch.setattr(refs, "sync_file", sync_file)
+    monkeypatch.setattr(refs, "_sync_ref_file", sync_found)
     return fault
 
 

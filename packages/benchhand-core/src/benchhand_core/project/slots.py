@@ -315,13 +315,15 @@ class PathOutsideError(Exception):
 
 @contextlib.contextmanager
 def contained(
-    folder: Path, parts: tuple[str, ...], path: str, *, create: bool = False
+    folder: Path, parts: tuple[str, ...], path: str, *, create: bool = False, sync_above: bool = False
 ) -> Iterator[int | None]:
     """The open folder ``folder/parts``, each folder of ``parts`` opened with no link followed, and made first with
-    ``create``; None when one is missing. ``PathOutsideError`` for the project path ``path`` when one is a link or
+    ``create``; None when one is missing. With ``sync_above``, each folder that holds the next is synced on the way,
+    the barrier an install keeps before it puts a file in the last one, since a folder an earlier run made may still
+    wait for the sync of the folder above it. ``PathOutsideError`` for the project path ``path`` when one is a link or
     not a folder."""
     try:
-        fd = open_folder_below(folder, parts, create=create)
+        fd = open_folder_below(folder, parts, create=create, sync_above=sync_above)
     except LinkedFolderError as failed:
         raise PathOutsideError(path) from failed
     try:
@@ -458,7 +460,7 @@ def put_back_other(slot: Slot, *, create: bool = True) -> bool:
     parts = PurePosixPath(slot.record.path).parts
     with (
         contained(slot.folder, slot.parts, slot.record.path) as slot_fd,
-        contained(slot.folder, parts[:-1], slot.record.path, create=create) as target_fd,
+        contained(slot.folder, parts[:-1], slot.record.path, create=create, sync_above=True) as target_fd,
     ):
         if slot_fd is None or target_fd is None:
             return False
@@ -668,7 +670,7 @@ def check(slot: Slot, limit: int | None = None, *, create: bool = True) -> SlotC
 def _link_back(slot: Slot, slot_fd: int, parts: tuple[str, ...], *, create: bool) -> PutBack:
     """Link the slot's file back to its path, making each missing folder above it with ``create``, never over a
     file there; ``none`` when a folder of the path is gone and ``create`` is off."""
-    with contained(slot.folder, parts[:-1], slot.record.path, create=create) as target_fd:
+    with contained(slot.folder, parts[:-1], slot.record.path, create=create, sync_above=True) as target_fd:
         if target_fd is None:
             return PutBack.none
         try:
