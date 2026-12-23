@@ -14,9 +14,7 @@ import pytest
 from benchhand_provider.conformance import load_manifest
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
-
-FOLDER = Path(__file__).resolve().parents[1]
-MANIFEST = FOLDER / "benchhand-provider.toml"
+from lock import MANIFEST
 
 
 def launch_command(manifest: dict[str, Any]) -> list[str]:

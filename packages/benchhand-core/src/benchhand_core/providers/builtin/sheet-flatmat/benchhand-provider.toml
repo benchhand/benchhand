@@ -22,8 +22,8 @@ requires-python = ">=3.12"
 dependencies = ["benchhand-sheet-flatmat"]
 
 [environment.lock]
-path = "locks/requirements.txt"
-sha256 = "2760398f146695196a8f0edad2a2a5518dd5aaf7649c37f95876e8b4c3f43b01"
+path = "requirements.txt"
+sha256 = "5281b1c62960cef3c79b14f2cc279bcfefceb80dae7b1095c2c480042ad31040"
 
 [needs]
 freecad = false
