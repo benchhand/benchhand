@@ -14,8 +14,8 @@ stdout, as an agent host does:
 - `project.open` on the copy is refused with `project.not_found` and the `init` call as its next action, then
   `project.open` with `init` binds the session and writes the project id to `benchhand.toml`;
 - `flow.guide` gives the first stage, `ground`, with `env.doctor` as the next action; `record.read` returns a part's
-  `part.toml` as written, and `env.doctor` reports; a tool of the old layout, `record.write_decision`, is an unknown
-  tool and writes no `design/`;
+  `part.toml` as written, with its sha256, and `env.doctor` reports; `record.write_decision` with `accepted` is
+  refused with `decision.approval_missing` and writes no `design/` or `decisions/`;
 - end of input ends the server with exit status 0, and nothing but protocol lines reached stdout.
 
 The wheels come from tests/_rc_wheels.py: with BENCHHAND_RC_DIST set, the release's own. The client is
@@ -25,6 +25,7 @@ tests/test_gate_m1.py.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -54,8 +55,13 @@ def test_the_installed_server_lists_the_tools_and_opens_a_copy_of_lamp_fdm(tmp_p
         guide = served.call("flow.guide", {})
         part = served.call("record.read", {"path": PART})
         doctor = served.call("env.doctor", {})
-        old_layout = served.call(
-            "record.write_decision", {"title": "Use press-fit pivot pins", "status": "accepted"}
+        unapproved = served.call(
+            "record.write_decision",
+            {
+                "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+                "title": "Use press-fit pivot pins",
+                "status": "accepted",
+            },
         )
         served.close()
     finally:
@@ -89,8 +95,16 @@ def test_the_installed_server_lists_the_tools_and_opens_a_copy_of_lamp_fdm(tmp_p
     assert (project / ".git").is_dir()
     assert guide["payload"]["stage"] == "ground"
     assert [action["tool"] for action in guide["next_actions"]] == ["env.doctor"]
-    assert part["payload"] == {"path": PART, "text": (project / PART).read_text(encoding="utf-8")}
+    part_bytes = (project / PART).read_bytes()
+    assert part["payload"] == {
+        "path": PART,
+        "text": part_bytes.decode("utf-8"),
+        "sha256": hashlib.sha256(part_bytes).hexdigest(),
+    }
     assert doctor["status"] == "ok"
     assert doctor["payload"]["benchhand_version"] != ""
-    assert [finding["code"] for finding in old_layout["findings"]] == ["chain.dispatch.unknown_tool"]
-    assert not (project / "design").exists()
+    assert (unapproved["status"], [finding["code"] for finding in unapproved["findings"]]) == (
+        "refused",
+        ["decision.approval_missing"],
+    )
+    assert not (project / "design").exists() and not (project / "decisions").exists()
