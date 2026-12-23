@@ -42,12 +42,13 @@ by it (C-20)."""
 
 from __future__ import annotations
 
-import itertools
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from benchhand_contracts import fit_region
+from benchhand_contracts.fit_region import REGION_TOLERANCE_MM
 from benchhand_contracts.models.model.inspect_schema import Component, Pair
 from benchhand_contracts.models.process.check_result_schema import (
     CheckResult,
@@ -79,9 +80,6 @@ CHECK: Final = "no_interference"
 FIT_BOUNDARY: Final = "interference.fit_boundary"
 FIT_UNLOCALIZED: Final = "interference.fit_unlocalized"
 REPLY_INCONSISTENT: Final = "interference.reply_inconsistent"
-REGION_TOLERANCE_MM: Final = 1e-6
-"""The rounding of the kernel's bounds: a component's box within this of a region's face is on its boundary, neither
-inside the region nor outside it."""
 VOLUME_REL_TOLERANCE: Final = 1e-9
 """How far a reply's ``overlap_mm3`` may differ, relative to the larger, from the sum of its components' volumes:
 the rounding of a sum taken in another order. A total of zero matches only no volume at all."""
@@ -90,10 +88,6 @@ _INTENDED: Final = "intended"
 _BOUNDARY: Final = "boundary"
 _UNLOCALIZED: Final = "unlocalized"
 _UNINTENDED: Final = "unintended"
-
-_IN: Final = "in"
-_EDGE: Final = "edge"
-_OUT: Final = "out"
 
 
 @dataclass(frozen=True)
@@ -179,33 +173,17 @@ def _local(point: Sequence[float], placement: Sequence[float]) -> tuple[float, f
     return x, y, z
 
 
-def _worst(found: Iterable[str]) -> str:
-    """The weakest of several containments: outside any, else on the boundary of any, else inside."""
-    seen = set(found)
-    if _OUT in seen:
-        return _OUT
-    return _EDGE if _EDGE in seen else _IN
-
-
-def _axis(value: float, low: float, high: float) -> str:
-    """Where ``value`` lies on one axis of a region: inside by more than the tolerance, outside by more, or on it."""
-    if value < low - REGION_TOLERANCE_MM or value > high + REGION_TOLERANCE_MM:
-        return _OUT
-    return _IN if low + REGION_TOLERANCE_MM < value < high - REGION_TOLERANCE_MM else _EDGE
-
-
 def _containment(box: Any, region: ProjectRegion, placement: Sequence[float]) -> str:
-    """Where the world ``box`` lies against ``region``, a box in the frame of the occurrence ``placement`` places:
-    every corner inside it, any corner outside it (or a placement with no inverse), or else on its boundary."""
+    """Where the world ``box`` lies against ``region``, a box in the frame of the occurrence ``placement`` places, by
+    the shared rule of ``benchhand_contracts.fit_region``: every corner inside it, any corner outside it (or a placement
+    with no inverse), or else on its boundary."""
     found = []
-    for corner in itertools.product(*zip(box.min, box.max, strict=True)):
+    for corner in fit_region.corners(box.min, box.max):
         local = _local(corner, placement)
         if local is None:
-            return _OUT
-        found.extend(
-            _axis(value, low, high) for value, low, high in zip(local, region.min, region.max, strict=True)
-        )
-    return _worst(found)
+            return fit_region.OUTSIDE
+        found.append(local)
+    return fit_region.containment(found, region.min, region.max)
 
 
 def _located(component: Component, fits: Sequence[_Fit]) -> tuple[str, str | None]:
@@ -213,10 +191,12 @@ def _located(component: Component, fits: Sequence[_Fit]) -> tuple[str, str | Non
     it; on the boundary of one, with the first such interface; or unintended."""
     edge = None
     for fit in fits:
-        where = _worst(_containment(component.bbox, region, placement) for region, placement in fit.regions)
-        if where == _IN:
+        where = fit_region.worst(
+            _containment(component.bbox, region, placement) for region, placement in fit.regions
+        )
+        if where == fit_region.INSIDE:
             return _INTENDED, fit.interface
-        if where == _EDGE and edge is None:
+        if where == fit_region.BOUNDARY and edge is None:
             edge = fit.interface
     return (_UNINTENDED, None) if edge is None else (_BOUNDARY, edge)
 

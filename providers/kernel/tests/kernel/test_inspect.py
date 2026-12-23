@@ -25,7 +25,7 @@ import pytest
 from _builds import SUITE
 from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
 from benchhand_core.providers.manifests import load_manifest
-from benchhand_kernel import inspection, measure, step
+from benchhand_kernel import inspection, measure, step, sweep
 from benchhand_provider import Context, HookParamsBase
 from benchhand_provider.context import Request
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
@@ -700,6 +700,38 @@ def test_only_pairs_whose_boxes_meet_are_ranked_and_the_rows_keep_the_request_or
     )
     assert found == [("nest", "inner", 8.0), ("a", "b", 4.0)]
     assert len(asked) == (2 if collision.AVAILABLE else 0)
+
+
+@pytest.mark.skipif(sweep.AVAILABLE, reason="this environment holds python-fcl and pin")
+def test_a_joint_sweep_is_refused_where_the_environment_lacks_python_fcl_and_pin(world: World) -> None:
+    """The cadquery lock holds neither library, so the sweep can't be answered there (design-v8.7 §13, Libraries):
+    one finding, and no result that reads as a pass."""
+    cube = world.part("TST-0001", box((0, 0, 0), (10, 10, 10)))
+    request = {
+        "operation": "joint_sweep",
+        "geometry": [cube],
+        "occurrences": [
+            {"occurrence": "a", "pn": "TST-0001", "placement": IDENTITY},
+            {"occurrence": "b", "pn": "TST-0001", "placement": IDENTITY},
+        ],
+        "joints": [
+            {
+                "joint": "j-001",
+                "type": "revolute",
+                "parent": "a",
+                "child": "b",
+                "axis": [1, 0, 0],
+                "origin": [0, 0, 0],
+                "nominal": 0,
+                "range": [-10, 10],
+            }
+        ],
+    }
+
+    output = world.inspect(request).result["output"]
+
+    assert output["operation"] == "joint_sweep"
+    assert output["invalid"] == {"code": "kernel.query_invalid", "message": inspection.NO_SWEEP}
 
 
 def test_an_interference_far_below_a_cubic_micron_is_reported_for_a_named_and_an_implicit_pair(

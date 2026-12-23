@@ -125,12 +125,21 @@ export type KernelInspectInput =
   | KernelInterferenceInput
   | KernelInspectPartsInput
   | KernelWallThicknessInput
+  | KernelJointSweepInput
   | KernelStepQueryInput
   | KernelDiffInput;
 /**
  * What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
  */
 export type KernelMeasureRef = KernelPartRef | KernelFaceRef | KernelPointRef;
+/**
+ * A joint's kind: revolute, prismatic or fixed
+ */
+export type KernelSweepJointType = "revolute" | "prismatic" | "fixed";
+/**
+ * An interface's kind that can touch by design: fit or contact
+ */
+export type KernelSweepFitKind = "fit" | "contact";
 /**
  * What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints
  */
@@ -164,6 +173,7 @@ export type KernelInspectOutput =
   | KernelInterferenceOutput
   | KernelInspectPartsOutput
   | KernelWallThicknessOutput
+  | KernelJointSweepOutput
   | KernelStepQueryOutput
   | KernelDiffOutput
   | KernelQueryInvalidOutput;
@@ -171,6 +181,19 @@ export type KernelInspectOutput =
  * Whether a part's sampled thickness is a measurement: sampled when every face of the part belongs to a valid closed solid and has a sample point, and at least 95 % of the rays hit an opposite face; indeterminate otherwise. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14)
  */
 export type KernelWallThicknessStatus = "sampled" | "indeterminate";
+/**
+ * One side of a joint, or a fixed joint: `pass` when every interval from `nominal` to the range's end is certified clear, `fail` with `sweep.collision` at a pose with an unintended overlap, `unknown` with `sweep.fit_boundary` when, with no collision, an overlap at a sample reaches a fit region's face, `unknown` with `sweep.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `not_applicable` with `fixed_joint` for a fixed joint
+ */
+export type KernelSweepSubject =
+  KernelSweepPass | KernelSweepFail | KernelSweepBoundary | KernelSweepUnknown | KernelSweepFixed;
+/**
+ * The side of `nominal` a sweep covers: `low` toward the range's minimum, `high` toward its maximum
+ */
+export type KernelSweepSide = "low" | "high";
+/**
+ * The unit of a travel: degrees for a revolute joint, mm for a prismatic one
+ */
+export type KernelSweepUnit = "deg" | "mm";
 /**
  * The answer to the query's select: the face count, the bounds, or the distance
  */
@@ -1020,6 +1043,104 @@ export interface KernelWallThicknessInput {
   parts?: KernelPartNumber[];
 }
 /**
+ * The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037)
+ */
+export interface KernelJointSweepInput {
+  operation: "joint_sweep";
+  /**
+   * @minItems 1
+   * @maxItems 5000
+   */
+  geometry: [PartGeometry, ...PartGeometry[]];
+  /**
+   * The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them
+   *
+   * @minItems 2
+   * @maxItems 5000
+   */
+  occurrences: [KernelInterferenceOccurrence, KernelInterferenceOccurrence, ...KernelInterferenceOccurrence[]];
+  /**
+   * The joint table, by joint id: every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent
+   *
+   * @minItems 1
+   * @maxItems 5000
+   */
+  joints: [KernelSweepJoint, ...KernelSweepJoint[]];
+  /**
+   * The fit and contact interfaces of the scene, each as the pair of occurrences it names: one entry for each pair of instance paths an interface stands for. An interface's region is a box in the frame of its end's occurrence
+   *
+   * @maxItems 10000
+   */
+  fits?: KernelSweepFit[];
+}
+/**
+ * One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm
+ */
+export interface KernelSweepJoint {
+  joint: KernelSlug;
+  type: KernelSweepJointType;
+  parent: KernelInstancePath;
+  child: KernelInstancePath;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  axis: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  origin: [number, number, number];
+  nominal: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  range: [number, number];
+}
+/**
+ * A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
+ */
+export interface KernelSweepFit {
+  /**
+   * A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+   */
+  id: string;
+  kind: KernelSweepFitKind;
+  a: KernelInstancePath;
+  b: KernelInstancePath;
+  /**
+   * Axis-aligned bounds, in mm
+   */
+  a_region?: {
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    min: [number, number, number];
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    max: [number, number, number];
+  };
+  /**
+   * Axis-aligned bounds, in mm
+   */
+  b_region?: {
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    min: [number, number, number];
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    max: [number, number, number];
+  };
+}
+/**
  * A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
  */
 export interface KernelStepQueryInput {
@@ -1202,6 +1323,185 @@ export interface KernelWallThicknessPart {
   samples: number;
   coverage: number;
 }
+/**
+ * What a `joint_sweep` result carries in `values`: one subject for each side of each revolute or prismatic joint, `low` before `high`, and one for each fixed joint, in the request's joint order. A subject is a measurement of the joint's travel and never a verdict over the record: the host reads it (design-v8.7 §6 Motion sweeps)
+ */
+export interface KernelJointSweepOutput {
+  operation: "joint_sweep";
+  kernel: KernelIdentity;
+  values: {
+    /**
+     * @maxItems 10000
+     */
+    subjects: KernelSweepSubject[];
+  };
+}
+export interface KernelSweepPass {
+  joint: KernelSlug;
+  side: KernelSweepSide;
+  unit: KernelSweepUnit;
+  deflection_mm: number;
+  /**
+   * The poses whose interference the kernel took, the halved ones included
+   */
+  samples: number;
+  /**
+   * @maxItems 10000
+   */
+  left_out: KernelSweepFit[];
+  status: "pass";
+  /**
+   * The authored travel, |end of the range - nominal|
+   */
+  measured: number;
+}
+export interface KernelSweepFail {
+  joint: KernelSlug;
+  side: KernelSweepSide;
+  unit: KernelSweepUnit;
+  deflection_mm: number;
+  /**
+   * The poses whose interference the kernel took, the halved ones included
+   */
+  samples: number;
+  /**
+   * @maxItems 10000
+   */
+  left_out: KernelSweepFit[];
+  status: "fail";
+  reason: "sweep.collision";
+  /**
+   * The travel of the last first-step sample up to which every interval is certified clear
+   */
+  measured: number;
+  collision: {
+    /**
+     * The travel, from `nominal`, of the pose with an unintended overlap
+     */
+    pose: number;
+    /**
+     * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+     */
+    a: string;
+    b: KernelInstancePath;
+    /**
+     * The volume of the pair's unintended components together
+     */
+    overlap_mm3: number;
+  };
+}
+/**
+ * A side with no collision where an overlap at a sample reaches the face of a fit region, or comes within 1e-6 mm of it, the rounding of the kernel's bounds: it can't be told inside the region, so it is neither intended nor a collision, as `no_interference` reads it (design-v8.7 §2, `interference.fit_boundary`). No `measured` is set
+ */
+export interface KernelSweepBoundary {
+  joint: KernelSlug;
+  side: KernelSweepSide;
+  unit: KernelSweepUnit;
+  deflection_mm: number;
+  /**
+   * The poses whose interference the kernel took, the halved ones included
+   */
+  samples: number;
+  /**
+   * @maxItems 10000
+   */
+  left_out: KernelSweepFit[];
+  status: "unknown";
+  reason: "sweep.fit_boundary";
+  /**
+   * The samples with an overlap on a fit region's boundary, nearest `nominal` first, at most 64: each sample's first pair, the pairs nearest first, and the first interface whose region the overlap is on the boundary of
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  boundary: [
+    {
+      /**
+       * The travel, from `nominal`, of the sample
+       */
+      pose: number;
+      /**
+       * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+       */
+      a: string;
+      b: KernelInstancePath;
+      interface: KernelLabel;
+    },
+    ...{
+      /**
+       * The travel, from `nominal`, of the sample
+       */
+      pose: number;
+      /**
+       * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+       */
+      a: string;
+      b: KernelInstancePath;
+      interface: KernelLabel;
+    }[]
+  ];
+  /**
+   * Any intervals that no clearance bound covers as well, as `sweep.clearance_unbounded` lists them
+   *
+   * @maxItems 64
+   */
+  unbounded?: {
+    a: KernelInstancePath;
+    b: KernelInstancePath;
+    /**
+     * The interval's travel from `nominal`
+     */
+    from: number;
+    to: number;
+  }[];
+}
+export interface KernelSweepUnknown {
+  joint: KernelSlug;
+  side: KernelSweepSide;
+  unit: KernelSweepUnit;
+  deflection_mm: number;
+  /**
+   * The poses whose interference the kernel took, the halved ones included
+   */
+  samples: number;
+  /**
+   * @maxItems 10000
+   */
+  left_out: KernelSweepFit[];
+  status: "unknown";
+  reason: "sweep.clearance_unbounded";
+  /**
+   * The pairs and travel intervals that no clearance bound covers, nearest `nominal` first, at most 64; no `measured` is set
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  unbounded: [
+    {
+      a: KernelInstancePath;
+      b: KernelInstancePath;
+      /**
+       * The interval's travel from `nominal`
+       */
+      from: number;
+      to: number;
+    },
+    ...{
+      a: KernelInstancePath;
+      b: KernelInstancePath;
+      /**
+       * The interval's travel from `nominal`
+       */
+      from: number;
+      to: number;
+    }[]
+  ];
+}
+export interface KernelSweepFixed {
+  joint: KernelSlug;
+  status: "not_applicable";
+  reason: "fixed_joint";
+}
 export interface KernelStepQueryOutput {
   operation: "step_query";
   kernel: KernelIdentity;
@@ -1362,12 +1662,37 @@ export interface DiffErrorRow {
  */
 export interface KernelQueryInvalidOutput {
   operation:
-    "measure" | "section" | "mass_props" | "interference" | "inspect" | "wall_thickness" | "step_query" | "diff";
+    | "measure"
+    | "section"
+    | "mass_props"
+    | "interference"
+    | "inspect"
+    | "wall_thickness"
+    | "joint_sweep"
+    | "step_query"
+    | "diff";
   kernel: KernelIdentity;
   invalid: {
     code: KernelRefusalCode;
     message: KernelText;
   };
+}
+/**
+ * What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one
+ */
+export interface KernelSweepRun {
+  joint: KernelSlug;
+  side: KernelSweepSide;
+  unit: KernelSweepUnit;
+  deflection_mm: number;
+  /**
+   * The poses whose interference the kernel took, the halved ones included
+   */
+  samples: number;
+  /**
+   * @maxItems 10000
+   */
+  left_out: KernelSweepFit[];
 }
 /**
  * What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold

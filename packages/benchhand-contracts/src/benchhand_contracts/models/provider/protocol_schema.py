@@ -506,6 +506,13 @@ class PartGeometry(ContractModel):
     source: Source
 
 
+class KernelInstancePath(RootModel[str]):
+    root: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+
+
 class ExportTreeLeaf(ContractModel):
     """
     One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path
@@ -949,6 +956,51 @@ class KernelWallThicknessInput(ContractModel):
     """
 
 
+class KernelSweepJointType(Enum):
+    """
+    A joint's kind: revolute, prismatic or fixed
+    """
+
+    revolute = "revolute"
+    prismatic = "prismatic"
+    fixed = "fixed"
+
+
+class ARegion(ContractModel):
+    """
+    Axis-aligned bounds, in mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    min: Annotated[list[float], Field(max_length=3, min_length=3)]
+    max: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
+class BRegion(ContractModel):
+    """
+    Axis-aligned bounds, in mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    min: Annotated[list[float], Field(max_length=3, min_length=3)]
+    max: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
+class KernelSweepFitKind(Enum):
+    """
+    An interface's kind that can touch by design: fit or contact
+    """
+
+    fit = "fit"
+    contact = "contact"
+
+
 class KernelStepFaces(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1278,6 +1330,103 @@ class KernelWallThicknessOutput(ContractModel):
     values: Values5
 
 
+class KernelSweepSide(Enum):
+    """
+    The side of `nominal` a sweep covers: `low` toward the range's minimum, `high` toward its maximum
+    """
+
+    low = "low"
+    high = "high"
+
+
+class KernelSweepUnit(Enum):
+    """
+    The unit of a travel: degrees for a revolute joint, mm for a prismatic one
+    """
+
+    deg = "deg"
+    mm = "mm"
+
+
+class Collision(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pose: Annotated[float, Field(ge=0.0)]
+    """
+    The travel, from `nominal`, of the pose with an unintended overlap
+    """
+    a: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The pair of occurrences that overlap, the moving one first
+    """
+    b: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    overlap_mm3: Annotated[float, Field(ge=0.0)]
+    """
+    The volume of the pair's unintended components together
+    """
+
+
+class UnboundedItem(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    a: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    b: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    from_: Annotated[float, Field(alias="from", ge=0.0)]
+    """
+    The interval's travel from `nominal`
+    """
+    to: Annotated[float, Field(ge=0.0)]
+
+
+class BoundaryItem(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pose: Annotated[float, Field(ge=0.0)]
+    """
+    The travel, from `nominal`, of the sample
+    """
+    a: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The pair of occurrences that overlap, the moving one first
+    """
+    b: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    interface: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+
+
+class KernelSweepFixed(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    status: Literal["not_applicable"]
+    reason: Literal["fixed_joint"]
+
+
 class KernelStepFacesValue(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1324,6 +1473,7 @@ class Operation(Enum):
     interference = "interference"
     inspect = "inspect"
     wall_thickness = "wall_thickness"
+    joint_sweep = "joint_sweep"
     step_query = "step_query"
     diff = "diff"
 
@@ -2379,6 +2529,68 @@ class KernelMeasureInput(ContractModel):
     """
 
 
+class KernelSweepJoint(ContractModel):
+    """
+    One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    type: KernelSweepJointType
+    parent: Annotated[
+        str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+    ]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    child: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    axis: Annotated[list[float], Field(max_length=3, min_length=3)]
+    origin: Annotated[list[float], Field(max_length=3, min_length=3)]
+    nominal: float
+    range: Annotated[list[float], Field(max_length=2, min_length=2)]
+
+
+class KernelSweepFit(ContractModel):
+    """
+    A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    The interface's id, as the record has it
+    """
+    kind: KernelSweepFitKind
+    a: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    b: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    a_region: ARegion | None = None
+    """
+    Axis-aligned bounds, in mm
+    """
+    b_region: BRegion | None = None
+    """
+    Axis-aligned bounds, in mm
+    """
+
+
 class KernelDiffInput(ContractModel):
     """
     The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13). It names no version and has no top-level geometry: each pair carries its resolved geometry, and the host keeps the version labels
@@ -2391,6 +2603,137 @@ class KernelDiffInput(ContractModel):
     operation: Literal["diff"]
     budget_s: Annotated[float, Field(gt=0.0, le=480.0)]
     pairs: Annotated[list[KernelDiffPair1 | KernelDiffPair2], Field(max_length=10000, min_length=1)]
+
+
+class KernelSweepRun(ContractModel):
+    """
+    What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    side: KernelSweepSide
+    unit: KernelSweepUnit
+    deflection_mm: Annotated[float, Field(gt=0.0)]
+    samples: Annotated[int, Field(ge=1)]
+    """
+    The poses whose interference the kernel took, the halved ones included
+    """
+    left_out: Annotated[list[KernelSweepFit], Field(max_length=10000)]
+
+
+class KernelSweepPass(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    side: KernelSweepSide
+    unit: KernelSweepUnit
+    deflection_mm: Annotated[float, Field(gt=0.0)]
+    samples: Annotated[int, Field(ge=1)]
+    """
+    The poses whose interference the kernel took, the halved ones included
+    """
+    left_out: Annotated[list[KernelSweepFit], Field(max_length=10000)]
+    status: Literal["pass"]
+    measured: Annotated[float, Field(ge=0.0)]
+    """
+    The authored travel, |end of the range - nominal|
+    """
+
+
+class KernelSweepFail(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    side: KernelSweepSide
+    unit: KernelSweepUnit
+    deflection_mm: Annotated[float, Field(gt=0.0)]
+    samples: Annotated[int, Field(ge=1)]
+    """
+    The poses whose interference the kernel took, the halved ones included
+    """
+    left_out: Annotated[list[KernelSweepFit], Field(max_length=10000)]
+    status: Literal["fail"]
+    reason: Literal["sweep.collision"]
+    measured: Annotated[float, Field(ge=0.0)]
+    """
+    The travel of the last first-step sample up to which every interval is certified clear
+    """
+    collision: Collision
+
+
+class KernelSweepUnknown(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    side: KernelSweepSide
+    unit: KernelSweepUnit
+    deflection_mm: Annotated[float, Field(gt=0.0)]
+    samples: Annotated[int, Field(ge=1)]
+    """
+    The poses whose interference the kernel took, the halved ones included
+    """
+    left_out: Annotated[list[KernelSweepFit], Field(max_length=10000)]
+    status: Literal["unknown"]
+    reason: Literal["sweep.clearance_unbounded"]
+    unbounded: Annotated[list[UnboundedItem], Field(max_length=64, min_length=1)]
+    """
+    The pairs and travel intervals that no clearance bound covers, nearest `nominal` first, at most 64; no `measured` is set
+    """
+
+
+class KernelSweepBoundary(ContractModel):
+    """
+    A side with no collision where an overlap at a sample reaches the face of a fit region, or comes within 1e-6 mm of it, the rounding of the kernel's bounds: it can't be told inside the region, so it is neither intended nor a collision, as `no_interference` reads it (design-v8.7 §2, `interference.fit_boundary`). No `measured` is set
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    side: KernelSweepSide
+    unit: KernelSweepUnit
+    deflection_mm: Annotated[float, Field(gt=0.0)]
+    samples: Annotated[int, Field(ge=1)]
+    """
+    The poses whose interference the kernel took, the halved ones included
+    """
+    left_out: Annotated[list[KernelSweepFit], Field(max_length=10000)]
+    status: Literal["unknown"]
+    reason: Literal["sweep.fit_boundary"]
+    boundary: Annotated[list[BoundaryItem], Field(max_length=64, min_length=1)]
+    """
+    The samples with an overlap on a fit region's boundary, nearest `nominal` first, at most 64: each sample's first pair, the pairs nearest first, and the first interface whose region the overlap is on the boundary of
+    """
+    unbounded: Annotated[list[UnboundedItem] | None, Field(max_length=64)] = None
+    """
+    Any intervals that no clearance bound covers as well, as `sweep.clearance_unbounded` lists them
+    """
 
 
 class SolverMeshInput(ContractModel):
@@ -2547,6 +2890,31 @@ class KernelBuildOutput(RootModel[KernelBuildPartsOutput | KernelBuildAssembleOu
     """
 
 
+class KernelJointSweepInput(ContractModel):
+    """
+    The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["joint_sweep"]
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    occurrences: Annotated[list[KernelInterferenceOccurrence], Field(max_length=5000, min_length=2)]
+    """
+    The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them
+    """
+    joints: Annotated[list[KernelSweepJoint], Field(max_length=5000, min_length=1)]
+    """
+    The joint table, by joint id: every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent
+    """
+    fits: Annotated[list[KernelSweepFit] | None, Field(max_length=10000)] = None
+    """
+    The fit and contact interfaces of the scene, each as the pair of occurrences it names: one entry for each pair of instance paths an interface stands for. An interface's region is a box in the frame of its end's occurrence
+    """
+
+
 class KernelStepDistance(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -2651,33 +3019,29 @@ class SolverDensityInput(ContractModel):
     """
 
 
-class KernelInspectOutput(
-    RootModel[
-        KernelMeasureOutput
-        | KernelSectionOutput
-        | KernelMassPropsOutput
-        | KernelInterferenceOutput
-        | KernelInspectPartsOutput
-        | KernelWallThicknessOutput
-        | KernelStepQueryOutput
-        | KernelDiffOutput
-        | KernelQueryInvalidOutput
-    ]
-):
-    root: (
-        KernelMeasureOutput
-        | KernelSectionOutput
-        | KernelMassPropsOutput
-        | KernelInterferenceOutput
-        | KernelInspectPartsOutput
-        | KernelWallThicknessOutput
-        | KernelStepQueryOutput
-        | KernelDiffOutput
-        | KernelQueryInvalidOutput
+class Values6(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
     )
+    subjects: Annotated[
+        list[KernelSweepPass | KernelSweepFail | KernelSweepBoundary | KernelSweepUnknown | KernelSweepFixed],
+        Field(max_length=10000),
+    ]
+
+
+class KernelJointSweepOutput(ContractModel):
     """
-    What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
+    What a `joint_sweep` result carries in `values`: one subject for each side of each revolute or prismatic joint, `low` before `high`, and one for each fixed joint, in the request's joint order. A subject is a measurement of the joint's travel and never a verdict over the record: the host reads it (design-v8.7 §6 Motion sweeps)
     """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["joint_sweep"]
+    kernel: KernelIdentity
+    values: Values6
 
 
 class KernelStepQueryInput(ContractModel):
@@ -2697,6 +3061,37 @@ class KernelStepQueryInput(ContractModel):
     """
 
 
+class KernelInspectOutput(
+    RootModel[
+        KernelMeasureOutput
+        | KernelSectionOutput
+        | KernelMassPropsOutput
+        | KernelInterferenceOutput
+        | KernelInspectPartsOutput
+        | KernelWallThicknessOutput
+        | KernelJointSweepOutput
+        | KernelStepQueryOutput
+        | KernelDiffOutput
+        | KernelQueryInvalidOutput
+    ]
+):
+    root: (
+        KernelMeasureOutput
+        | KernelSectionOutput
+        | KernelMassPropsOutput
+        | KernelInterferenceOutput
+        | KernelInspectPartsOutput
+        | KernelWallThicknessOutput
+        | KernelJointSweepOutput
+        | KernelStepQueryOutput
+        | KernelDiffOutput
+        | KernelQueryInvalidOutput
+    )
+    """
+    What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
+    """
+
+
 class KernelInspectInput(
     RootModel[
         KernelMeasureInput
@@ -2705,6 +3100,7 @@ class KernelInspectInput(
         | KernelInterferenceInput
         | KernelInspectPartsInput
         | KernelWallThicknessInput
+        | KernelJointSweepInput
         | KernelStepQueryInput
         | KernelDiffInput
     ]
@@ -2716,6 +3112,7 @@ class KernelInspectInput(
         | KernelInterferenceInput
         | KernelInspectPartsInput
         | KernelWallThicknessInput
+        | KernelJointSweepInput
         | KernelStepQueryInput
         | KernelDiffInput,
         Field(

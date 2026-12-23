@@ -1,0 +1,160 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelJointSweepOutput": {
+  class: aggregate
+  label: "KernelJointSweepOutput"
+  "provider_protocol__KernelJointSweepOutput": {
+    class: owned
+    label: "KernelJointSweepOutput  «type»"
+    shape: sql_table
+    "operation": "const joint_sweep" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelJointSweepOutput__values": {
+    class: owned
+    label: "KernelJointSweepOutput.values  «type»"
+    shape: sql_table
+    "subjects": "KernelSweepSubject[0..10000]" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepSubject": {
+    class: union
+    label: "KernelSweepSubject  «union»"
+    shape: sql_table
+  }
+  "provider_protocol__KernelSweepPass": {
+    class: owned
+    label: "KernelSweepPass  «type»"
+    shape: sql_table
+    "joint": "KernelSlug" { constraint: "req" }
+    "side": "KernelSweepSide = low|high" { constraint: "req" }
+    "unit": "KernelSweepUnit = deg|mm" { constraint: "req" }
+    "deflection_mm": "number" { constraint: "req" }
+    "samples": "integer" { constraint: "req" }
+    "left_out": "KernelSweepFit[0..10000]" { constraint: "req" }
+    "status": "const pass" { constraint: "req" }
+    "measured": "number" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepFail": {
+    class: owned
+    label: "KernelSweepFail  «type»"
+    shape: sql_table
+    "joint": "KernelSlug" { constraint: "req" }
+    "side": "KernelSweepSide = low|high" { constraint: "req" }
+    "unit": "KernelSweepUnit = deg|mm" { constraint: "req" }
+    "deflection_mm": "number" { constraint: "req" }
+    "samples": "integer" { constraint: "req" }
+    "left_out": "KernelSweepFit[0..10000]" { constraint: "req" }
+    "status": "const fail" { constraint: "req" }
+    "reason": "const sweep.collision" { constraint: "req" }
+    "measured": "number" { constraint: "req" }
+    "collision": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepFail__collision": {
+    class: owned
+    label: "KernelSweepFail.collision  «type»"
+    shape: sql_table
+    "pose": "number" { constraint: "req" }
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
+    "overlap_mm3": "number" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepBoundary": {
+    class: owned
+    label: "KernelSweepBoundary  «type»"
+    shape: sql_table
+    "joint": "KernelSlug" { constraint: "req" }
+    "side": "KernelSweepSide = low|high" { constraint: "req" }
+    "unit": "KernelSweepUnit = deg|mm" { constraint: "req" }
+    "deflection_mm": "number" { constraint: "req" }
+    "samples": "integer" { constraint: "req" }
+    "left_out": "KernelSweepFit[0..10000]" { constraint: "req" }
+    "status": "const unknown" { constraint: "req" }
+    "reason": "const sweep.fit_boundary" { constraint: "req" }
+    "boundary": "object[1..64]" { constraint: "req" }
+    "unbounded": "object[0..64]"
+  }
+  "provider_protocol__KernelSweepBoundary__boundary": {
+    class: owned
+    label: "KernelSweepBoundary.boundary  «type»"
+    shape: sql_table
+    "pose": "number" { constraint: "req" }
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
+    "interface": "KernelLabel" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepBoundary__unbounded": {
+    class: owned
+    label: "KernelSweepBoundary.unbounded  «type»"
+    shape: sql_table
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
+    "from": "number" { constraint: "req" }
+    "to": "number" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepUnknown": {
+    class: owned
+    label: "KernelSweepUnknown  «type»"
+    shape: sql_table
+    "joint": "KernelSlug" { constraint: "req" }
+    "side": "KernelSweepSide = low|high" { constraint: "req" }
+    "unit": "KernelSweepUnit = deg|mm" { constraint: "req" }
+    "deflection_mm": "number" { constraint: "req" }
+    "samples": "integer" { constraint: "req" }
+    "left_out": "KernelSweepFit[0..10000]" { constraint: "req" }
+    "status": "const unknown" { constraint: "req" }
+    "reason": "const sweep.clearance_unbounded" { constraint: "req" }
+    "unbounded": "object[1..64]" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepUnknown__unbounded": {
+    class: owned
+    label: "KernelSweepUnknown.unbounded  «type»"
+    shape: sql_table
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
+    "from": "number" { constraint: "req" }
+    "to": "number" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepFixed": {
+    class: owned
+    label: "KernelSweepFixed  «type»"
+    shape: sql_table
+    "joint": "KernelSlug" { constraint: "req" }
+    "status": "const not_applicable" { constraint: "req" }
+    "reason": "const fixed_joint" { constraint: "req" }
+  }
+}
+"stub__provider_protocol__KernelIdentity": {
+  class: stub
+  label: "KernelIdentity"
+  link: "./kernelinspectoutput.svg"
+}
+"stub__provider_protocol__KernelInspectOutput": {
+  class: stub
+  label: "KernelInspectOutput"
+  link: "./kernelinspectoutput.svg"
+}
+"stub__provider_protocol__KernelSweepFit": {
+  class: stub
+  label: "KernelSweepFit"
+  link: "./kernelinterferenceinput.svg"
+}
+
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepPass" -> "aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepSubject": { class: inheritance }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepFail" -> "aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepSubject": { class: inheritance }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepBoundary" -> "aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepSubject": { class: inheritance }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepUnknown" -> "aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepSubject": { class: inheritance }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepFixed" -> "aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepSubject": { class: inheritance }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelJointSweepOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelJointSweepOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepPass"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepFail"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepFail"."collision" -> "aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepFail__collision": "collision [1]" { class: composition }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepBoundary"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepBoundary"."boundary" -> "aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepBoundary__boundary": "boundary [1..64]" { class: composition }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepBoundary"."unbounded" -> "aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepBoundary__unbounded": "unbounded [0..64]" { class: composition }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepUnknown"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepUnknown"."unbounded" -> "aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepUnknown__unbounded": "unbounded [1..64]" { class: composition }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelJointSweepOutput__values"."subjects" -> "aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelSweepSubject": "subjects [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelJointSweepOutput"."values" -> "aggregate__provider_protocol__KernelJointSweepOutput"."provider_protocol__KernelJointSweepOutput__values": "values [1]" { class: composition }
