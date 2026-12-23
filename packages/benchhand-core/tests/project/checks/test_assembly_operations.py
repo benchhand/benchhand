@@ -247,6 +247,17 @@ def test_instructions_on_every_kind_are_a_list_of_strings(tmp_path: Path, kind: 
     assert [each.code for each in load_assembly(number).findings] == ["record.schema"]
 
 
+def test_a_part_whose_supply_is_unreadable_leaves_the_existing_rule_unknown(tmp_path: Path) -> None:
+    root = steps_project(tmp_path, [step("join", part="LMP-0003")])
+    (root / "parts" / "LMP-0003" / "part.toml").write_text('title = "LMP-0003"\nsupply = [', encoding="utf-8")
+
+    result = save_checks(root)["assembly_operations"]
+    assert (result.status.value, findings(result)) == (
+        "unknown",
+        [("unknown", "operation.part_unread", "step")],
+    )
+
+
 def test_a_step_that_names_nothing_of_the_project_fails(tmp_path: Path) -> None:
     root = steps_project(tmp_path, [step("join", part="LMP-0999", into="@nowhere")])
     assert operations(root) == [

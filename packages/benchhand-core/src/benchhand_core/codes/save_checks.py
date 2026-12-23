@@ -19,6 +19,7 @@ CODES: Mapping[str, str] = {
     "joint.mount_point_missing": "a joint's mount names no point",
     "operation.fields": "an assembly step breaks its kind's field rules: a field it needs is missing, one it can't carry is there, or a value has the wrong shape",
     "operation.input_invalid": "the assembly isn't one readable document, so its operations aren't judged",
+    "operation.part_unread": "an assembly step's part has a part.toml with no readable supply, so whether it is existing isn't known",
     "operation.reference_unknown": "an assembly step's part, receiver or closed part names no part, occurrence or subassembly of the project",
     "parameters.bad_range": "a parameter's min is above its max",
     "parameters.out_of_range": "a parameter's value is above its max or below its min",

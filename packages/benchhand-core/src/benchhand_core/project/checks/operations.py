@@ -26,7 +26,8 @@ Then the rules of ADR-0021 that name parts and other steps, each a ``fail``:
 - ``assembly.retained_by_unknown`` and ``assembly.retained_by_not_joining``: a ``retained_by`` id that names no step,
   or a step that isn't a later joining step of the place's own build, before that build's unit is installed.
 - ``existing.installed`` and ``existing.equipment_operated``: an ``existing`` part as the ``part`` of any kind but
-  ``place`` and ``disassemble``.
+  ``place`` and ``disassemble``. A part whose ``part.toml`` gives no readable ``supply`` leaves that unknown:
+  ``unknown`` with ``operation.part_unread``, never a pass.
 
 The order, closure and access rules are ``assembly_order``'s (M4.9). An assembly the loader couldn't make one
 document of is ``unknown`` with ``operation.input_invalid``, so the check never passes over it."""
@@ -89,6 +90,10 @@ class _Project:
 
     def existing(self, ref: str) -> bool:
         return any(self.supply.get(pn) == "existing" for pn in self.pns(ref) or ())
+
+    def unread(self, ref: str) -> bool:
+        """Whether a part ``ref`` names has no readable supply, so whether it is existing isn't known."""
+        return any(not isinstance(self.supply.get(pn), str) for pn in self.pns(ref) or ())
 
     def product(self, ref: str) -> bool:
         """Whether the part ``ref`` names takes the role ``product``: its occurrence's, or any occurrence of its part
@@ -198,6 +203,16 @@ def _rules(step: _Step, op: AssemblyOperation, steps: list[_Step], facts: _Proje
         yield from _retainer_issues(step, op, op.retained_by, steps)
     if not op.names_unit and facts.existing(op.part):
         yield from _existing_issues(step, op)
+    elif not op.names_unit and facts.unread(op.part) and op.kind not in ("place", "disassemble"):
+        message = f"{op.id} names part {op.part}, whose part.toml states no readable supply, so whether it is existing isn't known"
+        yield issue(
+            UNKNOWN,
+            "operation.part_unread",
+            step.path,
+            message,
+            pointer=pointer(OPERATIONS, step.index),
+            subject=step.ident,
+        )
 
 
 def _needs_retainer(op: AssemblyOperation, facts: _Project, unresolved: list[str]) -> bool:
