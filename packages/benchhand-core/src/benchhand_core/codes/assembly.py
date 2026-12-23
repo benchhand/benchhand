@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Assembly: the assembly record, its sequence of steps and its build rules.
+"""The finding codes of assembly: the assembly record, its sequence of steps and its build rules.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

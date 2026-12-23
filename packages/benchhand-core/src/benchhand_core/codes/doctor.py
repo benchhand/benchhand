@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Doctor: the checks of benchhand doctor.
+"""The finding codes of doctor: the checks of benchhand doctor.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

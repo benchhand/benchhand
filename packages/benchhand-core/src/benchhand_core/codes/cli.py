@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Cli: the CLI's own findings about providers (spec 009, FR-053)."""
+"""The finding codes of cli: the CLI's own findings about providers (spec 009, FR-053)."""
 
 from __future__ import annotations
 

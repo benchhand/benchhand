@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Impact: the impact comparison of two versions.
+"""The finding codes of impact: the impact comparison of two versions.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Cel: the CEL host, its profiles and its presence lint (spec 002).
+"""The finding codes of cel: the CEL host, its profiles and its presence lint (spec 002).
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

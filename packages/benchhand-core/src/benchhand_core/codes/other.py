@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Codes of other families."""
+"""The finding codes of the families with no module of their own."""
 
 from __future__ import annotations
 

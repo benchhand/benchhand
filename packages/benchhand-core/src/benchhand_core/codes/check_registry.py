@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Check: the check registry (design-v8.7 section 2; the flow loader names a check list entry that isn't in it)."""
+"""The finding codes of check: the check registry (design-v8.7 section 2; the flow loader names a check list entry that isn't in it)."""
 
 from __future__ import annotations
 

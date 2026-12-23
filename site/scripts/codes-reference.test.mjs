@@ -50,7 +50,7 @@ test("a code used but not registered fails the build, and the error names it", (
     () => assertRegistered(report),
     (error) =>
       error.message.includes("  decision.no_such_code\n  migrate.undo_skipped\n") &&
-      error.message.includes("packages/benchhand-core/src/benchhand_core/codes.py"),
+      error.message.includes("packages/benchhand-core/src/benchhand_core/codes/"),
   );
 });
 

@@ -67,7 +67,7 @@ LEGACY_LOADER = Path(__file__).parent / "legacy_loader.py"
 """The old YAML loader, test support for the gate machinery until M5.7e: it emits the `flow.load.*` codes of the
 YAML flow, so the scans read it as they read a source."""
 CATALOGUE_MODULE = "benchhand_core.flow.findings"
-REGISTRY = "benchhand-core/src/benchhand_core/codes.py"
+REGISTRY = "benchhand-core/src/benchhand_core/codes/"
 FLOW_MODULES = "benchhand_core.flow"
 FINDING_SCHEMA = Path(benchhand_contracts.__file__).parent / "schemas" / "common" / "finding.schema.json"
 
@@ -220,7 +220,7 @@ SITE_CODES: dict[str, dict[str, str]] = {
         "code": "EXPRESSION, or one of spec 002's `cel.presence.*` codes (FR-031) that the CEL host gave, outside the flow catalogue"
     },
     "flow/loader.py:_check_lists": {
-        "CHECK_UNKNOWN_ID": "`check.unknown_id` of the check registry's namespace (C-01), registered in codes.py"
+        "CHECK_UNKNOWN_ID": "`check.unknown_id` of the check registry's namespace (C-01), registered in codes/check_registry.py"
     },
     "benchhand-core/tests/flow/legacy_loader.py:_checker_issue": {
         "PRESENCE_UNGUARDED": "spec 002's `cel.presence.unguarded` (FR-031), the CEL host's code, outside the flow catalogue",
@@ -546,12 +546,12 @@ CITATION_CODES = {
 
 
 def _literal_sites(code: str) -> set[str]:
-    """The source files that hold `code` as a whole string literal, except the code registry (`codes.py`), which
-    lists every code by name and emits none."""
+    """The source files that hold `code` as a whole string literal, except the code registry's (`codes/`), which
+    list every code by name and emit none."""
     return {
         name
         for name, tree in _trees().items()
-        if name != REGISTRY
+        if not name.startswith(REGISTRY)
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant) and node.value == code
     }

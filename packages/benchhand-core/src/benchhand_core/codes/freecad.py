@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Freecad: the FreeCAD runtime (spec 015).
+"""The finding codes of freecad: the FreeCAD runtime (spec 015).
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

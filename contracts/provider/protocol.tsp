@@ -2,6 +2,14 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+// The provider protocol, one published contract written over the files in protocol/, one per hook family
+// (bhn-3y56y). This file holds the namespace and the root; each part declares its family's definitions
+// and their @@examples. The order of the imports is the order of the published $defs
+// (scripts/declarations.mjs), so a new part's import goes after those it follows, and a reordering
+// changes the schema. Only this file imports a part. A new definition goes in its family's part, after
+// the definitions of the operation it sits beside, and its @@example after that operation's examples:
+// two changes to different operations then touch different lines.
+
 import "@typespec/json-schema";
 import "./protocol/core.tsp";
 import "./protocol/kernel/common.tsp";

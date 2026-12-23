@@ -53,7 +53,7 @@ A variant is kept only if the schema rejects it, so every `invalid` entry is kno
    - The bump is lower than the change needs, or the version went down. A change that the classifier proves equivalent (a description, the order of a `required` list, or an equivalent `$ref` alias) needs a patch bump, an additive change a minor bump, and a breaking change a major bump from 1.0. While the contract is at 0.x, a breaking change needs a minor bump (semver §4; ADR-0026, cut 13). Superseded by bhn-3muc.3.
      - History: A description-only change needs a patch bump, an additive change a minor bump, and a breaking change a major bump from 1.0.
    - A contract on the base is gone, and a release tag contains its version. A rename counts as a removal plus an addition, so it fails the same way. Removing a contract whose version no tag holds passes.
-   - A bumped contract, or a new one, has no history sentence: no paragraph of this file names the contract, with or without `.schema.json`, and its new version.
+   - A bumped contract, or a new one, has no history sentence: no paragraph of this file or of a page under `versions/` names the contract, with or without `.schema.json`, and its new version.
 
 CI also runs `task contracts-drift`: it regenerates in place and fails if `git status --porcelain` lists a generated file, then runs the version-bump gate. The `lint` job runs the gate through `task contracts-check`.
 
@@ -116,7 +116,13 @@ Superseded by bhn-3muc.3 (the last sentence of the bullet above).
 
 History: the bullet used to end "The check doesn't enforce minor and patch bumps."
 
+### Version history
+
+Each contract's history is its own page, `versions/<area>/<contract>.md`, such as [`versions/provider/protocol.md`](versions/provider/protocol.md), and [the index](generated/versions.md), which `task contracts` writes, lists them. [`versions/across-contracts.md`](versions/across-contracts.md) holds the changes that moved many contracts at once. A change adds its history sentence as a note of its own, a new file `versions/<area>/<contract>/<slug>.md` with an H1 that names the contract and the version, so two changes to one contract touch no common line. A new contract starts its page. The version-bump gate reads this file and every page under `versions/`.
+
 ## Provisional contracts
+
+A provisional contract says so in its history: its page names it provisional, with its version.
 
 ## The acceptance digest
 

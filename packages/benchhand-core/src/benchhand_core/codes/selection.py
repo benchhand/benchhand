@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Selection: the selection of a design choice.
+"""The finding codes of selection: the selection of a design choice.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

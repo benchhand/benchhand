@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Migrate: the migration of a prototype record (hw/) to the current record."""
+"""The finding codes of migrate: the migration of a prototype record (hw/) to the current record."""
 
 from __future__ import annotations
 

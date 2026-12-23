@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Recheck: the recheck of a record against its stamp.
+"""The finding codes of recheck: the recheck of a record against its stamp.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

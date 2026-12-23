@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Project, git: opening and creating a v8 project folder (design-v8.7 §§1, 3, 5 Open)."""
+"""The finding codes of project, git: opening and creating a v8 project folder (design-v8.7 §§1, 3, 5 Open)."""
 
 from __future__ import annotations
 

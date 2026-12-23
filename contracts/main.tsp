@@ -8,6 +8,9 @@
 // docs are generated.
 //
 // Conventions:
+// - This file imports each area's main.tsp, and an area's main.tsp imports its contracts in name order, so a new
+//   contract adds a line to its own area's index only. provider/protocol is one contract written over the parts
+//   in provider/protocol/, which only provider/protocol.tsp imports (see there).
 // - One file is one published contract. Its namespace's @baseUri is ".../contracts/<dir>/<contract>/" and
 //   holds the contract's $defs; the declaration whose @id is ".../contracts/<dir>/<contract>.schema.json" is
 //   its root. A def-only contract (record/common, record/drawing) has `union <Name> { unknown }` as its root.

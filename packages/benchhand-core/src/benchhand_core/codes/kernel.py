@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Kernel: the kernel tools and their reuse keys (spec 016).
+"""The finding codes of kernel: the kernel tools and their reuse keys (spec 016).
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

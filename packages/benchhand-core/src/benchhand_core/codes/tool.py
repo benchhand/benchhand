@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Tool: the tool registry and the tool descriptors.
+"""The finding codes of tool: the tool registry and the tool descriptors.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

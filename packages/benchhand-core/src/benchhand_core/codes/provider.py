@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Provider: the provider host (spec 010, FR-065). `infra.provider.<name>` is a start or transport failure and `provider.<name>` a provider's own error or a host reason; the name is a protocol section 10 name with its hyphens written as underscores.
+"""The finding codes of provider: the provider host (spec 010, FR-065). `infra.provider.<name>` is a start or transport failure and `provider.<name>` a provider's own error or a host reason; the name is a protocol section 10 name with its hyphens written as underscores.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

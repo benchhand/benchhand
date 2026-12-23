@@ -7,7 +7,9 @@
 `CODES` maps each registered code to its fixed one-line summary. The docs site renders its Reference page "Finding
 codes" from it (`site/scripts/codes-reference.mjs`), and that build fails when `unregistered()` or `computed()` is
 not empty. The registry holds the `flow.*` codes through the flow engine's own catalogue (`flow/findings.py`), and
-every other code of the package in `_OWN`.
+every other code of the package in the area modules of this package (`codes/kernel.py`, `codes/store.py` and the
+rest), each with its `CODES` and the `UNEMITTED` codes it holds. `AREAS` lists them, and the merge refuses a code
+that two of them hold. A new code goes in its area's module, and a new area's module in `AREAS`.
 
 A code is found where it is emitted, not by the shape of a string. The scan reads each module of the package with
 `ast` and takes the value in each code position:
@@ -32,8 +34,8 @@ code position is never read, so a tool name or a limit name that looks like a co
 code position is a code and has to be registered or renamed.
 
 A summary is what the code means, not the finding's message: a message names the file, the id or the value, and
-can't be fixed text. The summaries under the last comment of `_OWN` were written from the messages at the emission
-sites, and no owner has reviewed them.
+can't be fixed text. An area module whose docstring says so has summaries that were written from the messages at
+the emission sites, and no owner has reviewed them.
 """
 
 from __future__ import annotations
@@ -301,10 +303,10 @@ class _Module:
 
 
 def _package(source: Path) -> dict[str, _Module]:
-    """The modules of the `.py` files under `source`, except this module, by dotted name, with their imports linked."""
+    """The modules of the `.py` files under `source`, except the registry's own, by dotted name, with their imports linked."""
     package: dict[str, _Module] = {}
     for path in sorted(source.rglob("*.py")):
-        if path == Path(__file__):
+        if path.parent == Path(__file__).parent:
             continue
         parts = [source.name, *path.relative_to(source).with_suffix("").parts]
         dotted = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
@@ -505,7 +507,7 @@ class _Walker(ast.NodeVisitor):
         self.generic_visit(node)
 
 
-def emissions(source: Path = Path(__file__).parent) -> list[Emission]:
+def emissions(source: Path = Path(__file__).parent.parent) -> list[Emission]:
     """Every code position of the `.py` files under `source`, except this module's: the `code` argument of a call
     to `error`, `warning`, `info` or a function or class that takes a `code`, a `code=` keyword, a value assigned
     to `code` in a class body and a `"code"` key of a dict."""
@@ -522,12 +524,12 @@ def emissions(source: Path = Path(__file__).parent) -> list[Emission]:
     return found
 
 
-def used_codes(source: Path = Path(__file__).parent) -> set[str]:
+def used_codes(source: Path = Path(__file__).parent.parent) -> set[str]:
     """Every code a `.py` file under `source` uses, except this module."""
     return {found.code for found in emissions(source) if found.code is not None}
 
 
-def computed(source: Path = Path(__file__).parent) -> list[str]:
+def computed(source: Path = Path(__file__).parent.parent) -> list[str]:
     """Where a code position holds a computed value, as `file:line` below `source`, in file and line order."""
     places = sorted(
         (found.path.relative_to(source).as_posix(), found.line)
@@ -537,7 +539,7 @@ def computed(source: Path = Path(__file__).parent) -> list[str]:
     return [f"{path}:{line}" for path, line in places]
 
 
-def unregistered(source: Path = Path(__file__).parent) -> list[str]:
+def unregistered(source: Path = Path(__file__).parent.parent) -> list[str]:
     """The codes that `.py` files under `source` use and `CODES` doesn't hold, sorted: by default, this package."""
     return sorted(used_codes(source) - CODES.keys())
 
@@ -546,7 +548,7 @@ def main(argv: Sequence[str] = ()) -> None:
     """Print the registry, the unregistered codes and the computed code positions as JSON, for the docs site's
     generator. `--source DIR` scans DIR in place of this package, which the generator's own test uses."""
     args = list(argv)
-    source = Path(args[args.index("--source") + 1]) if "--source" in args else Path(__file__).parent
+    source = Path(args[args.index("--source") + 1]) if "--source" in args else Path(__file__).parent.parent
     report = {"codes": CODES, "unregistered": unregistered(source), "computed": computed(source)}
     print(json.dumps(report, indent=1))
 

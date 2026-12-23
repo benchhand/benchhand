@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Part: the part records under design/parts/."""
+"""The finding codes of part: the part records under design/parts/."""
 
 from __future__ import annotations
 

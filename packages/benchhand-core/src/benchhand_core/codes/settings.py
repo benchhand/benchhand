@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Settings: benchhand.toml and the settings layers.
+"""The finding codes of settings: benchhand.toml and the settings layers.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

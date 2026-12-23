@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Evidence, intent, joint, packet, waiver: the evidence assessment of a version (spec 006).
+"""The finding codes of evidence, intent, joint, packet, waiver: the evidence assessment of a version (spec 006).
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

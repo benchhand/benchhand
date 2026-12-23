@@ -45,6 +45,21 @@ def test_every_registered_code_is_a_finding_code_of_the_contract(code: str) -> N
     assert codes.CODES[code].strip() == codes.CODES[code] != ""
 
 
+def test_each_area_module_holds_its_codes_in_name_order() -> None:
+    # bhn-3y56y: a new code goes in its area's module at its place by name, so two changes that add codes to one
+    # area touch different lines unless their codes sort next to each other
+    unsorted = [area.__name__ for area in codes.AREAS if list(area.CODES) != sorted(area.CODES)]
+    assert unsorted == []
+    assert codes.CODES.keys() == codes.flow_findings.SUMMARIES.keys() | {
+        c for a in codes.AREAS for c in a.CODES
+    }
+
+
+def test_a_code_that_two_area_modules_hold_is_refused() -> None:
+    with pytest.raises(ValueError, match=r"registered twice: kernel\.twice$"):
+        codes._merged([{"kernel.once": "a", "kernel.twice": "b"}, {"kernel.twice": "c"}])
+
+
 def test_the_package_uses_no_code_the_registry_lacks(package_codes: frozenset[str]) -> None:
     assert sorted(package_codes - codes.CODES.keys()) == []
 

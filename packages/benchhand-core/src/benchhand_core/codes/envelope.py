@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Envelope: the result envelope.
+"""The finding codes of envelope: the result envelope.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

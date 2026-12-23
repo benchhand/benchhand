@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Save checks: schema, references and assembly_lint over a project's files (design-v8.7 §2, M2.7)."""
+"""The finding codes of save checks: schema, references and assembly_lint over a project's files (design-v8.7 §2, M2.7)."""
 
 from __future__ import annotations
 

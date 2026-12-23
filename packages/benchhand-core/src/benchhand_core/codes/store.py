@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Store: the version store's records and worktree state (design-v8.7 §§3, 9)."""
+"""The finding codes of store: the version store's records and worktree state (design-v8.7 §§3, 9)."""
 
 from __future__ import annotations
 

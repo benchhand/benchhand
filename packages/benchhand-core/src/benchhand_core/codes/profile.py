@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Profile: recording and checking the project profile."""
+"""The finding codes of profile: recording and checking the project profile."""
 
 from __future__ import annotations
 

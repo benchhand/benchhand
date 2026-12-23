@@ -10,14 +10,18 @@
 //
 // Usage: node scripts/declarations.mjs <main.tsp>. Prints {"declarations": [...], "namespaces": [...]}:
 // - declarations: {"id", "name", "file", "extensions"} of each declaration the emitter writes, sorted by
-//   file and position. "name" is the declaration's TypeSpec name, which names a contract root's generated
+//   file and position. Files are in import order: depth first from main.tsp, a file before the files it
+//   imports, each file's imports in the order it lists them, so a contract written over several files
+//   (provider/protocol) has its $defs in the order its root file imports its parts. "name" is the
+//   declaration's TypeSpec name, which names a contract root's generated
 //   class. "extensions" lists the key of each @extension on it, once per decorator, for tests of what the
 //   compiler reads rather than of how the source spells it;
 // - namespaces: {"baseUri", "extensions"} of each @jsonSchema namespace, with the @extension values on
 //   the namespace itself, which the emitter doesn't write.
 import { compile, NodeHost, getSourceLocation, formatDiagnostic, resolveCompilerOptions } from "@typespec/compiler";
+import { SyntaxKind } from "@typespec/compiler/ast";
 import { findBaseUri, getExtensions, getId, getJsonSchemaTypes } from "@typespec/json-schema";
-import { relative, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 
 const main = resolve(process.argv[2] ?? "main.tsp");
 // tspconfig.yaml's features, as `tsp compile` reads them.
@@ -34,6 +38,27 @@ if (diagnostics.length > 0) {
 }
 
 const root = resolve(main, "..");
+
+// Each source file's place in import order: depth first from main.tsp, a file before what it imports.
+const rank = new Map();
+const visit = (path) => {
+  const script = program.sourceFiles.get(path);
+  if (rank.has(path) || script === undefined) return;
+  rank.set(path, rank.size);
+  for (const statement of script.statements) {
+    if (statement.kind !== SyntaxKind.ImportStatement || !statement.path.value.startsWith(".")) continue;
+    visit(resolve(dirname(path), statement.path.value));
+  }
+};
+visit(main);
+const order = (path) => {
+  if (!rank.has(path)) {
+    console.error(`${relative(root, path)} is not imported from ${relative(root, main)}`);
+    process.exit(1);
+  }
+  return rank.get(path);
+};
+
 const declarations = [];
 const namespaces = [];
 for (const type of getJsonSchemaTypes(program)) {
@@ -57,11 +82,12 @@ for (const type of getJsonSchemaTypes(program)) {
     id,
     name: type.name,
     file: relative(root, location.file.path),
+    rank: order(location.file.path),
     position: location.pos,
     extensions: declared.map(({ key }) => key),
   });
 }
-declarations.sort((a, b) => (a.file === b.file ? a.position - b.position : a.file < b.file ? -1 : 1));
+declarations.sort((a, b) => a.rank - b.rank || a.position - b.position);
 const output = {
   declarations: declarations.map(({ id, name, file, extensions }) => ({ id, name, file, extensions })),
   namespaces,

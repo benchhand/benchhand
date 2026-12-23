@@ -143,6 +143,18 @@ def test_a_new_contract_needs_only_a_history_sentence(repo: Path) -> None:
     assert check_bumps(repo, "main") == []
 
 
+def test_a_note_of_its_own_under_versions_is_the_history_sentence(repo: Path) -> None:
+    # bhn-3y56y: a change adds its history as a file of its own, so two changes to one contract share no line
+    [problem] = _problems(repo, ADDITIVE, "1.1.0")
+    assert "docs/contract/versions/record/widget/<slug>.md" in problem
+    note = repo / "docs/contract/versions/record/widget/color.md"
+    note.parent.mkdir(parents=True)
+    note.write_text("# `record/widget` 1.1.0: color\n\n`record/widget` 1.1.0 adds the optional `color`.\n")
+    assert check_bumps(repo, "main") == []
+    note.write_text("# `record/gadget` 1.1.0: color\n\n`record/gadget` 1.1.0 adds the optional `color`.\n")
+    assert len(check_bumps(repo, "main")) == 1
+
+
 @pytest.fixture
 def zero_repo(tmp_path: Path) -> Path:
     """The widget at 0.4.0, released at ``v0.4.0``."""

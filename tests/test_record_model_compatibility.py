@@ -259,6 +259,10 @@ def test_each_changed_contract_is_at_least_one_minor_above_the_base() -> None:
 
 
 def test_versioning_states_the_dimension_rule_boundary_once() -> None:
-    paragraphs = (REPO_ROOT / "docs/contract/versioning.md").read_text().split("\n\n")
+    pages = [
+        REPO_ROOT / "docs/contract/versioning.md",
+        *sorted((REPO_ROOT / "docs/contract/versions").rglob("*.md")),
+    ]
+    paragraphs = [text for page in pages for text in page.read_text().split("\n\n")]
     stating = [text for text in paragraphs if "FR-060" in text and "FR-086" in text and "boundary" in text]
     assert len(stating) == 1

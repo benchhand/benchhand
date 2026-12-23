@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Rules: the rules.compile tool (spec 009, FR-043).
+"""The finding codes of rules: the rules.compile tool (spec 009, FR-043).
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Checks: the build's check results and planned outputs (design-v8.7 §2, M3.2)."""
+"""The finding codes of checks: the build's check results and planned outputs (design-v8.7 §2, M3.2)."""
 
 from __future__ import annotations
 

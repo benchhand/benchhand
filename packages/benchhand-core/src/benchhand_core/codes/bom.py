@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Bom: the bill of materials.
+"""The finding codes of bom: the bill of materials.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

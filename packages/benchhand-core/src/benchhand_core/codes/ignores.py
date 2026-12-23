@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Ignores: the managed ignore files of the project.
+"""The finding codes of ignores: the managed ignore files of the project.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

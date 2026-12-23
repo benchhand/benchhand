@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Guide: the guide tool.
+"""The finding codes of guide: the guide tool.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

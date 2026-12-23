@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Decisions: the decision files under design/decisions/ and the approvals they record."""
+"""The finding codes of decisions: the decision files under design/decisions/ and the approvals they record."""
 
 from __future__ import annotations
 

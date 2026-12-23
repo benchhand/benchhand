@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Write: one-path writes and their slots (design-v8.7 §5, One-path writes and Write plans)."""
+"""The finding codes of write: one-path writes and their slots (design-v8.7 §5, One-path writes and Write plans)."""
 
 from __future__ import annotations
 

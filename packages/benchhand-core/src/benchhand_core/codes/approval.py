@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Approval: the provisional approval and the approval scope of a gate decision (spec 012).
+"""The finding codes of approval: the provisional approval and the approval scope of a gate decision (spec 012).
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

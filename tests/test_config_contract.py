@@ -106,11 +106,11 @@ def test_the_audit_table_is_a_reference_to_spec_011s_audit_settings_with_no_copi
 
 
 def test_the_versioning_entry_leads_with_the_published_config_version() -> None:
-    """docs/contract/versioning.md's config/benchhand entry opens with the version the schema publishes."""
+    """docs/contract/versions/config/benchhand.md's entry opens with the version the schema publishes."""
     version = json.loads(CONFIG_SCHEMA.read_text(encoding="utf-8"))["x-version"]
     entries = [
         line
-        for line in (REPO_ROOT / "docs" / "contract" / "versioning.md")
+        for line in (REPO_ROOT / "docs" / "contract" / "versions" / "config" / "benchhand.md")
         .read_text(encoding="utf-8")
         .splitlines()
         if line.startswith("`config/benchhand.schema.json` (version ")

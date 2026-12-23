@@ -21,7 +21,9 @@ JOB_ID = f"{BASE}/provider/freecad-job.schema.json"
 SPEC_ID = f"{JOB_ID}#/$defs/JobSpec"
 RESULT_ID = f"{JOB_ID}#/$defs/JobResult"
 CONTRACTS = files("benchhand_contracts")
-VERSIONING = Path(__file__).resolve().parents[1] / "docs" / "contract" / "versioning.md"
+VERSIONING = (
+    Path(__file__).resolve().parents[1] / "docs" / "contract" / "versions" / "provider" / "freecad-job.md"
+)
 RUN_ID = "3f2a9c1e7b5d4086a1c2e3f405162738"
 
 SPEC: dict[str, Any] = {

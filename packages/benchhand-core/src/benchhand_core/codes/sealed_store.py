@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Bundle, objects, staging, state, storage, version: the sealed project store (spec 004).
+"""The finding codes of bundle, objects, staging, state, storage, version: the sealed project store (spec 004).
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Jobs: the job service.
+"""The finding codes of jobs: the job service.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

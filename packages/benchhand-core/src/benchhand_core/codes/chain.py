@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Chain: the middleware chain every tool call runs through (spec 011).
+"""The finding codes of chain: the middleware chain every tool call runs through (spec 011).
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 

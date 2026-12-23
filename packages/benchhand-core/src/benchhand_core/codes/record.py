@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding codes: Record: reading, validating and writing the record."""
+"""The finding codes of record: reading, validating and writing the record."""
 
 from __future__ import annotations
 

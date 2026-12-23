@@ -27,7 +27,7 @@ fault strikes. ``FAULT`` is one of:
   request, then answers the request;
 - ``invalid:<definition>:<index>``: sends the invalid example ``<index>`` of ``$defs/<definition>`` of the schema,
   in the place of a message that would carry it (``INVALID_AT_INITIALIZE`` and ``INVALID_AT_HOOK``). A definition
-  the host never receives is in ``NOT_SENT`` with the reason.
+  the host never receives is in ``NOT_SENT``, which the schema decides: no message this provider sends refers to it.
 
 ``--spawn-child PIDFILE`` starts a child that sleeps, in the provider's process group, and writes its pid to
 ``PIDFILE`` before the provider reads anything: the process a group kill, or the provider's own end, must reach.
@@ -47,10 +47,12 @@ from __future__ import annotations
 
 import argparse
 import copy
+import json
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
+from importlib.resources import files
 from pathlib import Path
 from typing import IO, Any
 
@@ -66,6 +68,8 @@ HOOK = {"kind": "kernel", "id": "build"}
 INVALID_PREFIX = "invalid:"
 
 _NO_BODY = b"Content-Length: 2\r\n\r\n{}"
+_SCHEMA = files("benchhand_contracts") / "schemas" / "provider" / "protocol.schema.json"
+_DEFS = "#/$defs/"
 
 
 def _with_first_member_twice(message: Message) -> bytes:
@@ -159,107 +163,38 @@ INVALID_AT_HOOK: dict[str, Builder] = {
 }
 """The definitions a hook's answer, or a message beside it, carries."""
 
-NOT_SENT: dict[str, str] = {
-    "InitializeParams": "the host sends it, and refuses an invalid one before it is sent",
-    "CancelParams": "the host sends it, and refuses an invalid one before it is sent",
-    "HookParamsBase": "the host sends it, and refuses an invalid one before it is sent",
-    "CliRunParams": "the host sends it, and refuses an invalid one before it is sent",
-    "CliRunInput": "the host sends it, and refuses an invalid one before it is sent",
-    "KernelBuildPart": "it is inside the open `input` of a hook, which the host carries as it is (FR-063)",
-    "KernelBuildPartResult": "it is inside the open `output` of a hook result, which the host carries as it is (FR-063)",
-    "KernelFileRef": "it is inside the open `input` or `output` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelIdentity": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelBuildInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelBuildPartsInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelPartRequest": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelBuildAssembleInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "PartGeometry": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "ExportTree": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "ExportTreeNode": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "ExportTreeLeaf": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelInterferenceOccurrence": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelBuildOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelBuildPartsOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelPartResult": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelPartDiagnostics": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelBuildAssembleOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelExportInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelExportOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelInspectInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelPartRef": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelFaceRef": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelPointRef": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelMeasureInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelSectionInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelMassPropsInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelInterferenceInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelInspectPartsInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelWallThicknessInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelJointSweepInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelSweepJoint": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelSweepFit": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelStepQueryInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelStepFaces": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelStepBounds": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelStepDistance": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelStepFace": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelDiffInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelDiffPair": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
-    "KernelMeasureOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelSectionOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelMassPropsOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelInterferenceOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelInspectPartsOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelWallThicknessPart": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelWallThicknessOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelJointSweepOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelSweepRun": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelSweepPass": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelSweepFail": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelSweepBoundary": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelSweepUnknown": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelSweepFixed": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelStepQueryOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelStepFacesValue": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelStepBoundsValue": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelStepDistanceValue": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelDiffOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "KernelQueryInvalidOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
-    "CadAppUnfoldInput": "the host sends it, and refuses an invalid one before it is sent",
-    "CadAppUnfoldOutput": "it is inside the open `output` of a hook result; the host's cad-app/unfold check refuses it",
-    "CadAppUnfoldFlatSize": "it is inside a CadAppUnfoldOutput, which the host's cad-app/unfold check refuses",
-    "CadAppUnfoldBend": "it is inside a CadAppUnfoldOutput, which the host's cad-app/unfold check refuses",
-    "CadAppUnfoldWarning": "it is inside a CadAppUnfoldOutput, which the host's cad-app/unfold check refuses",
-    **dict.fromkeys(
-        (
-            "CadAppDocumentExportInput",
-            "CadAppRotation",
-            "CadAppDocumentVersion",
-            "CadAppDocumentMaterial",
-            "CadAppDocumentPart",
-            "CadAppDocumentSubassembly",
-            "CadAppDocumentOccurrence",
-            "CadAppDocumentJoint",
-        ),
-        "it is inside the `input` of a cad-app/document-export request, which the host sends",
-    ),
-    **dict.fromkeys(
-        ("CadAppDocumentExportOutput", "CadAppDocumentProperties", "CadAppDocumentObject"),
-        "it is inside the open `output` of a cad-app/document-export result, which the host carries as it is",
-    ),
-    "SolverMeshInput": "it is inside the open `input` of a solver hook, which the host carries as it is (FR-063)",
-    "SolverGroupRequest": "it is inside the open `input` of a solver hook, which the host carries as it is (FR-063)",
-    "SolverMeshOutput": "it is inside the open `output` of a solver hook result, which the host carries as it is (FR-063)",
-    "SolverGroupCount": "it is inside the open `output` of a solver hook result, which the host carries as it is (FR-063)",
-    "SolverGroupMap": "it is the group map file a solver/mesh hook writes, which the host carries as a path and never reads",
-    "SolverGroup": "it is the group map file a solver/mesh hook writes, which the host carries as a path and never reads",
-    "SolverDensityInput": "it is inside the open `input` of a solver hook, which the host carries as it is (FR-063)",
-    "SolverElasticMaterial": "it is inside the open `input` of a solver hook, which the host carries as it is (FR-063)",
-    "SolverDensityCase": "it is inside the open `input` of a solver hook, which the host carries as it is (FR-063)",
-    "SolverDensityLoad": "it is inside the open `input` of a solver hook, which the host carries as it is (FR-063)",
-    "SolverDensityOutput": "it is inside the open `output` of a solver hook result, which the host carries as it is (FR-063)",
-}
-"""The definitions with invalid examples that this provider doesn't send to the host, each with its reason."""
+
+def _schema_refs(node: Any) -> Iterator[str]:
+    """The ``$defs`` that ``node`` refers to, by name, its examples left out."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "$ref" and isinstance(value, str) and value.startswith(_DEFS):
+                yield value.removeprefix(_DEFS).split("/")[0]
+            elif key not in ("examples", "$defs"):
+                yield from _schema_refs(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _schema_refs(value)
+
+
+def not_sent(schema: dict[str, Any], with_invalid: Iterable[str]) -> frozenset[str]:
+    """The definitions of ``with_invalid`` that no message this provider sends refers to, at any depth: what the
+    host sends, and what sits inside the open ``input`` of a hook request or ``output`` of a hook result, which the
+    host carries as it is (FR-063). ``schema`` decides, so a new definition needs no row of its own."""
+    reached: set[str] = set()
+    pending = [*INVALID_AT_INITIALIZE, *INVALID_AT_HOOK]
+    while pending:
+        name = pending.pop()
+        if name not in reached:
+            reached.add(name)
+            pending += _schema_refs(schema if name == messages.ROOT else schema["$defs"][name])
+    return frozenset(set(with_invalid) - reached)
+
+
+NOT_SENT = not_sent(
+    json.loads(_SCHEMA.read_text(encoding="utf-8")), {each.definition for each in messages.invalid_examples()}
+)
+"""The definitions with invalid examples that this provider doesn't send to the host."""
 
 
 class FakeProvider:
