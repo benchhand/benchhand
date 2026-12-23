@@ -206,6 +206,19 @@ def test_a_part_with_two_load_cases_expands_to_four_expected_pairs() -> None:
     assert not any(pair.excluded for pair in expected.pairs if pair.check.startswith("fea."))
 
 
+def test_a_load_case_id_a_part_repeats_is_one_ambiguous_pair_per_check_beside_the_distinct_case() -> None:
+    """``tip`` twice and ``side`` once: the shared ``BEAM-0001/tip`` can't be told apart, so it takes no result."""
+    twice = SIDE.replace('"side"', '"tip"').replace("5.0", "-7.0")
+    expected = expected_set(CheckRegistry(), beam_record(SIDE + twice), build_list("fea.*"))
+
+    assert [(pair.key, pair.gap) for pair in expected.pairs if pair.check.startswith("fea.")] == [
+        (("fea.strength", "BEAM-0001/tip"), "ambiguous"),
+        (("fea.strength", "BEAM-0001/side"), "not_built"),
+        (("fea.stiffness", "BEAM-0001/tip"), "ambiguous"),
+        (("fea.stiffness", "BEAM-0001/side"), "not_built"),
+    ]
+
+
 def test_a_part_the_build_doesn_t_make_expects_no_fea_pair_for_its_load_case() -> None:
     expected = expected_set(CheckRegistry(), beam_record(supply=PartSupply.buy), build_list())
 

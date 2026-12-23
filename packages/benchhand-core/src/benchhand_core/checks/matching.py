@@ -12,6 +12,9 @@ Each expected pair gets exactly one result:
   inapplicable is still ``not_applicable``;
 - the pair of a part whose process has no plugin: ``unknown`` with ``process.unsupported``, whether its list names
   it or not. No plugin runs for it, so no result is eligible to credit it;
+- the pair of a subject the record names twice, such as a load-case id a part repeats: ``fail`` with
+  ``check.subject_ambiguous``, whether its list names it or not. No result can be told to be of one of them, so none
+  is eligible to credit it;
 - none: ``unknown`` with ``check.not_run``, or with ``check.not_built`` for a deferred check. A pair the registry
   declares inapplicable is
   recorded ``not_applicable`` with its declared reason, with no run;
@@ -20,8 +23,8 @@ Each expected pair gets exactly one result:
   ``check.not_applicable_undeclared``, so a plugin can't exempt itself;
 - any other single result stands.
 
-A result that names no expected pair, another milestone than the pair's, or the pair of a process with no plugin,
-is returned apart as ``unexpected``. It is never counted for a pair."""
+A result that names no expected pair, another milestone than the pair's, the pair of a process with no plugin, or an
+ambiguous pair, is returned apart as ``unexpected``. It is never counted for a pair."""
 
 from __future__ import annotations
 
@@ -43,6 +46,7 @@ __all__ = [
     "CHECK_NOT_APPLICABLE_UNDECLARED",
     "CHECK_NOT_BUILT",
     "CHECK_NOT_RUN",
+    "CHECK_SUBJECT_AMBIGUOUS",
     "PROCESS_UNSUPPORTED",
     "Aggregate",
     "Matched",
@@ -57,6 +61,7 @@ CHECK_DUPLICATE = "check.duplicate"
 CHECK_EXCLUDED = "check.excluded"
 CHECK_NOT_APPLICABLE_UNDECLARED = "check.not_applicable_undeclared"
 CHECK_NOT_BUILT = "check.not_built"
+CHECK_SUBJECT_AMBIGUOUS = "check.subject_ambiguous"
 PROCESS_UNSUPPORTED = "process.unsupported"
 
 Aggregate = Literal["fail", "not_assessed", "warn", "pass"]
@@ -119,6 +124,9 @@ def aggregate(statuses: Iterable[CheckResultStatus]) -> Aggregate:
 
 
 def _absent(pair: ExpectedPair) -> CheckResult:
+    if pair.gap == "ambiguous":
+        message = f"the record names {pair.subject} more than once, so no result of {pair.check} can be told to be of one"
+        return result(pair, CheckResultStatus.fail, CHECK_SUBJECT_AMBIGUOUS, message)
     if pair.gap == "unsupported":
         message = f"process {pair.check} has no plugin, so none of its checks assessed {pair.subject}"
         return result(pair, CheckResultStatus.unknown, PROCESS_UNSUPPORTED, message)
@@ -157,8 +165,11 @@ def _settle(pair: ExpectedPair, found: list[CheckResult]) -> CheckResult:
 
 def match(expected: ExpectedSet, results: Iterable[CheckResult]) -> Matched:
     """``results`` matched against ``expected``: exactly one result for each pair."""
-    # The pair of a process with no plugin takes no result: nothing ran for it.
-    milestones = {pair.key: pair.milestone for pair in expected.pairs if pair.gap != "unsupported"}
+    # The pair of a process with no plugin takes no result: nothing ran for it. Nor does an ambiguous pair, whose
+    # result can't be told to be of one of its subjects.
+    milestones = {
+        pair.key: pair.milestone for pair in expected.pairs if pair.gap not in ("unsupported", "ambiguous")
+    }
     by_pair: defaultdict[tuple[str, str], list[CheckResult]] = defaultdict(list)
     unexpected: list[CheckResult] = []
     for each in results:

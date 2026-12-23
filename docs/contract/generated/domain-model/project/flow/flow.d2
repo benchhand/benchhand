@@ -20,7 +20,7 @@ direction: right
     class: owned
     label: "FlowFileMilestone  «type»"
     shape: sql_table
-    "checks": "FlowCheckId[]" { constraint: "req" }
+    "checks": "FlowCheckId[0..256]" { constraint: "req" }
   }
   "project_flow__FlowFileStage": {
     class: owned

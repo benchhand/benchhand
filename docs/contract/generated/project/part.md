@@ -35,7 +35,7 @@ Constraints: `not: {"required": ["model", "step"]}`
 | `parameters` | object | no | The build parameters, by the name the model reads; TOML is authoritative (design-v8.3 §2) |
 | `inputs` | object | no | The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml |
 | `hints` | [`PartHints`](#parthints) | no |  |
-| `load_case` | array of [`LoadCase`](#loadcase) | no | The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis) |
+| `load_case` | array of [`LoadCase`](#loadcase) | no | The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis). At most 64: each is a solve, and each gives two expected pairs `maxItems: 64` |
 
 No other properties are allowed.
 

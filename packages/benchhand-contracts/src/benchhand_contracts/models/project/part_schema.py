@@ -278,7 +278,7 @@ class PartFile(ContractModel):
     The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml
     """
     hints: PartHints | None = None
-    load_case: list[LoadCase] | None = None
+    load_case: Annotated[list[LoadCase] | None, Field(max_length=64)] = None
     """
-    The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis)
+    The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis). At most 64: each is a solve, and each gives two expected pairs
     """

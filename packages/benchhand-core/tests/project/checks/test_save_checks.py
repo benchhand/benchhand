@@ -434,3 +434,32 @@ def test_a_load_case_id_a_part_holds_twice_is_schema_fail_at_the_repeat(tmp_path
         ("part.load_case_duplicate", BEAM_PART, "/load_case/2/id", "BEAM-0001"),
         ("part.load_case_duplicate", BEAM_PART, "/load_case/3/id", "BEAM-0001"),
     ]
+
+
+def test_a_part_with_more_than_64_load_cases_is_schema_fail_at_its_load_case_array(tmp_path: Path) -> None:
+    """Each load case is a solve and two expected pairs, so the part contract bounds them."""
+    root = beam(tmp_path)
+    append(root, BEAM_PART, "".join(SIDE.format(f"case{index}") for index in range(64)))
+
+    result = save_checks(root)["schema"]
+
+    assert (result.status.value, result.reason) == ("fail", "record.schema")
+    assert result.report is not None
+    assert [(each["path"], each["pointer"]) for each in result.report["findings"]] == [
+        (BEAM_PART, "/load_case")
+    ]
+
+
+def test_a_milestone_list_of_more_than_256_checks_is_schema_fail_at_the_list(tmp_path: Path) -> None:
+    """The expected set reads a milestone's list for every check it plans, so the flow contract bounds it."""
+    root = beam(tmp_path)
+    listed = ", ".join(f'"fdm.check{index}"' for index in range(257))
+    edit(root, "flow.toml", 'checks = ["schema", "references", "assembly_lint"]', f"checks = [{listed}]")
+
+    result = save_checks(root)["schema"]
+
+    assert (result.status.value, result.reason) == ("fail", "record.schema")
+    assert result.report is not None
+    assert [(each["path"], each["pointer"]) for each in result.report["findings"]] == [
+        ("flow.toml", "/save/checks")
+    ]

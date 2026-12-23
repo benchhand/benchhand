@@ -110,8 +110,9 @@
       "$ref": "#/$defs/PartHints"
     },
     "load_case": {
-      "description": "The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis)",
+      "description": "The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis). At most 64: each is a solve, and each gives two expected pairs",
       "type": "array",
+      "maxItems": 64,
       "items": {
         "$ref": "#/$defs/LoadCase"
       }

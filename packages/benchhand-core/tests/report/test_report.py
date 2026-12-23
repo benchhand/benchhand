@@ -28,6 +28,7 @@ from benchhand_core.checks.expected import CheckRegistry, Record, expected_set
 from benchhand_core.checks.matching import match
 from benchhand_core.kernel.scene import Built, load_scene
 from benchhand_core.project.assembly import load_assembly
+from benchhand_core.project.checks.run import check_project
 from benchhand_core.project.load import load_flow, load_part
 from benchhand_core.project.manifest import DerivedVersion, derive_version, part_revisions
 from benchhand_core.report import (
@@ -87,13 +88,13 @@ def _built(root: Path) -> Built:
     return built
 
 
-def _matched(root: Path) -> tuple[CheckResult, ...]:
-    """M3.2's matched results of a build of ``root`` whose checks returned none: one per expected pair."""
+def _matched(root: Path, results: tuple[CheckResult, ...] = ()) -> tuple[CheckResult, ...]:
+    """M3.2's matched results of a build of ``root`` whose checks returned ``results``: one per expected pair."""
     pns = [path.parent.name for path in sorted((root / "parts").glob("*/part.toml"))]
     parts = {pn: load_part(root, pn).model for pn in pns}
     assembly = load_assembly(root).model
     record = Record({pn: part for pn, part in parts.items() if part is not None}, assembly)
-    return match(expected_set(CheckRegistry(), record, load_flow(root).model), []).results
+    return match(expected_set(CheckRegistry(), record, load_flow(root).model), results).results
 
 
 def _report(
@@ -439,12 +440,55 @@ def test_a_case_takes_the_result_on_its_own_subject(tmp_path: Path) -> None:
 
 
 def test_an_expected_fea_pair_without_a_matched_result_refuses_the_report(tmp_path: Path) -> None:
+    """A passing result on the project is no result of a case: the report doesn't fall back to it."""
     root = _beam(tmp_path)
-    checks = tuple(each for each in _matched(root) if each.check != "fea.stiffness")
+    checks = (
+        *(each for each in _matched(root) if each.check != "fea.stiffness"),
+        _case_result("fea.stiffness", "project", "pass"),
+    )
     with pytest.raises(
         ReportRefusedError, match="fea.stiffness on BEAM-0001/side is expected and has no matched"
     ):
         _report(root, [], checks)
+
+
+def test_a_load_case_id_a_part_repeats_credits_neither_case_and_refuses_the_report(tmp_path: Path) -> None:
+    """fea-beam with a second ``tip`` of another force. The save check fails it at the repeat, and the save refuses it
+    as no one entity document, but the planner and the report read the source tree: one converged solve of ``tip``
+    and one passing result of each check can't be told to be of either case, so each pair fails and the report
+    refuses ``BEAM-0001/tip`` instead of crediting two rows."""
+    root = tmp_path / "fea-beam"
+    shutil.copytree(BEAM, root)
+    revisions = _revisions(root)
+    twice = '\n[[load_case]]\nid = "tip"\nfixed = ["fixed_end"]\nforces = [{ feature = "load_end", n = [0.0, 5.0, 0.0] }]\n'
+    part = root / BEAM_PART
+    part.write_text(part.read_text(encoding="utf-8") + twice, encoding="utf-8")
+    schema = {each.check: each for each in check_project(root)}["schema"]
+    assert (schema.status.value, schema.reason) == ("fail", "part.load_case_duplicate")
+    assert [(each["code"], each["pointer"]) for each in (schema.report or {})["findings"]] == [
+        ("part.load_case_duplicate", "/load_case/1/id")
+    ]
+    refused = derive_version({BEAM_PART: part.read_bytes()})
+    assert not isinstance(refused, DerivedVersion)
+    assert [(each.code, each.subject) for each in refused.findings] == [("save.invalid", "BEAM-0001/tip")]
+
+    passes = (
+        _case_result("fea.strength", "BEAM-0001/tip", "pass"),
+        _case_result("fea.stiffness", "BEAM-0001/tip", "pass"),
+    )
+    checks = _matched(root, passes)
+
+    assert [
+        (each.check, each.subject, each.status.value, each.reason)
+        for each in checks
+        if each.check.startswith("fea.")
+    ] == [
+        ("fea.strength", "BEAM-0001/tip", "fail", "check.subject_ambiguous"),
+        ("fea.stiffness", "BEAM-0001/tip", "fail", "check.subject_ambiguous"),
+    ]
+    outcome = BuildOutcome(_built(root), checks, [_analysis(load_case="tip", **CONVERGED)])
+    with pytest.raises(ReportRefusedError, match="BEAM-0001/tip is ambiguous"):
+        build_report(root, outcome, revisions, "0.1.0")
 
 
 def test_a_solver_report_of_no_expected_case_refuses_the_report(tmp_path: Path) -> None:

@@ -104,6 +104,18 @@ def test_the_pair_of_a_process_with_no_plugin_takes_no_result_and_stays_process_
     assert matched.unexpected == (found,)
 
 
+@pytest.mark.parametrize("excluded", [False, True], ids=["listed", "left out"])
+def test_an_ambiguous_pair_takes_no_result_and_fails_with_check_subject_ambiguous(excluded: bool) -> None:
+    """Two load cases of one part with one id share ``<PN>/<id>``: one passing result can't credit either."""
+    ambiguous = ExpectedPair("fea.strength", "BEAM-0001/tip", gap="ambiguous", excluded=excluded)
+    found = given(CheckResultStatus.pass_, pair=ambiguous)
+    matched = match(ExpectedSet((ambiguous,)), [found])
+    assert [(each.status.value, each.reason) for each in matched.results] == [
+        ("fail", "check.subject_ambiguous")
+    ]
+    assert matched.unexpected == (found,)
+
+
 def test_a_duplicate_is_fail_with_check_duplicate_even_when_both_pass() -> None:
     assert settled(PAIR, given(CheckResultStatus.pass_), given(CheckResultStatus.pass_)) == (
         "fail",

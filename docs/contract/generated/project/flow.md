@@ -81,13 +81,13 @@ Constraints: `pattern: "^[a-z][a-z0-9_]*$"`
 
 ### `FlowFileMilestone`
 
-A milestone's checks
+A milestone's checks. At most 256 entries: the expected set reads the list for every check it plans
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `checks` | array of [`FlowCheckId`](#flowcheckid) | yes | `uniqueItems: true` |
+| `checks` | array of [`FlowCheckId`](#flowcheckid) | yes | `maxItems: 256`, `uniqueItems: true` |
 
 No other properties are allowed.
 

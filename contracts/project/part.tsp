@@ -96,7 +96,8 @@ model PartFile {
 
   hints?: PartHints;
 
-  /** The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis) */
+  /** The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis). At most 64: each is a solve, and each gives two expected pairs */
+  @maxItems(64)
   load_case?: LoadCase[];
 }
 
