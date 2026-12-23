@@ -989,14 +989,17 @@ def _codes(findings) -> list[tuple[str, str]]:
     return [(f.code, f.message) for f in findings]
 
 
-def test_checks_refuse_missing_or_broken_painted_characteristics(sheet: Sheet) -> None:
-    """Each case changes the painted list only; the placed records stay as they were."""
+def test_a_shortened_painted_extension_is_an_overshoot_with_the_records_unchanged(sheet: Sheet) -> None:
     assert checks.check_sheet(sheet) == []
     start = _owned(sheet, "length", "extension")[0].segment.a
     short = _with_extension(sheet, "length", 0, Segment(start, start + Point(0, -3.0)))
     [overshoot] = checks.check_sheet(short)
     assert overshoot.code == "extension.overshoot"
-    cases = {
+
+
+def _deletions(sheet: Sheet) -> dict[str, tuple[Any, str]]:
+    """What each case keeps of the painted list, and the finding its deletion gives."""
+    return {
         "dimension line": (
             lambda p: not (p.role == "dimension" and p.owner == "length"),
             "dimension length: the sheet paints no dimension line for 40",
@@ -1042,10 +1045,28 @@ def test_checks_refuse_missing_or_broken_painted_characteristics(sheet: Sheet) -
             "dimension bend_inner_radius: the sheet paints no shoulder under its value R2",
         ),
     }
-    for name, (keep, message) in cases.items():
-        assert _codes(checks.check_sheet(_without(sheet, keep))) == [
-            ("drawing.characteristic_missing", message)
-        ], name
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "dimension line",
+        "basic box",
+        "position symbol",
+        "radius arrow",
+        "datum triangle",
+        "edges",
+        "texture stroke",
+        "centre line",
+        "datum stem",
+        "frame compartment",
+        "radius shoulder",
+    ],
+)
+def test_checks_refuse_missing_or_broken_painted_characteristics(sheet: Sheet, case: str) -> None:
+    """Each case deletes from the painted list only; the placed records stay as they were."""
+    keep, message = _deletions(sheet)[case]
+    assert _codes(checks.check_sheet(_without(sheet, keep))) == [("drawing.characteristic_missing", message)]
 
 
 def _texture_bar(sheet: Sheet) -> Segment:
