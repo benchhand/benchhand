@@ -28,7 +28,7 @@ from benchhand_core.machines.library import read_library, write_library
 from benchhand_core.project import capture, entities, git_locks, named_save, pending_save, refs, source_read
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.faults import fault_hook
-from benchhand_core.project.named_save import SaveRequest, save_version
+from benchhand_core.project.named_save import Saved, SaveRequest, save_version
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.project.version_tree import gitignore_bytes
@@ -961,6 +961,65 @@ def test_a_tag_object_past_its_readers_cap_with_its_tagger_line_is_refused_befor
         "tag object",
         False,
     )
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
+    assert usable(bracket.root)
+
+
+def _signed_by(repo: pygit2.Repository, version: Saved) -> tuple[list[str], list[str]]:
+    """The author and committer of the version commit, and the tagger of its tag, each as ``name <email>``."""
+    commit = repo[version.version_commit].peel(pygit2.Commit)
+    tag = repo[version.tag_object]
+    assert isinstance(tag, pygit2.Tag)
+    return [f"{who.name} <{who.email}>" for who in (commit.author, commit.committer)], [
+        f"{tag.tagger.name} <{tag.tagger.email}>"
+    ]
+
+
+def test_a_repository_with_neither_user_name_nor_email_signs_as_benchhand(bracket: World) -> None:
+    """The fixture isolates libgit2's search path, so a host identity can't leak into this repository."""
+    version = saved(bracket.save())
+    repo = pygit2.Repository(str(bracket.root))
+    assert _signed_by(repo, version) == (
+        ["benchhand <benchhand@localhost>", "benchhand <benchhand@localhost>"],
+        ["benchhand <benchhand@localhost>"],
+    )
+
+
+def test_a_repository_with_both_user_name_and_email_signs_as_them(bracket: World) -> None:
+    bracket.git("config", "user.name", "Ada Maker")
+    bracket.git("config", "user.email", "ada@example.invalid")
+    version = saved(bracket.save())
+    repo = pygit2.Repository(str(bracket.root))
+    assert _signed_by(repo, version) == (
+        ["Ada Maker <ada@example.invalid>", "Ada Maker <ada@example.invalid>"],
+        ["Ada Maker <ada@example.invalid>"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "missing"),
+    [
+        ({"user.name": "Ada Maker"}, "user.email"),
+        ({"user.email": "ada@example.invalid"}, "user.name"),
+        ({"user.name": "Ada Maker", "user.email": ""}, "user.email"),
+        ({"user.name": "  ", "user.email": "ada@example.invalid"}, "user.name"),
+    ],
+    ids=["name-only", "email-only", "blank-email", "blank-name"],
+)
+def test_a_repository_with_half_an_identity_refuses_the_save_and_names_the_missing_key(
+    bracket: World, config: dict[str, str], missing: str
+) -> None:
+    """git would guess an email from the user and host, which puts the host name into a tag that is pushed; the
+    save refuses, writes nothing, and names the key."""
+    for key, value in config.items():
+        bracket.git("config", key, value)
+    refused = stopped(bracket.save())
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.identity_incomplete",
+        missing,
+        False,
+    )
+    assert f"git config {missing} " in refused.finding.message
     assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
     assert usable(bracket.root)
 

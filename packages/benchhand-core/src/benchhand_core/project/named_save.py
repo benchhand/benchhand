@@ -232,7 +232,9 @@ MESSAGE_CAP_BYTES = 64 * 1024
 """The most bytes of a save's message: it goes into the manifest and the version commit's message."""
 MAINLINE = "main"
 PROJECT = "."
-_SIGNATURE = ("benchhand", "benchhand@localhost")
+_SIGNATURE = ("benchhand", "benchhand@localhost")  # when the repository's config names no user at all
+_IDENTITY_KEYS = ("user.name", "user.email")
+IDENTITY_INCOMPLETE = "save.identity_incomplete"
 
 
 @dataclass(frozen=True)
@@ -737,6 +739,7 @@ class _Save:
         if len(manifest) > MANIFEST_CAP:
             raise _Refused(_too_large("manifest", len(manifest), MANIFEST_CAP))
         _check_documents(derived.documents)
+        signature = _signature(self.repo)
         documents = {
             **derived.documents,
             **snapshot_documents(named.machines),
@@ -745,7 +748,6 @@ class _Save:
         }
         base = None if pin.old_tip is None else self.repo[pin.old_tip].peel(pygit2.Tree)
         tree = version_tree(self.repo, base, captured, self.prefix, documents)
-        signature = _signature(self.repo)
         message = f"benchhand: {named.tag}: {self.request.message.strip()}\n"
         parents = [] if pin.old_tip is None else [pin.old_tip]
         commit = self.repo.create_commit(None, signature, signature, message, tree.tree, parents)
@@ -915,10 +917,34 @@ def _checks_bytes(checks: tuple[CheckResult, ...]) -> bytes:
 
 
 def _signature(repo: pygit2.Repository) -> pygit2.Signature:
+    """The identity of the version commit and its tag: the repository's ``user.name`` and ``user.email``, or
+    ``benchhand`` when the config names neither. A config that names one, or a blank one, is a mistake the user can
+    fix in a line, and signing as ``benchhand`` would drop the name they set: the save refuses and names the key."""
+    config = repo.config
     try:
         return repo.default_signature
-    except KeyError:
+    except (KeyError, pygit2.InvalidError):
+        pass
+    blank = [key for key in _IDENTITY_KEYS if not _config_value(config, key)]
+    if len(blank) == len(_IDENTITY_KEYS) and not any(key in config for key in _IDENTITY_KEYS):
         return pygit2.Signature(*_SIGNATURE)
+    raise _Refused(_identity_incomplete(blank or list(_IDENTITY_KEYS)))
+
+
+def _config_value(config: pygit2.Config, key: str) -> str:
+    try:
+        return (config[key] or "").strip()
+    except KeyError:
+        return ""
+
+
+def _identity_incomplete(blank: list[str]) -> Finding:
+    keys = " and ".join(blank)
+    message = (
+        f"the repository's git config has no usable {keys}, and a version is signed with both a name and an email or "
+        f"with neither, so no version was made; set it with `git config {blank[0]} <value>`, or unset both"
+    )
+    return error(IDENTITY_INCOMPLETE, PROJECT, message, subject=blank[0])
 
 
 def _busy(lock: str) -> Finding:

@@ -16,6 +16,7 @@ CODES: Mapping[str, str] = {
     "git.tag_prefix_invalid": "the tag prefix and the version make a tag name git refuses, so no version was made",
     "save.checkout_changed": "a git command rewrote the index or the files while the save captured them, so no version was made; retry once it ends",
     "save.git_busy": "git holds HEAD.lock or index.lock in this worktree, so the save wrote nothing; retry once the git command ends",
+    "save.identity_incomplete": "the repository's git config names one of user.name and user.email, or a blank one, so the save has no identity to sign the version with and no version was made",
     "save.lock_left": "the save couldn't remove its own git lock or pending-save ref, so the next open or mutator removes it",
     "save.path_not_portable": "a captured path has a name that Windows or a case-insensitive volume can't hold, so no version was made",
     "save.pending_elsewhere": "a retried save's version is published, and its settlement waits in the worktree that ran it, whose next open or mutator finishes it",

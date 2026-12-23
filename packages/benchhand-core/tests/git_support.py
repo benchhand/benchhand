@@ -14,9 +14,12 @@ import hashlib
 import os
 import shutil
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
+import pygit2
 import pytest
+from pygit2.enums import ConfigLevel, Option
 
 LAMP_FDM = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "lamp-fdm"
 """M1.5's hand-authored lamp project, whose benchhand.toml holds no project id."""
@@ -34,8 +37,27 @@ _REDIRECTS = (
 )
 
 
+_CONFIG_LEVELS = (ConfigLevel.GLOBAL, ConfigLevel.XDG, ConfigLevel.SYSTEM, ConfigLevel.PROGRAMDATA)
+
+
 @pytest.fixture(autouse=True)
-def plain_git(monkeypatch: pytest.MonkeyPatch) -> None:
+def plain_git(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Git runs with no user or system configuration. libgit2 reads the user's, the XDG and the system config from a
+    search path it sets when pygit2 is imported, so ``GIT_CONFIG_GLOBAL`` and ``GIT_CONFIG_NOSYSTEM`` don't reach it
+    and a test saw the host's identity: every level points at an empty folder for the test, and back after it."""
+    empty = str(tmp_path_factory.mktemp("no-git-config"))
+    before = {level: pygit2.option(Option.GET_SEARCH_PATH, level) for level in _CONFIG_LEVELS}
+    for level in _CONFIG_LEVELS:
+        pygit2.option(Option.SET_SEARCH_PATH, level, empty)
+    try:
+        _plain_environment(monkeypatch)
+        yield
+    finally:
+        for level, path in before.items():
+            pygit2.option(Option.SET_SEARCH_PATH, level, path)
+
+
+def _plain_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in _REDIRECTS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
