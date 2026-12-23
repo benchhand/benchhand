@@ -53,7 +53,12 @@ from benchhand_core.project.load import Loaded
 from benchhand_core.record.finding import pointer
 from benchhand_core.record.rules.assembly import Inventory, Occurrence
 from benchhand_core.record.rules.steps.access import AccessRequest, access_plan
-from benchhand_core.record.rules.steps.model import PRODUCT_ORDER, Operations, OperationsError
+from benchhand_core.record.rules.steps.model import (
+    PRODUCT_ORDER,
+    AssemblyOperation,
+    Operations,
+    OperationsError,
+)
 from benchhand_core.record.rules.steps.normalize import normalize_step
 from benchhand_core.record.rules.steps.order import check_order
 from benchhand_core.record.rules.steps.sequence import BuildFacts, InterfaceEnds
@@ -132,27 +137,38 @@ def _judged(project: LoadedProject) -> dict[str, list[Issue]]:
 def _read(assembly: Loaded[Any]) -> _Read:
     """Every step of the sequence, normalized; the first reason the sequence can't be read as a whole."""
     places: list[_Place] = []
-    items = []
-    problem: str | None = None
+    items: list[AssemblyOperation] = []
+    problems: list[str] = []
     for path, document in _documents(assembly).items():
         tables = document.get(OPERATIONS, [])
         if not isinstance(tables, list):
-            problem = problem or f"{path} holds {OPERATIONS} as something other than an array of tables"
+            problems.append(f"{path} holds {OPERATIONS} as something other than an array of tables")
             continue
         for index, entry in enumerate(tables):
-            ident = entry.get("id") if isinstance(entry, Mapping) else None
-            subject = ident if isinstance(ident, str) and ident else f"{path}/{OPERATIONS}/{index}"
-            places.append(_Place(subject, path, index))
-            try:
-                items.append(normalize_step(entry, len(places) - 1, subject, RULES, intervals=True))
-            except OperationsError as broken:
-                problem = problem or f"{subject} breaks its kind's rules ({broken}): see assembly_operations"
-    problem = problem or _named_product([each.subject for each in places])
+            places.append(_place(path, index, entry))
+            problems.extend(_normalized(entry, places, items))
+    problem = next(iter(problems), None) or _named_product([each.subject for each in places])
     if problem is not None:
         return _Read(tuple(places), None, problem)
     if not any(OPERATIONS in document for document in _documents(assembly).values()):
         return _Read((), Operations("none", (), "the assembly holds no steps"), None)
     return _Read(tuple(places), Operations("operations", tuple(items)), None)
+
+
+def _place(path: str, index: int, entry: Any) -> _Place:
+    """Where a step stands; its subject is its id, or its file and index while it has none."""
+    ident = entry.get("id") if isinstance(entry, Mapping) else None
+    return _Place(ident if isinstance(ident, str) and ident else f"{path}/{OPERATIONS}/{index}", path, index)
+
+
+def _normalized(entry: Any, places: list[_Place], items: list[AssemblyOperation]) -> list[str]:
+    """The step ``entry``, the last of ``places``, normalized onto ``items``; why it can't be, else nothing."""
+    subject = places[-1].subject
+    try:
+        items.append(normalize_step(entry, len(places) - 1, subject, RULES, intervals=True))
+    except OperationsError as broken:
+        return [f"{subject} breaks its kind's rules ({broken}): see assembly_operations"]
+    return []
 
 
 def _named_product(subjects: list[str]) -> str | None:
