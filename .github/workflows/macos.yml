@@ -54,6 +54,10 @@ jobs:
           packages/benchhand-core/tests/record/test_record_read_tool.py
           packages/benchhand/tests/api/test_server_stdio.py
           packages/benchhand/tests/server
+      # M4.1's report (bead bhn-hdcaj.1): two clean runs give identical PDF bytes on each host, so macOS runs the suite
+      # that compares them.
+      - name: M4.1 report suite
+        run: uv run pytest packages/benchhand-core/tests/report/test_report.py
       # The M1 gate's candidate from wheels installed into a fresh venv (tests/test_acceptance_rc5.py).
       - name: rc.5 acceptance from installed wheels
         run: uv run pytest --timeout=0 -m rc5 -p no:cacheprovider

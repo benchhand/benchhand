@@ -18,6 +18,9 @@
               "title": "Compression limiter M4 x 8",
               "quantity": 1,
               "supply": "buy",
+              "designation": "Compression limiter CL8000, M4 x 8, brass (E), plain (K)",
+              "manufacturer": "SPIROL International Corporation",
+              "mpn": "CMPL 4 X 8 EK CL8000",
               "order_identity": "SPIROL International Corporation CMPL 4 X 8 EK CL8000",
               "sourcing": "orderable"
             },
@@ -27,6 +30,7 @@
               "title": "Heat-set insert M10x1 x 12.7 OD 12.6",
               "quantity": 1,
               "supply": "buy",
+              "designation": "Heat-set insert, brass, thread M10x1-6H, L 12.7, OD 12.6 (no catalogue part identified)",
               "sourcing": "not orderable"
             }
           ],
@@ -67,6 +71,9 @@
                 "title": "Compression limiter M4 x 8",
                 "quantity": 1,
                 "supply": "buy",
+                "designation": "Compression limiter CL8000, M4 x 8, brass (E), plain (K)",
+                "manufacturer": "SPIROL International Corporation",
+                "mpn": "CMPL 4 X 8 EK CL8000",
                 "order_identity": "SPIROL International Corporation CMPL 4 X 8 EK CL8000",
                 "sourcing": "orderable"
               },
@@ -76,6 +83,7 @@
                 "title": "Heat-set insert M10x1 x 12.7 OD 12.6",
                 "quantity": 1,
                 "supply": "buy",
+                "designation": "Heat-set insert, brass, thread M10x1-6H, L 12.7, OD 12.6 (no catalogue part identified)",
                 "sourcing": "not orderable"
               }
             ],
@@ -116,6 +124,9 @@
                 "title": "Compression limiter M4 x 8",
                 "quantity": 1,
                 "supply": "buy",
+                "designation": "Compression limiter CL8000, M4 x 8, brass (E), plain (K)",
+                "manufacturer": "SPIROL International Corporation",
+                "mpn": "CMPL 4 X 8 EK CL8000",
                 "order_identity": "SPIROL International Corporation CMPL 4 X 8 EK CL8000",
                 "sourcing": "orderable"
               },
@@ -125,6 +136,7 @@
                 "title": "Heat-set insert M10x1 x 12.7 OD 12.6",
                 "quantity": 1,
                 "supply": "buy",
+                "designation": "Heat-set insert, brass, thread M10x1-6H, L 12.7, OD 12.6 (no catalogue part identified)",
                 "sourcing": "not orderable"
               }
             ],
@@ -166,6 +178,9 @@
                 "title": "Compression limiter M4 x 8",
                 "quantity": 1,
                 "supply": "buy",
+                "designation": "Compression limiter CL8000, M4 x 8, brass (E), plain (K)",
+                "manufacturer": "SPIROL International Corporation",
+                "mpn": "CMPL 4 X 8 EK CL8000",
                 "order_identity": "SPIROL International Corporation CMPL 4 X 8 EK CL8000",
                 "sourcing": "orderable"
               },
@@ -175,6 +190,7 @@
                 "title": "Heat-set insert M10x1 x 12.7 OD 12.6",
                 "quantity": 1,
                 "supply": "buy",
+                "designation": "Heat-set insert, brass, thread M10x1-6H, L 12.7, OD 12.6 (no catalogue part identified)",
                 "sourcing": "not orderable"
               }
             ],
@@ -321,6 +337,108 @@
             "pn": 12345,
             "title": "Upper link",
             "ranges": []
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/report/report.schema.json#/$defs/ReportAnalysisCase",
+      "valid": [
+        {
+          "part": "BEAM-0001",
+          "load_case": "tip",
+          "strength": {
+            "milestone": "build",
+            "check": "fea.strength",
+            "subject": "project",
+            "status": "unknown",
+            "reason": "check.not_built",
+            "message": "fea.strength isn't built yet, so nothing assessed it on project"
+          },
+          "stiffness": {
+            "milestone": "build",
+            "check": "fea.stiffness",
+            "subject": "project",
+            "status": "unknown",
+            "reason": "check.not_built",
+            "message": "fea.stiffness isn't built yet, so nothing assessed it on project"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/part",
+          "instance": {
+            "load_case": "tip",
+            "strength": {
+              "milestone": "build",
+              "check": "fea.strength",
+              "subject": "project",
+              "status": "unknown",
+              "reason": "check.not_built",
+              "message": "fea.strength isn't built yet, so nothing assessed it on project"
+            },
+            "stiffness": {
+              "milestone": "build",
+              "check": "fea.stiffness",
+              "subject": "project",
+              "status": "unknown",
+              "reason": "check.not_built",
+              "message": "fea.stiffness isn't built yet, so nothing assessed it on project"
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "part": "BEAM-0001",
+            "load_case": "tip",
+            "strength": {
+              "milestone": "build",
+              "check": "fea.strength",
+              "subject": "project",
+              "status": "unknown",
+              "reason": "check.not_built",
+              "message": "fea.strength isn't built yet, so nothing assessed it on project"
+            },
+            "stiffness": {
+              "milestone": "build",
+              "check": "fea.stiffness",
+              "subject": "project",
+              "status": "unknown",
+              "reason": "check.not_built",
+              "message": "fea.stiffness isn't built yet, so nothing assessed it on project"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/part",
+          "instance": {
+            "part": 12345,
+            "load_case": "tip",
+            "strength": {
+              "milestone": "build",
+              "check": "fea.strength",
+              "subject": "project",
+              "status": "unknown",
+              "reason": "check.not_built",
+              "message": "fea.strength isn't built yet, so nothing assessed it on project"
+            },
+            "stiffness": {
+              "milestone": "build",
+              "check": "fea.stiffness",
+              "subject": "project",
+              "status": "unknown",
+              "reason": "check.not_built",
+              "message": "fea.stiffness isn't built yet, so nothing assessed it on project"
+            }
           }
         }
       ]

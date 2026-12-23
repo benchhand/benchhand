@@ -4,11 +4,19 @@
 
 """The report of one build as ``report.json`` holds it (design-v8.7 §10 Reports, §14 M4.1; contract ``report/report``).
 
-:func:`build_report` reads the version's source tree once more for the parts and the product identity, and takes the
-BOM roll-up from the build's :class:`~benchhand_core.kernel.scene.Built`, each part's revision from the version's
-manifest and the static analyses the build ran. Every row's sourcing status follows the bought-part rule (§2, C-10):
-a part that states unresolved sourcing, or names nothing a buyer can order, is "not orderable", never orderable by
-default. Any part the roll-up names without a revision, or any file that doesn't load, refuses the report."""
+:func:`build_report` reads the version's source tree once more for every part of the version's manifest and the product
+identity, and takes the BOM roll-up from the build's :class:`~benchhand_core.kernel.scene.Built`, each part's revision
+from the manifest, the build's matched check results (M3.2) and the solver reports it has. Every row keeps the
+part's authored designation, manufacturer, mpn and supplier apart, and derives its order identity and sourcing
+status by the bought-part rule (§2, C-10): a part that states unresolved sourcing, or names nothing a buyer can
+order, is "not orderable", never orderable by default. Every existing part of the version is customer-furnished
+equipment, placed or not.
+
+Each load case of a made part is expected (§2 Expected set), so each one gets an entry: its solver report when one
+exists, and the matched result of ``fea.strength`` and ``fea.stiffness`` on it. A case with no solver report is still
+listed, and its solve reads "not assessed". While those checks are deferred, their one pair on the project stands for
+every case. Any part the roll-up names without a revision, an expected FEA pair with no matched result, a solver
+report of no expected case or two of one, or any file that doesn't load, refuses the report."""
 
 from __future__ import annotations
 
@@ -17,9 +25,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_contracts import Finding
+from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.part_schema import PartFile, PartSourcingStatus, PartSupply
 from benchhand_contracts.models.report.report_schema import (
     BuildReport,
+    ReportAnalysisCase,
     ReportBomRow,
     ReportFurnishedPart,
     ReportIdentity,
@@ -29,16 +39,19 @@ from benchhand_contracts.models.report.report_schema import (
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.manifest_schema import PartRevision
 
+from benchhand_core.checks.expected import PROJECT, load_case_subject, made_parts
 from benchhand_core.kernel.scene import BomLine, Built
 from benchhand_core.project.checks.designation import designation_problem
 from benchhand_core.project.identity import Identity, Known, read_identity
 from benchhand_core.project.load import load_part
 from benchhand_core.project.settings import load_project_settings
 
-__all__ = ["ReportRefusedError", "build_report"]
+__all__ = ["BuildOutcome", "ReportRefusedError", "build_report"]
 
 FORMAT = "benchhand.report/1"
 SAFETY = "safety not assessed"
+STRENGTH = "fea.strength"
+STIFFNESS = "fea.stiffness"
 
 
 class ReportRefusedError(ValueError):
@@ -50,23 +63,30 @@ class ReportRefusedError(ValueError):
 
 
 @dataclass(frozen=True)
+class BuildOutcome:
+    """What one build gave its report: the scene ``built``, M3.2's matched ``checks``, one result per expected pair,
+    and the solver reports, ``analyses``, that exist."""
+
+    built: Built
+    checks: Sequence[CheckResult]
+    analyses: Sequence[AnalysisReport] = ()
+
+
+@dataclass(frozen=True)
 class _Order:
     identity: str | None
     sourcing: ReportSourcing
 
 
 def build_report(
-    root: Path,
-    built: Built,
-    revisions: Mapping[str, PartRevision],
-    analyses: Iterable[AnalysisReport],
-    version: str,
+    root: Path, outcome: BuildOutcome, revisions: Mapping[str, PartRevision], version: str
 ) -> BuildReport:
-    """The report of ``built``, a build of ``version`` whose source tree is ``root``: the BOM roll-up with each
-    row's revision from ``revisions``, every existing part the assembly places as customer-furnished equipment, and
-    ``analyses`` by part and load case. ``ReportRefusedError`` when a part or ``benchhand.toml`` doesn't load, or a
-    part of the roll-up has no revision."""
-    pns = sorted({each.pn for each in built.instances} | {line.pn for line in built.bom})
+    """The report of ``outcome``, a build of ``version`` whose source tree is ``root``. ``revisions`` is the
+    manifest's parts, every part of the version. ``ReportRefusedError`` when a part or ``benchhand.toml`` doesn't
+    load, a part of the roll-up has no revision, an expected FEA pair has no result, or a solver report names no
+    expected case or repeats one."""
+    built = outcome.built
+    pns = sorted(set(revisions) | {each.pn for each in built.instances} | {line.pn for line in built.bom})
     parts = _parts(root, pns)
     return BuildReport.model_validate(
         {
@@ -78,9 +98,44 @@ def build_report(
             "furnished": [
                 _furnished(pn, part) for pn, part in parts.items() if part.supply is PartSupply.existing
             ],
-            "analyses": sorted(analyses, key=lambda each: (each.part, each.load_case)),
+            "analyses": _analyses(parts, outcome.checks, outcome.analyses),
         }
     )
+
+
+def _analyses(
+    parts: Mapping[str, PartFile], checks: Iterable[CheckResult], analyses: Iterable[AnalysisReport]
+) -> list[ReportAnalysisCase]:
+    cases = [(pn, case.id) for pn, part in made_parts(parts) for case in part.load_case or []]
+    solves: dict[tuple[str, str], AnalysisReport] = {}
+    for each in analyses:
+        key = (each.part, each.load_case)
+        if key not in cases:
+            raise ReportRefusedError(
+                f"a solver report names {load_case_subject(*key)}, which no made part's load case is"
+            )
+        if key in solves:
+            raise ReportRefusedError(f"two solver reports name {load_case_subject(*key)}")
+        solves[key] = each
+    results = {(each.check, each.subject): each for each in checks}
+    return [
+        ReportAnalysisCase(
+            part=pn,
+            load_case=case,
+            solve=solves.get((pn, case)),
+            strength=_matched(results, STRENGTH, load_case_subject(pn, case)),
+            stiffness=_matched(results, STIFFNESS, load_case_subject(pn, case)),
+        )
+        for pn, case in sorted(cases)
+    ]
+
+
+def _matched(results: Mapping[tuple[str, str], CheckResult], check: str, subject: str) -> CheckResult:
+    """The matched result of ``check`` on the case ``subject``, else of its one deferred pair on the project."""
+    found = results.get((check, subject)) or results.get((check, PROJECT))
+    if found is None:
+        raise ReportRefusedError(f"{check} on {subject} is expected and has no matched result")
+    return found
 
 
 def _parts(root: Path, pns: Iterable[str]) -> dict[str, PartFile]:
@@ -117,6 +172,10 @@ def _row(line: BomLine, part: PartFile, revisions: Mapping[str, PartRevision]) -
         title=line.title,
         quantity=line.qty,
         supply=ReportSupply(line.supply),
+        designation=part.designation,
+        manufacturer=part.manufacturer,
+        mpn=part.mpn,
+        supplier=part.supplier,
         order_identity=order.identity,
         sourcing=order.sourcing,
     )
@@ -124,7 +183,8 @@ def _row(line: BomLine, part: PartFile, revisions: Mapping[str, PartRevision]) -
 
 def _order(part: PartFile) -> _Order:
     """How a buyer gets ``part``. A part that states its sourcing is ordered to its drawing, which it must have, or
-    isn't orderable, and its designation is then only a description (design-v8.7 §2, C-10)."""
+    isn't orderable, and its designation is then a description, kept in its own field but no order identity
+    (design-v8.7 §2, C-10)."""
     if part.supply is not PartSupply.buy:
         return _Order(None, ReportSourcing.made)
     if part.sourcing is not None:

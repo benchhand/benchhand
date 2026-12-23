@@ -9,6 +9,7 @@ from benchhand_contracts.base import ContractModel
 from enum import Enum
 from ..project import part_schema
 from ..solver import analysis_schema
+from ..process import check_result_schema
 
 
 class ReportIdentity(ContractModel):
@@ -69,11 +70,30 @@ class ReportBomRow(ContractModel):
     The placed occurrences that ship plus the spare units of the kit lines
     """
     supply: ReportSupply
+    designation: Annotated[str | None, Field(min_length=1)] = None
+    """
+    The part's authored designation, as part.toml states it, whether or not it is an order identity
+    """
+    manufacturer: Annotated[str | None, Field(min_length=1)] = None
+    """
+    The part's authored manufacturer
+    """
+    mpn: Annotated[str | None, Field(min_length=1)] = None
+    """
+    The part's authored manufacturer part number
+    """
+    supplier: Annotated[str | None, Field(min_length=1)] = None
+    """
+    The part's authored supplier
+    """
     order_identity: Annotated[str | None, Field(min_length=1)] = None
     """
-    What a buyer orders: the manufacturer and its mpn, else an eligible designation. Absent for a made part, and for a bought part that is ordered to its drawing or isn't orderable
+    Derived: what a buyer orders, the manufacturer and its mpn, else an eligible designation. Absent for a made part, and for a bought part that is ordered to its drawing or isn't orderable
     """
     sourcing: ReportSourcing
+    """
+    Derived from the authored fields and sourcing (design-v8.7 §2, C-10)
+    """
 
 
 class ReportFurnishedPart(ContractModel):
@@ -91,12 +111,43 @@ class ReportFurnishedPart(ContractModel):
     """
     title: Annotated[str, Field(min_length=1)]
     description: Annotated[str | None, Field(min_length=1)] = None
-    ranges: Annotated[list[part_schema.PartFurnishedRange], Field(max_length=64)]
+    ranges: list[part_schema.PartFurnishedRange]
+
+
+class ReportAnalysisCase(ContractModel):
+    """
+    One load case the build expects of a made part: how its solve went, apart from the matched result of each FEA check on it. solve is absent when no solver report exists for the case, such as when the material or the solver is missing, and the solve then reads "not assessed"
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    part: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number, such as LMP-0001
+    """
+    load_case: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A load case id, which with the part number names its checks, as BEAM-0001/tip. Lower case, digits, _ and -, starting with a letter
+    """
+    solve: analysis_schema.AnalysisReport | None = None
+    """
+    The solver's report of the case, which carries its model's label (C-31); absent when none exists
+    """
+    strength: check_result_schema.CheckResult
+    """
+    The matched result of fea.strength on the case (design-v8.7 §2 Matching)
+    """
+    stiffness: check_result_schema.CheckResult
+    """
+    The matched result of fea.stiffness on the case
+    """
 
 
 class BuildReport(ContractModel):
     """
-    Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses is empty when the build ran no static analysis, and the report then reads "not assessed". The object is closed (design-v8.7 §10)
+    Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10)
     """
 
     model_config = ConfigDict(
@@ -119,15 +170,15 @@ class BuildReport(ContractModel):
     """
     What v1 doesn't assess: it has no hazard record, and no release blocks on safety (design-v8.7 §10, O28)
     """
-    bom: Annotated[list[ReportBomRow], Field(max_length=5000)]
+    bom: list[ReportBomRow]
     """
     The BOM roll-up: one row per part number that ships, by part number
     """
-    furnished: Annotated[list[ReportFurnishedPart], Field(max_length=5000)]
+    furnished: list[ReportFurnishedPart]
     """
-    Every existing part the assembly places, by part number: customer-furnished, never supplied, and its ranges authored and never checked (design-v8.7 §2, Q3 (c))
+    Every existing part of the version, placed or not, by part number: customer-furnished, never supplied, and its ranges authored and never checked (design-v8.7 §2, Q3 (c)). The record caps neither the parts nor their ranges, so neither does the report
     """
-    analyses: Annotated[list[analysis_schema.AnalysisReport], Field(max_length=5000)]
+    analyses: list[ReportAnalysisCase]
     """
-    Each static analysis of the build, one per part and load case, by part and load case. Each carries its model's label, shown next to every value (C-31)
+    Each load case the build expects, one per made part and load case, by part and load case: the solve and the matched result of each FEA check (design-v8.7 §§2, 6)
     """

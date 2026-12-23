@@ -38,9 +38,12 @@
 
 == Bill of materials
 
+// Eleven columns: the authored purchasing fields stand apart from the derived order identity and sourcing.
+#[
+#set text(size: 7pt)
 #table(
-  columns: (auto, auto, 1fr, auto, auto, 1fr, auto),
-  [PN], [Rev], [Title], [Qty], [Supply], [Order identity], [Sourcing],
+  columns: (auto, auto, 1fr, auto, auto, 1fr, auto, auto, auto, 1fr, auto),
+  [PN], [Rev], [Title], [Qty], [Supply], [Designation], [Manufacturer], [MPN], [Supplier], [Order identity], [Sourcing],
   ..report.bom
     .map(row => (
       row.pn,
@@ -48,11 +51,16 @@
       row.title,
       str(row.quantity),
       row.supply,
+      value(row, "designation"),
+      value(row, "manufacturer"),
+      value(row, "mpn"),
+      value(row, "supplier"),
       value(row, "order_identity"),
       row.sourcing,
     ))
     .flatten(),
 )
+]
 
 == Customer-furnished equipment (not supplied)
 
@@ -78,23 +86,23 @@ runs at either end of a range.
 
 == Static analysis
 
-#if report.analyses.len() == 0 [
-  #block[Not assessed: the build ran no static analysis.] <fea-none>
-] else {
-  for a in report.analyses {
-    heading(level: 3, a.part + " " + a.load_case)
-    block[Status: #a.status #value(a, "code")]
-    if "displacement_mm" in a [
-      #block[Displacement: #str(a.displacement_mm) mm (#a.label)] <fea-value>
+#let solve(s) = {
+  if s == none [
+    #block[Solve: not assessed: no solver report exists for this load case.] <fea-solve>
+  ] else {
+    let code = if "code" in s { " " + s.code } else { "" }
+    [#block[Solve: #s.status#code] <fea-solve>]
+    if "displacement_mm" in s [
+      #block[Displacement: #str(s.displacement_mm) mm (#s.label)] <fea-value>
     ]
-    if "safety_factor" in a [
-      #block[Safety factor: #str(a.safety_factor) (#a.label)] <fea-value>
+    if "safety_factor" in s [
+      #block[Safety factor: #str(s.safety_factor) (#s.label)] <fea-value>
     ]
     figure(
       table(
         columns: 5,
         [Level], [Size (mm)], [Nodes], [Max displacement (mm)], [Max von Mises (MPa)],
-        ..a
+        ..s
           .levels
           .map(l => (
             str(l.level),
@@ -105,7 +113,23 @@ runs at either end of a range.
           ))
           .flatten(),
       ),
-      caption: [Values per mesh level: #a.label],
+      caption: [Values per mesh level: #s.label],
     )
+  }
+}
+
+#let check(c) = {
+  let reason = if "reason" in c { " (" + c.reason + ")" } else { "" }
+  [#block[Check #c.check: #c.status#reason. #c.message] <fea-check>]
+}
+
+#if report.analyses.len() == 0 [
+  #block[Not assessed: no made part has a load case.] <fea-none>
+] else {
+  for a in report.analyses {
+    heading(level: 3, a.part + " " + a.load_case)
+    solve(a.at("solve", default: none))
+    check(a.strength)
+    check(a.stiffness)
   }
 }

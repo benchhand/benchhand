@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The report of a build (design-v8.7 §10 Reports and PDF, §14 M4.1): ``report.json`` from the lamp-fdm fixture's
-BOM roll-up, parts and identity, ``report/bom.csv`` [C-30, C-10], the customer-furnished table [Q3 (c)], each FEA
-value's model label [C-31], "safety not assessed" [O28], the HTML page that embeds the JSON, and the Typst PDF."""
+BOM roll-up, parts and identity, ``report/bom.csv`` [C-30, C-10], the customer-furnished table [Q3 (c)], each
+expected load case's solve and matched FEA results with the model label [C-31], "safety not assessed" [O28], the
+HTML page that embeds the JSON, and the Typst PDF."""
 
 from __future__ import annotations
 
@@ -19,16 +20,22 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.report.report_schema import BuildReport
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.manifest_schema import PartRevision
+from benchhand_core.checks.expected import CheckRegistry, Record, expected_set
+from benchhand_core.checks.matching import match
 from benchhand_core.kernel.scene import Built, load_scene
+from benchhand_core.project.assembly import load_assembly
+from benchhand_core.project.load import load_flow, load_part
 from benchhand_core.project.manifest import DerivedVersion, derive_version, part_revisions
 from benchhand_core.report import (
     BOM_PATH,
     INDEX_PATH,
     JSON_PATH,
     PDF_PATH,
+    BuildOutcome,
     ReportRefusedError,
     build_report,
     render_report,
@@ -36,7 +43,10 @@ from benchhand_core.report import (
     write_report,
 )
 
-LAMP = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm"
+FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
+LAMP = FIXTURES / "lamp-fdm"
+BEAM = FIXTURES / "fea-beam"
+BEAM_PART = "parts/BEAM-0001/part.toml"
 LABEL = "homogeneous solid model; infill and orientation not modelled"
 LMP_0010 = "parts/LMP-0010/part.toml"
 UNRESOLVED = 'sourcing = { status = "unresolved"'
@@ -72,19 +82,43 @@ def _revisions(root: Path, previous: dict[str, PartRevision] | None = None) -> d
 
 
 def _built(root: Path) -> Built:
-    built = load_scene(root, "lamp-fdm")
+    built = load_scene(root, root.name)
     assert isinstance(built, Built), built
     return built
 
 
-def _report(root: Path, analyses: list[AnalysisReport] | None = None) -> BuildReport:
-    return build_report(root, _built(root), _revisions(root), analyses or [], "0.1.0")
+def _matched(root: Path) -> tuple[CheckResult, ...]:
+    """M3.2's matched results of a build of ``root`` whose checks returned none: one per expected pair."""
+    pns = [path.parent.name for path in sorted((root / "parts").glob("*/part.toml"))]
+    parts = {pn: load_part(root, pn).model for pn in pns}
+    assembly = load_assembly(root).model
+    record = Record({pn: part for pn, part in parts.items() if part is not None}, assembly)
+    return match(expected_set(CheckRegistry(), record, load_flow(root).model), []).results
+
+
+def _report(
+    root: Path,
+    analyses: list[AnalysisReport] | None = None,
+    checks: tuple[CheckResult, ...] | None = None,
+) -> BuildReport:
+    matched = _matched(root) if checks is None else checks
+    return build_report(root, BuildOutcome(_built(root), matched, analyses or []), _revisions(root), "0.1.0")
+
+
+def _beam(tmp_path: Path) -> Path:
+    """fea-beam with a second load case, ``side``, beside its ``tip``."""
+    root = tmp_path / "fea-beam"
+    shutil.copytree(BEAM, root)
+    side = '\n[[load_case]]\nid = "side"\nfixed = ["fixed_end"]\nforces = [{ feature = "load_end", n = [0.0, 5.0, 0.0] }]\n'
+    part = root / BEAM_PART
+    part.write_text(part.read_text(encoding="utf-8") + side, encoding="utf-8")
+    return root
 
 
 def _analysis(**fields: Any) -> AnalysisReport:
     level = {"size_mm": 7.2, "nodes": 1180, "max_displacement_mm": 1.31, "max_von_mises_mpa": 5.9}
     base: dict[str, Any] = {
-        "part": "LMP-0004",
+        "part": "BEAM-0001",
         "load_case": "tip",
         "label": LABEL,
         "status": "not_converged",
@@ -148,16 +182,21 @@ def _bom_rows(report: BuildReport) -> list[dict[str, str]]:
     return list(csv.DictReader(io.StringIO(render_report(report)[BOM_PATH].decode("utf-8"))))
 
 
+NONE = {"designation": "", "manufacturer": "", "mpn": "", "supplier": ""}
+
+
 def test_bom_csv_is_the_lamp_roll_up_and_lmp_0010_is_not_orderable() -> None:
-    """Each shipped part number once, with the save's revision, the roll-up's quantity, its supply, what a buyer
-    orders and its sourcing status. LMP-0010 states unresolved sourcing, so it reads "not orderable" and its
-    designation is no order identity [C-30, C-10]. The existing LMP-0003 never ships, so it has no row."""
+    """Each shipped part number once, with the save's revision, the roll-up's quantity, its supply, the authored
+    designation, manufacturer, mpn and supplier each in its own column, what a buyer orders and its sourcing status.
+    LMP-0010 states unresolved sourcing, so it reads "not orderable": its designation, thread specification and all,
+    is kept, and is no order identity [C-30, C-10]. The existing LMP-0003 never ships, so it has no row."""
     assert _bom_rows(_report(LAMP)) == [
         {
             "pn": "LMP-0001",
             "revision": "A",
             "quantity": "1",
             "supply": "make",
+            **NONE,
             "order_identity": "",
             "sourcing": "made",
         },
@@ -166,6 +205,7 @@ def test_bom_csv_is_the_lamp_roll_up_and_lmp_0010_is_not_orderable() -> None:
             "revision": "A",
             "quantity": "1",
             "supply": "make",
+            **NONE,
             "order_identity": "",
             "sourcing": "made",
         },
@@ -174,6 +214,10 @@ def test_bom_csv_is_the_lamp_roll_up_and_lmp_0010_is_not_orderable() -> None:
             "revision": "A",
             "quantity": "1",
             "supply": "buy",
+            "designation": "Compression limiter CL8000, M4 x 8, brass (E), plain (K)",
+            "manufacturer": "SPIROL International Corporation",
+            "mpn": "CMPL 4 X 8 EK CL8000",
+            "supplier": "",
             "order_identity": "SPIROL International Corporation CMPL 4 X 8 EK CL8000",
             "sourcing": "orderable",
         },
@@ -182,6 +226,10 @@ def test_bom_csv_is_the_lamp_roll_up_and_lmp_0010_is_not_orderable() -> None:
             "revision": "A",
             "quantity": "1",
             "supply": "buy",
+            "designation": "Headed compression limiter CL8100, M4 x 6, brass (E), plain (K)",
+            "manufacturer": "SPIROL International Corporation",
+            "mpn": "CMPL 4 X 6 EK CL8100",
+            "supplier": "",
             "order_identity": "SPIROL International Corporation CMPL 4 X 6 EK CL8100",
             "sourcing": "orderable",
         },
@@ -190,6 +238,12 @@ def test_bom_csv_is_the_lamp_roll_up_and_lmp_0010_is_not_orderable() -> None:
             "revision": "A",
             "quantity": "1",
             "supply": "buy",
+            "designation": (
+                "Heat-set insert, brass, thread M10x1-6H, L 12.7, OD 12.6 (no catalogue part identified)"
+            ),
+            "manufacturer": "",
+            "mpn": "",
+            "supplier": "",
             "order_identity": "",
             "sourcing": "not orderable",
         },
@@ -199,7 +253,9 @@ def test_bom_csv_is_the_lamp_roll_up_and_lmp_0010_is_not_orderable() -> None:
 def test_a_row_takes_the_revision_the_save_derived() -> None:
     """A part whose source changed since the previous version's B is at C in the report and the CSV."""
     previous = {"LMP-0004": PartRevision(source_sha256="0" * 64, rev="B")}
-    report = build_report(LAMP, _built(LAMP), _revisions(LAMP, previous), [], "0.2.0")
+    report = build_report(
+        LAMP, BuildOutcome(_built(LAMP), _matched(LAMP)), _revisions(LAMP, previous), "0.2.0"
+    )
     assert {row["pn"]: row["revision"] for row in _bom_rows(report)}["LMP-0004"] == "C"
 
 
@@ -207,7 +263,26 @@ def test_a_bom_part_without_a_revision_refuses_the_report() -> None:
     revisions = _revisions(LAMP)
     del revisions["LMP-0009"]
     with pytest.raises(ReportRefusedError, match="LMP-0009 is in the BOM and has no revision"):
-        build_report(LAMP, _built(LAMP), revisions, [], "0.1.0")
+        build_report(LAMP, BuildOutcome(_built(LAMP), _matched(LAMP)), revisions, "0.1.0")
+
+
+def test_the_supplier_has_its_own_field_and_column_and_orders_nothing(tmp_path: Path) -> None:
+    """A supplier is where a part is bought, independent of manufacturer and mpn, so it stands apart and leaves the
+    order identity as it was."""
+    root = _lamp(tmp_path)
+    _edit(
+        root,
+        "parts/LMP-0008/part.toml",
+        'mpn = "CMPL 4 X 8 EK CL8000"\n',
+        'mpn = "CMPL 4 X 8 EK CL8000"\nsupplier = "Misumi"\n',
+    )
+    row = next(each for each in _bom_rows(_report(root)) if each["pn"] == "LMP-0008")
+    assert (row["supplier"], row["manufacturer"], row["mpn"]) == (
+        "Misumi",
+        "SPIROL International Corporation",
+        "CMPL 4 X 8 EK CL8000",
+    )
+    assert row["order_identity"] == "SPIROL International Corporation CMPL 4 X 8 EK CL8000"
 
 
 def test_a_bought_part_with_no_order_identity_is_not_orderable(tmp_path: Path) -> None:
@@ -224,7 +299,12 @@ def test_an_eligible_designation_is_the_order_identity(tmp_path: Path) -> None:
     _drop_line(root, LMP_0010, "designation = ")
     _edit(root, LMP_0010, 'finish = "Cleaned"\n', 'finish = "Cleaned"\ndesignation = "DIN 471 5x0.6"\n')
     row = _report(root).bom[-1]
-    assert (row.pn, row.order_identity, row.sourcing.value) == ("LMP-0010", "DIN 471 5x0.6", "orderable")
+    assert (row.pn, row.designation, row.order_identity, row.sourcing.value) == (
+        "LMP-0010",
+        "DIN 471 5x0.6",
+        "DIN 471 5x0.6",
+        "orderable",
+    )
 
 
 def test_the_furnished_table_holds_each_existing_part_with_its_ranges(tmp_path: Path) -> None:
@@ -262,6 +342,24 @@ def test_an_existing_part_without_furnished_ranges_is_still_listed() -> None:
     assert [(each.pn, each.ranges) for each in _report(LAMP).furnished] == [("LMP-0003", [])]
 
 
+def test_an_unplaced_existing_part_is_furnished_with_all_its_ranges(tmp_path: Path) -> None:
+    """Every existing part of the version is customer-furnished, placed or not: LMP-0011, which no occurrence places,
+    is listed with each of its 65 ranges, as many as the part contract lets it state (design-v8.7 §2)."""
+    root = _lamp(tmp_path)
+    ranges = "".join(
+        f'[[furnished.ranges]]\ndimension = "d{n}"\nmin = {n}\nmax = {n + 1}\nunit = "mm"\nbasis = "the customer"\n'
+        for n in range(65)
+    )
+    part = root / "parts/LMP-0011/part.toml"
+    part.parent.mkdir()
+    part.write_text(f'title = "Wall bracket"\nsupply = "existing"\n\n[furnished]\n{ranges}', encoding="utf-8")
+    report = _report(root)
+    assert [(each.pn, len(each.ranges)) for each in report.furnished] == [("LMP-0003", 0), ("LMP-0011", 65)]
+    assert "LMP-0011" not in {row.pn for row in report.bom}
+    page = json.loads(_data_script(render_report(report)[INDEX_PATH].decode("utf-8")))
+    assert [each["pn"] for each in page["furnished"]] == ["LMP-0003", "LMP-0011"]
+
+
 def test_the_report_states_safety_not_assessed() -> None:
     """O28: in report.json, and in the PDF's safety block."""
     report = _report(LAMP)
@@ -270,26 +368,99 @@ def test_the_report_states_safety_not_assessed() -> None:
     assert safety.endswith("so this report reads: safety not assessed.")
 
 
-def test_each_fea_value_carries_its_model_label() -> None:
-    """C-31: the analyses are in report.json by part and load case, and in the PDF each measured value and each
-    table of values per level is labelled with the model's limits."""
-    analyses = [_analysis(load_case="tip", **CONVERGED), _analysis(part="LMP-0001", load_case="pivot")]
-    report = _report(LAMP, analyses)
-    assert [(each.part, each.load_case, each.label) for each in report.analyses] == [
-        ("LMP-0001", "pivot", LABEL),
-        ("LMP-0004", "tip", LABEL),
+def test_each_expected_load_case_is_listed_with_its_solve_apart_from_its_matched_checks(
+    tmp_path: Path,
+) -> None:
+    """fea-beam with two load cases and a solver report for ``tip`` only. Both cases are in the report: ``tip`` with
+    its converged solve and each value labelled with the model's limits [C-31], ``side`` with its solve "not
+    assessed". Each case carries M3.2's matched results, which, while fea.* is deferred, are the project pair's
+    ``unknown`` with ``check.not_built``: a converged solve is no check status."""
+    root = _beam(tmp_path)
+    report = _report(root, [_analysis(load_case="tip", **CONVERGED)])
+    assert [
+        (
+            each.part,
+            each.load_case,
+            None if each.solve is None else each.solve.status.value,
+            each.strength.status.value,
+            each.strength.reason,
+            each.stiffness.status.value,
+            each.stiffness.reason,
+        )
+        for each in report.analyses
+    ] == [
+        ("BEAM-0001", "side", None, "unknown", "check.not_built", "unknown", "check.not_built"),
+        ("BEAM-0001", "tip", "converged", "unknown", "check.not_built", "unknown", "check.not_built"),
+    ]
+    assert _query(report, "<fea-solve>", "body") == [
+        "Solve: not assessed: no solver report exists for this load case.",
+        "Solve: converged",
     ]
     assert _query(report, "<fea-value>", "body") == [
         f"Displacement: 1.36 mm ({LABEL})",
         f"Safety factor: 6.5 ({LABEL})",
     ]
-    assert _query(report, "figure", "caption") == [f"Values per mesh level: {LABEL}"] * 2
+    assert _query(report, "figure", "caption") == [f"Values per mesh level: {LABEL}"]
+    assert [line.partition(". ")[0] for line in _query(report, "<fea-check>", "body")] == [
+        "Check fea.strength: unknown (check.not_built)",
+        "Check fea.stiffness: unknown (check.not_built)",
+    ] * 2
 
 
-def test_a_build_with_no_analysis_reads_not_assessed() -> None:
+def _case_result(check: str, subject: str, status: str, reason: str | None = None) -> CheckResult:
+    return CheckResult.model_validate(
+        {
+            "milestone": "build",
+            "check": check,
+            "subject": subject,
+            "status": status,
+            "reason": reason,
+            "message": "m",
+        }
+    )
+
+
+def test_a_case_takes_the_result_on_its_own_subject(tmp_path: Path) -> None:
+    """Once fea.* expands per load case, each case reads the result on ``<PN>/<case>``, never another case's."""
+    root = _beam(tmp_path)
+    checks = (
+        _case_result("fea.strength", "BEAM-0001/tip", "pass"),
+        _case_result("fea.stiffness", "BEAM-0001/tip", "pass"),
+        _case_result("fea.strength", "BEAM-0001/side", "unknown", "fea.solver_missing"),
+        _case_result("fea.stiffness", "BEAM-0001/side", "unknown", "fea.solver_missing"),
+    )
+    report = _report(root, [_analysis(load_case="tip", **CONVERGED)], checks)
+    assert [
+        (each.load_case, each.strength.status.value, each.stiffness.reason) for each in report.analyses
+    ] == [
+        ("side", "unknown", "fea.solver_missing"),
+        ("tip", "pass", None),
+    ]
+
+
+def test_an_expected_fea_pair_without_a_matched_result_refuses_the_report(tmp_path: Path) -> None:
+    root = _beam(tmp_path)
+    checks = tuple(each for each in _matched(root) if each.check != "fea.stiffness")
+    with pytest.raises(
+        ReportRefusedError, match="fea.stiffness on BEAM-0001/side is expected and has no matched"
+    ):
+        _report(root, [], checks)
+
+
+def test_a_solver_report_of_no_expected_case_refuses_the_report(tmp_path: Path) -> None:
+    with pytest.raises(ReportRefusedError, match="BEAM-0001/twist, which no made part's load case is"):
+        _report(_beam(tmp_path), [_analysis(load_case="twist")])
+
+
+def test_two_solver_reports_of_one_case_refuse_the_report(tmp_path: Path) -> None:
+    with pytest.raises(ReportRefusedError, match="two solver reports name BEAM-0001/tip"):
+        _report(_beam(tmp_path), [_analysis(load_case="tip"), _analysis(load_case="tip")])
+
+
+def test_a_build_with_no_load_case_reads_not_assessed() -> None:
     report = _report(LAMP)
     assert report.analyses == []
-    assert _query(report, "<fea-none>", "body") == ["Not assessed: the build ran no static analysis."]
+    assert _query(report, "<fea-none>", "body") == ["Not assessed: no made part has a load case."]
 
 
 _DATA_OPEN = '<script id="report-data" type="application/json">'

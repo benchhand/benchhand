@@ -6,10 +6,10 @@
 
 ``write_report`` puts four files under ``report/``: ``report.json``, the contract's bytes; ``index.html``, one static
 page that embeds those bytes and renders them with plain JavaScript; ``report.pdf``, which Typst sets from the same
-bytes; and ``bom.csv``, the BOM roll-up's rows [C-30]. The PDF is set with Typst's embedded fonts only, system fonts
-off, no creation date, and any compiler warning refused, so two renders of one report give the same bytes. The
-template imports no package and reads no file, so the render needs no network. Every file is rendered before
-anything is written."""
+bytes; and ``bom.csv``, the BOM roll-up's rows, the authored purchasing fields apart from the derived order
+identity and sourcing [C-30]. The PDF is set with Typst's embedded fonts only, system fonts off, no creation date,
+and any compiler warning refused, so two renders of one report give the same bytes. The template imports no package
+and reads no file, so the render needs no network. Every file is rendered before anything is written."""
 
 from __future__ import annotations
 
@@ -22,12 +22,13 @@ from pathlib import Path
 import typst
 from benchhand_contracts.models.report.report_schema import BuildReport
 
-from benchhand_core.report.build import ReportRefusedError, build_report
+from benchhand_core.report.build import BuildOutcome, ReportRefusedError, build_report
 from benchhand_core.storage.atomic import write_atomic
 
 __all__ = [
     "BOM_COLUMNS",
     "BOM_PATH",
+    "BuildOutcome",
     "INDEX_PATH",
     "JSON_PATH",
     "PDF_PATH",
@@ -43,7 +44,18 @@ JSON_PATH = "report/report.json"
 INDEX_PATH = "report/index.html"
 PDF_PATH = "report/report.pdf"
 BOM_PATH = "report/bom.csv"
-BOM_COLUMNS = ("pn", "revision", "quantity", "supply", "order_identity", "sourcing")
+BOM_COLUMNS = (
+    "pn",
+    "revision",
+    "quantity",
+    "supply",
+    "designation",
+    "manufacturer",
+    "mpn",
+    "supplier",
+    "order_identity",
+    "sourcing",
+)
 _REPORT_SLOT = "@@REPORT@@"
 _TEMPLATE = "report.typ"
 
@@ -101,6 +113,10 @@ def _bom(report: BuildReport) -> bytes:
                 row.revision,
                 row.quantity,
                 row.supply.value,
+                row.designation or "",
+                row.manufacturer or "",
+                row.mpn or "",
+                row.supplier or "",
                 row.order_identity or "",
                 row.sourcing.value,
             )

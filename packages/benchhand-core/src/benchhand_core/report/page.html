@@ -62,16 +62,30 @@ function furnishedRows() {
   return rows;
 }
 
-function analysis(a) {
-  add("h3", a.part + " " + a.load_case);
-  add("p", "Status: " + a.status + (a.code === undefined ? "" : " " + a.code));
-  if (a.displacement_mm !== undefined) add("p", "Displacement: " + a.displacement_mm + " mm (" + a.label + ")");
-  if (a.safety_factor !== undefined) add("p", "Safety factor: " + a.safety_factor + " (" + a.label + ")");
+function solve(s) {
+  if (s === undefined) {
+    add("p", "Solve: not assessed: no solver report exists for this load case.");
+    return;
+  }
+  add("p", "Solve: " + s.status + (s.code === undefined ? "" : " " + s.code));
+  if (s.displacement_mm !== undefined) add("p", "Displacement: " + s.displacement_mm + " mm (" + s.label + ")");
+  if (s.safety_factor !== undefined) add("p", "Safety factor: " + s.safety_factor + " (" + s.label + ")");
   table(
     ["Level", "Size (mm)", "Nodes", "Max displacement (mm)", "Max von Mises (MPa)"],
-    a.levels.map((l) => [l.level, l.size_mm, l.nodes, l.max_displacement_mm, l.max_von_mises_mpa]),
-    "Values per mesh level: " + a.label,
+    s.levels.map((l) => [l.level, l.size_mm, l.nodes, l.max_displacement_mm, l.max_von_mises_mpa]),
+    "Values per mesh level: " + s.label,
   );
+}
+
+function check(c) {
+  return "Check " + c.check + ": " + c.status + (c.reason === undefined ? "" : " (" + c.reason + ")") + ". " + c.message;
+}
+
+function analysis(a) {
+  add("h3", a.part + " " + a.load_case);
+  solve(a.solve);
+  add("p", check(a.strength));
+  add("p", check(a.stiffness));
 }
 
 main.replaceChildren();
@@ -88,15 +102,18 @@ add("h2", "Safety");
 add("p", "benchhand v1 records no hazards, and no release waits on a safety assessment, so this report reads: " + report.safety + ".");
 add("h2", "Bill of materials");
 table(
-  ["PN", "Rev", "Title", "Qty", "Supply", "Order identity", "Sourcing"],
-  report.bom.map((r) => [r.pn, r.revision, r.title, r.quantity, r.supply, r.order_identity, r.sourcing]),
+  ["PN", "Rev", "Title", "Qty", "Supply", "Designation", "Manufacturer", "MPN", "Supplier", "Order identity", "Sourcing"],
+  report.bom.map((r) => [
+    r.pn, r.revision, r.title, r.quantity, r.supply,
+    r.designation, r.manufacturer, r.mpn, r.supplier, r.order_identity, r.sourcing,
+  ]),
 );
 add("h2", "Customer-furnished equipment (not supplied)");
 add("p", "These parts are the customer's. Their ranges are authored and unchecked: every result is as modelled, and no check runs at either end of a range.");
 if (report.furnished.length === 0) add("p", "None.");
 else table(["PN", "Title", "Dimension", "Min", "Max", "Unit", "Basis"], furnishedRows());
 add("h2", "Static analysis");
-if (report.analyses.length === 0) add("p", "Not assessed: the build ran no static analysis.");
+if (report.analyses.length === 0) add("p", "Not assessed: no made part has a load case.");
 for (const a of report.analyses) analysis(a);
 </script>
 </body>

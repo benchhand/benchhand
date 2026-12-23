@@ -4,14 +4,17 @@
 
 // The report of one build, report/report.json in its build tree (design-v8.7 §10 Reports, §14 M4.1; bead
 // bhn-hdcaj.1). report/index.html embeds these bytes and report/report.pdf is set from them, and report/bom.csv
-// holds the bom rows. It gives the product's identity, the BOM roll-up with each row's revision, order identity and
-// sourcing status [C-30, C-10], every existing part as customer-furnished equipment with its authored ranges
-// [Q3 (c)], each static analysis with its model label [C-31], and the statement that safety is not assessed [O28].
+// holds the bom rows. It gives the product's identity, the BOM roll-up with each row's revision, its authored
+// purchasing fields, order identity and sourcing status [C-30, C-10], every existing part of the version as
+// customer-furnished equipment with its authored ranges [Q3 (c)], each expected load case with its solve and the
+// matched result of each FEA check, each value with its model label [C-31], and the statement that safety is not
+// assessed [O28].
 // Later beads add their sections: the sweep (M3.12), the requirement results and the assembly steps (M4.10).
 
 import "@typespec/json-schema";
 import "../project/part.tsp";
 import "../project/shared.tsp";
+import "../process/check-result.tsp";
 import "../solver/analysis.tsp";
 import "../store/manifest.tsp";
 
@@ -21,7 +24,7 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.dev/contracts/report/report/")
 namespace Report.Build;
 
-/** Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses is empty when the build ran no static analysis, and the report then reads "not assessed". The object is closed (design-v8.7 §10) */
+/** Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10) */
 @summary("BuildReport")
 @id("https://benchhand.dev/contracts/report/report.schema.json")
 @extension("x-version", "0.1.0")
@@ -38,16 +41,13 @@ model BuildReport {
   safety: "safety not assessed";
 
   /** The BOM roll-up: one row per part number that ships, by part number */
-  @maxItems(5000)
   bom: ReportBomRow[];
 
-  /** Every existing part the assembly places, by part number: customer-furnished, never supplied, and its ranges authored and never checked (design-v8.7 §2, Q3 (c)) */
-  @maxItems(5000)
+  /** Every existing part of the version, placed or not, by part number: customer-furnished, never supplied, and its ranges authored and never checked (design-v8.7 §2, Q3 (c)). The record caps neither the parts nor their ranges, so neither does the report */
   furnished: ReportFurnishedPart[];
 
-  /** Each static analysis of the build, one per part and load case, by part and load case. Each carries its model's label, shown next to every value (C-31) */
-  @maxItems(5000)
-  analyses: Solver.Analysis.AnalysisReport[];
+  /** Each load case the build expects, one per made part and load case, by part and load case: the solve and the matched result of each FEA check (design-v8.7 §§2, 6) */
+  analyses: ReportAnalysisCase[];
 }
 
 /** The product's identity from benchhand.toml [project]: a field it leaves out, or holds blank, is unknown and absent here (design-v8.7 §2, Product identity) */
@@ -82,10 +82,27 @@ model ReportBomRow {
 
   supply: ReportSupply;
 
-  /** What a buyer orders: the manufacturer and its mpn, else an eligible designation. Absent for a made part, and for a bought part that is ordered to its drawing or isn't orderable */
+  /** The part's authored designation, as part.toml states it, whether or not it is an order identity */
+  @minLength(1)
+  designation?: string;
+
+  /** The part's authored manufacturer */
+  @minLength(1)
+  manufacturer?: string;
+
+  /** The part's authored manufacturer part number */
+  @minLength(1)
+  mpn?: string;
+
+  /** The part's authored supplier */
+  @minLength(1)
+  supplier?: string;
+
+  /** Derived: what a buyer orders, the manufacturer and its mpn, else an eligible designation. Absent for a made part, and for a bought part that is ordered to its drawing or isn't orderable */
   @minLength(1)
   order_identity?: string;
 
+  /** Derived from the authored fields and sourcing (design-v8.7 §2, C-10) */
   sourcing: ReportSourcing;
 }
 
@@ -113,8 +130,22 @@ model ReportFurnishedPart {
   @minLength(1)
   description?: string;
 
-  @maxItems(64)
   ranges: Project.Part.PartFurnishedRange[];
+}
+
+/** One load case the build expects of a made part: how its solve went, apart from the matched result of each FEA check on it. solve is absent when no solver report exists for the case, such as when the material or the solver is missing, and the solve then reads "not assessed" */
+model ReportAnalysisCase {
+  part: Project.Shared.ProjectPartNumber;
+  load_case: Project.Part.LoadCaseId;
+
+  /** The solver's report of the case, which carries its model's label (C-31); absent when none exists */
+  solve?: Solver.Analysis.AnalysisReport;
+
+  /** The matched result of fea.strength on the case (design-v8.7 §2 Matching) */
+  strength: Process.CheckResult.CheckResult;
+
+  /** The matched result of fea.stiffness on the case */
+  stiffness: Process.CheckResult.CheckResult;
 }
 
 @@example(
@@ -131,6 +162,9 @@ model ReportFurnishedPart {
         title: "Compression limiter M4 x 8",
         quantity: 1,
         supply: "buy",
+        designation: "Compression limiter CL8000, M4 x 8, brass (E), plain (K)",
+        manufacturer: "SPIROL International Corporation",
+        mpn: "CMPL 4 X 8 EK CL8000",
         order_identity: "SPIROL International Corporation CMPL 4 X 8 EK CL8000",
         sourcing: "orderable",
       },
@@ -140,6 +174,7 @@ model ReportFurnishedPart {
         title: "Heat-set insert M10x1 x 12.7 OD 12.6",
         quantity: 1,
         supply: "buy",
+        designation: "Heat-set insert, brass, thread M10x1-6H, L 12.7, OD 12.6 (no catalogue part identified)",
         sourcing: "not orderable",
       }
     ],
@@ -174,6 +209,30 @@ model ReportFurnishedPart {
     quantity: 1,
     supply: "make",
     sourcing: "made",
+  }
+);
+
+@@example(
+  ReportAnalysisCase,
+  #{
+    part: "BEAM-0001",
+    load_case: "tip",
+    strength: #{
+      milestone: "build",
+      check: "fea.strength",
+      subject: "project",
+      status: "unknown",
+      reason: "check.not_built",
+      message: "fea.strength isn't built yet, so nothing assessed it on project",
+    },
+    stiffness: #{
+      milestone: "build",
+      check: "fea.stiffness",
+      subject: "project",
+      status: "unknown",
+      reason: "check.not_built",
+      message: "fea.stiffness isn't built yet, so nothing assessed it on project",
+    },
   }
 );
 

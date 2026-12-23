@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/report/report.schema.json",
   "title": "BuildReport",
-  "description": "Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses is empty when the build ran no static analysis, and the report then reads \"not assessed\". The object is closed (design-v8.7 §10)",
+  "description": "Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads \"not assessed\". The object is closed (design-v8.7 §10)",
   "x-status": "provisional",
   "x-version": "0.1.0",
   "type": "object",
@@ -34,25 +34,22 @@
     "bom": {
       "description": "The BOM roll-up: one row per part number that ships, by part number",
       "type": "array",
-      "maxItems": 5000,
       "items": {
         "$ref": "#/$defs/ReportBomRow"
       }
     },
     "furnished": {
-      "description": "Every existing part the assembly places, by part number: customer-furnished, never supplied, and its ranges authored and never checked (design-v8.7 §2, Q3 (c))",
+      "description": "Every existing part of the version, placed or not, by part number: customer-furnished, never supplied, and its ranges authored and never checked (design-v8.7 §2, Q3 (c)). The record caps neither the parts nor their ranges, so neither does the report",
       "type": "array",
-      "maxItems": 5000,
       "items": {
         "$ref": "#/$defs/ReportFurnishedPart"
       }
     },
     "analyses": {
-      "description": "Each static analysis of the build, one per part and load case, by part and load case. Each carries its model's label, shown next to every value (C-31)",
+      "description": "Each load case the build expects, one per made part and load case, by part and load case: the solve and the matched result of each FEA check (design-v8.7 §§2, 6)",
       "type": "array",
-      "maxItems": 5000,
       "items": {
-        "$ref": "../solver/analysis.schema.json"
+        "$ref": "#/$defs/ReportAnalysisCase"
       }
     }
   },
@@ -71,6 +68,9 @@
           "title": "Compression limiter M4 x 8",
           "quantity": 1,
           "supply": "buy",
+          "designation": "Compression limiter CL8000, M4 x 8, brass (E), plain (K)",
+          "manufacturer": "SPIROL International Corporation",
+          "mpn": "CMPL 4 X 8 EK CL8000",
           "order_identity": "SPIROL International Corporation CMPL 4 X 8 EK CL8000",
           "sourcing": "orderable"
         },
@@ -80,6 +80,7 @@
           "title": "Heat-set insert M10x1 x 12.7 OD 12.6",
           "quantity": 1,
           "supply": "buy",
+          "designation": "Heat-set insert, brass, thread M10x1-6H, L 12.7, OD 12.6 (no catalogue part identified)",
           "sourcing": "not orderable"
         }
       ],
@@ -165,12 +166,33 @@
         "supply": {
           "$ref": "#/$defs/ReportSupply"
         },
+        "designation": {
+          "description": "The part's authored designation, as part.toml states it, whether or not it is an order identity",
+          "type": "string",
+          "minLength": 1
+        },
+        "manufacturer": {
+          "description": "The part's authored manufacturer",
+          "type": "string",
+          "minLength": 1
+        },
+        "mpn": {
+          "description": "The part's authored manufacturer part number",
+          "type": "string",
+          "minLength": 1
+        },
+        "supplier": {
+          "description": "The part's authored supplier",
+          "type": "string",
+          "minLength": 1
+        },
         "order_identity": {
-          "description": "What a buyer orders: the manufacturer and its mpn, else an eligible designation. Absent for a made part, and for a bought part that is ordered to its drawing or isn't orderable",
+          "description": "Derived: what a buyer orders, the manufacturer and its mpn, else an eligible designation. Absent for a made part, and for a bought part that is ordered to its drawing or isn't orderable",
           "type": "string",
           "minLength": 1
         },
         "sourcing": {
+          "description": "Derived from the authored fields and sourcing (design-v8.7 §2, C-10)",
           "$ref": "#/$defs/ReportSourcing"
         }
       },
@@ -224,7 +246,6 @@
         },
         "ranges": {
           "type": "array",
-          "maxItems": 64,
           "items": {
             "$ref": "../project/part.schema.json#/$defs/PartFurnishedRange"
           }
@@ -235,6 +256,59 @@
           "pn": "LMP-0003",
           "title": "Upper link",
           "ranges": []
+        }
+      ]
+    },
+    "ReportAnalysisCase": {
+      "description": "One load case the build expects of a made part: how its solve went, apart from the matched result of each FEA check on it. solve is absent when no solver report exists for the case, such as when the material or the solver is missing, and the solve then reads \"not assessed\"",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "load_case",
+        "strength",
+        "stiffness"
+      ],
+      "properties": {
+        "part": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "load_case": {
+          "$ref": "../project/part.schema.json#/$defs/LoadCaseId"
+        },
+        "solve": {
+          "description": "The solver's report of the case, which carries its model's label (C-31); absent when none exists",
+          "$ref": "../solver/analysis.schema.json"
+        },
+        "strength": {
+          "description": "The matched result of fea.strength on the case (design-v8.7 §2 Matching)",
+          "$ref": "../process/check-result.schema.json"
+        },
+        "stiffness": {
+          "description": "The matched result of fea.stiffness on the case",
+          "$ref": "../process/check-result.schema.json"
+        }
+      },
+      "examples": [
+        {
+          "part": "BEAM-0001",
+          "load_case": "tip",
+          "strength": {
+            "milestone": "build",
+            "check": "fea.strength",
+            "subject": "project",
+            "status": "unknown",
+            "reason": "check.not_built",
+            "message": "fea.strength isn't built yet, so nothing assessed it on project"
+          },
+          "stiffness": {
+            "milestone": "build",
+            "check": "fea.stiffness",
+            "subject": "project",
+            "status": "unknown",
+            "reason": "check.not_built",
+            "message": "fea.stiffness isn't built yet, so nothing assessed it on project"
+          }
         }
       ]
     }

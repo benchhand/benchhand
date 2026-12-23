@@ -6,11 +6,7 @@
  */
 export type ReportSupply = "make" | "buy";
 /**
- * made: the build makes it. orderable: a bought part with an order identity. to drawing: a bought part ordered against its own drawing. not orderable: a bought part that states unresolved sourcing, or has no order identity (design-v8.7 §2, C-10)
- */
-export type ReportSourcing = "made" | "orderable" | "to drawing" | "not orderable";
-/**
- * Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed
+ * The solver's report of the case, which carries its model's label (C-31); absent when none exists
  */
 export type AnalysisReport = {
   /**
@@ -18,7 +14,7 @@ export type AnalysisReport = {
    */
   part: string;
   /**
-   * The load case's id in the part's `[[load_case]]` tables; with the part it names the checks' subject
+   * A load case id, which with the part number names its checks, as BEAM-0001/tip. Lower case, digits, _ and -, starting with a letter
    */
   load_case: string;
   /**
@@ -105,9 +101,13 @@ export type StrengthEligibility = {
    */
   kept_fraction: number;
 };
+/**
+ * made: the build makes it. orderable: a bought part with an order identity. to drawing: a bought part ordered against its own drawing. not orderable: a bought part that states unresolved sourcing, or has no order identity (design-v8.7 §2, C-10)
+ */
+export type ReportSourcing = "made" | "orderable" | "to drawing" | "not orderable";
 
 /**
- * Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses is empty when the build ran no static analysis, and the report then reads "not assessed". The object is closed (design-v8.7 §10)
+ * Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10)
  */
 export interface BuildReport {
   format: "benchhand.report/1";
@@ -122,22 +122,16 @@ export interface BuildReport {
   safety: "safety not assessed";
   /**
    * The BOM roll-up: one row per part number that ships, by part number
-   *
-   * @maxItems 5000
    */
   bom: ReportBomRow[];
   /**
-   * Every existing part the assembly places, by part number: customer-furnished, never supplied, and its ranges authored and never checked (design-v8.7 §2, Q3 (c))
-   *
-   * @maxItems 5000
+   * Every existing part of the version, placed or not, by part number: customer-furnished, never supplied, and its ranges authored and never checked (design-v8.7 §2, Q3 (c)). The record caps neither the parts nor their ranges, so neither does the report
    */
   furnished: ReportFurnishedPart[];
   /**
-   * Each static analysis of the build, one per part and load case, by part and load case. Each carries its model's label, shown next to every value (C-31)
-   *
-   * @maxItems 5000
+   * Each load case the build expects, one per made part and load case, by part and load case: the solve and the matched result of each FEA check (design-v8.7 §§2, 6)
    */
-  analyses: AnalysisReport[];
+  analyses: ReportAnalysisCase[];
 }
 /**
  * The product's identity from benchhand.toml [project]: a field it leaves out, or holds blank, is unknown and absent here (design-v8.7 §2, Product identity)
@@ -167,10 +161,29 @@ export interface ReportBomRow {
   quantity: number;
   supply: ReportSupply;
   /**
-   * What a buyer orders: the manufacturer and its mpn, else an eligible designation. Absent for a made part, and for a bought part that is ordered to its drawing or isn't orderable
+   * The part's authored designation, as part.toml states it, whether or not it is an order identity
+   */
+  designation?: string;
+  /**
+   * The part's authored manufacturer
+   */
+  manufacturer?: string;
+  /**
+   * The part's authored manufacturer part number
+   */
+  mpn?: string;
+  /**
+   * The part's authored supplier
+   */
+  supplier?: string;
+  /**
+   * Derived: what a buyer orders, the manufacturer and its mpn, else an eligible designation. Absent for a made part, and for a bought part that is ordered to its drawing or isn't orderable
    */
   order_identity?: string;
-  sourcing: ReportSourcing;
+  /**
+   * Derived from the authored fields and sourcing (design-v8.7 §2, C-10)
+   */
+  sourcing: "made" | "orderable" | "to drawing" | "not orderable";
 }
 /**
  * One existing part as customer-furnished equipment, with the ranges its part.toml [furnished] states, if any
@@ -182,9 +195,6 @@ export interface ReportFurnishedPart {
   pn: string;
   title: string;
   description?: string;
-  /**
-   * @maxItems 64
-   */
   ranges: PartFurnishedRange[];
 }
 /**
@@ -245,6 +255,22 @@ export interface PartFurnishedRange {
    * Where the range comes from, such as the customer's drawing
    */
   basis: string;
+}
+/**
+ * One load case the build expects of a made part: how its solve went, apart from the matched result of each FEA check on it. solve is absent when no solver report exists for the case, such as when the material or the solver is missing, and the solve then reads "not assessed"
+ */
+export interface ReportAnalysisCase {
+  /**
+   * A part number, such as LMP-0001
+   */
+  part: string;
+  /**
+   * A load case id, which with the part number names its checks, as BEAM-0001/tip. Lower case, digits, _ and -, starting with a letter
+   */
+  load_case: string;
+  solve?: AnalysisReport;
+  strength: CheckResult;
+  stiffness: CheckResult1;
 }
 /**
  * One mesh level of a load case
@@ -313,4 +339,180 @@ export interface AnalysisLoadCheck {
   feature: string;
   applied_n: ProjectVec3;
   resultant_n: ProjectVec3;
+}
+/**
+ * The matched result of fea.strength on the case (design-v8.7 §2 Matching)
+ */
+export interface CheckResult {
+  /**
+   * The milestone whose checks the result belongs to
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   */
+  milestone: "save" | "build" | "release";
+  /**
+   * The check id, such as mass_target or fdm.enclosure
+   */
+  check: string;
+  /**
+   * What the check ran on, such as a part number or a scene pair
+   */
+  subject: string;
+  /**
+   * A result's status: pass, fail, warn, unknown or not_applicable. An aggregate over passes and unknowns is never pass (constitution V)
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   */
+  status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
+  /**
+   * Where a limit came from: the machine's field, its calibration, or a stated generic rule
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   */
+  basis?: "machine" | "calibrated" | "generic";
+  /**
+   * The code that says why, such as wall.sampled, process.unsupported or check.not_run; required for not_applicable
+   */
+  reason?: string;
+  measured?: CheckResultMeasured;
+  /**
+   * What the report shows for this result
+   */
+  message: string;
+  /**
+   * The check's own detail for the report section
+   */
+  report?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * The scalar quantity a check establishes, with its value and unit, such as a part's mass (design-v8.3 §2 Requirements)
+ *
+ * This interface was referenced by `CheckResult`'s JSON-Schema
+ * via the `definition` "CheckResultMeasured".
+ *
+ * This interface was referenced by `CheckResult1`'s JSON-Schema
+ * via the `definition` "CheckResultMeasured".
+ */
+export interface CheckResultMeasured {
+  /**
+   * The quantity's name, as a requirement's quantity names it, such as mass
+   */
+  quantity: string;
+  value: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  unit:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+}
+/**
+ * The matched result of fea.stiffness on the case
+ */
+export interface CheckResult1 {
+  /**
+   * The milestone whose checks the result belongs to
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   */
+  milestone: "save" | "build" | "release";
+  /**
+   * The check id, such as mass_target or fdm.enclosure
+   */
+  check: string;
+  /**
+   * What the check ran on, such as a part number or a scene pair
+   */
+  subject: string;
+  /**
+   * A result's status: pass, fail, warn, unknown or not_applicable. An aggregate over passes and unknowns is never pass (constitution V)
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   */
+  status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
+  /**
+   * Where a limit came from: the machine's field, its calibration, or a stated generic rule
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   */
+  basis?: "machine" | "calibrated" | "generic";
+  /**
+   * The code that says why, such as wall.sampled, process.unsupported or check.not_run; required for not_applicable
+   */
+  reason?: string;
+  measured?: CheckResultMeasured;
+  /**
+   * What the report shows for this result
+   */
+  message: string;
+  /**
+   * The check's own detail for the report section
+   */
+  report?: {
+    [k: string]: unknown;
+  };
 }
