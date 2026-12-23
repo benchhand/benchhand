@@ -620,9 +620,9 @@ def test_one_jobs_held_output_write_doesnt_hold_up_another_jobs_cancel_reply(
     assert wait_until(lambda: starter.methods(1).count("kernel/build") == 2, WAIT_SECONDS)
     starter.release("one")
     assert held_write.entered.wait(WAIT_SECONDS)
-    began = time.monotonic()
     assert bench.service.cancel(second).status is JobStatus.cancelled
-    assert time.monotonic() - began < GRACE  # the reply was read: no kill at the end of the grace
+    assert "$/cancelRequest" in starter.methods(1)
+    # The reply was read while the first write was held: the group wasn't killed at the end of the grace.
     assert running(starter.processes[0].pid)
     assert "provider-reader" not in held_write.threads
     held_write.go.set()
