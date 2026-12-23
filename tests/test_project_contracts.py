@@ -4,7 +4,7 @@
 
 """The v8 project-file contracts against design-v8.3's own TOML examples (bead bhn-yxm1r.3, M1.3).
 
-Each TOML example of §§2, 6 and 7, except §2's operation example, which M4.8 adds, is a fixture under
+Each TOML example of §§2, 6 and 7, §2's operation example included (M4.8), is a fixture under
 tests/fixtures/project/; tomllib parses it and the generated model and the published schema both accept it. §5's
 flow-graph example and a materials, interfaces and decision file are fixtures too. v4's ``process = "fdm"`` with
 ``[process.fdm]`` gives the named ``save.invalid`` finding."""
@@ -29,6 +29,7 @@ from benchhand_contracts.models.project.machines_schema import ProjectMachines
 from benchhand_contracts.models.project.materials_schema import MaterialsFile
 from benchhand_contracts.models.project.part_schema import PartFile, PartParameterRange
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
+from benchhand_contracts.validation import schema_at
 from benchhand_core.config.lines import parse_error_position
 from benchhand_core.project.toml import parse_toml
 from pydantic import BaseModel, ValidationError
@@ -46,6 +47,7 @@ CASES: list[tuple[str, str, type[BaseModel]]] = [
     ("flow-graph.toml", "project/flow", FlowFile),
     ("requirements-req-007.toml", "project/requirements", RequirementsFile),
     ("assembly-occurrence.toml", "project/assembly", AssemblyFile),
+    ("assembly-operation.toml", "project/assembly", AssemblyFile),
     ("machines-h2d.toml", "config/machine-library", MachineLibrary),
     ("machines-h2d.toml", "project/machines", ProjectMachines),
     ("materials.toml", "project/materials", MaterialsFile),
@@ -387,3 +389,25 @@ def test_a_measured_value_without_its_quantity_value_or_unit_is_refused(field: s
     result = RESULT | {"measured": _without(RESULT["measured"], field)}
 
     assert _refusals("process/check-result", result) == [("/measured", "required", field)]
+
+
+OPERATION_SHAPES = (
+    "ProjectOperation",
+    "ProjectAcceptance",
+    "ProjectToolAccess",
+    "ProjectEdgeDistance",
+    "ProjectInsertionPath",
+    "ProjectCure",
+    "ProjectRetainingSteps",
+)
+"""The shapes project/assembly 0.2.0 adds for ADR-0021's operations (M4.8)."""
+
+
+@pytest.mark.parametrize("name", OPERATION_SHAPES)
+def test_each_operation_shape_has_an_example_of_its_own_that_its_schema_accepts(name: str) -> None:
+    """Each shape's own example, not only a whole file's, gives it conformance fixtures."""
+    schema_id = f"{CONTRACTS}project/assembly.schema.json#/$defs/{name}"
+    examples = schema_at(schema_id).get("examples", [])
+
+    assert examples
+    assert [violations(schema_id, each) for each in examples] == [[]] * len(examples)

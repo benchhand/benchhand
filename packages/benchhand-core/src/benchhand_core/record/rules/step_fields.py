@@ -2,7 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The per-kind field rules of an assembly step, read from the published record/assembly schema (ADR-0017).
+"""The per-kind field rules of an assembly step, read from a published schema (ADR-0017): record/assembly's
+`assembly_operation`, and project/assembly's `ProjectOperation`, which states the same rules (design-v8.7 §2,
+Assembly operations; M4.8).
 
 `contracts/record/assembly.tsp` owns them, and its `assembly_operation` states them as `allOf` if/then rules:
 the fields each kind requires, the fields a kind may carry only (a bench step's few), the fields a kind must not
@@ -46,14 +48,49 @@ class StepRules:
     sub_build_pattern: str  # a sub-build key: the id of the record subassembly the unit builds
 
 
-def _field(name: Any) -> str:
-    if name not in FIELDS:
-        raise StepSchemaError("assembly_operation names a field its generated model lacks")
-    return name
+class _Reader:
+    """Reads one operation definition's rules, each field name checked against ``fields``, the generated model's."""
 
+    def __init__(self, fields: frozenset[str]) -> None:
+        self.fields = fields
 
-def _fields(names: Iterable[Any]) -> tuple[str, ...]:
-    return tuple(_field(name) for name in names)
+    def field(self, name: Any) -> str:
+        if name not in self.fields:
+            raise StepSchemaError("the operation definition names a field its generated model lacks")
+        return name
+
+    def names(self, names: Iterable[Any]) -> tuple[str, ...]:
+        return tuple(self.field(name) for name in names)
+
+    def required_sets(self, node: Mapping[str, Any] | None) -> tuple[str, ...]:
+        """The fields of `{required: [...]}` or `{anyOf: [{required: [...]}, ...]}`, each one a field that counts
+        alone."""
+        if not node:
+            return ()
+        if "anyOf" in node:
+            return tuple(name for part in node["anyOf"] for name in self.names(part.get("required", ())))
+        return self.names(node.get("required", ()))
+
+    def kind_rule(
+        self, rules: dict[str, dict[str, Any]], kinds: tuple[str, ...], then: Mapping[str, Any]
+    ) -> None:
+        for kind in kinds:
+            mine = rules.setdefault(kind, {"required": [], "forbids": []})
+            mine["required"].extend(self.names(then.get("required", ())))
+            mine["forbids"].extend(self.required_sets(then.get("not")))
+            if "propertyNames" in then:
+                mine["only"] = frozenset(self.names(then["propertyNames"]["enum"]))
+
+    def gate(
+        self, gated: dict[str, frozenset[str]], condition: Mapping[str, Any], then: Mapping[str, Any]
+    ) -> None:
+        """A rule `if <fields present> then <kind in ...>`: those fields only on those kinds. A rule whose `then`
+        asks more than the kind (the path rule, which also requires direction) is the normalizer's own check."""
+        kinds = _kinds(then)
+        if not kinds or set(then) != {"properties"} or set(then["properties"]) != {"kind"}:
+            return
+        for name in self.required_sets(condition):
+            gated[name] = frozenset(kinds)
 
 
 def _kinds(node: Mapping[str, Any]) -> tuple[str, ...]:
@@ -64,59 +101,44 @@ def _kinds(node: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(kind.get("enum", ()))
 
 
-def _required_sets(node: Mapping[str, Any] | None) -> tuple[str, ...]:
-    """The fields of `{required: [...]}` or `{anyOf: [{required: [...]}, ...]}`, each one a field that counts alone."""
-    if not node:
-        return ()
-    if "anyOf" in node:
-        return tuple(name for part in node["anyOf"] for name in _fields(part.get("required", ())))
-    return _fields(node.get("required", ()))
-
-
-def _kind_rule(rules: dict[str, dict[str, Any]], kinds: tuple[str, ...], then: Mapping[str, Any]) -> None:
-    for kind in kinds:
-        mine = rules.setdefault(kind, {"required": [], "forbids": []})
-        mine["required"].extend(_fields(then.get("required", ())))
-        mine["forbids"].extend(_required_sets(then.get("not")))
-        if "propertyNames" in then:
-            mine["only"] = frozenset(_fields(then["propertyNames"]["enum"]))
-
-
-def _gate(gated: dict[str, frozenset[str]], condition: Mapping[str, Any], then: Mapping[str, Any]) -> None:
-    """A rule `if <fields present> then <kind in ...>`: those fields only on those kinds. A rule whose `then` asks
-    more than the kind (the path rule, which also requires direction) is the normalizer's own check."""
-    kinds = _kinds(then)
-    if not kinds or set(then) != {"properties"} or set(then["properties"]) != {"kind"}:
-        return
-    for name in _required_sets(condition):
-        gated[name] = frozenset(kinds)
-
-
-def _resolved(document: Mapping[str, Any], node: Mapping[str, Any]) -> Mapping[str, Any]:
-    """`node`, or the definition of the document its local `$ref` names."""
+def _resolved(
+    document: Mapping[str, Any], node: Mapping[str, Any], neighbours: Mapping[str, Mapping[str, Any]]
+) -> Mapping[str, Any]:
+    """`node`, or the definition its `$ref` names: one of `document`'s, or of a neighbour schema by file name."""
     ref = node.get("$ref")
     if ref is None:
         return node
-    if not isinstance(ref, str) or not ref.startswith("#/$defs/"):
-        raise StepSchemaError("assembly_operation refers outside its schema's definitions")
-    return document["$defs"][ref.removeprefix("#/$defs/")]
+    name, _, fragment = ref.partition("#/$defs/") if isinstance(ref, str) else ("", "", "")
+    holder = document if name == "" else neighbours.get(name)
+    if not fragment or holder is None:
+        raise StepSchemaError("the operation definition refers outside the schemas it is read with")
+    return holder["$defs"][fragment]
 
 
-def read(document: Mapping[str, Any]) -> StepRules:
-    """The StepRules of a record/assembly schema document's assembly_operation definition."""
-    operation = document["$defs"]["assembly_operation"]
+def read(
+    document: Mapping[str, Any],
+    definition: str = "assembly_operation",
+    fields: frozenset[str] = FIELDS,
+    neighbours: Mapping[str, Mapping[str, Any]] | None = None,
+) -> StepRules:
+    """The StepRules of a schema document's operation definition: record/assembly's assembly_operation by default,
+    or project/assembly's ProjectOperation, whose generated model's fields are ``fields``. ``neighbours`` are the
+    schemas, by file name, that its sub_build may refer to."""
+    reader = _Reader(fields)
+    operation = document["$defs"][definition]
     rules: dict[str, dict[str, Any]] = {}
     gated: dict[str, frozenset[str]] = {}
     for rule in operation.get("allOf", ()):
         condition, then = rule.get("if", {}), rule.get("then", {})
         kinds = _kinds(condition)
         if kinds:
-            _kind_rule(rules, kinds, then)
+            reader.kind_rule(rules, kinds, then)
         else:
-            _gate(gated, condition, then)
-    pattern = _resolved(document, operation["properties"][_field("sub_build")]).get("pattern")
+            reader.gate(gated, condition, then)
+    sub_build = operation["properties"][reader.field("sub_build")]
+    pattern = _resolved(document, sub_build, neighbours or {}).get("pattern")
     if not isinstance(pattern, str):
-        raise StepSchemaError("assembly_operation's sub_build has no pattern")
+        raise StepSchemaError("the operation definition's sub_build has no pattern")
     return StepRules(
         required=types.MappingProxyType({kind: tuple(mine["required"]) for kind, mine in rules.items()}),
         only=types.MappingProxyType({kind: mine["only"] for kind, mine in rules.items() if "only" in mine}),

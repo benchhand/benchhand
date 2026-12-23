@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import math
+import re
 import types
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any, TypeGuard
 
 from benchhand_contracts.quantity import unit_entry
@@ -21,6 +22,7 @@ from benchhand_core.record.rules.assembly import (
     too_large,
 )
 from benchhand_core.record.rules.step_fields import RULES as STEP_RULES
+from benchhand_core.record.rules.step_fields import StepRules
 from benchhand_core.record.rules.steps.model import (
     ACCEPTANCE,
     CURE_FIELDS,
@@ -31,8 +33,6 @@ from benchhand_core.record.rules.steps.model import (
     KINDS,
     OPEN_STATUS,
     PATH_ALIGNMENT,
-    REQUIRED,
-    SUB_BUILD_ID,
     AssemblyOperation,
     Operations,
     OperationsError,
@@ -97,7 +97,7 @@ def from_record(record: Record) -> Operations:
 def _items(data: Any, where: str) -> tuple[AssemblyOperation, ...]:
     if not isinstance(data, list):
         raise OperationsError(f"{where} must be a list, or an unknown fact with its reason")
-    items = tuple(_operation(raw, index, f"{where}/{index}") for index, raw in enumerate(data))
+    items = tuple(normalize_step(raw, index, f"{where}/{index}") for index, raw in enumerate(data))
     counts = Counter(item.id for item in items)
     duplicates = sorted(ident for ident, count in counts.items() if count > 1)
     if duplicates:
@@ -224,41 +224,41 @@ def _tools(raw: Mapping[str, Any], where: str) -> tuple[Tool, ...]:
     return tuple(tools)
 
 
-def _kind(raw: Any, where: str) -> str:
+def _kind(raw: Any, where: str, rules: StepRules) -> str:
     """The step's kind, once it has every field the kind requires."""
     if not isinstance(raw, Mapping):
         raise OperationsError(f"{where} must be a mapping")
     kind = raw.get("kind")
     if kind not in KINDS:
         raise OperationsError(f"{where}/kind must be one of {', '.join(KINDS)}")
-    missing = [key for key in REQUIRED.get(kind, ()) if key not in raw]
+    missing = [key for key in rules.required.get(kind, ()) if key not in raw]
     if missing:
         raise OperationsError(f"{where}: a {kind} operation needs {', '.join(missing)}")
     return kind
 
 
-def _sub_build(raw: Mapping[str, Any], where: str) -> str | None:
+def _sub_build(raw: Mapping[str, Any], where: str, rules: StepRules) -> str | None:
     """The step's sub-build key, `^[a-z][a-z0-9_-]*$` (FR-023), or None for a step of the main build."""
     if "sub_build" not in raw:
         return None
     value = raw["sub_build"]
-    if not isinstance(value, str) or SUB_BUILD_ID.fullmatch(value) is None:
+    if not isinstance(value, str) or re.fullmatch(rules.sub_build_pattern, value) is None:
         raise OperationsError(f"{where}/sub_build must be a sub-build id: lower case letters, digits, - or _")
     return value
 
 
-def _kind_fields(raw: Mapping[str, Any], kind: str, where: str) -> str | None:
+def _kind_fields(raw: Mapping[str, Any], kind: str, where: str, rules: StepRules) -> str | None:
     """The step's sub-build key, once the step carries only fields record/assembly's schema allows its kind
     (step_fields.RULES): a bench step its own few (FR-021), no place step a joint fact or `closes` (FR-016), and a
     field that only some kinds carry (`retained_by`, `fixture`, `orientation`, the hold fields) on one of those."""
-    only = STEP_RULES.only.get(kind)
+    only = rules.only.get(kind)
     if only is not None and not set(raw) <= only:
         raise OperationsError(f"{where}: a {kind} step carries only {', '.join(sorted(only))}")
-    forbidden = [key for key in STEP_RULES.forbids.get(kind, ()) if key in raw]
-    forbidden += [key for key, kinds in STEP_RULES.gated.items() if key in raw and kind not in kinds]
+    forbidden = [key for key in rules.forbids.get(kind, ()) if key in raw]
+    forbidden += [key for key, kinds in rules.gated.items() if key in raw and kind not in kinds]
     if forbidden:
         raise OperationsError(f"{where}/{forbidden[0]}: a {kind} step has no {forbidden[0]}")
-    return _sub_build(raw, where)
+    return _sub_build(raw, where, rules)
 
 
 def _quantity_fact(value: Any, dimension: str, where: str) -> Mapping[str, Any]:
@@ -268,9 +268,8 @@ def _quantity_fact(value: Any, dimension: str, where: str) -> Mapping[str, Any]:
     hold's `positive_time` leaves it unknown."""
     if not isinstance(value, Mapping):
         raise OperationsError(f"{where} must be a fact")
+    _ordered(value, where)
     status = value.get("status")
-    if status == "known" and (refused := _reversed(value.get("value"), where)) is not None:
-        raise OperationsError(refused.message, refused.code)
     if status not in OPEN_STATUS and (status != "known" or _least(value.get("value"), dimension) is None):
         raise OperationsError(
             f"{where} must be an open fact or a known {dimension} quantity in a listed unit"
@@ -327,7 +326,43 @@ def cure_sourced(fact: Any) -> bool:
     sources = fact.get("sources")
     if not isinstance(sources, list):
         return False
-    return any(isinstance(source, Mapping) and source.get("kind") in CURE_SOURCES for source in sources)
+    return any(
+        isinstance(source, Mapping) and isinstance(source.get("kind"), str) and source["kind"] in CURE_SOURCES
+        for source in sources
+    )
+
+
+def _quantity_facts(raw: Mapping[str, Any]) -> Iterator[tuple[str, Any]]:
+    """Every quantity fact a step carries, by its path below the step: its engagement, torque and hold duration, its
+    edge distance's distance, its cure's time and temperature, and each tool's reach. A holder that isn't a mapping
+    or a list holds none; the schema refuses it."""
+    for key in ("engagement", "torque", "duration"):
+        if key in raw:
+            yield key, raw[key]
+    for outer, inner in (("edge_distance", "distance"), ("cure", "time"), ("cure", "temperature")):
+        held = raw.get(outer)
+        if isinstance(held, Mapping) and inner in held:
+            yield f"{outer}/{inner}", held[inner]
+    access = raw.get("tool_access")
+    for number, entry in enumerate(access if isinstance(access, list) else ()):
+        if isinstance(entry, Mapping) and "reach" in entry:
+            yield f"tool_access/{number}/reach", entry["reach"]
+
+
+def _ordered(fact: Any, where: str) -> None:
+    """OperationsError, the shared reader's `intent.schema`, for a known fact whose value is a reversed interval:
+    quantity.tsp states `lower <= upper`, which its JSON Schema can't."""
+    if isinstance(fact, Mapping) and fact.get("status") == "known":
+        refused = _reversed(fact.get("value"), where)
+        if refused is not None:
+            raise OperationsError(refused.message, refused.code)
+
+
+def _intervals(raw: Mapping[str, Any], where: str) -> None:
+    """OperationsError naming the first quantity fact of the step, in `_quantity_facts`' order, whose interval is
+    reversed."""
+    for path, fact in _quantity_facts(raw):
+        _ordered(fact, f"{where}/{path}")
 
 
 def _reversed(value: Any, where: str) -> Unknown | None:
@@ -369,17 +404,25 @@ def positive_time(fact: Any) -> bool:
     return least is not None and least > 0.0
 
 
-def _operation(entry: Any, index: int, where: str) -> AssemblyOperation:
-    """One step (assembly_operations.py:288). `raw` is a shallow copy of `entry` behind a read-only proxy, as
-    at the pin (:334), so any Mapping is read as it is. The fields are read in the prototype's order, so a step
-    with several faults names the same one first; the fields 1.2.0 added are read after the pin's."""
-    kind = _kind(entry, where)
+def normalize_step(
+    entry: Any, index: int, where: str, rules: StepRules = STEP_RULES, *, intervals: bool = False
+) -> AssemblyOperation:
+    """One step (assembly_operations.py:288), judged by ``rules``: record/assembly's by default, or another contract's
+    that states the same per-kind rules, project/assembly's ``ProjectOperation`` (M4.8). OperationsError, naming the
+    first fault, for a step that breaks them. With ``intervals``, every quantity fact of the step is held to
+    `lower <= upper` (`_intervals`), as the project's ``assembly_operations`` asks; a record's step holds its hold
+    figures to it, and its joint readers leave a reversed joint fact unknown (`evidence/joints.py`). `raw` is a
+    shallow copy of `entry` behind a read-only proxy, as at the pin (:334), so any Mapping is read as it is. The fields are read in the prototype's order, so a step with several
+    faults names the same one first; the fields 1.2.0 added are read after the pin's."""
+    kind = _kind(entry, where, rules)
     raw: dict[str, Any] = dict(entry)
     acceptance, features = _acceptance(raw, where)
     tools = _tools(raw, where)
     if "edge_distance" in raw and kind not in JOINING:
         raise OperationsError(f"{where}/edge_distance: a {kind} operation makes no joint")
-    sub_build = _kind_fields(raw, kind, where)
+    sub_build = _kind_fields(raw, kind, where, rules)
+    if intervals:
+        _intervals(raw, where)
     direction = None if raw.get("direction") is None else _vector(raw["direction"], f"{where}/direction")
     return AssemblyOperation(
         id=_text(raw.get("id"), f"{where}/id"),

@@ -137,6 +137,11 @@ direction: right
   label: "quantity\n(common/quantity)"
   link: "../../common/quantity/quantity.svg"
 }
+"stub__project_assembly__ProjectEdgeDistance__criterion": {
+  class: stub
+  label: "ProjectEdgeDistance.criterion\n(project/assembly)"
+  link: "../../project/assembly/projectoperation.svg"
+}
 "stub__record_assembly__assembly_operation__edge_distance__criterion": {
   class: stub
   label: "assembly_operation.edge_distance.criterion\n(record/assembly)"
@@ -202,6 +207,7 @@ direction: right
 "record_common__fact_unknown" -> "aggregate__record_common__finding"."record_common__finding__measured": { class: inheritance }
 "aggregate__record_common__finding"."record_common__criterion" -> "aggregate__record_common__finding"."record_common__criterion_or_unknown": { class: inheritance }
 "record_common__fact_unknown" -> "aggregate__record_common__finding"."record_common__criterion_or_unknown": { class: inheritance }
+"stub__project_assembly__ProjectEdgeDistance__criterion" -> "aggregate__record_common__finding"."record_common__criterion": { class: inheritance }
 "stub__record_assembly__assembly_operation__edge_distance__criterion" -> "aggregate__record_common__finding"."record_common__criterion": { class: inheritance }
 "record_common__fact_unknown" -> "stub__record_common__fact": { class: inheritance }
 "record_common__fact_unknown" -> "stub__record_common__texts_fact": { class: inheritance }

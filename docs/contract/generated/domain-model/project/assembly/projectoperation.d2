@@ -1,0 +1,121 @@
+...@../../classes
+direction: right
+
+"aggregate__project_assembly__ProjectOperation": {
+  class: aggregate
+  label: "ProjectOperation"
+  "project_assembly__ProjectOperation": {
+    class: owned
+    label: "ProjectOperation  «type»"
+    shape: sql_table
+    "id": "ProjectEntityId" { constraint: "req" }
+    "kind": "ProjectOperationKind" { constraint: "req" }
+    "part": "ProjectPartRef or ProjectEntityId" { constraint: "req" }
+    "sub_build": "ProjectEntityId"
+    "into": "ProjectPartRef"
+    "interface": "ProjectInterfaceId"
+    "direction": "ProjectVec3"
+    "acceptance": "ProjectAcceptance"
+    "tools": "text[]"
+    "consumables": "text[]"
+    "verify_joint": "ProjectEntityId"
+    "predecessors": "ProjectEntityId[1..*]"
+    "closes": "ProjectPartRef[1..*]"
+    "tool_access": "ProjectToolAccess[1..*]"
+    "engagement": "quantity_fact"
+    "torque": "quantity_fact"
+    "retention": "text_fact"
+    "service_access": "text_fact"
+    "edge_distance": "ProjectEdgeDistance"
+    "path": "ProjectInsertionPath"
+    "inspection": "string"
+    "retained_by": "ProjectRetainingSteps or fact_open"
+    "instructions": "nonblank_text[1..*]"
+    "duration": "quantity_fact"
+    "fixture": "text"
+    "orientation": "ProjectVec3"
+    "cure": "ProjectCure"
+  }
+  "project_assembly__ProjectAcceptance": {
+    class: owned
+    label: "ProjectAcceptance  «type»"
+    shape: sql_table
+    "kind": "enum" { constraint: "req" }
+    "features": "ProjectFeatureName[1..2]" { constraint: "req" }
+  }
+  "project_assembly__ProjectToolAccess": {
+    class: owned
+    label: "ProjectToolAccess  «type»"
+    shape: sql_table
+    "tool": "string" { constraint: "req" }
+    "capability": "profile_id"
+    "approach": "ProjectVec3"
+    "reach": "quantity_fact"
+    "envelope": "text_fact"
+    "envelope_part": "ProjectPartNumber"
+  }
+  "project_assembly__ProjectEdgeDistance": {
+    class: owned
+    label: "ProjectEdgeDistance  «type»"
+    shape: sql_table
+    "criterion": "criterion" { constraint: "req" }
+    "distance": "quantity_fact" { constraint: "req" }
+  }
+  "project_assembly__ProjectEdgeDistance__criterion": {
+    class: owned
+    label: "ProjectEdgeDistance.criterion  «type»"
+    shape: sql_table
+    "property": "const edge_distance" { constraint: "req" }
+    "operator": "enum >=|between" { constraint: "req" }
+    "units": "enum mm|um|m" { constraint: "req" }
+  }
+  "project_assembly__ProjectInsertionPath": {
+    class: owned
+    label: "ProjectInsertionPath  «type»"
+    shape: sql_table
+    "start": "ProjectVec3" { constraint: "req" }
+    "via": "ProjectVec3[1..*]"
+  }
+  "project_assembly__ProjectCure": {
+    class: owned
+    label: "ProjectCure  «type»"
+    shape: sql_table
+    "time": "quantity_fact" { constraint: "req" }
+    "temperature": "quantity_fact"
+  }
+}
+"stub__record_common__criterion": {
+  class: stub
+  label: "criterion\n(record/common)"
+  link: "../../record/common/finding.svg"
+}
+"stub__record_common__fact_open": {
+  class: stub
+  label: "fact_open\n(record/common)"
+  link: "../../record/common/fact.svg"
+}
+"stub__record_common__quantity_fact": {
+  class: stub
+  label: "quantity_fact\n(record/common)"
+  link: "../../record/common/fact.svg"
+}
+"stub__record_common__text_fact": {
+  class: stub
+  label: "text_fact\n(record/common)"
+  link: "../../record/common/fact.svg"
+}
+
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectEdgeDistance__criterion" -> "stub__record_common__criterion": { class: inheritance }
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectOperation"."acceptance" -> "aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectAcceptance": "acceptance [0..1]" { class: composition }
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectToolAccess"."reach" -> "stub__record_common__quantity_fact": "reach [0..1]" { class: association }
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectToolAccess"."envelope" -> "stub__record_common__text_fact": "envelope [0..1]" { class: association }
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectOperation"."tool_access" -> "aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectToolAccess": "tool_access [0..*]" { class: composition }
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectOperation" -> "stub__record_common__quantity_fact": "engagement, torque, duration [0..1]" { class: association }
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectOperation" -> "stub__record_common__text_fact": "retention, service_access [0..1]" { class: association }
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectEdgeDistance"."criterion" -> "aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectEdgeDistance__criterion": "criterion [1]" { class: composition }
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectEdgeDistance"."distance" -> "stub__record_common__quantity_fact": "distance [1]" { class: association }
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectOperation"."edge_distance" -> "aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectEdgeDistance": "edge_distance [0..1]" { class: composition }
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectOperation"."path" -> "aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectInsertionPath": "path [0..1]" { class: composition }
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectOperation"."retained_by" -> "stub__record_common__fact_open": "retained_by [0..1]" { class: association }
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectCure" -> "stub__record_common__quantity_fact": "time [1]\ntemperature [0..1]" { class: association }
+"aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectOperation"."cure" -> "aggregate__project_assembly__ProjectOperation"."project_assembly__ProjectCure": "cure [0..1]" { class: composition }

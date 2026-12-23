@@ -15,7 +15,14 @@ Three things can't be one document per key and are refused with ``save.invalid``
 - a top-level name that two files define when it isn't a table of entries in each: a table in one and a value in
   the other, or an unknown table in both (one file would say the same name twice, which is a TOML parse error);
 - a cycle through ``parent`` or ``sub``: a subassembly nested in itself, whether by its own ``parent`` chain or by
-  an occurrence that places it below itself.
+  an occurrence that places it below itself;
+- an operation id that two ``[[operation]]`` tables give, in one file or in two.
+
+``[[operation]]`` is an array of tables, not a keyed table, because its order is the assembly sequence (design-v8.7
+§2, Assembly operations; M4.8). A subassembly file holds its own steps, and a unit is built before it is installed,
+so the sequence (:func:`in_sequence`) takes the operations of each ``assembly/<sub>.toml`` in name order, then those of
+``assembly.toml``: a sub-build in its own file comes before the top's step that installs its unit. The merged
+document's ``operation`` holds them in that order.
 
 A reference to an id that no file defines is representable but wrong, so it is the references check's finding
 (M2.7), not this loader's. A file that is only schema-wrong keeps everything it parsed in the merged document, as a
@@ -31,6 +38,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -48,11 +56,20 @@ from benchhand_core.storage.inside import PathOutsideRootError, inside
 
 ASSEMBLY_FILE = "assembly.toml"
 ASSEMBLY_DIR = "assembly"
+OPERATIONS = "operation"
+"""The array of tables of an assembly file whose order is the assembly sequence."""
 TABLES = {"subassembly": "subassembly", "occurrence": "occurrence", "joint": "joint", "kit": "kit line"}
 """The keyed tables of an assembly file, each with how a finding names one of its entries."""
 MAX_SPLIT_ENTRIES = 1024
 """The most entries of ``assembly/`` the loader lists, whatever their names, before it refuses the folder."""
 _SPLIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.toml\Z")
+
+
+def in_sequence(paths: Iterable[str]) -> list[str]:
+    """The assembly files ``paths`` in the order of the assembly sequence: each ``assembly/<sub>.toml`` in name
+    order, then ``assembly.toml``. The loader, the ``assembly_operations`` check and the entity ``order`` read the
+    steps in this order."""
+    return sorted(paths, key=lambda path: (path == ASSEMBLY_FILE, path))
 
 
 def is_assembly_file(relative: str) -> bool:
@@ -81,7 +98,7 @@ class _Source:
     document: dict[str, Any]
     _positions: dict[KeyPath, Position] | None = None
 
-    def place(self, *keys: str) -> Place:
+    def place(self, *keys: str | int) -> Place:
         if self._positions is None:
             # A document nested past the cap isn't indexed: the index of a deep header is quadratic in its depth.
             deep = depth_over(self.document, MAX_DEPTH) > MAX_DEPTH
@@ -107,6 +124,7 @@ def load_assembly(root: Path) -> Loaded[AssemblyFile]:
         return _unrepresentable(sources, (_too_large_folder(),))
     merged, repeats = _merge(sources)
     findings.extend(repeats)
+    findings.extend(_repeated_operations(sources))
     findings.extend(_cycles(sources, merged))
     documents = {source.path: source.document for source in sources}
     if any(finding.code != RECORD_SCHEMA for finding in findings):
@@ -248,6 +266,13 @@ def _merge(sources: list[_Source]) -> tuple[dict[str, Any], list[Finding]]:
             owners.setdefault(name, []).append(source)
             if name in TABLES and isinstance(value, dict):
                 _union(merged.setdefault(name, {}), name, value, source, seen)
+    steps = {
+        source.path: tables
+        for source in sources
+        if isinstance(tables := source.document.get(OPERATIONS), list)
+    }
+    if steps:
+        merged[OPERATIONS] = [table for path in in_sequence(steps) for table in steps[path]]
     for source in sources:
         for name, value in source.document.items():
             merged.setdefault(name, value)
@@ -281,8 +306,29 @@ def _union(
 
 
 def _keyed_in_each(name: str, holders: list[_Source]) -> bool:
-    """Whether ``name`` is a keyed table of entries in each of ``holders``, which the union merges."""
+    """Whether ``name`` is a keyed table of entries in each of ``holders``, which the union merges, or the
+    ``[[operation]]`` array in each, which the merge joins in the order of the sequence."""
+    if name == OPERATIONS:
+        return all(isinstance(holder.document[name], list) for holder in holders)
     return name in TABLES and all(isinstance(holder.document[name], dict) for holder in holders)
+
+
+def _repeated_operations(sources: list[_Source]) -> list[Finding]:
+    """A finding at each ``[[operation]]`` table whose string ``id`` another one gives too, in its file or another:
+    an operation is one document per id."""
+    places: dict[str, list[Place]] = {}
+    for source in sources:
+        tables = source.document.get(OPERATIONS)
+        for index, table in enumerate(tables if isinstance(tables, list) else ()):
+            step = table.get("id") if isinstance(table, dict) else None
+            if isinstance(step, str):
+                places.setdefault(step, []).append(source.place(OPERATIONS, index, "id"))
+    found: list[Finding] = []
+    for step, where in places.items():
+        if len(where) > 1:
+            message = f"operation {step} is defined at {' and at '.join(str(place) for place in where)}"
+            found.extend(_at(place, message, step) for place in where)
+    return found
 
 
 def _collision_findings(name: str, holders: list[_Source]) -> list[Finding]:

@@ -1,0 +1,21 @@
+# LMP-0009: see ../../MAPPING.md for where each field comes from.
+title = "Bushing SPIROL CMPL 4 X 6 EK CL8100"
+supply = "buy"
+material = "brass-c36000"
+finish = "Plain"
+mass_target_g = 1.9
+manufacturer = "SPIROL International Corporation"
+mpn = "CMPL 4 X 6 EK CL8100"
+# No supplier: the reference selects none (supplier: null), and SPIROL is the manufacturer, not a supplier.
+designation = "Headed compression limiter CL8100, M4 x 6, brass (E), plain (K)"
+model = "model.py"
+
+[parameters]
+origin = [360.0, 0.0, 40.0]  # J-003 origin
+axis = [0.0, -1.0, 0.0]  # head -> body end
+head_offset = -2.5  # head underside along `axis` from the origin: the counterbore floor
+length = 6.0  # body L, +0/-0.15 on OAL = L + T
+bore_d = 5.10  # A 5.05/5.15 mid-limit
+knurl_d = 7.97  # C nominal; always larger than the 7.81 maximum hole
+head_d = 9.475  # H 9.35/9.60 mid-limit
+head_t = 1.0  # T ref

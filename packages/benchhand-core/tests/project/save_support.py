@@ -84,16 +84,21 @@ class World:
         return PlanSite(store, state, opened.folder, opened.project_path)
 
 
-def world(tmp_path: Path, *, subfolder: str | None = None, lamp: bool = False) -> World:
+def world(
+    tmp_path: Path, *, subfolder: str | None = None, lamp: bool = False, source: Path | None = None
+) -> World:
     """A repository at ``tmp_path/repo`` with a README outside the project and the bracket project (or the lamp,
-    with ``lamp``) at its root, or at ``subfolder``, opened once and committed on ``main``."""
+    with ``lamp``, or a copy of the project folder ``source``) at its root, or at ``subfolder``, opened once and
+    committed on ``main``."""
     root = tmp_path / "repo"
     root.mkdir()
     git(root, "init", "-q", "-b", "main")
     (root / "README.txt").write_text("outside the project\n")
     folder = root if subfolder is None else root / subfolder
-    if lamp:
-        shutil.copytree(LAMP_FDM, folder, dirs_exist_ok=True)
+    if lamp or source is not None:
+        shutil.copytree(
+            source or LAMP_FDM, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__")
+        )
     else:
         for path, text in BRACKET.items():
             (folder / path).parent.mkdir(parents=True, exist_ok=True)

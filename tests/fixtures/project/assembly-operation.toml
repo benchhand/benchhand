@@ -1,0 +1,10 @@
+# design-v8.7 §2, Assembly operations: the first step of lamp/assembly.yaml:177-183, plus an instructions line
+[[operation]]
+id = "heat_set_base_bushing"
+kind = "heat_set"
+part = "LMP-0008"
+into = "LMP-0001"
+interface = "IF-001"
+direction = [0, 0, -1]
+acceptance = { kind = "flush", features = ["top_end", "boss_top_face"] }
+instructions = ["Press the bushing in with the iron at the insert's temperature until it sits flush"]

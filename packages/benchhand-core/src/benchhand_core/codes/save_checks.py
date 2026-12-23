@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The finding codes of save checks: schema, references and assembly_lint over a project's files (design-v8.7 §2, M2.7)."""
+"""The finding codes of save checks: schema, references and assembly_lint over a project's files (design-v8.7 §2, M2.7),
+and assembly_operations over its assembly steps (M4.8)."""
 
 from __future__ import annotations
 
@@ -16,6 +17,14 @@ CODES: Mapping[str, str] = {
     "interface.end_unknown": "an interface end names no part of the project and no occurrence of one",
     "joint.mount_not_fixed": "a joint that isn't fixed declares a mount",
     "joint.mount_point_missing": "a joint's mount names no point",
+    "operation.fields": "an assembly step breaks its kind's field rules: a field it needs is missing, one it can't carry is there, or a value has the wrong shape",
+    "operation.input_invalid": "the assembly isn't one readable document, so its operations aren't judged",
+    "operation.part_unread": "an assembly step's part has a part.toml that states no supply of make, buy or existing, so whether it is existing isn't known",
+    "operation.placements_unknown": "an assembly step names a part number with an occurrence in a subassembly whose instances can't be counted, since a container on its way to the top names no subassembly, so whether the assembly places it once isn't known",
+    "operation.reference_ambiguous": "an assembly step names a part number that the assembly places more than once, so which occurrence it acts on isn't known",
+    "operation.reference_unknown": "an assembly step's part, receiver or closed part names no occurrence of a part, or no subassembly, of the project",
+    "operation.role_unknown": "a place step without retained_by places a part whose role isn't known, since the assembly or a part record it names doesn't load",
+    "operation.unit_not_installing": "an assembly step of a kind that installs no unit names a sub-build's unit as its part",
     "parameters.bad_range": "a parameter's min is above its max",
     "parameters.out_of_range": "a parameter's value is above its max or below its min",
     "parameters.unrepresentable": "a parameter's value, min or max is a number that no float holds, so its range isn't checked",

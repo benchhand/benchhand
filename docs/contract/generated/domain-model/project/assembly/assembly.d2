@@ -12,6 +12,7 @@ direction: right
     "occurrence": "ProjectOccurrence by key"
     "joint": "ProjectJoint by key"
     "kit": "ProjectKitLine by key"
+    "operation": "ProjectOperation[]"
   }
   "project_assembly__ProjectSubassembly": {
     class: owned
@@ -60,6 +61,11 @@ direction: right
     "note": "string"
   }
 }
+"stub__project_assembly__ProjectOperation": {
+  class: stub
+  label: "ProjectOperation"
+  link: "./projectoperation.svg"
+}
 "stub__project_shared__ProjectRotation": {
   class: stub
   label: "ProjectRotation\n(project/shared)"
@@ -72,3 +78,4 @@ direction: right
 "aggregate__project_assembly"."project_assembly__ProjectJoint"."mount" -> "aggregate__project_assembly"."project_assembly__ProjectMount": "mount [0..1]" { class: composition }
 "aggregate__project_assembly"."project_assembly"."joint" -> "aggregate__project_assembly"."project_assembly__ProjectJoint": "joint [0..*]" { class: composition }
 "aggregate__project_assembly"."project_assembly"."kit" -> "aggregate__project_assembly"."project_assembly__ProjectKitLine": "kit [0..*]" { class: composition }
+"aggregate__project_assembly"."project_assembly"."operation" -> "stub__project_assembly__ProjectOperation": "operation [0..*]" { class: composition }

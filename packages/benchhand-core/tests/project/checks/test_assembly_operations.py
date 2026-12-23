@@ -1,0 +1,713 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``assembly_operations`` save check over ``[[operation]]`` steps in TOML (design-v8.7 §14, M4.8; ADR-0021).
+
+The lamp cases edit a copy of ``lamp-fdm-steps``, whose four steps pass, and run the checks through
+``check_project``, the path a save takes. The kind cases write one step into a project that holds only the parts the
+step names. The field and normalisation cases of ``record/test_assembly_steps.py`` run here on TOML."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+import tomlkit
+from benchhand_contracts import violations
+from benchhand_core.project.assembly import load_assembly
+from benchhand_core.project.checks.operations import RULES
+from benchhand_core.project.toml import parse_toml
+from benchhand_core.record.rules.steps.normalize import normalize_step
+
+from .support import edit, findings, save_checks
+
+FIXTURES = Path(__file__).resolve().parents[5] / "tests" / "fixtures"
+OPERATION = "https://benchhand.dev/contracts/project/assembly.schema.json#/$defs/ProjectOperation"
+FLOW = '[save]\nchecks = ["schema", "references", "assembly_lint", "assembly_operations"]\n'
+OPEN = {"status": "unknown", "reason": "not designed yet"}
+ASSEMBLY = "assembly.toml"
+HELD = (
+    'retained_by = { status = "unknown", reason = "the head pin and rings that hold the head on the upper link '
+    "aren't in lamp-fdm\" }\n"
+)
+"""lamp-fdm-steps' retained_by of place_head, an open fact."""
+
+# One step of each kind with only the fields it requires, on the lamp's parts: LMP-0009 into the head LMP-0004.
+JOINT = {
+    "into": "LMP-0004",
+    "direction": [0, -1, 0],
+    "acceptance": {"kind": "seated", "features": ["a", "b"]},
+}
+KINDS: dict[str, dict[str, Any]] = {
+    "press_fit": {**JOINT, "interface": "IF-003"},
+    "heat_set": {**JOINT, "interface": "IF-003"},
+    "retaining_ring": {**JOINT, "interface": "IF-003"},
+    "insert": JOINT,
+    "fasten": JOINT,
+    "join": JOINT,
+    "close": {"into": "LMP-0004", "closes": ["LMP-0010"]},
+    "adjust": {"acceptance": {"kind": "adjusted", "features": ["tilt"]}},
+    "inspect": {"acceptance": {"kind": "inspected", "features": ["tilt"]}},
+    "disassemble": {"into": "LMP-0004", "direction": [0, 1, 0]},
+    "place": JOINT,
+    "bench": {"sub_build": "arm_sub"},
+    "hold": {"duration": OPEN, "fixture": "bench jig", "orientation": [0, 0, 1]},
+}
+PART_TOML = 'title = "{pn}"\nsupply = "{supply}"\n'
+
+
+PNS = ("LMP-0003", "LMP-0004", "LMP-0009", "LMP-0010")
+
+
+def steps_project(
+    tmp_path: Path,
+    steps: list[dict[str, Any]],
+    *,
+    existing: str = "LMP-0003",
+    tables: dict[str, Any] | None = None,
+    split: dict[str, list[dict[str, Any]]] | None = None,
+) -> Path:
+    """A project of ``steps`` alone, with the bought lamp parts LMP-0003, LMP-0004, LMP-0009 and LMP-0010 placed
+    once each as ``o-<number>`` and ``existing`` the one existing part, and a flow.toml that lists
+    ``assembly_operations``. ``tables`` replaces or adds assembly tables, and ``split`` writes each
+    ``assembly/<name>.toml`` with its own steps."""
+    root = tmp_path / "steps"
+    for pn in PNS:
+        part = root / "parts" / pn / "part.toml"
+        part.parent.mkdir(parents=True)
+        part.write_text(
+            PART_TOML.format(pn=pn, supply="existing" if pn == existing else "buy"), encoding="utf-8"
+        )
+    occurrences = {f"o-{pn[-4:]}": {"pn": pn} for pn in PNS}
+    document = {"subassembly": {"arm_sub": {"title": "Arm"}}, "occurrence": occurrences, **(tables or {})}
+    (root / ASSEMBLY).write_text(tomlkit.dumps({**document, "operation": steps}), encoding="utf-8")
+    for name, held in (split or {}).items():
+        (root / "assembly").mkdir(exist_ok=True)
+        (root / "assembly" / f"{name}.toml").write_text(tomlkit.dumps({"operation": held}), encoding="utf-8")
+    (root / "flow.toml").write_text(FLOW, encoding="utf-8")
+    return root
+
+
+def step(kind: str, ident: str = "step", part: str = "LMP-0009", **fields: Any) -> dict[str, Any]:
+    return {"id": ident, "kind": kind, "part": part, **KINDS[kind], **fields}
+
+
+def lamp_steps(tmp_path: Path) -> Path:
+    """A copy of lamp-fdm-steps without its font and geometry scripts, which no save check here reads."""
+    root = tmp_path / "lamp"
+    shutil.copytree(
+        FIXTURES / "lamp-fdm-steps", root, ignore=shutil.ignore_patterns("*.ttf", "model.py", "*.md")
+    )
+    return root
+
+
+def operations(root: Path) -> list[tuple[str, str, str | None]]:
+    return findings(save_checks(root)["assembly_operations"])
+
+
+def messages(root: Path, code: str) -> list[str]:
+    report = save_checks(root)["assembly_operations"].report or {}
+    return [each["message"] for each in report.get("findings", []) if each["code"] == code]
+
+
+# --------------------------------------------------------------------------- the lamp
+
+
+def test_lamp_fdm_steps_passes_and_lamp_fdm_runs_no_assembly_operations(tmp_path: Path) -> None:
+    results = save_checks(lamp_steps(tmp_path))
+    assert (results["assembly_operations"].status.value, results["schema"].status.value) == ("pass", "pass")
+    assert "assembly_operations" not in save_checks(FIXTURES / "lamp-fdm")
+
+
+@pytest.mark.parametrize(
+    ("held", "expected"),
+    [
+        pytest.param(HELD, ("unknown", "check.excluded", ["check.excluded"]), id="passing steps"),
+        pytest.param(
+            "",
+            ("fail", "assembly.place_unretained", ["check.excluded", "assembly.place_unretained"]),
+            id="a failing step",
+        ),
+    ],
+)
+def test_assembly_operations_left_out_of_an_older_save_list_is_excluded_never_absent(
+    tmp_path: Path, held: str, expected: tuple[str, str, list[str]]
+) -> None:
+    """An assembly with operations and a [save] list from before the check: the check still applies, and reads
+    unknown with check.excluded, never a pass. A failure it finds stays a failure (design-v8.7 §2 [C-01, C-09])."""
+    root = lamp_steps(tmp_path)
+    edit(root, "flow.toml", ', "assembly_operations"]', "]")
+    edit(root, ASSEMBLY, HELD, held)
+
+    result = save_checks(root)["assembly_operations"]
+    assert (result.status.value, result.reason, [code for _, code, _ in findings(result)]) == expected
+
+
+def test_lamp_fdm_steps_raw_passes_assembly_operations(tmp_path: Path) -> None:
+    """The raw steps have every field their kind needs; the head they leave floating is assembly_order's (M4.9)."""
+    assert save_checks(FIXTURES / "lamp-fdm-steps-raw")["assembly_operations"].status.value == "pass"
+
+
+def test_heat_set_base_bushing_without_interface_fails_naming_the_field(tmp_path: Path) -> None:
+    root = lamp_steps(tmp_path)
+    edit(root, ASSEMBLY, 'into = "LMP-0001"\ninterface = "IF-001"\n', 'into = "LMP-0001"\n')
+
+    results = save_checks(root)
+    assert findings(results["assembly_operations"]) == [("fail", "operation.fields", "heat_set_base_bushing")]
+    assert messages(root, "operation.fields") == [
+        "heat_set_base_bushing: a heat_set operation needs interface"
+    ]
+    assert results["schema"].status.value == "fail"
+
+
+def test_a_place_of_a_product_part_without_retained_by_fails(tmp_path: Path) -> None:
+    root = lamp_steps(tmp_path)
+    edit(root, ASSEMBLY, HELD, "")
+    assert operations(root) == [("fail", "assembly.place_unretained", "place_head")]
+
+
+@pytest.mark.parametrize(
+    ("retainer", "sub_build", "expected"),
+    [
+        pytest.param("heat_set_head_bushing", None, [], id="a later joining step of its build"),
+        pytest.param(
+            "heat_set_base_bushing",
+            None,
+            [("fail", "assembly.retained_by_not_joining", "place_head")],
+            id="an earlier step",
+        ),
+        pytest.param(
+            "heat_set_head_bushing",
+            "arm_sub",
+            [("fail", "assembly.retained_by_not_joining", "place_head")],
+            id="a step of another build",
+        ),
+        pytest.param(
+            "press_the_head_pin", None, [("fail", "assembly.retained_by_unknown", "place_head")], id="no step"
+        ),
+    ],
+)
+def test_retained_by_names_a_later_joining_step_of_the_same_build(
+    tmp_path: Path, retainer: str, sub_build: str | None, expected: list[tuple[str, str, str]]
+) -> None:
+    root = lamp_steps(tmp_path)
+    edit(root, ASSEMBLY, HELD, f'retained_by = ["{retainer}"]\n')
+    if sub_build is not None:
+        edit(
+            root,
+            ASSEMBLY,
+            'id = "heat_set_head_bushing"\n',
+            f'id = "heat_set_head_bushing"\nsub_build = "{sub_build}"\n',
+        )
+    assert operations(root) == expected
+
+
+# --------------------------------------------------------------------------- the kinds
+
+
+@pytest.mark.parametrize("kind", sorted(KINDS))
+def test_each_kind_loads_with_its_required_fields(tmp_path: Path, kind: str) -> None:
+    item = step(kind, retained_by=OPEN) if kind == "place" else step(kind)
+    root = steps_project(tmp_path, [item])
+
+    assert violations(OPERATION, item) == []
+    assert (load_assembly(root).findings, operations(root)) == ((), [])
+
+
+@pytest.mark.parametrize("kind", sorted(KINDS))
+def test_a_kind_without_a_field_it_requires_fails_naming_it(tmp_path: Path, kind: str) -> None:
+    item = step(kind)
+    first = RULES.required[kind][0]
+    del item[first]
+    root = steps_project(tmp_path, [item])
+
+    assert ("fail", "operation.fields", "step") in operations(root)
+    assert messages(root, "operation.fields") == [f"step: a {kind} operation needs {first}"]
+
+
+EXISTING_CODES = {
+    **dict.fromkeys(
+        ("press_fit", "heat_set", "retaining_ring", "insert", "fasten", "join", "close", "bench"),
+        "existing.installed",
+    ),
+    **dict.fromkeys(("adjust", "inspect", "hold"), "existing.equipment_operated"),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(EXISTING_CODES))
+def test_an_existing_part_as_the_part_of_a_kind_but_place_or_disassemble_fails(
+    tmp_path: Path, kind: str
+) -> None:
+    root = steps_project(tmp_path, [step(kind, part="LMP-0003")])
+    assert operations(root) == [("fail", EXISTING_CODES[kind], "step")]
+
+
+@pytest.mark.parametrize("kind", ["place", "disassemble"])
+def test_an_existing_part_may_be_placed_or_disassembled(tmp_path: Path, kind: str) -> None:
+    item = step(kind, part="LMP-0003", retained_by=OPEN) if kind == "place" else step(kind, part="LMP-0003")
+    assert operations(steps_project(tmp_path, [item])) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("engagement", OPEN, "step/engagement: a place step has no engagement"),
+        ("torque", OPEN, "step/torque: a place step has no torque"),
+        ("retention", OPEN, "step/retention: a place step has no retention"),
+        (
+            "edge_distance",
+            {"criterion": {}, "distance": OPEN},
+            "step/edge_distance: a place operation makes no joint",
+        ),
+        ("closes", ["LMP-0010"], "step/closes: a place step has no closes"),
+    ],
+)
+def test_a_place_step_with_joint_facts_or_closes_fails(
+    tmp_path: Path, field: str, value: Any, message: str
+) -> None:
+    root = steps_project(tmp_path, [step("place", retained_by=OPEN, **{field: value})])
+
+    assert operations(root) == [("fail", "operation.fields", "step")]
+    assert messages(root, "operation.fields") == [message]
+    assert load_assembly(root).findings != ()
+
+
+@pytest.mark.parametrize("kind", sorted(KINDS))
+def test_instructions_on_every_kind_are_a_list_of_strings(tmp_path: Path, kind: str) -> None:
+    extra: dict[str, Any] = {"retained_by": OPEN} if kind == "place" else {}
+    written = steps_project(tmp_path / "text", [step(kind, instructions=["Seat it by hand"], **extra)])
+    number = steps_project(tmp_path / "number", [step(kind, instructions=["Seat it by hand", 3], **extra)])
+
+    assert (load_assembly(written).findings, operations(written)) == ((), [])
+    assert operations(number) == [("fail", "operation.fields", "step")]
+    assert [each.code for each in load_assembly(number).findings] == ["record.schema"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param('title = "LMP-0003"\nsupply = [', id="not TOML"),
+        pytest.param('title = "LMP-0003"\nsupply = "stock"\n', id="an unlisted value"),
+        pytest.param('title = "LMP-0003"\nsupply = ["existing"]\n', id="a list"),
+    ],
+)
+def test_a_part_whose_supply_is_unreadable_leaves_the_existing_rule_unknown(
+    tmp_path: Path, text: str
+) -> None:
+    root = steps_project(tmp_path, [step("join", part="LMP-0003")])
+    (root / "parts" / "LMP-0003" / "part.toml").write_text(text, encoding="utf-8")
+
+    result = save_checks(root)["assembly_operations"]
+    assert (result.status.value, findings(result)) == (
+        "unknown",
+        [("unknown", "operation.part_unread", "step")],
+    )
+
+
+@pytest.mark.parametrize(
+    ("item", "pointer"),
+    [
+        pytest.param(step("close", closes=[]), "/closes", id="nothing closed"),
+        pytest.param(step("close", closes=["LMP-0010", "LMP-0010"]), "/closes", id="a closed part twice"),
+        pytest.param(step("join", colour="red"), "", id="a key the contract lacks"),
+        pytest.param(step("fasten", torque=3), "/torque", id="a torque that is no fact"),
+    ],
+)
+def test_assembly_operations_refuses_schema_invalid_step_fields(
+    tmp_path: Path, item: dict[str, Any], pointer: str
+) -> None:
+    """What ProjectOperation refuses fails here too, though the normalizer reads it, so the two never disagree."""
+    root = steps_project(tmp_path, [item])
+    results = save_checks(root)
+
+    assert findings(results["assembly_operations"]) == [("fail", "operation.fields", "step")]
+    assert messages(root, "operation.fields")[0].startswith(f"step{pointer}: ")
+    assert results["schema"].status.value == "fail"
+
+
+TWICE = {f"o-{pn[-4:]}": {"pn": pn} for pn in PNS} | {
+    "o-0009b": {"pn": "LMP-0009"},
+    "o-0004b": {"pn": "LMP-0004"},
+}
+"""Each lamp part placed once, and LMP-0009 and LMP-0004 placed twice."""
+
+
+@pytest.mark.parametrize(
+    ("item", "named"),
+    [
+        pytest.param(step("join", into="@o-0004"), step("join", part="@o-0009", into="@o-0004"), id="part"),
+        pytest.param(
+            step("press_fit", part="LMP-0010"), step("press_fit", part="LMP-0010", into="@o-0004"), id="into"
+        ),
+        pytest.param(
+            step("close", part="LMP-0010", into="@o-0004", closes=["LMP-0009"]),
+            step("close", part="LMP-0010", into="@o-0004", closes=["@o-0009b"]),
+            id="closes",
+        ),
+    ],
+)
+def test_assembly_operations_requires_a_resolved_part_or_supported_unit(
+    tmp_path: Path, item: dict[str, Any], named: dict[str, Any]
+) -> None:
+    """A part number the assembly places twice names no one occurrence, so the step fails; @ and an occurrence id
+    names one, and passes."""
+    twice = steps_project(tmp_path / "pn", [item], tables={"occurrence": TWICE})
+    by_id = steps_project(tmp_path / "id", [named], tables={"occurrence": TWICE})
+
+    assert ("fail", "operation.reference_ambiguous", "step") in operations(twice)
+    assert {code for _, code, _ in operations(twice)} <= {"operation.reference_ambiguous"}
+    assert operations(by_id) == []
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [
+        pytest.param(
+            step("inspect", part="arm_sub"), [("fail", "operation.unit_not_installing", "step")], id="inspect"
+        ),
+        pytest.param(
+            step("bench", part="arm_sub"), [("fail", "operation.unit_not_installing", "step")], id="bench"
+        ),
+        pytest.param(step("join", part="arm_sub"), [], id="join"),
+        pytest.param(step("place", part="arm_sub", retained_by=OPEN), [], id="place"),
+    ],
+)
+def test_only_a_place_or_a_joining_step_installs_a_unit(
+    tmp_path: Path, item: dict[str, Any], expected: list[tuple[str, str, str]]
+) -> None:
+    assert operations(steps_project(tmp_path, [item])) == expected
+
+
+def test_a_place_takes_its_role_from_the_nearest_subassembly_that_states_one(tmp_path: Path) -> None:
+    """A bought part in an unlabelled subassembly of a tooling one is tooling, as the scene has it, so its place
+    needs no retained_by; the same part in the unlabelled subassembly alone is product, and does."""
+    occurrences = {f"o-{pn[-4:]}": {"pn": pn} for pn in PNS}
+    nested = {
+        "fixture_sub": {"title": "Fixture", "role": "tooling"},
+        "jaw_sub": {"title": "Jaw", "parent": "fixture_sub"},
+    }
+    held = occurrences | {"o-0009": {"pn": "LMP-0009", "parent": "jaw_sub"}}
+    tables = {"subassembly": nested, "occurrence": held}
+    alone = {"subassembly": {"jaw_sub": {"title": "Jaw"}}, "occurrence": held}
+
+    assert operations(steps_project(tmp_path / "tooling", [step("place")], tables=tables)) == []
+    assert operations(steps_project(tmp_path / "product", [step("place")], tables=alone)) == [
+        ("fail", "assembly.place_unretained", "step")
+    ]
+
+
+def test_a_place_whose_role_isnt_known_is_unknown_never_a_pass(tmp_path: Path) -> None:
+    """With a part record that doesn't load, no role is known: a place without retained_by is unknown."""
+    root = steps_project(tmp_path, [step("place")])
+    (root / "parts" / "LMP-0010" / "part.toml").write_text('title = "LMP-0010"\n', encoding="utf-8")
+
+    result = save_checks(root)["assembly_operations"]
+    assert (result.status.value, findings(result)) == (
+        "unknown",
+        [("unknown", "operation.role_unknown", "step")],
+    )
+
+
+def test_a_sub_build_in_its_own_file_comes_before_the_top_installs_its_unit(tmp_path: Path) -> None:
+    """The sub-build's steps in assembly/arm.toml precede assembly.toml's place of its unit, so the unit's place
+    is retained by a later joining step of the sub-build, before the install."""
+    unit = [
+        step("bench", ident="arm_bench", part="LMP-0004", sub_build="arm_sub"),
+        step("place", ident="arm_place", sub_build="arm_sub", retained_by=["arm_ring"]),
+        step("join", ident="arm_ring", part="LMP-0010", sub_build="arm_sub"),
+    ]
+    install = step("place", ident="install_arm", part="arm_sub", into="LMP-0003", retained_by=OPEN)
+    root = steps_project(tmp_path, [install], split={"arm": unit})
+
+    assert operations(root) == []
+
+
+def test_a_step_that_names_nothing_of_the_project_fails(tmp_path: Path) -> None:
+    root = steps_project(tmp_path, [step("join", part="LMP-0999", into="@nowhere")])
+    assert operations(root) == [
+        ("fail", "operation.reference_unknown", "step"),
+        ("fail", "operation.reference_unknown", "step"),
+    ]
+
+
+def test_an_unreadable_assembly_is_unknown_never_a_pass(tmp_path: Path) -> None:
+    root = steps_project(tmp_path, [step("join", ident="twice"), step("join", ident="twice")])
+    result = save_checks(root)["assembly_operations"]
+    assert (result.status.value, result.reason) == ("unknown", "operation.input_invalid")
+
+
+# --------------------------------------------------------------------------- record/test_assembly_steps.py on TOML
+
+# #334 SubBuildTests' part numbers, as record/assembly_steps_support.py has them.
+HOUSING, HANGER = "TST-0101", "TST-0102"
+BENCH: dict[str, Any] = {"id": "bench-hanger", "kind": "bench", "part": HANGER, "sub_build": "hanger"}
+PLACE: dict[str, Any] = {
+    "id": "install-hanger",
+    "kind": "place",
+    "part": "hanger",
+    "into": HOUSING,
+    "direction": [0, 0, -1],
+    "acceptance": {"kind": "engaged", "features": ["hinge_pin"]},
+    "retained_by": {"status": "unknown", "reason": "the retaining joint isn't designed yet"},
+}
+DATASHEET = {
+    "kind": "datasheet",
+    "reference": "Loctite EA 9466 TDS, cure schedule",
+    "url": "https://example.com/ea9466.pdf",
+    "accessed": "2026-11-24",
+}
+
+
+def sourced(value: float, units: str) -> dict[str, Any]:
+    return {
+        "status": "known",
+        "value": {"value": value, "units": units},
+        "basis": "supplier_typical",
+        "sources": [DATASHEET],
+    }
+
+
+CURE: dict[str, Any] = {
+    "id": "cure-hanger",
+    "kind": "hold",
+    "sub_build": "hanger",
+    "part": HANGER,
+    "duration": sourced(24, "h"),
+    "fixture": "bench cure jig",
+    "orientation": [0, 0, 1],
+    "cure": {"time": sourced(24, "h"), "temperature": sourced(23, "deg_C")},
+}
+
+
+def bond(magnet: str) -> dict[str, Any]:
+    return {
+        "id": f"bond-{magnet}",
+        "kind": "join",
+        "sub_build": "hanger",
+        "part": f"@{magnet}",
+        "into": HANGER,
+        "direction": [0, 0, -1],
+        "acceptance": {"kind": "flush", "features": ["magnet_face", "pocket_rim"]},
+        "consumables": ["epoxy"],
+    }
+
+
+def on_toml(items: list[dict[str, Any]]) -> list[Any]:
+    """``items`` written as ``[[operation]]`` tables and parsed back, as the check reads them."""
+    parsed = parse_toml(ASSEMBLY, tomlkit.dumps({"operation": items}))
+    assert isinstance(parsed, dict), parsed
+    return parsed["operation"]
+
+
+def unit_steps() -> list[dict[str, Any]]:
+    return [dict(BENCH), bond("mag-a"), bond("mag-b"), dict(PLACE)]
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        pytest.param(
+            {**bond("mag-a"), "duration": {"status": "unknown", "reason": "r"}}, id="duration on a join"
+        ),
+        pytest.param({**bond("mag-a"), "sub_build": "Hanger"}, id="sub-build id"),
+        pytest.param(
+            {key: value for key, value in BENCH.items() if key != "sub_build"}, id="bench, no sub-build"
+        ),
+        pytest.param({**BENCH, "into": HOUSING}, id="bench with a receiver"),
+        pytest.param({**bond("mag-a"), "orientation": [0, 0, 1]}, id="orientation on a join"),
+        pytest.param({**bond("mag-a"), "retained_by": ["bond-mag-b"]}, id="retained_by on a join"),
+        pytest.param({**PLACE, "closes": ["@mag-a"]}, id="closes on a place"),
+        pytest.param({**PLACE, "torque": {"status": "unknown", "reason": "r"}}, id="torque on a place"),
+        pytest.param({**CURE, "cure": {"temperature": sourced(23, "deg_C")}}, id="cure without a time"),
+        pytest.param(
+            {**CURE, "cure": {**CURE["cure"], "pot_life": sourced(1, "h")}}, id="cure, extra figure"
+        ),
+        pytest.param({**CURE, "cure": "24 h"}, id="cure not a mapping"),
+        pytest.param({**CURE, "duration": 24}, id="duration not a fact"),
+        pytest.param({**CURE, "orientation": [0, 0, 0]}, id="zero orientation"),
+        pytest.param({**CURE, "into": HOUSING}, id="hold with a receiver"),
+        pytest.param({key: v for key, v in CURE.items() if key != "duration"}, id="hold, no duration"),
+    ],
+)
+def test_bench_operations_are_normalized_strictly_on_toml(tmp_path: Path, item: dict[str, Any]) -> None:
+    """record/test_assembly_steps.py's test_bench_operations_are_normalized_strictly, each case one TOML step through
+    the save check."""
+    root = tmp_path / "bench"
+    root.mkdir()
+    (root / ASSEMBLY).write_text(tomlkit.dumps({"operation": [item]}), encoding="utf-8")
+    (root / "flow.toml").write_text(FLOW, encoding="utf-8")
+
+    assert ("fail", "operation.fields", item["id"]) in operations(root)
+
+
+def test_place_and_bench_steps_normalize_with_their_sub_build_on_toml() -> None:
+    """record/test_assembly_steps.py's test_place_and_bench_steps_normalize_with_their_sub_build, by the project's
+    rules."""
+    bench, bond_a, _bond_b, place = (
+        normalize_step(raw, index, raw["id"], RULES) for index, raw in enumerate(on_toml(unit_steps()))
+    )
+    assert (bench.kind, bench.part, bench.sub_build, bench.installs) == ("bench", HANGER, "hanger", False)
+    assert (bond_a.sub_build, bond_a.installs_unit) == ("hanger", False)
+    assert (place.sub_build, place.installs, place.installs_unit) == (None, True, True)
+
+
+def test_the_bench_steps_are_valid_against_the_project_schema() -> None:
+    """record/test_assembly_steps.py's test_the_bench_record_is_valid_against_the_schema, against
+    project/assembly's ProjectOperation."""
+    for item in on_toml(unit_steps()):
+        assert violations(OPERATION, item) == [], item["id"]
+    bare = {key: value for key, value in BENCH.items() if key != "sub_build"}
+    assert violations(OPERATION, bare) != [], "a bench names its sub-build"
+    assert violations(OPERATION, {**bond("mag-a"), "fixture": "bench jig"}) != []
+
+
+# --------------------------------------------------------------------------- expanded placements and intervals
+
+REPEATED = {
+    **{f"o-{pn[-4:]}": {"pn": pn} for pn in PNS},
+    "o-0009": {"pn": "LMP-0009", "parent": "arm_sub"},
+    "arm_left": {"sub": "arm_sub"},
+    "arm_right": {"sub": "arm_sub", "at": [100, 0, 0]},
+}
+"""Each lamp part authored once, with LMP-0009's one row in arm_sub, which arm_left and arm_right each place."""
+
+
+def test_top_level_operation_rejects_pn_in_a_repeated_subassembly(tmp_path: Path) -> None:
+    """LMP-0009 has one occurrence row, but arm_left and arm_right each place arm_sub, so the part number names two
+    instances. Both are o-0009, so no @ reference is offered as naming one of them."""
+    root = steps_project(tmp_path, [step("inspect")], tables={"occurrence": REPEATED})
+    results = save_checks(root)
+
+    assert results["schema"].status.value == "pass"
+    assert findings(results["assembly_operations"]) == [("fail", "operation.reference_ambiguous", "step")]
+    [message] = messages(root, "operation.reference_ambiguous")
+    assert message.endswith("no occurrence id names one of them alone")
+
+
+def test_an_ambiguous_pn_offers_only_the_occurrences_placed_once(tmp_path: Path) -> None:
+    """With LMP-0009 at the top as well, @o-0009b names one instance and @o-0009 still names two. The count reads
+    the files as parsed, so a part record that doesn't load leaves it as it is."""
+    occurrences = REPEATED | {"o-0009b": {"pn": "LMP-0009"}}
+    root = steps_project(tmp_path, [step("inspect")], tables={"occurrence": occurrences})
+    (root / "parts" / "LMP-0010" / "part.toml").write_text('title = "LMP-0010"\n', encoding="utf-8")
+
+    assert operations(root) == [("fail", "operation.reference_ambiguous", "step")]
+    assert messages(root, "operation.reference_ambiguous")[0].endswith(": name one of @o-0009b")
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [
+        pytest.param(
+            {"occurrence": {**REPEATED, "o-0009": {"pn": "LMP-0009", "parent": "nowhere"}}}, id="no sub"
+        ),
+        pytest.param(
+            {
+                "occurrence": {
+                    **REPEATED,
+                    "arm_left": {"sub": "arm_sub", "pn": "LMP-0003"},
+                    "arm_right": {"pn": "LMP-0003"},
+                }
+            },
+            id="placed by an occurrence that names a part too",
+        ),
+        pytest.param(
+            {
+                "subassembly": {
+                    "arm_sub": {"title": "Arm"},
+                    "hand_sub": {"title": "Hand", "parent": ["arm_sub"]},
+                },
+                "occurrence": {
+                    **REPEATED,
+                    "arm_left": {"sub": "arm_sub", "parent": ["hand_sub"]},
+                    "o-0009": {"pn": "LMP-0009", "parent": "hand_sub"},
+                },
+            },
+            id="a container that isn't a string",
+        ),
+    ],
+)
+def test_a_pn_whose_placements_cant_be_counted_is_unknown(tmp_path: Path, tables: dict[str, Any]) -> None:
+    """A part number in a subassembly whose instances can't be counted is never a pass; one at the top still
+    resolves."""
+    inside = steps_project(tmp_path / "inside", [step("inspect")], tables=tables)
+    top = steps_project(tmp_path / "top", [step("inspect", part="LMP-0004")], tables=tables)
+
+    result = save_checks(inside)["assembly_operations"]
+    assert (result.status.value, findings(result)) == (
+        "unknown",
+        [("unknown", "operation.placements_unknown", "step")],
+    )
+    assert operations(top) == []
+
+
+def test_operation_does_not_credit_occurrence_with_both_pn_and_sub(tmp_path: Path) -> None:
+    """An occurrence that names a part and a subassembly places no one part, so neither its id nor its part number
+    resolves; the steps on other parts are still judged."""
+    malformed = {f"o-{pn[-4:]}": {"pn": pn} for pn in PNS}
+    malformed["o-0009"] = {"pn": "LMP-0009", "sub": "arm_sub"}
+    items = [
+        step("inspect", ident="by_id", part="@o-0009"),
+        step("inspect", ident="by_pn"),
+        step("join", ident="other", part="LMP-0003"),
+    ]
+    root = steps_project(tmp_path, items, tables={"occurrence": malformed})
+    results = save_checks(root)
+
+    assert results["schema"].status.value == "fail"
+    assert findings(results["assembly_operations"]) == [
+        ("fail", "operation.reference_unknown", "by_id"),
+        ("fail", "operation.reference_unknown", "by_pn"),
+        ("fail", "existing.installed", "other"),
+    ]
+    assert "both a part and a subassembly" in messages(root, "operation.reference_unknown")[0]
+
+
+def reversed_of(units: str) -> dict[str, Any]:
+    """A known quantity fact with a datasheet source whose interval's lower bound is above its upper."""
+    return {**sourced(0, units), "value": {"lower": 2, "upper": 1, "units": units}}
+
+
+CRITERION = {"property": "edge_distance", "operator": ">=", "value": 2.4, "units": "mm", "source": DATASHEET}
+HOLD = {"duration": sourced(1, "h"), "fixture": "bench jig", "orientation": [0, 0, 1]}
+
+
+@pytest.mark.parametrize(
+    ("item", "field"),
+    [
+        pytest.param(step("fasten", torque=reversed_of("N_m")), "step/torque", id="torque"),
+        pytest.param(step("fasten", engagement=reversed_of("mm")), "step/engagement", id="engagement"),
+        pytest.param(
+            step("fasten", tool_access=[{"tool": "driver", "reach": reversed_of("mm")}]),
+            "step/tool_access/0/reach",
+            id="reach",
+        ),
+        pytest.param(
+            step("fasten", edge_distance={"criterion": CRITERION, "distance": reversed_of("mm")}),
+            "step/edge_distance/distance",
+            id="distance",
+        ),
+        pytest.param(step("hold", **{**HOLD, "duration": reversed_of("h")}), "step/duration", id="duration"),
+        pytest.param(step("hold", **HOLD, cure={"time": reversed_of("h")}), "step/cure/time", id="cure time"),
+        pytest.param(
+            step("hold", **HOLD, cure={"time": sourced(1, "h"), "temperature": reversed_of("deg_C")}),
+            "step/cure/temperature",
+            id="cure temperature",
+        ),
+    ],
+)
+def test_assembly_operations_refuses_reversed_interval(
+    tmp_path: Path, item: dict[str, Any], field: str
+) -> None:
+    """quantity.tsp's lower <= upper, which the JSON Schema can't state: a reversed interval on any quantity fact of
+    a step fails it, naming the field, though the schema passes the step."""
+    root = steps_project(tmp_path, [item])
+
+    assert violations(OPERATION, item) == []
+    assert findings(save_checks(root)["assembly_operations"]) == [("fail", "operation.fields", "step")]
+    assert messages(root, "operation.fields") == [
+        f"{field} must not be a reversed interval: its lower bound is above its upper"
+    ]

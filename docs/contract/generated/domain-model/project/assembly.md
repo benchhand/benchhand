@@ -20,12 +20,42 @@ Relationships in diagram 1:
 | ProjectJoint | composition via `mount` | ProjectMount | 0..1 |
 | assembly | composition via `joint` | ProjectJoint | 0..* |
 | assembly | composition via `kit` | ProjectKitLine | 0..* |
+| assembly | composition via `operation` | ProjectOperation | 0..* |
 
-Types of other contracts, drawn as stubs: [`project/shared`](shared.md).
+### 2. `ProjectOperation`
+
+![Diagram 2 of project/assembly, ProjectOperation: the table below lists its relationships](assembly/projectoperation.svg)
+
+Relationships in diagram 2:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| ProjectOperation | composition via `acceptance` | ProjectAcceptance | 0..1 |
+| ProjectToolAccess | association via `reach` | quantity_fact (record/common) | 0..1 |
+| ProjectToolAccess | association via `envelope` | text_fact (record/common) | 0..1 |
+| ProjectOperation | composition via `tool_access` | ProjectToolAccess | 0..* |
+| ProjectOperation | association via `engagement` | quantity_fact (record/common) | 0..1 |
+| ProjectOperation | association via `torque` | quantity_fact (record/common) | 0..1 |
+| ProjectOperation | association via `retention` | text_fact (record/common) | 0..1 |
+| ProjectOperation | association via `service_access` | text_fact (record/common) | 0..1 |
+| criterion (record/common) | inheritance (the source is the parent) | ProjectEdgeDistance.criterion | — |
+| ProjectEdgeDistance | composition via `criterion` | ProjectEdgeDistance.criterion | 1 |
+| ProjectEdgeDistance | association via `distance` | quantity_fact (record/common) | 1 |
+| ProjectOperation | composition via `edge_distance` | ProjectEdgeDistance | 0..1 |
+| ProjectOperation | composition via `path` | ProjectInsertionPath | 0..1 |
+| ProjectOperation | association via `retained_by` | fact_open (record/common) | 0..1 |
+| ProjectOperation | association via `duration` | quantity_fact (record/common) | 0..1 |
+| ProjectCure | association via `time` | quantity_fact (record/common) | 1 |
+| ProjectCure | association via `temperature` | quantity_fact (record/common) | 0..1 |
+| ProjectOperation | composition via `cure` | ProjectCure | 0..1 |
+
+Types of other contracts, drawn as stubs: [`project/shared`](shared.md), [`record/common`](../record/common.md).
 
 ## Types
 
 ### `assembly`
+
+In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -33,8 +63,11 @@ Types of other contracts, drawn as stubs: [`project/shared`](shared.md).
 | `occurrence` | `ProjectOccurrence by key` | no | The occurrences, by id |
 | `joint` | `ProjectJoint by key` | no | The joints, by id |
 | `kit` | `ProjectKitLine by key` | no | The kit lines, unplaced items that ship with the product, by id |
+| `operation` | `ProjectOperation[]` | no | The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps, and the sequence takes each assembly/\<sub>.toml in name order, then assembly.toml, so a unit is built before the top installs it |
 
 ### `ProjectSubassembly`
+
+In diagram 1.
 
 A subassembly
 
@@ -45,6 +78,8 @@ A subassembly
 | `role` | `ProjectRole = product\|kit\|context\|tooling` | no | The role its occurrences take when they state none |
 
 ### `ProjectOccurrence`
+
+In diagram 1.
 
 One placed instance of a part (pn) or of a subassembly (sub), never both. Its instance path joins the ids from the top with /
 
@@ -58,6 +93,8 @@ One placed instance of a part (pn) or of a subassembly (sub), never both. Its in
 | `role` | `ProjectRole = product\|kit\|context\|tooling` | no | Omitted, the subassembly's role, else context for an existing part and product for any other |
 
 ### `ProjectJoint`
+
+In diagram 1.
 
 A joint between two instance paths. Every field is required (design-v8.3 §2): nominal is the pose the scene is built in, and range is only its travel
 
@@ -74,6 +111,8 @@ A joint between two instance paths. Every field is required (design-v8.3 §2): n
 
 ### `ProjectMount`
 
+In diagram 1.
+
 The point of a mount, in the parent occurrence's frame
 
 | Field | Type | Required | Description |
@@ -81,6 +120,8 @@ The point of a mount, in the parent occurrence's frame
 | `point` | `ProjectVec3` | no |  |
 
 ### `ProjectKitLine`
+
+In diagram 1.
 
 An unplaced item that ships, such as a spare; a placed kit item is an occurrence instead
 
@@ -90,6 +131,111 @@ An unplaced item that ships, such as a spare; a placed kit item is an occurrence
 | `qty` | `integer` | yes |  |
 | `note` | `string` | no |  |
 
+### `ProjectOperation`
+
+In diagram 2.
+
+One assembly operation, ADR-0021's step, as record/assembly's assembly_operation states it. A joining step (press_fit, heat_set, retaining_ring, insert, fasten or join) puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path. A place step installs `part` without a joint, and retained_by names the later joining steps of its build that hold it. A bench step opens the sub-build named by sub_build on its base `part`, and the unit's steps carry that sub_build. A hold step keeps `part` in its fixture, in orientation, for duration. instructions are written guidance that only the build guide reads. The schema refuses a field a kind forbids; the assembly_operations save check judges what needs the whole project
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `ProjectEntityId` | yes | The step's id, unique across the assembly files |
+| `kind` | `ProjectOperationKind` | yes |  |
+| `part` | `ProjectPartRef or ProjectEntityId` | yes | The part the step moves or works on, or the subassembly id of a sub-build that a place or joining step installs as one unit |
+| `sub_build` | `ProjectEntityId` | no | The sub-build unit the step belongs to: the id of the subassembly the unit builds. A bench step opens the unit |
+| `into` | `ProjectPartRef` | no | The part that receives `part` |
+| `interface` | `ProjectInterfaceId` | no |  |
+| `direction` | `ProjectVec3` | no | The direction `part` travels to its installed pose, in the receiving part's model frame |
+| `acceptance` | `ProjectAcceptance` | no |  |
+| `tools` | `text[]` | no |  |
+| `consumables` | `text[]` | no |  |
+| `verify_joint` | `ProjectEntityId` | no | The joint the step makes, by its id |
+| `predecessors` | `ProjectEntityId[1..*]` | no |  |
+| `closes` | `ProjectPartRef[1..*]` | no | The parts this step encloses: no later step reaches them |
+| `tool_access` | `ProjectToolAccess[1..*]` | no |  |
+| `engagement` | `quantity_fact` | no |  |
+| `torque` | `quantity_fact` | no |  |
+| `retention` | `text_fact` | no |  |
+| `service_access` | `text_fact` | no |  |
+| `edge_distance` | `ProjectEdgeDistance` | no | The joint's edge distance: the criterion it must meet and the distance the design gives |
+| `path` | `ProjectInsertionPath` | no | The insertion path of `part`: its offsets from the installed pose, in the receiving part's model frame, keeping the installed orientation. The part starts at start, passes via in order and arrives installed; the last leg runs along direction |
+| `inspection` | `string` | no |  |
+| `retained_by` | `ProjectRetainingSteps or fact_open` | no | place only: the later joining steps of its build that hold the placed part, or an open fact with its reason when no step holds it |
+| `instructions` | `nonblank_text[1..*]` | no | Written guidance for the step, which the build guide prints. No check reads it |
+| `duration` | `quantity_fact` | no | hold: how long the part stays in its fixture, a time |
+| `fixture` | `text` | no | hold or bench: what holds the part |
+| `orientation` | `ProjectVec3` | no | hold or bench: the part's up direction while it is held, in its own model frame |
+| `cure` | `ProjectCure` | no | hold: the cure time and temperature of the adhesive or potting. Each counts only as a known fact with a datasheet source, and the hold lasts at least the cure time |
+
+### `ProjectAcceptance`
+
+In diagram 2.
+
+When a step is done: its kind and the one or two features it is judged on
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `enum` | yes |  |
+| `features` | `ProjectFeatureName[1..2]` | yes |  |
+
+### `ProjectToolAccess`
+
+In diagram 2.
+
+A tool that must reach the step
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `tool` | `string` | yes |  |
+| `capability` | `profile_id` | no |  |
+| `approach` | `ProjectVec3` | no | The direction the tool approaches along, in the receiving part's model frame |
+| `reach` | `quantity_fact` | no |  |
+| `envelope` | `text_fact` | no | The tool's envelope geometry file, in the operated part's model frame at the engaged pose |
+| `envelope_part` | `ProjectPartNumber` | no | The part number of a project part whose built geometry is the tool's envelope, in place of envelope |
+
+### `ProjectEdgeDistance`
+
+In diagram 2.
+
+A joint's edge distance: the criterion (property edge_distance, a length bound with its source) and the distance the design gives
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `criterion` | `criterion` | yes |  |
+| `distance` | `quantity_fact` | yes |  |
+
+### `ProjectEdgeDistance.criterion`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `property` | `const edge_distance` | yes |  |
+| `operator` | `enum >=\|between` | yes |  |
+| `units` | `enum mm\|um\|m` | yes |  |
+
+### `ProjectInsertionPath`
+
+In diagram 2.
+
+An insertion path: where it starts and the points it passes, as offsets from the installed pose
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `start` | `ProjectVec3` | yes |  |
+| `via` | `ProjectVec3[1..*]` | no |  |
+
+### `ProjectCure`
+
+In diagram 2.
+
+A hold's cure: the time and, optionally, the temperature
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `time` | `quantity_fact` | yes |  |
+| `temperature` | `quantity_fact` | no |  |
+
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
@@ -98,3 +244,5 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 |---|---|---|
 | `ProjectRole` | `product`, `kit`, `context`, `tooling` | What an occurrence is to the product: product is built and ships, kit ships with it, context is checked against and never ships, and tooling is used to build it and never ships (design-v8.3 §2) |
 | `ProjectJointType` | `revolute`, `prismatic`, `fixed` | A joint's kind: revolute, prismatic or fixed |
+| `ProjectOperationKind` | `press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble`, `place`, `bench`, `hold` | An operation's kind: ADR-0021's 13 |
+| `ProjectAcceptance.kind` | `seated`, `standoff`, `flush`, `engaged`, `torqued`, `adjusted`, `inspected` |  |

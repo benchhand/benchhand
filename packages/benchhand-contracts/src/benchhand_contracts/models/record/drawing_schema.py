@@ -577,7 +577,7 @@ class SurfaceTexture(ContractModel):
     open: Annotated[str, Field(min_length=1)]
 
 
-class Kind8(StrEnum):
+class Kind9(StrEnum):
     process = "process"
     finish = "finish"
     material = "material"
@@ -590,7 +590,7 @@ class Note(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    kind: Kind8
+    kind: Kind9
     text: Annotated[str, Field(min_length=1)]
     reference: Annotated[str | None, Field(min_length=1)] = None
 

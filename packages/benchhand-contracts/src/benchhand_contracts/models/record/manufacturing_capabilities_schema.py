@@ -67,7 +67,7 @@ class FactLayerHeight(RootModel[Any]):
     root: Any
 
 
-class Units4(Enum):
+class Units5(Enum):
     deg_c = "deg_C"
     k = "K"
 
@@ -80,7 +80,7 @@ class QtyHotendMaxTemperature(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units4 | None = None
+    units: Units5 | None = None
 
 
 class FactHotendMaxTemperature(RootModel[Any]):
@@ -95,14 +95,14 @@ class QtyBedMaxTemperature(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units4 | None = None
+    units: Units5 | None = None
 
 
 class FactBedMaxTemperature(RootModel[Any]):
     root: Any
 
 
-class Units6(Enum):
+class Units7(Enum):
     mm_s = "mm_s"
     m_s = "m_s"
 
@@ -115,14 +115,14 @@ class QtyMaxSpeed(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units6 | None = None
+    units: Units7 | None = None
 
 
 class FactMaxSpeed(RootModel[Any]):
     root: Any
 
 
-class Units7(Enum):
+class Units8(Enum):
     mm = "mm"
     m = "m"
     um = "um"
@@ -136,7 +136,7 @@ class QtyTravelX(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units7 | None = None
+    units: Units8 | None = None
 
 
 class FactTravelX(RootModel[Any]):
@@ -151,7 +151,7 @@ class QtyTravelY(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units7 | None = None
+    units: Units8 | None = None
 
 
 class FactTravelY(RootModel[Any]):
@@ -166,14 +166,14 @@ class QtyTravelZ(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units7 | None = None
+    units: Units8 | None = None
 
 
 class FactTravelZ(RootModel[Any]):
     root: Any
 
 
-class Units10(Enum):
+class Units11(Enum):
     rpm = "rpm"
     hz = "Hz"
 
@@ -186,14 +186,14 @@ class QtySpindleMaxSpeed(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units10 | None = None
+    units: Units11 | None = None
 
 
 class FactSpindleMaxSpeed(RootModel[Any]):
     root: Any
 
 
-class Units11(Enum):
+class Units12(Enum):
     k_w = "kW"
     w = "W"
 
@@ -206,14 +206,14 @@ class QtyPower(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units11 | None = None
+    units: Units12 | None = None
 
 
 class FactPower(RootModel[Any]):
     root: Any
 
 
-class Units12(Enum):
+class Units13(Enum):
     m_pa = "MPa"
     g_pa = "GPa"
     bar = "bar"
@@ -227,14 +227,14 @@ class QtyPumpPressure(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units12 | None = None
+    units: Units13 | None = None
 
 
 class FactPumpPressure(RootModel[Any]):
     root: Any
 
 
-class Units13(Enum):
+class Units14(Enum):
     k_n = "kN"
     n = "N"
 
@@ -247,14 +247,14 @@ class QtyPressBrakeForce(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units13 | None = None
+    units: Units14 | None = None
 
 
 class FactPressBrakeForce(RootModel[Any]):
     root: Any
 
 
-class Units14(Enum):
+class Units15(Enum):
     mm = "mm"
     m = "m"
     um = "um"
@@ -268,10 +268,10 @@ class QtyBridgeSpan(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units14 | None = None
+    units: Units15 | None = None
 
 
-class Units15(Enum):
+class Units16(Enum):
     deg = "deg"
     rad = "rad"
 
@@ -284,10 +284,10 @@ class QtyOverhangAngle(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units15 | None = None
+    units: Units16 | None = None
 
 
-class Units16(Enum):
+class Units17(Enum):
     mm = "mm"
     m = "m"
     um = "um"
@@ -301,7 +301,7 @@ class QtyMinWall(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units16 | None = None
+    units: Units17 | None = None
 
 
 class QtyMinFeature(ContractModel):
@@ -312,7 +312,7 @@ class QtyMinFeature(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units16 | None = None
+    units: Units17 | None = None
 
 
 class QtyMinHole(ContractModel):
@@ -323,7 +323,7 @@ class QtyMinHole(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units16 | None = None
+    units: Units17 | None = None
 
 
 class QtyDeviation(ContractModel):
@@ -334,7 +334,7 @@ class QtyDeviation(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units16 | None = None
+    units: Units17 | None = None
 
 
 class QtyClearancePerSide(ContractModel):
@@ -345,7 +345,7 @@ class QtyClearancePerSide(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units16 | None = None
+    units: Units17 | None = None
 
 
 class QtyInterferencePerSide(ContractModel):
@@ -356,7 +356,7 @@ class QtyInterferencePerSide(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    units: Units16 | None = None
+    units: Units17 | None = None
 
 
 class QtyMinBedContactArea(ContractModel):
