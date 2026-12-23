@@ -694,9 +694,7 @@ class TestBundle:
 
     def test_a_missing_list_is_refused(self, tmp_path: Path, host: CelHost) -> None:
         """A list that isn't there is refused with ``cel.bundle.missing``, never a ``FileNotFoundError``."""
-        source = RuleListSource(
-            Origin.provider, RuleListKind.dispatch, "absent.cel.toml", tmp_path, PROVIDER
-        )
+        source = RuleListSource(Origin.provider, RuleListKind.dispatch, "absent.cel.toml", tmp_path, PROVIDER)
 
         with pytest.raises(BundleRefused) as raised:
             load_bundle(host, source)
@@ -932,7 +930,9 @@ class TestCompile:
         assert loaded.compiled.bundle == "rules/sub/dispatch.celbundle.json"
         assert (project.root / "rules/sub/dispatch.celbundle.json").is_file()
         after = project.snapshot(without_rules=True)
-        assert after == before  # the other project files, sealed and released output and the flow state, byte for byte
+        assert (
+            after == before
+        )  # the other project files, sealed and released output and the flow state, byte for byte
         written = set(project.snapshot()) - set(before)
         assert written == {"rules/sub/dispatch.celbundle.json"}
 
@@ -1829,9 +1829,9 @@ class TestEvaluate:
     ) -> None:
         project = Project(tmp_path / "project")
         text = (
-        "name = 'dispatch'\n\n[[rule.match]]\ncondition = 'obligation.family == \"process\"'\noutput = '\"p\"'\n\n"
-        "[[rule.match]]\noutput = '\"u\"'\n"
-    )
+            "name = 'dispatch'\n\n[[rule.match]]\ncondition = 'obligation.family == \"process\"'\noutput = '\"p\"'\n\n"
+            "[[rule.match]]\noutput = '\"u\"'\n"
+        )
         project.list_path.write_text(text, encoding="utf-8")
         report = load_rule_list(host, project.source, compiler=CountingCompiler())
         assert report.findings == ()
@@ -2143,9 +2143,7 @@ class TestReport:
         """A list that isn't there refuses the load, and the report keeps every file read before it (FR-050)."""
         good = setup_for(tmp_path / "a", Origin.benchhand)
         good.publish()
-        absent = RuleListSource(
-            Origin.provider, RuleListKind.dispatch, "absent.cel.toml", tmp_path, PROVIDER
-        )
+        absent = RuleListSource(Origin.provider, RuleListKind.dispatch, "absent.cel.toml", tmp_path, PROVIDER)
 
         report = load_rule_lists(host, [good.source, absent])
 
@@ -2175,7 +2173,9 @@ class TestReport:
         )
 
         assert report.findings == ()
-        assert project.snapshot(without_rules=True) == before  # the other project files, sealed, released and the flow state
+        assert (
+            project.snapshot(without_rules=True) == before
+        )  # the other project files, sealed, released and the flow state
         assert set(project.snapshot()) - set(before) == {PROJECT_BUNDLE_PATH}
         assert [(item.root, item.path) for item in report.written] == [(None, PROJECT_BUNDLE_PATH)]
 

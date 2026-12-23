@@ -118,7 +118,9 @@ def test_a_missing_list_refuses_with_cel_bundle_missing_and_its_path(project: Pa
     ]
 
 
-def test_an_invalid_list_refuses_with_the_compile_tools_code_and_its_line(project: Path, host: CelHost) -> None:
+def test_an_invalid_list_refuses_with_the_compile_tools_code_and_its_line(
+    project: Path, host: CelHost
+) -> None:
     (project / "rules/fidelity.cel.toml").write_text("name = 'x'\nrule = [\n", encoding="utf-8")
 
     refused = refusal(host, project)
@@ -173,7 +175,9 @@ def test_each_list_is_read_once_through_the_opener(project: Path, host: CelHost)
     opened: list[str] = []
 
     def opener(path: Path) -> BufferedIOBase:
-        if path.is_relative_to(project):  # the scope's profile files are the package's, and read through it too
+        if path.is_relative_to(
+            project
+        ):  # the scope's profile files are the package's, and read through it too
             opened.append(path.relative_to(project).as_posix())
         return path.open("rb")
 

@@ -159,7 +159,9 @@ def test_every_compile_refusal_line_is_a_finding_of_the_published_schema_and_nam
         assert violations(FINDING, line) == []
         assert line["host_path"] == str(rule_list)
         assert line["subject"] == f"rule_list.{kind}"
-    assert lines[0]["line"] == line_of_toml  # the line of the list's own TOML, never of the YAML the tool makes
+    assert (
+        lines[0]["line"] == line_of_toml
+    )  # the line of the list's own TOML, never of the YAML the tool makes
 
 
 def test_a_field_the_restricted_profile_excludes_is_refused_before_the_policy_compiler_runs(

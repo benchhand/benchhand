@@ -95,7 +95,10 @@ def test_the_shipped_list_loads_from_its_bundle(host: CelHost) -> None:
 
 
 def test_rules_compile_compiles_the_shipped_list_and_the_host_judges_its_bundle_valid(
-    tmp_path: Path, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    tmp_path: Path,
+    host: CelHost,
+    celcheck: Path,
+    monkeypatch: pytest.MonkeyPatch,  # noqa: F811
 ) -> None:
     monkeypatch.setenv(celcompile.ENVIRONMENT_VARIABLE, str(celcheck))
     root = tmp_path / "provider"
@@ -105,7 +108,9 @@ def test_rules_compile_compiles_the_shipped_list_and_the_host_judges_its_bundle_
     compiled = celcompile.compile_rule_list(source, (root / LIST).read_bytes(), CompileReason.requested)
 
     assert (compiled.file, compiled.bundle) == (LIST, "fidelity.celbundle.json")
-    report = load_rule_lists(host, [RuleListSource(Origin.provider, RuleListKind.fidelity, LIST, root, "acme")])
+    report = load_rule_lists(
+        host, [RuleListSource(Origin.provider, RuleListKind.fidelity, LIST, root, "acme")]
+    )
     assert report.findings == ()
     assert (root / "fidelity.celbundle.json").read_bytes() == (DATA / "fidelity.celbundle.json").read_bytes()
 

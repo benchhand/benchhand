@@ -340,7 +340,9 @@ def tree(root: Path, *, under: str = "") -> dict[str, bytes]:
 
 def bundles(root: Path) -> dict[str, bytes]:
     """Each bundle of the project's ``rules/``, which sit beside their lists."""
-    return {name: data for name, data in tree(root, under="rules").items() if name.endswith(".celbundle.json")}
+    return {
+        name: data for name, data in tree(root, under="rules").items() if name.endswith(".celbundle.json")
+    }
 
 
 def test_project_list_matches_host_compile(tmp_path: Path, selected: Path) -> None:

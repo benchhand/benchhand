@@ -78,7 +78,12 @@ def _source(name: str, path: str, project: Path) -> RuleListSource | Finding:
     if not path.startswith(_FOLDER) or not path.endswith(LIST_SUFFIX):
         message = f"rules.{name}: the list {path} isn't a {LIST_SUFFIX} file under {_FOLDER}"
         return Finding.model_validate(
-            {"code": PATH_OUTSIDE_ROOT, "severity": "error", "subject": f"rule_list.{kind.value}", "message": message}
+            {
+                "code": PATH_OUTSIDE_ROOT,
+                "severity": "error",
+                "subject": f"rule_list.{kind.value}",
+                "message": message,
+            }
         )
     return RuleListSource(Origin.project, kind, path.removeprefix(_FOLDER), project)
 

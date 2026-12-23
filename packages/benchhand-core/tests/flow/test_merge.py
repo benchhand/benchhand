@@ -181,7 +181,10 @@ def test_a_failed_contributed_evaluation_never_falls_through_and_is_unknown() ->
 
 
 def test_a_failed_evaluation_of_the_flows_own_list_is_unknown() -> None:
-    flow_list = {"name": "fidelity", "rule": {"match": [{"condition": FAILING, "output": '"F1"'}, {"output": '"F0"'}]}}
+    flow_list = {
+        "name": "fidelity",
+        "rule": {"match": [{"condition": FAILING, "output": '"F1"'}, {"output": '"F0"'}]},
+    }
     merged = _merge({}, MISSING, flow_list=flow_list)
     assert merged.value is None
     assert merged.unknown is not None
