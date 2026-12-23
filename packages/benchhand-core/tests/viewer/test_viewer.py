@@ -153,7 +153,47 @@ def test_write_viewer_puts_the_page_and_the_glb_in_the_build_tree(tmp_path: Path
     assert page.count("<script") == 2
 
 
+def test_the_written_page_carries_the_full_three_js_licence(tmp_path: Path) -> None:
+    """three.js's MIT licence asks for its full text in every copy, and the page is copied away from the repo."""
+    write_viewer(tmp_path, product_glb())
+    page = (tmp_path / INDEX_PATH).read_text(encoding="utf-8")
+    for notice in (
+        "The MIT License",
+        "three.js authors",
+        "Permission is hereby granted, free of charge",
+        "The above copyright notice and this permission notice shall be included in",
+        'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND',
+    ):
+        assert notice in page
+
+
 def test_a_file_that_is_not_a_glb_writes_nothing(tmp_path: Path) -> None:
     with pytest.raises(ViewerError):
         write_viewer(tmp_path, b"not a glb at all")
     assert list(tmp_path.iterdir()) == []
+
+
+def _cut_glbs() -> dict[str, bytes]:
+    glb = product_glb()
+    json_length = int.from_bytes(glb[12:16], "little")
+    return {
+        "after the header": glb[:12],
+        "after the first chunk header": glb[:20],
+        "in the JSON chunk": glb[: 20 + json_length // 2],
+        "after the JSON chunk": glb[: 20 + json_length],
+        "in the binary chunk": glb[:-4],
+        "with trailing bytes": glb + b"\0\0\0\0",
+        "with a JSON chunk past the end": glb[:12] + struct.pack("<II", len(glb), 0x4E4F534A) + glb[20:],
+        "with a first chunk that isn't JSON": glb[:16] + struct.pack("<I", 0x004E4942) + glb[20:],
+        "with a JSON chunk that isn't JSON": glb[:20] + b"x" * json_length + glb[20 + json_length :],
+    }
+
+
+@pytest.mark.parametrize("glb", _cut_glbs().values(), ids=_cut_glbs().keys())
+def test_a_damaged_glb_leaves_an_existing_viewer_as_it_was(tmp_path: Path, glb: bytes) -> None:
+    write_viewer(tmp_path, product_glb())
+    before = {path: path.read_bytes() for path in sorted((tmp_path / "viewer").iterdir())}
+    with pytest.raises(ViewerError):
+        write_viewer(tmp_path, glb)
+    assert {path: path.read_bytes() for path in sorted((tmp_path / "viewer").iterdir())} == before
+    assert len(before) == 2
