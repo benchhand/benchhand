@@ -8,8 +8,9 @@
 Each record view is orthographic and ``normal_to`` a plane feature, and the viewpoint is on that plane's outward
 normal. The first view is the principal view, with the model's +z up; every other view must be a principal
 projection of it, placed where the projection method puts it: first angle draws the view from above below the
-principal and the view from the right on its left. A section or detail view, a view along another reference, a
-``coordinate_frame`` and a principal view along z are refused with ``drawing.unsupported``."""
+principal and the view from the right on its left. A detail view, a view along another reference, a
+``coordinate_frame`` and a principal view along z are refused with ``drawing.unsupported``. A section view isn't
+planned here: ``compose`` takes it out before this plan, and ``section`` draws it."""
 
 from __future__ import annotations
 

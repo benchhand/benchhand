@@ -51,7 +51,7 @@ export type SheetPoint = [number, number];
  */
 export type SheetItem = SheetLine | SheetPolygon | SheetCircle | SheetRect | SheetText;
 /**
- * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label
+ * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label; hatch a section view's lining or solid fill, and section its cutting-plane line, arrows and letters and its label
  */
 export type SheetRole =
   | "dimension"
@@ -69,7 +69,9 @@ export type SheetRole =
   | "note"
   | "furniture"
   | "cell"
-  | "label";
+  | "label"
+  | "hatch"
+  | "section";
 /**
  * The annotation or furniture an item belongs to, such as a dimension id, datum_A or title_block
  */
@@ -78,13 +80,24 @@ export type SheetOwner = string;
  * A stroke width in mm
  */
 export type SheetStroke = number;
-export type SheetScale = string;
-export type SheetLetter = string;
 /**
  * @minItems 3
  * @maxItems 3
  */
 export type SheetVec32 = [number, number, number];
+/**
+ * A closed loop of sheet points in sheet millimetres; the last point joins the first without repeating it
+ *
+ * @minItems 3
+ * @maxItems 2048
+ */
+export type SheetLoop = [SheetPoint, SheetPoint, SheetPoint, ...SheetPoint[]];
+export type SheetScale = string;
+export type SheetLetter = string;
+/**
+ * A section's letter: A to Z without I, O and Q
+ */
+export type SheetSectionLetter = string;
 
 /**
  * Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets)
@@ -338,6 +351,137 @@ export interface DrawingSheet {
    * @maxItems 20000
    */
   items: SheetItem[];
+  /**
+   * The section views, in view order; omitted when the sheet has none. Each also has its entry in `views`
+   *
+   * @maxItems 16
+   */
+  sections?:
+    | []
+    | [SheetSection]
+    | [SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ];
 }
 /**
  * An ISO 216 sheet in landscape
@@ -360,7 +504,7 @@ export interface SheetField {
  */
 export interface SheetView {
   id: SheetSlug;
-  beside: "principal" | "above" | "below" | "left" | "right" | "detail";
+  beside: "principal" | "above" | "below" | "left" | "right" | "detail" | "section";
   direction: SheetVec3;
   up: SheetVec31;
   origin_mm: SheetPoint;
@@ -454,6 +598,151 @@ export interface SheetText {
   size_mm: number;
   box: SheetBox;
   rotated: boolean;
+}
+/**
+ * One section view: its view and its parent view's ids in `views`, its letter, its cutting plane in the coordinates of the part's STEP, and its cut faces. The view keeps the side of the part that lies behind the plane, seen along `plane.normal` from the removed side; the arrows on the parent view point the way the section is seen
+ */
+export interface SheetSection {
+  /**
+   * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+   */
+  view: string;
+  /**
+   * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+   */
+  parent: string;
+  /**
+   * Letters run A, B, C in view order and skip I, O and Q, so the view is labelled "A-A"
+   */
+  letter: string;
+  plane: SheetPlane;
+  /**
+   * The faces the plane cuts in the part, the material the lining covers; at least one
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  faces: [SheetCutFace, ...SheetCutFace[]];
+}
+/**
+ * A cutting plane: a point on it and its unit normal, in the coordinates of the part's STEP, in mm
+ */
+export interface SheetPlane {
+  origin_mm: SheetVec32;
+  normal: SheetVec32;
+}
+/**
+ * One cut face: its outer loop first, then the loops of its own holes
+ */
+export interface SheetCutFace {
+  /**
+   * @minItems 1
+   * @maxItems 16
+   */
+  loops:
+    | [SheetLoop]
+    | [SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop
+      ]
+    | [
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop
+      ]
+    | [
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop
+      ]
+    | [
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop
+      ]
+    | [
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop
+      ]
+    | [
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop
+      ];
 }
 /**
  * A finding that refused a sheet: its stable code, such as drawing.feature_unknown or extension.gap, and a message that names the annotation

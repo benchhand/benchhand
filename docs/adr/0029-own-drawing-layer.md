@@ -15,7 +15,7 @@ The Typst wheel (D-26) already composes, rasterises and writes PDF/A for the doc
 ## Decision
 
 1. **Part drawings are drawn by benchhand's own layer.** build123d 0.14 `drawing_view` makes the views in the kernel-build123d provider. The annotations come from the part record's drawing intent and are laid out in benchhand's code. The Typst wheel paints the sheet.
-2. **TechDraw keeps sections, details and `bind` mode** (D-18, lane 5 §4.3). A part drawing that asks for a section or a detail view uses TechDraw until the layer draws them.
+2. **TechDraw keeps only `bind` mode** (D-18, lane 5 §4.3). Amended 2026-12-23 (design-v8.7 §10 Part sheets, O24, C-37; bead `bhn-hdcaj.13`): the layer draws section views (M4.13) and will draw detail views (M4.14), so no part drawing goes to TechDraw for either. Until M4.14 a drawing that asks for a detail view is refused with `drawing.unsupported`. The four fatal checks of decision 4 apply to those views' primitives, and five section and detail checks join them: `section.no_material`, `section.hatch` and `section.plane_marked` (M4.13), and `detail.boundary` and `detail.label` (M4.14). The decision first read "TechDraw keeps sections, details and `bind` mode. A part drawing that asks for a section or a detail view uses TechDraw until the layer draws them."
 3. **The sheet is a painted list: a flat list of lines, polygons, circles, rectangles and texts in sheet millimetres.** Typst paints that list and nothing else. The checks read the same list.
 4. **Four checks are fatal.** A sheet that fails one is never written:
    - the overlap lint;
@@ -27,9 +27,9 @@ The Typst wheel (D-26) already composes, rasterises and writes PDF/A for the doc
 
 ## Consequences
 
-- D-18 now reads: "Drawings: benchhand's own layer on build123d `drawing_view` and Typst (ADR-0029). TechDraw keeps only sections, details and `bind`." The plan's D-18 summary and its Part drawings row (section 12a) match.
+- D-18 now reads: "Drawings: benchhand's own layer on build123d `drawing_view` and Typst (ADR-0029). TechDraw keeps only `bind`." (It first read "TechDraw keeps only sections, details and `bind`"; decision 2 explains the amendment.) The plan's D-18 summary and its Part drawings row (section 12a) match.
 - D-34 still holds for TechDraw sheets, which enter a drawing set as SVG. A sheet from this layer is already a Typst document, so the drawing set includes it directly, without an SVG round trip. Its text stays text in the PDF.
 - The painter message, the `sheet.json` that Typst paints and the PDF embeds, becomes a contract-owned shape before any of this enters `packages/`: TypeSpec under `contracts/`, validated at runtime (ADR-0017). The spike in `research/` hand-builds that JSON, which only a spike may do. The annotation model becomes a contract shape when it crosses the provider boundary. The spike defines it as Python classes only.
 - The record has no field for the ISO 7200 legal owner; `identity.licensor` only names who grants the licence. Until a contract field exists, the legal owner stays blank and the layer refuses an APPROVED sheet.
 - The record needs one addition before MMC and LMC can be drawn: a material-condition modifier on a tolerance and on each datum reference. Basic dimensions need no field, because the layer derives them.
-- Two drawing paths exist until sections and details move over. A drawing comes from one path or the other, never from both.
+- Two drawing paths exist until details move over (sections moved over in M4.13). A drawing comes from one path or the other, never from both.

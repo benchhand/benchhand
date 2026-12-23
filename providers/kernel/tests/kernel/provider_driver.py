@@ -35,6 +35,7 @@ class Result:
     reply: dict[str, Any]
     logs: list[dict[str, Any]] = field(default_factory=list)
     progress: list[dict[str, Any]] = field(default_factory=list)
+    body: bytes = b""  # the reply's frame body, as the provider wrote it
 
     @property
     def result(self) -> dict[str, Any]:
@@ -104,7 +105,7 @@ class Host:
             assert body is not None, f"the provider ended; stderr: {self.stderr[-2000:]!r}"
             message = framing.loads_strict(body)
             if message.get("id") == request_id:
-                found.reply = message
+                found.reply, found.body = message, body
                 return found
             if message.get("method") == "$/log":
                 found.logs.append(message["params"])

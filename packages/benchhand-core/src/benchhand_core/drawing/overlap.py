@@ -17,6 +17,10 @@ rule), and the texts of the furniture may not overlap each other or a furniture 
 the value of one cell have one owner, and two values of two fields have two. A cell's own rectangle is not a
 collision, because it encloses its texts.
 
+An annotation's owner is its kind and its id (``_owner``): a section's items, of role ``section`` or ``hatch``, a
+detail view's, of role ``detail`` or ``label``, and a dimension's may name one id, since a drawing keeps its view ids
+and its dimension ids apart, and they are still two annotations.
+
 The solids sit in a grid of ``CELL_MM`` cells, so the tests run on neighbours and not on every pair."""
 
 from __future__ import annotations
@@ -35,14 +39,22 @@ from benchhand_core.drawing.extent import Box, Point, box_of, extent, name
 EPSILON_MM = 0.05
 VIEW_CLEARANCE_MM = 5.0
 CELL_MM = 25.0
-FURNITURE_ROLES = frozenset({"furniture", "cell", "label"})
-"""The roles of the border and the title block, which the list holds after the annotations."""
+FURNITURE_ROLES = frozenset({"furniture", "cell"})
+"""The roles that start the border and the title block, which the list holds after the annotations. A ``label`` does
+not: a detail view's label is an annotation, and the title block's labels follow its border."""
+SECTION_ROLES = frozenset({"section", "hatch"})
+"""The roles of a section view's items, which no other annotation paints."""
+DETAIL_ROLES = frozenset({"detail", "label"})
+"""The roles of a detail view's items among the annotations, which no other annotation paints: its circle and letter on
+its parent view, and its label, as the kernel's lint reads them."""
+
+Owner = tuple[str, str]
 
 
 @dataclass(frozen=True)
 class Solid:
     name: str
-    owner: str
+    owner: Owner
     box: Box
     """What the solid covers on paper."""
     frame: bool = False
@@ -56,10 +68,14 @@ class Stroke:
     a: Point
     b: Point
     width: float
+    key: Owner
+    """Whose the stroke is, as ``_owner`` says."""
 
 
 def annotation_items(items: Sequence[Mapping[str, Any]]) -> Sequence[Mapping[str, Any]]:
-    """The items before the border and the title block: the list's annotations first, then the furniture."""
+    """The items before the border and the title block: the list's annotations first, then the furniture, which starts
+    at its first item of role ``furniture`` or ``cell``. A detail view's label, of role ``label``, is among the
+    annotations, so the items after it are held to the annotations' policy too."""
     stop = next((i for i, item in enumerate(items) if item["role"] in FURNITURE_ROLES), len(items))
     return items[:stop]
 
@@ -68,15 +84,22 @@ def furniture(items: Sequence[Mapping[str, Any]]) -> Sequence[Mapping[str, Any]]
     return items[len(annotation_items(items)) :]
 
 
+def _owner(item: Mapping[str, Any]) -> Owner:
+    """Whose an item is: the kind of annotation, a section, a detail view or another, and its id."""
+    if item["role"] in SECTION_ROLES:
+        return ("section", item["owner"])
+    return ("detail" if item["role"] in DETAIL_ROLES else "annotation", item["owner"])
+
+
 def _solid(item: Mapping[str, Any]) -> Solid | None:
     if item["kind"] == "text":
-        return Solid(f"text {item['text']!r} of {item['owner']}", item["owner"], box_of(item["box"]))
+        return Solid(f"text {item['text']!r} of {item['owner']}", _owner(item), box_of(item["box"]))
     if item["kind"] == "rect" and item["role"] in {"frame", "basic"}:
         x0, y0, x1, y1 = box_of(item["box"])
         half = item["width_mm"] / 2
         return Solid(
             f"{item['role']} of {item['owner']}",
-            item["owner"],
+            _owner(item),
             (x0 - half, y0 - half, x1 + half, y1 + half),
             True,
         )
@@ -85,7 +108,8 @@ def _solid(item: Mapping[str, Any]) -> Solid | None:
 
 def _stroke(item: Mapping[str, Any]) -> Stroke | None:
     if item["kind"] == "line" and item["role"] != "symbol":
-        return Stroke(item["role"], item["owner"], tuple(item["a"]), tuple(item["b"]), item["width_mm"])  # type: ignore[arg-type]
+        a, b = tuple(item["a"]), tuple(item["b"])
+        return Stroke(item["role"], item["owner"], a, b, item["width_mm"], _owner(item))  # type: ignore[arg-type]
     return None
 
 
@@ -169,7 +193,7 @@ def _segment_box_distance(a: Point, b: Point, box: Box) -> float:
 
 def _crossed(solid: Solid, stroke: Stroke) -> bool:
     """Whether the stroke paints into the solid by more than the touching allowance, a frame's own lines aside."""
-    if solid.frame and stroke.owner == solid.owner:
+    if solid.frame and stroke.key == solid.owner:
         return False
     return _segment_box_distance(stroke.a, stroke.b, solid.box) < stroke.width / 2 - EPSILON_MM
 

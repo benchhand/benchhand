@@ -61,6 +61,7 @@ class Beside(Enum):
     left = "left"
     right = "right"
     detail = "detail"
+    section = "section"
 
 
 class SheetPoint(RootModel[list[float]]):
@@ -91,7 +92,7 @@ class SheetBox(ContractModel):
 
 class SheetRole(Enum):
     """
-    What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label
+    What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label; hatch a section view's lining or solid fill, and section its cutting-plane line, arrows and letters and its label
     """
 
     dimension = "dimension"
@@ -110,6 +111,8 @@ class SheetRole(Enum):
     furniture = "furniture"
     cell = "cell"
     label = "label"
+    hatch = "hatch"
+    section = "section"
 
 
 class Dash(Enum):
@@ -245,6 +248,30 @@ class SheetFinding(ContractModel):
     message: Annotated[str, Field(max_length=4000, min_length=1)]
 
 
+class SheetPlane(ContractModel):
+    """
+    A cutting plane: a point on it and its unit normal, in the coordinates of the part's STEP, in mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    origin_mm: Annotated[list[float], Field(max_length=3, min_length=3)]
+    normal: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
+class SheetLoop(RootModel[list[SheetPoint]]):
+    """
+    A closed loop of sheet points in sheet millimetres; the last point joins the first without repeating it
+    """
+
+    root: Annotated[list[SheetPoint], Field(max_length=2048, min_length=3)]
+    """
+    A closed loop of sheet points in sheet millimetres; the last point joins the first without repeating it
+    """
+
+
 class SheetField(ContractModel):
     """
     One title block field: its key, the label painted above it and its value, which may be blank only for the legal owner
@@ -323,6 +350,46 @@ class SheetDetail(ContractModel):
     """
 
 
+class SheetCutFace(ContractModel):
+    """
+    One cut face: its outer loop first, then the loops of its own holes
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    loops: Annotated[list[SheetLoop], Field(max_length=16, min_length=1)]
+
+
+class SheetSection(ContractModel):
+    """
+    One section view: its view and its parent view's ids in `views`, its letter, its cutting plane in the coordinates of the part's STEP, and its cut faces. The view keeps the side of the part that lies behind the plane, seen along `plane.normal` from the removed side; the arrows on the parent view point the way the section is seen
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    view: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    The section's own entry in `views`, which holds the image of the kept side without hidden edges
+    """
+    parent: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    The view the cutting-plane line, arrows and letters are painted on: the first one that shows the plane edge-on
+    """
+    letter: Annotated[str, Field(pattern="^[A-HJ-NPR-Z]$")]
+    """
+    Letters run A, B, C in view order and skip I, O and Q, so the view is labelled "A-A"
+    """
+    plane: SheetPlane
+    faces: Annotated[list[SheetCutFace], Field(max_length=64, min_length=1)]
+    """
+    The faces the plane cuts in the part, the material the lining covers; at least one
+    """
+
+
 class DrawingSheet(ContractModel):
     """
     Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets)
@@ -370,4 +437,8 @@ class DrawingSheet(ContractModel):
     ]
     """
     What is painted over the views: annotations first, then the border and the title block
+    """
+    sections: Annotated[list[SheetSection] | None, Field(max_length=16)] = None
+    """
+    The section views, in view order; omitted when the sheet has none. Each also has its entry in `views`
     """

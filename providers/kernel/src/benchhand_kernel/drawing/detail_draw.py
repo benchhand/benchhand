@@ -21,19 +21,19 @@ reconciliation read what it found (``View.rims``)."""
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
 import build123d as bd
 
 from benchhand_kernel.drawing.detail import (
-    LETTERS,
     TOLERANCE_MM,
     DetailView,
     boundary,
     clip_segment,
     clipped_svg,
+    letters,
     records,
     shows,
     text_of,
@@ -190,10 +190,12 @@ def plan_details(
     features: dict[str, Feature],
     parse: Callable[[str], float],
 ) -> list[DetailPlan]:
-    """Each detail view's plan with its parent view, the first view that shows its feature."""
+    """Each detail view's plan with its parent view, the first view that shows its feature, and its letter in the
+    sheet's one sequence of detail and section letters."""
     sheet_factor = next(iter(ordinary_views.values())).scale
+    lettered = letters(drawing)
     plans = []
-    for index, record in enumerate(records(drawing)):
+    for record in records(drawing):
         text, factor = _factor(record, parse, sheet_factor)
         parent = _parent(shape, ordinary_views, features[record.feature])
         if parent is None:
@@ -201,7 +203,7 @@ def plan_details(
                 UNSUPPORTED,
                 f"detail {record.id}: no view draws {record.feature} as a round feature seen along its axis",
             )
-        plans.append(DetailPlan(record.id, LETTERS[index], record.feature, text, factor, parent.plan.id))
+        plans.append(DetailPlan(record.id, lettered[record.id], record.feature, text, factor, parent.plan.id))
     return plans
 
 
@@ -232,13 +234,11 @@ def draw_details(
     ordinary_views: dict[str, View],
     features: dict[str, Feature],
     parse: Callable[[str], float],
-) -> list[DetailView]:
-    """Every detail view of the record, drawn and cut at its circle, with the model origin at sheet (0, 0). ``parse``
-    reads a scale ``n:d`` as a factor, within the sheet's bounds on scales, and ``ordinary_views`` are at the
-    sheet's scale."""
-    drawn = []
+) -> Iterator[DetailView]:
+    """Every detail view of the record, drawn and cut at its circle, with the model origin at sheet (0, 0), each
+    yielded as it is drawn, so the caller bounds the views' SVG before the next is drawn. ``parse`` reads a scale
+    ``n:d`` as a factor, within the sheet's bounds on scales, and ``ordinary_views`` are at the sheet's scale."""
     for plan in plan_details(shape, drawing, ordinary_views, features, parse):
         feature = features[plan.feature]
         assert isinstance(feature, AxisFeature)  # a parent view shows a round feature only
-        drawn.append(draw_detail(shape, plan, ordinary_views[plan.parent], feature))
-    return drawn
+        yield draw_detail(shape, plan, ordinary_views[plan.parent], feature)

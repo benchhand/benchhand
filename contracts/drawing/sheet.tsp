@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `drawing/sheet.schema.json` 0.3.0 adds section views on part sheets (design-v8.7 §10 Part sheets; M4.13, bead `bhn-hdcaj.13`). `DrawingSheet` gains the optional `sections`, one `SheetSection` per section view (defined in `drawing/section.tsp`: its view and parent view ids, its letter, its cutting plane and its cut faces' loops in sheet millimetres). `SheetRole` gains `hatch` (a cut face's lining or solid fill) and `section` (the cutting-plane line, its arrows and letters, and the view's label), and `SheetView.beside` gains `section` for a view placed clear of the others. The change is minor, because `sections` is optional. Migration note: additive over 0.2.0; a 0.2.0 sheet, with or without detail views, is a valid 0.3.0 sheet, and a reader that ignores `sections` still paints every item and view.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `drawing/sheet.schema.json` 0.2.0 adds detail views (design-v8.7 §10 Part sheets, Detail views; M4.14, bead `bhn-hdcaj.14`). `DrawingSheet` gains the optional `details`, one `SheetDetail` for each detail view: the view's id, its parent view, the feature it enlarges, its letter and its scale. A detail view is one of `views` with `beside` `detail`, whose `svg` is clipped to the detail's circle, and the parent view holds the circle as an item with role `detail`, with the letter as a text of the same role. `SheetRole` gains `detail`, and `label` now also names a detail view's label, such as `B (5:1)`. The change is minor, because `details` is optional and a `0.1.0` sheet holds no detail view. Migration note: none.
@@ -35,7 +41,7 @@ namespace Drawing.Sheet;
 /** Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets) */
 @summary("DrawingSheet")
 @id("https://benchhand.dev/contracts/drawing/sheet.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model DrawingSheet {
   format: "benchhand.sheet/1";
@@ -67,6 +73,10 @@ model DrawingSheet {
   /** What is painted over the views: annotations first, then the border and the title block */
   @maxItems(20000)
   items: SheetItem[];
+
+  /** The section views, in view order; omitted when the sheet has none. Each also has its entry in `views` */
+  @maxItems(16)
+  sections?: SheetSection[];
 }
 
 /** A part number, as the kernel build names it */
@@ -120,7 +130,14 @@ union SheetFieldKey {
 /** One orthographic view: its id, where it sits beside the principal view, the model directions it looks along and up, the sheet position of the model origin, and the SVG of its visible and hidden edges with the sheet box that image fills */
 model SheetView {
   id: SheetSlug;
-  beside: "principal" | "above" | "below" | "left" | "right" | "detail";
+  beside:
+    | "principal"
+    | "above"
+    | "below"
+    | "left"
+    | "right"
+    | "detail"
+    | "section";
 
   /** From the part toward the viewer, a unit vector in the coordinates of the part's STEP */
   direction: SheetVec3;
@@ -191,7 +208,7 @@ union SheetItem {
   SheetText,
 }
 
-/** What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label */
+/** What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label; hatch a section view's lining or solid fill, and section its cutting-plane line, arrows and letters and its label */
 union SheetRole {
   "dimension",
   "extension",
@@ -209,6 +226,8 @@ union SheetRole {
   "furniture",
   "cell",
   "label",
+  "hatch",
+  "section",
 }
 
 /** The annotation or furniture an item belongs to, such as a dimension id, datum_A or title_block */

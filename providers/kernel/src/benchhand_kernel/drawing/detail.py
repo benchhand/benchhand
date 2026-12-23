@@ -11,7 +11,7 @@ are. The sheet draws that parent view again at the detail's scale and clips it t
 is read: the sampled edges the checks read (each segment is cut at the circle) and the image Typst paints (the view's
 SVG holds a clip path of the same circle, and its size and viewBox crop it to the circle's box). The parent view gets
 the circle and the detail's letter, and the detail view the label ``B (5:1)``. Letters run A, B, C in view order and
-skip I, O and Q.
+skip I, O and Q, in one sequence with the section views' (``letters``), so no two views of a sheet share one.
 
 Every view needs its own id, of at most 64 characters, as ``drawing/sheet`` names views; a repeated or a longer id is
 refused before any view is drawn. What the layer doesn't draw yet is refused with ``drawing.unsupported``: a detail of
@@ -61,6 +61,18 @@ def records(drawing: Any) -> list[Any]:
 
 def ordinary_records(drawing: Any) -> list[Any]:
     return [v for v in drawing.views or () if not is_detail(v)]
+
+
+LETTERED = frozenset({"detail", "section"})
+"""The kinds of view that a letter names on the sheet: a detail's circle and a section's cutting plane."""
+
+
+def letters(drawing: Any) -> dict[str, str]:
+    """The letter of each detail and section view, by view id: one sequence for the sheet, A, B, C in view order, so a
+    detail and a section never share one. A sheet with only details, or only sections, keeps the letters each kind
+    took on its own. ``compose`` bounds the views at 16 before any is drawn, within the 23 letters."""
+    lettered = [v for v in drawing.views or () if kind(v) in LETTERED]
+    return {v.id: letter for letter, v in zip(LETTERS, lettered, strict=False)}
 
 
 @dataclass(frozen=True)

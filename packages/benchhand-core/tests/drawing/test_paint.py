@@ -9,7 +9,10 @@ Typst measures otherwise than the list's box, and any Typst warning.
 ``fixtures/BRK-0001.sheet.json`` is the painted list that M4.11's ``draw_sheet`` returns for ``bracket-sheet``'s
 BRK-0001 (build123d, A3 at 2:1, three views, 15 title block fields), written out with ``sheet_text``. The tests change
 that list in one place each, so a refusal is the change's. The PDF profiles are checked here by their markers; veraPDF
-validated the bytes of the fixture's PDF once, by hand (docs/phases/m4-12a-sheet-painter.md). Tests that need a hook
+validated the bytes of the fixture's PDF once, by hand (docs/phases/m4-12a-sheet-painter.md).
+``fixtures/BRK-0001-mixed.sheet.json`` is ``bracket-sheet-section``'s BRK-0001 with the 6 mm hole's detail at 5:1
+before its section and the detail's own diameter dimension, on A2 (``test_drawing_section._mixed``), as M4.13's
+``draw_sheet`` returns it. Tests that need a hook
 into Typst call ``paint_in_process``; the others go through ``paint_sheet``, which renders in a child process."""
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ from benchhand_core.drawing.guard import MAX_SHEET_BYTES, MAX_SVG_BYTES, preflig
 from benchhand_core.drawing.paint import _text_findings
 
 FIXTURE = Path(__file__).parent / "fixtures" / "BRK-0001.sheet.json"
+MIXED = Path(__file__).parent / "fixtures" / "BRK-0001-mixed.sheet.json"
 ADVANCE_EM = 1233 / 2048
 """DejaVu Sans Mono's advance, which the layout's boxes are built from (contracts/drawing/sheet.tsp, ``font``)."""
 
@@ -753,3 +757,72 @@ def test_the_worker_reads_no_more_than_the_sheet_bound() -> None:
     )
     assert done.returncode == 0, done.stderr
     assert [f["code"] for f in json.loads(done.stdout)["findings"]] == ["sheet.over_budget"]
+
+
+def test_a_section_s_letter_over_a_dimension_s_value_of_the_same_id_refuses_the_sheet(
+    sheet: dict[str, Any],
+) -> None:
+    """A drawing keeps its view ids and its dimension ids apart, so a section may be named ``length`` as a dimension
+    is: its letter over the dimension's value is still another annotation's, while the dimension's own text is not."""
+    value = _text(sheet, "length")
+    letter = {**copy.deepcopy(value), "role": "section"}
+    assert [f.code for f in preflight(_insert_annotation(sheet, letter))] == ["overlap.annotation"]
+    assert preflight(_insert_annotation(sheet, {**letter, "role": "value"})) == []
+
+
+def test_a_detail_s_letter_over_a_dimension_s_value_of_the_same_id_refuses_the_sheet(
+    sheet: dict[str, Any],
+) -> None:
+    """A detail view may be named ``length`` as a dimension is: its letter, of role ``detail``, over the dimension's
+    value is still another annotation's, as a section's is."""
+    value = _text(sheet, "length")
+    letter = {**copy.deepcopy(value), "role": "detail"}
+    assert [f.code for f in preflight(_insert_annotation(sheet, letter))] == ["overlap.annotation"]
+
+
+@pytest.fixture(scope="module")
+def mixed() -> dict[str, Any]:
+    return json.loads(MIXED.read_text(encoding="utf-8"))  # type: ignore[no-any-return]
+
+
+def _index(sheet: dict[str, Any], role: str, owner: str, text: str | None = None) -> int:
+    return next(
+        index
+        for index, item in enumerate(sheet["items"])
+        if item["kind"] == "text"
+        and item["role"] == role
+        and item["owner"] == owner
+        and text in (None, item["text"])
+    )
+
+
+def test_a_section_letter_after_a_detail_label_moved_onto_a_dimension_value_refuses_the_sheet(
+    mixed: dict[str, Any],
+) -> None:
+    """The detail's label, of role ``label``, comes before the section's marks in the list and is no furniture: a
+    section letter, moved from its list position onto the ``length`` value before the label, is an annotation over
+    another, as the kernel's lint reads it."""
+    assert preflight(mixed) == []
+    changed = _changed(mixed)
+    label = _index(changed, "label", "detail_hole")
+    value, letter = _index(changed, "value", "length"), _index(changed, "section", "section_a", "B")
+    assert value < label < letter
+    anchor, box = changed["items"][value]["box"], changed["items"][letter]["box"]
+    bottom = anchor["y1"] - (
+        box["y1"] - box["y0"]
+    )  # the letter is taller: level at the value's foot, clear of its line
+    _moved(changed["items"][letter], anchor["x0"], bottom)
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_sheet(changed)
+    assert _codes(refused) == ["overlap.annotation"]
+    assert "'B' of section_a" in refused.value.findings[0].message
+
+
+def test_a_detail_s_dimension_named_scale_is_no_second_scale_field(mixed: dict[str, Any]) -> None:
+    """A dimension may be named ``scale``, as the title block's field is: its value, painted after the detail's label,
+    is an annotation, not a second Scale value."""
+    changed = _changed(mixed)
+    for item in changed["items"]:
+        if item["owner"] == "hole_diameter_detail":
+            item["owner"] = "scale"
+    assert preflight(changed) == []

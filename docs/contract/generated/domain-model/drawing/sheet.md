@@ -19,6 +19,19 @@ Relationships in diagram 1:
 | SheetView | composition via `box` | SheetBox | 1 |
 | sheet | composition via `views` | SheetView | 1..16 |
 | sheet | composition via `details` | SheetDetail | 0..15 |
+| sheet | composition via `items` | SheetItem | 0..20000 |
+| SheetSection | composition via `plane` | SheetPlane | 1 |
+| SheetSection | composition via `faces` | SheetCutFace | 1..64 |
+| sheet | composition via `sections` | SheetSection | 0..16 |
+
+### 2. `SheetItem`
+
+![Diagram 2 of drawing/sheet, SheetItem: the table below lists its relationships](sheet/sheetitem.svg)
+
+Relationships in diagram 2:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
 | SheetItem | inheritance (the source is the parent) | SheetLine | — |
 | SheetItem | inheritance (the source is the parent) | SheetPolygon | — |
 | SheetItem | inheritance (the source is the parent) | SheetCircle | — |
@@ -26,13 +39,12 @@ Relationships in diagram 1:
 | SheetItem | inheritance (the source is the parent) | SheetRect | — |
 | SheetText | composition via `box` | SheetBox | 1 |
 | SheetItem | inheritance (the source is the parent) | SheetText | — |
-| sheet | composition via `items` | SheetItem | 0..20000 |
 
-### 2. `SheetFinding`
+### 3. `SheetFinding`
 
-![Diagram 2 of drawing/sheet, SheetFinding: the table below lists its relationships](sheet/sheetfinding.svg)
+![Diagram 3 of drawing/sheet, SheetFinding: the table below lists its relationships](sheet/sheetfinding.svg)
 
-Diagram 2 has no relationships.
+Diagram 3 has no relationships.
 
 ## Types
 
@@ -52,6 +64,7 @@ In diagram 1.
 | `views` | `SheetView[1..16]` | yes | The views, the principal view first |
 | `details` | `SheetDetail[0..15]` | no | One entry for each detail view in views, in view order; omitted when the sheet has none |
 | `items` | `SheetItem[0..20000]` | yes | What is painted over the views: annotations first, then the border and the title block |
+| `sections` | `SheetSection[0..16]` | no | The section views, in view order; omitted when the sheet has none. Each also has its entry in `views` |
 
 ### `SheetPage`
 
@@ -86,7 +99,7 @@ One orthographic view: its id, where it sits beside the principal view, the mode
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | `SheetSlug` | yes |  |
-| `beside` | `enum principal\|above\|below\|left\|right\|detail` | yes |  |
+| `beside` | `enum` | yes |  |
 | `direction` | `SheetVec3` | yes | From the part toward the viewer, a unit vector in the coordinates of the part's STEP |
 | `up` | `SheetVec3` | yes | The model direction that points up the sheet, a unit vector |
 | `origin_mm` | `SheetPoint` | yes |  |
@@ -120,9 +133,44 @@ A detail view of the part sheet (design-v8.7 §10 Part sheets, Detail views): th
 | `letter` | `SheetLetter` | yes | The capital letter that names the detail, never I, O or Q |
 | `scale` | `SheetScale` | yes | The scale the detail view is drawn at, as n:d |
 
-### `SheetItem` «abstract»
+### `SheetSection`
 
 In diagram 1.
+
+One section view: its view and its parent view's ids in `views`, its letter, its cutting plane in the coordinates of the part's STEP, and its cut faces. The view keeps the side of the part that lies behind the plane, seen along `plane.normal` from the removed side; the arrows on the parent view point the way the section is seen
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `view` | `SheetSlug` | yes | The section's own entry in `views`, which holds the image of the kept side without hidden edges |
+| `parent` | `SheetSlug` | yes | The view the cutting-plane line, arrows and letters are painted on: the first one that shows the plane edge-on |
+| `letter` | `SheetSectionLetter` | yes | Letters run A, B, C in view order and skip I, O and Q, so the view is labelled "A-A" |
+| `plane` | `SheetPlane` | yes |  |
+| `faces` | `SheetCutFace[1..64]` | yes | The faces the plane cuts in the part, the material the lining covers; at least one |
+
+### `SheetPlane`
+
+In diagram 1.
+
+A cutting plane: a point on it and its unit normal, in the coordinates of the part's STEP, in mm
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `origin_mm` | `SheetVec3` | yes |  |
+| `normal` | `SheetVec3` | yes |  |
+
+### `SheetCutFace`
+
+In diagram 1.
+
+One cut face: its outer loop first, then the loops of its own holes
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `loops` | `SheetLoop[1..16]` | yes |  |
+
+### `SheetItem` «abstract»
+
+In diagram 2.
 
 One painted item
 
@@ -132,7 +180,7 @@ One painted item
 
 ### `SheetLine`
 
-In diagram 1.
+In diagram 2.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -146,7 +194,7 @@ In diagram 1.
 
 ### `SheetPolygon`
 
-In diagram 1.
+In diagram 2.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -159,7 +207,7 @@ In diagram 1.
 
 ### `SheetCircle`
 
-In diagram 1.
+In diagram 2.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -172,7 +220,7 @@ In diagram 1.
 
 ### `SheetRect`
 
-In diagram 1.
+In diagram 2.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -184,7 +232,7 @@ In diagram 1.
 
 ### `SheetText`
 
-In diagram 1.
+In diagram 2.
 
 A text whose box has its top-left corner where it is placed; a rotated text reads from the right
 
@@ -200,7 +248,7 @@ A text whose box has its top-left corner where it is placed; a rotated text read
 
 ### `SheetFinding`
 
-In diagram 2.
+In diagram 3.
 
 A finding that refused a sheet: its stable code, such as drawing.feature_unknown or extension.gap, and a message that names the annotation
 
@@ -216,4 +264,5 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | Enum | Values | Description |
 |---|---|---|
 | `SheetFieldKey` | `legal_owner`, `creator`, `approval_person`, `document_type`, `document_status`, `date_of_issue`, `title`, `identification_number`, `revision`, `material`, `finish`, `general_tolerances`, `language`, `sheet`, `scale` |  |
-| `SheetRole` | `dimension`, `extension`, `leader`, `centre`, `arrow`, `frame`, `symbol`, `value`, `basic`, `datum`, `detail`, `texture`, `note`, `furniture`, `cell`, `label` | What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label |
+| `SheetRole` | `dimension`, `extension`, `leader`, `centre`, `arrow`, `frame`, `symbol`, `value`, `basic`, `datum`, `detail`, `texture`, `note`, `furniture`, `cell`, `label`, `hatch`, `section` | What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label; hatch a section view's lining or solid fill, and section its cutting-plane line, arrows and letters and its label |
+| `SheetView.beside` | `principal`, `above`, `below`, `left`, `right`, `detail`, `section` |  |
