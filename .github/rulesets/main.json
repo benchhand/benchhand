@@ -47,6 +47,10 @@
           },
           {
             "context": "license/cla"
+          },
+          {
+            "context": "pr-title / check",
+            "integration_id": 15368
           }
         ]
       }

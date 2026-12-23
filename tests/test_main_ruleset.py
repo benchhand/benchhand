@@ -59,10 +59,14 @@ def test_main_takes_squashed_pull_requests_only_and_keeps_its_history() -> None:
     assert pull_request["allowed_merge_methods"] == ["squash"]
 
 
-def test_the_required_checks_are_the_ci_gate_and_the_cla() -> None:
+def test_the_required_checks_are_the_ci_gate_the_cla_and_the_title() -> None:
     checks = rule("required_status_checks")["required_status_checks"]
 
-    assert checks == [{"context": "check", "integration_id": 15368}, {"context": "license/cla"}]
+    assert checks == [
+        {"context": "check", "integration_id": 15368},
+        {"context": "license/cla"},
+        {"context": "pr-title / check", "integration_id": 15368},
+    ]
 
 
 def test_ci_runs_on_a_merge_queue_entry() -> None:
