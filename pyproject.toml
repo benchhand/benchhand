@@ -134,10 +134,10 @@ pythonpath = [
 tmp_path_retention_policy = "failed"
 timeout = 120
 # The fuzz targets run serially, on their own: `task test-fuzz`. So do the benchmarks: `task bench`. The freecad_compat
-# checks run only in spec 015's compatibility workflow. The gate_run checks (a whole project
+# checks run only in spec 015's compatibility workflow, and the solver_binaries checks in `task solver-binaries`. The gate_run checks (a whole project
 # through a gate tool) run only on their own: `pytest -m gate_run`. So does the M1 gate's owner scenario, which
 # needs the owner's private record: `pytest -m m1_gate`, from the full release gate.
-addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate'"
+addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not solver_binaries and not gate_run and not m1_gate'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`",
   "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
@@ -155,6 +155,7 @@ markers = [
   "gate_run: a review-gate run of a whole project through a gate tool; slow, outside the PR tier; `pytest -m gate_run`",
   "agent: an agent-driven eval task (spec 017); never in CI",
   "freecad_compat: a check of spec 015's compatibility workflow that uses the network, such as the version list against FreeCAD's published checksums; never in the PR job",
+  "solver_binaries: downloads the pinned gmsh and CalculiX archives from upstream and checks the real programs in them; uses the network; runs only when selected with -m solver_binaries (`task solver-binaries`, CI's provider-conformance job)",
   "hard_timeout(waits): the warm-up tests' guard budget, in bounded waits of WAIT_SECONDS (test_provider_environments.py)",
 ]
 

@@ -454,6 +454,16 @@ jobs:
         run: task provider-conformance
       - name: The sheet-flatmat provider's tests, in its own uv project
         run: task provider-sheet-flatmat
+      - name: The solver-calculix provider's tests, in its own uv project
+        run: task provider-solver-calculix
+      # gmsh's upstream program is linked against the GL and X11 libraries, which a hosted runner lacks. CalculiX's wants
+      # libgfortran.so.4, which no current Ubuntu ships, so its start check is an xfail that names it.
+      - name: The libraries of upstream's gmsh
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libglu1-mesa libxft2 libxcursor1 libxinerama1 libfontconfig1
+      - name: The pinned gmsh and CalculiX archives, and the real programs in them (Linux x86_64)
+        run: task solver-binaries
       # The `gate_run` tests (a whole project through the gate tools, 1.5 to 2 s each) stay off the pull request and the
       # merge group: `addopts` leaves them out, so the heavy tier runs them here, in the nightly run and in every
       # release candidate's run.

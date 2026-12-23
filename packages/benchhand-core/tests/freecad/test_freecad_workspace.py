@@ -22,6 +22,7 @@ from benchhand_core.freecad.workspace import (
     checkout_wheels,
     source_checkout,
     unpublished_pins,
+    uv_lock_with_workspace_wheels,
 )
 from benchhand_core.providers.environments.builder import EnvironmentBuilder, EnvironmentBuildFailure
 
@@ -137,3 +138,62 @@ def test_the_shipped_lock_gets_a_wheel_of_each_member_kept_under_its_sha256(tmp_
         assert wheel.sha256 == sha(wheel.path.read_bytes())
         assert wheel.path.parent == (tmp_path / "cache" / WHEELS_FOLDER / wheel.sha256).resolve()
     assert again == wheels  # the same sources give the same wheels, so the same environment key
+
+
+# A uv provider's lock: its own distributions pinned at the placeholder on lines of their own ----------------------
+
+EMPTY = sha(b"")
+PYPI = "platformdirs==4.3.8 --hash=sha256:" + "b" * 64 + "\n"
+SOLVER_LOCK = PYPI + f"benchhand-solver-calculix==0.1.0 --hash=sha256:{EMPTY}\n"
+
+
+def test_a_uv_lock_with_no_placeholder_pin_goes_to_the_builder_unchanged(tmp_path: Path) -> None:
+    builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
+    text = uv_lock_with_workspace_wheels(builder, PYPI, cancel=threading.Event(), checkout=None)
+    assert text == PYPI
+    assert not (tmp_path / "cache").exists()
+
+
+def test_a_uv_lock_with_a_placeholder_pin_outside_a_checkout_is_refused_before_any_build(
+    tmp_path: Path,
+) -> None:
+    builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
+    with pytest.raises(EnvironmentBuildFailure, match="benchhand-solver-calculix.*source checkout"):
+        uv_lock_with_workspace_wheels(builder, SOLVER_LOCK, cancel=threading.Event(), checkout=None)
+    assert not (tmp_path / "cache").exists()
+
+
+def test_a_placeholder_pin_that_no_member_of_the_checkout_has_is_refused(tmp_path: Path) -> None:
+    root = tmp_path / "checkout"
+    checkout_like(root)
+    builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
+    with pytest.raises(EnvironmentBuildFailure, match="no workspace member of that name"):
+        uv_lock_with_workspace_wheels(builder, SOLVER_LOCK, cancel=threading.Event(), checkout=root)
+
+
+def test_a_placeholder_pin_with_a_marker_is_refused_not_left_to_fail_at_the_hash(tmp_path: Path) -> None:
+    builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
+    text = PYPI + f"benchhand-solver-calculix==0.1.0 ; python_version >= '3.12' --hash=sha256:{EMPTY}\n"
+    with pytest.raises(EnvironmentBuildFailure, match="line of its own"):
+        uv_lock_with_workspace_wheels(builder, text, cancel=threading.Event(), checkout=REPO)
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_the_shipped_solver_lock_gets_a_direct_pin_of_each_wheel_built_from_its_member(
+    tmp_path: Path,
+) -> None:
+    assert UV is not None
+    lock = (REPO / "providers/solver-calculix/locks/requirements.txt").read_text(encoding="utf-8")
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    text = uv_lock_with_workspace_wheels(builder, lock, cancel=threading.Event(), checkout=REPO)
+    assert EMPTY not in text
+    pins = [line for line in text.splitlines() if line.startswith("benchhand-")]
+    assert [line.split(" @ ")[0] for line in pins] == [
+        "benchhand-contracts",
+        "benchhand-provider",
+        "benchhand-solver-calculix",
+    ]
+    for line in pins:
+        url, digest = line.split(" @ ")[1].split(" --hash=sha256:")
+        assert sha(Path(url.removeprefix("file://")).read_bytes()) == digest

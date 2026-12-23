@@ -15,6 +15,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `env/setup.schema.json` 0.3.0 adds the optional `SetupInput.download_solver`, false by default, the user's agreement to the gmsh and CalculiX downloads (design-v8.7 §6 Install, OA-19). It works as `download_freecad` does: without `consent` the body refuses it with `setup.consent_missing`, and when it is false the solver steps are skipped and the plan warns `setup.solver_declined`. The schema accepts every instance it accepted before. Migration note: none.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `env/setup.schema.json` (version `0.2.0`) is provisional. Its root, `SetupInput`, holds the arguments of `env.setup`, the admin tool that `benchhand setup` runs (spec 009, FR-032 to FR-039). The root carries the `envSetupTool` descriptor, and the payload is `SetupResult`. The result's `plan_sha256` binds what the user reviewed (FR-067). It covers the `project_root`, each step's `destination` and `branch`, and each download's `url` and `sha256`. An `if` and `then` make the input's `plan_sha256` required with `apply: true`. Both digests are `Provider.Protocol.Sha256`, and a download's `url` is `Common.Url.https_url`. `apply` without `consent`, and `download_freecad` without `consent`, pass the contract, and the body refuses them with `setup.consent_missing`. An `allOf` of conditionals asks a `skipped` step for its `skip_reason` and a `failed` step for its `fix`. It holds a `manual` step at `planned` and refuses a `destination` on it. It requires `branch` on the main-line step, `record.main_line`, and refuses it on any other step. The generated Python model leaves out every `if` and `then`, so a caller checks the raw arguments with `benchhand_contracts.violations`, as the chain's validation step does. Migration note for `0.1.0`: none, because the contract was new.\n
@@ -59,10 +65,10 @@ const envSetupTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of env.setup, which benchhand setup runs (spec 009, FR-032 to FR-039, FR-067). Without apply the call returns the plan and changes nothing. An apply carries back the plan_sha256 of the plan the user reviewed; the body recomputes the plan and refuses a different digest with setup.plan_changed and the new plan, running no step. apply without consent, and download_freecad without consent, are refused by the body with setup.consent_missing, not by this contract */
+/** Provisional: the arguments of env.setup, which benchhand setup runs (spec 009, FR-032 to FR-039, FR-067). Without apply the call returns the plan and changes nothing. An apply carries back the plan_sha256 of the plan the user reviewed; the body recomputes the plan and refuses a different digest with setup.plan_changed and the new plan, running no step. apply without consent, and download_freecad or download_solver without consent, are refused by the body with setup.consent_missing, not by this contract */
 @summary("benchhand setup arguments, provisional")
 @id("https://benchhand.dev/contracts/env/setup.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", envSetupTool)
 @extension("x-tool-payload", SetupResult)
@@ -80,6 +86,9 @@ model SetupInput {
 
   /** The user agreed to the FreeCAD download, which needs consent too (FR-033, FR-035) */
   download_freecad?: boolean = false;
+
+  /** The user agreed to the downloads of gmsh and CalculiX, which need consent too (design-v8.7 §6 Install, OA-19). Declined, a project with load cases keeps its solver steps planned and skipped, and the plan warns setup.solver_declined */
+  download_solver?: boolean = false;
 
   /** The digest of the plan the user reviewed, SetupResult.plan_sha256 of the planning call. Required with apply (FR-067) */
   plan_sha256?: Provider.Protocol.Sha256;
