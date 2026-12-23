@@ -636,6 +636,28 @@ def test_a_whole_file_citation_on_a_continuation_line_of_a_source_list_must_exis
     assert not any("REQ-1 cites no source" in item for item in found)
 
 
+@pytest.mark.parametrize(
+    ("next_line", "cited"),
+    [
+        ("  `docs/missing.md`.", True),
+        ("", False),
+        ("- `docs/missing.md`.", False),
+        ("## `docs/missing.md`", False),
+    ],
+    ids=["continuation", "blank-line", "new-bullet", "heading"],
+)
+def test_a_source_list_ends_at_a_blank_line_a_new_bullet_or_a_heading(
+    repo: Repo, next_line: str, cited: bool
+) -> None:
+    """Characterises _pointers: a wrapped line after `Source:` is cited until a blank line, a bullet or a heading;
+    a missing file after the list's end is not reported."""
+    repo.bodies["engine"][2] = "- **REQ-1.** The flow loads. Source: `docs/plan.md#one`,"
+    repo.bodies["engine"].insert(3, next_line)
+    repo.bodies["engine"].insert(4, "  `docs/missing.md`.")
+    found = repo.check()
+    assert any("no file docs/missing.md" in item for item in found) is cited
+
+
 def test_a_whole_file_oracle_path_cannot_leave_reference_through_a_parent_component(repo: Repo) -> None:
     (repo.root / "reference").mkdir()
     (repo.root / "tests").mkdir(exist_ok=True)

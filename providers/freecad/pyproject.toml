@@ -44,3 +44,13 @@ packages = ["src/benchhand_cad_app_freecad"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src/benchhand_cad_app_freecad", "requirements.lock", "README.md", "LICENSE"]
+
+# deptry (`uv run --with deptry==0.25.1 deptry .` from this folder): each exception names why it is sound.
+[tool.deptry]
+known_first_party = ["benchhand_cad_app_freecad"]
+
+[tool.deptry.per_rule_ignores]
+DEP001 = ["FreeCAD", "Part"] # modules of FreeCAD's bundled Python, which the provider runs under
+DEP003 = [
+  "benchhand_contracts", # the workspace contracts, pinned through benchhand-provider
+]

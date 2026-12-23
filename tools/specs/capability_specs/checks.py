@@ -347,21 +347,27 @@ def _pointers(specs: list[Spec], repo_root: Path) -> Iterator[str]:
     to a symbol of another file, that exists in the repository. A pointer has no line number. A whole-file citation
     after `Source:` exists too, on the line of `Source:` and on the lines the list wraps onto."""
     for spec in specs:
-        in_source_list = False
-        for offset, line in enumerate(spec.body):
-            for span in _SPAN.findall(line):
-                problem = pointer_problem(repo_root, span)
-                if problem:
-                    yield f"{spec.path}:{spec.body_line + offset}: {problem}"
-            if "Source:" in line:
-                in_source_list, cited = True, line.partition("Source:")[2]
-            else:
-                in_source_list = in_source_list and bool(line.strip()) and not line.startswith(("- ", "#"))
-                cited = line if in_source_list else ""
-            for span in _SPAN.findall(cited):
-                problem = _source_file_problem(repo_root, span)
-                if problem:
-                    yield f"{spec.path}:{spec.body_line + offset}: {problem}"
+        for offset, problem in _body_pointer_problems(spec.body, repo_root):
+            yield f"{spec.path}:{spec.body_line + offset}: {problem}"
+
+
+def _body_pointer_problems(body: list[str], repo_root: Path) -> Iterator[tuple[int, str]]:
+    """Each problem of a body's pointers and `Source:` citations, with the offset of its line."""
+    in_source_list = False
+    for offset, line in enumerate(body):
+        in_source_list, cited = _source_citation(line, in_source_list)
+        problems = [pointer_problem(repo_root, span) for span in _SPAN.findall(line)]
+        problems += [_source_file_problem(repo_root, span) for span in _SPAN.findall(cited)]
+        yield from ((offset, problem) for problem in problems if problem)
+
+
+def _source_citation(line: str, in_source_list: bool) -> tuple[bool, str]:
+    """Whether a `Source:` list continues past `line`, and the part of `line` it cites. The list starts at
+    `Source:` and wraps onto the next lines until a blank line, a bullet or a heading."""
+    if "Source:" in line:
+        return True, line.partition("Source:")[2]
+    in_source_list = in_source_list and bool(line.strip()) and not line.startswith(("- ", "#"))
+    return in_source_list, line if in_source_list else ""
 
 
 def _body_ids(specs: list[Spec], sources: Sources) -> Iterator[str]:

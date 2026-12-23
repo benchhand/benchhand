@@ -19,3 +19,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/benchhand_provider"]
+
+# deptry (`uv run --with deptry==0.25.1 deptry .` from this folder).
+[tool.deptry]
+known_first_party = ["benchhand_provider"]

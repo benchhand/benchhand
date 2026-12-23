@@ -44,20 +44,29 @@ def _entry_spellings(tree: ast.Module) -> set[str]:
     spellings: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module:
-            for alias in node.names:
-                full = f"{node.module}.{alias.name}"
-                bound = alias.asname or alias.name
-                if node.module in ENTRY_MODULES and alias.name == "LimitEntry":
-                    spellings.add(bound)
-                elif full in ENTRY_MODULES:
-                    spellings.add(f"{bound}.LimitEntry")
+            spellings.update(_from_import_spellings(node.module, node.names))
         elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.asname and alias.name in ENTRY_MODULES:
-                    spellings.add(f"{alias.asname}.LimitEntry")
-                elif not alias.asname and alias.name.split(".")[0] == "benchhand_core":
-                    spellings.update(f"{module}.LimitEntry" for module in ENTRY_MODULES)
+            spellings.update(_import_spellings(node.names))
     return spellings
+
+
+def _from_import_spellings(module: str, names: list[ast.alias]) -> Iterator[str]:
+    """The spellings that ``from <module> import <names>`` binds: the class itself, or a module holding it."""
+    for alias in names:
+        bound = alias.asname or alias.name
+        if module in ENTRY_MODULES and alias.name == "LimitEntry":
+            yield bound
+        elif f"{module}.{alias.name}" in ENTRY_MODULES:
+            yield f"{bound}.LimitEntry"
+
+
+def _import_spellings(names: list[ast.alias]) -> Iterator[str]:
+    """The spellings that ``import <names>`` binds: an aliased entry module, or every qualified path."""
+    for alias in names:
+        if alias.asname and alias.name in ENTRY_MODULES:
+            yield f"{alias.asname}.LimitEntry"
+        elif not alias.asname and alias.name.split(".")[0] == "benchhand_core":
+            yield from (f"{module}.LimitEntry" for module in ENTRY_MODULES)
 
 
 def _dotted(node: ast.expr) -> str | None:
