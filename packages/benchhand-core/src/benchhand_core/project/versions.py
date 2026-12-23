@@ -51,6 +51,7 @@ __all__ = [
     "SavedVersions",
     "VersionTag",
     "baseline_of",
+    "object_header",
     "project_versions",
     "read_manifest",
     "saved_versions",
@@ -69,6 +70,18 @@ DOCUMENTS_CAP = 100_000
 """Entity documents read from one version's tree, and written to one."""
 DOCUMENTS_BYTES_CAP = 256 * 1024 * 1024
 """Bytes of all entity documents read from one version's tree, and written to one."""
+
+
+def object_header(repo: pygit2.Repository, oid: object) -> tuple[pygit2.enums.ObjectType | None, int]:
+    """The type and size of the object ``oid``, read from its header without its bytes; ``(None, 0)`` when the
+    repository doesn't hold it."""
+    if not isinstance(oid, pygit2.Oid):
+        return None, 0
+    try:
+        kind, size = repo.odb.read_header(oid)
+    except (KeyError, pygit2.GitError):
+        return None, 0
+    return kind, size
 
 
 def tree_prefix(project_path: str) -> str:
@@ -180,7 +193,7 @@ def _peeled(repo: pygit2.Repository, found: object) -> pygit2.Oid | None:
 def _tag_message(repo: pygit2.Repository, target: pygit2.Oid) -> VersionTagMessage | None:
     """The ``store/tag-message`` of the annotated tag object ``target``, or None: a tag object past its cap is
     judged by its header and never read."""
-    kind, size = repo.odb.read_header(target)
+    kind, size = object_header(repo, target)
     if kind != pygit2.enums.ObjectType.TAG or size > _MESSAGE_CAP + _TAG_HEADERS:
         return None
     tag = repo.get(target)
@@ -199,7 +212,7 @@ def _manifest_document(repo: pygit2.Repository, commit: pygit2.Oid, project_path
         entry = tree[tree_prefix(project_path) + MANIFEST_FILE]
     except KeyError:
         return None
-    kind, size = repo.odb.read_header(entry.id)
+    kind, size = object_header(repo, entry.id)
     if kind != pygit2.enums.ObjectType.BLOB:
         return None
     if size > MANIFEST_CAP:
@@ -265,7 +278,7 @@ def _documents(repo: pygit2.Repository, commit: pygit2.Oid, project_path: str) -
     documents: dict[str, bytes] = {}
     total = 0
     for path, oid in _blobs(repo, folder, ENTITIES_DIR):
-        kind, size = repo.odb.read_header(oid)
+        kind, size = object_header(repo, oid)
         total += size
         if (
             len(documents) >= DOCUMENTS_CAP

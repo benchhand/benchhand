@@ -64,7 +64,7 @@ from benchhand_core.project.refs import (
     update_ref,
 )
 from benchhand_core.project.slots import RECORD_INVALID
-from benchhand_core.project.versions import read_manifest
+from benchhand_core.project.versions import object_header, read_manifest
 from benchhand_core.record.finding import error, info, warning
 
 __all__ = [
@@ -223,8 +223,8 @@ def read_pending(site: PlanSite) -> PendingSave | Finding | None:
     entry = (
         commit.tree[SAVE_FILE].id if isinstance(commit, pygit2.Commit) and SAVE_FILE in commit.tree else None
     )
-    header = None if entry is None else repo.odb.read_header(entry)
-    if entry is None or header is None or header[0] != pygit2.enums.ObjectType.BLOB or header[1] > RECORD_CAP:
+    kind, size = object_header(repo, entry)
+    if entry is None or kind != pygit2.enums.ObjectType.BLOB or size > RECORD_CAP:
         return _invalid(name, f"its commit holds no {SAVE_FILE} of at most {RECORD_CAP:,} bytes")
     assert isinstance(commit, pygit2.Commit)  # entry is a path of its tree
     data = repo[entry].peel(pygit2.Blob).data
@@ -242,7 +242,7 @@ def read_save_result(site: PlanSite, op_id: str) -> SaveResultRecord | Finding |
     reference = repo.references.get(name)
     if reference is None:
         return None
-    kind, size = repo.odb.read_header(reference.target)
+    kind, size = object_header(repo, reference.target)
     if kind != pygit2.enums.ObjectType.BLOB or size > RESULT_CAP:
         return _invalid(name, f"it names no result blob of at most {RESULT_CAP:,} bytes")
     data = repo[reference.target].peel(pygit2.Blob).data

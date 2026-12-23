@@ -19,6 +19,7 @@ from benchhand_contracts.models.store.tombstone_schema import TombstoneRecord
 from benchhand_core.project.pending_save import parse_record
 from benchhand_core.project.refs import REF_ROOT
 from benchhand_core.project.slots import RECORD_INVALID
+from benchhand_core.project.versions import object_header
 from benchhand_core.record.finding import error
 
 __all__ = ["TOMBSTONE_CAP", "deleted_versions", "tombstones"]
@@ -49,10 +50,8 @@ def deleted_versions(repo: pygit2.Repository, project_id: str) -> frozenset[str]
 
 
 def _read(repo: pygit2.Repository, name: str, target: object) -> TombstoneRecord | Finding:
-    if not isinstance(target, pygit2.Oid):
-        return _invalid(name)
-    kind, size = repo.odb.read_header(target)
-    if kind != pygit2.enums.ObjectType.BLOB or size > TOMBSTONE_CAP:
+    kind, size = object_header(repo, target)
+    if kind != pygit2.enums.ObjectType.BLOB or size > TOMBSTONE_CAP or not isinstance(target, pygit2.Oid):
         return _invalid(name)
     record = parse_record(name, repo[target].peel(pygit2.Blob).data, _FORMAT, "tombstone", TombstoneRecord)
     return record if isinstance(record, (TombstoneRecord, Finding)) else _invalid(name)
