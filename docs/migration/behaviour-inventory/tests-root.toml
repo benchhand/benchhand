@@ -666,6 +666,11 @@ disposition = "retire"
 reason = "verification.csv row schema; verification.csv is removed (§2)"
 
 [[module]]
+path = "tests/test_verapdf_tools.py"
+disposition = "keep"
+reason = "release tooling; the veraPDF run of the golden part sheets (bhn-hdcaj.31), new in v8"
+
+[[module]]
 path = "tests/test_warm_state_contract.py"
 disposition = "keep"
 reason = "provider warm state; providers kept"

@@ -21,6 +21,7 @@ A test or CI step exists to catch a real failure that someone would otherwise sh
 | Pull request | Each push | The default tests without the `heavy` ones, in three shards without coverage; the fuzz corpus replay |
 | Pull request labelled `ci:heavy`, dispatch | On demand | The heavy tier: every test with line coverage, every fuzz example, the `gate_run` tests and the kernel suites |
 | Merge queue | Each merge group | Every default-run test, `heavy` ones included, in the six shards without coverage, on the tree with the pull requests ahead of it; the fixed fuzz cases |
+| Release candidate | `release-candidate.yml`, `verapdf` job | `task verapdf`: the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1, with the veraPDF and JRE downloads pinned in `tools/ci/verapdf-pins.toml`; the `verapdf` marker keeps it out of every other run |
 | Nightly, release candidate | `ci.yml` on its schedule, and on a release candidate tag | The heavy tier. A nightly run with no new commit on `main` skips the heavy tier but still runs the workflow's other jobs |
 
 - **No selection by package.** A pull request runs the whole default suite minus the `heavy` tests. A selection by changed package saved under 3% of the recorded seconds once those tests were out, and it risked skipping a test that reads a file outside its package (documentation, specs, manifests).

@@ -549,7 +549,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard-pr takes two arguments: task test-shard-pr -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
+        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not verapdf and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
 
   # Fail unless the SPLITS shards of `test-shard` together collect exactly the tests `test` collects: every test
   # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
@@ -622,6 +622,19 @@ tasks:
     desc: The review-gate runs of a whole project through the gate tools (`gate_run`).
     cmds:
       - uv run pytest -m gate_run -o addopts="-q -p benchhand_pytest_env"
+
+  # The release gate's run of the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (`verapdf`, bead
+  # bhn-hdcaj.31). veraPDF and its Java runtime are downloaded, held to the sha256 of tools/ci/verapdf-pins.toml, and
+  # installed into a temporary folder that is deleted when the task ends. Needs the network. `addopts` leaves the
+  # marker out of every other task; release-candidate.yml calls this one, so a pull request never does.
+  verapdf:
+    desc: The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (release candidates only; downloads veraPDF).
+    cmds:
+      - |
+        home=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-verapdf.XXXXXX")
+        trap 'rm -rf "$home"' EXIT
+        uv run --locked python tools/ci/install_verapdf.py "$home"
+        VERAPDF_HOME="$home" uv run --locked pytest -m verapdf --timeout=0 -rf -p no:cacheprovider -o addopts="-q -p benchhand_pytest_env" packages/benchhand-core/tests/drawing/test_verapdf.py
 
   # The wall-time budgets of the plan's performance goals (host overhead for a 60 KiB message, spec 010 SC-002),
   # serially, without pytest-xdist, so another test's load doesn't count. Run it on a quiet machine, not in `check`.

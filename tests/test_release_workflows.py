@@ -118,6 +118,12 @@ def test_no_release_step_can_run_for_a_stable_tag() -> None:
     assert "provenance" not in JOBS
 
 
+def test_a_candidate_is_built_only_after_the_golden_sheets_pass_veraPDF() -> None:  # noqa: N802 - the tool's own name
+    assert "task verapdf" in script(JOBS["verapdf"]).splitlines()
+    assert JOBS["verapdf"]["needs"] == "validate"
+    assert "verapdf" in JOBS["build"]["needs"]
+
+
 def test_the_release_job_checks_the_tag_is_a_candidates_before_its_first_lookup() -> None:
     draft = lines(step(RELEASE, "draft")["run"])
     kind = next(i for i, line in enumerate(draft) if "python3 -m release_gate tag" in line)
@@ -301,6 +307,7 @@ def test_the_ci_call_grants_every_permission_a_job_of_ci_asks_for() -> None:
 
 BUILDING_JOBS = [
     ("release-candidate.yml", "validate"),
+    ("release-candidate.yml", "verapdf"),
     ("release-candidate.yml", "build"),
     ("release-candidate.yml", "smoke"),
     ("release-candidate.yml", "release"),

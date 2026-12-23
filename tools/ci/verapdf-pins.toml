@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The two downloads of the release gate's veraPDF run (`task verapdf`, tools/ci/install_verapdf.py; bead
+# bhn-hdcaj.31): veraPDF's installer, and the Java runtime that runs it and the validator. Both are pinned by version
+# and sha256, and the install step checks each file against its digest before it unpacks or runs anything.
+# `task pins-check` downloads each one and fails on a stale sha256, and `task pins-refresh` rewrites it. Renovate
+# doesn't manage this file, so a new version is a change of its own: edit `version` and the URL, then run
+# `task pins-refresh`. The JRE is Eclipse Temurin 21; the release gate runs on Linux, so there is no macOS entry.
+
+[verapdf]
+version = "1.30.4"
+
+[verapdf.installer]
+url = "https://software.verapdf.org/rel/1.30/verapdf-greenfield-1.30.4-installer.zip"
+sha256 = "04415ef3f149526a3048b9889723e81320ddf013bd891bcc7f0f297f3eadcc23"
+
+[jre]
+version = "21.0.13.1+2"
+
+[jre.linux-x86_64]
+url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz"
+sha256 = "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0"
+
+[jre.linux-aarch64]
+url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_aarch64_linux_hotspot_21.0.13.1_2.tar.gz"
+sha256 = "52bc58323d9266538a6361a3cf8365fc1186dd9510d7f33f623681c4aabb7e72"
