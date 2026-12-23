@@ -16,9 +16,11 @@ For each tool the lookup tries, in this order:
 A candidate is taken only when the tool itself reports an accepted version in full, whatever its folder is named.
 That version is the tool's own word: nothing here has asked the tool to mesh or solve, so ``Found`` says the version
 is self-reported, and the provider reports readiness as unknown (``provider``). The first candidate that reports an
-accepted version is ``Found``, with the sha256 of the very file that was run. When none does, the tool is ``NotFound``
-with the reason of the first candidate that was refused, or that nothing was there. A candidate that can't be read,
-or is larger than ``MAX_EXECUTABLE_BYTES``, is refused too. A run that passes its time bound is its own outcome,
+accepted version is ``Found``, with the sha256 of the very file that was run: its bytes are hashed before and after
+the version read, and a candidate whose bytes changed between the two is refused, so no environment key is ever
+given for a file other than the one that ran. When none does, the tool is ``NotFound`` with the reason of the
+first candidate that was refused, or that nothing was there. A candidate that can't be read, or is larger than
+``MAX_EXECUTABLE_BYTES``, is refused before it is run. A run that passes its time bound is its own outcome,
 ``fea.timeout``. Nothing is downloaded or written here.
 """
 
@@ -206,22 +208,33 @@ def _inside(path: Path, root: Path) -> bool:
 def _find(tool: Tool, root: Path, environ: Mapping[str, str], reader: _Reader) -> Result:
     refusals: list[NotFound] = []
     for executable, place in _candidates(tool, root, environ):
-        try:
-            version = reader.version(tool, executable)
-        except ToolTimeout:
-            refusals.append(NotFound(tool, _timeout(tool, place, reader.bounds), TIMEOUT_CODE))
-            continue
-        if version not in tool.versions:
-            refusals.append(NotFound(tool, _refusal(tool, place, version)))
-            continue
-        digest = _sha256(executable)
-        if digest is None:
-            refusals.append(NotFound(tool, _unreadable(tool, place)))
-            continue
-        return Found(tool, executable, version, digest, place)
+        found = _read(tool, executable, place, reader)
+        if isinstance(found, Found):
+            return found
+        refusals.append(found)
     if refusals:
         return refusals[0]
     return NotFound(tool, f"no {tool.title} ({tool.executable}) in the managed folder or on PATH")
+
+
+def _read(tool: Tool, executable: Path, place: Place, reader: _Reader) -> Result:
+    """``executable`` as ``Found`` when it reports an accepted version and its bytes hash the same before and after
+    it is run, so the digest is that of the file that ran; a ``NotFound`` that says why not otherwise."""
+    before = _sha256(executable)
+    if before is None:
+        return NotFound(tool, _unreadable(tool, place))
+    try:
+        version = reader.version(tool, executable)
+    except ToolTimeout:
+        return NotFound(tool, _timeout(tool, place, reader.bounds), TIMEOUT_CODE)
+    if version not in tool.versions:
+        return NotFound(tool, _refusal(tool, place, version))
+    after = _sha256(executable)
+    if after is None:
+        return NotFound(tool, _unreadable(tool, place))
+    if after != before:
+        return NotFound(tool, _changed(tool, place))
+    return Found(tool, executable, version, after, place)
 
 
 def _where(place: Place) -> str:
@@ -245,6 +258,13 @@ def _unreadable(tool: Tool, place: Place) -> str:
     return (
         f"the {tool.title} {_where(place)} can't be read in full, or is larger than {MAX_EXECUTABLE_BYTES} bytes, "
         "so its bytes can't be keyed"
+    )
+
+
+def _changed(tool: Tool, place: Place) -> str:
+    return (
+        f"the bytes of the {tool.title} {_where(place)} changed while its version was read, so the file that ran "
+        "isn't known and can't be keyed"
     )
 
 

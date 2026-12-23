@@ -60,6 +60,7 @@ __all__ = [
     "PLAN_CHANGED",
     "SOLVER_DECLINED",
     "SOLVER_STEP_PREFIX",
+    "SOLVER_UNVERIFIED",
     "SOURCE_FAILED",
     "STEP_FAILED",
     "WITHOUT_FREECAD",
@@ -93,6 +94,9 @@ SOLVER_DECLINED = "setup.solver_declined"
 """The warning of a declined gmsh and CalculiX download (design-v8.7 §6 Install). Provisional."""
 SOLVER_STEP_PREFIX = "solver."
 """The start of the id of each solver step, ``solver.gmsh`` and ``solver.ccx``, which ``env/solvers`` plans."""
+SOLVER_UNVERIFIED = "setup.solver_unverified"
+"""The note that FEA stays unavailable with gmsh and ccx installed, since setup reads only the versions they print
+(``env/solvers``). A run whose findings carry it names FEA in ``unavailable``. Provisional."""
 
 MAIN_LINE_STEP = "record.main_line"
 """The main-line step's id, the only step that names a branch (``env/setup`` 0.1.0)."""
@@ -335,7 +339,8 @@ class _Run:
     def outcome(self) -> SetupOutcome:
         steps = [self._take(item) for item in self.plan.planned]
         unavailable = () if self.freecad is _Freecad.PRESENT else WITHOUT_FREECAD
-        if self.solver_unmet and "FEA" not in unavailable:
+        unverified = any(finding.code == SOLVER_UNVERIFIED for finding in self.findings)
+        if (self.solver_unmet or unverified) and "FEA" not in unavailable:
             unavailable = (*unavailable, "FEA")
         result = self.plan.result(steps, self.ran, unavailable)
         return SetupOutcome(result, tuple(self.findings), None, tuple(self.written))
@@ -539,7 +544,9 @@ def _declined_warning() -> Finding:
 
 
 def _solver_declined_warning() -> Finding:
-    message = "The gmsh and CalculiX download was declined, so FEA stays unavailable until both are on PATH or installed."
+    message = (
+        "The gmsh and CalculiX download was declined, so neither is installed and FEA stays unavailable."
+    )
     fields = {"code": SOLVER_DECLINED, "severity": Severity.warning, "message": message}
     return Finding.model_validate(fields | {"action": _SOLVER_FIXES, "subject": "solver.binaries"})
 

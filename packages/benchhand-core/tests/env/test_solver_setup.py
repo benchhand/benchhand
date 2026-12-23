@@ -11,13 +11,17 @@ refusal tests give it bytes that don't match."""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import os
 import shutil
+import signal
 import stat
+import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -26,6 +30,7 @@ from benchhand_core.env import solvers
 from benchhand_core.env.setup import (
     CONSENT_MISSING,
     SOLVER_DECLINED,
+    SOLVER_UNVERIFIED,
     SOURCE_FAILED,
     SetupInput,
     SetupPlanner,
@@ -193,7 +198,10 @@ def test_a_declined_download_skips_both_steps_warns_and_leaves_fea_unavailable(m
         ("solver.gmsh", "skipped"),
         ("solver.ccx", "skipped"),
     ]
-    assert [(f.code, f.severity.value) for f in outcome.findings] == [(SOLVER_DECLINED, "warning")]
+    assert [(f.code, f.severity.value) for f in outcome.findings] == [
+        (SOLVER_UNVERIFIED, "info"),
+        (SOLVER_DECLINED, "warning"),
+    ]
     assert outcome.result.unavailable == ["FEA"]
     assert machine.upstream.asked == []
     assert not machine.managed.exists()
@@ -207,8 +215,8 @@ def test_with_consent_each_pinned_archive_is_fetched_checked_and_published_and_t
         ("solver.gmsh", "done"),
         ("solver.ccx", "done"),
     ]
-    assert outcome.findings == ()
-    assert outcome.result.unavailable == []
+    assert [(f.code, f.severity.value) for f in outcome.findings] == [(SOLVER_UNVERIFIED, "info")]
+    assert outcome.result.unavailable == ["FEA"]
     assert sorted(p.name for p in machine.managed.iterdir()) == ["ccx-2.24", "gmsh-5.0.0"]
     published = machine.managed / "gmsh-5.0.0" / "bin" / "gmsh"
     assert stat.S_IMODE(published.stat().st_mode) == 0o755
@@ -232,7 +240,7 @@ def test_a_download_whose_sha256_differs_is_refused_and_nothing_is_kept_under_it
     outcome = machine.apply(download_solver=True)
     gmsh, ccx = outcome.result.steps
     assert (gmsh.state.value, ccx.state.value) == ("failed", "done")
-    assert [f.code for f in outcome.findings] == [REFUSED]
+    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED, REFUSED]
     assert sorted(p.name for p in machine.managed.iterdir()) == ["ccx-2.24"]
     assert outcome.result.unavailable == ["FEA"]
 
@@ -244,7 +252,7 @@ def test_an_archive_without_the_pinned_member_is_refused_and_nothing_is_kept(tmp
         ("solver.gmsh", "failed"),
         ("solver.ccx", "done"),
     ]
-    assert [f.code for f in outcome.findings] == [REFUSED]
+    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED, REFUSED]
     assert sorted(p.name for p in machine.managed.iterdir()) == ["ccx-2.24"]
 
 
@@ -253,14 +261,41 @@ def test_a_download_that_fails_is_its_own_finding_and_keeps_nothing(tmp_path: Pa
     machine.source = SolverSource(machine.host, _pins(), Upstream(failure=DownloadFailed("offline")))
     machine.planner = SetupPlanner([machine.source], tmp_path)
     outcome = machine.apply(download_solver=True)
-    assert [f.code for f in outcome.findings] == [DOWNLOAD_FAILED, DOWNLOAD_FAILED]
+    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED, DOWNLOAD_FAILED, DOWNLOAD_FAILED]
     assert list(machine.managed.iterdir()) == []
 
 
-def test_tools_on_path_at_the_pinned_versions_plan_no_step(machine: Machine) -> None:
+def test_tools_on_path_at_the_pinned_versions_plan_no_step_and_are_installed_and_unverified(
+    machine: Machine,
+) -> None:
     machine.tool_on_path("gmsh", GMSH_OUTPUT)
     machine.tool_on_path("ccx", CCX_OUTPUT)
-    assert machine.plan().result.steps == []
+    planned = machine.plan()
+    assert planned.result.steps == []
+    (note,) = planned.findings
+    assert (note.code, note.severity.value, note.subject) == (SOLVER_UNVERIFIED, "info", "solver.binaries")
+    assert "Installed and unverified: GMSH 5.0.0 on PATH; CCX 2.24 on PATH." in note.message
+
+
+def test_an_apply_that_finds_both_tools_on_path_still_names_fea_unavailable(machine: Machine) -> None:
+    """A tool that only printed the pinned version is installed, never available: no check has asked it to mesh or
+    solve."""
+    machine.tool_on_path("gmsh", GMSH_OUTPUT)
+    machine.tool_on_path("ccx", CCX_OUTPUT)
+    outcome = machine.apply(download_solver=True)
+    assert outcome.refusal is None
+    assert outcome.result.steps == []
+    assert outcome.result.unavailable == ["FEA"]
+    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED]
+    assert machine.upstream.asked == []
+
+
+def test_a_project_with_no_load_case_has_no_unverified_note(machine: Machine) -> None:
+    part = machine.project / "parts" / "BEAM-0001" / "part.toml"
+    text = part.read_text(encoding="utf-8")
+    part.write_text(text[: text.index("# Fixed at")], encoding="utf-8")
+    outcome = machine.apply(download_solver=True)
+    assert (outcome.findings, outcome.result.unavailable) == ((), [])
 
 
 def test_a_tool_on_path_at_another_version_still_plans_its_download(machine: Machine) -> None:
@@ -304,8 +339,8 @@ def test_an_empty_destination_is_never_credited_and_is_left_for_the_user_to_repa
     outcome = machine.apply(download_solver=True)
     gmsh, ccx = outcome.result.steps
     assert (gmsh.state.value, ccx.state.value) == ("failed", "done")
-    assert [f.code for f in outcome.findings] == [UNUSABLE]
-    assert "gmsh-5.0.0" in (outcome.findings[0].message + (outcome.findings[0].action or ""))
+    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED, UNUSABLE]
+    assert "gmsh-5.0.0" in (outcome.findings[1].message + (outcome.findings[1].action or ""))
     assert list((machine.managed / "gmsh-5.0.0").iterdir()) == []
     assert outcome.result.unavailable == ["FEA"]
 
@@ -328,7 +363,7 @@ def test_a_destination_that_appears_during_the_download_is_credited_only_when_it
         ("solver.gmsh", "failed"),
         ("solver.ccx", "done"),
     ]
-    assert [f.code for f in outcome.findings] == [UNUSABLE]
+    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED, UNUSABLE]
 
 
 def test_a_destination_published_by_another_run_during_the_download_stands_when_its_tool_runs(
@@ -348,7 +383,7 @@ def test_a_destination_published_by_another_run_during_the_download_stands_when_
     machine.planner = SetupPlanner([machine.source], tmp_path)
     outcome = machine.apply(download_solver=True)
     assert [s.state.value for s in outcome.result.steps] == ["done", "done"]
-    assert outcome.findings == ()
+    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED]
 
 
 def _installed(root: Path, name: str, output: str) -> Path:
@@ -379,7 +414,7 @@ def test_a_staged_tool_that_does_not_report_the_pinned_version_is_refused_before
         ("solver.gmsh", "failed"),
         ("solver.ccx", "done"),
     ]
-    assert [f.code for f in outcome.findings] == [REFUSED]
+    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED, REFUSED]
     assert sorted(p.name for p in machine.managed.iterdir()) == ["ccx-2.24"]
 
 
@@ -500,3 +535,65 @@ def test_a_project_with_more_parts_than_the_bound_is_refused_before_all_its_part
     outcome = machine.plan()
     assert outcome.refusal == SOURCE_FAILED
     assert len(seen) <= 3
+
+
+SETUP_THAT_READS_A_VERSION = """
+import sys
+from benchhand_core.env.solvers import reported_version
+
+reported_version("gmsh", sys.argv[1], {})
+"""
+
+
+def _alive(pid: int) -> bool:
+    """Whether ``pid`` runs: a zombie, which is ended and waits only for its reap, doesn't."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().split()[2]
+    except ProcessLookupError:
+        return False  # reaped between the signal and the read
+    except FileNotFoundError:
+        # Reaped between the two as well, or a host with no /proc, where the signal is all there is to go on.
+        return not Path("/proc/self/stat").exists()
+    return state != "Z"
+
+
+def _wait_until_gone(pid: int) -> None:
+    """Return once ``pid`` no longer runs. A process that is never ended keeps this waiting, and the test's own
+    timeout fails it: no bound on the time it takes is asserted here."""
+    while _alive(pid):
+        time.sleep(0.02)
+
+
+def test_a_version_read_is_ended_with_its_children_when_setup_is_killed(tmp_path: Path) -> None:
+    pid_file = tmp_path / "pids"
+    tool = _tool(
+        tmp_path / "gmsh",
+        f"""import os, subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+open({str(pid_file)!r} + ".tmp", "w").write(f"{{os.getpid()}} {{child.pid}}")
+os.rename({str(pid_file)!r} + ".tmp", {str(pid_file)!r})
+time.sleep(600)
+""",
+    )
+    setup = subprocess.Popen([sys.executable, "-c", SETUP_THAT_READS_A_VERSION, str(tool)])  # noqa: S603
+    pids: list[int] = []
+    try:
+        while not pid_file.exists():
+            assert setup.poll() is None, "setup ended before the tool started"
+            time.sleep(0.02)
+        pids = [int(pid) for pid in pid_file.read_text().split()]
+        setup.send_signal(signal.SIGKILL)
+        setup.wait()
+        for pid in pids:
+            _wait_until_gone(pid)
+        assert not any(_alive(pid) for pid in pids)
+    finally:
+        setup.kill()
+        setup.wait()
+        for pid in pids:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)

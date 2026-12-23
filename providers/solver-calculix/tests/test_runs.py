@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -64,9 +65,7 @@ def test_a_run_past_its_time_bound_is_ended_with_fea_timeout_and_its_children_wi
         _run(tmp_path, program, bounds=SHORT)
     assert refused.value.code == "fea.timeout"
     child = int(pid_file.read_text())
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and _alive(child):
-        time.sleep(0.02)
+    _wait_until_gone(child)
     assert not _alive(child)
 
 
@@ -75,8 +74,14 @@ def _alive(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    stat = Path(f"/proc/{pid}/stat")
-    return not (stat.exists() and stat.read_text().split()[2] == "Z")
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().split()[2]
+    except ProcessLookupError:
+        return False  # reaped between the signal and the read
+    except FileNotFoundError:
+        # Reaped between the two as well, or a host with no /proc, where the signal is all there is to go on.
+        return not Path("/proc/self/stat").exists()
+    return state != "Z"
 
 
 def test_a_run_that_writes_past_its_output_bound_is_ended_with_fea_solver_failed(tmp_path: Path) -> None:
@@ -125,16 +130,24 @@ def test_what_the_caller_raises_while_the_run_goes_on_ends_the_tool_and_its_chil
 
     with pytest.raises(Cancelled):
         run_tool([str(program)], cwd=tmp_path, environ={}, bounds=RunBounds(30, 1024), check=check)
-    assert [_gone(int(pid)) for pid in pid_file.read_text().split()] == [True, True]
+    pids = [int(pid) for pid in pid_file.read_text().split()]
+    for pid in pids:
+        _wait_until_gone(pid)
+    assert not any(_alive(pid) for pid in pids)
 
 
-def _gone(pid: int, seconds: float = 5.0) -> bool:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if not _alive(pid):
-            return True
+def _wait_until_gone(pid: int) -> None:
+    """Return once ``pid`` no longer runs. A process that is never ended keeps this waiting, and the test's own
+    timeout fails it: no bound on the time it takes is asserted."""
+    while _alive(pid):
         time.sleep(0.02)
-    return False
+
+
+def _wait_for(path: Path, process: subprocess.Popen[bytes]) -> None:
+    """Return once ``path`` is there, failing at once if ``process`` ends first."""
+    while not path.exists():
+        assert process.poll() is None, "the provider ended before the tool started"
+        time.sleep(0.02)
 
 
 def test_a_tool_that_floods_its_output_is_stopped_after_the_bound_and_most_of_it_never_written(
@@ -185,23 +198,109 @@ def test_a_tool_is_ended_when_the_provider_that_started_it_is_killed(tmp_path: P
     provider = subprocess.Popen(  # noqa: S603 - this interpreter and a fixed script
         [sys.executable, "-c", textwrap.dedent(PROVIDER_THAT_STARTS_A_TOOL), str(program), str(tmp_path)]
     )
+    pids: list[int] = []
     try:
-        deadline = time.monotonic() + 15
-        while not pid_file.exists() and time.monotonic() < deadline:
-            time.sleep(0.02)
+        _wait_for(pid_file, provider)
         pids = [int(pid) for pid in pid_file.read_text().split()]
         assert all(_alive(pid) for pid in pids)
         provider.send_signal(signal.SIGKILL)
-        provider.wait(timeout=10)
-        assert [_gone(pid, seconds=10) for pid in pids] == [True, True]
-    finally:
-        provider.kill()
         provider.wait()
-        for pid in locals().get("pids", []):
-            try:
+        for pid in pids:
+            _wait_until_gone(pid)
+        assert not any(_alive(pid) for pid in pids)
+    finally:
+        _clean_up(provider, pids)
+
+
+def _clean_up(provider: subprocess.Popen[bytes], pids: list[int]) -> None:
+    provider.kill()
+    provider.wait()
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_what_a_tool_started_is_ended_when_the_provider_is_killed_and_the_tool_then_exits(
+    tmp_path: Path,
+) -> None:
+    """The watchdog looks for the provider after the tool has ended too: the tool's child would run on otherwise."""
+    pid_file, go = tmp_path / "pids", tmp_path / "go"
+    program = stand_in(
+        tmp_path / "bin",
+        "tool",
+        f"""
+        import os, subprocess, sys, time
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        open({str(pid_file)!r} + ".tmp", "w").write(str(child.pid))
+        os.rename({str(pid_file)!r} + ".tmp", {str(pid_file)!r})
+        while not os.path.exists({str(go)!r}):
+            time.sleep(0.001)
+        """,
+    )
+    provider = subprocess.Popen(  # noqa: S603 - this interpreter and a fixed script
+        [sys.executable, "-c", textwrap.dedent(PROVIDER_THAT_STARTS_A_TOOL), str(program), str(tmp_path)]
+    )
+    pids: list[int] = []
+    try:
+        _wait_for(pid_file, provider)
+        pids = [int(pid_file.read_text())]
+        provider.send_signal(signal.SIGKILL)
+        provider.wait()
+        go.touch()
+        _wait_until_gone(pids[0])
+        assert not _alive(pids[0])
+    finally:
+        _clean_up(provider, pids)
+
+
+PROVIDER_THAT_DIES_AS_IT_STARTS_A_TOOL = """
+import os, sys
+from pathlib import Path
+from benchhand_solver_calculix import runs
+
+started = runs.subprocess.Popen
+
+
+def start_and_die(*args, **kwargs):
+    watchdog = started(*args, **kwargs)
+    Path(sys.argv[3]).write_text(str(watchdog.pid))
+    os._exit(0)
+
+
+runs.subprocess.Popen = start_and_die
+runs.run_tool([sys.argv[1]], cwd=Path(sys.argv[2]), environ={}, bounds=runs.RunBounds(120, 1024))
+"""
+
+
+def test_a_watchdog_whose_provider_is_gone_before_it_looks_ends_its_session(tmp_path: Path) -> None:
+    """The provider dies as soon as it has started the watchdog, before the watchdog can ask who its parent is: the
+    watchdog knows the provider's id from its arguments, so it sees the provider as gone."""
+    pid_file, watchdog_file = tmp_path / "pids", tmp_path / "watchdog.pid"
+    program = stand_in(
+        tmp_path / "bin",
+        "tool",
+        f"""
+        import os, subprocess, sys, time
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        open({str(pid_file)!r} + ".tmp", "w").write(f"{{os.getpid()}} {{child.pid}}")
+        os.rename({str(pid_file)!r} + ".tmp", {str(pid_file)!r})
+        time.sleep(600)
+        """,
+    )
+    script = textwrap.dedent(PROVIDER_THAT_DIES_AS_IT_STARTS_A_TOOL)
+    provider = subprocess.run(  # noqa: S603 - this interpreter and a fixed script
+        [sys.executable, "-c", script, str(program), str(tmp_path), str(watchdog_file)], check=False
+    )
+    assert provider.returncode == 0
+    watchdog = int(watchdog_file.read_text())
+    _wait_until_gone(watchdog)
+    started = [int(pid) for pid in pid_file.read_text().split()] if pid_file.exists() else []
+    try:
+        assert not any(_alive(pid) for pid in started)
+    finally:
+        for pid in started:
+            with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
 
 
 def test_the_program_sees_exactly_the_environment_it_is_given_with_one_thread(tmp_path: Path) -> None:

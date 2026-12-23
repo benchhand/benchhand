@@ -13,7 +13,8 @@ process it started, when:
 - the run passes ``bounds.timeout_s``: ``ToolTimeout``, finding code ``fea.timeout``;
 - the output passes ``bounds.max_output_bytes``: ``ToolOutputOverflow``, ``fea.solver_failed``;
 - the caller's ``check`` raises, as a cancelled request does;
-- the provider itself is gone: the watchdog, which is the session's leader, kills the session.
+- the provider itself is gone: the watchdog, which is the session's leader and is given the provider's process id
+  when it starts, kills the session, whether or not the program has ended by then.
 
 A program that can't be started is ``ToolNotStarted``, ``fea.solver_failed``. The caller reads the exit code: a
 non-zero one is the caller's to judge. Whatever the program started is ended before ``run_tool`` returns, and the
@@ -134,7 +135,7 @@ def _start(argv: Sequence[str], cwd: Path, environ: Mapping[str, str]) -> subpro
         raise ToolNotStarted(f"{Path(program).name} couldn't be started: it isn't an executable file")
     try:
         return subprocess.Popen(  # noqa: S603 - the provider's own argv, never a shell line
-            [sys.executable, "-I", "-S", str(WATCHDOG), *argv],
+            [sys.executable, "-I", "-S", str(WATCHDOG), str(os.getpid()), *argv],
             cwd=cwd,
             env=dict(environ),
             stdin=subprocess.DEVNULL,

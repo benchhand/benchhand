@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_solver_calculix import locate as locate_module
+from benchhand_solver_calculix import provider as provider_module
 from benchhand_solver_calculix.locate import Found, NotFound, Place, locate
 from benchhand_solver_calculix.runs import RunBounds
 from conftest import CCX_VERSION_OUTPUT, GMSH_VERSION_OUTPUT, environment, printing, put_tools, stand_in
@@ -167,6 +168,32 @@ def test_a_candidate_that_vanishes_after_its_version_is_read_is_refused_and_not_
     gmsh = locate(environment(path, root), work).results[0]
     assert isinstance(gmsh, NotFound)
     assert "can't be read" in gmsh.reason
+
+
+def test_a_candidate_replaced_while_its_version_is_read_is_refused_and_gives_no_key(folders: Folders) -> None:
+    """The file that ran printed the version, and another file is in its place by the time it would be hashed: its
+    digest would key a solver that never ran."""
+    path, root, work = folders
+    put_tools(path)
+    replacement = f"#!/bin/sh\nprintf {GMSH_VERSION_OUTPUT!r}\n"
+    stand_in(
+        path,
+        "gmsh",
+        "import os, sys\n"
+        f"open(__file__ + '.new', 'w').write({replacement!r})\n"
+        "os.chmod(__file__ + '.new', 0o755)\n"
+        "os.replace(__file__ + '.new', __file__)\n"
+        f"sys.stdout.write({GMSH_VERSION_OUTPUT!r})\n",
+    )
+    located = locate(environment(path, root), work)
+    gmsh = located.results[0]
+    assert gmsh == NotFound(
+        gmsh.tool,
+        "the bytes of the gmsh on PATH changed while its version was read, so the file that ran isn't known and "
+        "can't be keyed",
+    )
+    assert not located.ready
+    assert "environmentKey" not in provider_module.report(located)
 
 
 def test_an_executable_over_the_hash_cap_is_refused_and_never_hashed_in_full(

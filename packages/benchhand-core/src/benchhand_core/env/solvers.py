@@ -8,7 +8,11 @@
 project with no ``[[load_case]]`` in any part plans none, so a plain FDM install fetches no FEA binary. A tool is
 *there* when it starts and reports the pinned version, in full, from the managed folder or from an absolute entry of
 ``PATH``. That is what setup checks, and no more: setup doesn't say the tool can solve, and the provider calls a
-version a tool reports of itself self-reported. A managed tool counts only when its path resolves inside the managed
+version a tool reports of itself self-reported. So a tool setup finds or installs is *installed and unverified*,
+never *available*: for a project with load cases the plan carries the ``setup.solver_unverified`` note, which names
+each tool installed already, and an apply names FEA in ``unavailable`` whatever its steps did, until a check that
+asks the tools to mesh and solve exists. Each version read runs under spec 004's supervisor, which ends the tool's
+group when this process ends. A managed tool counts only when its path resolves inside the managed
 folder. For a tool that isn't:
 
 - on a host with a pinned upstream archive (``solver-pins.toml``) the step is automatic. It downloads the archive,
@@ -34,7 +38,6 @@ import platform
 import re
 import select
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -47,18 +50,23 @@ from importlib.resources import files
 from pathlib import Path
 
 import platformdirs
+from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.env.setup_schema import SetupStep
 from benchhand_contracts.models.provider.manifest_schema import PinnedFile
 
 from benchhand_core.env import limits
 from benchhand_core.env.setup import (
     SOLVER_STEP_PREFIX,
+    SOLVER_UNVERIFIED,
     SetupContext,
     StepDone,
     StepFailed,
     StepOutcome,
 )
 from benchhand_core.freecad.unpack import ExtractRefused, extract_tar
+from benchhand_core.jobs.identity import Unsupported
+from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.project.load import load_part
 from benchhand_core.providers.environments.downloads import (
     DownloadDigestMismatch,
@@ -97,6 +105,8 @@ VERSION_BYTES = 65_536
 REAP_SECONDS = 5.0
 """The longest a killed tool is waited for."""
 _PINS_FILE = "solver-pins.toml"
+_INSTALLED = "solver.installed"
+"""The key in ``SetupContext.state`` of where each tool was found at plan time, by name."""
 _VERSION_READS = {
     "gmsh": (("--version",), re.compile(r"\A\s*(\d+\.\d+\.\d+)\s*\Z")),
     "ccx": (("-v",), re.compile(r"^\s*This is Version (\d+(?:\.\d+)*)\s*$", re.MULTILINE)),
@@ -229,27 +239,24 @@ def download_from_upstream(pinned: PinnedFile, folder: Path, max_bytes: int) -> 
 
 def reported_version(name: str, program: str | Path, environ: Mapping[str, str]) -> str | None:
     """The full version ``program`` prints when asked, or None when it prints none, fails, prints more than
-    ``VERSION_BYTES``, passes ``VERSION_SECONDS`` or can't be started. Its output is read in chunks up to that bound,
-    standard error with standard output, since gmsh prints its version on standard error. Whatever it started is
-    ended, and it is waited for no longer than ``REAP_SECONDS``."""
+    ``VERSION_BYTES``, passes ``VERSION_SECONDS`` or can't be started. It runs under spec 004's supervisor
+    (``jobs/process.py``), which is given this process's id when it starts and kills the tool's whole group when the
+    tool ends or this process does, however abruptly, in a scratch working folder of its own. Its output is read in
+    chunks up to that bound, standard error with standard output, since gmsh prints its version on standard error.
+    Whatever it started is ended, and it is waited for no longer than ``REAP_SECONDS``."""
     args, pattern = _VERSION_READS[name]
     env = {key: environ[key] for key in ("PATH", "HOME") if key in environ}
-    try:
-        process = subprocess.Popen(  # noqa: S603 - a resolved program and fixed arguments, never a shell
-            [str(program), *args],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            env=env,
-            start_new_session=True,
-        )
-    except OSError:
-        return None
-    try:
-        output = _read_capped(process, VERSION_BYTES, VERSION_SECONDS)
-        code = process.returncode
-    finally:
-        _end_group(process)
+    with tempfile.TemporaryDirectory(prefix="benchhand-version-") as work:
+        try:
+            process = SupervisedProcess([str(program), *args], cwd=Path(work), env=env, output=None)
+        except (OSError, Unsupported):
+            return None
+        try:
+            due = time.monotonic() + VERSION_SECONDS
+            output = _read_capped(process, VERSION_BYTES, due)
+            code = _exit_code(process, due) if output is not None else None
+        finally:
+            _end_group(process)
     found = pattern.search(output.decode("utf-8", "replace")) if output is not None else None
     return found.group(1) if code == 0 and found else None
 
@@ -257,54 +264,57 @@ def reported_version(name: str, program: str | Path, environ: Mapping[str, str])
 _POLL_SECONDS = 0.05
 
 
-def _read_capped(process: subprocess.Popen[bytes], limit: int, seconds: float) -> bytes | None:
-    """All that ``process`` wrote before it ended, or None when it wrote more than ``limit`` bytes or didn't end
-    within ``seconds``. Nothing past ``limit`` bytes is kept, and a descendant that keeps the pipe open after the
-    process ended doesn't hold the read."""
-    assert process.stdout is not None
-    descriptor = process.stdout.fileno()
-    due = time.monotonic() + seconds
+def _read_capped(process: SupervisedProcess, limit: int, due: float) -> bytes | None:
+    """All that ``process`` wrote before its command ended, or None when it wrote more than ``limit`` bytes or didn't
+    end by ``due``, on the monotonic clock. Nothing past ``limit`` bytes is kept, and a descendant that keeps a pipe
+    open after the command ended doesn't hold the read."""
+    descriptors = {stream.fileno() for stream in (process.stdout, process.stderr) if stream is not None}
     body = bytearray()
     while True:
         wait = min(_POLL_SECONDS, due - time.monotonic())
         if wait <= 0:
             return None
-        ended = process.poll() is not None
-        at_end = _take(descriptor, body, wait, limit + 1)
+        ended = process.command_exited()
+        _take(descriptors, body, wait, limit + 1)
         if len(body) > limit:
             return None
-        if at_end or ended:
-            break
+        if not descriptors or ended:
+            return bytes(body)
+
+
+def _exit_code(process: SupervisedProcess, due: float) -> int | None:
+    """The command's exit status, once the supervisor has ended its group, or None when that takes past ``due``."""
     try:
-        process.wait(timeout=max(due - time.monotonic(), 0.0))
+        return process.wait(max(due - time.monotonic(), 0.0))
     except subprocess.TimeoutExpired:
         return None
-    return bytes(body)
 
 
-def _take(descriptor: int, body: bytearray, wait: float, cap: int) -> bool:
-    """Read into ``body`` what is there within ``wait`` seconds, up to ``cap`` bytes in all; True at the end of the
-    stream."""
-    while len(body) < cap:
-        ready, _, _ = select.select([descriptor], [], [], wait)
+def _take(descriptors: set[int], body: bytearray, wait: float, cap: int) -> None:
+    """Read into ``body`` what is there within ``wait`` seconds, up to ``cap`` bytes in all. A descriptor at the end
+    of its stream leaves ``descriptors``."""
+    while len(body) < cap and descriptors:
+        ready, _, _ = select.select(sorted(descriptors), [], [], wait)
         if not ready:
-            return False
-        chunk = os.read(descriptor, min(1 << 16, cap - len(body)))
-        if not chunk:
-            return True
-        body += chunk
+            return
+        for descriptor in ready:
+            if len(body) >= cap:
+                return
+            chunk = os.read(descriptor, min(1 << 16, cap - len(body)))
+            if not chunk:
+                descriptors.discard(descriptor)
+            body += chunk
         wait = 0.0
-    return False
 
 
-def _end_group(process: subprocess.Popen[bytes]) -> None:
-    """End the tool's whole group and reap the tool, waiting no longer than ``REAP_SECONDS``."""
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(process.pid, signal.SIGKILL)
-    with contextlib.suppress(subprocess.TimeoutExpired):
-        process.wait(timeout=REAP_SECONDS)
-    if process.stdout is not None:
-        process.stdout.close()
+def _end_group(process: SupervisedProcess) -> None:
+    """Have the supervisor kill the tool's whole group and reap it, waiting no longer than ``REAP_SECONDS``."""
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        process.kill(REAP_SECONDS)
+    for stream in (process.stdin, process.stdout, process.stderr):
+        if stream is not None:
+            with contextlib.suppress(OSError):
+                stream.close()
 
 
 class SolverSource:
@@ -325,7 +335,18 @@ class SolverSource:
     def plan(self, context: SetupContext) -> Sequence[SetupStep]:
         if not _has_load_cases(context.root):
             return []
-        return [self._step(pin, context) for pin in self._pins if not self._there(pin)]
+        installed = {pin.name: self._installed(pin) for pin in self._pins}
+        context.state[_INSTALLED] = installed
+        return [self._step(pin, context) for pin in self._pins if installed[pin.name] is None]
+
+    def notes(self, context: SetupContext) -> Sequence[Finding]:
+        """For a project with load cases, the note that FEA stays unavailable however the tools got here: setup only
+        reads the version each tool prints, so a tool it finds or installs is installed and unverified, never
+        available."""
+        installed = context.state.get(_INSTALLED)
+        if not isinstance(installed, dict):
+            return []
+        return [_unverified_note(self._pins, installed)]
 
     def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
         pin = next(pin for pin in self._pins if _step_id(pin) == step.id)
@@ -351,12 +372,16 @@ class SolverSource:
         """``pin``'s archive for this host, None when upstream has none that benchhand has checked."""
         return None if self._host.key is None else pin.hosts.get(self._host.key)
 
-    def _there(self, pin: Pin) -> bool:
-        """Whether the tool reports the pinned version, from the managed folder or from ``PATH``."""
+    def _installed(self, pin: Pin) -> str | None:
+        """Where the tool that reports the pinned version is, the managed folder or ``PATH``, or None when it is in
+        neither."""
         managed = self._host.managed(pin)
+        if managed is not None and self._reports(pin, managed):
+            return "in the managed folder"
         on_path = shutil.which(pin.name, path=_absolute_path(self._host.environ))
-        programs = [*([managed] if managed else []), *([on_path] if on_path else [])]
-        return any(self._reports(pin, program) for program in programs)
+        if on_path is not None and self._reports(pin, on_path):
+            return "on PATH"
+        return None
 
     def _reports(self, pin: Pin, program: str | Path) -> bool:
         """Whether ``program`` starts and reports ``pin``'s whole version."""
@@ -466,6 +491,29 @@ class _Occupied(Exception):  # noqa: N818
 
 def _step_id(pin: Pin) -> str:
     return f"{SOLVER_STEP_PREFIX}{pin.name}"
+
+
+def _unverified_note(pins: Sequence[Pin], installed: Mapping[str, str | None]) -> Finding:
+    """The ``setup.solver_unverified`` note, naming each tool that is installed already and where."""
+    names = " and ".join(pin.name for pin in pins)
+    there = "; ".join(
+        f"{pin.title} {pin.version} {installed[pin.name]}" for pin in pins if installed.get(pin.name)
+    )
+    message = (
+        f"FEA stays unavailable: setup reads only the version that {names} print, and no check has asked either to "
+        "mesh or solve, so a tool found or installed here is installed and unverified, never available."
+    )
+    if there:
+        message += f" Installed and unverified: {there}."
+    return Finding.model_validate(
+        {
+            "code": SOLVER_UNVERIFIED,
+            "severity": Severity.info,
+            "message": message,
+            "action": "Nothing to run in setup: FEA becomes available once a check of the solver exists and passes.",
+            "subject": SolverSource.name,
+        }
+    )
 
 
 def _absolute_path(environ: Mapping[str, str]) -> str:

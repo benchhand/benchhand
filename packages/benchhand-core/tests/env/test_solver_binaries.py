@@ -70,6 +70,6 @@ def test_the_pinned_linux_x86_64_archive_is_upstreams_own_and_its_program_report
 def _missing_libraries(program: Path) -> list[str]:
     """The shared libraries of ``program`` that ``ldd`` can't find on this host."""
     done = subprocess.run(  # noqa: S603 - a fixed argv
-        ["ldd", str(program)], capture_output=True, text=True, check=False, timeout=30
+        ["ldd", str(program)], capture_output=True, text=True, check=False
     )
     return sorted(line.split()[0] for line in done.stdout.splitlines() if "not found" in line)
