@@ -227,6 +227,18 @@ def test_new_id_cannot_strand_a_restore_started_after_its_precheck(project: Rest
     _resumed(project)
 
 
+def test_new_id_on_a_moved_folder_while_its_restore_is_pending_is_pending_work(subfolder: Restorable) -> None:
+    """The recorded folder is gone, so the folder new_id is called on is the project moved, not a copy: the
+    interrupted restore would lose its project."""
+    moved = subfolder.folder.parent / "moved"
+    os.rename(subfolder.folder, moved)
+    before = snapshot(subfolder.world.root)
+
+    _refused(open_project(moved, new_id=True, adopt_repository=True), "project.pending_work")
+
+    assert snapshot(subfolder.world.root) == before
+
+
 def test_new_id_on_the_recorded_original_does_not_create_a_second_owner(project: Restorable) -> None:
     project.open()
     before = snapshot(project.world.root)

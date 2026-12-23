@@ -655,22 +655,26 @@ def _original_held(store: Store, examined: _Examined | None) -> Iterator[Refused
 
 def _copy_refusal(store: Store, examined: _Examined) -> Refused | None:
     """Under the original's lock, ``new_id``'s check: ``project.pending_work`` while an intent or a pending save of
-    the original exists and this worktree records the original in this folder or nowhere, since that work would lose
-    its project, and ``project.not_a_copy`` in the folder this worktree records the original in; None for a copy."""
+    the original exists, unless the folder this worktree records the original in is another one and still holds
+    it, so this folder is a copy and the work stays with the original; and ``project.not_a_copy`` in the folder
+    this worktree records the original in. None for a copy."""
     assert examined.project_id is not None  # new_id renames a folder that names a project
     seen = _recorded(store, examined.project_id)
-    if isinstance(seen, Refused):
-        return seen
-    if seen.worktree_id is None or seen.location not in (None, examined.project_path):
-        return None
+    if isinstance(seen, Refused) or seen.worktree_id is None:
+        return seen if isinstance(seen, Refused) else None
     site = PlanSite(
         store, WorktreeState(examined.project_id, seen.worktree_id), examined.folder, examined.project_path
     )
+    elsewhere = seen.location not in (None, examined.project_path)
+    if elsewhere and (
+        not _pending_work(site) or _origin_holds(_folder_of(store, seen.location), site.project_id)
+    ):
+        return None
     if _pending_work(site):
         message = (
-            f"this folder holds project {examined.project_id}, and an interrupted restore or named save of it is "
-            "still pending, so it isn't given a new id and nothing was written; finish it with --resume or "
-            "--abort first"
+            f"an interrupted restore or named save of project {examined.project_id} is still pending, and no "
+            "other folder is known to hold the project, so this folder isn't given a new id and nothing was "
+            "written; finish it with --resume or --abort in the folder it names first"
         )
         return Refused(_finding(PENDING_WORK, message))
     if seen.location is None:
@@ -680,6 +684,11 @@ def _copy_refusal(store: Store, examined: _Examined) -> Refused | None:
         "it, and it isn't given a new id; nothing was written. Give a copy of the folder its own id instead"
     )
     return Refused(_finding(NOT_A_COPY, message))
+
+
+def _folder_of(store: Store, recorded: str | None) -> Path:
+    """The folder of the worktree-relative path ``recorded``."""
+    return store.workdir if recorded in (None, ROOT_PATH) else store.workdir / str(recorded)
 
 
 def _open_locked(
