@@ -15,9 +15,10 @@ matching in :mod:`benchhand_core.checks.matching` turns any other ``not_applicab
 A check whose implementation is deferred to a later bead is still expected, so it can't drop out of the aggregate in
 silence. Each one in :data:`DEFERRED` gives one pair on :data:`PROJECT` when the loaded record makes it applicable, as
 §2 Expected set derives it, whatever the lists say: ``joint_sweep`` for a revolute or prismatic joint,
-``no_interference`` for two or more placed solids, ``fea.*`` for a made part with load cases, ``drawing.sheet`` for
-one with a ``[drawing]`` table, and ``cad.document`` and the release's own checks for every build. A list may still
-add one the record doesn't make applicable. With no result the pair is ``unknown`` with ``check.not_built``, or with
+``no_interference`` for two or more placed solids, ``fea.strength`` and ``fea.stiffness`` for each load case of a made
+part (two pairs per case, on ``<PN>/<case>``), ``drawing.sheet`` for one with a ``[drawing]`` table, and
+``cad.document`` and the release's own checks for every build. A list may still add one the record doesn't make
+applicable, and then it stands on :data:`PROJECT`. With no result the pair is ``unknown`` with ``check.not_built``, or with
 ``check.excluded`` when its list leaves it out. A made part whose process has no registered plugin gives one pair named
 after the process, such as ``fdm`` on the part, which an entry of that process's family, such as ``fdm.*``, names;
 with no result it is ``unknown`` with ``process.unsupported`` (§2).
@@ -27,7 +28,7 @@ register process plugins in ``processes``; the expected set needs no other chang
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
@@ -163,9 +164,9 @@ def _placed_solids(record: Record) -> bool:
 
 
 def _made_part_with(table: str) -> Applies:
-    """Whether a made part holds ``table``. The part contract is closed and holds neither ``[drawing]`` nor
-    ``[[load_case]]`` yet, so no record makes these checks applicable today. When their beads add the table to
-    ``contracts/project/part.tsp``, the generated field answers here with no change."""
+    """Whether a made part holds ``table``. The part contract is closed and holds no ``[drawing]`` yet, so no record
+    makes ``drawing.sheet`` applicable today. When its bead adds the table to ``contracts/project/part.tsp``, the
+    generated field answers here with no change."""
 
     def applies(record: Record) -> bool:
         return any(getattr(part, table, None) for _, part in made_parts(record.parts))
@@ -173,19 +174,33 @@ def _made_part_with(table: str) -> Applies:
     return applies
 
 
+# The subjects a deferred check expands to for the loaded record, one pair each.
+Subjects = Callable[[Record], Sequence[str]]
+
+
+def _load_case_subjects(record: Record) -> list[str]:
+    """``<PN>/<case>`` for each load case of each made part, in part-number order and the order the part lists them."""
+    return [
+        load_case_subject(pn, case.id)
+        for pn, part in made_parts(record.parts)
+        for case in part.load_case or []
+    ]
+
+
 @dataclass(frozen=True)
 class Deferred:
     """A check the design declares and a later bead builds. ``applies`` says whether the loaded record makes it
     applicable, so it is expected whatever the lists say; None when the record can't, and then it is expected only
-    when its ``milestone``'s list names it."""
+    when its ``milestone``'s list names it. ``subjects`` expands the check to one pair per subject of the record, and
+    a record with any makes it applicable; with none, the check stands once on :data:`PROJECT`."""
 
     check: str
     milestone: CheckResultMilestone = CheckResultMilestone.build
     applies: Applies | None = None
+    subjects: Subjects | None = None
 
 
 _RELEASE = CheckResultMilestone.release
-_LOAD_CASES = _made_part_with("load_case")
 
 # The checks of design-v8.7 §§2, 5, 6, 10 and 22 that no bead has built yet. Each stands for all its subjects, on
 # PROJECT, until its bead expands it per subject and takes it out of this table.
@@ -196,8 +211,8 @@ DEFERRED: tuple[Deferred, ...] = (
     Deferred("mount"),
     Deferred("drawing.sheet", applies=_made_part_with("drawing")),
     Deferred("drawing.limit_source"),
-    Deferred("fea.strength", applies=_LOAD_CASES),
-    Deferred("fea.stiffness", applies=_LOAD_CASES),
+    Deferred("fea.strength", subjects=_load_case_subjects),
+    Deferred("fea.stiffness", subjects=_load_case_subjects),
     Deferred("cad.document", applies=_every_build),
     Deferred("save_checks", _RELEASE, _every_build),
     Deferred("build_checks", _RELEASE, _every_build),
@@ -264,12 +279,15 @@ def _listed(flow: FlowFile | None, pair: ExpectedPair) -> bool:
 
 
 def _deferred(registry: CheckRegistry, record: Record, flow: FlowFile | None) -> list[ExpectedPair]:
-    """One pair on PROJECT for each deferred check that the record makes applicable or that its list names."""
+    """The pairs of each deferred check that the record makes applicable or that its list names: one per subject of
+    a check that expands, else one on PROJECT."""
     found: list[ExpectedPair] = []
     for each in registry.deferred:
+        subjects = list(each.subjects(record)) if each.subjects is not None else []
+        applies = bool(subjects) or (each.applies is not None and each.applies(record))
         pair = ExpectedPair(each.check, PROJECT, milestone=each.milestone, gap="not_built")
-        if (each.applies is not None and each.applies(record)) or _listed(flow, pair):
-            found.append(pair)
+        if applies or _listed(flow, pair):
+            found.extend(replace(pair, subject=subject) for subject in subjects or [PROJECT])
     return found
 
 

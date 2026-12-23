@@ -39,7 +39,7 @@ from benchhand_contracts.models.report.report_schema import (
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.manifest_schema import PartRevision
 
-from benchhand_core.checks.expected import PROJECT, load_case_subject, made_parts
+from benchhand_core.checks.expected import load_case_subject, made_parts
 from benchhand_core.kernel.scene import BomLine, Built
 from benchhand_core.project.checks.designation import designation_problem
 from benchhand_core.project.identity import Identity, Known, read_identity
@@ -131,8 +131,9 @@ def _analyses(
 
 
 def _matched(results: Mapping[tuple[str, str], CheckResult], check: str, subject: str) -> CheckResult:
-    """The matched result of ``check`` on the case ``subject``, else of its one deferred pair on the project."""
-    found = results.get((check, subject)) or results.get((check, PROJECT))
+    """The matched result of ``check`` on the case ``subject``: each case has its own pair, so another subject's
+    result is never read for it."""
+    found = results.get((check, subject))
     if found is None:
         raise ReportRefusedError(f"{check} on {subject} is expected and has no matched result")
     return found

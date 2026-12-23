@@ -373,7 +373,7 @@ def test_each_expected_load_case_is_listed_with_its_solve_apart_from_its_matched
 ) -> None:
     """fea-beam with two load cases and a solver report for ``tip`` only. Both cases are in the report: ``tip`` with
     its converged solve and each value labelled with the model's limits [C-31], ``side`` with its solve "not
-    assessed". Each case carries M3.2's matched results, which, while fea.* is deferred, are the project pair's
+    assessed". Each case carries M3.2's matched results on its own subject, which, while fea.* is deferred, are
     ``unknown`` with ``check.not_built``: a converged solve is no check status."""
     root = _beam(tmp_path)
     report = _report(root, [_analysis(load_case="tip", **CONVERGED)])
@@ -421,7 +421,7 @@ def _case_result(check: str, subject: str, status: str, reason: str | None = Non
 
 
 def test_a_case_takes_the_result_on_its_own_subject(tmp_path: Path) -> None:
-    """Once fea.* expands per load case, each case reads the result on ``<PN>/<case>``, never another case's."""
+    """Each case reads the result on ``<PN>/<case>``, never another case's."""
     root = _beam(tmp_path)
     checks = (
         _case_result("fea.strength", "BEAM-0001/tip", "pass"),
