@@ -12,7 +12,12 @@ a required field missing is the guided flow of design-v4 §7: ``refused`` with e
 written. ``machine.list`` and ``machine.show`` read the library with the open project's overrides. A project with a
 made part and no machine for its process gets ``machine.missing`` and the next action ``machine.new``, and a machine
 it names that neither the library nor its ``machines.toml`` holds gets ``machine.not_found`` and ``machine.new``
-with that id. While the project's ``machines.toml`` fails to load, no machine resolves. A write's reply carries the
+with that id. A machine it names for a process that is of another process, a printer as its ``sheet`` machine, is
+``machine.process_mismatch`` and never resolves for that process. ``machine.list`` calls an entry calibrated only when
+it is a usable machine, and names the rule a broken entry breaks. ``machine.list`` and ``machine.show`` give the
+findings of each machine in use's resolution, such as ``machine.invalid`` for one that doesn't resolve or the warning
+``machine.bend_stale`` for a bend row it left out. While the project's ``machines.toml`` fails to load,
+no machine resolves. A write's reply carries the
 warnings of any interrupted write it recovered first, which say where the recovered bytes are kept.
 
 The library folder is :func:`~benchhand_core.machines.library.library_dir` of the run's environment and home."""
@@ -34,7 +39,7 @@ from benchhand_contracts.models.server.machine_tools_schema import (
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.machines.edit import EXISTS, Planned, plan_edit, plan_new
-from benchhand_core.machines.fields import missing_fields
+from benchhand_core.machines.fields import calibrated, missing_fields
 from benchhand_core.machines.library import Library, busy_finding, open_library, write_library
 from benchhand_core.machines.project import (
     PROCESSES,
@@ -44,7 +49,12 @@ from benchhand_core.machines.project import (
     resolve_id,
     resolve_in_use,
 )
-from benchhand_core.machines.resolve import MISSING, NOT_FOUND, ResolvedMachine
+from benchhand_core.machines.resolve import (
+    MISSING,
+    NOT_FOUND,
+    ResolvedMachine,
+    entry_findings,
+)
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
 from benchhand_core.project.onepath import CONFLICT
 from benchhand_core.storage.lock import StorageBusyError, hold_library_lock
@@ -191,7 +201,7 @@ def machine_new_body(directory: Directory) -> ToolBody:
             raise TypeError("machine.new runs only on its validated arguments")
         given = _dumped(arguments.fields) if arguments.fields else {}
         given.pop("process", None)
-        if missing := missing_fields({"process": arguments.process, **given}):
+        if missing := missing_fields(arguments.process.value, given):
             return _missing_answer(arguments, missing)  # before the library is read or its lock taken
         return _with_library(directory, lambda library: _new(library, arguments, given))
 
@@ -200,7 +210,7 @@ def machine_new_body(directory: Directory) -> ToolBody:
 
 def _new(library: Library, arguments: MachineNewInput, given: dict[str, Any]) -> Envelope:
     name = arguments.id
-    planned = plan_new(library, name, arguments.process, given)
+    planned = plan_new(library, name, arguments.process.value, given)
     echo = _dumped(arguments)
     if planned.goal is None:
         if any(each.code == EXISTS for each in planned.findings):
@@ -209,7 +219,7 @@ def _new(library: Library, arguments: MachineNewInput, given: dict[str, Any]) ->
             return _refused(reason, action, _also(library, planned.findings))
         return _error(_also(library, planned.findings))
     retry = _action(NEW, echo, "make the call again on the library as it is now")
-    return _written(library, planned, retry, lambda: _new_payload(name, arguments.process, planned))
+    return _written(library, planned, retry, lambda: _new_payload(name, arguments.process.value, planned))
 
 
 def _missing_answer(arguments: MachineNewInput, missing: Sequence[Any]) -> Envelope:
@@ -218,7 +228,7 @@ def _missing_answer(arguments: MachineNewInput, missing: Sequence[Any]) -> Envel
     name = arguments.id
     payload = {
         "id": name,
-        "process": arguments.process,
+        "process": arguments.process.value,
         "written": False,
         "missing": [_missing(each) for each in missing],
     }
@@ -271,7 +281,7 @@ def _edit(library: Library, arguments: MachineEditInput) -> Envelope:
         return _error(_also(library, planned.findings))
     payload = {
         "id": name,
-        "process": "fdm",
+        "process": (planned.values or {}).get("process", "fdm"),
         "machine": dict(planned.values or {}),
         "changed": list(planned.changed),
     }
@@ -293,10 +303,6 @@ def machine_list_body(directory: Directory, session: ProjectSession) -> ToolBody
     return body
 
 
-def _calibrated(entry: Mapping[str, Any]) -> bool:
-    return bool(entry.get("calibrated"))
-
-
 def _not_found(process: str, machine_id: str) -> EnvelopeNextAction:
     """``machine.new`` for the machine ``machine_id`` that the project names and no source holds."""
     return _action(
@@ -309,36 +315,52 @@ def _not_found(process: str, machine_id: str) -> EnvelopeNextAction:
 def _in_use(
     library: Library, view: MachineView
 ) -> tuple[list[dict[str, Any]], list[Finding], list[EnvelopeNextAction]]:
-    """The machine each process uses and whether it resolves, with ``machine.not_found`` and the next action
-    ``machine.new`` for each that no source holds."""
+    """The machine each process uses and whether it resolves, with the findings of its resolution: why it doesn't
+    resolve, or the warnings of one that does, such as ``machine.bend_stale``. Only a machine that no source holds,
+    ``machine.not_found``, gets the next action ``machine.new``. While ``machines.toml`` fails to load, the view's
+    own findings say why, and are not repeated."""
     rows: list[dict[str, Any]] = []
     found: list[Finding] = []
     actions: list[EnvelopeNextAction] = []
     for process, name in sorted(view.picked.items()):
         if process not in PROCESSES:
             continue
-        resolved = resolve_id(view, library, name)
+        resolved = resolve_in_use(view, library, process)
         rows.append({"process": process, "id": name, "resolved": isinstance(resolved, ResolvedMachine)})
-        if isinstance(resolved, tuple) and not view.overrides_failed and resolved[0].code == NOT_FOUND:
+        if isinstance(resolved, ResolvedMachine):
+            found.extend(resolved.findings)
+        elif not view.overrides_failed:
             found.extend(resolved)
-            actions.append(_not_found(process, name))
+            if any(each.code == NOT_FOUND for each in resolved):
+                actions.append(_not_found(process, name))
     return rows, found, actions
+
+
+def _judged_entries(library: Library) -> dict[str, tuple[Finding, ...]]:
+    """What stops each library entry from being a usable machine, by id: a rule the library contract can't state,
+    such as a bend row whose die the entry lacks. Only an entry with none may be called calibrated."""
+    return {
+        name: entry_findings(name, entry, "the machine library") for name, entry in library.entries.items()
+    }
 
 
 def _listed(library: Library, view: MachineView) -> Envelope:
     in_use, unfound, unfound_actions = _in_use(library, view)
+    judged = _judged_entries(library)
+    measured = {name: not judged[name] and calibrated(entry) for name, entry in library.entries.items()}
     payload = {
         "library": [
-            {"id": name, "process": "fdm", "calibrated": _calibrated(entry)}
+            {"id": name, "process": entry["process"], "calibrated": measured[name]}
             for name, entry in library.entries.items()
         ],
         "project": list(view.overrides),
         "in_use": in_use,
-        "uncalibrated": [name for name, entry in library.entries.items() if not _calibrated(entry)],
+        "uncalibrated": [name for name in library.entries if not measured[name]],
     }
     lacking = [process for process in view.needed if process not in view.picked]
     findings = [
         *library.findings,
+        *(finding for found in judged.values() for finding in found),
         *view.findings,
         *unfound,
         *(missing_machine(process) for process in lacking),
@@ -371,7 +393,7 @@ def machine_show_body(directory: Directory, session: ProjectSession) -> ToolBody
                 reason, _action("project.open", {}, "open the project whose machine to show"), [finding]
             )
         view = MachineView() if binding is None else load_machine_view(binding.root)
-        return _shown(library, view, arguments.id, arguments.process or "fdm")
+        return _shown(library, view, arguments.id, arguments.process.value if arguments.process else "fdm")
 
     return body
 
@@ -391,7 +413,7 @@ def _shown(library: Library, view: MachineView, machine_id: str | None, process:
         "machine": _values(resolved),
         "provenance": dict(resolved.provenance),
     }
-    return _ok(payload, [*library.findings, *view.findings])
+    return _ok(payload, [*library.findings, *view.findings, *resolved.findings])
 
 
 def _unresolved(

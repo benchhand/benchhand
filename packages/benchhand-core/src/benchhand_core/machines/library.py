@@ -131,7 +131,15 @@ def read_library(directory: Path) -> Library:
 
 
 def judge_library(directory: Path, raw: bytes) -> Library:
-    """The library that the bytes ``raw`` are, judged against the contract: what a write checks before it installs."""
+    """The library that the bytes ``raw`` are, judged against the contract: what a write checks before it installs.
+    Bytes past ``TOML_CAP_BYTES`` are refused unparsed, as :func:`read_library` refuses such a file, so a write never
+    installs a library that the next read can't take."""
+    if len(raw) > TOML_CAP_BYTES:
+        message = (
+            f"the machine library's text is over {TOML_CAP_BYTES:,} bytes, the most benchhand reads, so no machine "
+            "is taken from it or written to it"
+        )
+        return Library(directory, raw, {}, (_finding(LIBRARY_INVALID, message),))
     try:
         document = tomllib.loads(raw.decode())
     except (ValueError, RecursionError) as refusal:

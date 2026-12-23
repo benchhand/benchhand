@@ -4,7 +4,7 @@
   "title": "FdmProcess",
   "description": "Provisional: the FDM process plugin's machine, material sub-table and part hints (design-v8.3 §§6, 7). A definitions-only contract: machines.toml, materials.toml and part.toml refer to its definitions",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "examples": [
     {
       "nozzle_mm": 0.4,
@@ -151,12 +151,14 @@
         "hotends": {
           "description": "How many hotends the machine has",
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 9007199254740991
         },
         "material_slots": {
           "description": "How many filaments it can load at once, 1 without a material system",
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 9007199254740991
         },
         "materials": {
           "description": "The material ids the machine prints; omitted, fdm.material_supported only warns",
@@ -259,12 +261,14 @@
         "hotends": {
           "description": "How many hotends the machine has",
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 9007199254740991
         },
         "material_slots": {
           "description": "How many filaments it can load at once, 1 without a material system",
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 9007199254740991
         },
         "materials": {
           "description": "The material ids the machine prints; omitted, fdm.material_supported only warns",
@@ -353,12 +357,14 @@
         "hotends": {
           "description": "How many hotends the machine has",
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 9007199254740991
         },
         "material_slots": {
           "description": "How many filaments it can load at once, 1 without a material system",
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 9007199254740991
         },
         "materials": {
           "description": "The material ids the machine prints; omitted, fdm.material_supported only warns",

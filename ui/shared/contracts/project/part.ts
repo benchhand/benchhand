@@ -529,11 +529,13 @@ export interface PartParameterRange {
  */
 export interface PartHints {
   fdm?: FdmHints;
+  sheet?: SheetHints;
   [k: string]:
     | {
         [k: string]: unknown;
       }
     | FdmHints
+    | SheetHints
     | undefined;
 }
 /**
@@ -583,6 +585,23 @@ export interface FdmHints {
 export interface ProjectRotation {
   axis: ProjectVec3;
   deg: number;
+}
+/**
+ * A part's [hints.sheet] table in part.toml: the punch and die that serve every bend of the part, and the rolling direction when it is known. A part without the table has no hints (design-v8.7 §6 Selection)
+ */
+export interface SheetHints {
+  /**
+   * The punch, by its name in the press brake's entry
+   */
+  punch: string;
+  /**
+   * The die, by its name in the press brake's entry
+   */
+  die: string;
+  /**
+   * The rolling direction in the flat pattern, in degrees from its x axis, from 0 up to but not including 360
+   */
+  rolling_direction_deg?: number;
 }
 /**
  * One static load case of a part: the faces held in every direction, and the forces on others. It is solved alone, in the part's own frame, with no contact (design-v8.7 §6 Static analysis). The object is closed

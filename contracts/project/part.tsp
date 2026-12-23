@@ -10,6 +10,7 @@
 import "@typespec/json-schema";
 import "../common/quantity.tsp";
 import "../process/fdm.tsp";
+import "../process/sheet.tsp";
 import "./drawing.tsp";
 import "./shared.tsp";
 
@@ -20,6 +21,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.4.0",
+      note: """
+        `project/part.schema.json` 0.4.0 adds the optional `sheet` table to `PartHints`, `process/sheet`'s `SheetHints`: the `punch` and `die` that serve every bend of the part, both required, and an optional `rolling_direction_deg` from 0 up to but not including 360 (design-v8.7 §6 Selection; M3.23, bead `bhn-ni4ib.24`). `hints.sheet` was a free table before, kept as it was written, so a file whose `[hints.sheet]` holds other keys or lacks `punch` or `die` no longer validates. Migration note: name the punch and die, and remove any other key, or rename the table.
+        """,
+    },
     #{
       version: "0.3.0",
       note: """
@@ -45,7 +52,7 @@ namespace Project.Part;
 /** Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
 @summary("PartFile")
 @id("https://benchhand.dev/contracts/project/part.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("not", #{ required: #["model", "step"] })
 @extension("if", #{ properties: #{ supply: #{ `const`: "make" } } })
@@ -217,6 +224,7 @@ model PartParameterRange {
 @extension("propertyNames", Project.Shared.ProjectProcessId)
 model PartHints {
   fdm?: Process.Fdm.FdmHints;
+  sheet?: Process.Sheet.SheetHints;
   ...Record<Record<unknown>>;
 }
 
