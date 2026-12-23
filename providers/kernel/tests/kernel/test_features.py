@@ -74,8 +74,10 @@ def features_request(request: dict[str, Any]) -> dict[str, Any]:
     return request
 
 
-def run(tmp_path: Path, source: str, pn: str = "TST-0001", wanted: bool = True) -> tuple[Path, Result]:
-    base = tmp_path / "run"
+def run(
+    tmp_path: Path, source: str, pn: str = "TST-0001", wanted: bool = True, name: str = "run"
+) -> tuple[Path, Result]:
+    base = tmp_path / name
     project, out, scratch = base / "project", base / "out", base / "tmp"
     for folder in (project, scratch):
         folder.mkdir(parents=True, exist_ok=True)
@@ -168,7 +170,22 @@ BAD = [
         "drawing_features result at load_end.relations.parallel_to: 'load_end' isn't another feature of this part",
     ),
     ("\n\ndef drawing_features(params, shape):\n    return {}\n", "drawing_features result at the result: "),
+    (
+        END_FACES.replace("[face(low, -1)]", "[face(low, -1), dict(face(low, -1), region=None)]"),
+        "drawing_features result at fixed_end.patches.1.region: None is not of type 'string'",
+    ),
+    (
+        END_FACES.replace("[face(low, -1)]", "[face(low, -1), face(low + 1, -1)]"),
+        "drawing_features result at fixed_end.patches.1: the witness [1.0, 0.0, 0.0] lies on no face of the part's",
+    ),
+    (
+        END_FACES.replace("[face(high, 1)]", "[face(high, 1), dict(face(high, 1), point_mm=(high, 5, 0))]"),
+        "drawing_features result at load_end.patches.1: the witness [100.0, 5.0, 0.0] lies on 2 faces",
+    ),
 ]
+"""Each bad result, with a part of its message. The last three are each one valid witness and one bad one in the same
+feature: an explicit null, which the schema refuses and nothing drops; a witness inside the beam, on no face; and one
+on the edge between the end face and a side, on two."""
 
 
 @pytest.mark.parametrize(("hook", "message"), BAD)
@@ -211,12 +228,26 @@ def test_a_hook_that_raises_fails_the_part_as_its_model_does_with_the_line(tmp_p
     )
 
 
+def resolved(out: Path, pn: str, features: dict[str, Any]) -> dict[str, list[list[int]]]:
+    """Each feature's patches as the faces of the written STEP within 1e-6 mm of their witness, by B-rep index."""
+    shape = step.read_step(out / f"parts/{pn}/part.step").shape
+    return {
+        name: measure.faces_at(shape, [patch["point_mm"] for patch in each["locator"]["patches"]], 1e-6)
+        for name, each in features.items()
+    }
+
+
 @pytest.mark.skipif(SUITE != "cadquery", reason="the lamp's LMP-0002 is a CadQuery model")
-def test_the_lamp_link_s_features_name_its_faces_and_every_witness_lies_on_its_step(tmp_path: Path) -> None:
+def test_the_lamp_link_s_features_name_its_faces_and_resolve_to_the_same_faces_in_two_builds(
+    tmp_path: Path,
+) -> None:
     """The reference lamp's lower link (``lamp/parts/LMP-0002/model.py:237``), whose hook names every final face of
-    the link by its role. Each witness is within 1e-6 mm of the shape the written STEP reads back as, which is where
-    meshing and part sheets look for it. About 10 s, the link's fillets and Booleans: it runs in the kernel suite."""
-    out, built = run(tmp_path, LAMP_LINK.read_text(encoding="utf-8"), pn="LMP-0002")
+    the link by its role. Each witness lies on exactly one face of the shape the written STEP reads back as, which is
+    where meshing and part sheets look for it, and a second clean build resolves every patch to the same face. About
+    10 s a build, the link's fillets and Booleans: it runs in the kernel suite."""
+    source = LAMP_LINK.read_text(encoding="utf-8")
+    out, built = run(tmp_path, source, pn="LMP-0002")
+    again, rebuilt = run(tmp_path, source, pn="LMP-0002", name="again")
 
     assert built.parts[0]["status"] == "pass", built.parts[0]
     document = json.loads((out / "parts/LMP-0002/features.json").read_text(encoding="utf-8"))
@@ -243,7 +274,9 @@ def test_the_lamp_link_s_features_name_its_faces_and_every_witness_lies_on_its_s
         "far_cheek",
         "head_side_cheek",
     ]
-    shape = step.read_step(out / "parts/LMP-0002/part.step").shape
-    witnesses = [patch["point_mm"] for each in features.values() for patch in each["locator"]["patches"]]
-    assert max(measure.distance(measure.vertex(point), shape) for point in witnesses) <= 1e-6
+    faces = resolved(out, "LMP-0002", features)
+    assert {len(face) for patches in faces.values() for face in patches} == {1}
+    assert rebuilt.parts[0]["status"] == "pass", rebuilt.parts[0]
+    repeated = json.loads((again / "parts/LMP-0002/features.json").read_text(encoding="utf-8"))
+    assert resolved(again, "LMP-0002", repeated["parts"]["LMP-0002"]["features"]) == faces
     FeaturesDocument.model_validate(document)

@@ -21,7 +21,8 @@ runs inside a worker, in the part's scratch folder, and for one request:
    (``benchhand_kernel.manufacture``);
 5. when the request names a ``features`` file, calls the model's ``drawing_features(params, shape)`` on the shape
    ``build`` returned, checks the result and writes the part's features document there, with no feature when the
-   model has no such hook (``benchhand_kernel.features``). A result that breaks the contract fails the part with
+   model has no such hook (``benchhand_kernel.features``). A result that breaks the contract, or whose witness
+   points don't each lie on one face of the shape the STEP reads back as, fails the part with
    ``kernel.features_invalid``;
 6. writes the part's ``PartBuildRecord`` to the request's ``record`` path: its STEP output with the file's sha256 and
    its data-section sha256, its metrics and read-back, the SDK report hook's values and the kernel warnings. The
@@ -228,6 +229,8 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
         layout, verdict = _depict(read, glb_path)
         if made_shape is not None:
             _manufactured(request, read, made_shape)
+        if found:
+            features.located(found, read.shape)
     finally:
         logs += quiet.drain(("warning", "error"))
         quiet.drain()

@@ -86,21 +86,36 @@ def patch(**changes: Any) -> list[dict[str, Any]]:
 
 
 INVALID = {
-    "empty": ({}, "at the result: Dictionary should have at least 1 item"),
-    "not a mapping": ([locator()], "at the result: Input should be an object"),
-    "camel-case id": ({"HubBore": locator()}, "at HubBore.[key]: String should match pattern"),
-    "unknown frame": ({"hub_bore": locator(frame="manufacture")}, "at hub_bore.frame: Input should be"),
+    "empty": ({}, "at the result: {} should be non-empty"),
+    "not a mapping": ([locator()], "is not of type 'object'"),
+    "camel-case id": ({"HubBore": locator()}, "at HubBore: 'HubBore' does not match"),
+    "unknown frame": (
+        {"hub_bore": locator(frame="manufacture")},
+        "at hub_bore.frame: 'manufacture' is not one of",
+    ),
     "unknown locator key": (
         {"hub_bore": locator(value=5.0)},
-        "at hub_bore.value: Extra inputs are not permitted",
+        "at hub_bore: Additional properties are not allowed ('value' was unexpected)",
     ),
     "no patches": (
         {"hub_bore": locator(patches=[])},
-        "at hub_bore.patches: List should have at least 1 item",
+        "at hub_bore.patches: [] should be non-empty",
     ),
     "unknown support": (
         {"hub_bore": locator(patches=patch(support_type="nurbs"))},
-        "at hub_bore.patches.0.support_type: Input should be 'plane'",
+        "at hub_bore.patches.0.support_type: 'nurbs' is not one of",
+    ),
+    "null region": (
+        {"hub_bore": locator(patches=patch(region=None))},
+        "at hub_bore.patches.0.region: None is not of type 'string'",
+    ),
+    "null direction": (
+        {"hub_bore": locator(anchors={"entry": {"point_mm": [0, 0, 0], "direction": None}})},
+        "at hub_bore.anchors.entry.direction: None is not of type 'array'",
+    ),
+    "null relations": (
+        {"hub_bore": locator(relations=None)},
+        "at hub_bore.relations: None is not of type 'object'",
     ),
     "kernel object as point": (
         {"hub_bore": locator(patches=patch(point_mm=object()))},
@@ -108,7 +123,7 @@ INVALID = {
     ),
     "bool as a coordinate": (
         {"hub_bore": locator(patches=patch(point_mm=[True, 0, 0]))},
-        "at hub_bore.patches.0.point_mm.0: Input should be a valid number",
+        "at hub_bore.patches.0.point_mm.0: True is not of type 'number'",
     ),
     "non-finite point": (
         {"hub_bore": locator(patches=patch(point_mm=[0, float("nan"), 0]))},

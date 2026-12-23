@@ -97,7 +97,7 @@ export interface FeatureLocator {
   anchors?: FeatureAnchors;
 }
 /**
- * A face reference: a point on the face, the face's unit outward normal there, and the type of its surface. region names a part of the feature, such as one cheek of a split bore
+ * A face reference: a point on the face, the face's unit outward normal there, and the type of its surface. The writer checks that the point lies on exactly one face of the part's STEP, within 1e-6 mm. region names a part of the feature, such as one cheek of a split bore
  */
 export interface FeaturePatch {
   support_type: FeatureSupport;
@@ -125,7 +125,7 @@ export interface FeatureRelations {
   [k: string]: FeatureTargets;
 }
 /**
- * What a model's drawing_features(params, shape) returns, wrapped by the kernel as `{features: <the result>}` before it is checked: at least one feature by id. The hook's frame, from the prototype's model_frame, names the coordinates the model builds in, which are the STEP's, so the document doesn't keep it. A result that breaks this shape, or holds a non-unit normal or direction, or a relation to an unknown feature or to itself, fails the part with kernel.features_invalid
+ * What a model's drawing_features(params, shape) returns, wrapped by the kernel as `{features: <the result>}` before it is checked: at least one feature by id. The hook's frame, from the prototype's model_frame, names the coordinates the model builds in, which are the STEP's, so the document doesn't keep it. A result that breaks this shape, sets an optional member to null, holds a non-unit normal or direction, a relation to an unknown feature or to itself, or a witness point on no face or on more than one face of the part's STEP, fails the part with kernel.features_invalid
  */
 export interface DrawingFeaturesResult {
   features: {
