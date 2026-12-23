@@ -10,8 +10,9 @@ The intent is common worktree state under ``<P>/wt/<wtid>/``, so opening worktre
 ``project.moved`` and leaves the intent alone; ``new_id`` makes it a project of its own, and ``relocate`` waits for
 the pending work with ``project.pending_work``. A restore whose worktree another one replaced while it waited for the
 lock writes nothing, and a replay in another folder than the intent names moves nothing. ``new_id`` is only for a
-copy, under the original's lock too, and ``relocate`` moves the location only once the folder it was called on is
-checked, and never while the recorded folder may still hold the project."""
+copy, under the original's lock too, with a symlink at the recorded path taken for the folder it points to, and
+``relocate`` moves the location only once the folder it was called on is checked again just before the move, and
+never while the recorded folder may still hold the project."""
 
 from __future__ import annotations
 
@@ -227,16 +228,27 @@ def test_new_id_cannot_strand_a_restore_started_after_its_precheck(project: Rest
     _resumed(project)
 
 
-def test_new_id_on_a_moved_folder_while_its_restore_is_pending_is_pending_work(subfolder: Restorable) -> None:
-    """The recorded folder is gone, so the folder new_id is called on is the project moved, not a copy: the
-    interrupted restore would lose its project."""
+@pytest.mark.parametrize("alias", [False, True], ids=["moved", "moved with a symlink left at the old path"])
+def test_new_id_on_a_moved_folder_while_its_restore_is_pending_is_pending_work(
+    subfolder: Restorable, alias: bool
+) -> None:
+    """The recorded folder is gone, or a symlink to the folder new_id is called on, so that folder is the project
+    moved, not a copy: the interrupted restore would lose its project."""
     moved = subfolder.folder.parent / "moved"
     os.rename(subfolder.folder, moved)
-    before = snapshot(subfolder.world.root)
+    if alias:
+        subfolder.folder.symlink_to(moved, target_is_directory=True)
+    config = (moved / "benchhand.toml").read_bytes()
+    before = (snapshot(subfolder.world.root), refs(subfolder.world.root))
 
     _refused(open_project(moved, new_id=True, adopt_repository=True), "project.pending_work")
 
-    assert snapshot(subfolder.world.root) == before
+    assert (snapshot(subfolder.world.root), refs(subfolder.world.root)) == before
+    assert (moved / "benchhand.toml").read_bytes() == config
+    if alias:
+        subfolder.folder.unlink()
+    os.rename(moved, subfolder.folder)
+    _resumed(subfolder)
 
 
 def test_new_id_on_the_recorded_original_does_not_create_a_second_owner(project: Restorable) -> None:
@@ -299,3 +311,27 @@ def test_relocate_refusal_leaves_location_at_original(nested: Restorable, tmp_pa
 
     _refused(outcome, "project.changed")
     assert refs(project.world.root) == before
+
+
+def test_relocate_refuses_another_projects_config_written_before_it_publishes(
+    nested: Restorable, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An editor replaces the moved folder's benchhand.toml with another project's while the open settles a pending
+    save, after the folder was checked: the location isn't moved to a folder that holds another project."""
+    project = clone(nested, tmp_path / "project")
+    root = project.world.root
+    moved = project.folder.parent / "moved"
+    os.rename(project.folder, moved)
+    locations = _locations(root)
+    other = f'[project]\nid = "{new_ulid()}"\ntitle = "Another"\nunits = "mm"\n'.encode()
+    settle = opening.settle_pending
+
+    def replaced_then_settled(site: PlanSite) -> object:
+        (moved / "benchhand.toml").write_bytes(other)
+        return settle(site)
+
+    monkeypatch.setattr(opening, "settle_pending", replaced_then_settled)
+
+    _refused(open_project(moved, relocate=True), "project.changed")
+
+    assert ((moved / "benchhand.toml").read_bytes(), _locations(root)) == (other, locations)

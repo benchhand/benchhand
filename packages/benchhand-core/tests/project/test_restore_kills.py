@@ -9,7 +9,9 @@ M2.2a's engine tests own the full kill table; these run the public restore throu
 ``SIGKILL``: after its first path, after its result, after ``<W>/head`` moved and after its intent was deleted, with
 an editor or git acting between the kill and the replay (WB5a, WB6a, WB24). A kill while the plan holds
 ``benchhand.toml`` in its slot leaves the folder with no config, and an ordinary open still finds the project and
-reports the intent, so either replay puts a config back [C-14]."""
+reports the intent, so either replay puts a config back, also when a branch switch left a second project recorded in
+the folder; one killed once it installed a saved config that ordinary validation refuses is admitted for its replay
+the same way [C-14]."""
 
 from __future__ import annotations
 
@@ -17,7 +19,8 @@ from pathlib import Path
 
 import pygit2
 import pytest
-from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.named_save import SaveRequest, save_version
+from benchhand_core.project.open import Opened, Refused, inspect_project, open_project
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
 from benchhand_core.project.ulid import new_ulid
 from git_support import git, snapshot
@@ -43,7 +46,7 @@ from .restore_support import (
     restoring,
     template,
 )
-from .save_support import saved
+from .save_support import saved, world
 
 __all__ = ["project", "template"]  # the fixtures
 
@@ -247,26 +250,64 @@ _UJ = b"ISO-10303-21; the user's own jig\n"
 _BINDING = f'\n[build.inputs]\njig = "{_JIG}"\n'
 
 
-def test_killed_at_config_displacement_can_reopen_and_replay(tmp_path: Path) -> None:
+def _config_restore(tmp_path: Path) -> tuple[Restorable, bytes, bytes]:
+    """A project whose version T binds a jig in benchhand.toml, with the binding gone and the user's own jig on
+    disk: a restore to T replaces benchhand.toml. Gives the project, T's config and the one on disk."""
+
     def add_jig(folder: Path) -> None:
         config = folder / "benchhand.toml"
         config.write_text(config.read_text() + _BINDING)
         (folder / _JIG).write_bytes(_TJ)
 
-    project = build(tmp_path, add_jig)
+    root = tmp_path / "project"  # copy_of puts each copy beside it
+    root.mkdir()
+    project = build(root, add_jig)
     config = project.folder / "benchhand.toml"
     t_config = config.read_bytes()
     d_config = t_config.replace(_BINDING.encode(), b"")
     config.write_bytes(d_config)
     (project.folder / _JIG).write_bytes(_UJ)
+    return project, t_config, d_config
+
+
+def _another_project_from_another_branch(project: Restorable, d_config: bytes) -> None:
+    """Project Q recorded in the project's folder in this worktree too, as a branch switch leaves it: branch
+    ``other`` holds Q's benchhand.toml, opened there, and the switch back to ``main`` brings the project's own back.
+    This worktree then has two location refs that name the folder."""
+    root, config = project.world.root, project.folder / "benchhand.toml"
+    other_id = new_ulid()
+    git(root, "switch", "-q", "-c", "other")
+    config.write_text(f'[project]\nid = "{other_id}"\n')
+    git(root, "commit", "-q", "-m", "project Q", "--", "benchhand.toml")
+    opened = open_project(project.folder)
+    assert isinstance(opened, Opened) and opened.project_id == other_id, opened
+    git(root, "switch", "-q", "main")
+    config.write_bytes(d_config)
+
+
+def _interrupted_as(outcome: Opened | Refused, project_id: str) -> None:
+    assert isinstance(outcome, Opened) and outcome.project_id == project_id, outcome
+    assert ("write.interrupted", None) in [(finding.code, finding.path) for finding in outcome.findings]
+
+
+@pytest.mark.parametrize(
+    "another_owner", [False, True], ids=["one owner", "two owners after a branch switch"]
+)
+def test_killed_at_config_displacement_can_reopen_and_replay(tmp_path: Path, another_owner: bool) -> None:
+    """With two location refs naming the folder, the one whose intent plans benchhand.toml in it is the project."""
+    project, t_config, d_config = _config_restore(tmp_path)
+    project_id = project.open().project_id
+    if another_owner:
+        _another_project_from_another_branch(project, d_config)
+    config = project.folder / "benchhand.toml"
     killed_at(project, "displaced(benchhand.toml)")
     assert not config.exists()
     aborted = copy_of(project, "aborted")
 
-    opened = open_project(project.folder)
+    _interrupted_as(open_project(project.folder), project_id)
+    _interrupted_as(inspect_project(project.folder), project_id)
+    _interrupted_as(inspect_project(aborted.folder), project_id)
 
-    assert isinstance(opened, Opened), opened
-    assert ("write.interrupted", None) in [(finding.code, finding.path) for finding in opened.findings]
     assert not config.exists()
     _finished(replay(site_at(project.folder), RESUME))
     _finished(replay(site_at(aborted.folder), ABORT), ABORT)
@@ -282,3 +323,44 @@ def test_killed_at_config_displacement_can_reopen_and_replay(tmp_path: Path) -> 
         A: EA,
         B: EB,
     }
+
+
+_EXTRA = b"\n[source]\nextra = 5\n"
+
+
+def test_killed_after_installing_a_saved_config_with_a_schema_finding_is_inspected_and_aborted(
+    tmp_path: Path,
+) -> None:
+    """A handle opened before the config gained a schema finding saves it; a restore to that version killed once it
+    installed the config leaves a file that ordinary validation refuses, and the intent that accounts for it keeps
+    the project open for its replay, either way."""
+    root = tmp_path / "project"  # copy_of puts each copy beside it
+    root.mkdir()
+    bracket = world(root)
+    opened = bracket.open()
+    config = bracket.folder / "benchhand.toml"
+    valid = config.read_bytes()
+    config.write_bytes(valid + _EXTRA)
+    (bracket.folder / B).write_bytes(TB)
+    version = saved(
+        save_version(opened, SaveRequest("a config with a finding", new_ulid(), library=bracket.library))
+    )
+    finding = open_project(bracket.folder)
+    assert isinstance(finding, Refused), finding
+    config.write_bytes(valid)
+    (bracket.folder / B).write_bytes(EB)
+    project = Restorable(bracket, version.version, str(version.version_commit))
+    killed_at(project, "installed(benchhand.toml)")
+    assert config.read_bytes() == valid + _EXTRA
+    resumed = copy_of(project, "resumed")
+
+    _interrupted_as(inspect_project(project.folder), opened.project_id)
+    _interrupted_as(open_project(project.folder), opened.project_id)
+
+    _finished(replay(site_at(project.folder), ABORT), ABORT)
+    _finished(replay(site_at(resumed.folder), RESUME))
+    assert files(project.folder, ("benchhand.toml", B)) == {"benchhand.toml": valid, B: EB}
+    assert isinstance(open_project(project.folder), Opened)
+    assert files(resumed.folder, ("benchhand.toml", B)) == {"benchhand.toml": valid + _EXTRA, B: TB}
+    again = open_project(resumed.folder)
+    assert isinstance(again, Refused) and again.finding.code == finding.finding.code, again
