@@ -42,7 +42,7 @@ import math
 import sys
 import types
 from collections.abc import Callable
-from dataclasses import dataclass, fields
+from dataclasses import fields
 
 import numpy as np
 from numpy.typing import NDArray
@@ -78,7 +78,9 @@ from sktopt.mesh.utils import fix_tetrahedron_orientation  # noqa: E402
 from sktopt.skfem_loader import skfem  # noqa: E402
 
 from .groups import Problem  # noqa: E402
+from .memory import MAX_FILTER_PAIRS  # noqa: E402
 from .mesh import Mesh  # noqa: E402
+from .outcomes import InfeasibleTarget, OverBudget, Run, TooLarge, Unsolvable  # noqa: E402
 
 DENSITY_TOLERANCE = 0.01
 """The largest change of the field between two iterations that counts as converged (``SolverDensityOutput``)."""
@@ -107,36 +109,8 @@ design elements' share to ``BISECTION_VOLUME_TOLERANCE``, which is tighter."""
 BISECTION_VOLUME_TOLERANCE = 1e-4
 EQUILIBRIUM_TOLERANCE = 1e-6
 """The largest residual of a solve, as a share of its forces' norm, at the free degrees of freedom."""
-MAX_FILTER_PAIRS = 10_000_000
-"""The most neighbour pairs the density filter may hold, 100 per element at the element cap: about 0.8 GB while its
-matrix is built."""
 
 logging.getLogger("sktopt").setLevel(logging.WARNING)  # one INFO line per solve otherwise
-
-
-class InfeasibleTarget(ValueError):
-    """The solid elements alone take more of the volume than the target allows, or the target leaves them all."""
-
-
-class Unsolvable(ValueError):
-    """The solve gave a compliance that isn't a finite number, or displacements that aren't in equilibrium with the
-    forces, as for supports that don't stop the part moving."""
-
-
-class TooLarge(ValueError):
-    """The run would take more than the provider's limits: the message says which and why."""
-
-
-class OverBudget(RuntimeError):
-    """The run's field keeps more of the volume than ``volumeFraction`` allows: it is never published."""
-
-
-@dataclass(frozen=True)
-class Run:
-    converged: bool
-    compliance: list[float]
-    field: NDArray[np.float64]
-    achieved_volume_fraction: float
 
 
 class Filter:

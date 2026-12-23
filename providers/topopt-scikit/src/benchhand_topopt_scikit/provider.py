@@ -19,14 +19,18 @@ element, in the mesh's element order, with the element ids beside it.
   the group map and every group the request names have been checked.
 
 The request is refused with ``invalid-params``, before any run, when its input breaks ``SolverDensityInput`` (read
-as a receiver reads it), its ``field`` isn't a plain path beneath ``outDir``, the mesh or group map can't be read or
-doesn't match (``mesh.py``, ``groups.py``), the solid elements leave nothing to design, or the density filter
-would hold more neighbour pairs than ``run.MAX_FILTER_PAIRS``. A run that runs out of the process's memory limit
-(``memory.py``) is ``invalid-params`` too, and writes no field.
+as a receiver reads it), its ``field`` isn't a plain path beneath ``outDir``, or is the mesh or the group map or
+lies inside one (``refuse_sources``), the mesh or group map can't be read or doesn't match (``mesh.py``,
+``groups.py``), the solid elements leave nothing to design, or the density filter would hold more neighbour pairs
+than ``memory.MAX_FILTER_PAIRS``.
 
-The provider requires the ``artifacts`` feature and takes one request at a time: each run is a single-threaded
-direct solve per iteration, bounded by ``maxIterations`` (at most 200), the mesh caps of ``mesh.py``, the filter's
-pair limit and the memory limit.
+A run over the provider's memory limit is ``input-unsupported`` (:func:`out_of_memory`), whether the estimate from
+the mesh's counts refuses it before it starts, the watchdog stops it, or the process's limit refuses an allocation
+(``memory.py``). It writes no field.
+
+The provider requires the ``artifacts`` feature and takes one request at a time. Each run is a child process the
+provider watches (``solve.py``), a single-threaded direct solve per iteration, bounded by ``maxIterations`` (at most
+200), the mesh caps of ``mesh.py``, the filter's pair limit and the memory limit.
 """
 
 from __future__ import annotations
@@ -52,9 +56,20 @@ from benchhand_provider import (
 )
 from numpy.typing import NDArray
 
-from .groups import Case, GroupError, cases_of, kept_elements, problem_of, read_group_map, support_problem
-from .memory import MEMORY_LIMIT_BYTES
+from . import solve
+from .groups import (
+    Case,
+    GroupError,
+    Problem,
+    cases_of,
+    kept_elements,
+    problem_of,
+    read_group_map,
+    support_problem,
+)
+from .memory import MEMORY_LIMIT_BYTES, estimated_peak_bytes
 from .mesh import Mesh, MeshError, read_mesh
+from .outcomes import InfeasibleTarget, OutOfMemory, OverBudget, TooLarge, Unsolvable
 
 NAME = "topopt-scikit"
 VERSION = "1.0.0"
@@ -120,6 +135,33 @@ def refuse_links(out_dir: str, name: str) -> None:
             raise _invalid("the input's field passes through a symbolic link beneath the request's outDir")
 
 
+SOURCES = ("mesh", "groupMap")
+"""The input fields that name a file the run reads, which its ``field`` must not replace."""
+
+
+def overlaps(destination: str, source: str) -> bool:
+    """Whether ``destination`` resolves to ``source`` or to a path inside it, or is the same file: a link or a
+    second spelling of one name on a case-insensitive file system doesn't get past."""
+    target, read = Path(os.path.realpath(destination)), Path(os.path.realpath(source))
+    if target == read or target.is_relative_to(read):
+        return True
+    try:
+        return os.path.samefile(destination, source)
+    except OSError:  # one of them doesn't exist, so they aren't one file
+        return False
+
+
+def refuse_sources(request: dict[str, Any]) -> None:
+    """Refuse with ``invalid-params`` a ``field`` that is the ``mesh`` or the ``groupMap``, or lies inside one:
+    the field is published by renaming a new file onto its name, which would replace the input."""
+    for source in SOURCES:
+        if overlaps(request["field"], request[source]):
+            raise _invalid(
+                f"the input's field is the input's {source} or lies inside it, so writing the field would replace "
+                "a file the run reads"
+            )
+
+
 def refusal(code: str, reason: str) -> HookResultBase:
     """A run refused before any iteration: ``fail``, no figures and no field."""
     output = {"converged": False, "code": code, "libraryVersion": LIBRARY_VERSION}
@@ -174,7 +216,6 @@ def field_vtu(mesh: Mesh, field: NDArray[np.float64], out_dir: str) -> bytes:
 
 def _iteration_reporter(ctx: Context, limit: int) -> Any:
     def report(iteration: int) -> None:
-        ctx.raise_if_cancelled()
         ctx.progress(fraction=(iteration - 1) / limit, stage="optimise")
 
     return report
@@ -194,24 +235,41 @@ def _resolved(request: dict[str, Any]) -> tuple[Mesh, tuple[Case, ...], NDArray[
 
 
 OUT_OF_MEMORY = (
-    f"the run needs more than the provider's memory limit of {MEMORY_LIMIT_BYTES // 1024**3} GiB: use a coarser mesh "
-    "or a smaller filterRadiusMm"
+    f"the run needs more memory than the provider's limit of {MEMORY_LIMIT_BYTES // 1024**3} GiB, so it is refused "
+    "or stopped and writes no field"
 )
+OUT_OF_MEMORY_FIX = "use a coarser mesh or a smaller filterRadiusMm"
 
 
-def _optimised(problem: Any, ctx: Context) -> Any:
-    """The run of ``problem``, or the refusal or error of one that can't run (``run.py``)."""
-    from . import run  # scikit-topt loads numba and scipy: only for a request that runs
+def out_of_memory(detail: dict[str, int]) -> ProtocolError:
+    """The one finding of a run over the memory limit, whichever way it was found (``memory.py``):
+    ``input-unsupported``, which the host records as ``provider.input_unsupported`` with UNKNOWN coverage, with the
+    evidence in ``detail``."""
+    return ProtocolError("input-unsupported", OUT_OF_MEMORY, fix=OUT_OF_MEMORY_FIX, detail=detail)
 
+
+def refuse_over_memory(mesh: Mesh) -> None:
+    """Refuse a mesh whose estimated peak (``memory.estimated_peak_bytes``) is over the memory limit, before the
+    run starts. An estimate equal to the limit runs."""
+    estimate = estimated_peak_bytes(len(mesh.element_ids), len(mesh.node_ids))
+    if estimate > MEMORY_LIMIT_BYTES:
+        raise out_of_memory({"memoryLimitBytes": MEMORY_LIMIT_BYTES, "estimatedBytes": estimate})
+
+
+def _optimised(problem: Problem, ctx: Context) -> Any:
+    """The run of ``problem`` in its watched child process (``solve.py``), or the refusal or error of one that
+    can't run."""
     try:
-        return run.optimise(problem, _iteration_reporter(ctx, problem.max_iterations))
-    except run.Unsolvable as error:
+        return solve.optimise(
+            problem, _iteration_reporter(ctx, problem.max_iterations), ctx.raise_if_cancelled
+        )
+    except Unsolvable as error:
         return refusal("topopt.no_support", str(error))
-    except (run.InfeasibleTarget, run.TooLarge) as error:
+    except (InfeasibleTarget, TooLarge) as error:
         raise _invalid(str(error)) from None
-    except MemoryError:
-        raise _invalid(OUT_OF_MEMORY) from None
-    except run.OverBudget as error:
+    except OutOfMemory as error:
+        raise out_of_memory(error.detail) from None
+    except (OverBudget, solve.ChildFailed) as error:
         raise ProtocolError("internal-error", str(error)) from None
 
 
@@ -220,10 +278,12 @@ def density(params: HookParamsBase, ctx: Context) -> HookResultBase:
     request = checked_input(params)
     name = destination(params.out_dir, request["field"])
     refuse_links(params.out_dir, name)
+    refuse_sources(request)
     mesh, cases, kept = _resolved(request)
     refused = support_refusal(cases, mesh)
     if refused is not None:
         return refused
+    refuse_over_memory(mesh)
     problem = problem_of(request, mesh, cases, kept)
     result = _optimised(problem, ctx)
     if isinstance(result, HookResultBase):

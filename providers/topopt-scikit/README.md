@@ -6,12 +6,16 @@ The topology provider. It serves one hook, `solver/density`, and optimises a des
 - **Output:** `SolverDensityOutput`. It holds whether the run converged, the iterations, the compliance at each one, the achieved volume fraction, the element count and the scikit-topt version.
 - **Artifact:** the field, a VTU with role `density-field`. It holds one `density` from 0 to 1 per volume element, in the mesh's element order, with the mesh's element ids beside it as `element`.
 
+The host checks both bodies too (`benchhand_core.providers.density`), as it does for `cad-app/unfold`. Before it sends a request, it refuses an input that breaks `SolverDensityInput`, a `field` that isn't a plain path beneath `outDir`, and a `field` that is the `mesh` or the `groupMap` or lies inside one. As the result arrives, it refuses an output that breaks `SolverDensityOutput`, a result without an output, a `pass`, a run with figures that doesn't list its verified `density-field` at the input's `field`, and a refusal that lists one.
+
 | Run | Output | Coverage | Field |
 | --- | --- | --- | --- |
 | converged | no code | `unknown`: a field judges nothing | yes |
 | reached `maxIterations` | `topopt.not_converged` | `unknown` | yes |
 | the cases hold different groups | `topopt.cases_unsupported`, no figures | `fail` | none |
 | a case holds no group, a part of the mesh has no held node or held nodes on one line only, or a solve isn't in equilibrium | `topopt.no_support`, no figures | `fail` | none |
+
+A part of the mesh is a set of elements joined by shared faces. Two blocks that meet only at a node or along an edge are two parts, since that join is a hinge, and each needs its own supports.
 
 The run has converged when the field keeps no more of the volume than `volumeFraction` allows, its largest change from the previous iteration is under 0.01 and the compliance changed by under 0.1 %. The run is SIMP with a penalty of 3 and a Gaussian density filter of `filterRadiusMm`. It uses a Heaviside projection of sharpness 1 and an optimality-criteria update with a move limit of 0.2. scikit-topt does the finite elements, the filter matrix, the projection, the sensitivities and the volume bisection. The provider's own loop drives them, because scikit-topt's optimiser class writes plots and checkpoints and stops on criteria of its own (`src/benchhand_topopt_scikit/run.py`). The volume target holds for the whole design space. The elements on held and loaded nodes and the kept elements stay at density 1, and the rest share what volume is left. Several cases run as one problem over one set of supports, with their compliance averaged, so every case must hold the same groups.
 
@@ -20,17 +24,22 @@ The run has converged when the field keeps no more of the volume than `volumeFra
 The provider checks the mesh, the group map and every group the request names before it judges the supports. It refuses a request with `invalid-params` before any run in these cases:
 
 - The input breaks `SolverDensityInput`, read as a receiver reads it (protocol section 9).
-- `field` isn't a plain path beneath `outDir`.
-- The mesh isn't a regular file, isn't a gmsh MSH 4.1 ASCII file of linear tetrahedra, or is over 64 MiB, 100,000 nodes or 100,000 volume elements, or has a line over 64 KiB (`mesh.py`). A tetrahedron's line isn't one tag and four nodes, or its nodes repeat or lie in one plane. Its digest isn't `meshSha256`.
+- `field` isn't a plain path beneath `outDir`, or it is the mesh or the group map, or lies inside one: publishing the field renames a new file onto its name, which would replace the input. The paths are compared resolved, and as files when both exist.
+- The mesh isn't a regular file, isn't a gmsh MSH 4.1 ASCII file of linear tetrahedra, or is over 64 MiB, 100,000 nodes or 100,000 volume elements, or has a line over 64 KiB (`mesh.py`). A node or element tag isn't positive. A tetrahedron's line isn't one tag and four nodes, or its nodes repeat or lie in one plane. Its digest isn't `meshSha256`.
 - The group map isn't a regular file of at most 16 MiB, isn't JSON, names one key twice in an object, breaks `SolverGroupMap`, or names another mesh's digest, or a node or element id the mesh lacks (C-25).
 - A group the request names isn't in the map, or has another role there. A loaded group holds no node or shares one with a held group of its case, so the support would take part of its force.
 - The solid elements leave nothing to design at the volume target.
 - The density filter would hold more than 10,000,000 neighbour pairs: `filterRadiusMm` is too large for the mesh. The pairs are counted before the filter's matrix is built.
-- The run needs more than the process's memory limit of 4 GiB.
 
 The mesh reader is the provider's own (`mesh.py`), because meshio drops the element tags that the group map names. It reads one line at a time and checks every count a header gives against its cap before it allocates a table, so its memory stays near the mesh's own size. A mesh path that is a FIFO or a device is opened without blocking and refused by its type.
 
-Each run is single-threaded and deterministic. The process sets every thread pool to one thread before numpy loads (`__main__.py`), and nothing in the run is random, so two runs give the same output and the same field bytes. It is bounded by `maxIterations`, at most 200, the mesh caps, the filter's pair limit and a hard memory limit: on Linux the process caps its data segment (`RLIMIT_DATA`) at 4 GiB (`memory.py`), so an allocation past it is a `MemoryError` that the hook answers with `invalid-params`, where the machine would otherwise run out of memory before the host's deadline ends the run. A block of 100,000 tetrahedra peaks at 2.7 GB in its direct solve, and takes about 50 s an iteration. macOS doesn't enforce the limit. Each iteration checks for a cancel and reports its progress. The provider takes one request at a time and requires the `artifacts` feature. scikit-topt imports matplotlib but never draws in a run, so the provider stands a stub in for it (`run.py`): matplotlib's font cache would be a write outside `outDir`.
+Each run is single-threaded and deterministic. Each process sets every thread pool to one thread before numpy loads (`startup.py`), and nothing in the run is random, so two runs give the same output and the same field bytes. It is bounded by `maxIterations`, at most 200, the mesh caps, the filter's pair limit and a memory limit of 4 GiB, held three ways (`memory.py`):
+
+- **Estimate.** Before the run starts, the provider estimates its peak from the mesh's element and node counts, fitted above every block measured, from 16,464 to 196,608 elements. A compact block of about 97,000 elements peaks at 2.7 GiB and a slab of as many at 1.6 GiB; the estimate of either is about 3 GiB. A mesh whose estimate is over the limit isn't run.
+- **Watchdog.** The run is a child process (`solve.py`, `child.py`). Every 0.1 s the provider reads its resident memory, from `/proc` on Linux and from `ps` elsewhere, and kills it past the limit. macOS accepts `RLIMIT_DATA` but doesn't enforce it, so there the watchdog is the bound.
+- **Process limit.** Each process caps its data segment (`RLIMIT_DATA`) at the limit, which Linux enforces, so an allocation past it is a `MemoryError` in the run.
+
+Each gives the same answer: `input-unsupported`, which the host records as `provider.input_unsupported` with UNKNOWN coverage, with the evidence in `data.detail` and "use a coarser mesh or a smaller filterRadiusMm" as its fix. No field is written. The child stays in the provider's process group, so the host's kill of that group ends it too, and it exits when the provider's end of its pipe closes. Every 0.1 s the provider also checks for a cancel, and kills the child on one. Each iteration reports its progress. The provider takes one request at a time and requires the `artifacts` feature. scikit-topt imports matplotlib but never draws in a run, so the provider stands a stub in for it (`run.py`): matplotlib's font cache would be a write outside `outDir`.
 
 ## Why its own package
 
@@ -39,8 +48,8 @@ scikit-topt brings numba, scipy, matplotlib and scikit-fem. This folder is its o
 ## Layout
 
 - `benchhand-provider.toml`: the manifest. Its command is `python -m benchhand_topopt_scikit`, and its environment is `uv` with a hashed lock.
-- `src/benchhand_topopt_scikit/provider.py`: the hook. `mesh.py` reads the mesh, `groups.py` checks the group map, resolves the request and checks the supports, `run.py` runs the optimisation and `memory.py` sets the memory limit.
-- `locks/requirements.txt`: the lock that the manifest names, written by `lock.py` from `uv.lock`. Every entry is an exact pin with its sha256, so the host installs it from any folder. The provider and the two workspace packages it needs, `benchhand-provider` and `benchhand-contracts`, aren't published: the lock pins each at its version with the empty file's sha256, which no wheel has. From a source checkout the host builds each from the workspace and pins it by its real sha256 (`benchhand_core.providers.environments.workspace`), as for the FreeCAD provider's lock.
+- `src/benchhand_topopt_scikit/provider.py`: the hook. `mesh.py` reads the mesh, `groups.py` checks the group map, resolves the request and checks the supports, and `memory.py` holds the memory limit. `solve.py` starts the run's child process (`child.py`) and watches it, `run.py` runs the optimisation in it, and `outcomes.py` holds what the child sends back.
+- `locks/requirements.txt`: the lock that the manifest names, written by `lock.py` from `uv.lock`. Every entry is an exact pin with its sha256. The provider and the two workspace packages it needs, `benchhand-provider` and `benchhand-contracts`, aren't published: the lock pins each at its version with the empty file's sha256, which no wheel has. These placeholder pins block installing the lock until a release stamps the wheels' sha256s into it. Until then only a source checkout installs it: there the host builds each package from the workspace and pins it by its wheel's real sha256 (`benchhand_core.providers.environments.workspace`), as for the FreeCAD provider's lock.
 - `tests/fixtures/`: `topopt-cantilever`, a 120 × 40 × 10 mm block meshed at 5 mm, with its group map: held at the end face at x = 0, 100 N down on a 10 mm strip at the lower edge of the other end, and a pad on the top face to keep. `cantilever.py` writes both files, the same bytes every time.
 - `tests/`: the provider process run through the conformance kit, with real runs on the fixture. `oracle.py` is an independent linear-elastic solve that the runs' loads, supports and compliance are checked against.
 - `host_tests/`: the shipped manifest and lock started through the real host, in the root workspace.
@@ -65,4 +74,4 @@ The task runs `uv run --project providers/topopt-scikit --locked pytest`, then `
 ## Not built yet
 
 - The mesh from `solver-calculix` end to end, the record beside the field, and the MCP tool `analysis.topopt` (M3.21, M3.22). The fixture stands in for the mesh that `solver/mesh` writes.
-- A release's lock: a release stamps the workspace packages' versions and wheel sha256s into it, as for the FreeCAD provider's lock, and the exact-version licence evidence of every distribution in it, bundled native libraries included.
+- A release's lock. The placeholder pins block installation outside a source checkout until a release stamps the workspace packages' versions and wheel sha256s into the lock, as for the FreeCAD provider's lock. A release also records the exact-version licence evidence of every distribution in it, bundled native libraries included.

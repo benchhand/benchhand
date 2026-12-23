@@ -23,7 +23,7 @@ dependencies = ["benchhand-topopt-scikit"]
 
 [environment.lock]
 path = "locks/requirements.txt"
-sha256 = "897e4d191ad9a1b84c31d951fe2b6f73140efc34a828564fa2bdcde7895e30f1"
+sha256 = "7fb756e2cd6e1bfdea59d76b2435634583f1b7d992f639bef275e0ce77f74056"
 
 [needs]
 freecad = false

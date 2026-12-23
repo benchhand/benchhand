@@ -13,11 +13,12 @@ import os
 import subprocess
 import sys
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
 from benchhand_provider import HookResultBase, ProtocolError
-from benchhand_topopt_scikit import provider, run
+from benchhand_topopt_scikit import provider, run, solve
 from benchhand_topopt_scikit.groups import cases_of, kept_elements, problem_of, read_group_map
 from benchhand_topopt_scikit.mesh import read_mesh
 from conftest import GROUP_MAP, MESH, cantilever_input
@@ -60,23 +61,22 @@ def test_a_filter_radius_past_the_pair_limit_is_refused_before_its_matrix_is_bui
     )
 
 
-@pytest.mark.parametrize(
-    ("raised", "expected"),
-    [(run.TooLarge("over the limit"), "over the limit"), (MemoryError(), provider.OUT_OF_MEMORY)],
-    ids=["a filter over its limit", "out of memory"],
-)
-def test_a_run_too_large_for_the_limits_is_invalid_params(
-    monkeypatch: pytest.MonkeyPatch, raised: BaseException, expected: str
-) -> None:
-    def optimise(*_: object) -> None:
-        raise raised
+IDLE: Any = SimpleNamespace(raise_if_cancelled=lambda: None, progress=lambda **_: None)
+"""A request's context that is never cancelled and drops its progress."""
+ONE_ITERATION: Any = SimpleNamespace(max_iterations=1)
+"""All of a problem that the hook's mapping of a run's end reads."""
 
-    monkeypatch.setattr(run, "optimise", optimise)
+
+def test_a_filter_over_its_pair_limit_is_invalid_params(monkeypatch: pytest.MonkeyPatch) -> None:
+    def optimise(*_: object) -> None:
+        raise run.TooLarge("over the limit")
+
+    monkeypatch.setattr(solve, "optimise", optimise)
 
     with pytest.raises(ProtocolError) as refused:
-        provider._optimised(SimpleNamespace(max_iterations=1), None)  # noqa: SLF001 - the hook's own mapping
+        provider._optimised(ONE_ITERATION, IDLE)  # noqa: SLF001 - the hook's own mapping
 
-    assert (refused.value.code, refused.value.message) == ("invalid-params", expected)
+    assert (refused.value.code, refused.value.message) == ("invalid-params", "over the limit")
 
 
 def _python(code: str) -> subprocess.CompletedProcess[str]:
@@ -138,9 +138,9 @@ def test_an_unsolvable_run_is_topopt_no_support_with_no_figures(monkeypatch: pyt
     def optimise(*_: object) -> None:
         raise run.Unsolvable("the solve isn't in equilibrium")
 
-    monkeypatch.setattr(run, "optimise", optimise)
+    monkeypatch.setattr(solve, "optimise", optimise)
 
-    result = provider._optimised(SimpleNamespace(max_iterations=1), None)  # noqa: SLF001 - the hook's own mapping
+    result = provider._optimised(ONE_ITERATION, IDLE)  # noqa: SLF001 - the hook's own mapping
 
     assert isinstance(result, HookResultBase)
     assert result.output == {"converged": False, "code": "topopt.no_support", "libraryVersion": "0.3.15"}

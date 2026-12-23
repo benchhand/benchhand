@@ -13,8 +13,8 @@ order of their tags.
 The reader holds its memory to the caps (ADR-0026). It reads the file one line at a time, each line at most
 ``MAX_LINE_BYTES``, and never copies the whole file as text, lines or tokens. It checks each count a header gives
 against its cap before it allocates the table for it: ``MAX_NODES`` nodes and ``MAX_ELEMENTS`` tetrahedra. Each
-line of a table must hold exactly its numbers: a node tag, three coordinates, or a tag and four nodes. A tetrahedron
-whose nodes repeat or don't span a volume is refused. The run is a single-threaded direct solve per iteration, so a
+line of a table must hold exactly its numbers: a node tag, three coordinates, or a tag and four nodes. Every tag is
+positive, as gmsh numbers them from 1. A tetrahedron whose nodes repeat or don't span a volume is refused. The run is a single-threaded direct solve per iteration, so a
 mesh far larger than a part's design space would never finish.
 
 Every failure is a :class:`MeshError` with a message for the request's ``invalid-params``.
@@ -159,6 +159,14 @@ class _Nodes:
 
 NODES_SHORT = "the mesh's $Nodes section doesn't hold the nodes its header counts"
 NODE_MALFORMED = "the mesh's $Nodes section is malformed"
+NODE_TAG_NOT_POSITIVE = "a node tag of the mesh isn't a positive number"
+
+
+def _positive(values: list[int], refusal: str) -> list[int]:
+    """``values``, each a tag, which gmsh numbers from 1 (``SolverMeshId``): ``refusal`` for one under 1."""
+    if min(values) < 1:
+        raise MeshError(refusal)
+    return values
 
 
 def _nodes(lines: _Lines) -> _Nodes:
@@ -175,7 +183,7 @@ def _nodes(lines: _Lines) -> _Nodes:
         if count < 0 or count > total - at:
             raise MeshError(NODES_SHORT)
         for row in range(at, at + count):
-            ids[row] = _ints(lines.take("Nodes"), 1, NODE_MALFORMED)[0]
+            ids[row] = _positive(_ints(lines.take("Nodes"), 1, NODE_MALFORMED), NODE_TAG_NOT_POSITIVE)[0]
         for row in range(at, at + count):
             points[row] = _floats(lines.take("Nodes"), NODE_MALFORMED)
         at += count
@@ -188,6 +196,9 @@ def _nodes(lines: _Lines) -> _Nodes:
 ELEMENTS_SHORT = "the mesh's $Elements section doesn't hold the elements its header counts"
 ELEMENT_MALFORMED = "the mesh's $Elements section is malformed"
 TETRAHEDRON_MALFORMED = "a linear tetrahedron of the mesh isn't one tag and four nodes on its line"
+TETRAHEDRON_TAG_NOT_POSITIVE = (
+    "a linear tetrahedron of the mesh has a tag or a node tag that isn't a positive number"
+)
 
 
 def _volume_block(lines: _Lines, count: int, taken: int) -> NDArray[np.int64]:
@@ -197,7 +208,9 @@ def _volume_block(lines: _Lines, count: int, taken: int) -> NDArray[np.int64]:
         raise MeshError(f"the mesh has over {MAX_ELEMENTS} volume elements")
     table = np.empty((count, 5), np.int64)
     for row in range(count):
-        table[row] = _ints(lines.take("Elements"), 5, TETRAHEDRON_MALFORMED)
+        table[row] = _positive(
+            _ints(lines.take("Elements"), 5, TETRAHEDRON_MALFORMED), TETRAHEDRON_TAG_NOT_POSITIVE
+        )
     return table
 
 

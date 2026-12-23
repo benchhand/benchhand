@@ -18,9 +18,10 @@ with ``invalid-params`` (protocol, the ``solver`` kind) when:
 Every group the request names is checked so before the provider decides that the cases have no support or
 different supports. Every failure is a :class:`GroupError` with that message.
 
-The supports are checked against the mesh before any solve (:func:`support_problem`): each part of the mesh that
-its elements connect must hold three held nodes that aren't on one line, or it is free to move or turn, and the
-solve of a free part means nothing.
+The supports are checked against the mesh before any solve (:func:`support_problem`): each part of the mesh whose
+elements are joined by shared faces must hold three held nodes that aren't on one line, or it is free to move or
+turn, and the solve of a free part means nothing. Parts that meet only at a node or along an edge are two parts:
+that join is a hinge.
 """
 
 from __future__ import annotations
@@ -188,40 +189,63 @@ def holds_still(points: NDArray[np.float64]) -> bool:
     return scale > 0 and int(np.linalg.matrix_rank(spread, tol=1e-9 * scale)) >= 2
 
 
-def parts_of(mesh: Mesh) -> tuple[int, NDArray[np.int64]]:
-    """How many parts the mesh's elements connect, and the part of each node: two elements that share a node are
-    in one part."""
+FACES = np.array([[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]])
+"""The corners of each face of a tetrahedron."""
+
+
+def element_parts(mesh: Mesh) -> tuple[int, NDArray[np.int64]]:
+    """How many parts the mesh's elements make, and the part of each element: two elements that share a face are
+    in one part. Elements that share only a node or an edge are in two, since such a join is a hinge, which leaves
+    each side free to turn about it."""
     from scipy.sparse import coo_matrix  # noqa: PLC0415 - scipy only for a request whose groups check
     from scipy.sparse.csgraph import connected_components  # noqa: PLC0415
 
-    count = len(mesh.node_ids)
-    first = np.repeat(mesh.elements[:, 0], 3)
-    others = mesh.elements[:, 1:].ravel()
-    graph = coo_matrix((np.ones(len(first), np.int8), (first, others)), shape=(count, count))
+    count = len(mesh.element_ids)
+    faces = np.sort(mesh.elements[:, FACES], axis=2).reshape(-1, 3)
+    owners = np.repeat(np.arange(count), len(FACES))
+    order = np.lexsort(faces.T[::-1])
+    faces, owners = faces[order], owners[order]
+    shared = np.flatnonzero((faces[1:] == faces[:-1]).all(axis=1))
+    graph = coo_matrix(
+        (np.ones(len(shared), np.int8), (owners[shared], owners[shared + 1])), shape=(count, count)
+    )
     parts, labels = connected_components(graph, directed=False)
     return int(parts), labels
 
 
+def _part_nodes(mesh: Mesh, labels: NDArray[np.int64]) -> NDArray[np.int64]:
+    """Each pair of a part and a node of it, ``(pairs, 2)``, sorted by part and then node: a node where parts
+    meet is in each of them."""
+    pairs = np.column_stack([np.repeat(labels, 4), mesh.elements.ravel()])
+    return np.unique(pairs, axis=0)
+
+
 def support_problem(mesh: Mesh, held: NDArray[np.int64]) -> str | None:
-    """Why fixing ``held`` doesn't stop the mesh moving, or None: a part of the mesh with no held node is free to
-    move, and one whose held nodes lie on one line is free to turn. Either makes the stiffness singular, whatever
-    the density, so the run is refused before it solves."""
-    parts, labels = parts_of(mesh)
+    """Why fixing ``held`` doesn't stop the mesh moving, or None: a part of the mesh (``element_parts``) with no
+    held node is free to move, and one whose held nodes lie on one line is free to turn. Either makes the
+    stiffness singular, whatever the density, so the run is refused before it solves."""
+    parts, labels = element_parts(mesh)
+    members = _part_nodes(mesh, labels)
+    starts = np.searchsorted(members[:, 0], np.arange(parts + 1))
+    is_held = np.zeros(len(mesh.node_ids), np.bool_)
+    is_held[held] = True
     for part in range(parts):
-        mine = held[labels[held] == part]
-        node = int(mesh.node_ids[np.flatnonzero(labels == part)[0]])
+        nodes = members[starts[part] : starts[part + 1], 1]
+        mine = nodes[is_held[nodes]]
+        if holds_still(mesh.points[mine]):
+            continue
+        node = int(mesh.node_ids[nodes[0]])
         if len(mine) == 0:
             return (
-                f"the mesh has {parts} separate parts, and the part with node {node} touches no held group, "
-                "so nothing stops it moving"
+                f"the mesh has {parts} parts that share no face, and the part with node {node} touches no held "
+                "group, so nothing stops it moving"
             )
-        if not holds_still(mesh.points[mine]):
-            if parts == 1:
-                return "the held nodes lie on one line, so they don't stop the part turning"
-            return (
-                f"the mesh has {parts} separate parts, and the held nodes of the part with node {node} lie on one "
-                "line, so they don't stop it turning"
-            )
+        if parts == 1:
+            return "the held nodes lie on one line, so they don't stop the part turning"
+        return (
+            f"the mesh has {parts} parts that share no face, and the held nodes of the part with node {node} lie "
+            "on one line, so they don't stop it turning"
+        )
     return None
 
 

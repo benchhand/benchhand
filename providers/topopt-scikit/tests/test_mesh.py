@@ -50,6 +50,11 @@ def test_the_element_ids_are_the_files_tags_after_its_triangles_not_indices() ->
         (TETRAHEDRON.replace("$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n", "$Nodes\n0 0 0 0\n"), "a volume element of the mesh names a node the mesh doesn't hold"),
         (TETRAHEDRON.replace("3 1 4 1\n", f"3 1 4 {reader.MAX_ELEMENTS + 1}\n").replace("1 1 7 7", f"1 {reader.MAX_ELEMENTS + 1} 7 7"), f"the mesh has over {reader.MAX_ELEMENTS} volume elements"),
         (TETRAHEDRON.replace("1 4 1 4\n", f"1 {reader.MAX_NODES + 1} 1 4\n"), f"the mesh has over {reader.MAX_NODES} nodes"),
+        (TETRAHEDRON.replace("3 1 0 4\n1\n", "3 1 0 4\n0\n").replace("7 1 2 3 4", "7 0 2 3 4"), "a node tag of the mesh isn't a positive number"),
+        (TETRAHEDRON.replace("3 1 0 4\n1\n", "3 1 0 4\n-1\n").replace("7 1 2 3 4", "7 -1 2 3 4"), "a node tag of the mesh isn't a positive number"),
+        (TETRAHEDRON.replace("7 1 2 3 4", "0 1 2 3 4"), "a linear tetrahedron of the mesh has a tag or a node tag that isn't a positive number"),
+        (TETRAHEDRON.replace("7 1 2 3 4", "-7 1 2 3 4"), "a linear tetrahedron of the mesh has a tag or a node tag that isn't a positive number"),
+        (TETRAHEDRON.replace("7 1 2 3 4", "7 1 2 3 -4"), "a linear tetrahedron of the mesh has a tag or a node tag that isn't a positive number"),
         (TETRAHEDRON.replace("$EndMeshFormat\n", "$EndMeshFormat\n$Comments\n" + "1 " * reader.MAX_LINE_BYTES + "\n$EndComments\n"), f"the mesh has a line over {reader.MAX_LINE_BYTES} bytes"),
     ],
 )  # fmt: skip

@@ -151,9 +151,54 @@ def test_a_part_of_the_mesh_that_no_held_group_touches_is_topopt_no_support(kit:
     assert result["output"] == {"converged": False, "code": "topopt.no_support", "libraryVersion": "0.3.15"}
     assert result["coverage"] == {
         "status": "fail",
-        "reason": f"topopt.no_support: the mesh has 2 separate parts, and the part with node {len(first) + 1} "
-        "touches no held group, so nothing stops it moving",
+        "reason": f"topopt.no_support: the mesh has 2 parts that share no face, and the part with node "
+        f"{len(first) + 1} touches no held group, so nothing stops it moving",
     }
+    assert _files(out_dir) == []
+
+
+def _joined(origin: tuple[float, float, float]) -> tuple[np.ndarray, list[list[int]]]:
+    """Two 20 x 10 x 10 mm blocks, the second at ``origin``, with the nodes where they touch merged."""
+    first, first_cells = block((20.0, 10.0, 10.0))
+    second, second_cells = block((20.0, 10.0, 10.0), origin)
+    points, index = np.unique(np.concatenate([first, second]), axis=0, return_inverse=True)
+    index = index.ravel()
+    cells = [[int(index[node]) for node in cell] for cell in first_cells]
+    cells += [[int(index[node + len(first)]) for node in cell] for cell in second_cells]
+    return points, cells
+
+
+@pytest.mark.parametrize(
+    ("origin", "shared"),
+    [((20.0, 10.0, 10.0), 1), ((20.0, 10.0, 0.0), 3)],
+    ids=["at a node", "along an edge"],
+)
+def test_a_block_hinged_to_the_held_one_at_a_node_or_an_edge_is_a_second_part_and_topopt_no_support(
+    kit: Kit, tmp_path: Path, origin: tuple[float, float, float], shared: int
+) -> None:
+    """The first block held at x = 0 and the second loaded at its far end, x = 40. They share no face, so the
+    second can turn about the node or the edge they share, whatever holds the first."""
+    points, cells = _joined(origin)
+    assert len(points) == 2 * len(block((20.0, 10.0, 10.0))[0]) - shared
+    held = np.flatnonzero(points[:, 0] == 0.0)
+    loaded = np.flatnonzero(points[:, 0] == 40.0)
+    files = write_problem(
+        tmp_path,
+        points,
+        cells,
+        [group_entry(HELD, "held", held, cells), group_entry(LOADED, "loaded", loaded, cells)],
+    )
+
+    message, out_dir = call(kit, cantilever_input(**files, maxIterations=3))
+
+    result = result_of(message)
+    assert result["output"] == {"converged": False, "code": "topopt.no_support", "libraryVersion": "0.3.15"}
+    reason = result["coverage"]["reason"]
+    assert reason.startswith(
+        "topopt.no_support: the mesh has 2 parts that share no face, and the part with node "
+    )
+    first_of_part = min(min(cell) for cell in cells if min(points[cell][:, 0]) >= 20.0)
+    assert f"the part with node {first_of_part + 1} " in reason
     assert _files(out_dir) == []
 
 
@@ -289,6 +334,28 @@ def test_a_field_whose_parent_is_a_link_is_refused_before_the_run(kit: Kit, tmp_
         "the input's field passes through a symbolic link beneath the request's outDir",
     )
     assert _files(out_dir) == []
+
+
+@pytest.mark.parametrize(("source", "original"), [("mesh", MESH), ("groupMap", GROUP_MAP)])
+def test_a_field_at_the_path_of_an_input_is_refused_and_the_input_is_kept(
+    kit: Kit, source: str, original: Path
+) -> None:
+    """The core's copy of the mesh or the group map lies where the field would go: publishing the field would
+    rename the VTU onto it."""
+    with kit.ready() as (session, _):
+        params = kit.hook_params(session, METHOD)
+        field = Path(params["outDir"]) / "topopt" / "density.vtu"
+        field.parent.mkdir()
+        field.write_bytes(original.read_bytes())
+        params["input"] = cantilever_input(maxIterations=3, field=str(field), **{source: str(field)})
+        message = kit.checked_call(session, METHOD, params).message
+
+    assert error_of(message) == (
+        "invalid-params",
+        f"the input's field is the input's {source} or lies inside it, so writing the field would replace a file "
+        "the run reads",
+    )
+    assert field.read_bytes() == original.read_bytes()
 
 
 def test_an_input_that_breaks_the_definition_names_the_schema_path(kit: Kit) -> None:
