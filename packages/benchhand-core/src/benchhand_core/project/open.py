@@ -60,6 +60,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.project import store as stores
+from benchhand_core.project.decision_write import decision_recovery
 from benchhand_core.project.edit import set_key
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.onepath import (
@@ -430,9 +431,11 @@ def _recover_owned(examined: _Examined, owner: str) -> tuple[_Examined, tuple[Fi
     with hold_existing_store_lock(store.common_dir, owner) as held:
         if held is None:
             return _pending_recovery(owner)
-        if (unreadable := _owned_unreadable(examined, store, owner)) is not None:
+        site = _owned_site(examined, store, owner)
+        if site is not None and (unreadable := _unreadable(site, interrupted(site))) is not None:
             return unreadable
-        recovered = recover_one_path_writes(examined.folder)
+        completion = None if site is None else decision_recovery(site)
+        recovered = recover_one_path_writes(examined.folder, completion=completion)
         if isinstance(recovered, Finding):
             return Refused(recovered)
         again = _examine(examined.folder)
@@ -443,15 +446,15 @@ def _recover_owned(examined: _Examined, owner: str) -> tuple[_Examined, tuple[Fi
     return again, tuple(recovered)
 
 
-def _owned_unreadable(examined: _Examined, store: Store, owner: str) -> Refused | None:
-    """Before the recovery under the lock of project ``owner`` writes anything: an intent or a pending save of this
-    worktree's state of that project that this benchhand can't read refuses the open, as it does for a named
-    project, so no one-path write is replayed [C-40]."""
+def _owned_site(examined: _Examined, store: Store, owner: str) -> PlanSite | None:
+    """This worktree's site of project ``owner``, whose lock the recovery holds; None with no worktree id. Before
+    the recovery writes anything, an intent or a pending save of it that this benchhand can't read refuses the open,
+    as it does for a named project, so no one-path write is replayed [C-40]; and a decision write that a kill left
+    gets its result from its plan, as under a named project's lock (:func:`_locked_settings`) [C-17]."""
     worktree_id = stores.read_worktree_id(store)
     if not isinstance(worktree_id, str):
         return None
-    site = PlanSite(store, WorktreeState(owner, worktree_id), examined.folder, examined.project_path)
-    return _unreadable(site, interrupted(site))
+    return PlanSite(store, WorktreeState(owner, worktree_id), examined.folder, examined.project_path)
 
 
 def _checked(examined: _Examined, *, init: bool) -> str | Refused | None:
@@ -555,7 +558,7 @@ def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()
         unreadable = _unreadable(site, pending)
         if unreadable is not None:
             return unreadable
-        locked = _locked_settings(examined)
+        locked = _locked_settings(examined, site)
         if isinstance(locked, Refused):
             return locked
         current, recovered = locked
@@ -589,14 +592,15 @@ def _unreadable(site: PlanSite, pending: Finding | None) -> Refused | None:
     return Refused(record) if isinstance(record, Finding) else None
 
 
-def _locked_settings(examined: _Examined) -> tuple[_Examined, tuple[Finding, ...]] | Refused:
+def _locked_settings(examined: _Examined, site: PlanSite) -> tuple[_Examined, tuple[Finding, ...]] | Refused:
     """Under the store lock: a named project's recovery, then ``benchhand.toml`` read again, since a write of the
     project that finished while this open waited for the lock can have changed it. A folder with no id was
     recovered under the right lock before (:func:`_recover_unnamed`). A project id other than the one locked is
-    ``project.changed``."""
+    ``project.changed``. A decision write that a kill left installed and without its result gets the result from
+    its plan (:func:`~benchhand_core.project.decision_write.decision_recovery`) [C-17]."""
     recovered: list[Finding] = []
     if examined.project_id is not None:
-        found = recover_one_path_writes(examined.folder)
+        found = recover_one_path_writes(examined.folder, completion=decision_recovery(site))
         if isinstance(found, Finding):
             return Refused(found)
         recovered = found

@@ -14,5 +14,12 @@ direction: right
   "allocated": "string"
   "limit": "ReadLimit"
   "existing": "boolean"
+  "reply": "DecisionReply"
+}
+"stub__store_result__DecisionReply": {
+  class: stub
+  label: "DecisionReply\n(store/result)"
+  link: "../result/result.svg"
 }
 
+"store_one_path_plan"."reply" -> "stub__store_result__DecisionReply": "reply [0..1]" { class: association }
