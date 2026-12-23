@@ -10,3 +10,5 @@ export declare const validateAnnotationDatum: ValidateFunction;
 export declare const validateAnnotationDatumLabel: ValidateFunction;
 export declare const validateAnnotationTexture: ValidateFunction;
 export declare const validateAnnotationNote: ValidateFunction;
+export declare const validateAnnotationEdgeLimits: ValidateFunction;
+export declare const validateAnnotationEdges: ValidateFunction;

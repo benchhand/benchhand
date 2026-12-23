@@ -12,8 +12,11 @@ STEP and ``features.json`` of ``fixtures/bracket-sheet-cq``, which ``test_drawin
 CadQuery build.
 
 Ported, as behaviour, from the spike's tests (``research/drawing-layer/tests/``): the extension-line, frame-attachment,
-overlap and title-block cases. The spike's APPROVED-sheet cases aren't ported, because a sheet in a build never reads
-APPROVED (ADR-0029 as amended, C-59); its layout-hint cases go with the hints. Each test here starts from one built
+overlap and title-block cases. The rest hold the rule that a sheet is drawn only when it paints every requirement the
+table declares exactly: a field the sheet doesn't honour, a stale witness, a frame that doesn't fit its feature, a
+leader to geometry the view doesn't draw, and a characteristic dropped from the painted list all refuse it. The
+spike's APPROVED-sheet cases aren't ported, because a sheet in a build never reads APPROVED (ADR-0029 as amended,
+C-59); its layout-hint cases go with the hints. Each test here starts from one built
 part and one drawn sheet, which the module builds once; the provider takes a few seconds, so these run in the kernel
 suites (``provider-conformance``), not on a pull request."""
 
@@ -44,12 +47,13 @@ if SUITE != "build123d":
 
 import build123d as bd  # noqa: E402
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
-from benchhand_kernel.drawing import checks  # noqa: E402
+from benchhand_kernel.drawing import checks, layout  # noqa: E402
+from benchhand_kernel.drawing.annotations import Annotations  # noqa: E402
 from benchhand_kernel.drawing.compose import compose  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_segment  # noqa: E402
 from benchhand_kernel.drawing.plan import VISIBLE_MM  # noqa: E402
-from benchhand_kernel.drawing.primitives import FeaturePoint, Line, Rect, Tag, Text, line  # noqa: E402
+from benchhand_kernel.drawing.primitives import Circle, FeaturePoint, Line, Polygon, Rect, Tag, Text, line  # noqa: E402
 from benchhand_kernel.drawing.resolved import PlaneFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
@@ -83,14 +87,10 @@ class Built:
     features: Path
 
 
-@pytest.fixture(scope="module")
-def brk_0001(tmp_path_factory: pytest.TempPathFactory) -> Built:
-    """BRK-0001 built by kernel-build123d, with its features.json."""
-    base = tmp_path_factory.mktemp("brk-0001")
+def _build(base: Path, source: str) -> Built:
     project, out, scratch = base / "project", base / "out", base / "tmp"
     for folder in (project, scratch):
         folder.mkdir(parents=True)
-    source = (PROJECT / "parts" / "BRK-0001" / "model.py").read_text(encoding="utf-8")
     with provider(project, scratch) as host:
         request = part(project, out, "BRK-0001", source)
         request["outputs"]["features"] = str(Path(request["outputs"]["record"]).with_name("features.json"))
@@ -100,14 +100,22 @@ def brk_0001(tmp_path_factory: pytest.TempPathFactory) -> Built:
     return Built(folder / "part.step", folder / "features.json")
 
 
+SOURCE = (PROJECT / "parts" / "BRK-0001" / "model.py").read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def brk_0001(tmp_path_factory: pytest.TempPathFactory) -> Built:
+    """BRK-0001 built by kernel-build123d, with its features.json."""
+    return _build(tmp_path_factory.mktemp("brk-0001"), SOURCE)
+
+
 BRK_0002 = Built(CQ / "BRK-0002.step", CQ / "features.json")
 
 
-def draw(
-    tmp_path: Path, pn: str, built: Built, drawing: dict[str, Any] | None = None, title: dict | None = None
-):
-    """One draw_sheet request through kernel-build123d, and its result."""
-    (tmp_path / "project").mkdir(exist_ok=True)
+def draw(tmp_path: Path, pn: str, built: Built, drawing: dict[str, Any] | None = None, **request: Any):
+    """One draw_sheet request through kernel-build123d, and its result; ``request`` replaces the request's members,
+    such as its ``defaults``."""
+    (tmp_path / "project").mkdir(parents=True, exist_ok=True)
     (tmp_path / "tmp").mkdir(exist_ok=True)
     request = {
         "operation": "draw_sheet",
@@ -116,10 +124,17 @@ def draw(
         "features": _ref(built.features),
         "drawing": drawing if drawing is not None else _table(pn),
         "defaults": DEFAULTS,
-        "title_block": title if title is not None else TITLE,
-    }
+        "title_block": TITLE,
+    } | request
     with provider(tmp_path / "project", tmp_path / "tmp") as host:
         return host.inspect(tmp_path / "out", request).result
+
+
+def refusal(result: dict[str, Any]) -> list[tuple[str, str]]:
+    """The findings of a refused sheet, which carries no sheet."""
+    assert result["coverage"]["status"] == "fail"
+    assert set(result["output"]["values"]) == {"findings"}
+    return _findings(result)
 
 
 def compose_sheet(pn: str, built: Built, drawing: dict[str, Any] | None = None) -> Sheet:
@@ -171,6 +186,8 @@ def test_brk_0001_draws_the_spike_s_sheet_with_no_layout_hints(drawn: dict[str, 
         "upright_thickness": ("2", False),
         "width": ("20", False),
         "hole_diameter": ("\u23006", False),
+        "bend_inner_radius": ("R2", False),
+        "bend_outer_radius": ("R4", False),
         "hole_location_x": ("25", True),
         "hole_location_y": ("10", True),
     }
@@ -204,9 +221,14 @@ def test_brk_0001_draws_the_spike_s_sheet_with_no_layout_hints(drawn: dict[str, 
     }
     assert [i["text"] for i in items if i["role"] == "note"] == [
         "1. Dimensions in mm.",
-        "2. Inside bend radius R2, outside R4.",
-        "3. Remove burrs; edges per ISO 13715.",
+        "2. Remove burrs; edges per ISO 13715.",
+        "3. Edges of undefined shape ISO 13715: external \u22120.3, internal +0.3.",
     ]
+    assert model["edges"] == {
+        "external": [-0.3, 0.0],
+        "internal": [0.0, 0.3],
+        "text": "Edges of undefined shape ISO 13715: external \u22120.3, internal +0.3.",
+    }
 
 
 def test_the_position_frame_sits_beneath_the_hole_diameter(drawn: dict[str, Any]) -> None:
@@ -320,17 +342,17 @@ def test_the_title_block_reads_draft_not_approved_the_version_and_benchhand(draw
 # --- the checks' negative cases, each made by changing the painted primitives --------------------------------------
 
 
+def _owned(sheet: Sheet, owner: str, role: str) -> list:
+    return [p for p in sheet.annotations if p.role == role and p.owner == owner]
+
+
 def _with_extension(sheet: Sheet, dimension_id: str, index: int, segment: Segment) -> Sheet:
-    tampered = copy.copy(sheet)
-    dimensions = []
-    for dimension in sheet.dimensions:
-        if dimension.id == dimension_id:
-            lines = list(dimension.extension_lines)
-            lines[index] = dataclasses.replace(lines[index], segment=segment)
-            dimension = dataclasses.replace(dimension, extension_lines=tuple(lines))
-        dimensions.append(dimension)
-    tampered.dimensions = dimensions
-    return tampered
+    """The sheet with the dimension's ``index``-th painted extension line repainted along ``segment``, and its placed
+    record left as it was."""
+    target = _owned(sheet, dimension_id, "extension")[index]
+    return _painted(
+        sheet, [dataclasses.replace(p, segment=segment) if p is target else p for p in sheet.annotations]
+    )
 
 
 def _dimension(sheet: Sheet, dimension_id: str):
@@ -338,8 +360,7 @@ def _dimension(sheet: Sheet, dimension_id: str):
 
 
 def test_a_stub_that_ends_short_of_the_dimension_line_is_refused(sheet: Sheet) -> None:
-    length = _dimension(sheet, "length")
-    start = length.extension_lines[1].segment.a
+    start = _owned(sheet, "length", "extension")[1].segment.a
     stub = Segment(start, start + Point(0, -5.0))  # 5 mm long, whatever the dimension line's distance
     findings = checks.check_extension_lines(_with_extension(sheet, "length", 1, stub))
     assert [f.code for f in findings] == ["extension.overshoot"]
@@ -352,7 +373,8 @@ def test_an_extension_line_on_the_part_outline_is_refused(sheet: Sheet) -> None:
     """The 30's lower extension line drawn inward, along the base's bottom edge."""
     height = _dimension(sheet, "height")
     fp = height.feature_points[0].point
-    side = (height.extension_lines[0].segment.b - height.extension_lines[0].segment.a).unit()
+    painted = _owned(sheet, "height", "extension")[0].segment
+    side = (painted.b - painted.a).unit()
     inward = Segment(fp - side.scaled(1.0), fp - side.scaled(40.0))
     findings = checks.check_extension_lines(_with_extension(sheet, "height", 0, inward))
     assert "extension.on_outline" in {f.code for f in findings}
@@ -364,20 +386,21 @@ def test_an_extension_line_that_misses_the_finite_dimension_line_is_refused(shee
     gap and the 2 mm overshoot against the dimension line's supporting line, but never meets the dimension line."""
     view = dataclasses.replace(sheet.views["front"], visible=(Segment(Point(0, 10), Point(10, 10)),))
     length = _dimension(sheet, "length")
-    assert length.dimension_line is not None
-    good = Segment(Point(0, 9), Point(0, -2))
+    tag = Tag("extension", "witness")
     dimension = dataclasses.replace(
         length,
         id="witness",
         view="front",
         feature_points=(FeaturePoint(Point(0, 10), 0.0), FeaturePoint(Point(10, 10), 0.0)),
-        extension_lines=tuple(
-            dataclasses.replace(length.extension_lines[0], segment=s)
-            for s in (good, Segment(Point(10, 9), Point(10, -2)))
-        ),
-        dimension_line=dataclasses.replace(length.dimension_line, segment=Segment(Point(0, 0), Point(5, 0))),
     )
-    tampered = copy.copy(sheet)
+    tampered = _painted(
+        sheet,
+        [
+            line(Point(0, 9), Point(0, -2), 0.25, tag),
+            line(Point(10, 9), Point(10, -2), 0.25, tag),
+            line(Point(0, 0), Point(5, 0), 0.25, Tag("dimension", "witness")),
+        ],
+    )
     tampered.views = {"front": view}
     tampered.dimensions = [dimension]
     assert [(f.code, f.message) for f in checks.check_extension_lines(tampered)] == [
@@ -578,3 +601,444 @@ def test_a_datum_on_the_flatness_frame_is_refused_before_layout(brk_0001: Built,
             "tolerance datum_a_flatness: flatness is a form tolerance and takes no datum",
         ),
     ]
+
+
+# --- every declared requirement painted exactly, or the sheet refused ----------------------------------------------
+
+
+def _with(table: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
+    """``table`` with ``value`` set at the dotted ``path``; a list step is ``id=<id>``."""
+    *steps, last = path.split(".")
+    here: Any = table
+    for step in steps:
+        here = next(each for each in here if each["id"] == step[3:]) if step.startswith("id=") else here[step]
+    here[last] = value
+    return table
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "expected"),
+    [
+        (
+            "features.slot",
+            {"size": "general"},
+            [("drawing.feature_unknown", "feature slot: features.json names no such feature of the part")],
+        ),
+        (
+            "features.hole",
+            {
+                "size": "general",
+                "thread": {"designation": "M6x1-6H", "standard": "ISO 965-1", "operation": "tap"},
+            },
+            [("drawing.unsupported", "feature hole: thread: the sheet draws no feature thread yet")],
+        ),
+        (
+            "features.hole",
+            {"size": "interface"},
+            [
+                (
+                    "drawing.unsupported",
+                    "feature hole: size interface: the sheet draws no fit or interface size yet",
+                )
+            ],
+        ),
+        (
+            "features.hole",
+            {"edges": {"external": [-0.1, 0.0]}},
+            [("drawing.unsupported", "feature hole: edges: the sheet draws no feature edges yet")],
+        ),
+        (
+            "features.base_top_face",
+            {"profile": "controlled_model", "profile_tolerance_mm": 0.2},
+            [
+                (
+                    "drawing.unsupported",
+                    "feature base_top_face: profile: the sheet draws no feature profile yet",
+                ),
+                (
+                    "drawing.unsupported",
+                    "feature base_top_face: profile_tolerance_mm: the sheet draws no feature profile_tolerance_mm yet",
+                ),
+            ],
+        ),
+        (
+            "features.base_top_face",
+            {"surface_texture": {"parameter": "Ra", "limit_um": 1.6, "process": "any"}},
+            [
+                (
+                    "drawing.unsupported",
+                    "feature base_top_face: surface_texture: the sheet draws no feature surface_texture yet",
+                )
+            ],
+        ),
+    ],
+    ids=["unknown-id", "thread", "interface", "feature-edges", "profile", "feature-texture"],
+)
+def test_draw_sheet_refuses_unfulfilled_feature_intent(
+    brk_0001: Built, tmp_path: Path, path: str, value: Any, expected: list[tuple[str, str]]
+) -> None:
+    table = _with(_table("BRK-0001"), path, value)
+    assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == expected
+
+
+def test_the_edge_limits_are_painted_as_the_table_states_them(brk_0001: Built, tmp_path: Path) -> None:
+    table = _table("BRK-0001")
+    table["edges"] = {"external": [-0.5, -0.1], "internal": [-0.05, 0.05]}
+    values = draw(tmp_path, "BRK-0001", brk_0001, table)["output"]["values"]
+    text = "Edges of undefined shape ISO 13715: external \u22120.1/\u22120.5, internal \u00b10.05."
+    assert [i["text"] for i in values["sheet"]["items"] if i["owner"] == "edges"] == [f"3. {text}"]
+    assert values["annotations"]["edges"]["text"] == text
+
+
+def test_edge_limits_whose_lower_is_above_their_upper_are_invalid(brk_0001: Built, tmp_path: Path) -> None:
+    table = _table("BRK-0001")
+    table["edges"]["internal"] = [0.3, 0.0]
+    assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [
+        ("drawing.tolerance_invalid", "edges internal: the lower limit 0.3 is above the upper 0")
+    ]
+
+
+def _features_with(built: Built, folder: Path, change) -> Built:
+    document = json.loads(built.features.read_text(encoding="utf-8"))
+    change(document["parts"]["BRK-0001"]["features"])
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "features.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return Built(built.step, path)
+
+
+@pytest.mark.parametrize(
+    ("patch", "expected"),
+    [
+        (
+            {"support_type": "cylinder", "point_mm": [25.0, 0.0, 30.0], "normal": [-1.0, 0.0, 0.0]},
+            "feature hole: patch 1 matches no cylinder face of the part's STEP at its witness point with its normal",
+        ),
+        (
+            {"support_type": "cylinder", "point_mm": [22.0, 0.0, 1.0], "normal": [-1.0, 0.0, 0.0]},
+            "feature hole: patch 1 matches no cylinder face of the part's STEP at its witness point with its normal",
+        ),
+        (
+            {"support_type": "plane", "point_mm": [28.0, 0.0, 1.0], "normal": [-1.0, 0.0, 0.0]},
+            "feature hole: patch 1 matches no plane face of the part's STEP at its witness point with its normal",
+        ),
+    ],
+    ids=["outside-the-solid", "normal-reversed", "wrong-support"],
+)
+def test_every_feature_patch_must_resolve_on_the_step(
+    brk_0001: Built, tmp_path: Path, patch: dict[str, Any], expected: str
+) -> None:
+    """BRK-0001's bore witness stays valid; a second witness that doesn't hold on its own refuses the feature."""
+    stale = _features_with(
+        brk_0001, tmp_path / "features", lambda f: f["hole"]["locator"]["patches"].append(patch)
+    )
+    assert refusal(draw(tmp_path, "BRK-0001", stale)) == [("drawing.feature_unknown", expected)]
+
+
+def test_bend_radius_note_tracks_the_built_step(tmp_path: Path) -> None:
+    """BRK-0001 built with a 3 mm bend: the painted radii are the STEP's, the drawing table unchanged."""
+    assert SOURCE.count('"bend_radius": 2.0') == 1
+    built = _build(tmp_path / "build", SOURCE.replace('"bend_radius": 2.0', '"bend_radius": 3.0'))
+    result = draw(tmp_path / "draw", "BRK-0001", built)
+    assert result["coverage"]["status"] == "pass"
+    items = result["output"]["values"]["sheet"]["items"]
+    assert {owner: _texts(items, owner) for owner in ("bend_inner_radius", "bend_outer_radius")} == {
+        "bend_inner_radius": ["R3"],
+        "bend_outer_radius": ["R5"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "expected"),
+    [
+        ("views.id=top.scale", "auto", "view top: scale auto: the sheet draws every view at its own scale"),
+        ("views.id=top.scale", "1:1", "view top: scale 1:1: the sheet draws every view at the sheet's scale"),
+        ("views.id=top.sheet", 2, "view top: sheet 2: the sheet draws one sheet"),
+        ("views.id=top.toward", "front_face", "view top: toward: the sheet draws views normal_to a plane only"),
+        (
+            "dimensions.id=hole_location_x.instance",
+            2,
+            "dimension hole_location_x: instance 2: the sheet resolves one centre for an axis feature, instance 1",
+        ),
+        (
+            "dimensions.id=width.presentation",
+            "section",
+            "dimension width: presentation section: the sheet draws no section view",
+        ),
+        ("datum_features.A.role", "axis", "datum A: role axis: the sheet draws plane datums only"),
+        ("sheet.multi_sheet", True, "sheet multi_sheet: the sheet draws one sheet"),
+    ],
+    ids=["view-scale-auto", "view-scale-other", "view-sheet", "view-toward", "instance", "presentation", "datum-role",
+         "multi-sheet"],
+)  # fmt: skip
+def test_draw_sheet_does_not_ignore_explicit_selectors(
+    brk_0001: Built, tmp_path: Path, path: str, value: Any, expected: str
+) -> None:
+    table = _with(_table("BRK-0001"), path, value)
+    assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [("drawing.unsupported", expected)]
+
+
+def test_a_view_at_the_sheet_s_own_scale_and_instance_1_are_drawn(brk_0001: Built, tmp_path: Path) -> None:
+    table = _with(_table("BRK-0001"), "views.id=top.scale", "4:2")
+    _with(table, "dimensions.id=hole_location_x.instance", 1)
+    assert draw(tmp_path, "BRK-0001", brk_0001, table)["coverage"]["status"] == "pass"
+
+
+def _general_tolerance(result: dict[str, Any]) -> tuple[str, str]:
+    values = result["output"]["values"]["sheet"]
+    fields = {f["key"]: f["value"] for f in values["fields"]}
+    painted = [
+        i["text"] for i in values["items"] if i["role"] == "value" and i["owner"] == "general_tolerances"
+    ]
+    return fields["general_tolerances"], painted[0]
+
+
+def test_the_title_block_names_the_part_s_tolerance_policy_with_its_angular_limit(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    defaults = copy.deepcopy(DEFAULTS)
+    defaults["tolerance_policies"]["fdm_fine"] = {
+        "kind": "limits",
+        "linear_mm": 0.2,
+        "angular_deg": 1.0,
+        "applies_to": ["fdm"],
+        "reference": "the printer's calibration",
+    }
+    table = _table("BRK-0001")
+    table["tolerance_policy"] = "fdm_fine"
+    result = draw(tmp_path / "part", "BRK-0001", brk_0001, table, defaults=defaults)
+    assert _general_tolerance(result) == ("\u00b10.2 mm, \u00b11\u00b0", "\u00b10.2 mm, \u00b11\u00b0")
+    del table["tolerance_policy"]
+    defaults["general_tolerance_policy"] = "fdm_fine"
+    del defaults["tolerance_policies"]["fdm_fine"]["angular_deg"]
+    result = draw(tmp_path / "general", "BRK-0001", brk_0001, table, defaults=defaults)
+    assert _general_tolerance(result) == ("\u00b10.2 mm", "\u00b10.2 mm")
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            {"diameter_zone": True},
+            "tolerance datum_a_flatness: flatness has a zone between two parallel planes, not a cylindrical one",
+        ),
+        (
+            {"features": ["hole"]},
+            "tolerance datum_a_flatness: flatness controls a plane surface, and hole is an axis",
+        ),
+    ],
+    ids=["diameter-zone", "on-an-axis"],
+)
+def test_flatness_requires_a_plane_and_a_non_diametral_zone(
+    brk_0001: Built, tmp_path: Path, change: dict[str, Any], expected: str
+) -> None:
+    table = _table("BRK-0001")
+    next(t for t in table["geometric_tolerances"] if t["id"] == "datum_a_flatness").update(change)
+    assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [("drawing.tolerance_invalid", expected)]
+
+
+def test_a_position_frame_without_a_cylindrical_zone_is_unsupported(brk_0001: Built, tmp_path: Path) -> None:
+    table = _table("BRK-0001")
+    next(t for t in table["geometric_tolerances"] if t["id"] == "hole_position")["diameter_zone"] = False
+    assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [
+        (
+            "drawing.unsupported",
+            "tolerance hole_position: the sheet draws a position frame on an axis with a cylindrical zone only",
+        )
+    ]
+
+
+def test_diameter_without_a_drawn_attachment_is_unplaced(sheet: Sheet) -> None:
+    """The top view with its outline only: the hole's circle is resolved but not drawn, so no leader can reach it."""
+    top = sheet.views["top"]
+    centre, radius = top.circles[0]
+    outline = tuple(
+        s
+        for s in top.visible
+        if abs((s.a - centre).length() - radius) > 0.1 or abs((s.b - centre).length() - radius) > 0.1
+    )
+    assert 0 < len(outline) < len(top.visible)
+    view = dataclasses.replace(top, visible=outline, circles=())
+    diameter = next(d for d in sheet.model.dimensions if d.id == "hole_diameter")
+    model = Annotations((diameter,), (), (), None, ())
+    with pytest.raises(DrawingRefused) as refused:
+        layout.place(model, {"top": view}, sheet.features)
+    assert [(f.code, f.message) for f in refused.value.findings] == [
+        (
+            "drawing.layout_unplaced",
+            "dimension hole_diameter: no placement on its views passes the overlap lint",
+        ),
+    ]
+    assert layout.place(model, {"top": top}, sheet.features)  # the same view with its circle places it
+
+
+def _without(sheet: Sheet, keep) -> Sheet:
+    return _painted(sheet, [p for p in sheet.annotations if keep(p)])
+
+
+def _codes(findings) -> list[tuple[str, str]]:
+    return [(f.code, f.message) for f in findings]
+
+
+def test_checks_refuse_missing_or_broken_painted_characteristics(sheet: Sheet) -> None:
+    """Each case changes the painted list only; the placed records stay as they were."""
+    assert checks.check_sheet(sheet) == []
+    start = _owned(sheet, "length", "extension")[0].segment.a
+    short = _with_extension(sheet, "length", 0, Segment(start, start + Point(0, -3.0)))
+    [overshoot] = checks.check_sheet(short)
+    assert overshoot.code == "extension.overshoot"
+    cases = {
+        "dimension line": (
+            lambda p: not (p.role == "dimension" and p.owner == "length"),
+            "dimension length: the sheet paints no dimension line for 40",
+        ),
+        "basic box": (
+            lambda p: not (p.role == "basic" and p.owner == "hole_location_x"),
+            "dimension hole_location_x: the sheet paints its basic value 25 without its box",
+        ),
+        "position symbol": (
+            lambda p: not (p.role == "symbol" and p.owner == "hole_position"),
+            "tolerance hole_position: its frame doesn't paint the position symbol",
+        ),
+        "radius arrow": (
+            lambda p: not (p.role == "arrow" and p.owner == "bend_outer_radius"),
+            "dimension bend_outer_radius: its painted lines don't reach bend_outer",
+        ),
+        "datum triangle": (
+            lambda p: not (p.role == "datum" and p.owner == "datum_B"),
+            "datum B: the sheet paints no indicator B on upright_outer_face",
+        ),
+        "edges": (
+            lambda p: p.owner != "edges",
+            "edges: the sheet doesn't paint 'Edges of undefined shape ISO 13715: external \u22120.3, internal +0.3.'",
+        ),
+    }
+    for name, (keep, message) in cases.items():
+        assert _codes(checks.check_sheet(_without(sheet, keep))) == [
+            ("drawing.characteristic_missing", message)
+        ], name
+
+
+def test_a_symbol_swapped_for_another_characteristic_s_is_missing(sheet: Sheet) -> None:
+    position = next(p for p in sheet.annotations if isinstance(p, Rect) and p.owner == "hole_position")
+    h = position.box.height
+    flat = layout.symbol(
+        "flatness",
+        Box(position.box.x0, position.box.y0, position.box.x0 + h, position.box.y1),
+        "hole_position",
+    )
+    painted = [p for p in sheet.annotations if not (p.role == "symbol" and p.owner == "hole_position")] + flat
+    assert _codes(checks.reconcile(_painted(sheet, painted))) == [
+        (
+            "drawing.characteristic_missing",
+            "tolerance hole_position: its frame doesn't paint the position symbol",
+        ),
+    ]
+    assert isinstance(flat[0], Polygon) and not any(isinstance(p, Circle) for p in flat)
+
+
+def test_a_title_value_that_differs_from_the_request_is_missing(sheet: Sheet) -> None:
+    assert _codes(checks.reconcile(_with_painted(sheet, "general_tolerances", "ISO 2768-f"))) == [
+        (
+            "drawing.characteristic_missing",
+            "title block general_tolerances: the sheet paints 'ISO 2768-f', not 'ISO 2768-m'",
+        ),
+    ]
+
+
+# --- the stated refusals, the budgets and the inputs ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            lambda t: t.update(
+                coordinate_frame={"origin": {"at": "front_face"}, "z": {"normal_to": "base_top_face"}}
+            ),
+            (
+                "drawing.unsupported",
+                "coordinate_frame: the sheet draws the principal view with the model's +z up",
+            ),
+        ),
+        (
+            lambda t: t["sheet"].update(scale="auto"),
+            ("drawing.unsupported", "scale auto: the sheet draws a stated scale until M4.15"),
+        ),
+        (
+            lambda t: t.update(surface_texture={"open": "no basis for a value yet"}),
+            ("drawing.unsupported", "surface_texture is open: the sheet draws an open texture from M4.15 on"),
+        ),
+        (
+            lambda t: t["sheet"].update(scale="1000:1"),
+            ("drawing.over_budget", "scale 1000:1: the sheet draws scales from 1:100 to 100:1"),
+        ),
+        (
+            lambda t: t["sheet"].update(scale="1:101"),
+            ("drawing.over_budget", "scale 1:101: the sheet draws scales from 1:100 to 100:1"),
+        ),
+        (
+            lambda t: t.update(views=[dict(t["views"][0], id=f"v{n}") for n in range(17)]),
+            ("drawing.over_budget", "the drawing names 17 views; a sheet holds 16"),
+        ),
+    ],
+    ids=["coordinate-frame", "sheet-scale-auto", "open-texture", "scale-digits", "scale-small", "views"],
+)
+def test_the_stated_refusals_and_bounds_draw_no_sheet(
+    brk_0001: Built, tmp_path: Path, change, expected: tuple[str, str]
+) -> None:
+    table = _table("BRK-0001")
+    change(table)
+    assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [expected]
+
+
+def test_the_smallest_listed_sheet_that_holds_the_drawing_is_chosen(brk_0001: Built, tmp_path: Path) -> None:
+    table = _table("BRK-0001")
+    table["sheet"]["sizes"] = ["A1", "A2", "A3"]
+    assert draw(tmp_path, "BRK-0001", brk_0001, table)["output"]["values"]["sheet"]["page"]["size"] == "A3"
+
+
+def test_two_fresh_replies_for_the_same_files_are_byte_for_byte_equal(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    first = draw(tmp_path / "first", "BRK-0001", brk_0001)
+    second = draw(tmp_path / "second", "BRK-0001", brk_0001)
+    assert first["coverage"]["status"] == "pass"
+    assert json.dumps(first, ensure_ascii=False).encode() == json.dumps(second, ensure_ascii=False).encode()
+
+
+def _invalid(result: dict[str, Any]) -> tuple[str, str]:
+    assert result["coverage"]["status"] == "fail"
+    invalid = result["output"]["invalid"]
+    return invalid["code"], invalid["message"]
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            lambda f: f["hole"]["locator"]["patches"][0]["point_mm"].__setitem__(1, False),
+            "features.json breaks store/features at /parts/BRK-0001/features/hole/locator/patches/0/point_mm/1: "
+            "False is not of type 'number'",
+        ),
+        (
+            lambda f: f["hole"]["locator"]["patches"][0].__setitem__("region", None),
+            "features.json breaks store/features at /parts/BRK-0001/features/hole/locator/patches/0/region: "
+            "None is not of type 'string'",
+        ),
+    ],
+    ids=["false-as-zero", "null-region"],
+)
+def test_a_features_file_is_held_to_its_schema_before_any_model_reads_it(
+    brk_0001: Built, tmp_path: Path, change, expected: str
+) -> None:
+    broken = _features_with(brk_0001, tmp_path / "features", change)
+    assert _invalid(draw(tmp_path, "BRK-0001", broken)) == ("kernel.input_unreadable", expected)
+
+
+def test_a_step_that_occt_can_t_read_is_unreadable(brk_0001: Built, tmp_path: Path) -> None:
+    step = tmp_path / "part.step"
+    step.write_text("ISO-10303-21;\nnot a step file\n", encoding="utf-8")
+    code, message = _invalid(draw(tmp_path, "BRK-0001", Built(step, brk_0001.features)))
+    assert code == "kernel.input_unreadable"
+    assert message.startswith("the part's STEP")

@@ -616,6 +616,7 @@ _OWN: Mapping[str, str] = {
     "jobs.unknown_job": "no job of that id is known",
     # drawing: the part sheets of the kernel provider's draw_sheet (design-v8.7 §10 Part sheets, M4.11)
     "drawing.feature_unknown": "a [drawing] feature id names no feature of the part's features.json, or no face of the part's STEP holds its witness points, so the sheet is refused",
+    "drawing.over_budget": "a part sheet's request or drawing passes one of the sheet's bounds: views, annotations, sampled edge points, painted items, view SVG bytes or scale, so the sheet is refused",
     "drawing.layout_unplaced": "the part sheet's automatic placer finds no placement for an annotation that passes the overlap lint, so the sheet is refused",
     "drawing.sheet_too_small": "none of the part sheet's sheet sizes holds its views and annotations, so the sheet is refused",
     "drawing.tolerance_invalid": "a [drawing] tolerance frame is invalid GD&T: a datum on a form tolerance, none on another, a datum label that datum_features doesn't declare, or a tolerance on a basic dimension",
@@ -818,6 +819,7 @@ UNEMITTED: frozenset[str] = frozenset(
         "drawing.characteristic_missing",
         "drawing.feature_unknown",
         "drawing.layout_unplaced",
+        "drawing.over_budget",
         "drawing.sheet_too_small",
         "drawing.tolerance_invalid",
         "drawing.unsupported",

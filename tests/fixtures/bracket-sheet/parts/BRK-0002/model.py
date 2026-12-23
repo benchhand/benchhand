@@ -44,10 +44,30 @@ def _plane(point: tuple, normal: tuple) -> dict:
     }
 
 
+def _bend(params: dict, radius: float, outward: tuple) -> dict:
+    """A bend's round, by a witness halfway round its arc: the bends share their axis at x = z = t + r."""
+    t, r = params["thickness"], params["bend_radius"]
+    half = 0.5**0.5
+    centre = t + r
+    return {
+        "kind": "round",
+        "frame": "assembly_zero",
+        "patches": [
+            {
+                "support_type": "cylinder",
+                "point_mm": [centre - radius * half, 0.0, centre - radius * half],
+                "normal": [outward[0] * half, outward[1], outward[2] * half],
+            }
+        ],
+    }
+
+
 def drawing_features(params: dict, shape: cq.Shape) -> dict:
-    """The bracket's faces by the ids its ``[drawing]`` table names, each witness clear of the bends and the hole."""
+    """The bracket's faces, bend rounds and hole by the ids its ``[drawing]`` table names, each face's witness clear
+    of the bends and the hole."""
     t, w, length, height = params["thickness"], params["width"], params["length"], params["height"]
     x, r = params["hole_x"], params["hole_radius"]
+    bend = params["bend_radius"]
     flat = (x + length) / 2  # between the hole and the base's end
     return {
         "base_bottom_face": _plane((flat, w / 4, 0.0), (0.0, 0.0, -1.0)),
@@ -58,6 +78,8 @@ def drawing_features(params: dict, shape: cq.Shape) -> dict:
         "upright_top_face": _plane((t / 2, 0.0, height), (0.0, 0.0, 1.0)),
         "front_face": _plane((flat, -w / 2, t / 2), (0.0, -1.0, 0.0)),
         "back_face": _plane((flat, w / 2, t / 2), (0.0, 1.0, 0.0)),
+        "bend_inner": _bend(params, bend, (1.0, 0.0, 1.0)),
+        "bend_outer": _bend(params, t + bend, (-1.0, 0.0, -1.0)),
         "hole": {
             "kind": "bore",
             "frame": "assembly_zero",

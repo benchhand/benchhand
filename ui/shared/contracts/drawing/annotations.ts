@@ -2,6 +2,13 @@
 // Source: contracts/drawing/annotations.tsp
 
 export type AnnotationDatumLabel = string;
+/**
+ * ISO 13715 edge size limits [lower, upper] in mm, as the record states them
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+export type AnnotationEdgeLimits = [number, number];
 export type AnnotationNote = string;
 
 /**
@@ -22,6 +29,7 @@ export interface DrawingAnnotations {
    */
   datums: AnnotationDatum[];
   texture?: AnnotationTexture;
+  edges?: AnnotationEdges;
   /**
    * The record's notes, in order; the sheet numbers them after "Dimensions in mm."
    *
@@ -34,7 +42,7 @@ export interface AnnotationDimension {
    * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
    */
   id: string;
-  operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter";
+  operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter" | "radius";
   /**
    * @minItems 1
    * @maxItems 2
@@ -48,7 +56,7 @@ export interface AnnotationDimension {
   value_mm: number;
   basic: boolean;
   /**
-   * The value as painted, such as 40 or ⌀6
+   * The value as painted, such as 40, ⌀6 or R2
    */
   text: string;
 }
@@ -93,8 +101,30 @@ export interface AnnotationTexture {
   limit_um: number;
   process: "any" | "removal_required" | "removal_prohibited";
 }
+/**
+ * The general indication of the edges of undefined shape (ISO 13715), when the record states one
+ */
+export interface AnnotationEdges {
+  external: AnnotationEdgeLimits;
+  internal: AnnotationEdgeLimits;
+  /**
+   * The indication as painted, such as Edges of undefined shape ISO 13715: external −0.3, internal +0.3.
+   */
+  text: string;
+}
 export interface AnnotationTexture1 {
   parameter: "Ra" | "Rz";
   limit_um: number;
   process: "any" | "removal_required" | "removal_prohibited";
+}
+/**
+ * The edges' general indication: the record's external and internal limits, and the note that paints them
+ */
+export interface AnnotationEdges1 {
+  external: AnnotationEdgeLimits;
+  internal: AnnotationEdgeLimits;
+  /**
+   * The indication as painted, such as Edges of undefined shape ISO 13715: external −0.3, internal +0.3.
+   */
+  text: string;
 }

@@ -16,6 +16,7 @@ class Operation(Enum):
     length = "length"
     axis_distance = "axis_distance"
     diameter = "diameter"
+    radius = "radius"
 
 
 class Characteristic(Enum):
@@ -44,6 +45,29 @@ class AnnotationTexture(ContractModel):
     process: Process
 
 
+class AnnotationEdges(ContractModel):
+    """
+    The edges' general indication: the record's external and internal limits, and the note that paints them
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    external: Annotated[list[float], Field(max_length=2, min_length=2)]
+    """
+    ISO 13715 edge size limits [lower, upper] in mm, as the record states them
+    """
+    internal: Annotated[list[float], Field(max_length=2, min_length=2)]
+    """
+    ISO 13715 edge size limits [lower, upper] in mm, as the record states them
+    """
+    text: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    The indication as painted, such as Edges of undefined shape ISO 13715: external −0.3, internal +0.3.
+    """
+
+
 class AnnotationDimension(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -65,7 +89,7 @@ class AnnotationDimension(ContractModel):
     basic: bool
     text: Annotated[str, Field(max_length=32, min_length=1)]
     """
-    The value as painted, such as 40 or ⌀6
+    The value as painted, such as 40, ⌀6 or R2
     """
 
 
@@ -125,6 +149,10 @@ class DrawingAnnotations(ContractModel):
     texture: AnnotationTexture | None = None
     """
     The general surface texture, when the record states one
+    """
+    edges: AnnotationEdges | None = None
+    """
+    The general indication of the edges of undefined shape (ISO 13715), when the record states one
     """
     notes: Annotated[
         list[Annotated[str, StringConstraints(min_length=1, max_length=500)]], Field(max_length=100)

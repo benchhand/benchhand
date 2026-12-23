@@ -30,6 +30,8 @@ dimensions = [
   { id = "upright_thickness", operation = "thickness", features = ["upright_outer_face", "upright_inner_face"] },
   { id = "width", operation = "width", features = ["front_face", "back_face"] },
   { id = "hole_diameter", operation = "diameter", features = ["hole"] },
+  { id = "bend_inner_radius", operation = "radius", features = ["bend_inner"] },
+  { id = "bend_outer_radius", operation = "radius", features = ["bend_outer"] },
   { id = "hole_location_x", operation = "axis_distance", features = ["upright_outer_face", "hole"] },
   { id = "hole_location_y", operation = "axis_distance", features = ["front_face", "hole"] },
 ]
@@ -38,7 +40,6 @@ geometric_tolerances = [
   { id = "datum_a_flatness", characteristic = "flatness", features = ["base_bottom_face"], zone_mm = 0.05 },
 ]
 notes = [
-  { kind = "general", text = "Inside bend radius R2, outside R4." },
   { kind = "finish", text = "Remove burrs; edges per ISO 13715." },
 ]
 
@@ -57,6 +58,8 @@ upright_top_face = { size = "general" }
 front_face = { size = "general" }
 back_face = { size = "general" }
 hole = { size = "general" }
+bend_inner = { size = "general" }
+bend_outer = { size = "general" }
 
 [drawing.edges]
 external = [-0.3, 0.0]

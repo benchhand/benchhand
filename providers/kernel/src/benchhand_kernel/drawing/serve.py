@@ -13,6 +13,7 @@ its findings and no sheet. An input file the provider can't use, or a features f
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +26,8 @@ from benchhand_contracts.models.provider.protocol_schema import (
     Status,
 )
 from benchhand_contracts.models.store.features_schema import FeaturesDocument
+from benchhand_contracts.validation import violations
 from benchhand_provider import Context, HookParamsBase, HookResultBase
-from pydantic import ValidationError
 
 from benchhand_kernel.drawing.compose import draw_sheet
 from benchhand_kernel.drawing.findings import DrawingRefused
@@ -37,21 +38,48 @@ from benchhand_kernel.inspection import Refusal, read_verified, refused, scratch
 MAX_FINDINGS = 1000
 
 
+FEATURES_SCHEMA = "https://benchhand.dev/contracts/store/features.schema.json"
+
+
+def _constant(name: str) -> float:
+    raise ValueError(f"{name} is not JSON")
+
+
 def _features(request: KernelDrawSheetInput) -> dict[str, Any]:
-    """The part's features by id, from the request's features file; none when the file holds no entry for it."""
+    """The part's features by id, from the request's features file; none when the file holds no entry for it. The
+    file's JSON is held to ``store/features`` as it is, so a ``false`` is never read as 0 nor a ``null`` dropped."""
     data = read_verified(request.features, "features.json")
     try:
-        document = FeaturesDocument.model_validate_json(data)
-    except ValidationError as failure:
+        raw = json.loads(data, parse_constant=_constant)
+    except (ValueError, UnicodeDecodeError) as failure:
+        raise Refusal("kernel.input_unreadable", f"features.json is not JSON: {failure}") from None
+    found = violations(FEATURES_SCHEMA, raw)
+    if found:
+        first = found[0]
+        where = first.pointer or "/"
         raise Refusal(
-            "kernel.input_unreadable", f"features.json breaks store/features: {failure.errors()[0]['msg']}"
-        ) from None
+            "kernel.input_unreadable",
+            f"features.json breaks store/features at {where}: {first.message}"[:4000],
+        )
+    document = FeaturesDocument.model_validate(raw)
     entry = document.parts.get(request.pn)
     if entry is None:
         return {}
     return {
         name: feature.model_dump(mode="json", exclude_none=True) for name, feature in entry.features.items()
     }
+
+
+def _shape(request: KernelDrawSheetInput, work: Path) -> bd.Shape:
+    """The part's STEP, read by OCCT from its verified copy; one it can't read, or that holds no face, is refused."""
+    copy = verified_copy(request.step, work, "the part's STEP")
+    try:
+        shape = bd.import_step(str(copy))
+    except Exception as failure:  # noqa: BLE001 (OCCT's reader raises whatever it meets)
+        raise Refusal("kernel.input_unreadable", f"the part's STEP can't be read: {failure}"[:4000]) from None
+    if not shape.faces():
+        raise Refusal("kernel.input_unreadable", "the part's STEP holds no face")
+    return shape
 
 
 def _title(request: KernelDrawSheetInput) -> Title:
@@ -80,7 +108,7 @@ def serve_draw_sheet(
     try:
         with scratch(Path(params.out_dir)) as work:
             features = _features(request)
-            shape = bd.import_step(str(verified_copy(request.step, work, "the part's STEP")))
+            shape = _shape(request, work)
             values, coverage = _values(request, shape, features)
     except Refusal as refusal:
         return refused(request.operation, refusal, kernel)

@@ -1144,15 +1144,14 @@ model KernelDrawSheetOutput {
   values: KernelDrawSheetValues;
 }
 
+/** A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet */
 @oneOf
 union KernelDrawSheetValues {
-  KernelSheetDrawn,
+  {
+    sheet: Drawing.Sheet.DrawingSheet,
+    annotations: Drawing.Annotations.DrawingAnnotations,
+  },
   KernelSheetRefused,
-}
-
-model KernelSheetDrawn {
-  sheet: Drawing.Sheet.DrawingSheet;
-  annotations: Drawing.Annotations.DrawingAnnotations;
 }
 
 model KernelSheetRefused {
@@ -3493,6 +3492,141 @@ union ErrorCodes {
     invalid: #{
       code: "kernel.geometry_mismatch",
       message: "the STEP of LMP-0003 on side A does not hash to its sha256",
+    },
+  }
+);
+
+@@example(
+  KernelDrawSheetInput,
+  #{
+    operation: "draw_sheet",
+    pn: "BRK-0001",
+    step: #{
+      path: "/work/bracket/out/parts/BRK-0001/part.step",
+      sha256: "8888888888888888888888888888888888888888888888888888888888888888",
+    },
+    features: #{
+      path: "/work/bracket/out/features.json",
+      sha256: "9999999999999999999999999999999999999999999999999999999999999999",
+    },
+    drawing: #{
+      type: Records.Drawing.DrawingPartDrawingType.detail,
+      views: #[
+        #{
+          id: "front",
+          kind: Records.Drawing.DrawingViewKind.orthographic,
+          normal_to: "front_face",
+        }
+      ],
+      dimensions: #[
+        #{
+          id: "width",
+          operation: Records.Drawing.DrawingDimensionRequestOperation.width,
+          features: #["front_face", "back_face"],
+        }
+      ],
+      sheet: #{
+        sizes: #[Records.Drawing.sheet_size.A4, Records.Drawing.sheet_size.A3],
+        scale: "2:1",
+      },
+    },
+    defaults: #{
+      definition: "model_and_drawing",
+      `projection`: Records.Drawing.DrawingProductDrawingProjection.first_angle,
+      standards: #{ dimensioning: "ISO 129-1" },
+      default_sheet: #{ sizes: #["A3"] },
+      tolerance_policies: #{
+        fdm_general: #{
+          kind: "standard",
+          standard: "ISO 2768-1:1989",
+          class: Records.Drawing.DrawingTolerancePolicy0Class.m,
+          applies_to: #["fdm"],
+        },
+      },
+      general_tolerance_policy: "fdm_general",
+    },
+    title_block: #{
+      title: "L-bracket 2 mm",
+      material: "PETG",
+      finish: "As printed; deburred",
+      revision: "v0.1.0",
+      date: "2026-12-23",
+    },
+  }
+);
+
+@@example(
+  KernelSheetTitle,
+  #{
+    title: "L-bracket 2 mm",
+    material: "PETG",
+    revision: "v0.1.0",
+    date: "2026-12-23",
+  }
+);
+
+@@example(
+  KernelSheetRefused,
+  #{
+    findings: #[
+      #{
+        code: "drawing.unsupported",
+        message: "feature hole: thread: the sheet draws no thread until M4.15",
+      }
+    ],
+  }
+);
+
+@@example(
+  KernelDrawSheetOutput,
+  #{
+    operation: "draw_sheet",
+    kernel: #{ name: "build123d", version: "0.14.0" },
+    values: #{
+      findings: #[
+        #{
+          code: "drawing.feature_unknown",
+          message: "feature slot: features.json names no such feature of the part",
+        }
+      ],
+    },
+  }
+);
+
+@@example(
+  KernelDrawSheetOutput,
+  #{
+    operation: "draw_sheet",
+    kernel: #{ name: "build123d", version: "0.14.0" },
+    values: #{
+      sheet: #{
+        format: "benchhand.sheet/1",
+        pn: "BRK-0001",
+        page: #{ size: "A3", width_mm: 420.0, height_mm: 297.0 },
+        scale: "2:1",
+        `projection`: "first_angle",
+        font: "DejaVu Sans Mono",
+        fields: #[#{ key: "scale", label: "Scale", value: "2:1" }],
+        views: #[
+          #{
+            id: "front",
+            beside: "principal",
+            direction: #[0.0, -1.0, 0.0],
+            up: #[0.0, 0.0, 1.0],
+            origin_mm: #[100.0, 120.0],
+            box: #{ x0: 100.0, y0: 60.0, x1: 180.0, y1: 120.0 },
+            svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+          }
+        ],
+        items: #[],
+      },
+      annotations: #{
+        format: "benchhand.annotations/1",
+        dimensions: #[],
+        frames: #[],
+        datums: #[],
+        notes: #[],
+      },
     },
   }
 );

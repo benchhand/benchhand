@@ -2535,6 +2535,80 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "operation": "draw_sheet",
+  "pn": "BRK-0001",
+  "step": {
+    "path": "/work/bracket/out/parts/BRK-0001/part.step",
+    "sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+  },
+  "features": {
+    "path": "/work/bracket/out/features.json",
+    "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+  },
+  "drawing": {
+    "type": "detail",
+    "views": [
+      {
+        "id": "front",
+        "kind": "orthographic",
+        "normal_to": "front_face"
+      }
+    ],
+    "dimensions": [
+      {
+        "id": "width",
+        "operation": "width",
+        "features": [
+          "front_face",
+          "back_face"
+        ]
+      }
+    ],
+    "sheet": {
+      "sizes": [
+        "A4",
+        "A3"
+      ],
+      "scale": "2:1"
+    }
+  },
+  "defaults": {
+    "definition": "model_and_drawing",
+    "projection": "first_angle",
+    "standards": {
+      "dimensioning": "ISO 129-1"
+    },
+    "default_sheet": {
+      "sizes": [
+        "A3"
+      ]
+    },
+    "tolerance_policies": {
+      "fdm_general": {
+        "kind": "standard",
+        "standard": "ISO 2768-1:1989",
+        "class": "m",
+        "applies_to": [
+          "fdm"
+        ]
+      }
+    },
+    "general_tolerance_policy": "fdm_general"
+  },
+  "title_block": {
+    "title": "L-bracket 2 mm",
+    "material": "PETG",
+    "finish": "As printed; deburred",
+    "revision": "v0.1.0",
+    "date": "2026-12-23"
+  }
+}
+```
+
 ### `KernelSheetTitle`
 
 The title block fields that come from the version and the part (design-v8.7 §10, Title block). The sheet reads DRAFT and NOT APPROVED, creator benchhand and a blank legal owner whatever the request says, so the request carries none of them
@@ -2550,6 +2624,17 @@ Type: object
 | `date` | string | yes | The version commit's committer date in UTC `pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"` |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "title": "L-bracket 2 mm",
+  "material": "PETG",
+  "revision": "v0.1.0",
+  "date": "2026-12-23"
+}
+```
 
 ### `KernelDiffPair`
 
@@ -3158,20 +3243,99 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "operation": "draw_sheet",
+  "kernel": {
+    "name": "build123d",
+    "version": "0.14.0"
+  },
+  "values": {
+    "findings": [
+      {
+        "code": "drawing.feature_unknown",
+        "message": "feature slot: features.json names no such feature of the part"
+      }
+    ]
+  }
+}
+```
+
+Example:
+
+```json
+{
+  "operation": "draw_sheet",
+  "kernel": {
+    "name": "build123d",
+    "version": "0.14.0"
+  },
+  "values": {
+    "sheet": {
+      "format": "benchhand.sheet/1",
+      "pn": "BRK-0001",
+      "page": {
+        "size": "A3",
+        "width_mm": 420,
+        "height_mm": 297
+      },
+      "scale": "2:1",
+      "projection": "first_angle",
+      "font": "DejaVu Sans Mono",
+      "fields": [
+        {
+          "key": "scale",
+          "label": "Scale",
+          "value": "2:1"
+        }
+      ],
+      "views": [
+        {
+          "id": "front",
+          "beside": "principal",
+          "direction": [
+            0,
+            -1,
+            0
+          ],
+          "up": [
+            0,
+            0,
+            1
+          ],
+          "origin_mm": [
+            100,
+            120
+          ],
+          "box": {
+            "x0": 100,
+            "y0": 60,
+            "x1": 180,
+            "y1": 120
+          },
+          "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+        }
+      ],
+      "items": []
+    },
+    "annotations": {
+      "format": "benchhand.annotations/1",
+      "dimensions": [],
+      "frames": [],
+      "datums": [],
+      "notes": []
+    }
+  }
+}
+```
+
 ### `KernelDrawSheetValues`
 
-Type: [`KernelSheetDrawn`](#kernelsheetdrawn) or [`KernelSheetRefused`](#kernelsheetrefused)
+A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
 
-### `KernelSheetDrawn`
-
-Type: object
-
-| Property | Type | Required | Description |
-|---|---|---|---|
-| `sheet` | [`sheet.schema.json`](../drawing/sheet.md) | yes |  |
-| `annotations` | [`annotations.schema.json`](../drawing/annotations.md) | yes |  |
-
-No other properties are allowed.
+Type: object or [`KernelSheetRefused`](#kernelsheetrefused)
 
 ### `KernelSheetRefused`
 
@@ -3182,6 +3346,19 @@ Type: object
 | `findings` | array of [`SheetFinding`](../drawing/sheet.md#sheetfinding) | yes | `minItems: 1`, `maxItems: 1000` |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "findings": [
+    {
+      "code": "drawing.unsupported",
+      "message": "feature hole: thread: the sheet draws no thread until M4.15"
+    }
+  ]
+}
+```
 
 ### `KernelRefusalCode`
 

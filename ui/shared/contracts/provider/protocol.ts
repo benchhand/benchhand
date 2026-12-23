@@ -264,7 +264,15 @@ export type KernelRefusalCode =
   | "kernel.input_unreadable"
   | "kernel.input_too_large"
   | "kernel.geometry_mismatch";
-export type KernelDrawSheetValues = KernelSheetDrawn | KernelSheetRefused;
+/**
+ * A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
+ */
+export type KernelDrawSheetValues =
+  | {
+      sheet: DrawingSheet;
+      annotations: DrawingAnnotations;
+    }
+  | KernelSheetRefused;
 /**
  * From the part toward the viewer, a unit vector in the coordinates of the part's STEP
  *
@@ -289,6 +297,16 @@ export type SheetVec31 = [number, number, number];
  * via the `definition` "SheetPoint".
  */
 export type SheetPoint = [number, number];
+/**
+ * ISO 13715 edge size limits [lower, upper] in mm, as the record states them
+ *
+ * @minItems 2
+ * @maxItems 2
+ *
+ * This interface was referenced by `DrawingAnnotations`'s JSON-Schema
+ * via the `definition` "AnnotationEdgeLimits".
+ */
+export type AnnotationEdgeLimits = [number, number];
 /**
  * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
  */
@@ -1872,10 +1890,6 @@ export interface KernelDrawSheetOutput {
   kernel: KernelIdentity;
   values: KernelDrawSheetValues;
 }
-export interface KernelSheetDrawn {
-  sheet: DrawingSheet;
-  annotations: DrawingAnnotations;
-}
 /**
  * Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets)
  */
@@ -2361,6 +2375,7 @@ export interface DrawingAnnotations {
    */
   datums: AnnotationDatum[];
   texture?: AnnotationTexture;
+  edges?: AnnotationEdges;
   /**
    * The record's notes, in order; the sheet numbers them after "Dimensions in mm."
    *
@@ -2383,7 +2398,7 @@ export interface AnnotationDimension {
    * via the `definition` "SheetSlug".
    */
   id: string;
-  operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter";
+  operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter" | "radius";
   /**
    * @minItems 1
    * @maxItems 2
@@ -2400,7 +2415,7 @@ export interface AnnotationDimension {
   value_mm: number;
   basic: boolean;
   /**
-   * The value as painted, such as 40 or ⌀6
+   * The value as painted, such as 40, ⌀6 or R2
    */
   text: string;
 }
@@ -2464,6 +2479,17 @@ export interface AnnotationTexture {
   parameter: "Ra" | "Rz";
   limit_um: number;
   process: "any" | "removal_required" | "removal_prohibited";
+}
+/**
+ * The general indication of the edges of undefined shape (ISO 13715), when the record states one
+ */
+export interface AnnotationEdges {
+  external: AnnotationEdgeLimits;
+  internal: AnnotationEdgeLimits;
+  /**
+   * The indication as painted, such as Edges of undefined shape ISO 13715: external −0.3, internal +0.3.
+   */
+  text: string;
 }
 export interface KernelSheetRefused {
   /**

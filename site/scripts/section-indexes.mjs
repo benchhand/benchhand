@@ -30,6 +30,7 @@ const AREAS = [
   { dir: "policy", title: "Policy", intro: "What a policy provider contributes to the flow: rule lists and gate requirements." },
   { dir: "cel", title: "CEL", intro: "The CEL rules pipeline: the rule-scope file, each scope's environment profile manifest, each rule list's compiled bundle, and the `cel` settings table." },
   { dir: "provider", title: "Provider", intro: "The provider manifest and the JSON-RPC protocol between benchhand and a provider." },
+  { dir: "drawing", title: "Drawing", intro: "A part sheet as the kernel's `draw_sheet` gives it: the painted list of lines, polygons, circles, rectangles and texts, and the annotation model it was laid out from." },
   { dir: "jobs", title: "Jobs", intro: "A unit of work that benchhand runs on a provider." },
   { dir: "config", title: "Config", intro: "The configuration file, `benchhand.toml`: the user's and the project's, and the settings tables other areas define." },
   { dir: "env", title: "Environment", intro: "The arguments and results of `benchhand doctor` and `benchhand setup`: the machine's prerequisites, and the plan that installs what is missing." },

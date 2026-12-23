@@ -6,9 +6,16 @@
 ``research/drawing-layer/drawing_layer/compose.py``).
 
 The views are placed by the projection method, the annotations by the automatic placer, then the ISO 5457 border,
-the ISO 7200 title block, the general surface texture and the notes are added, on the smallest of the sheet sizes
-that holds the views and annotations: the part's ``[drawing.sheet]`` sizes, or ``benchhand.toml``'s default ones. None
-holding them is ``drawing.sheet_too_small``. The sheet then runs every check, and any finding refuses it."""
+the ISO 7200 title block, the general surface texture, the notes and the edges' general indication are added, on the
+smallest of the sheet sizes that holds the views, the annotations and the notes: the part's ``[drawing.sheet]``
+sizes, or ``benchhand.toml``'s default ones, in order of area whatever order they are listed in. None holding them
+is ``drawing.sheet_too_small``. The sheet then runs every check, and any finding refuses it.
+
+The title block names the part's own tolerance policy, or the product's general one when the part names none, with
+the angular limit of a limits policy. A view's own scale must be the sheet's. The work is bounded before it is done:
+at most 16 views, the annotation model's own bounds on dimensions, frames, datums and notes, scales from 1:100 to
+100:1, and, once composed, at most 20,000 painted items and 4 MiB of SVG a view, as ``drawing/sheet`` bounds them.
+Past any of them the sheet is refused with ``drawing.over_budget``."""
 
 from __future__ import annotations
 
@@ -20,8 +27,16 @@ from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 
 from benchhand_kernel.drawing.annotations import Annotations, Texture, annotations_from_record, named_features
 from benchhand_kernel.drawing.checks import check_sheet
-from benchhand_kernel.drawing.findings import POLICY, SHEET_TOO_SMALL, UNSUPPORTED, DrawingRefused, refused
+from benchhand_kernel.drawing.findings import (
+    OVER_BUDGET,
+    POLICY,
+    SHEET_TOO_SMALL,
+    UNSUPPORTED,
+    DrawingRefused,
+    refused,
+)
 from benchhand_kernel.drawing.geometry import Box, Point
+from benchhand_kernel.drawing.intent import refuse_unhonoured
 from benchhand_kernel.drawing.layout import FRAME_LINE_MM, NARROW_MM, TEXT_MM, lay_out, place
 from benchhand_kernel.drawing.plan import View, ViewPlan, plan_views
 from benchhand_kernel.drawing.primitives import (
@@ -75,15 +90,30 @@ TITLE_CELLS = [
 TITLE_WIDTH, TITLE_HEIGHT = 180.0, 47.0
 BIG_FIELDS = {"title", "identification_number"}
 
+MAX_VIEWS, MAX_ITEMS, MAX_SVG_BYTES = 16, 20000, 4 * 1024 * 1024  # drawing/sheet's bounds
+MAX_COUNTS = {"dimensions": 1000, "geometric_tolerances": 1000, "datum_features": 26, "notes": 100}
+"""drawing/annotations' bounds on what the annotation model holds."""
+MAX_SCALE = 100  # neither side of n:d past 100:1 or 1:100
+
 
 def _text(value: Any) -> str:
     return str(getattr(getattr(value, "root", value), "value", getattr(value, "root", value)))
 
 
+def _scale(text: str) -> float:
+    numerator, denominator = text.split(":")
+    if len(numerator) > 3 or len(denominator) > 3:
+        raise refused(OVER_BUDGET, f"scale {text[:16]}: the sheet draws scales from 1:100 to 100:1")
+    factor = int(numerator) / int(denominator)
+    if not 1 / MAX_SCALE <= factor <= MAX_SCALE:
+        raise refused(OVER_BUDGET, f"scale {text}: the sheet draws scales from 1:100 to 100:1")
+    return factor
+
+
 def _sheet_intent(
     drawing: ProjectPartDrawing, defaults: ProjectProductDrawing
 ) -> tuple[str, float, list[str]]:
-    """The stated scale, as text and as a factor, and the sheet sizes to try in order."""
+    """The stated scale, as text and as a factor, and the sheet sizes to try, the smallest first."""
     own, default = drawing.sheet, defaults.default_sheet
     scale = _text(own.scale) if own and own.scale else (_text(default.scale) if default.scale else "auto")
     orientation = (
@@ -97,13 +127,48 @@ def _sheet_intent(
     for size in sizes:
         if size not in SHEETS:
             raise refused(UNSUPPORTED, f"sheet size {size}: the sheet draws ISO A sizes only")
-    numerator, denominator = (int(n) for n in scale.split(":"))
-    return scale, numerator / denominator, sizes
+    smallest = sorted(set(sizes), key=lambda size: SHEETS[size][0] * SHEETS[size][1])
+    return scale, _scale(scale), smallest
+
+
+def _view_scales(drawing: ProjectPartDrawing, scale: float) -> None:
+    """A view's own scale must be the sheet's: the sheet draws every view at one scale."""
+    for view in drawing.views or ():
+        if view.scale is None:
+            continue
+        own = _text(view.scale)
+        if own == "auto":
+            raise refused(
+                UNSUPPORTED, f"view {view.id}: scale auto: the sheet draws every view at its own scale"
+            )
+        if abs(_scale(own) - scale) > 1e-12 * scale:
+            raise refused(
+                UNSUPPORTED, f"view {view.id}: scale {own}: the sheet draws every view at the sheet's scale"
+            )
+
+
+def _budget(drawing: ProjectPartDrawing) -> None:
+    """The bounds on the record that hold before any view is drawn or any annotation placed."""
+    if len(drawing.views or ()) > MAX_VIEWS:
+        raise refused(
+            OVER_BUDGET, f"the drawing names {len(drawing.views or ())} views; a sheet holds {MAX_VIEWS}"
+        )
+    for field, bound in MAX_COUNTS.items():
+        count = len(getattr(drawing, field) or ())
+        if count > bound:
+            raise refused(OVER_BUDGET, f"the drawing names {count} {field}; a sheet holds {bound}")
+
+
+def _limits(policy: dict[str, Any]) -> str:
+    linear = f"\u00b1{policy['linear_mm']:g} mm"
+    angular = policy.get("angular_deg")
+    return linear if angular is None else f"{linear}, \u00b1{angular:g}\u00b0"
 
 
 def general_tolerance(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) -> str:
-    """The general tolerance the title block names: the product's general policy, as ISO 2768-m or ±0.1 mm. A part
-    policy the product doesn't declare is ``drawing.policy``."""
+    """The general tolerance the title block names: the part's policy, or the product's general one when the part
+    names none, as ISO 2768-m, or as ±0.1 mm with a limits policy's angular limit. A policy the product doesn't
+    declare is ``drawing.policy``."""
     policies = {
         name: p.model_dump(mode="json", by_alias=True) for name, p in defaults.tolerance_policies.items()
     }
@@ -112,10 +177,10 @@ def general_tolerance(drawing: ProjectPartDrawing, defaults: ProjectProductDrawi
             raise refused(
                 POLICY, f"tolerance policy {name}: benchhand.toml [drawing] declares no such policy"
             )
-    policy = policies[defaults.general_tolerance_policy]
+    policy = policies[drawing.tolerance_policy or defaults.general_tolerance_policy]
     if policy["kind"] == "standard":
         return f"ISO 2768-{policy['class']}"
-    return f"\u00b1{policy['linear_mm']:g} mm"
+    return _limits(policy)
 
 
 def _placed_views(shape: bd.Shape, plans: list[ViewPlan], scale: float) -> dict[str, View]:
@@ -225,14 +290,16 @@ def _texture_symbol(texture: Texture, right: float, bottom: float) -> list[Primi
     return prims
 
 
-def _notes(notes: tuple[str, ...], left: float, bottom: float) -> list[Primitive]:
-    lines = ["Dimensions in mm.", *notes]
+def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primitive]:
+    lines = [("notes", "Dimensions in mm."), *(("notes", note) for note in annotations.notes)]
+    if annotations.edges is not None:
+        lines.append(("edges", annotations.edges.text))
     top = bottom - len(lines) * (TEXT_MM + 2.0)
     return [
         text_at(
-            f"{index + 1}. {note}", TEXT_MM, Point(left, top + index * (TEXT_MM + 2.0)), Tag("note", "notes")
+            f"{index + 1}. {note}", TEXT_MM, Point(left, top + index * (TEXT_MM + 2.0)), Tag("note", owner)
         )
-        for index, note in enumerate(lines)
+        for index, (owner, note) in enumerate(lines)
     ]
 
 
@@ -244,8 +311,31 @@ def _furniture(size: str, fields: list[Field], projection: str, annotations: Ann
     extra: list[Primitive] = []
     if annotations.texture:
         extra += _texture_symbol(annotations.texture, block.x0 - AREA_MARGIN, frame.y1 - AREA_MARGIN)
-    extra += _notes(annotations.notes, frame.x0 + AREA_MARGIN, frame.y1 - AREA_MARGIN)
+    extra += _notes(annotations, frame.x0 + AREA_MARGIN, frame.y1 - AREA_MARGIN)
     return (width, height, frame, area, block, cells), furniture + title_prims, extra
+
+
+def _holds(area: Box, frame: Box, block: Box, extent: Box, extra: list[Primitive]) -> bool:
+    """Whether the drawing area holds the views and annotations, and the frame the texture and the notes, clear of
+    the title block and of one another."""
+    if extent.width > area.width or extent.height > area.height:
+        return False
+    inside = frame.shrunk(AREA_MARGIN)
+    if not all(inside.contains(p.box) and not p.box.shrunk().overlaps(block) for p in extra):
+        return False
+    texture = [p.box for p in extra if p.owner == "texture"]
+    notes = [p.box for p in extra if p.owner != "texture"]
+    return not any(t.shrunk().overlaps(n.shrunk()) for t in texture for n in notes)
+
+
+def _sheet_budget(sheet: Sheet) -> Sheet:
+    items = len(sheet.annotations) + len(sheet.furniture)
+    if items > MAX_ITEMS:
+        raise refused(OVER_BUDGET, f"the sheet paints {items} items; a sheet holds {MAX_ITEMS}")
+    for view in sheet.views.values():
+        if len(view.svg.encode()) > MAX_SVG_BYTES:
+            raise refused(OVER_BUDGET, f"view {view.plan.id}: its SVG is over {MAX_SVG_BYTES} bytes")
+    return sheet
 
 
 def compose(
@@ -255,15 +345,18 @@ def compose(
     defaults: ProjectProductDrawing,
     title: Title,
 ) -> Sheet:
-    """The sheet on the first of the sheet sizes whose drawing area holds the views and annotations, before its
+    """The sheet on the smallest of the sheet sizes that holds the views, the annotations and the notes, before its
     checks run. ``DrawingRefused`` from the stage that refused it."""
     if drawing.coordinate_frame is not None:
         raise refused(
             UNSUPPORTED, "coordinate_frame: the sheet draws the principal view with the model's +z up"
         )
+    _budget(drawing)
+    refuse_unhonoured(drawing, defaults)
+    scale_text, scale, sizes = _sheet_intent(drawing, defaults)
+    _view_scales(drawing, scale)
     features = resolve_features(shape, features_entry, named_features(drawing))
     annotations = annotations_from_record(drawing, features)
-    scale_text, scale, sizes = _sheet_intent(drawing, defaults)
     tolerance = general_tolerance(drawing, defaults)
     projection = _text(defaults.projection)
     local = _placed_views(shape, plan_views(drawing.views or (), features, projection), scale)
@@ -274,7 +367,7 @@ def compose(
         (width, height, frame, area, block, cells), furniture, extra = _furniture(
             size, fields, projection, annotations
         )
-        if extent.width > area.width or extent.height > area.height:
+        if not _holds(area, frame, block, extent, extra):
             continue
         shift = Point(
             round((area.x0 + area.x1 - extent.x0 - extent.x1) / 2, 3),
@@ -282,11 +375,11 @@ def compose(
         )
         views = {k: v.moved(shift) for k, v in local.items()}
         laid = lay_out(annotations, views, features, chosen)
-        return Sheet(
+        return _sheet_budget(Sheet(
             title.pn, size, width, height, scale_text, projection, frame, area, block, views,
             laid.primitives + extra, furniture, laid.dimensions, laid.frames, fields, cells, title.date,
             features, drawing, annotations,
-        )  # fmt: skip
+        ))  # fmt: skip
     message = f"no sheet of {', '.join(sizes)} holds the views and annotations ({extent.width:.0f} x {extent.height:.0f} mm)"
     raise refused(SHEET_TOO_SMALL, message)
 

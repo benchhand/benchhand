@@ -17,6 +17,7 @@ LAYOUT_UNPLACED = "drawing.layout_unplaced"
 SHEET_TOO_SMALL = "drawing.sheet_too_small"
 CHARACTERISTIC_MISSING = "drawing.characteristic_missing"
 LOCATION_UNDEFINED = "frame.location_undefined"
+OVER_BUDGET = "drawing.over_budget"
 
 
 @dataclass(frozen=True)

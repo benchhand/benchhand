@@ -18,6 +18,7 @@ Relationships in diagram 1:
 | annotations | composition via `frames` | AnnotationFrame | 0..1000 |
 | annotations | composition via `datums` | AnnotationDatum | 0..26 |
 | annotations | composition via `texture` | AnnotationTexture | 0..1 |
+| annotations | composition via `edges` | AnnotationEdges | 0..1 |
 
 ## Types
 
@@ -30,6 +31,7 @@ Relationships in diagram 1:
 | `frames` | `AnnotationFrame[0..1000]` | yes |  |
 | `datums` | `AnnotationDatum[0..26]` | yes |  |
 | `texture` | `AnnotationTexture` | no | The general surface texture, when the record states one |
+| `edges` | `AnnotationEdges` | no | The general indication of the edges of undefined shape (ISO 13715), when the record states one |
 | `notes` | `AnnotationNote[0..100]` | yes | The record's notes, in order; the sheet numbers them after "Dimensions in mm." |
 
 ### `AnnotationDimension`
@@ -37,11 +39,11 @@ Relationships in diagram 1:
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | `SheetSlug` | yes |  |
-| `operation` | `enum plane_separation\|thickness\|width\|length\|axis_distance\|diameter` | yes |  |
+| `operation` | `enum` | yes |  |
 | `features` | `SheetSlug[1..2]` | yes |  |
 | `value_mm` | `number` | yes | The value measured on the part's STEP, in mm |
 | `basic` | `boolean` | yes |  |
-| `text` | `string` | yes | The value as painted, such as 40 or ⌀6 |
+| `text` | `string` | yes | The value as painted, such as 40, ⌀6 or R2 |
 
 ### `AnnotationFrame`
 
@@ -68,3 +70,21 @@ Relationships in diagram 1:
 | `parameter` | `enum Ra\|Rz` | yes |  |
 | `limit_um` | `number` | yes |  |
 | `process` | `enum any\|removal_required\|removal_prohibited` | yes |  |
+
+### `AnnotationEdges`
+
+The edges' general indication: the record's external and internal limits, and the note that paints them
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `external` | `AnnotationEdgeLimits` | yes |  |
+| `internal` | `AnnotationEdgeLimits` | yes |  |
+| `text` | `string` | yes | The indication as painted, such as Edges of undefined shape ISO 13715: external −0.3, internal +0.3. |
+
+## Enums
+
+Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
+
+| Enum | Values | Description |
+|---|---|---|
+| `AnnotationDimension.operation` | `plane_separation`, `thickness`, `width`, `length`, `axis_distance`, `diameter`, `radius` |  |

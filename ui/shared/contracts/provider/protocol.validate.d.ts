@@ -103,7 +103,6 @@ export declare const validateKernelStepDistanceValue: ValidateFunction;
 export declare const validateKernelDiffOutput: ValidateFunction;
 export declare const validateKernelDrawSheetOutput: ValidateFunction;
 export declare const validateKernelDrawSheetValues: ValidateFunction;
-export declare const validateKernelSheetDrawn: ValidateFunction;
 export declare const validateKernelSheetRefused: ValidateFunction;
 export declare const validateKernelRefusalCode: ValidateFunction;
 export declare const validateKernelQueryInvalidOutput: ValidateFunction;

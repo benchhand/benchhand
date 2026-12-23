@@ -35,6 +35,9 @@ model DrawingAnnotations {
   /** The general surface texture, when the record states one */
   texture?: AnnotationTexture;
 
+  /** The general indication of the edges of undefined shape (ISO 13715), when the record states one */
+  edges?: AnnotationEdges;
+
   /** The record's notes, in order; the sheet numbers them after "Dimensions in mm." */
   @maxItems(100)
   notes: AnnotationNote[];
@@ -48,7 +51,8 @@ model AnnotationDimension {
     | "width"
     | "length"
     | "axis_distance"
-    | "diameter";
+    | "diameter"
+    | "radius";
 
   @minItems(1)
   @maxItems(2)
@@ -60,7 +64,7 @@ model AnnotationDimension {
 
   basic: boolean;
 
-  /** The value as painted, such as 40 or ⌀6 */
+  /** The value as painted, such as 40, ⌀6 or R2 */
   @minLength(1)
   @maxLength(32)
   text: string;
@@ -105,6 +109,22 @@ model AnnotationTexture {
 @maxLength(500)
 scalar AnnotationNote extends string;
 
+/** ISO 13715 edge size limits [lower, upper] in mm, as the record states them */
+@minItems(2)
+@maxItems(2)
+model AnnotationEdgeLimits is float64[];
+
+/** The edges' general indication: the record's external and internal limits, and the note that paints them */
+model AnnotationEdges {
+  external: AnnotationEdgeLimits;
+  internal: AnnotationEdgeLimits;
+
+  /** The indication as painted, such as Edges of undefined shape ISO 13715: external −0.3, internal +0.3. */
+  @minLength(1)
+  @maxLength(200)
+  text: string;
+}
+
 @@example(
   DrawingAnnotations,
   #{
@@ -131,6 +151,11 @@ scalar AnnotationNote extends string;
     ],
     datums: #[#{ label: "A", feature: "base_bottom_face" }],
     texture: #{ parameter: "Ra", limit_um: 3.2, process: "removal_required" },
-    notes: #["Inside bend radius R2, outside R4."],
+    edges: #{
+      external: #[-0.3, 0.0],
+      internal: #[0.0, 0.3],
+      text: "Edges of undefined shape ISO 13715: external −0.3, internal +0.3.",
+    },
+    notes: #["Remove burrs; edges per ISO 13715."],
   }
 );

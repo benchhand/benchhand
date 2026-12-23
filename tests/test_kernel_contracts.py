@@ -108,6 +108,10 @@ KERNEL_DEFINITIONS = (
     "KernelStepDistanceValue",
     "KernelDiffOutput",
     "KernelQueryInvalidOutput",
+    "KernelDrawSheetInput",
+    "KernelSheetTitle",
+    "KernelDrawSheetOutput",
+    "KernelSheetRefused",
 )
 OPERATION_INPUTS = {
     "measure": "KernelMeasureInput",
@@ -118,6 +122,7 @@ OPERATION_INPUTS = {
     "wall_thickness": "KernelWallThicknessInput",
     "step_query": "KernelStepQueryInput",
     "diff": "KernelDiffInput",
+    "draw_sheet": "KernelDrawSheetInput",
 }
 VERSION_OPERATIONS = (
     "KernelMeasureInput",
@@ -139,6 +144,7 @@ OUTPUTS = (
     "KernelStepQueryOutput",
     "KernelDiffOutput",
     "KernelQueryInvalidOutput",
+    "KernelDrawSheetOutput",
 )
 TREE_LEAF = {"occurrence": "arm", "pn": "LMP-0003", "placement": [0.0] * 16}
 PINS = [{"name": "build123d", "version": "0.9.1"}, {"name": "bd_warehouse", "version": "0.4.0"}]

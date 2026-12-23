@@ -18,6 +18,7 @@ Type: object
 | `frames` | array of [`AnnotationFrame`](#annotationframe) | yes | `maxItems: 1000` |
 | `datums` | array of [`AnnotationDatum`](#annotationdatum) | yes | `maxItems: 26` |
 | `texture` | [`AnnotationTexture`](#annotationtexture) | no | The general surface texture, when the record states one |
+| `edges` | [`AnnotationEdges`](#annotationedges) | no | The general indication of the edges of undefined shape (ISO 13715), when the record states one |
 | `notes` | array of [`AnnotationNote`](#annotationnote) | yes | The record's notes, in order; the sheet numbers them after "Dimensions in mm." `maxItems: 100` |
 
 No other properties are allowed.
@@ -65,8 +66,19 @@ Example:
     "limit_um": 3.2,
     "process": "removal_required"
   },
+  "edges": {
+    "external": [
+      -0.3,
+      0
+    ],
+    "internal": [
+      0,
+      0.3
+    ],
+    "text": "Edges of undefined shape ISO 13715: external −0.3, internal +0.3."
+  },
   "notes": [
-    "Inside bend radius R2, outside R4."
+    "Remove burrs; edges per ISO 13715."
   ]
 }
 ```
@@ -80,11 +92,11 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `id` | [`SheetSlug`](sheet.md#sheetslug) | yes |  |
-| `operation` | one of `"plane_separation"`, `"thickness"`, `"width"`, `"length"`, `"axis_distance"`, `"diameter"` | yes |  |
+| `operation` | one of `"plane_separation"`, `"thickness"`, `"width"`, `"length"`, `"axis_distance"`, `"diameter"`, `"radius"` | yes |  |
 | `features` | array of [`SheetSlug`](sheet.md#sheetslug) | yes | `minItems: 1`, `maxItems: 2` |
 | `value_mm` | number | yes | The value measured on the part's STEP, in mm `minimum: 0` |
 | `basic` | boolean | yes |  |
-| `text` | string | yes | The value as painted, such as 40 or ⌀6 `minLength: 1`, `maxLength: 32` |
+| `text` | string | yes | The value as painted, such as 40, ⌀6 or R2 `minLength: 1`, `maxLength: 32` |
 
 No other properties are allowed.
 
@@ -137,3 +149,25 @@ No other properties are allowed.
 Type: string
 
 Constraints: `minLength: 1`, `maxLength: 500`
+
+### `AnnotationEdgeLimits`
+
+ISO 13715 edge size limits [lower, upper] in mm, as the record states them
+
+Type: array of number
+
+Constraints: `minItems: 2`, `maxItems: 2`
+
+### `AnnotationEdges`
+
+The edges' general indication: the record's external and internal limits, and the note that paints them
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `external` | [`AnnotationEdgeLimits`](#annotationedgelimits) | yes |  |
+| `internal` | [`AnnotationEdgeLimits`](#annotationedgelimits) | yes |  |
+| `text` | string | yes | The indication as painted, such as Edges of undefined shape ISO 13715: external −0.3, internal +0.3. `minLength: 1`, `maxLength: 200` |
+
+No other properties are allowed.

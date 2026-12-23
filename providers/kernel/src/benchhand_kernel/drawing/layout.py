@@ -6,13 +6,15 @@
 ``research/drawing-layer/drawing_layer/layout.py``, whose layout hints aren't record data and go).
 
 The primitives follow the spike: ISO 129-1 linear dimensions, a diameter on a leader with its ISO 1101 tolerance
-frames beneath, ISO 5459 datum feature indicators, a frame on a surface on its own leader, and centre lines. The
-placer puts the annotations in a fixed order: diameters with their frames, datums, surface frames, then linear
-dimensions from the shortest to the longest, so a shorter one sits nearer the view. For each it tries the views in
-record order, the sides away from the other views first, then the tiers or positions in a fixed order, and keeps the
-first placement that adds no overlap, no dimension line along another, and whose own extension lines or leader pass
-their checks. An annotation with no such placement is refused with ``drawing.layout_unplaced``. The placer returns
-its choices, so the sheet is laid out again with the same choices once the views are centred on it."""
+frames beneath, a radius on a leader to its arc, ISO 5459 datum feature indicators, a frame on a surface on its own
+leader, and centre lines through each feature of size. The placer puts the annotations in a fixed order: diameters
+with their frames, radii, datums, surface frames, then linear dimensions from the shortest to the longest, so a
+shorter one sits nearer the view. For each it tries the views in record order, the sides away from the other views
+first, then the tiers or positions in a fixed order, and keeps the first placement that adds no overlap, no dimension
+line along another, and whose own extension lines or leader pass their checks: a leader of a diameter or a radius
+must end where the view draws an edge of the feature's circle, not only on the circle the feature computes. An
+annotation with no such placement is refused with ``drawing.layout_unplaced``. The placer returns its choices, so
+the sheet is laid out again with the same choices once the views are centred on it."""
 
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ from dataclasses import dataclass, field, replace
 
 from benchhand_kernel.drawing import lint
 from benchhand_kernel.drawing.annotations import Annotations, Dimension, ToleranceFrame
-from benchhand_kernel.drawing.extension import extension_findings, leader_findings
+from benchhand_kernel.drawing.extension import extension_findings, leader_findings, leader_tip
 from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, Finding, refused
 from benchhand_kernel.drawing.geometry import Box, Point, Segment, collinear_overlap
 from benchhand_kernel.drawing.plan import View
@@ -212,7 +214,7 @@ def frame_width(frame: ToleranceFrame) -> float:
     return FRAME_HEIGHT_MM + sum(cells)
 
 
-def _symbol(characteristic: str, cell: Box, owner: str) -> list[Primitive]:
+def symbol(characteristic: str, cell: Box, owner: str) -> list[Primitive]:
     """GD&T symbols as vectors, not glyphs (ADR-0029 decision 5): position is a circle and a cross, flatness a
     parallelogram."""
     s, x, y = cell.width, cell.x0, cell.y0
@@ -235,7 +237,7 @@ def tolerance_frame(frame: ToleranceFrame, corner: Point) -> tuple[Box, list[Pri
     h = FRAME_HEIGHT_MM
     box = Box(corner.x, corner.y, corner.x + frame_width(frame), corner.y + h)
     prims: list[Primitive] = [Rect(box, FRAME_LINE_MM, "frame", frame.id)]
-    prims += _symbol(frame.characteristic, Box(corner.x, corner.y, corner.x + h, corner.y + h), frame.id)
+    prims += symbol(frame.characteristic, Box(corner.x, corner.y, corner.x + h, corner.y + h), frame.id)
     x = corner.x + h
     for value in _cell_texts(frame):
         prims.append(line(Point(x, corner.y), Point(x, corner.y + h), FRAME_LINE_MM, Tag("frame", frame.id)))
@@ -255,16 +257,18 @@ def diameter_with_frames(
     feature: AxisFeature,
     frames: Sequence[ToleranceFrame],
 ) -> Layout:
-    """A diameter on a leader to the circle, with each frame of the feature directly beneath the value and above the
-    shoulder (ISO 1101: the frame goes with the size dimension of the feature it controls)."""
+    """A diameter or a radius on a leader to the circle, with each frame of the feature directly beneath the value
+    and above the shoulder (ISO 1101: the frame goes with the size dimension of the feature it controls); a radius
+    has no frame. The shoulder runs on the side the leader points to."""
     centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
     angle = math.radians(place.angle_deg)
     u = Point(math.cos(angle), -math.sin(angle))
     tip, knee = centre + u.scaled(radius), centre + u.scaled(radius + place.length)
     w, h = text_size(dimension.text, TEXT_MM)
-    widths = [frame_width(f) for f in frames]
-    x0 = knee.x + 0.5
-    shoulder = line(knee, Point(x0 + max([w, *widths]) + 0.5, knee.y), NARROW_MM, Tag("leader", dimension.id))
+    span = max([w, *(frame_width(f) for f in frames)])
+    x0 = knee.x + 0.5 if u.x >= 0 else knee.x - 0.5 - span  # the shoulder carries on the leader's way
+    end = x0 + span + 0.5 if u.x >= 0 else x0 - 0.5
+    shoulder = line(knee, Point(end, knee.y), NARROW_MM, Tag("leader", dimension.id))
     prims: list[Primitive] = [line(tip, knee, NARROW_MM, Tag("leader", dimension.id)), shoulder]
     prims.append(_arrow(tip, u.scaled(-1), dimension.id))
     top = knee.y - TEXT_GAP_MM
@@ -467,19 +471,27 @@ def _frames_on_size(
     return on_size
 
 
+LEADER_OPERATIONS = ("diameter", "radius")
+
+
 def _items(annotations: Annotations, views: dict[str, View], features: dict[str, Feature]) -> list[Item]:
-    """Every annotation in placing order: diameters with their frames, datums, surface frames, then the linear
-    dimensions from the shortest."""
+    """Every annotation in placing order: diameters with their frames, radii, datums, surface frames, then the
+    linear dimensions from the shortest."""
     on_size = _frames_on_size(annotations, features)
     dimensions = annotations.dimensions
-    items = [_diameter_item(d, features, views, on_size) for d in dimensions if d.operation == "diameter"]
+    items = [
+        _diameter_item(d, features, views, on_size)
+        for operation in LEADER_OPERATIONS
+        for d in dimensions
+        if d.operation == operation
+    ]
     items += [_datum_item(d.label, _plane(features, d.feature), views) for d in annotations.datums]
     items += [
         _surface_item(f, _plane(features, f.feature), views)
         for f in annotations.frames
         if f.feature not in on_size
     ]
-    linear = sorted((d for d in dimensions if d.operation != "diameter"), key=lambda d: d.value)
+    linear = sorted((d for d in dimensions if d.operation not in LEADER_OPERATIONS), key=lambda d: d.value)
     return items + [_linear_item(d, features, views) for d in linear]
 
 
@@ -490,8 +502,9 @@ def _diameter_item(
     on_size: dict[str, list[ToleranceFrame]],
 ) -> Item:
     feature = features[dimension.features[0]]
-    assert isinstance(feature, AxisFeature)  # the annotation model measures a diameter on an axis only
-    frames = on_size.get(feature.id, [])
+    # the annotation model measures a diameter or radius on an axis only
+    assert isinstance(feature, AxisFeature)
+    frames = on_size.get(feature.id, []) if dimension.operation == "diameter" else []
 
     def draw(place: Place, placed: dict[str, View]) -> Layout:
         assert isinstance(place, LeaderPlace)
@@ -529,6 +542,7 @@ class _Board:
     """What is placed so far, against which the placer tests a candidate."""
 
     views: dict[str, View]
+    features: dict[str, Feature]
     primitives: list[Primitive]
     strokes: list[lint.Stroke]
     geometry: list[Segment]
@@ -549,7 +563,15 @@ class _Board:
 
     def _own_findings(self, part: Layout) -> list[Finding]:
         own = [
-            f for d in part.dimensions if d.dimension_line for f in extension_findings(d, self.views[d.view])
+            f
+            for d in part.dimensions
+            if d.dimension_line
+            for f in extension_findings(d, self.views[d.view], part.primitives)
+        ]
+        own += [
+            Finding(LAYOUT_UNPLACED, f"dimension {d.id}: its leader ends on no edge the view draws")
+            for d in part.dimensions
+            if d.shoulder is not None and not self._tip_drawn(d, part.primitives)
         ]
         return own + [
             f
@@ -557,6 +579,12 @@ class _Board:
             if not p.of_size
             for f in leader_findings(p, self.views[p.view], part.primitives)
         ]
+
+    def _tip_drawn(self, dimension: PlacedDimension, painted: Sequence[Primitive]) -> bool:
+        view, feature = self.views[dimension.view], self.features[dimension.features[0]]
+        assert isinstance(feature, AxisFeature)
+        centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
+        return leader_tip(painted, dimension.id, centre, radius, view) is not None
 
 
 def _along_another(new: Sequence[Line], old: Sequence[Line]) -> bool:
@@ -573,7 +601,8 @@ def _along_another(new: Sequence[Line], old: Sequence[Line]) -> bool:
 def place(annotations: Annotations, views: dict[str, View], features: dict[str, Feature]) -> list[Place]:
     """The first placement of each annotation, in placing order, that clashes with nothing placed before it.
     ``DrawingRefused`` with ``drawing.layout_unplaced`` names the first annotation that has none."""
-    board = _Board(views, _centre_lines(views, features), lint.strokes(views.values()), _geometry(views))
+    centre = _centre_lines(views, features, annotations)
+    board = _Board(views, features, centre, lint.strokes(views.values()), _geometry(views))
     chosen: list[Place] = []
     for item in _items(annotations, views, features):
         for candidate in item.places():
@@ -591,18 +620,23 @@ def lay_out(
     annotations: Annotations, views: dict[str, View], features: dict[str, Feature], chosen: Sequence[Place]
 ) -> Layout:
     """Every annotation drawn at its chosen placement, after the centre lines of each axis feature."""
-    out = Layout(_centre_lines(views, features), [], [])
+    out = Layout(_centre_lines(views, features, annotations), [], [])
     for item, candidate in zip(_items(annotations, views, features), chosen, strict=True):
         out.extend(item.draw(candidate, views))
     return out
 
 
-def _centre_lines(views: dict[str, View], features: dict[str, Feature]) -> list[Primitive]:
+def _centre_lines(
+    views: dict[str, View], features: dict[str, Feature], annotations: Annotations
+) -> list[Primitive]:
+    """The centre lines of each feature of size: an axis with a diameter or a frame, not a round's arc."""
+    sized = {d.features[0] for d in annotations.dimensions if d.operation == "diameter"}
+    sized |= {f.feature for f in annotations.frames}
     return [
         p
         for view in views.values()
-        for feature in features.values()
-        if isinstance(feature, AxisFeature)
+        for name, feature in sorted(features.items())
+        if isinstance(feature, AxisFeature) and name in sized
         for p in centre_lines(view, feature)
     ]
 

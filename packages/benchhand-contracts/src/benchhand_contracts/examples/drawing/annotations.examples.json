@@ -44,8 +44,19 @@
             "limit_um": 3.2,
             "process": "removal_required"
           },
+          "edges": {
+            "external": [
+              -0.3,
+              0
+            ],
+            "internal": [
+              0,
+              0.3
+            ],
+            "text": "Edges of undefined shape ISO 13715: external −0.3, internal +0.3."
+          },
           "notes": [
-            "Inside bend radius R2, outside R4."
+            "Remove burrs; edges per ISO 13715."
           ]
         }
       ],
@@ -93,8 +104,19 @@
               "limit_um": 3.2,
               "process": "removal_required"
             },
+            "edges": {
+              "external": [
+                -0.3,
+                0
+              ],
+              "internal": [
+                0,
+                0.3
+              ],
+              "text": "Edges of undefined shape ISO 13715: external −0.3, internal +0.3."
+            },
             "notes": [
-              "Inside bend radius R2, outside R4."
+              "Remove burrs; edges per ISO 13715."
             ]
           }
         },
@@ -142,8 +164,19 @@
               "limit_um": 3.2,
               "process": "removal_required"
             },
+            "edges": {
+              "external": [
+                -0.3,
+                0
+              ],
+              "internal": [
+                0,
+                0.3
+              ],
+              "text": "Edges of undefined shape ISO 13715: external −0.3, internal +0.3."
+            },
             "notes": [
-              "Inside bend radius R2, outside R4."
+              "Remove burrs; edges per ISO 13715."
             ],
             "x-conformance-unknown": true
           }
@@ -192,8 +225,19 @@
               "limit_um": 3.2,
               "process": "removal_required"
             },
+            "edges": {
+              "external": [
+                -0.3,
+                0
+              ],
+              "internal": [
+                0,
+                0.3
+              ],
+              "text": "Edges of undefined shape ISO 13715: external −0.3, internal +0.3."
+            },
             "notes": [
-              "Inside bend radius R2, outside R4."
+              "Remove burrs; edges per ISO 13715."
             ]
           }
         }

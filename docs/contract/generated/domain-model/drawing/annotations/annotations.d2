@@ -13,6 +13,7 @@ direction: right
     "frames": "AnnotationFrame[0..1000]" { constraint: "req" }
     "datums": "AnnotationDatum[0..26]" { constraint: "req" }
     "texture": "AnnotationTexture"
+    "edges": "AnnotationEdges"
     "notes": "AnnotationNote[0..100]" { constraint: "req" }
   }
   "drawing_annotations__AnnotationDimension": {
@@ -20,7 +21,7 @@ direction: right
     label: "AnnotationDimension  «type»"
     shape: sql_table
     "id": "SheetSlug" { constraint: "req" }
-    "operation": "enum plane_separation|thickness|width|length|axis_distance|…" { constraint: "req" }
+    "operation": "enum" { constraint: "req" }
     "features": "SheetSlug[1..2]" { constraint: "req" }
     "value_mm": "number" { constraint: "req" }
     "basic": "boolean" { constraint: "req" }
@@ -52,9 +53,18 @@ direction: right
     "limit_um": "number" { constraint: "req" }
     "process": "enum any|removal_required|removal_prohibited" { constraint: "req" }
   }
+  "drawing_annotations__AnnotationEdges": {
+    class: owned
+    label: "AnnotationEdges  «type»"
+    shape: sql_table
+    "external": "AnnotationEdgeLimits" { constraint: "req" }
+    "internal": "AnnotationEdgeLimits" { constraint: "req" }
+    "text": "string" { constraint: "req" }
+  }
 }
 
 "aggregate__drawing_annotations"."drawing_annotations"."dimensions" -> "aggregate__drawing_annotations"."drawing_annotations__AnnotationDimension": "dimensions [0..1000]" { class: composition }
 "aggregate__drawing_annotations"."drawing_annotations"."frames" -> "aggregate__drawing_annotations"."drawing_annotations__AnnotationFrame": "frames [0..1000]" { class: composition }
 "aggregate__drawing_annotations"."drawing_annotations"."datums" -> "aggregate__drawing_annotations"."drawing_annotations__AnnotationDatum": "datums [0..26]" { class: composition }
 "aggregate__drawing_annotations"."drawing_annotations"."texture" -> "aggregate__drawing_annotations"."drawing_annotations__AnnotationTexture": "texture [0..1]" { class: composition }
+"aggregate__drawing_annotations"."drawing_annotations"."edges" -> "aggregate__drawing_annotations"."drawing_annotations__AnnotationEdges": "edges [0..1]" { class: composition }

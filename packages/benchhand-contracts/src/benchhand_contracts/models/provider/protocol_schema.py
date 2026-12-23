@@ -2726,7 +2726,11 @@ class SolverDensityInput(ContractModel):
     """
 
 
-class KernelSheetDrawn(ContractModel):
+class KernelDrawSheetValues1(ContractModel):
+    """
+    A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
+    """
+
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -2749,6 +2753,23 @@ class KernelStepQueryInput(ContractModel):
     select: Annotated[KernelStepFaces | KernelStepBounds | KernelStepDistance, Field(discriminator="kind")]
     """
     What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints
+    """
+
+
+class KernelDrawSheetOutput(ContractModel):
+    """
+    A drawn sheet: the painted list and its annotation model; or a refused one: the findings that refused it, at least one. A refused sheet is never painted (design-v8.7 §10 Part sheets)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["draw_sheet"]
+    kernel: KernelIdentity
+    values: KernelDrawSheetValues1 | KernelSheetRefused
+    """
+    A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
     """
 
 
@@ -2825,20 +2846,6 @@ class KernelInspectInput(
     """
     What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
     """
-
-
-class KernelDrawSheetOutput(ContractModel):
-    """
-    A drawn sheet: the painted list and its annotation model; or a refused one: the findings that refused it, at least one. A refused sheet is never painted (design-v8.7 §10 Part sheets)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    operation: Literal["draw_sheet"]
-    kernel: KernelIdentity
-    values: KernelSheetDrawn | KernelSheetRefused
 
 
 class KernelInspectOutput(

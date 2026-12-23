@@ -239,9 +239,9 @@ Relationships in diagram 12:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | KernelDrawSheetOutput | composition via `kernel` | KernelIdentity | 1 |
-| KernelSheetDrawn | association via `sheet` | sheet (drawing/sheet) | 1 |
-| KernelSheetDrawn | association via `annotations` | annotations (drawing/annotations) | 1 |
-| KernelDrawSheetValues | inheritance (the source is the parent) | KernelSheetDrawn | — |
+| KernelDrawSheetValues.1 | association via `sheet` | sheet (drawing/sheet) | 1 |
+| KernelDrawSheetValues.1 | association via `annotations` | annotations (drawing/annotations) | 1 |
+| KernelDrawSheetValues | inheritance (the source is the parent) | KernelDrawSheetValues.1 | — |
 | KernelSheetRefused | association via `findings` | SheetFinding (drawing/sheet) | 1..1000 |
 | KernelDrawSheetValues | inheritance (the source is the parent) | KernelSheetRefused | — |
 | KernelDrawSheetOutput | composition via `values` | KernelDrawSheetValues | 1 |
@@ -1333,9 +1333,11 @@ A drawn sheet: the painted list and its annotation model; or a refused one: the 
 
 In diagram 12.
 
+A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
+
 No fields of its own.
 
-### `KernelSheetDrawn`
+### `KernelDrawSheetValues.1`
 
 In diagram 12.
 

@@ -8,8 +8,10 @@ segments (ADR-0029 decision 4; design-v8.7 §10 Part sheets; ported from
 placer on each candidate.
 
 Each extension line leaves its feature with a 1 mm gap, square to the dimension line, runs across the painted
-dimension line, ends 2 mm past it, and doesn't lie on the part outline. A frame on a surface ends its own leader on
-the surface's edge, never inside a hole. Each gap and overshoot is held to ±0.1 mm."""
+dimension line, ends 2 mm past it, and doesn't lie on the part outline. The lines checked are the painted ones that
+the dimension owns; the placed record says only where its features are. A frame on a surface ends its own leader on
+the surface's edge, never inside a hole. A diameter's or a radius's leader ends on the feature's circle where the
+view draws an edge of it. Each gap and overshoot is held to ±0.1 mm."""
 
 from __future__ import annotations
 
@@ -84,19 +86,55 @@ def _one_line(name: str, fp: FeaturePoint, extension: Segment, level: Segment, v
     return findings
 
 
-def extension_findings(dimension: PlacedDimension, view: View) -> list[Finding]:
-    """The findings of one linear dimension's extension lines against its painted dimension line."""
+def owned(painted: Sequence[Primitive], owner: str, role: str) -> list[Line]:
+    return [p for p in painted if isinstance(p, Line) and p.role == role and p.owner == owner]
+
+
+def _paired(points: Sequence[FeaturePoint], lines: Sequence[Line]) -> list[tuple[FeaturePoint, Line]]:
+    """Each feature point with the painted extension line that starts nearest it, each line taken once."""
+    left, pairs = list(lines), []
+    for fp in points:
+        nearest = min(left, key=lambda each: abs((each.segment.a - fp.point).length() - fp.radius))
+        left.remove(nearest)
+        pairs.append((fp, nearest))
+    return pairs
+
+
+def extension_findings(dimension: PlacedDimension, view: View, painted: Sequence[Primitive]) -> list[Finding]:
+    """The findings of one linear dimension's painted extension lines against its painted dimension line. A
+    dimension with no painted dimension line has none here: the reconciliation finds it missing."""
     name = f"dimension {dimension.id}"
-    if dimension.dimension_line is None:
+    levels = owned(painted, dimension.id, "dimension")
+    if dimension.dimension_line is None or len(levels) != 1:
         return []
-    if len(dimension.extension_lines) != 2:
-        return [Finding("extension.detached", f"{name}: expected 2 extension lines")]
-    level = dimension.dimension_line.segment
+    lines = owned(painted, dimension.id, "extension")
+    if len(lines) != len(dimension.feature_points):
+        return [
+            Finding("extension.detached", f"{name}: expected {len(dimension.feature_points)} extension lines")
+        ]
+    level = levels[0].segment
     return [
         f
-        for fp, extension in zip(dimension.feature_points, dimension.extension_lines, strict=True)
+        for fp, extension in _paired(dimension.feature_points, lines)
         for f in _one_line(name, fp, extension.segment, level, view)
     ]
+
+
+def on_drawn_edge(point: Point, view: View) -> bool:
+    """Whether ``point`` lies on a visible edge the view draws."""
+    return any(distance_to_segment(point, s) <= ON_GEOMETRY_MM for s in view.visible)
+
+
+def leader_tip(
+    painted: Sequence[Primitive], owner: str, centre: Point, radius: float, view: View
+) -> Point | None:
+    """Where the owner's painted leader ends on the circle of ``radius`` about ``centre`` and on an edge the view
+    draws there, or None when it ends on no such point."""
+    for segment in leaders(painted, owner):
+        for end in (segment.a, segment.b):
+            if abs((end - centre).length() - radius) <= ON_GEOMETRY_MM and on_drawn_edge(end, view):
+                return end
+    return None
 
 
 def leaders(painted: Sequence[Primitive], owner: str) -> list[Segment]:

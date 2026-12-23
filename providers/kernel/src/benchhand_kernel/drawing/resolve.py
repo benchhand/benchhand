@@ -5,9 +5,13 @@
 """Resolve: each ``[drawing]`` feature id to the faces of the part's STEP that hold that id's witness points in
 ``features.json`` (design-v8.7 §10 Part sheets, Draw; §2 Features). The spike's hand-written feature table isn't
 ported: a plane feature is the plane faces its witnesses lie on, and an axis feature the cylinder face its witnesses
-lie on, both measured on the STEP, never on the hook's numbers. An id that ``features.json`` lacks, or whose witnesses
-lie on no face of the STEP, is refused with ``drawing.feature_unknown``; faces that aren't one plane or one cylinder
-are refused with ``drawing.unsupported``."""
+lie on, both measured on the STEP, never on the hook's numbers.
+
+Every witness must hold on its own: its point lies on exactly one face of the STEP whose surface is the patch's
+support type and whose outward normal there is the patch's normal. One witness that doesn't, beside others that do,
+refuses the whole feature, so a stale witness never hides behind a current one. An id that ``features.json`` lacks,
+or with a witness that matches no face, is refused with ``drawing.feature_unknown``; a witness on a surface other than
+a plane or a cylinder, or faces that aren't one plane or one cylinder, with ``drawing.unsupported``."""
 
 from __future__ import annotations
 
@@ -34,13 +38,40 @@ def _vector(v: bd.Vector) -> Vector:
     return (round(v.X, 9) + 0.0, round(v.Y, 9) + 0.0, round(v.Z, 9) + 0.0)
 
 
-def _faces(shape: bd.Shape, points: Sequence[Sequence[float]]) -> list[bd.Face]:
-    """The faces of ``shape`` that hold any of ``points``, each once, in the shape's face order."""
-    found: list[bd.Face] = []
-    for face in shape.faces():
-        if any(face.distance_to(bd.Vector(*point)) <= WITNESS_MM for point in points):
-            found.append(face)
-    return found
+SUPPORTS = {"plane": bd.GeomType.PLANE, "cylinder": bd.GeomType.CYLINDER}
+NORMAL_COSINE = 1 - 1e-6
+"""How near the face's outward normal at a witness point must be to the patch's normal: within about 0.08 degrees."""
+
+
+def _matches(face: bd.Face, kind: bd.GeomType, point: bd.Vector, normal: bd.Vector) -> bool:
+    if face.geom_type != kind or face.distance_to(point) > WITNESS_MM:
+        return False
+    return face.normal_at(point).dot(normal) >= NORMAL_COSINE
+
+
+def _faces(name: str, faces: list[bd.Face], patches: Sequence[Mapping[str, Any]]) -> list[bd.Face]:
+    """The face each patch names, each once, in the shape's face order. ``_Unresolved`` names the first patch that
+    matches no face, or more than one."""
+    held: set[int] = set()
+    for index, patch in enumerate(patches):
+        support = patch["support_type"]
+        kind = SUPPORTS.get(support)
+        if kind is None:
+            raise _Unresolved(
+                UNSUPPORTED,
+                f"feature {name}: patch {index} is on a {support}; the sheet draws planes and cylinders",
+            )
+        point, normal = bd.Vector(*patch["point_mm"]), bd.Vector(*patch["normal"])
+        on = [number for number, face in enumerate(faces) if _matches(face, kind, point, normal)]
+        if len(on) != 1:
+            found = "no" if not on else f"{len(on)}"
+            message = (
+                f"feature {name}: patch {index} matches {found} {support} face of the part's STEP at its witness "
+                "point with its normal"
+            )
+            raise _Unresolved(FEATURE_UNKNOWN, message)
+        held.add(on[0])
+    return [faces[number] for number in sorted(held)]
 
 
 def _plane(name: str, faces: list[bd.Face]) -> PlaneFeature:
@@ -83,22 +114,16 @@ def _axis(name: str, faces: list[bd.Face]) -> AxisFeature:
     return AxisFeature(name, start, _vector(direction), round(face.radius, 9), (start, end))
 
 
-def _feature(shape: bd.Shape, name: str, entry: Mapping[str, Any] | None) -> Feature:
+def _feature(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> Feature:
     if entry is None:
         raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
-    points = [patch["point_mm"] for patch in entry["locator"]["patches"]]
-    faces = _faces(shape, points)
-    if not faces:
-        raise _Unresolved(
-            FEATURE_UNKNOWN, f"feature {name}: no face of the part's STEP holds its witness points"
-        )
-    kinds = {face.geom_type for face in faces}
+    held = _faces(name, faces, entry["locator"]["patches"])
+    kinds = {face.geom_type for face in held}
     if kinds == {bd.GeomType.PLANE}:
-        return _plane(name, faces)
+        return _plane(name, held)
     if kinds == {bd.GeomType.CYLINDER}:
-        return _axis(name, faces)
-    held = ", ".join(sorted(kind.name.lower() for kind in kinds))
-    raise _Unresolved(UNSUPPORTED, f"feature {name}: the sheet draws plane and cylinder features, not {held}")
+        return _axis(name, held)
+    raise _Unresolved(UNSUPPORTED, f"feature {name}: its witnesses lie on a plane and a cylinder")
 
 
 def resolve_features(shape: bd.Shape, features: Mapping[str, Any], ids: set[str]) -> dict[str, Feature]:
@@ -106,9 +131,10 @@ def resolve_features(shape: bd.Shape, features: Mapping[str, Any], ids: set[str]
     feature id. ``DrawingRefused`` lists every id that can't be."""
     resolved: dict[str, Feature] = {}
     findings: list[Finding] = []
+    faces = list(shape.faces())
     for name in sorted(ids):
         try:
-            resolved[name] = _feature(shape, name, features.get(name))
+            resolved[name] = _feature(faces, name, features.get(name))
         except _Unresolved as failure:
             findings.append(Finding(failure.code, str(failure)))
     if findings:

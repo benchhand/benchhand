@@ -74,7 +74,7 @@ def _box(box: Box) -> dict[str, float]:
     return {"x0": _n(box.x0), "y0": _n(box.y0), "x1": _n(box.x1), "y1": _n(box.y1)}
 
 
-def _item(p: Primitive) -> dict[str, Any]:
+def item(p: Primitive) -> dict[str, Any]:
     head = {"role": p.role, "owner": p.owner}
     if isinstance(p, Line):
         item = {"kind": "line", **head, "a": _xy(p.segment.a), "b": _xy(p.segment.b), "width_mm": _n(p.width)}
@@ -131,5 +131,5 @@ def painted_list(sheet: Sheet) -> dict[str, Any]:
         "font": FONT,
         "fields": [{"key": f.key, "label": f.label, "value": f.value} for f in sheet.fields],
         "views": [_view(view) for view in sheet.views.values()],
-        "items": [_item(p) for p in sheet.annotations + sheet.furniture],
+        "items": [item(p) for p in sheet.annotations + sheet.furniture],
     }
