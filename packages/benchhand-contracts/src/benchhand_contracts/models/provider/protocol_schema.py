@@ -2851,8 +2851,8 @@ class KernelInspectOutput(
         | KernelWallThicknessOutput
         | KernelStepQueryOutput
         | KernelDiffOutput
-        | KernelDrawSheetOutput
         | KernelQueryInvalidOutput
+        | KernelDrawSheetOutput
     ]
 ):
     root: (
@@ -2864,8 +2864,8 @@ class KernelInspectOutput(
         | KernelWallThicknessOutput
         | KernelStepQueryOutput
         | KernelDiffOutput
-        | KernelDrawSheetOutput
         | KernelQueryInvalidOutput
+        | KernelDrawSheetOutput
     )
     """
     What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)

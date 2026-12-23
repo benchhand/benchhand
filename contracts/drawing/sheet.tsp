@@ -298,4 +298,10 @@ model SheetFinding {
     ],
   }
 );
-@@example(SheetFinding, #{ code: "drawing.sheet_too_small", message: "no sheet of A4 holds the views and annotations (180 x 150 mm)" });
+@@example(
+  SheetFinding,
+  #{
+    code: "drawing.sheet_too_small",
+    message: "no sheet of A4 holds the views and annotations (180 x 150 mm)",
+  }
+);

@@ -105,10 +105,10 @@ Relationships in diagram 4:
 | KernelDiffOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelDiffOutput | association via `rows` | DiffRow (model/diff) | 1..10000 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelDiffOutput | — |
-| KernelInspectOutput | inheritance (the source is the parent) | KernelDrawSheetOutput | — |
 | KernelQueryInvalidOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelQueryInvalidOutput | composition via `invalid` | KernelQueryInvalidOutput.invalid | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelQueryInvalidOutput | — |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelDrawSheetOutput | — |
 
 ### 5. `CadAppDocumentExportInput`
 

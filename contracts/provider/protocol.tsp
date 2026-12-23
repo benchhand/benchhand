@@ -931,8 +931,8 @@ union KernelInspectOutput {
   KernelWallThicknessOutput,
   KernelStepQueryOutput,
   KernelDiffOutput,
-  KernelDrawSheetOutput,
   KernelQueryInvalidOutput,
+  KernelDrawSheetOutput,
 }
 
 /** Axis-aligned bounds, in mm */

@@ -3471,10 +3471,10 @@
           "$ref": "#/$defs/KernelDiffOutput"
         },
         {
-          "$ref": "#/$defs/KernelDrawSheetOutput"
+          "$ref": "#/$defs/KernelQueryInvalidOutput"
         },
         {
-          "$ref": "#/$defs/KernelQueryInvalidOutput"
+          "$ref": "#/$defs/KernelDrawSheetOutput"
         }
       ]
     },

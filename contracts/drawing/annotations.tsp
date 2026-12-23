@@ -42,7 +42,13 @@ model DrawingAnnotations {
 
 model AnnotationDimension {
   id: Drawing.Sheet.SheetSlug;
-  operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter";
+  operation:
+    | "plane_separation"
+    | "thickness"
+    | "width"
+    | "length"
+    | "axis_distance"
+    | "diameter";
 
   @minItems(1)
   @maxItems(2)

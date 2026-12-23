@@ -245,8 +245,8 @@ export type KernelInspectOutput =
   | KernelWallThicknessOutput
   | KernelStepQueryOutput
   | KernelDiffOutput
-  | KernelDrawSheetOutput
-  | KernelQueryInvalidOutput;
+  | KernelQueryInvalidOutput
+  | KernelDrawSheetOutput;
 /**
  * Whether a part's sampled thickness is a measurement: sampled when every face of the part belongs to a valid closed solid and has a sample point, and at least 95 % of the rays hit an opposite face; indeterminate otherwise. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14)
  */
@@ -255,6 +255,15 @@ export type KernelWallThicknessStatus = "sampled" | "indeterminate";
  * The answer to the query's select: the face count, the bounds, or the distance
  */
 export type KernelStepQueryValues = KernelStepFacesValue | KernelStepBoundsValue | KernelStepDistanceValue;
+/**
+ * The code of an inspection the provider refused
+ */
+export type KernelRefusalCode =
+  | "kernel.query_invalid"
+  | "kernel.input_missing"
+  | "kernel.input_unreadable"
+  | "kernel.input_too_large"
+  | "kernel.geometry_mismatch";
 export type KernelDrawSheetValues = KernelSheetDrawn | KernelSheetRefused;
 /**
  * From the part toward the viewer, a unit vector in the coordinates of the part's STEP
@@ -280,15 +289,6 @@ export type SheetVec31 = [number, number, number];
  * via the `definition` "SheetPoint".
  */
 export type SheetPoint = [number, number];
-/**
- * The code of an inspection the provider refused
- */
-export type KernelRefusalCode =
-  | "kernel.query_invalid"
-  | "kernel.input_missing"
-  | "kernel.input_unreadable"
-  | "kernel.input_too_large"
-  | "kernel.geometry_mismatch";
 /**
  * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
  */
@@ -1845,6 +1845,26 @@ export interface DiffErrorRow {
   message: string;
 }
 /**
+ * An inspection the provider refused: one finding, and no value. kernel.query_invalid for a malformed query (FR-035), and kernel.input_missing, kernel.input_unreadable, kernel.input_too_large or kernel.geometry_mismatch for an input file it couldn't use (FR-070)
+ */
+export interface KernelQueryInvalidOutput {
+  operation:
+    | "measure"
+    | "section"
+    | "mass_props"
+    | "interference"
+    | "inspect"
+    | "wall_thickness"
+    | "step_query"
+    | "diff"
+    | "draw_sheet";
+  kernel: KernelIdentity;
+  invalid: {
+    code: KernelRefusalCode;
+    message: KernelText;
+  };
+}
+/**
  * A drawn sheet: the painted list and its annotation model; or a refused one: the findings that refused it, at least one. A refused sheet is never painted (design-v8.7 §10 Part sheets)
  */
 export interface KernelDrawSheetOutput {
@@ -2451,26 +2471,6 @@ export interface KernelSheetRefused {
    * @maxItems 1000
    */
   findings: [SheetFinding, ...SheetFinding[]];
-}
-/**
- * An inspection the provider refused: one finding, and no value. kernel.query_invalid for a malformed query (FR-035), and kernel.input_missing, kernel.input_unreadable, kernel.input_too_large or kernel.geometry_mismatch for an input file it couldn't use (FR-070)
- */
-export interface KernelQueryInvalidOutput {
-  operation:
-    | "measure"
-    | "section"
-    | "mass_props"
-    | "interference"
-    | "inspect"
-    | "wall_thickness"
-    | "step_query"
-    | "diff"
-    | "draw_sheet";
-  kernel: KernelIdentity;
-  invalid: {
-    code: KernelRefusalCode;
-    message: KernelText;
-  };
 }
 /**
  * What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold

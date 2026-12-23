@@ -61,7 +61,11 @@ model ProjectProductDrawing {
     type: "detail",
     views: #[#{ id: "front", kind: "orthographic", normal_to: "front_face" }],
     dimensions: #[
-      #{ id: "width", operation: "width", features: #["front_face", "back_face"] }
+      #{
+        id: "width",
+        operation: "width",
+        features: #["front_face", "back_face"],
+      }
     ],
     sheet: #{ sizes: #["A4", "A3"], scale: "2:1" },
   }
