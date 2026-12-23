@@ -13,6 +13,7 @@ does. Stderr is counted and dropped."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import selectors
 import shutil
@@ -247,8 +248,10 @@ def _count_entries(chunk: bytes, into: _Output) -> None:
 def _end(process: subprocess.Popen[bytes], reader: threading.Thread) -> None:
     """Kill the probe's process group, so nothing it started outlives it, reap it, and close its pipes once the
     reader is done. POSIX keeps a group's id from reuse while any member lives, so the kill after the leader ended
-    reaches only the probe's own descendants. A reader still blocked (a process outside the group holds a pipe)
-    keeps its pipes; it is a daemon thread."""
+    reaches only the probe's own descendants. The caller waits at most ``_REAP_S`` for the leader and the reader;
+    a leader that hasn't ended by then (delayed in I/O after the kill) goes to a daemon thread that waits for it
+    without a bound, so it never stays a zombie, and that thread closes the pipes. A reader still blocked (a
+    process outside the group holds a pipe) keeps its pipes; it is a daemon thread."""
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
@@ -258,6 +261,21 @@ def _end(process: subprocess.Popen[bytes], reader: threading.Thread) -> None:
         process.wait(_REAP_S)
     except subprocess.TimeoutExpired:
         process.kill()
+        with contextlib.suppress(
+            RuntimeError
+        ):  # no thread to start: the kill stands, and the call must return
+            threading.Thread(target=_reap_late, args=(process, reader), daemon=True).start()
+        return
+    _close_when_read(process, reader)
+
+
+def _reap_late(process: subprocess.Popen[bytes], reader: threading.Thread) -> None:
+    """Reap a leader the caller stopped waiting for, then close the pipes as ``_end`` would have."""
+    process.wait()
+    _close_when_read(process, reader)
+
+
+def _close_when_read(process: subprocess.Popen[bytes], reader: threading.Thread) -> None:
     if reader.ident is not None:  # a reader that never started has nothing to join
         reader.join(_REAP_S)
     if not reader.is_alive():
