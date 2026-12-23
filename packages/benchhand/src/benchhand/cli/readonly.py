@@ -36,6 +36,7 @@ import typer
 from benchhand_contracts.models.tool import registry_schema
 from benchhand_contracts.models.tool.descriptor_schema import Access
 from benchhand_core.middleware import Surface, ToolRegistry
+from benchhand_core.middleware.parse import UNTERMINATED, outside_strings
 from benchhand_core.middleware.registry import REGISTRY_FILE
 
 from benchhand.cli.edge import Edge, JsonOption, LimitOption, ProjectOption
@@ -229,19 +230,10 @@ def is_one_value(text: str) -> bool:
     that isn't JSON passes, for the chain's strict parse to refuse. It stops ``text`` from closing the arguments
     object or adding a member to it."""
     depth = 0
-    in_string = False
-    escaped = -1  # the index of the character the last backslash in a string escapes
-    for match in _STRUCTURE.finditer(text):
-        at, char = match.start(), match.group()
-        if at == escaped:
-            continue
-        if in_string:
-            if char == "\\":
-                escaped = at + 1
-            in_string = char != '"'
-        elif char == '"':
-            in_string = True
-        elif char in "[{":
+    for char in outside_strings(text, _STRUCTURE):
+        if char == UNTERMINATED:
+            return False
+        if char in "[{":
             depth += 1
         elif char in "]}":
             depth -= 1
@@ -249,7 +241,7 @@ def is_one_value(text: str) -> bool:
                 return False
         elif char in ",:" and depth == 0:
             return False
-    return depth == 0 and not in_string
+    return depth == 0
 
 
 def _is_utf8(text: str) -> bool:

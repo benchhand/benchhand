@@ -17,6 +17,7 @@ from typing import Any
 
 from benchhand_contracts.models.tool.registry_schema import ToolRegistry
 from file_symbols import names_symbol
+from graph_cycles import find_cycles
 from md_anchors import section
 from reference_map.entries import load_map
 
@@ -103,25 +104,8 @@ def _all_items(catalogue: Catalogue) -> Iterator[tuple[str, dict[str, Any]]]:
 def _cycles(catalogue: Catalogue) -> Iterator[str]:
     """depends_on is a graph without cycles; each cycle is reported once, from its first capability."""
     edges = {item["id"]: item.get("depends_on", []) for item in catalogue.capabilities}
-    done: set[str] = set()
-    for start in edges:
-        path = _cycle_from(start, edges, [], done)
-        if path:
-            yield "depends_on has a cycle: " + " -> ".join(path)
-            done.update(path)
-
-
-def _cycle_from(node: str, edges: dict[str, list[str]], trail: list[str], done: set[str]) -> list[str]:
-    if node in trail:
-        return [*trail[trail.index(node) :], node]
-    if node in done or node not in edges:
-        return []
-    for target in edges[node]:
-        found = _cycle_from(target, edges, [*trail, node], done)
-        if found:
-            return found
-    done.add(node)
-    return []
+    for path in find_cycles(edges):
+        yield "depends_on has a cycle: " + " -> ".join(path)
 
 
 def _tool_reasons(catalogue: Catalogue) -> Iterator[str]:
