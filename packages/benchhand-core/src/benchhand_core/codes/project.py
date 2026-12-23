@@ -12,7 +12,7 @@ CODES: Mapping[str, str] = {
     "git.enclosing_repo": "the git repository that holds the project folder has its root above it, and this worktree hasn't adopted it yet; project.open with adopt_repository confirms it",
     "git.sparse_checkout": "sparse checkout keeps some of the project folder's tracked paths out of the worktree, so nothing is opened",
     "git.unsupported_repo": "the git repository that holds the project folder is bare, or one libgit2 can't open, such as one with reftable refs, so nothing is opened",
-    "project.changed": "benchhand.toml's project id changed while the open waited for the project's lock, so nothing more was written",
+    "project.changed": "benchhand.toml's project id isn't the one the project was opened with, changed while an open waited for its lock or since a handle opened it, so nothing more was written",
     "project.folder_missing": "the project folder doesn't exist or isn't a folder",
     "project.location_ambiguous": "benchhand.toml is missing or names no project id, and more than one of this worktree's location refs names the folder, so which project to recover is unknown, and nothing is written",
     "project.location_invalid": "this worktree's location ref of the project names no location record, or the folder's path can't be recorded as one",
@@ -22,6 +22,6 @@ CODES: Mapping[str, str] = {
     "project.old_layout": "the folder holds the prototype's layout, design/ or .benchhand/sealed/, which benchhand no longer opens, so nothing is written",
     "project.pending_recovery": "benchhand.toml is missing while this worktree's location ref names the folder: init is refused, and an open goes on only once a recovered write put the file back",
     "project.session_bound": "the session keeps its project, so another folder isn't opened in it",
-    "project.stale_open": "the folder an open project was opened in now holds another worktree or project, or moved in its worktree, so a draft wrote nothing; the project is opened again",
+    "project.stale_open": "the folder an open project was opened in now holds another worktree or project, or moved in its worktree, such as after git worktree move and a new worktree at the old path, so a draft or a save wrote nothing; open the project again",
     "project.worktree_id_invalid": "the worktree's id file holds no worktree id",
 }

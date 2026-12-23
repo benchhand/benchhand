@@ -305,10 +305,14 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`store/machine-snapshot`](store/machine-snapshot.md) |
 | [`store/manifest`](store/manifest.md) |
 | [`store/one-path-plan`](store/one-path-plan.md) |
+| [`store/pending-save`](store/pending-save.md) |
 | [`store/recovered`](store/recovered.md) |
 | [`store/result`](store/result.md) |
+| [`store/save-result`](store/save-result.md) |
 | [`store/slot-check`](store/slot-check.md) |
 | [`store/slot`](store/slot.md) |
+| [`store/tag-message`](store/tag-message.md) |
+| [`store/tombstone`](store/tombstone.md) |
 
 ### `tool`
 

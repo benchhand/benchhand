@@ -80,6 +80,7 @@ from benchhand_contracts.models.store.slot_schema import SlotRecord
 from benchhand_core.project.faults import fault_hook, fault_point
 from benchhand_core.project.onepath import goal_kept
 from benchhand_core.project.pause import pause
+from benchhand_core.project.pending_save import settle_pending
 from benchhand_core.project.plan_records import (
     PLAN_TOO_LARGE,
     RECORD_INVALID,
@@ -227,6 +228,9 @@ def begin_plan(site: PlanSite, plan: Plan) -> Replayed | Finding:
     call is ``write.interrupted``, and nothing is written."""
     try:
         with _locked(site):
+            settled = settle_pending(site)
+            if isinstance(settled, Finding):
+                return settled
             pause("plan.begin")
             stored = read_result(site, plan.op_id)
             if stored is not None:
@@ -280,7 +284,8 @@ def replay(site: PlanSite, direction: str) -> Replayed | Finding:
         raise ValueError(f"a plan replays as {RESUME} or {ABORT}, not {direction!r}")
     try:
         with _locked(site):
-            return _replay(site, direction)
+            settled = settle_pending(site)
+            return settled if isinstance(settled, Finding) else _replay(site, direction)
     except StorageBusyError as busy:
         return busy.finding()
 

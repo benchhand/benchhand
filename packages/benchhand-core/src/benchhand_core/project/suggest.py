@@ -129,6 +129,7 @@ __all__ = [
     "chosen_bump",
     "diff_entities",
     "manifest_bump",
+    "semver_core",
     "suggest",
     "version_order",
 ]
@@ -1132,6 +1133,12 @@ def _file(reasons: _Reasons, touched: _Touched, path: str) -> None:
         reasons.add(_RULES, path)
     else:
         reasons.add(_FILE, path)
+
+
+def semver_core(version: str) -> tuple[int, int, int] | None:
+    """The (major, minor, patch) of ``version``, or None when it isn't a valid semver of at most ``VERSION_CAP``
+    characters: the one version parser of the suggester, the save and the tag reader."""
+    return _core(version)
 
 
 def _core(version: str) -> tuple[int, int, int] | None:

@@ -1,0 +1,362 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A project's versions as its tags hold them (design-v8.7 §§3, 4; bead bhn-gp6tx.9).
+
+- **Under the prefix.** A version tag is ``refs/tags/<pfx><semver>``: a name under the project's ``[git]
+  tag_prefix`` whose rest is a semver. Any other tag, ``release/<pfx><semver>`` included, is no version.
+- **Own or foreign.** A tag under the prefix is this project's when the commit it peels to holds a manifest at
+  ``<project>/.benchhand/version/manifest.json`` whose ``project_id`` is this project's. Any other one is foreign:
+  its target has no manifest, or the manifest names another project. A foreign tag stops a save before its commit
+  point with ``git.tag_prefix_conflict``, so a second project in the repository must take a prefix of its own.
+- **Overlapping prefixes** (:func:`overlapping`). Tags are one namespace for every project of the repository, so a
+  new tag also conflicts with another project's tag that shares any version prefix with it: ``v10.1.0`` under
+  ``v1`` is ``10.1.0`` under ``v``. The save checks it when it names the tag, and again under the repository's tag
+  publication lock just before it creates the tag.
+- **Another folder.** A tag whose message names this project and whose version holds no manifest in the
+  project's folder now was saved from another folder of the project (:class:`ElsewhereTag`). A save doesn't follow
+  a renamed folder yet, so it refuses rather than start a new version line beside it.
+- **The op_id and the fixed prefix** (:func:`saved_versions`). The annotated tag object's message is the
+  ``store/tag-message`` JSON, whose ``op_id`` answers a retried save (§5 Named save, step 1). Every tag of the
+  repository is read for it, whatever the prefix is now: a tag whose message names this project and whose commit
+  holds this project's manifest of the version its name ends in is one this project's saves wrote, so an edit of
+  ``[git] tag_prefix`` never hides a version from its retry. The part of such a name before the version is the
+  project's prefix, fixed after its first version (§4).
+- **Previous.** The mainline version the next save follows is the highest of this project's versions that carries
+  no pre-release suffix; in v1 a detached save goes on the mainline too.
+
+Every read is bounded: a tag object or a manifest past its cap is read before its bytes are, by its header, and one
+past its cap or that isn't what a save writes is read as damaged, never as the source it should have held. Only
+lightweight facts of each tag are kept: each manifest is judged and dropped, and only the baseline of the version a
+save follows is read whole. The entity documents of one version are capped in number and in bytes, and the save
+writes none past either cap (:data:`DOCUMENTS_BYTES_CAP`). A version is parsed by the suggester's parser, which
+checks its length first. The ``<P>/deleted/`` tombstones are read by :mod:`~benchhand_core.project.tombstones`.
+The ``<P>/retired/`` tag objects and the remote tags of the last fetch (M6) aren't written by anything yet; their
+producers must add their reads to the taken-name check before they are enabled."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Collection, Iterator
+from dataclasses import dataclass
+from typing import Any
+
+import pygit2
+from benchhand_contracts.models.store.manifest_schema import LineEdge, VersionManifest
+from benchhand_contracts.models.store.tag_message_schema import VersionTagMessage
+from benchhand_contracts.validation import violations
+
+from benchhand_core.project.manifest import ENTITIES_DIR, MANIFEST_FILE, PreviousVersion
+from benchhand_core.project.refs import TAG_MESSAGE_CAP, TAG_OBJECT_CAP
+from benchhand_core.project.suggest import DOCUMENT_CAP_BYTES, Baseline, semver_core
+
+__all__ = [
+    "DOCUMENTS_BYTES_CAP",
+    "DOCUMENTS_CAP",
+    "MANIFEST_CAP",
+    "TAGS",
+    "TAG_MESSAGE_CAP",
+    "TAG_OBJECT_CAP",
+    "ElsewhereTag",
+    "ProjectVersions",
+    "SavedVersions",
+    "VersionTag",
+    "baseline_of",
+    "object_header",
+    "overlapping",
+    "project_versions",
+    "read_manifest",
+    "saved_versions",
+    "semver_core",
+    "tree_prefix",
+]
+
+TAGS = "refs/tags/"
+_MANIFEST_SCHEMA = "https://benchhand.dev/contracts/store/manifest.schema.json"
+_TAG_MESSAGE_SCHEMA = "https://benchhand.dev/contracts/store/tag-message.schema.json"
+MANIFEST_CAP = 16 * 1024 * 1024
+"""Bytes of a manifest read, and written: it lists every source file's sha256."""
+DOCUMENTS_CAP = 100_000
+"""Entity documents read from one version's tree, and written to one."""
+DOCUMENTS_BYTES_CAP = 256 * 1024 * 1024
+"""Bytes of all entity documents read from one version's tree, and written to one."""
+
+
+def object_header(repo: pygit2.Repository, oid: object) -> tuple[pygit2.enums.ObjectType | None, int]:
+    """The type and size of the object ``oid``, read from its header without its bytes; ``(None, 0)`` when the
+    repository doesn't hold it."""
+    if not isinstance(oid, pygit2.Oid):
+        return None, 0
+    try:
+        kind, size = repo.odb.read_header(oid)
+    except (KeyError, pygit2.GitError):
+        return None, 0
+    return kind, size
+
+
+def tree_prefix(project_path: str) -> str:
+    """The project folder's path in a version tree, with a trailing ``/``, or ``""`` at the root."""
+    return "" if project_path == "." else f"{project_path}/"
+
+
+@dataclass(frozen=True)
+class VersionTag:
+    """One tag under the prefix, as lightweight facts: its name and version, the object its ref names (a tag
+    object, or a commit for a lightweight tag), the commit it peels to, its tag message when it is one a save
+    writes, whether its manifest is one a save writes for this project (``owned``), and whether it names this
+    project and isn't what a save writes (``damaged``). No manifest is kept: :func:`baseline_of` reads the one of
+    the version a save follows."""
+
+    name: str
+    version: str
+    target: pygit2.Oid
+    commit: pygit2.Oid | None
+    message: VersionTagMessage | None
+    owned: bool
+    damaged: bool = False
+
+
+@dataclass(frozen=True)
+class ProjectVersions:
+    """The tags under a prefix: this project's own, and the foreign ones."""
+
+    own: tuple[VersionTag, ...]
+    foreign: tuple[VersionTag, ...]
+
+    def previous(self) -> VersionTag | None:
+        """The highest of this project's mainline versions, or None before its first."""
+        mainline = [tag for tag in self.own if "-" not in tag.version]
+        return max(mainline, key=lambda tag: semver_core(tag.version) or (-1, -1, -1), default=None)
+
+
+def project_versions(
+    repo: pygit2.Repository, prefix: str, project_id: str, project_path: str
+) -> ProjectVersions:
+    """Every tag under ``prefix``, judged against the project ``project_id`` at ``project_path``."""
+    own: list[VersionTag] = []
+    foreign: list[VersionTag] = []
+    for name in _tag_names(repo, prefix):
+        tag = _read_tag(repo, name, prefix, project_id, project_path)
+        (own if tag.owned or tag.damaged else foreign).append(tag)
+    return ProjectVersions(tuple(own), tuple(foreign))
+
+
+@dataclass(frozen=True)
+class ElsewhereTag:
+    """A tag whose message names this project and whose version holds no manifest in the project's folder now:
+    a version saved from another folder of the project, which a save doesn't follow yet."""
+
+    name: str
+    target: pygit2.Oid
+    op_id: str
+
+
+@dataclass(frozen=True)
+class SavedVersions:
+    """The tags this project's saves wrote, under any prefix, the prefixes they hold, and the tags of this project
+    saved from another folder."""
+
+    tags: tuple[VersionTag, ...]
+    elsewhere: tuple[ElsewhereTag, ...] = ()
+
+    def with_op_id(self, op_id: str) -> VersionTag | None:
+        """This project's version whose tag carries ``op_id``."""
+        return next((tag for tag in self.tags if tag.message and tag.message.op_id == op_id), None)
+
+    @property
+    def prefixes(self) -> frozenset[str]:
+        """The tag prefixes of this project's versions: one once it has a version, since the prefix is fixed."""
+        return frozenset(tag.name[: len(tag.name) - len(tag.version)] for tag in self.tags)
+
+
+def saved_versions(repo: pygit2.Repository, project_id: str, project_path: str) -> SavedVersions:
+    """Every tag of the repository that a save of the project ``project_id`` wrote: an annotated tag whose message
+    names the project, peeling to a commit that holds the project's manifest of the version the tag's name ends in.
+    The prefix doesn't matter, so neither does an edit of it. A tag whose message names the project and whose
+    commit holds no manifest at ``project_path`` is one saved from another folder (:class:`ElsewhereTag`). Each
+    manifest is read, judged and dropped in turn."""
+    found: list[VersionTag] = []
+    elsewhere: list[ElsewhereTag] = []
+    for ref in repo.references.iterator(pygit2.enums.ReferenceFilter.TAGS):
+        name = ref.name.removeprefix(TAGS)
+        target = ref.resolve().target
+        assert isinstance(target, pygit2.Oid)  # a resolved ref names an object
+        message = None if "/" in name else _tag_message(repo, target)
+        if message is None or message.project_id != project_id:
+            continue
+        commit = _peeled(repo, target)
+        document = None if commit is None else _manifest_document(repo, commit, project_path)
+        if document is _MISSING:
+            elsewhere.append(ElsewhereTag(name, target, message.op_id))
+            continue
+        manifest = _valid_manifest(document)
+        if manifest is None or manifest.project_id != project_id or not name.endswith(manifest.version):
+            continue
+        found.append(VersionTag(name, manifest.version, target, commit, message, owned=True))
+    return SavedVersions(tuple(found), tuple(elsewhere))
+
+
+def overlapping(repo: pygit2.Repository, tag: str, own: Collection[str]) -> str | None:
+    """A tag of the repository, other than ``tag`` and those in ``own``, that shares a version prefix with ``tag``:
+    for some split of ``tag`` into a prefix and a semver, the other tag is that prefix and a semver too. Prefixes
+    that overlap, such as ``v`` and ``v1`` (``v10.1.0`` is ``v`` and ``10.1.0``), would each read the other
+    project's tags as their own line, so the first such tag is a conflict; None when there is none."""
+    for cut in range(len(tag)):
+        if semver_core(tag[cut:]) is None:
+            continue
+        for name in _tag_names(repo, tag[:cut]):
+            if name != tag and name not in own:
+                return name
+    return None
+
+
+def _tag_names(repo: pygit2.Repository, prefix: str) -> Iterator[str]:
+    for ref in repo.references.iterator(pygit2.enums.ReferenceFilter.TAGS):
+        name = ref.name.removeprefix(TAGS)
+        if name.startswith(prefix) and semver_core(name[len(prefix) :]) is not None:
+            yield name
+
+
+def _read_tag(
+    repo: pygit2.Repository, name: str, prefix: str, project_id: str, project_path: str
+) -> VersionTag:
+    target = repo.references[f"{TAGS}{name}"].resolve().target
+    assert isinstance(target, pygit2.Oid)  # a resolved ref names an object
+    message = _tag_message(repo, target)
+    commit = _peeled(repo, target)
+    document = None if commit is None else _manifest_document(repo, commit, project_path)
+    owned, damaged = _judged(document, project_id)
+    return VersionTag(name, name[len(prefix) :], target, commit, message, owned, damaged)
+
+
+def _peeled(repo: pygit2.Repository, target: pygit2.Oid) -> pygit2.Oid | None:
+    """The commit the object ``target`` is, or that the tag object ``target`` names; None for anything else. A tag
+    object past :data:`TAG_OBJECT_CAP` is judged by its header and never read."""
+    kind, size = object_header(repo, target)
+    found: object = target
+    if kind == pygit2.enums.ObjectType.TAG:
+        tag = repo.get(target) if size <= TAG_OBJECT_CAP else None
+        found = tag.target if isinstance(tag, pygit2.Tag) else None
+        kind, _ = object_header(repo, found)
+    return found if kind == pygit2.enums.ObjectType.COMMIT and isinstance(found, pygit2.Oid) else None
+
+
+def _tag_message(repo: pygit2.Repository, target: pygit2.Oid) -> VersionTagMessage | None:
+    """The ``store/tag-message`` of the annotated tag object ``target``, or None: a tag object past its cap is
+    judged by its header and never read."""
+    kind, size = object_header(repo, target)
+    if kind != pygit2.enums.ObjectType.TAG or size > TAG_OBJECT_CAP:
+        return None
+    tag = repo.get(target)
+    raw = (tag.raw_message or b"") if isinstance(tag, pygit2.Tag) else b""
+    if len(raw) > TAG_MESSAGE_CAP:
+        return None
+    document = _json(raw)
+    if not isinstance(document, dict) or violations(_TAG_MESSAGE_SCHEMA, document):
+        return None
+    return VersionTagMessage.model_validate(document)
+
+
+_MISSING = object()  # a version tree that holds no manifest at the project's folder
+
+
+def _manifest_document(repo: pygit2.Repository, commit: pygit2.Oid, project_path: str) -> Any:
+    """The JSON of the manifest that ``commit`` holds at ``project_path``, read bounded: ``_MISSING`` when there is
+    no entry there, ``{"oversized": True}`` past :data:`MANIFEST_CAP`, and None for one that isn't a JSON blob."""
+    tree = repo[commit].peel(pygit2.Tree)
+    try:
+        entry = tree[tree_prefix(project_path) + MANIFEST_FILE]
+    except KeyError:
+        return _MISSING
+    kind, size = object_header(repo, entry.id)
+    if kind != pygit2.enums.ObjectType.BLOB:
+        return None
+    if size > MANIFEST_CAP:
+        return {"oversized": True}
+    return _json(repo[entry.id].peel(pygit2.Blob).data)
+
+
+def read_manifest(repo: pygit2.Repository, commit: pygit2.Oid, project_path: str) -> VersionManifest | None:
+    """The manifest the version commit ``commit`` holds for the project at ``project_path``, when it is one a save
+    writes; None otherwise."""
+    return _valid_manifest(_manifest_document(repo, commit, project_path))
+
+
+def _valid_manifest(document: Any) -> VersionManifest | None:
+    if (
+        not isinstance(document, dict)
+        or document.get("oversized") is True
+        or violations(_MANIFEST_SCHEMA, document)
+    ):
+        return None
+    return VersionManifest.model_validate(document)
+
+
+def _judged(document: Any, project_id: str) -> tuple[bool, bool]:
+    """Whether ``document`` is a manifest a save wrote for ``project_id``, and whether it names this project and is
+    damaged."""
+    if not isinstance(document, dict):
+        return False, False
+    if document.get("oversized") is True:
+        return False, True
+    if document.get("project_id") != project_id:
+        return False, False
+    if violations(_MANIFEST_SCHEMA, document):
+        return False, True
+    return True, False
+
+
+def _json(data: bytes) -> Any:
+    try:
+        return json.loads(data)
+    except (ValueError, RecursionError):
+        return None
+
+
+def baseline_of(
+    repo: pygit2.Repository, tag: VersionTag, project_path: str
+) -> tuple[Baseline, PreviousVersion] | None:
+    """The suggester's baseline and the manifest's line edge of the version ``tag``, read bounded from its tree; None
+    when its tree isn't what a save writes."""
+    manifest = None if not tag.owned or tag.commit is None else read_manifest(repo, tag.commit, project_path)
+    if manifest is None or tag.commit is None:
+        return None
+    documents = _documents(repo, tag.commit, project_path)
+    if documents is None:
+        return None
+    edge = LineEdge(version=manifest.version, version_commit=str(tag.commit))
+    return Baseline.of(manifest, documents), PreviousVersion(edge, manifest.parts)
+
+
+def _documents(repo: pygit2.Repository, commit: pygit2.Oid, project_path: str) -> dict[str, bytes] | None:
+    tree = repo[commit].peel(pygit2.Tree)
+    try:
+        folder = tree[tree_prefix(project_path) + ENTITIES_DIR]
+    except KeyError:
+        return {}
+    if not isinstance(folder, pygit2.Tree):
+        return None
+    documents: dict[str, bytes] = {}
+    total = 0
+    for path, oid in _blobs(repo, folder, ENTITIES_DIR):
+        kind, size = object_header(repo, oid)
+        total += size
+        if (
+            len(documents) >= DOCUMENTS_CAP
+            or kind != pygit2.enums.ObjectType.BLOB
+            or size > DOCUMENT_CAP_BYTES
+            or total > DOCUMENTS_BYTES_CAP
+        ):
+            return None
+        documents[path] = repo[oid].peel(pygit2.Blob).data
+    return documents
+
+
+def _blobs(repo: pygit2.Repository, tree: pygit2.Tree, base: str) -> Iterator[tuple[str, pygit2.Oid]]:
+    for entry in tree:
+        path = f"{base}/{entry.name}"
+        if isinstance(entry, pygit2.Tree):
+            yield from _blobs(repo, entry, path)
+        else:
+            yield path, entry.id

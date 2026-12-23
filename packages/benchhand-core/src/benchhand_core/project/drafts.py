@@ -25,14 +25,16 @@ ref is written, so an :class:`~benchhand_core.project.open.Opened` kept across a
 drafts another worktree's files into its own head. A ``benchhand.toml`` that isn't TOML, or that names no project
 id, is no other project, and is drafted as it is.
 
-While ``<W>/intent`` exists, :func:`take_draft` refuses with the plan's ``write.interrupted`` and writes nothing
-(design-v8.7 §5 Write plans: every mutator, the autosaver included, refuses while an intent exists).
+Before it writes, :func:`take_draft` runs every mutator's admission (:mod:`~benchhand_core.project.admission`):
+while ``<W>/intent`` exists it refuses with the plan's ``write.interrupted`` and writes nothing (design-v8.7 §5
+Write plans: every mutator, the autosaver included, refuses while an intent exists), and a named save a crash
+interrupted is settled first (M2.8).
 
 Each :func:`take_draft` that reaches the capture, whether it drafts or skips, then runs
 :func:`~benchhand_core.project.retention.prune_drafts` over its own worktree's bucket under the same lock; a root
 it can't read adds its ``gc.root_unreadable`` to the findings, and the pass prunes no more drafts.
 
-The pending-save recovery every mutator runs first arrives with M2.8."""
+A named save's refusal drafts its capture through :func:`draft_captured`, under the locks and checks of the save."""
 
 from __future__ import annotations
 
@@ -46,9 +48,9 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from pygit2.enums import FileMode
 
+from benchhand_core.project.admission import admit
 from benchhand_core.project.capture import Captured, capture
-from benchhand_core.project.open import ROOT_PATH, Opened
-from benchhand_core.project.plan import interrupted
+from benchhand_core.project.open import ROOT_PATH, STALE_OPEN, Opened
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.refs import WorktreeState, create_ref, update_ref
 from benchhand_core.project.retention import draft_refs, prune_drafts
@@ -57,10 +59,9 @@ from benchhand_core.project.store import Store, find_store, location_ref, read_l
 from benchhand_core.project.ulid import is_project_id, new_ulid
 from benchhand_core.storage.lock import hold_store_lock
 
-__all__ = ["DRAFT_MESSAGE", "STALE_OPEN", "Drafted", "take_draft"]
+__all__ = ["DRAFT_MESSAGE", "STALE_OPEN", "Drafted", "captured_project_id", "draft_captured", "take_draft"]
 
 DRAFT_MESSAGE = "benchhand: draft\n"
-STALE_OPEN = "project.stale_open"
 _SIGNATURE = ("benchhand", "benchhand@localhost")  # when the repository's config names no user
 
 
@@ -89,14 +90,14 @@ def take_draft(opened: Opened) -> Drafted | Finding:
         store = _found_again(opened, found)
         if isinstance(store, Finding):
             return store
-        refused = interrupted(PlanSite(store, state, opened.folder, opened.project_path))
-        if refused is not None:
-            return refused
+        settled = admit(PlanSite(store, state, opened.folder, opened.project_path))
+        if isinstance(settled, Finding):
+            return settled
         drafted = _draft(store, state, opened)
         if isinstance(drafted, Finding):
             return drafted
         pruned = prune_drafts(store, opened.project_id, opened.worktree_id)
-    findings = drafted.findings if pruned.finding is None else (*drafted.findings, pruned.finding)
+    findings = (*settled, *drafted.findings, *(() if pruned.finding is None else (pruned.finding,)))
     return replace(drafted, findings=findings, pruned=pruned.names)
 
 
@@ -135,7 +136,7 @@ def _changed(store: Store, opened: Opened) -> Finding | None:
     return None
 
 
-def _named_project(repo: pygit2.Repository, captured: Captured, project_path: str) -> str | None:
+def captured_project_id(repo: pygit2.Repository, captured: Captured, project_path: str) -> str | None:
     """The project id the captured ``benchhand.toml`` names in ``[project] id``, read from its bytes on their own;
     None when it is absent, a link, not TOML, or names no project id."""
     file = captured.files.get(CONFIG_FILE if project_path == ROOT_PATH else f"{project_path}/{CONFIG_FILE}")
@@ -166,7 +167,7 @@ def _draft(store: Store, state: WorktreeState, opened: Opened) -> Drafted | Find
     captured = capture(store.repo, opened.folder, opened.project_path, None if head is None else head.tree)
     if isinstance(captured, Finding):
         return captured
-    if _named_project(store.repo, captured, opened.project_path) not in (None, opened.project_id):
+    if captured_project_id(store.repo, captured, opened.project_path) not in (None, opened.project_id):
         return _stale(opened, "now holds another project")
     tree = _tree(store.repo, captured)
     if head is not None and _unchanged(captured, tree, head):
@@ -175,13 +176,39 @@ def _draft(store: Store, state: WorktreeState, opened: Opened) -> Drafted | Find
     moved = _found_again(opened, store)
     if isinstance(moved, Finding):
         return moved
-    ref = f"{draft_refs(opened.project_id, opened.worktree_id)}{new_ulid()}"
+    _publish(store, state, head, draft, written)
+    return Drafted(draft, draft, captured.findings)
+
+
+def draft_captured(
+    store: Store, state: WorktreeState, head: pygit2.Commit | None, captured: Captured
+) -> Drafted:
+    """Commit the capture ``captured`` as a draft after H, ``head``, and move ``<W>/head`` to it; a capture whose
+    tree is H's is no draft. For a named save's refusal: the caller holds the project lock and has checked its
+    site and the captured project id."""
+    tree = _tree(store.repo, captured)
+    if head is not None and _unchanged(captured, tree, head):
+        return Drafted(None, head.id, captured.findings)
+    draft, written = _commit(store.repo, captured, tree)
+    _publish(store, state, head, draft, written)
+    return Drafted(draft, draft, captured.findings)
+
+
+def _publish(
+    store: Store,
+    state: WorktreeState,
+    head: pygit2.Commit | None,
+    draft: pygit2.Oid,
+    written: list[pygit2.Oid],
+) -> None:
+    """Create the draft's ref under ``<P>/drafts/<wtid>/``, then move ``<W>/head`` from H to it."""
+    head_ref = state.ref("head")
+    ref = f"{draft_refs(state.project_id, state.worktree_id)}{new_ulid()}"
     create_ref(store, ref, draft, written=written)
     if head is None:
         create_ref(store, head_ref, draft)
     else:
         update_ref(store, head_ref, head.id, draft)
-    return Drafted(draft, draft, captured.findings)
 
 
 def _unchanged(captured: Captured, tree: pygit2.Oid, head: pygit2.Commit) -> bool:

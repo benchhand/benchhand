@@ -26,6 +26,7 @@ for a capture that fails the preflight."""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import math
 import os
@@ -188,6 +189,12 @@ def _alias_finding(relative: str, named: str, first: str) -> Finding:
         f"{named} and {first} differ only in case or Unicode normalisation, so a case-insensitive volume "
         "would hold one of them, and no version can be saved",
     )
+
+
+def project_view(files: Mapping[str, bytes]) -> contextlib.AbstractContextManager[Path | Unrepresentable]:
+    """A private folder that holds exactly ``files``, the captured project files by project-relative path, for a
+    loader that reads a folder, such as the save checks and the machine view; removed afterwards."""
+    return _view(files)
 
 
 @contextmanager
@@ -512,4 +519,12 @@ def _line(root: Path, path: str, keys: KeyPath) -> int | None:
     return None if found is None else found.line + offset
 
 
-__all__ = ["KINDS", "Entities", "Entity", "Unrepresentable", "derive_entities", "is_project_file"]
+__all__ = [
+    "KINDS",
+    "Entities",
+    "Entity",
+    "Unrepresentable",
+    "derive_entities",
+    "is_project_file",
+    "project_view",
+]
