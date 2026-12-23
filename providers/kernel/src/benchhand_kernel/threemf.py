@@ -9,7 +9,8 @@ one part as a 3MF package:
 
 - three entries in a fixed order, ``[Content_Types].xml``, ``_rels/.rels`` and ``3D/3dmodel.model``, stored, dated
   1 January 1980 and written with fixed attributes, so two writes of one mesh are byte-identical (SC-005);
-- the 3MF core specification in millimetres, with one object and one build item and no extension;
+- the 3MF core specification in millimetres, with one object and one build item, placed by a transform when one is
+  given, and no extension;
 - every float with six decimals and no negative zero, which the schema's ``ST_Number`` takes, and no triangle that
   those six decimals flatten: a triangle whose written corners coincide or lie on one line is refused, so the mesh the
   export check reads back is the mesh that was checked;
@@ -49,6 +50,8 @@ MAX_PACKAGE_BYTES = 1 << 30
 """The most a package may unpack to when ``read`` opens it: 1 GiB, the bound on any one file a provider handles."""
 MAX_RESOURCE_ID = 2147483647
 """The largest resource id the schema's ``ST_ResourceID`` allows."""
+TRANSFORM_NUMBERS = 12
+"""The numbers of a build item's ``transform``: a 3 by 3 matrix, row by row, then the translation."""
 _DATE = (1980, 1, 1, 0, 0, 0)
 _UNIX_FILE_MODE = 0o644 << 16
 _COLOUR = re.compile(r"#[0-9A-Fa-f]{6}\Z")
@@ -155,13 +158,19 @@ def _checked_mesh(vertices: Sequence[Sequence[float]], triangles: Sequence[Seque
             )
 
 
-def _model_xml(
-    vertices: Sequence[Sequence[str]],
-    triangles: Sequence[Sequence[int]],
-    name: str,
-    material: str | None,
-    color: str | None,
-) -> str:
+@dataclass(frozen=True)
+class _Item:
+    """What ``dumps`` writes beside the mesh: the object's name, its material and colour, and the build item's
+    transform as written, or None."""
+
+    name: str
+    material: str | None
+    color: str | None
+    transform: str | None
+
+
+def _model_xml(vertices: Sequence[Sequence[str]], triangles: Sequence[Sequence[int]], item: _Item) -> str:
+    name, material, color = item.name, item.material, item.color
     object_id = 2 if color is not None else 1
     namespaces = f'xmlns="{CORE_NS}"' + (f' xmlns:benchhand="{BENCHHAND_NS}"' if material is not None else "")
     parts = [f'{_PREAMBLE}<model unit="millimeter" xml:lang="en-US" {namespaces}>']
@@ -180,8 +189,9 @@ def _model_xml(
     parts.extend(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in vertices)
     parts.append("</vertices><triangles>")
     parts.extend(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in triangles)
+    placed = f" transform={quoteattr(item.transform)}" if item.transform is not None else ""
     parts.append(
-        f'</triangles></mesh></object></resources><build><item objectid="{object_id}"/></build></model>'
+        f'</triangles></mesh></object></resources><build><item objectid="{object_id}"{placed}/></build></model>'
     )
     return "".join(parts)
 
@@ -201,20 +211,28 @@ def _relationships() -> str:
     )
 
 
-def dumps(
+def dumps(  # noqa: PLR0913 - keyword-only labels beside the mesh
     vertices: Sequence[Sequence[float]],
     triangles: Sequence[Sequence[int]],
     *,
     name: str,
     material: str | None = None,
     color: str | None = None,
+    transform: Sequence[float] | None = None,
 ) -> bytes:
     """The 3MF package of one part's mesh. ``name`` names its object, ``material`` goes into the model's metadata
     when given, and ``color`` (``#RRGGBB``) makes the object point at a ``basematerials`` entry named for the
-    material, or for the part when there is none. A mesh or text it can't write is a ``ThreeMFError``, and so is a
-    triangle that six decimals flatten: its written corners coincide or lie on one line."""
+    material, or for the part when there is none. ``transform``, twelve numbers in the order the 3MF core writes an
+    ``ST_Matrix3D`` (row vectors, the translation last), places the build item; None writes none, the identity. A
+    mesh or text it can't write is a ``ThreeMFError``, and so is a triangle that six decimals flatten: its written
+    corners coincide or lie on one line."""
     _checked_mesh(vertices, triangles)
-    model = _model_xml(_written(vertices, triangles), triangles, _text(name, "name"), material, color)
+    if transform is not None and len(transform) != TRANSFORM_NUMBERS:
+        raise ThreeMFError(f"a transform has {len(transform)} numbers, not {TRANSFORM_NUMBERS}")
+    placed = " ".join(map(_number, transform)) if transform is not None else None
+    model = _model_xml(
+        _written(vertices, triangles), triangles, _Item(_text(name, "name"), material, color, placed)
+    )
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
         for entry, text in zip(ENTRIES, (_content_types(), _relationships(), model), strict=True):

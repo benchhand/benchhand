@@ -16,8 +16,13 @@ its verified bytes, tessellates it once, and writes from that one mesh:
   were. The record's finish isn't in the request, so no finish change can reach a file (FR-032).
 
 Whichever formats are asked for, both are made, read back and held against each other: the triangles of the 3MF as
-``threemf.read`` gives them and those of the STL as ``mesh.read_stl`` gives them must be the same, or the export fails
-with ``kernel.export_failed`` and writes nothing. Each file asked for is then checked on its own (``mesh.measure``): a
+``threemf.read`` gives them, placed by its build item's transform, and those of the STL as ``mesh.read_stl`` gives
+them must be the same, or the export fails with ``kernel.export_failed`` and writes nothing. A part with a
+``rotation``, its print orientation (M3.20a), has its STL's corners turned by it about the origin, and its 3MF keeps
+the mesh as modelled with the rotation as its build item's transform (``benchhand_kernel.rotation``). Each part's
+files are then read back by lib3mf and trimesh (``benchhand_kernel.print_readback``), and ``output.readback`` gives
+what they found for ``fdm.print_readback``; it doesn't change the coverage. Each file asked for is then checked on
+its own (``mesh.measure``): a
 mesh that is open, wound inward or cracked is listed in ``output.checks`` with the condition it breaks, and the
 coverage is ``fail`` with the first such file named. The files are still written and listed, so the host can see
 what the provider made and decide what to keep.
@@ -48,7 +53,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import glb, mesh, threemf
+from benchhand_kernel import glb, mesh, print_readback, rotation, threemf
 from benchhand_kernel.inspection import Parts, Refusal, scratch
 
 EXPORT_FAILED = "kernel.export_failed"
@@ -164,15 +169,65 @@ def _package_mesh(package: bytes) -> Mesh:
     return list(written.vertices), list(written.triangles)
 
 
-def _both(pn: str, meshed: Mesh, declared: Mapping[str, Any]) -> tuple[bytes, bytes]:
-    """The STL and the 3MF of one part, made from its one mesh and held against each other. ``Refusal`` when the
-    3MF can't be written or doesn't hold the triangles of the STL."""
-    stl = stl_bytes(*meshed)
+def _placed_mesh(package: bytes) -> Mesh:
+    """The 3MF's mesh placed by its one build item's transform, a row vector times the matrix, then the shift."""
+    model = threemf.read(package)
+    (written,) = model.objects
+    (item,) = model.build
+    if item.transform is None:
+        return list(written.vertices), list(written.triangles)
+    numbers = [float(each) for each in item.transform.split()]
+    turned = rotation.turn(written.vertices, _columns(numbers))
+    dx, dy, dz = numbers[9:12]
+    return [(x + dx, y + dy, z + dz) for x, y, z in turned], list(written.triangles)
+
+
+def _columns(numbers: Sequence[float]) -> rotation.Matrix:
+    """The rotation whose columns are the rows of a 3MF transform."""
+    a, b, c = ((numbers[row], numbers[row + 3], numbers[row + 6]) for row in range(3))
+    return (a, b, c)
+
+
+def _turn_of(pn: str, declared: Mapping[str, Any]) -> rotation.Matrix:
+    """The part's rotation as a matrix, the identity when it has none. ``Refusal`` for one that can't be applied."""
+    stated = declared.get("rotation")
+    if stated is None:
+        return rotation.IDENTITY
+    found = rotation.matrix(stated["axis"], stated["deg"])
+    if found is None:
+        raise Refusal(EXPORT_FAILED, f"the rotation of {pn} is about an axis of no length")
+    return found
+
+
+def readback_expected(shape: Any, turn: rotation.Matrix) -> print_readback.Expected:
+    """What the part's print files must hold: its rotation and the STEP's volume, from the B-rep."""
+    from OCP.BRepGProp import BRepGProp  # noqa: PLC0415
+    from OCP.GProp import GProp_GProps  # noqa: PLC0415
+
+    volume, area = GProp_GProps(), GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, volume)
+    BRepGProp.SurfaceProperties_s(shape, area)
+    tolerance = print_readback.volume_tolerance(volume.Mass(), area.Mass(), glb.deflection_mm(shape))
+    return print_readback.Expected(turn, volume.Mass(), tolerance)
+
+
+def _both(pn: str, meshed: Mesh, declared: Mapping[str, Any], turn: rotation.Matrix) -> tuple[bytes, bytes]:
+    """The STL and the 3MF of one part, made from its one mesh and held against each other. The STL's corners are
+    turned by ``turn`` at the 3MF's six decimals, and the 3MF keeps the mesh and carries those numbers as its build
+    item's transform. ``Refusal`` when the 3MF can't be written or doesn't hold the triangles of the STL."""
+    vertices, triangles = meshed
+    written = rotation.rounded(turn)
+    stl = stl_bytes(rotation.turn(vertices, written), triangles)
     try:
         package = threemf.dumps(
-            *meshed, name=pn, material=declared.get("material"), color=declared.get("colour")
+            vertices,
+            triangles,
+            name=pn,
+            material=declared.get("material"),
+            color=declared.get("colour"),
+            transform=rotation.transform_numbers(written),
         )
-        difference = mesh.same_triangles(_package_mesh(package), mesh.read_stl(stl))
+        difference = mesh.same_triangles(_placed_mesh(package), mesh.read_stl(stl))
     except (threemf.ThreeMFError, mesh.MeshError) as failure:
         raise Refusal(EXPORT_FAILED, f"the 3MF of {pn} can't be written: {failure}") from None
     if difference is not None:
@@ -182,25 +237,28 @@ def _both(pn: str, meshed: Mesh, declared: Mapping[str, Any]) -> tuple[bytes, by
     return stl, package
 
 
-def _files(request: KernelExportInput, work: Path) -> list[Written]:
-    """Each file asked for, made from its part's one mesh, with its report."""
+def _files(request: KernelExportInput, work: Path) -> tuple[list[Written], list[dict[str, Any]]]:
+    """Each file asked for, made from its part's one mesh, with its report, and each part's print-file readback."""
     geometry = Parts(request.geometry, work)
     declared = {each.pn: each.model_dump(mode="json") for each in request.parts}
     wanted: dict[str, dict[str, str]] = {}
     for output in request.outputs:
         wanted.setdefault(output.pn, {})[output.format.value] = output.path
     found: list[Written] = []
+    readback: list[dict[str, Any]] = []
     for pn in geometry.select(list(declared)):
+        shape, turn = geometry.shape(pn), _turn_of(pn, declared[pn])
         try:
-            meshed = tessellate(geometry.shape(pn))
+            meshed = tessellate(shape)
         except glb.MeshError as failure:
             raise Refusal(EXPORT_FAILED, f"{pn} can't be meshed: {failure}") from None
-        stl, package = _both(pn, meshed, declared[pn])
+        stl, package = _both(pn, meshed, declared[pn], turn)
+        readback.append(print_readback.read_back(pn, stl, package, readback_expected(shape, turn)))
         made = {STL_FORMAT: (stl, mesh.read_stl(stl)), THREEMF_FORMAT: (package, _package_mesh(package))}
         for fmt, path in sorted(wanted.get(pn, {}).items()):
             data, indexed = made[fmt]
             found.append(Written(pn, fmt, path, data, mesh.measure(*indexed)))
-    return found
+    return found, readback
 
 
 def _refuse_request(request: KernelExportInput) -> None:
@@ -260,15 +318,18 @@ def _write(found: Sequence[Written], ctx: Context, out_dir: Path) -> list[Artifa
 
 
 def _output(
-    kernel: KernelIdentity, files: list[dict[str, Any]], checks: list[dict[str, Any]]
+    kernel: KernelIdentity,
+    files: list[dict[str, Any]],
+    checks: list[dict[str, Any]],
+    readback: list[dict[str, Any]],
 ) -> dict[str, Any]:
     return KernelExportOutput.model_validate(
-        {"kernel": kernel.model_dump(mode="json"), "files": files, "checks": checks}
+        {"kernel": kernel.model_dump(mode="json"), "files": files, "checks": checks, "readback": readback}
     ).model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
 def _empty(coverage: Coverage, kernel: KernelIdentity) -> HookResultBase:
-    return HookResultBase(coverage=coverage, artifacts=[], output=_output(kernel, [], []))
+    return HookResultBase(coverage=coverage, artifacts=[], output=_output(kernel, [], [], []))
 
 
 def serve_export(
@@ -279,7 +340,7 @@ def serve_export(
     try:
         _refuse_request(request)
         with scratch(out_dir) as work:
-            found = _files(request, work)
+            found, readback = _files(request, work)
         if not ctx.artifacts:
             return _empty(Coverage(status=Status.unknown, reason=NO_ARTIFACTS), kernel)
         artifacts = _write(found, ctx, out_dir)
@@ -293,5 +354,5 @@ def serve_export(
     return HookResultBase(
         coverage=coverage,
         artifacts=artifacts,
-        output=_output(kernel, files, [_check_row(each) for each in found]),
+        output=_output(kernel, files, [_check_row(each) for each in found], readback),
     )
