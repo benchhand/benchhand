@@ -30,7 +30,6 @@ CAP_SECONDS = {
     "F1": 30 * 60,
     "F2": 60 * 60,
     "F3": 30 * 60,
-    "F4": 60 * 60,
     "F5": 30 * 60,
     "F6": 60 * 60,
     "F7": 30 * 60,
@@ -39,7 +38,7 @@ CAP_SECONDS = {
     "F10": 30 * 60,
 }
 """The wall-clock cap of the spec's Fuzz budgets: F1's per tool, the others' for the whole target, starting values
-the dry run freezes (FR-028)."""
+the dry run freezes (FR-028). F4 has none: each of its cells runs its own example budget."""
 MATRIX_BUDGET = 1
 """The examples of one matrix cell of F6 or F7: the full matrix runs once (Fuzz budgets)."""
 PROFILE_EXAMPLES = {"ci": 25, "nightly": 200}
