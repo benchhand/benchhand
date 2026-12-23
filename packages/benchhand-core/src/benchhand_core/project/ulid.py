@@ -16,11 +16,12 @@ import time
 import pydantic
 from benchhand_contracts.models.config.benchhand_schema import ProjectSettings
 
-__all__ = ["is_project_id", "is_ulid", "new_ulid"]
+__all__ = ["is_project_id", "is_ulid", "new_ulid", "ulid_ms"]
 
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 _ULID_CHARS = frozenset(_CROCKFORD)
 _ULID_LENGTH = 26
+_TIME_CHARS = 10
 
 
 def new_ulid() -> str:
@@ -33,6 +34,15 @@ def is_ulid(text: str) -> bool:
     """Whether ``text`` is a ULID as :func:`new_ulid` writes one: 26 characters of Crockford's base32 whose first
     is at most 7, so its value fits in 128 bits."""
     return len(text) == _ULID_LENGTH and set(text) <= _ULID_CHARS and text[0] in "01234567"
+
+
+def ulid_ms(text: str) -> int:
+    """The time in milliseconds that the ULID ``text``, one :func:`is_ulid` takes, was made at: its first 10
+    characters, which hold bits 80 and up, the time's 48 bits under two zero bits."""
+    value = 0
+    for char in text[:_TIME_CHARS]:
+        value = value << 5 | _CROCKFORD.index(char)
+    return value
 
 
 def is_project_id(text: object) -> bool:
