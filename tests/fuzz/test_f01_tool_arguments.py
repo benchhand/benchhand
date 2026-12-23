@@ -131,7 +131,13 @@ BUILT_SEED_RESULTS = {
     "record.write_decision": ("ok", []),
     "result.retrieve": ("refused", ["envelope.handle_unknown"]),
     "sdk.describe": ("ok", []),
+    # The v8 version tools stop at the inspection of the seeded project, the prototype's layout (C-33), before they
+    # read or write. Their own cases run on a v8 project in packages/benchhand-core/tests/api/test_version_store_tools.py.
+    "version.diff": ("error", ["project.old_layout"]),
+    "version.list": ("error", ["project.old_layout"]),
     "version.parts": ("error", ["version.not_sealed"]),
+    "version.restore": ("error", ["project.old_layout"]),
+    "version.save": ("error", ["project.old_layout"]),
     "version.seal": ("refused", ["chain.policy.stage_unknown"]),  # the seeded project records no stage
     "version.verify": ("error", ["version.not_sealed"]),
 }

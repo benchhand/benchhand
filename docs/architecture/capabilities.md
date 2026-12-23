@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 119 (64 planned, 49 proposed, 6 dropped). CLI commands: 37 (8 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 123 (68 planned, 49 proposed, 6 dropped). CLI commands: 37 (8 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -58,7 +58,7 @@ MCP tools: 119 (64 planned, 49 proposed, 6 dropped). CLI commands: 37 (8 built, 
 | [scoped-reapproval](#scoped-reapproval) | Scoped approvals and changed-since-approval | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [result-envelope](#result-envelope) | Result envelope and next actions | mcp-surface | `containers.md:surface` | partial | baseline | `packages/benchhand-core`, `contracts` | 0 | 0 |
 | [guide-service](#guide-service) | Guidance from the server | core | `containers.md:guide` | planned | baseline | `packages/benchhand-core`, `flow` | 1 | 0 |
-| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 3 | 2 |
+| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 7 | 2 |
 | [state-database](#state-database) | The project state database | core | `containers.md:runStore` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [managed-ignores](#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [object-store](#object-store) | Content-addressed object store | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
@@ -614,7 +614,11 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `selection.assess` | [selection-assessment](#selection-assessment) | read | `selection/assess.schema.json` | `record/selection-assessment.schema.json` | sync | none | P3 | planned | contract: `contracts/selection/assess.tsp#selectionAssessTool` | `selection.py` |
 | `standards.search` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `standards.show` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
+| `version.diff` | [version-snapshots](#version-snapshots) | read | `version/diff.schema.json` | `version/diff.schema.json#/$defs/VersionDiffPayload` | sync | none | P3 | planned | contract: `contracts/version/diff.tsp#versionDiffTool` | – |
+| `version.list` | [version-snapshots](#version-snapshots) | read | `version/list.schema.json` | `version/list.schema.json#/$defs/VersionListPayload` | sync | none | P3 | planned | contract: `contracts/version/list.tsp#versionListTool` | – |
 | `version.parts` | [version-snapshots](#version-snapshots) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 3, CLI table` | – |
+| `version.restore` | [version-snapshots](#version-snapshots) | write | `version/restore.schema.json` | `version/restore.schema.json#/$defs/VersionRestorePayload` | sync | none | P3 | planned | contract: `contracts/version/restore.tsp#versionRestoreTool` | – |
+| `version.save` | [version-snapshots](#version-snapshots) | write | `version/save.schema.json` | `version/save.schema.json#/$defs/VersionSavePayload` | sync | none | P3 | planned | contract: `contracts/version/save.tsp#versionSaveTool` | – |
 | `version.seal` | [version-snapshots](#version-snapshots) | write | not yet defined | not yet defined | sync-or-job | seal | P3 | planned | plan: `specs/011-tool-contract-middleware/spec.md#functional-requirements` | – |
 | `version.verify` | [version-snapshots](#version-snapshots) | read | `version/verify.schema.json` | `version/verify.schema.json#/$defs/VersionVerifyPayload` | sync | none | P3 | planned | contract: `contracts/version/verify.tsp#VersionVerifyTool` | – |
 | `viewer.animate` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `viewer.py` | `viewer.py animate` |
@@ -1448,7 +1452,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P2, planned, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `record/bundle-manifest.schema.json`
-- MCP tools: `version.parts`, `version.seal`, `version.verify`
+- MCP tools: `version.parts`, `version.seal`, `version.verify`, `version.save`, `version.list`, `version.diff`, `version.restore`
 - CLI: `benchhand parts list`, `benchhand parts show`
 - Depends on: [record-store](#record-store), [object-store](#object-store), [managed-ignores](#managed-ignores)
 - ADRs: ADR-0017, ADR-0023

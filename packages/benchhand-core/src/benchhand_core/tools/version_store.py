@@ -69,8 +69,8 @@ TAG_DAMAGED = "version.tag_damaged"
 ARGUMENT_INVALID = "chain.validation.argument_invalid"
 INTERRUPTED = "write.interrupted"
 RECORD_INVALID = "write.record_invalid"
+_NO_PROJECT = "the call names no project, so it has no versions to read or write"
 _PROJECT = "."
-_NO_PROJECT = "the call names no project, so there is no version to {what}"
 
 type Directory = Callable[[], Path | None]
 """Where the machine library is, asked once per call."""
@@ -84,18 +84,18 @@ def _ok(payload: dict[str, Any], findings: Sequence[Finding] = ()) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=list(findings)))
 
 
-def _opened(call: CallState, what: str) -> Opened | Envelope:
+def _opened(call: CallState) -> Opened | Envelope:
     """The project the call names, open in this worktree, or the error that stops the call."""
     root = call.context.project_root
     if root is None:
-        return _error([error(NO_PROJECT, _PROJECT, _NO_PROJECT.format(what=what))])
+        return _error([error(NO_PROJECT, _PROJECT, _NO_PROJECT)])
     opened = inspect_project(root)
     return opened if isinstance(opened, Opened) else _error([opened.finding])
 
 
-def _site(call: CallState, what: str) -> PlanSite | Envelope:
+def _site(call: CallState) -> PlanSite | Envelope:
     """The project's site as its repository names it now, for a read of its versions."""
-    opened = _opened(call, what)
+    opened = _opened(call)
     if not isinstance(opened, Opened):
         return opened
     site = handle_site(opened)
@@ -117,7 +117,7 @@ def version_save_body(directory: Directory) -> ToolBody:
         arguments = call.input
         if not isinstance(arguments, VersionSaveInput):
             raise TypeError("version.save runs only on its validated arguments")
-        opened = _opened(call, "save")
+        opened = _opened(call)
         if not isinstance(opened, Opened):
             return opened
         if not arguments.message.strip():
@@ -150,8 +150,11 @@ def _save_payload(saved: Saved) -> dict[str, Any]:
         "tag_object": str(saved.tag_object),
         "version_commit": str(saved.version_commit),
         "base": None if saved.base is None else str(saved.base),
-        "disposition": saved.disposition.model_dump(mode="json", exclude_none=True),
-        "checks": [check.model_dump(mode="json", exclude_none=True) for check in saved.checks],
+        # as the pending-save record writes them: a disposition's reason is null, never left out
+        "disposition": saved.disposition.model_dump(mode="json", by_alias=True, exclude_unset=True),
+        "checks": [
+            check.model_dump(mode="json", by_alias=True, exclude_unset=True) for check in saved.checks
+        ],
         "suggestion": {
             "previous": suggestion.previous,
             "suggested": suggestion.suggested,
@@ -171,7 +174,7 @@ def version_list_body() -> ToolBody:
     def body(call: CallState) -> Envelope:
         if not isinstance(call.input, VersionListInput):
             raise TypeError("version.list runs only on its validated arguments")
-        site = _site(call, "list")
+        site = _site(call)
         if not isinstance(site, PlanSite):
             return site
         repo = site.store.repo
@@ -238,7 +241,7 @@ def version_diff_body() -> ToolBody:
         arguments = call.input
         if not isinstance(arguments, VersionDiffInput):
             raise TypeError("version.diff runs only on its validated arguments")
-        site = _site(call, "compare")
+        site = _site(call)
         if not isinstance(site, PlanSite):
             return site
         diff = diff_versions(
@@ -305,7 +308,7 @@ def version_restore_body() -> ToolBody:
         arguments = call.input
         if not isinstance(arguments, VersionRestoreInput):
             raise TypeError("version.restore runs only on its validated arguments")
-        opened = _opened(call, "restore")
+        opened = _opened(call)
         if not isinstance(opened, Opened):
             return opened
         result = restore_version(opened, arguments.version, arguments.op_id)

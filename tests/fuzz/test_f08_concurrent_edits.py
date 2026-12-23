@@ -82,6 +82,16 @@ UNSEEDED = {
         "project.old_layout before any write; the editor-save orderings run on a v8 project in "
         "packages/benchhand-core/tests/record/test_record_edit_tool.py"
     ),
+    "version.restore": (
+        "the seeded project is the prototype's layout, which no open records (C-33), so the call ends in "
+        "project.old_layout before any write; the editor-save orderings of a restore run on a v8 project in "
+        "packages/benchhand-core/tests/project/test_restore.py"
+    ),
+    "version.save": (
+        "the seeded project is the prototype's layout, which no open records (C-33), so the call ends in "
+        "project.old_layout before any write; the editor-save orderings of a save run on a v8 project in "
+        "packages/benchhand-core/tests/project/test_named_save.py"
+    ),
     "project.record_profile": (
         "the tool is bound (bhn-6bia) but its F8 fixture isn't written: its scripted orderings need one run of the "
         "fuzz suite to fix the files it writes"

@@ -95,14 +95,14 @@ def run() -> tuple[Inputs, Chain]:
 
 @pytest.fixture(scope="module")
 def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The bracket in a repository of its own, opened with init and committed, before any save."""
+    """The bracket opened with init in the repository its open creates, which sets ``[git] branch = "always"``, so
+    each save moves the branch to its version, before any save."""
     root = tmp_path_factory.mktemp("template") / "bracket"
     root.mkdir()
-    git(root, "init", "-q", "-b", "main")
     for path, text in BRACKET.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(text, encoding="utf-8")
-    assert isinstance(open_project(root.resolve(), init=True, adopt_repository=True), Opened)
+    assert isinstance(open_project(root.resolve(), init=True), Opened)
     return root.resolve()
 
 
@@ -188,6 +188,14 @@ def test_after_a_parameter_change_the_diff_shows_the_old_and_new_value_with_the_
     second = _ok(world.save("a wider bracket"))
 
     assert (first["version"], second["version"]) == ("0.1.0", "0.1.1")
+    # the branch moved to the version: the disposition's reason is null, as its contract has it, never left out
+    assert second["disposition"] == {
+        "outcome": "integrated",
+        "reason": None,
+        "worktree_conflicts": [],
+        "recovered": [],
+    }
+    assert git(world.root, "rev-parse", "HEAD") == second["version_commit"]
     assert second["suggestion"] == {
         "previous": "0.1.0",
         "suggested": "0.1.1",
