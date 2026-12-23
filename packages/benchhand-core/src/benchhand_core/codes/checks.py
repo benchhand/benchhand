@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
+    "bend.k_ambiguous": "two rows of a press brake's bend table have the same material, thickness to 0.01 mm, punch and die, so no K could be chosen between them and the machine isn't resolved or written",
     "check.duplicate": "a build has more than one result for one (check, subject) pair, where exactly one is expected",
     "check.excluded": "an applicable check that its flow.toml list leaves out isn't assessed, so no pass, warn or not_applicable credits it and its result is unknown",
     "check.not_applicable_undeclared": "a check reported not_applicable where the check registry declares no such exemption, so its result is unknown",
@@ -20,6 +21,9 @@ CODES: Mapping[str, str] = {
     "interference.fit_unlocalized": "two parts overlap and a fit interface that names them states no region, so the overlap can't be told from a collision and the result is unknown",
     "interference.reply_inconsistent": "the kernel's interference reply for a pair gives an overlap total that isn't the sum of its components, or a component box that is inside out, so the pair can't be judged and the result is unknown",
     "limit.missing": "no source gives a check the limit it judges a figure by, such as a machine field the machine omits, so its result is unknown",
+    "machine.bend_k_form": "a bend row of a press brake states both k and k_by_r_over_t, or neither, or two points of its table at one r_over_t, so its K is unclear and the machine isn't resolved or written",
+    "machine.bend_k_range": "a bend row states a K outside its convention's range, 0 to 1 under ansi and 0 to 2 under din, so the machine isn't resolved or written",
+    "machine.bend_tool_unknown": "a bend row of a press brake names a punch or a die that the entry doesn't hold, so the machine isn't resolved or written",
     "machine.exists": "machine.new names an id that the machine library already holds, so nothing is written",
     "machine.field_missing": "machine.new leaves out a field every machine of its process must have, so it returns the missing fields and writes nothing",
     "machine.invalid": "a machine, as the library holds it or as a project's override merges it, breaks the machine contract or lacks a required field, so it isn't resolved or written",
@@ -31,6 +35,7 @@ CODES: Mapping[str, str] = {
     "machine.missing": "the project has no machine for a made part's process, so the process checks that need one are unknown",
     "machine.no_project": "machine.show without an id needs the project whose machine is in use, and no project is open in the session",
     "machine.not_found": "a machine id that a call or a project names is in neither the machine library nor the project's machines.toml",
+    "machine.tool_duplicate": "a press brake's entry holds two punches or two dies of one name, so a bend row or a part's hints couldn't name one of them and the machine isn't resolved or written",
     "material.missing": "a made part has no material sub-table for its process, so the process checks that need one are unknown",
     "measurement.missing": "a check's measurement is missing or isn't a finite number, so the check's result is unknown",
     "orientation.unexact": "a part's rotation isn't a whole number of quarter turns about a coordinate axis, so its extent is only an upper bound and a part that exceeds the build volume by it is unknown, or its rotation can't be applied at all",

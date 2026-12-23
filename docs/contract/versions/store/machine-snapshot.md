@@ -1,3 +1,5 @@
 # `store/machine-snapshot` version history
 
 `store/machine-snapshot.schema.json` (version `0.1.0`) is provisional and new. Its root, `MachineSnapshot`, is a version's `.benchhand/version/machines/<process>.json`, format `benchhand.machine.fdm/1`: the machine id, the merged `FdmMachine` and the source of each field, `library` or `project`, keyed by the field's name or `calibrated.<field>` (design-v8.7 §§3, 7; bead `bhn-gp6tx.6`). The manifest's `machines` table holds the sha256 of its RFC 8785 bytes. Migration note: none, because the contract is new.
+
+`store/machine-snapshot.schema.json` 0.2.0 lets a snapshot hold a press brake: `format` is `benchhand.machine.fdm/1` or `benchhand.machine.sheet/1`, `process` is `fdm` or `sheet`, and `machine` is an `FdmMachine` or a `SheetMachine` (design-v8.7 §§3, 7; M3.23, bead `bhn-ni4ib.24`). A field of the `rules` table is keyed `rules.<field>`, and `bends`, `punches` and `dies` each by their own name, because a project's entry replaces a list whole. Every snapshot that validated still does. Migration note: none.

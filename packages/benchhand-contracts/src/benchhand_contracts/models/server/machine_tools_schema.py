@@ -3,45 +3,11 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field, StringConstraints
 from ..store import machine_snapshot_schema
-from ..process import fdm_schema
-
-
-class MachineNewInput(ContractModel):
-    """
-    Provisional: the arguments of machine.new, which adds a machine to the user's library (design-v8.7 §7). process names the process plugin, id the machine's id in the library, and fields the values known so far, any subset of the machine's fields. The root carries the machineNewTool descriptor, and the payload is MachineNewPayload. A call that leaves a required field out is refused with the missing fields and writes nothing
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        title="benchhand machine.new arguments, provisional",
-        populate_by_name=True,
-    )
-    process: Literal["fdm"]
-    id: Annotated[str, Field(pattern="^[a-z0-9][a-z0-9_-]*$")]
-    """
-    A machine's id: lower case letters, digits, _ and -, starting with a letter or digit
-    """
-    fields: fdm_schema.FdmMachineOverride | None = None
-
-
-class MachineEditInput(ContractModel):
-    """
-    The arguments of machine.edit: the machine's id and the fields to set. A field is set to the value given, and the machine that results must be complete and valid
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^[a-z0-9][a-z0-9_-]*$")]
-    """
-    A machine's id: lower case letters, digits, _ and -, starting with a letter or digit
-    """
-    fields: fdm_schema.FdmMachineOverride
+from typing import Annotated, Any
+from ..process import fdm_schema, sheet_schema
 
 
 class MachineListInput(ContractModel):
@@ -68,7 +34,7 @@ class MachineShowInput(ContractModel):
     """
     The machine to show; absent shows the machine the project uses for process
     """
-    process: Literal["fdm"] | None = None
+    process: machine_snapshot_schema.MachineProcess | None = None
     """
     The process whose machine the project uses, when no id is given; fdm when absent
     """
@@ -105,46 +71,9 @@ class MachineMissingField(ContractModel):
     """
 
 
-class MachineNewPayload(ContractModel):
-    """
-    What machine.new returns: the machine's id and process, whether it was written, and the machine that was written, or the required fields still missing. A written call has the machine and no missing field; a refused one has missing fields, or none when the id is taken or the machine is invalid, and no machine
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^[a-z0-9][a-z0-9_-]*$")]
-    """
-    A machine's id: lower case letters, digits, _ and -, starting with a letter or digit
-    """
-    process: Literal["fdm"]
-    written: bool
-    machine: fdm_schema.FdmMachine | None = None
-    missing: list[MachineMissingField]
-
-
-class MachineEditPayload(ContractModel):
-    """
-    What machine.edit returns: the machine as it is now, and the names of the fields the call set
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^[a-z0-9][a-z0-9_-]*$")]
-    """
-    A machine's id: lower case letters, digits, _ and -, starting with a letter or digit
-    """
-    process: Literal["fdm"]
-    machine: fdm_schema.FdmMachine
-    changed: list[str]
-
-
 class MachineEntry(ContractModel):
     """
-    One machine of the library or of the project's machines.toml. calibrated is whether it holds measured values
+    One machine of the library or of the project's machines.toml. calibrated is whether it holds measured values: calibrated values for an FDM machine, and a coupon-measured bend row for a press brake
     """
 
     model_config = ConfigDict(
@@ -155,7 +84,7 @@ class MachineEntry(ContractModel):
     """
     A machine's id: lower case letters, digits, _ and -, starting with a letter or digit
     """
-    process: Literal["fdm"]
+    process: machine_snapshot_schema.MachineProcess
     calibrated: bool
 
 
@@ -168,7 +97,7 @@ class MachineInUse(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    process: Literal["fdm"]
+    process: machine_snapshot_schema.MachineProcess
     id: Annotated[str, Field(pattern="^[a-z0-9][a-z0-9_-]*$")]
     """
     A machine's id: lower case letters, digits, _ and -, starting with a letter or digit
@@ -194,6 +123,68 @@ class MachineListPayload(ContractModel):
     uncalibrated: list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")]]
 
 
+class MachineEditInput(ContractModel):
+    """
+    The arguments of machine.edit: the machine's id and the fields to set. A field is set to the value given, and the machine that results must be complete and valid
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z0-9][a-z0-9_-]*$")]
+    """
+    A machine's id: lower case letters, digits, _ and -, starting with a letter or digit
+    """
+    fields: fdm_schema.FdmMachineOverride | sheet_schema.SheetMachineOverride
+    """
+    The fields of a machine, any subset: an FDM machine's or a press brake's. A call's process says which, and the machine that results must be complete and valid for it
+    """
+
+
+class MachineNewPayload(ContractModel):
+    """
+    What machine.new returns: the machine's id and process, whether it was written, and the machine that was written, or the required fields still missing. A written call has the machine and no missing field; a refused one has missing fields, or none when the id is taken or the machine is invalid, and no machine
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z0-9][a-z0-9_-]*$")]
+    """
+    A machine's id: lower case letters, digits, _ and -, starting with a letter or digit
+    """
+    process: machine_snapshot_schema.MachineProcess
+    written: bool
+    machine: fdm_schema.FdmMachine | sheet_schema.SheetMachine | None = None
+    """
+    The machine a snapshot holds: an FdmMachine or a SheetMachine, told apart by its process
+    """
+    missing: list[MachineMissingField]
+
+
+class MachineEditPayload(ContractModel):
+    """
+    What machine.edit returns: the machine as it is now, and the names of the fields the call set
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z0-9][a-z0-9_-]*$")]
+    """
+    A machine's id: lower case letters, digits, _ and -, starting with a letter or digit
+    """
+    process: machine_snapshot_schema.MachineProcess
+    machine: fdm_schema.FdmMachine | sheet_schema.SheetMachine
+    """
+    The machine a snapshot holds: an FdmMachine or a SheetMachine, told apart by its process
+    """
+    changed: list[str]
+
+
 class MachineShowPayload(ContractModel):
     """
     What machine.show returns: the machine merged from the library and the project's override, and the source of each of its fields
@@ -207,6 +198,30 @@ class MachineShowPayload(ContractModel):
     """
     A machine's id: lower case letters, digits, _ and -, starting with a letter or digit
     """
-    process: Literal["fdm"]
-    machine: fdm_schema.FdmMachine
+    process: machine_snapshot_schema.MachineProcess
+    machine: fdm_schema.FdmMachine | sheet_schema.SheetMachine
+    """
+    The machine a snapshot holds: an FdmMachine or a SheetMachine, told apart by its process
+    """
     provenance: dict[str, machine_snapshot_schema.MachineSource]
+
+
+class MachineNewInput(ContractModel):
+    """
+    Provisional: the arguments of machine.new, which adds a machine to the user's library (design-v8.7 §7). process names the process plugin, fdm or sheet, id the machine's id in the library, and fields the values known so far, any subset of the machine's fields. The root carries the machineNewTool descriptor, and the payload is MachineNewPayload. A call that leaves a required field out is refused with the missing fields and writes nothing
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        title="benchhand machine.new arguments, provisional",
+        populate_by_name=True,
+    )
+    process: machine_snapshot_schema.MachineProcess
+    id: Annotated[str, Field(pattern="^[a-z0-9][a-z0-9_-]*$")]
+    """
+    A machine's id: lower case letters, digits, _ and -, starting with a letter or digit
+    """
+    fields: fdm_schema.FdmMachineOverride | sheet_schema.SheetMachineOverride | None = None
+    """
+    The fields of a machine, any subset: an FDM machine's or a press brake's. A call's process says which, and the machine that results must be complete and valid for it
+    """

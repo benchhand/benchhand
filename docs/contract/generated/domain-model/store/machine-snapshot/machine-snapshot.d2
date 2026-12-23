@@ -1,20 +1,37 @@
 ...@../../classes
 direction: right
 
-"store_machine_snapshot": {
-  class: document
-  label: "machine-snapshot  «document»"
-  shape: sql_table
-  "format": "const benchhand.machine.fdm/1" { constraint: "req" }
-  "id": "MachineName" { constraint: "req" }
-  "process": "const fdm" { constraint: "req" }
-  "machine": "FdmMachine" { constraint: "req" }
-  "provenance": "MachineSource = library|project by key" { constraint: "req" }
+"aggregate__store_machine_snapshot": {
+  class: aggregate
+  label: "machine-snapshot"
+  "store_machine_snapshot__SnapshotMachine": {
+    class: union
+    label: "SnapshotMachine  «abstract»"
+    shape: sql_table
+    "process": "discriminator" { constraint: "req" }
+  }
+  "store_machine_snapshot": {
+    class: document
+    label: "machine-snapshot  «document»"
+    shape: sql_table
+    "format": "MachineFormat = benchhand.machine.fdm/1|benchhand.machine.s…" { constraint: "req" }
+    "id": "MachineName" { constraint: "req" }
+    "process": "MachineProcess = fdm|sheet" { constraint: "req" }
+    "machine": "SnapshotMachine" { constraint: "req" }
+    "provenance": "MachineSource = library|project by key" { constraint: "req" }
+  }
 }
 "stub__process_fdm__FdmMachine": {
   class: stub
   label: "FdmMachine\n(process/fdm)"
   link: "../../process/fdm/fdmmachine.svg"
 }
+"stub__process_sheet__SheetMachine": {
+  class: stub
+  label: "SheetMachine\n(process/sheet)"
+  link: "../../process/sheet/sheetbend.svg"
+}
 
-"store_machine_snapshot"."machine" -> "stub__process_fdm__FdmMachine": "machine [1]" { class: association }
+"stub__process_fdm__FdmMachine" -> "aggregate__store_machine_snapshot"."store_machine_snapshot__SnapshotMachine": { class: inheritance }
+"stub__process_sheet__SheetMachine" -> "aggregate__store_machine_snapshot"."store_machine_snapshot__SnapshotMachine": { class: inheritance }
+"aggregate__store_machine_snapshot"."store_machine_snapshot"."machine" -> "aggregate__store_machine_snapshot"."store_machine_snapshot__SnapshotMachine": "machine [1]" { class: composition }

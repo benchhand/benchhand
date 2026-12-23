@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/store/machine-snapshot.schema.json",
   "title": "MachineSnapshot",
-  "description": "Provisional: the resolved FDM machine of one version, benchhand.machine.fdm/1. id is the machine's id in the library and in machines.toml. machine holds the merged field values, a complete FdmMachine. provenance names where each field's value came from: the library entry or the project's machines.toml override. A key is a field's name, or for a field of the calibrated table calibrated.<field>, and a field the machine omits has no key. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §7)",
+  "description": "Provisional: the resolved machine of one version for one process: an FDM machine, benchhand.machine.fdm/1, or a press brake, benchhand.machine.sheet/1. id is the machine's id in the library and in machines.toml. machine holds the merged field values, a complete FdmMachine or SheetMachine, the one that format and process name. provenance names where each field's value came from: the library entry or the project's machines.toml override. A key is a field's name, or for a field of a table such as calibrated or rules <table>.<field>, and a field the machine omits has no key. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §7)",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -16,16 +16,16 @@
   ],
   "properties": {
     "format": {
-      "const": "benchhand.machine.fdm/1"
+      "$ref": "#/$defs/MachineFormat"
     },
     "id": {
       "$ref": "#/$defs/MachineName"
     },
     "process": {
-      "const": "fdm"
+      "$ref": "#/$defs/MachineProcess"
     },
     "machine": {
-      "$ref": "../process/fdm.schema.json#/$defs/FdmMachine"
+      "$ref": "#/$defs/SnapshotMachine"
     },
     "provenance": {
       "type": "object",
@@ -60,9 +60,63 @@
         "hotend_max_c": "library",
         "bed_max_c": "library"
       }
+    },
+    {
+      "format": "benchhand.machine.sheet/1",
+      "id": "brake-a",
+      "process": "sheet",
+      "machine": {
+        "process": "sheet",
+        "punches": [
+          {
+            "name": "straight-88",
+            "height_mm": 100,
+            "tip_angle_deg": 88,
+            "tip_radius_mm": 0.8
+          }
+        ],
+        "dies": [
+          {
+            "name": "v12",
+            "v_mm": 12,
+            "angle_deg": 88,
+            "shoulder_radius_mm": 1.5
+          }
+        ]
+      },
+      "provenance": {
+        "process": "library",
+        "punches": "library",
+        "dies": "library"
+      }
     }
   ],
   "$defs": {
+    "MachineFormat": {
+      "description": "The format of a snapshot, by the process it holds: benchhand.machine.<process>/1",
+      "enum": [
+        "benchhand.machine.fdm/1",
+        "benchhand.machine.sheet/1"
+      ]
+    },
+    "MachineProcess": {
+      "description": "The process plugin a machine belongs to: fdm or sheet",
+      "enum": [
+        "fdm",
+        "sheet"
+      ]
+    },
+    "SnapshotMachine": {
+      "description": "The machine a snapshot holds: an FdmMachine or a SheetMachine, told apart by its process",
+      "oneOf": [
+        {
+          "$ref": "../process/fdm.schema.json#/$defs/FdmMachine"
+        },
+        {
+          "$ref": "../process/sheet.schema.json#/$defs/SheetMachine"
+        }
+      ]
+    },
     "MachineName": {
       "description": "A machine's id: lower case letters, digits, _ and -, starting with a letter or digit",
       "type": "string",

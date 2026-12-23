@@ -45,6 +45,7 @@ export interface ProjectMaterial {
    */
   density_g_cm3: number;
   fdm?: FdmMaterial;
+  sheet?: SheetMaterial;
   mechanical?: MaterialMechanical;
   [k: string]:
     | {
@@ -53,6 +54,7 @@ export interface ProjectMaterial {
     | string
     | number
     | FdmMaterial
+    | SheetMaterial
     | MaterialMechanical
     | undefined;
 }
@@ -67,6 +69,45 @@ export interface FdmMaterial {
    */
   enclosure: "none" | "recommended" | "required" | "heated";
   chamber_c?: FdmCelsiusRange2;
+}
+/**
+ * A material's [<id>.sheet] sub-table in materials.toml: the figures the sheet checks read, and the source of them. flatmat's built-in materials are typical values, so a check that reads one has basis generic (design-v8.7 §6 Material)
+ */
+export interface SheetMaterial {
+  /**
+   * The tensile strength in MPa, for the bending force
+   */
+  rm_mpa: number;
+  /**
+   * The smallest inner radius over the thickness for a bend line across the rolling direction
+   */
+  min_r_over_t: number;
+  /**
+   * The smallest inner radius over the thickness for a bend line along the rolling direction
+   */
+  min_r_over_t_along_grain: number;
+  /**
+   * Whether the material may be hemmed
+   */
+  hem_allowed: boolean;
+  source: SheetSource;
+}
+/**
+ * The source of a bend row, a rules table or a material's figures: its kind, a reference a person can follow, and the date it was taken or read. A figure without one is refused
+ */
+export interface SheetSource {
+  /**
+   * Where a figure came from. coupon is measured bends, shop the shop's published table, vendor a material supplier's table, and standard DIN 6935 (design-v8.7 §6 The bend table). A result's basis follows it: coupon gives calibrated, shop and vendor give machine, and standard gives generic
+   */
+  kind: "coupon" | "shop" | "vendor" | "standard";
+  /**
+   * A reference a person can follow, such as the coupon's description or the table's name
+   */
+  ref: string;
+  /**
+   * A calendar date, YYYY-MM-DD
+   */
+  date: string;
 }
 /**
  * The elastic data of static analysis, the `[<id>.mechanical]` sub-table (design-v8.7 §6 Static analysis)

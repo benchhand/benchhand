@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/server/machine-tools.schema.json",
   "title": "benchhand machine.new arguments, provisional",
-  "description": "Provisional: the arguments of machine.new, which adds a machine to the user's library (design-v8.7 §7). process names the process plugin, id the machine's id in the library, and fields the values known so far, any subset of the machine's fields. The root carries the machineNewTool descriptor, and the payload is MachineNewPayload. A call that leaves a required field out is refused with the missing fields and writes nothing",
+  "description": "Provisional: the arguments of machine.new, which adds a machine to the user's library (design-v8.7 §7). process names the process plugin, fdm or sheet, id the machine's id in the library, and fields the values known so far, any subset of the machine's fields. The root carries the machineNewTool descriptor, and the payload is MachineNewPayload. A call that leaves a required field out is refused with the missing fields and writes nothing",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -13,13 +13,13 @@
   ],
   "properties": {
     "process": {
-      "const": "fdm"
+      "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineProcess"
     },
     "id": {
       "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
     },
     "fields": {
-      "$ref": "../process/fdm.schema.json#/$defs/FdmMachineOverride"
+      "$ref": "#/$defs/MachineFields"
     }
   },
   "examples": [
@@ -41,9 +41,46 @@
     {
       "process": "fdm",
       "id": "h2d"
+    },
+    {
+      "process": "sheet",
+      "id": "brake-a",
+      "fields": {
+        "punches": [
+          {
+            "name": "straight-88",
+            "height_mm": 100,
+            "tip_angle_deg": 88,
+            "tip_radius_mm": 0.8
+          }
+        ],
+        "dies": [
+          {
+            "name": "v12",
+            "v_mm": 12,
+            "angle_deg": 88,
+            "shoulder_radius_mm": 1.5
+          }
+        ]
+      }
+    },
+    {
+      "process": "sheet",
+      "id": "brake-a"
     }
   ],
   "$defs": {
+    "MachineFields": {
+      "description": "The fields of a machine, any subset: an FDM machine's or a press brake's. A call's process says which, and the machine that results must be complete and valid for it",
+      "anyOf": [
+        {
+          "$ref": "../process/fdm.schema.json#/$defs/FdmMachineOverride"
+        },
+        {
+          "$ref": "../process/sheet.schema.json#/$defs/SheetMachineOverride"
+        }
+      ]
+    },
     "MachineEditInput": {
       "description": "The arguments of machine.edit: the machine's id and the fields to set. A field is set to the value given, and the machine that results must be complete and valid",
       "type": "object",
@@ -57,7 +94,7 @@
           "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
         },
         "fields": {
-          "$ref": "../process/fdm.schema.json#/$defs/FdmMachineOverride"
+          "$ref": "#/$defs/MachineFields"
         }
       },
       "examples": [
@@ -88,7 +125,7 @@
         },
         "process": {
           "description": "The process whose machine the project uses, when no id is given; fdm when absent",
-          "const": "fdm"
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineProcess"
         }
       },
       "examples": [
@@ -139,6 +176,19 @@
           "unit": "degC",
           "help": "The hotend's highest temperature, from the vendor's spec sheet",
           "example": 350
+        },
+        {
+          "field": "dies",
+          "type": "list of tables",
+          "help": "The dies of the press brake, each with name, v_mm, angle_deg and shoulder_radius_mm in millimetres and degrees, from the tool maker's catalogue",
+          "example": [
+            {
+              "name": "v12",
+              "v_mm": 12,
+              "angle_deg": 88,
+              "shoulder_radius_mm": 1.5
+            }
+          ]
         }
       ]
     },
@@ -157,13 +207,13 @@
           "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
         },
         "process": {
-          "const": "fdm"
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineProcess"
         },
         "written": {
           "type": "boolean"
         },
         "machine": {
-          "$ref": "../process/fdm.schema.json#/$defs/FdmMachine"
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/SnapshotMachine"
         },
         "missing": {
           "type": "array",
@@ -204,6 +254,26 @@
             "hotend_max_c": 350
           },
           "missing": []
+        },
+        {
+          "id": "brake-a",
+          "process": "sheet",
+          "written": false,
+          "missing": [
+            {
+              "field": "dies",
+              "type": "list of tables",
+              "help": "The dies of the press brake, each with name, v_mm, angle_deg and shoulder_radius_mm in millimetres and degrees, from the tool maker's catalogue",
+              "example": [
+                {
+                  "name": "v12",
+                  "v_mm": 12,
+                  "angle_deg": 88,
+                  "shoulder_radius_mm": 1.5
+                }
+              ]
+            }
+          ]
         }
       ]
     },
@@ -222,10 +292,10 @@
           "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
         },
         "process": {
-          "const": "fdm"
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineProcess"
         },
         "machine": {
-          "$ref": "../process/fdm.schema.json#/$defs/FdmMachine"
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/SnapshotMachine"
         },
         "changed": {
           "type": "array",
@@ -258,7 +328,7 @@
       ]
     },
     "MachineEntry": {
-      "description": "One machine of the library or of the project's machines.toml. calibrated is whether it holds measured values",
+      "description": "One machine of the library or of the project's machines.toml. calibrated is whether it holds measured values: calibrated values for an FDM machine, and a coupon-measured bend row for a press brake",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -271,7 +341,7 @@
           "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
         },
         "process": {
-          "const": "fdm"
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineProcess"
         },
         "calibrated": {
           "type": "boolean"
@@ -282,6 +352,11 @@
           "id": "h2d",
           "process": "fdm",
           "calibrated": false
+        },
+        {
+          "id": "brake-a",
+          "process": "sheet",
+          "calibrated": true
         }
       ]
     },
@@ -296,7 +371,7 @@
       ],
       "properties": {
         "process": {
-          "const": "fdm"
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineProcess"
         },
         "id": {
           "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
@@ -390,10 +465,10 @@
           "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineName"
         },
         "process": {
-          "const": "fdm"
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/MachineProcess"
         },
         "machine": {
-          "$ref": "../process/fdm.schema.json#/$defs/FdmMachine"
+          "$ref": "../store/machine-snapshot.schema.json#/$defs/SnapshotMachine"
         },
         "provenance": {
           "type": "object",

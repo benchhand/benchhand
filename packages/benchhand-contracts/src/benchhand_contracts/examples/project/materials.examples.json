@@ -24,6 +24,21 @@
               "nu": 0.35,
               "strength_mpa": 40
             }
+          },
+          "dc01": {
+            "name": "DC01",
+            "density_g_cm3": 7.85,
+            "sheet": {
+              "rm_mpa": 410,
+              "min_r_over_t": 0.5,
+              "min_r_over_t_along_grain": 1,
+              "hem_allowed": true,
+              "source": {
+                "kind": "standard",
+                "ref": "EN 10130, DC01: Rm 270 to 410 MPa",
+                "date": "2026-12-22"
+              }
+            }
           }
         }
       ],
@@ -53,6 +68,21 @@
                 "strength_mpa": 40
               }
             },
+            "dc01": {
+              "name": "DC01",
+              "density_g_cm3": 7.85,
+              "sheet": {
+                "rm_mpa": 410,
+                "min_r_over_t": 0.5,
+                "min_r_over_t_along_grain": 1,
+                "hem_allowed": true,
+                "source": {
+                  "kind": "standard",
+                  "ref": "EN 10130, DC01: Rm 270 to 410 MPa",
+                  "date": "2026-12-22"
+                }
+              }
+            },
             "x-conformance-unknown": true
           }
         },
@@ -63,7 +93,22 @@
           "instance": {
             "petg": [
               "not-an-object"
-            ]
+            ],
+            "dc01": {
+              "name": "DC01",
+              "density_g_cm3": 7.85,
+              "sheet": {
+                "rm_mpa": 410,
+                "min_r_over_t": 0.5,
+                "min_r_over_t_along_grain": 1,
+                "hem_allowed": true,
+                "source": {
+                  "kind": "standard",
+                  "ref": "EN 10130, DC01: Rm 270 to 410 MPa",
+                  "date": "2026-12-22"
+                }
+              }
+            }
           }
         }
       ]

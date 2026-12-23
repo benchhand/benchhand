@@ -34,7 +34,7 @@ from benchhand_contracts.models.server.machine_tools_schema import (
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.machines.edit import EXISTS, Planned, plan_edit, plan_new
-from benchhand_core.machines.fields import missing_fields
+from benchhand_core.machines.fields import calibrated, missing_fields
 from benchhand_core.machines.library import Library, busy_finding, open_library, write_library
 from benchhand_core.machines.project import (
     PROCESSES,
@@ -191,7 +191,7 @@ def machine_new_body(directory: Directory) -> ToolBody:
             raise TypeError("machine.new runs only on its validated arguments")
         given = _dumped(arguments.fields) if arguments.fields else {}
         given.pop("process", None)
-        if missing := missing_fields({"process": arguments.process, **given}):
+        if missing := missing_fields(arguments.process.value, given):
             return _missing_answer(arguments, missing)  # before the library is read or its lock taken
         return _with_library(directory, lambda library: _new(library, arguments, given))
 
@@ -200,7 +200,7 @@ def machine_new_body(directory: Directory) -> ToolBody:
 
 def _new(library: Library, arguments: MachineNewInput, given: dict[str, Any]) -> Envelope:
     name = arguments.id
-    planned = plan_new(library, name, arguments.process, given)
+    planned = plan_new(library, name, arguments.process.value, given)
     echo = _dumped(arguments)
     if planned.goal is None:
         if any(each.code == EXISTS for each in planned.findings):
@@ -209,7 +209,7 @@ def _new(library: Library, arguments: MachineNewInput, given: dict[str, Any]) ->
             return _refused(reason, action, _also(library, planned.findings))
         return _error(_also(library, planned.findings))
     retry = _action(NEW, echo, "make the call again on the library as it is now")
-    return _written(library, planned, retry, lambda: _new_payload(name, arguments.process, planned))
+    return _written(library, planned, retry, lambda: _new_payload(name, arguments.process.value, planned))
 
 
 def _missing_answer(arguments: MachineNewInput, missing: Sequence[Any]) -> Envelope:
@@ -218,7 +218,7 @@ def _missing_answer(arguments: MachineNewInput, missing: Sequence[Any]) -> Envel
     name = arguments.id
     payload = {
         "id": name,
-        "process": arguments.process,
+        "process": arguments.process.value,
         "written": False,
         "missing": [_missing(each) for each in missing],
     }
@@ -271,7 +271,7 @@ def _edit(library: Library, arguments: MachineEditInput) -> Envelope:
         return _error(_also(library, planned.findings))
     payload = {
         "id": name,
-        "process": "fdm",
+        "process": (planned.values or {}).get("process", "fdm"),
         "machine": dict(planned.values or {}),
         "changed": list(planned.changed),
     }
@@ -291,10 +291,6 @@ def machine_list_body(directory: Directory, session: ProjectSession) -> ToolBody
         return _listed(library, view)
 
     return body
-
-
-def _calibrated(entry: Mapping[str, Any]) -> bool:
-    return bool(entry.get("calibrated"))
 
 
 def _not_found(process: str, machine_id: str) -> EnvelopeNextAction:
@@ -329,12 +325,12 @@ def _listed(library: Library, view: MachineView) -> Envelope:
     in_use, unfound, unfound_actions = _in_use(library, view)
     payload = {
         "library": [
-            {"id": name, "process": "fdm", "calibrated": _calibrated(entry)}
+            {"id": name, "process": entry["process"], "calibrated": calibrated(entry)}
             for name, entry in library.entries.items()
         ],
         "project": list(view.overrides),
         "in_use": in_use,
-        "uncalibrated": [name for name, entry in library.entries.items() if not _calibrated(entry)],
+        "uncalibrated": [name for name, entry in library.entries.items() if not calibrated(entry)],
     }
     lacking = [process for process in view.needed if process not in view.picked]
     findings = [
@@ -371,7 +367,7 @@ def machine_show_body(directory: Directory, session: ProjectSession) -> ToolBody
                 reason, _action("project.open", {}, "open the project whose machine to show"), [finding]
             )
         view = MachineView() if binding is None else load_machine_view(binding.root)
-        return _shown(library, view, arguments.id, arguments.process or "fdm")
+        return _shown(library, view, arguments.id, arguments.process.value if arguments.process else "fdm")
 
     return body
 

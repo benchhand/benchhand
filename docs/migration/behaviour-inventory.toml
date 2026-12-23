@@ -720,6 +720,12 @@ bead = "M2.5"
 reason = "new v8 test module: the machine resolver and snapshot, and the machine tools over the library's one-path write, through the shipped chain"
 
 [[module]]
+path = "packages/benchhand-core/tests/machines/test_sheet_machines.py"
+disposition = "keep"
+bead = "M3.23"
+reason = "new v8 test module: the press brake's record, its bend table rules, the K the plugin reads and machine.new for a sheet machine, over design-v8.7 §§6, 7"
+
+[[module]]
 path = "packages/benchhand-core/tests/middleware/test_allowlists.py"
 disposition = "port"
 bead = "M5.7a"
@@ -2420,6 +2426,12 @@ path = "tests/test_server_contracts.py"
 disposition = "port"
 bead = "M1.6"
 reason = "server/project-open and contracts-describe survive; project.open gains init, relocate and new_id (M1.6) and the test must follow"
+
+[[module]]
+path = "tests/test_sheet_record.py"
+disposition = "keep"
+bead = "M3.23"
+reason = "new v8 test module: the sheet-bracket record (hints, material sub-table and press brake) against design-v8.7 §§6, 7"
 
 [[module]]
 path = "tests/test_spec013_tool_contracts.py"

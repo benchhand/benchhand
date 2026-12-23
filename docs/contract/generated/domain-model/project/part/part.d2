@@ -68,6 +68,7 @@ direction: right
     label: "PartHints  «type»"
     shape: sql_table
     "fdm": "FdmHints"
+    "sheet": "SheetHints"
     "[key]": "object"
   }
   "project_part__LoadCase": {
@@ -92,12 +93,18 @@ direction: right
   label: "FdmHints\n(process/fdm)"
   link: "../../process/fdm/fdmmachine.svg"
 }
+"stub__process_sheet__SheetHints": {
+  class: stub
+  label: "SheetHints\n(process/sheet)"
+  link: "../../process/sheet/sheetbend.svg"
+}
 
 "aggregate__project_part"."project_part"."sourcing" -> "aggregate__project_part"."project_part__PartSourcing": "sourcing [0..1]" { class: composition }
 "aggregate__project_part"."project_part__PartFurnished"."ranges" -> "aggregate__project_part"."project_part__PartFurnishedRange": "ranges [0..*]" { class: composition }
 "aggregate__project_part"."project_part"."furnished" -> "aggregate__project_part"."project_part__PartFurnished": "furnished [0..1]" { class: composition }
 "aggregate__project_part"."project_part"."parameters" -> "aggregate__project_part"."project_part__PartParameterRange": "parameters [0..*]" { class: composition }
 "aggregate__project_part"."project_part__PartHints"."fdm" -> "stub__process_fdm__FdmHints": "fdm [0..1]" { class: association }
+"aggregate__project_part"."project_part__PartHints"."sheet" -> "stub__process_sheet__SheetHints": "sheet [0..1]" { class: association }
 "aggregate__project_part"."project_part"."hints" -> "aggregate__project_part"."project_part__PartHints": "hints [0..1]" { class: composition }
 "aggregate__project_part"."project_part__LoadCase"."forces" -> "aggregate__project_part"."project_part__LoadCaseForce": "forces [1..64]" { class: composition }
 "aggregate__project_part"."project_part"."load_case" -> "aggregate__project_part"."project_part__LoadCase": "load_case [0..*]" { class: composition }

@@ -4,17 +4,23 @@
 from __future__ import annotations
 
 from pydantic import Field, RootModel, StringConstraints
+from ..process import fdm_schema, sheet_schema
 from typing import Annotated
-from ..process import fdm_schema
 
 
 class MachineLibrary(
     RootModel[
-        dict[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")], fdm_schema.FdmMachine]
+        dict[
+            Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")],
+            fdm_schema.FdmMachine | sheet_schema.SheetMachine,
+        ]
     ]
 ):
     root: Annotated[
-        dict[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")], fdm_schema.FdmMachine],
+        dict[
+            Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")],
+            fdm_schema.FdmMachine | sheet_schema.SheetMachine,
+        ],
         Field(
             examples=[
                 {
@@ -25,12 +31,41 @@ class MachineLibrary(
                         "hotend_max_c": 350,
                         "bed_max_c": 120,
                         "notes": "Bambu Lab H2D; values from the vendor tech specs page, accessed 2026-11-18",
-                    }
+                    },
+                    "brake-a": {
+                        "process": "sheet",
+                        "max_force_kn": 400,
+                        "bed_length_mm": 1250,
+                        "punches": [
+                            {
+                                "name": "straight-88",
+                                "height_mm": 100,
+                                "tip_angle_deg": 88,
+                                "tip_radius_mm": 0.8,
+                            }
+                        ],
+                        "dies": [{"name": "v12", "v_mm": 12, "angle_deg": 88, "shoulder_radius_mm": 1.5}],
+                        "bends": [
+                            {
+                                "material": "dc01",
+                                "thickness_mm": 2,
+                                "punch": "straight-88",
+                                "die": "v12",
+                                "convention": "din",
+                                "k": 0.84,
+                                "source": {
+                                    "kind": "coupon",
+                                    "ref": "three 90° coupons",
+                                    "date": "2026-12-20",
+                                },
+                            }
+                        ],
+                    },
                 }
             ],
             title="MachineLibrary",
         ),
     ]
     """
-    Provisional: the user's machine library, complete machines by id. The object is closed (design-v8.3 §7)
+    Provisional: the user's machine library, complete machines by id, each an FDM machine or a press brake. The object is closed (design-v8.3 §7)
     """

@@ -8,7 +8,7 @@ from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from typing import Annotated, Any, Dict
 from ..common import quantity_schema
-from ..process import fdm_schema
+from ..process import fdm_schema, sheet_schema
 
 
 class PartSupply(Enum):
@@ -120,6 +120,7 @@ class PartHints(ContractModel):
         "__pydantic_extra__": Dict[str, dict[str, Any]],
     }
     fdm: fdm_schema.FdmHints | None = None
+    sheet: sheet_schema.SheetHints | None = None
 
 
 class LoadCaseForce(ContractModel):

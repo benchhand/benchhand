@@ -8,6 +8,7 @@
 
 import "@typespec/json-schema";
 import "../process/fdm.tsp";
+import "../process/sheet.tsp";
 import "../store/machine-snapshot.tsp";
 import "../tool/descriptor.tsp";
 
@@ -20,7 +21,7 @@ namespace Server.MachineTools;
 const machineNewTool: Tool.Descriptor.ToolDescriptor = #{
   name: "machine.new",
   title: "Add a machine to the library",
-  description: "Adds a machine to the user's machine library, ~/.config/benchhand/machines.toml, under the id given. Takes the process and the fields known so far. When a required field is missing it returns each missing field with its type, unit, help and an example, writes nothing, and the call is made again with the answers. Refuses an id that the library holds, and a machine that breaks its schema, naming each field. Takes the library lock and writes through the one-path write, so a save an editor made to the file meanwhile is never overwritten.",
+  description: "Adds a machine to the user's machine library, ~/.config/benchhand/machines.toml, under the id given. Takes the process, fdm or sheet, and the fields known so far. A press brake needs at least one punch and one die. When a required field is missing it returns each missing field with its type, unit, help and an example, writes nothing, and the call is made again with the answers. Refuses an id that the library holds, and a machine that breaks its schema, naming each field. Takes the library lock and writes through the one-path write, so a save an editor made to the file meanwhile is never overwritten.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -71,7 +72,7 @@ const machineListTool: Tool.Descriptor.ToolDescriptor = #{
 const machineShowTool: Tool.Descriptor.ToolDescriptor = #{
   name: "machine.show",
   title: "Show a machine",
-  description: "Shows a machine as the open project resolves it: the library entry with the project's overrides merged field by field, and where each field came from. Without an id it shows the machine the project uses for the process, fdm by default, and refuses with machine.missing and the next action machine.new when the project has none, or with machine.not_found and machine.new with the id when neither source holds it. Gives no machine while the project's machines.toml fails to load. Changes nothing.",
+  description: "Shows a machine as the open project resolves it: the library entry with the project's overrides merged field by field, and where each field came from. Without an id it shows the machine the project uses for the process, fdm by default, or sheet, and refuses with machine.missing and the next action machine.new when the project has none, or with machine.not_found and machine.new with the id when neither source holds it. Gives no machine while the project's machines.toml fails to load. Changes nothing.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -85,17 +86,23 @@ const machineShowTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of machine.new, which adds a machine to the user's library (design-v8.7 §7). process names the process plugin, id the machine's id in the library, and fields the values known so far, any subset of the machine's fields. The root carries the machineNewTool descriptor, and the payload is MachineNewPayload. A call that leaves a required field out is refused with the missing fields and writes nothing */
+/** Provisional: the arguments of machine.new, which adds a machine to the user's library (design-v8.7 §7). process names the process plugin, fdm or sheet, id the machine's id in the library, and fields the values known so far, any subset of the machine's fields. The root carries the machineNewTool descriptor, and the payload is MachineNewPayload. A call that leaves a required field out is refused with the missing fields and writes nothing */
 @summary("benchhand machine.new arguments, provisional")
 @id("https://benchhand.dev/contracts/server/machine-tools.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", machineNewTool)
 @extension("x-tool-payload", MachineNewPayload)
 model MachineNewInput {
-  process: "fdm";
+  process: Store.MachineSnapshot.MachineProcess;
   id: Store.MachineSnapshot.MachineName;
-  fields?: Process.Fdm.FdmMachineOverride;
+  fields?: MachineFields;
+}
+
+/** The fields of a machine, any subset: an FDM machine's or a press brake's. A call's process says which, and the machine that results must be complete and valid for it */
+union MachineFields {
+  Process.Fdm.FdmMachineOverride,
+  Process.Sheet.SheetMachineOverride,
 }
 
 /** The arguments of machine.edit: the machine's id and the fields to set. A field is set to the value given, and the machine that results must be complete and valid */
@@ -103,7 +110,7 @@ model MachineNewInput {
 @extension("x-tool-payload", MachineEditPayload)
 model MachineEditInput {
   id: Store.MachineSnapshot.MachineName;
-  fields: Process.Fdm.FdmMachineOverride;
+  fields: MachineFields;
 }
 
 /** The arguments of machine.list: none */
@@ -119,7 +126,7 @@ model MachineShowInput {
   id?: Store.MachineSnapshot.MachineName;
 
   /** The process whose machine the project uses, when no id is given; fdm when absent */
-  process?: "fdm";
+  process?: Store.MachineSnapshot.MachineProcess;
 }
 
 /** One field that a machine.new call left out: its name, its type, its unit when it has one, what it means and an example value */
@@ -146,30 +153,30 @@ model MachineMissingField {
 /** What machine.new returns: the machine's id and process, whether it was written, and the machine that was written, or the required fields still missing. A written call has the machine and no missing field; a refused one has missing fields, or none when the id is taken or the machine is invalid, and no machine */
 model MachineNewPayload {
   id: Store.MachineSnapshot.MachineName;
-  process: "fdm";
+  process: Store.MachineSnapshot.MachineProcess;
   written: boolean;
-  machine?: Process.Fdm.FdmMachine;
+  machine?: Store.MachineSnapshot.SnapshotMachine;
   missing: MachineMissingField[];
 }
 
 /** What machine.edit returns: the machine as it is now, and the names of the fields the call set */
 model MachineEditPayload {
   id: Store.MachineSnapshot.MachineName;
-  process: "fdm";
-  machine: Process.Fdm.FdmMachine;
+  process: Store.MachineSnapshot.MachineProcess;
+  machine: Store.MachineSnapshot.SnapshotMachine;
   changed: string[];
 }
 
-/** One machine of the library or of the project's machines.toml. calibrated is whether it holds measured values */
+/** One machine of the library or of the project's machines.toml. calibrated is whether it holds measured values: calibrated values for an FDM machine, and a coupon-measured bend row for a press brake */
 model MachineEntry {
   id: Store.MachineSnapshot.MachineName;
-  process: "fdm";
+  process: Store.MachineSnapshot.MachineProcess;
   calibrated: boolean;
 }
 
 /** The machine a project uses for a process: its id, and whether it resolves to a complete machine */
 model MachineInUse {
-  process: "fdm";
+  process: Store.MachineSnapshot.MachineProcess;
   id: Store.MachineSnapshot.MachineName;
   resolved: boolean;
 }
@@ -188,8 +195,8 @@ model MachineListPayload {
 /** What machine.show returns: the machine merged from the library and the project's override, and the source of each of its fields */
 model MachineShowPayload {
   id: Store.MachineSnapshot.MachineName;
-  process: "fdm";
-  machine: Process.Fdm.FdmMachine;
+  process: Store.MachineSnapshot.MachineProcess;
+  machine: Store.MachineSnapshot.SnapshotMachine;
   provenance: Record<Store.MachineSnapshot.MachineSource>;
 }
 
@@ -297,3 +304,55 @@ model MachineShowPayload {
     },
   }
 );
+
+@@example(
+  MachineNewInput,
+  #{
+    process: "sheet",
+    id: "brake-a",
+    fields: #{
+      punches: #[
+        #{
+          name: "straight-88",
+          height_mm: 100,
+          tip_angle_deg: 88,
+          tip_radius_mm: 0.8,
+        }
+      ],
+      dies: #[
+        #{ name: "v12", v_mm: 12, angle_deg: 88, shoulder_radius_mm: 1.5 }
+      ],
+    },
+  }
+);
+@@example(MachineNewInput, #{ process: "sheet", id: "brake-a" });
+@@example(
+  MachineMissingField,
+  #{
+    field: "dies",
+    type: "list of tables",
+    help: "The dies of the press brake, each with name, v_mm, angle_deg and shoulder_radius_mm in millimetres and degrees, from the tool maker's catalogue",
+    example: #[
+      #{ name: "v12", v_mm: 12, angle_deg: 88, shoulder_radius_mm: 1.5 }
+    ],
+  }
+);
+@@example(
+  MachineNewPayload,
+  #{
+    id: "brake-a",
+    process: "sheet",
+    written: false,
+    missing: #[
+      #{
+        field: "dies",
+        type: "list of tables",
+        help: "The dies of the press brake, each with name, v_mm, angle_deg and shoulder_radius_mm in millimetres and degrees, from the tool maker's catalogue",
+        example: #[
+          #{ name: "v12", v_mm: 12, angle_deg: 88, shoulder_radius_mm: 1.5 }
+        ],
+      }
+    ],
+  }
+);
+@@example(MachineEntry, #{ id: "brake-a", process: "sheet", calibrated: true });

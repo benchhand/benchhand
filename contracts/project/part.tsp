@@ -10,6 +10,7 @@
 import "@typespec/json-schema";
 import "../common/quantity.tsp";
 import "../process/fdm.tsp";
+import "../process/sheet.tsp";
 import "./shared.tsp";
 
 using TypeSpec.JsonSchema;
@@ -21,7 +22,7 @@ namespace Project.Part;
 /** Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
 @summary("PartFile")
 @id("https://benchhand.dev/contracts/project/part.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("not", #{ required: #["model", "step"] })
 @extension("if", #{ properties: #{ supply: #{ `const`: "make" } } })
@@ -195,6 +196,7 @@ model PartParameterRange {
 @extension("propertyNames", Project.Shared.ProjectProcessId)
 model PartHints {
   fdm?: Process.Fdm.FdmHints;
+  sheet?: Process.Sheet.SheetHints;
   ...Record<Record<unknown>>;
 }
 

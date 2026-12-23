@@ -6,7 +6,9 @@
 
 The project's ``benchhand.toml`` picks one machine per process, ``[machines] fdm = "h2d"``. The machine is the
 library's entry of that id with the project's ``machines.toml`` entry of the same id laid over it, field by field:
-a table, such as ``calibrated``, merges field by field, and any other value, a list included, is replaced whole.
+a table, such as ``calibrated``, merges field by field, and any other value, a list included, is replaced whole. A
+press brake's ``rules`` table is replaced whole too (:data:`WHOLE`), because its ``source`` states where all of its
+figures came from.
 An id the library lacks must be complete in the project's file, so a collaborator without the library can still
 build.
 
@@ -26,6 +28,7 @@ from typing import Any
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.process.fdm_schema import FdmMachine
+from benchhand_contracts.models.process.sheet_schema import SheetMachine
 from pydantic import ValidationError
 
 from benchhand_core.machines.rules import rule_findings
@@ -46,8 +49,17 @@ INVALID = "machine.invalid"
 NOT_FOUND = "machine.not_found"
 MISSING = "machine.missing"
 LIBRARY_SCHEMA = "https://benchhand.dev/contracts/config/machine-library.schema.json"
+PROCESS_SCHEMAS = {
+    "fdm": "https://benchhand.dev/contracts/process/fdm.schema.json#/$defs/FdmMachine",
+    "sheet": "https://benchhand.dev/contracts/process/sheet.schema.json#/$defs/SheetMachine",
+}
+"""The contract of each process's complete machine."""
 SOURCE_LIBRARY = "library"
 SOURCE_PROJECT = "project"
+MODELS: Mapping[str, type[FdmMachine] | type[SheetMachine]] = {"fdm": FdmMachine, "sheet": SheetMachine}
+"""The typed machine of each process."""
+WHOLE = frozenset({"rules"})
+"""The tables a project's entry replaces whole, never field by field."""
 
 
 @dataclass(frozen=True)
@@ -59,7 +71,7 @@ class ResolvedMachine:
     process: str
     values: Mapping[str, Any]
     provenance: Mapping[str, str]
-    model: FdmMachine
+    model: FdmMachine | SheetMachine
 
 
 def _lay(
@@ -71,7 +83,7 @@ def _lay(
     for key, value in over.items():
         name = f"{prefix}{key}"
         held = merged.get(key)
-        if isinstance(value, dict) and isinstance(held, dict):
+        if isinstance(value, dict) and isinstance(held, dict) and name not in WHOLE:
             merged[key] = _lay(held, value, source, f"{name}.", sources)
         else:
             merged[key] = value
@@ -107,23 +119,25 @@ def merge(
 
 def invalid_findings(machine_id: str, values: Mapping[str, Any], path: str) -> tuple[Finding, ...]:
     """Each way ``values`` breaks the machine contract as machine ``machine_id``, as a finding at ``path``, a file
-    or a call's subject. Empty when the machine is valid and complete."""
-    found = violations(LIBRARY_SCHEMA, {machine_id: dict(values)})
+    or a call's subject. Empty when the machine is valid and complete. A machine whose ``process`` isn't one that
+    has a machine contract is judged by that alone."""
+    schema = PROCESS_SCHEMAS.get(str(values.get("process")))
+    if schema is None:
+        return (_invalid(machine_id, f"{path}: process: must be {' or '.join(PROCESS_SCHEMAS)}"),)
     return tuple(
-        Finding(
-            code=INVALID,
-            severity=Severity.error,
-            subject=f"machine {machine_id}",
-            message=f"{path}: {_field(each.pointer, each.missing)}: {described(each, quoted=False)}",
-        )
-        for each in found
+        _invalid(machine_id, f"{path}: {_field(each.pointer, each.missing)}: {described(each, quoted=False)}")
+        for each in violations(schema, dict(values))
     )
 
 
+def _invalid(machine_id: str, message: str) -> Finding:
+    return Finding(code=INVALID, severity=Severity.error, subject=f"machine {machine_id}", message=message)
+
+
 def _field(pointer: str, missing: str | None) -> str:
-    """The field a violation names, a JSON pointer into ``{machine_id: {...}}`` as a dotted field name; a required
-    field the machine lacks is named by its own name."""
-    steps = [step.replace("~1", "/").replace("~0", "~") for step in pointer.split("/")[2:]]
+    """The field a violation names, a JSON pointer into the machine as a dotted field name; a required field the
+    machine lacks is named by its own name."""
+    steps = [step.replace("~1", "/").replace("~0", "~") for step in pointer.split("/")[1:]]
     if missing is not None:
         steps.append(missing)
     return ".".join(steps) or "the machine"
@@ -149,7 +163,7 @@ def resolve(
     if found:
         return found
     try:
-        model = FdmMachine.model_validate(values)
+        model = MODELS[str(values["process"])].model_validate(values)
     except ValidationError:  # a gap between the contract and its model; never a wrong pass
         message = f"the merged machine {machine_id} isn't a machine its process reads"
         return (

@@ -2,10 +2,15 @@
 // Source: contracts/config/machine-library.tsp
 
 /**
- * Provisional: the user's machine library, complete machines by id. The object is closed (design-v8.3 §7)
+ * One library entry: a machine of a process plugin, told apart by its process (design-v8.7 §7)
+ */
+export type MachineLibraryEntry = FdmMachine | SheetMachine;
+
+/**
+ * Provisional: the user's machine library, complete machines by id, each an FDM machine or a press brake. The object is closed (design-v8.3 §7)
  */
 export interface MachineLibrary {
-  [k: string]: FdmMachine;
+  [k: string]: MachineLibraryEntry;
 }
 /**
  * A complete FDM machine, benchhand.machine.fdm/1: a library entry, or a project entry whose id the library lacks. process, build_volume_mm, nozzle_mm and hotend_max_c are required, and every other field stays omitted until it is known; a check that needs an omitted field records unknown or uses a stated generic basis. chamber_max_c needs heated_chamber = true. Unknown fields are refused (design-v8.3 §7; design-v4 §7 Validation)
@@ -112,4 +117,208 @@ export interface FdmCalibration {
    * The measured accuracy in Z, in millimetres
    */
   z_accuracy_mm?: number;
+}
+/**
+ * A complete press brake, benchhand.machine.sheet/1: a library entry, or a project entry whose id the library lacks. process, at least one punch and at least one die are required. Unknown fields are refused (design-v8.7 §7)
+ */
+export interface SheetMachine {
+  /**
+   * The process plugin id
+   */
+  process: "sheet";
+  /**
+   * The largest force the press brake gives, in kilonewtons; a tonnage rule without it is unknown
+   */
+  max_force_kn?: number;
+  /**
+   * The length of the bed, in millimetres; a tool length rule without it is unknown
+   */
+  bed_length_mm?: number;
+  /**
+   * The punches, each named once
+   *
+   * @minItems 1
+   */
+  punches: [SheetPunch, ...SheetPunch[]];
+  /**
+   * The dies, each named once
+   *
+   * @minItems 1
+   */
+  dies: [SheetDie, ...SheetDie[]];
+  rules?: SheetRules;
+  /**
+   * The bend table: a row per material, thickness, punch and die
+   */
+  bends?: SheetBend[];
+  /**
+   * Free text, such as where the values came from
+   */
+  notes?: string;
+}
+/**
+ * A punch: flatmat's tool fields, in millimetres and degrees. No open standard exists for tool geometry (design-v8.7 §7). A gooseneck sets throat_depth_mm. The object is closed
+ */
+export interface SheetPunch {
+  /**
+   * A tool's name in a press brake entry: a punch's or a die's, which a bend row and a part's hints name
+   */
+  name: string;
+  /**
+   * The height from the tip to where the clamp begins, in millimetres
+   */
+  height_mm: number;
+  /**
+   * The angle of the tip, in degrees, over 0 and under 180
+   */
+  tip_angle_deg: number;
+  /**
+   * The radius of the tip, in millimetres
+   */
+  tip_radius_mm: number;
+  /**
+   * How far a gooseneck's throat leans back, in millimetres; omitted for a straight punch
+   */
+  throat_depth_mm?: number;
+  /**
+   * Where a gooseneck's nose ends and its throat begins, measured from the tip, in millimetres
+   */
+  throat_bottom_mm?: number;
+  /**
+   * Where a gooseneck's throat ends, measured from the tip, in millimetres; omitted, the full height
+   */
+  throat_top_mm?: number;
+}
+/**
+ * A die: flatmat's tool fields, in millimetres and degrees. The object is closed
+ */
+export interface SheetDie {
+  /**
+   * A tool's name in a press brake entry: a punch's or a die's, which a bend row and a part's hints name
+   */
+  name: string;
+  /**
+   * The width of the V opening, in millimetres
+   */
+  v_mm: number;
+  /**
+   * The angle of the V, in degrees, over 0 and under 180
+   */
+  angle_deg: number;
+  /**
+   * The radius of the shoulders, in millimetres
+   */
+  shoulder_radius_mm: number;
+}
+/**
+ * The overrides of flatmat's rule thresholds that a press brake's entry may set, with the source of the figures. These are the thresholds that the sheet-bracket and sheet-box fixtures use; any other flatmat field comes after v1 (design-v8.7 §6 Limits and basis; K-4). A check judged on one has basis machine. The object is closed
+ */
+export interface SheetRules {
+  /**
+   * The shortest flange as a multiple of the die's V
+   */
+  min_flange_v?: number;
+  /**
+   * The shortest flange as a multiple of the thickness, plus the inner radius
+   */
+  min_flange_t?: number;
+  /**
+   * The share of a bend's length that must meet the shortest flange, from over 0 to 1
+   */
+  flange_fraction?: number;
+  /**
+   * A hole's edge from the bend's tangent line, as a multiple of the thickness plus the inner radius
+   */
+  hole_to_bend_t?: number;
+  /**
+   * A hole's edge from the bend's centre line, as a multiple of the die's V
+   */
+  hole_to_bend_v?: number;
+  /**
+   * The width of a bend relief as a multiple of the thickness
+   */
+  relief_width_t?: number;
+  /**
+   * The share of the band beyond a bend's end that material may fill before a relief is missing, from 0 to 1
+   */
+  relief_fill?: number;
+  /**
+   * The relief radius round the corner where two bends meet, as a multiple of the thickness
+   */
+  corner_relief_t?: number;
+  /**
+   * The share of that disc that material may fill, from 0 to 1
+   */
+  corner_fill?: number;
+  /**
+   * The gap between folded flanges at a corner, in millimetres
+   */
+  corner_gap?: number;
+  source: SheetSource;
+}
+/**
+ * The source of a bend row, a rules table or a material's figures: its kind, a reference a person can follow, and the date it was taken or read. A figure without one is refused
+ */
+export interface SheetSource {
+  /**
+   * Where a figure came from. coupon is measured bends, shop the shop's published table, vendor a material supplier's table, and standard DIN 6935 (design-v8.7 §6 The bend table). A result's basis follows it: coupon gives calibrated, shop and vendor give machine, and standard gives generic
+   */
+  kind: "coupon" | "shop" | "vendor" | "standard";
+  /**
+   * A reference a person can follow, such as the coupon's description or the table's name
+   */
+  ref: string;
+  /**
+   * A calendar date, YYYY-MM-DD
+   */
+  date: string;
+}
+/**
+ * One row of a press brake's bend table: the material, the thickness to 0.01 mm, the punch and die, the convention and the K, and its source (design-v8.7 §6). A row gives k, or k_by_r_over_t, one of them. Two rows with the same material, thickness, punch and die are bend.k_ambiguous. A row's punch and die name tools of the entry. A row without a source is refused. The object is closed
+ */
+export interface SheetBend {
+  /**
+   * The material id, as materials.toml or the plugin's built-in materials name it
+   */
+  material: string;
+  /**
+   * The sheet's thickness, in millimetres; a part's measured thickness is matched to 0.01 mm
+   */
+  thickness_mm: number;
+  /**
+   * A tool's name in a press brake entry: a punch's or a die's, which a bend row and a part's hints name
+   */
+  punch: string;
+  /**
+   * A tool's name in a press brake entry: a punch's or a die's, which a bend row and a part's hints name
+   */
+  die: string;
+  /**
+   * How a bend row states its K. ansi: the neutral axis's offset over the thickness, from 0 to 1, as flatmat takes it. din: DIN 6935's k, which is 2K, from 0 to 2; the core converts it to K (design-v8.7 §6 The bend table)
+   */
+  convention: "ansi" | "din";
+  /**
+   * A scalar K, or for a din row k. Its range follows the convention: ansi from 0 to 1, din from 0 to 2
+   */
+  k?: number;
+  /**
+   * K by the inner radius over the thickness, each point in the row's convention, with distinct r_over_t
+   *
+   * @minItems 1
+   */
+  k_by_r_over_t?: [SheetKPoint, ...SheetKPoint[]];
+  source: SheetSource;
+}
+/**
+ * One point of a K table: K by the inner radius over the thickness. The value is read in the row's convention
+ */
+export interface SheetKPoint {
+  /**
+   * The inner radius over the thickness
+   */
+  r_over_t: number;
+  /**
+   * K, or for a din row k, which the row's convention bounds: ansi from 0 to 1, din from 0 to 2
+   */
+  k: number;
 }

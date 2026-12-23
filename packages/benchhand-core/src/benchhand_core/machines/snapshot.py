@@ -15,7 +15,12 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping
 
-from benchhand_contracts.models.store.machine_snapshot_schema import MachineSnapshot, MachineSource
+from benchhand_contracts.models.store.machine_snapshot_schema import (
+    MachineFormat,
+    MachineProcess,
+    MachineSnapshot,
+    MachineSource,
+)
 
 from benchhand_core.machines.resolve import ResolvedMachine
 from benchhand_core.middleware.digest import canonical_json
@@ -23,15 +28,19 @@ from benchhand_core.middleware.digest import canonical_json
 __all__ = ["SNAPSHOT_DIR", "snapshot", "snapshot_bytes", "snapshot_documents", "snapshot_hashes"]
 
 SNAPSHOT_DIR = ".benchhand/version/machines"
-FORMAT = "benchhand.machine.fdm/1"
+FORMATS = {
+    "fdm": MachineFormat.benchhand_machine_fdm_1,
+    "sheet": MachineFormat.benchhand_machine_sheet_1,
+}
+"""The format of a snapshot of each process: ``benchhand.machine.<process>/1``."""
 
 
 def snapshot(machine: ResolvedMachine) -> MachineSnapshot:
     """The snapshot of ``machine``: its values and the source of each field."""
     return MachineSnapshot(
-        format=FORMAT,
+        format=FORMATS[machine.process],
         id=machine.id,
-        process=machine.model.process,
+        process=MachineProcess(machine.process),
         machine=machine.model,
         provenance={name: MachineSource(source) for name, source in machine.provenance.items()},
     )

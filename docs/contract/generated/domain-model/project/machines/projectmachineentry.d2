@@ -1,0 +1,22 @@
+...@../../classes
+direction: right
+
+"project_machines__ProjectMachineEntry": {
+  class: union
+  label: "ProjectMachineEntry  «abstract»"
+  shape: sql_table
+  "process": "discriminator" { constraint: "req" }
+}
+"stub__process_fdm__FdmMachineOverride": {
+  class: stub
+  label: "FdmMachineOverride\n(process/fdm)"
+  link: "../../process/fdm/fdmmachine.svg"
+}
+"stub__process_sheet__SheetMachineOverride": {
+  class: stub
+  label: "SheetMachineOverride\n(process/sheet)"
+  link: "../../process/sheet/sheetbend.svg"
+}
+
+"stub__process_fdm__FdmMachineOverride" -> "project_machines__ProjectMachineEntry": { class: inheritance }
+"stub__process_sheet__SheetMachineOverride" -> "project_machines__ProjectMachineEntry": { class: inheritance }

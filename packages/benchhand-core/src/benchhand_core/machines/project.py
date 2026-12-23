@@ -28,8 +28,8 @@ from benchhand_core.project.checks.loaded import load_project
 __all__ = ["MachineView", "load_machine_view", "missing_machine", "resolve_id", "resolve_in_use"]
 
 RECORD_MISSING = "record.missing"
-PROCESSES = ("fdm",)
-"""The processes that have a machine kind: ``sheet`` joins with M3.23."""
+PROCESSES = ("fdm", "sheet")
+"""The processes that have a machine kind."""
 
 
 @dataclass(frozen=True)

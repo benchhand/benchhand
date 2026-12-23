@@ -20,7 +20,7 @@ namespace Process.Fdm;
 /** Provisional: the FDM process plugin's machine, material sub-table and part hints (design-v8.3 §§6, 7). A definitions-only contract: machines.toml, materials.toml and part.toml refer to its definitions */
 @summary("FdmProcess")
 @id("https://benchhand.dev/contracts/process/fdm.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 union FdmProcess {
   unknown,
@@ -134,10 +134,12 @@ model FdmMachineFields {
 
   /** How many hotends the machine has */
   @minValue(1)
+  @maxValue(9007199254740991)
   hotends?: integer;
 
   /** How many filaments it can load at once, 1 without a material system */
   @minValue(1)
+  @maxValue(9007199254740991)
   material_slots?: integer;
 
   /** The material ids the machine prints; omitted, fdm.material_supported only warns */

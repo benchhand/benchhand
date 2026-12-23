@@ -7,6 +7,7 @@
 
 import "@typespec/json-schema";
 import "../process/fdm.tsp";
+import "../process/sheet.tsp";
 import "./shared.tsp";
 
 using TypeSpec.JsonSchema;
@@ -18,7 +19,7 @@ namespace Project.Materials;
 /** Provisional: materials.toml, the project's materials by id. A part's material names one of these or a built-in of its process plugin. The object is closed (design-v8.3 §2) */
 @summary("MaterialsFile")
 @id("https://benchhand.dev/contracts/project/materials.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("propertyNames", Project.Shared.ProjectMaterialId)
 model MaterialsFile is Record<ProjectMaterial>;
@@ -38,6 +39,7 @@ model ProjectMaterial {
   density_g_cm3: float64;
 
   fdm?: Process.Fdm.FdmMaterial;
+  sheet?: Process.Sheet.SheetMaterial;
 
   /** The elastic data of static analysis, the `[<id>.mechanical]` sub-table (design-v8.7 §6 Static analysis) */
   mechanical?: MaterialMechanical;
@@ -69,6 +71,21 @@ model MaterialMechanical {
       density_g_cm3: 1.27,
       fdm: #{ nozzle_c: #[230, 250], bed_c: #[70, 90], enclosure: "none" },
       mechanical: #{ e_mpa: 2000, nu: 0.35, strength_mpa: 40 },
+    },
+    dc01: #{
+      name: "DC01",
+      density_g_cm3: 7.85,
+      sheet: #{
+        rm_mpa: 410,
+        min_r_over_t: 0.5,
+        min_r_over_t_along_grain: 1.0,
+        hem_allowed: true,
+        source: #{
+          kind: "standard",
+          ref: "EN 10130, DC01: Rm 270 to 410 MPa",
+          date: "2026-12-22",
+        },
+      },
     },
   }
 );
