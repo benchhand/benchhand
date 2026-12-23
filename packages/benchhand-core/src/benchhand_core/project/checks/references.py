@@ -21,7 +21,8 @@ from benchhand_core.project.checks.links import assembly_reference_issues, inter
 from benchhand_core.project.checks.loaded import LoadedProject
 from benchhand_core.project.checks.requirements import requirement_issues
 from benchhand_core.project.checks.sourcing import sourcing_issues
-from benchhand_core.project.checks.status import FAIL, UNKNOWN, Issue, issue
+from benchhand_core.project.checks.status import FAIL, UNKNOWN, WARN, Issue, issue
+from benchhand_core.project.decisions import status_finding
 from benchhand_core.project.load import Loaded, part_file
 
 
@@ -42,7 +43,19 @@ def references_issues(project: LoadedProject) -> list[Issue]:
         found.extend(existing_issues(parts, interfaces, assembly))
     if project.requirements.model is not None:
         found.extend(requirement_issues(project.requirements.model, parts, assembly))
+    found.extend(_decision_issues(project))
     return found
+
+
+def _decision_issues(project: LoadedProject) -> Iterator[Issue]:
+    """A decision that says ``accepted`` or ``rejected`` without the user's approval of its content and status
+    reads as ``proposed``: ``warn``, with ``decision.approval_missing`` or ``decision.approval_stale`` (O18)."""
+    for loaded in project.decisions:
+        if loaded.model is None or loaded.document is None:
+            continue
+        finding = status_finding(loaded.path, loaded.document, loaded.body or "")
+        if finding is not None:
+            yield Issue(WARN, finding)
 
 
 def _inputs(project: LoadedProject) -> dict[str, str] | None:

@@ -123,9 +123,11 @@ BUILT_SEED_RESULTS = {
     "project.record_profile": ("error", ["profile.answer_missing"] * 9),
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
+    "record.approve_decision": ("error", ["decision.no_project"]),
     "record.read": ("ok", []),
     "record.validate": ("ok", []),
-    "record.write_decision": ("ok", []),
+    # the seeded project holds design/, the prototype's layout, and the decision tools write a v8 project's decisions/
+    "record.write_decision": ("error", ["decision.no_project"]),
     "result.retrieve": ("refused", ["envelope.handle_unknown"]),
     "sdk.describe": ("ok", []),
     "version.parts": ("error", ["version.not_sealed"]),

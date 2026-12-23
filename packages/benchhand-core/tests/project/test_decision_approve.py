@@ -1,0 +1,176 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``record.approve_decision`` through the installed server's chain, and the status a reader takes from a decision
+(design-v8.7 §5 Decisions, step 6 and Reading a status; O18; bead bhn-gp6tx.13) [C-13].
+
+Only the user's approval, bound to the digest ``record.read`` returned and to the status they chose, makes a
+decision ``accepted`` or ``rejected``. An edit after it, or a status other than the approved one, reads as
+``proposed`` with ``references: warn``, in the save checks and in the entities a save derives."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_core.project.checks.run import check_project
+from benchhand_core.project.entities import Entities, derive_entities
+from benchhand_core.project.ulid import new_ulid
+from git_support import plain_git
+
+from .decision_support import Inputs, Project, codes, open_project, server, unchanged
+
+pytestmark = pytest.mark.usefixtures(plain_git.__name__)
+
+PATH = "decisions/DR-001-shoulder-pins.md"
+FROZEN = "2026-12-23T10:00:00Z"
+
+
+@pytest.fixture(scope="module")
+def run() -> tuple[Inputs, Any]:
+    return server()
+
+
+@pytest.fixture
+def project(run: tuple[Inputs, Any], tmp_path: Path) -> Project:
+    inputs, chain = run
+    project = open_project(inputs, chain, tmp_path)
+    project.create("Shoulder pins", body="Pins with a shoulder hold the arm.\n")
+    return project
+
+
+def _approved(project: Project, status: str = "accepted") -> dict[str, Any]:
+    approved = project.approve("DR-001", project.read(PATH)["decision_sha256"], status=status)
+    assert approved["status"] == "ok", approved
+    return approved
+
+
+def _edit(project: Project, old: str, new: str) -> None:
+    file = project.folder / PATH
+    text = file.read_text(encoding="utf-8")
+    assert old in text
+    file.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def _references(project: Project) -> tuple[str, list[str]]:
+    """The status of the ``references`` save check and the codes it reports."""
+    result = next(found for found in check_project(project.folder) if found.check == "references")
+    findings = (result.report or {}).get("findings", [])
+    return result.status.value, [finding["code"] for finding in findings]
+
+
+def _derived_status(project: Project) -> str:
+    capture = {
+        path.relative_to(project.folder).as_posix(): path.read_bytes()
+        for path in [project.folder / "benchhand.toml", *(project.folder / "decisions").iterdir()]
+    }
+    entities = derive_entities(capture)
+    assert isinstance(entities, Entities), entities
+    return entities.of_kind("decision")["DR-001"]["status"]
+
+
+def test_an_approval_with_the_digest_record_read_returned_writes_the_status_and_the_approval(
+    project: Project,
+) -> None:
+    digest = project.read(PATH)["decision_sha256"]
+
+    approved = project.approve("DR-001", digest, by="Sjors", channel="chat", quote="Yes, shoulder pins")
+
+    assert approved["status"] == "ok", approved
+    assert (approved["payload"]["status"], approved["payload"]["decision_sha256"]) == ("accepted", digest)
+    front = project.front(PATH)
+    assert front["status"] == "accepted"
+    assert front["approval"] | {"at": FROZEN} == {
+        "by": "Sjors",
+        "channel": "chat",
+        "quote": "Yes, shoulder pins",
+        "at": FROZEN,
+        "status": "accepted",
+        "decision_sha256": digest,
+    }
+    assert len(front["approval"]["at"]) == len(FROZEN) and front["approval"]["at"].endswith("Z")
+    assert _references(project) == ("pass", [])
+    assert _derived_status(project) == "accepted"
+
+
+@pytest.mark.parametrize(
+    ("change", "pointer"),
+    [
+        pytest.param({"by": "  "}, "/by", id="a-blank-by"),
+        pytest.param({"quote": ""}, "/quote", id="a-blank-quote"),
+        pytest.param({"channel": "auto"}, "/channel", id="the-channel-auto"),
+    ],
+)
+def test_an_approval_that_names_no_person_is_refused_and_writes_nothing(
+    project: Project, change: dict[str, str], pointer: str
+) -> None:
+    before = unchanged(project.folder)
+
+    refused = project.approve("DR-001", project.read(PATH)["decision_sha256"], **change)
+
+    assert (refused["status"], codes(refused)) == ("error", ["chain.validation.argument_invalid"])
+    assert refused["findings"][0]["argument"]["pointer"] == pointer
+    assert unchanged(project.folder) == before
+
+
+def test_a_digest_taken_before_an_edit_is_decision_stale_and_writes_nothing(project: Project) -> None:
+    digest = project.read(PATH)["decision_sha256"]
+    _edit(project, "hold the arm", "hold the arm firmly")
+    before = unchanged(project.folder)
+
+    refused = project.approve("DR-001", digest)
+
+    assert (refused["status"], codes(refused)) == ("refused", ["decision.stale"])
+    assert unchanged(project.folder) == before
+
+
+def test_a_hand_edit_of_an_accepted_decisions_body_reads_as_proposed_with_approval_stale(
+    project: Project,
+) -> None:
+    _approved(project)
+
+    _edit(project, "hold the arm", "hold the arm firmly")
+
+    assert _references(project) == ("warn", ["decision.approval_stale"])
+    assert _derived_status(project) == "proposed"
+
+
+def test_a_hand_typed_accepted_with_no_approval_reads_as_proposed_with_approval_missing(
+    project: Project,
+) -> None:
+    _edit(project, 'status = "proposed"', 'status = "accepted"')
+
+    assert _references(project) == ("warn", ["decision.approval_missing"])
+    assert _derived_status(project) == "proposed"
+
+
+@pytest.mark.parametrize(("approved", "typed"), [("rejected", "accepted"), ("accepted", "rejected")])
+def test_a_status_edited_away_from_the_approved_one_reads_as_proposed_with_approval_stale(
+    project: Project, approved: str, typed: str
+) -> None:
+    _approved(project, approved)
+
+    _edit(project, f'status = "{approved}"\ndate', f'status = "{typed}"\ndate')
+
+    assert _references(project) == ("warn", ["decision.approval_stale"])
+    assert _derived_status(project) == "proposed"
+
+
+def test_a_retry_of_an_approval_returns_the_first_reply_and_writes_nothing(project: Project) -> None:
+    digest = project.read(PATH)["decision_sha256"]
+    op_id = new_ulid()
+    first = project.approve("DR-001", digest, op_id)
+    before = unchanged(project.folder)
+
+    again = project.approve("DR-001", digest, op_id)
+
+    assert again["payload"] == first["payload"]
+    assert unchanged(project.folder) == before
+
+
+def test_record_read_gives_no_decision_digest_for_a_file_that_is_no_decision(project: Project) -> None:
+    read = project.read("benchhand.toml")
+
+    assert "decision_sha256" not in read and len(read["sha256"]) == 64

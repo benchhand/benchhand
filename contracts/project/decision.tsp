@@ -18,6 +18,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `project/decision.schema.json` 0.2.0 adds the required `status` to `approval`: the status the user chose, `accepted` or `rejected`, which must equal the file's for the approval to count, so a rejected decision edited to `accepted` reads as `proposed` (design-v8.7 §5 Decisions; bead `bhn-gp6tx.13`) [C-13]. Migration note: an `[approval]` table written before 0.2.0 has no `status`; add the status the user approved, or approve the decision again with `record.approve_decision`.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `project/decision.schema.json` (version `0.1.0`) is provisional and new. Its root, `DecisionFile`, is the TOML front matter of `decisions/DR-nnn-<slug>.md` between `+++` lines (design-v8.3 §§2 and 5; O18; bead `bhn-yxm1r.3`). Four fields are required: `id`, `title` (one nonblank line), `status` (`proposed`, `accepted` or `rejected`) and `date`. The `date` is a `YYYY-MM-DD` string, so the front matter and the entity JSON hold the same text. Three fields are optional: `supersedes`, `affects` and `approval`. The `approval` holds `by`, `channel` (`chat` or `app`), `quote`, `at` in UTC to the second, and `decision_sha256`. That an accepted or rejected status counts only with an approval of the current digest is the reader's rule (M2.12). Migration note: none, because the contract is new.
@@ -30,7 +36,7 @@ namespace Project.Decision;
 /** Provisional: a decision's front matter. The object is closed (design-v8.3 §2) */
 @summary("DecisionFile")
 @id("https://benchhand.dev/contracts/project/decision.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model DecisionFile {
   id: ProjectDecisionId;
@@ -69,7 +75,7 @@ scalar ProjectDecisionAffects extends string;
 @pattern("^DR-[0-9]{3}$")
 scalar ProjectDecisionId extends string;
 
-/** The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, and the digest of the content they approved (design-v8.3 §5 Decisions) */
+/** The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, the status they chose, and the digest of the content they approved (design-v8.7 §5 Decisions). A status or digest other than the file's makes the decision read as proposed [C-13] */
 model ProjectDecisionApproval {
   by: ProjectNonblankText;
   channel: ProjectApprovalChannel;
@@ -79,6 +85,9 @@ model ProjectDecisionApproval {
   @pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
   at: string;
 
+  /** The status the user chose, which must equal the file's for the approval to count [C-13] */
+  status: ProjectApprovedStatus;
+
   /** The sha256 of the RFC 8785 bytes of the decision's entity without status and approval */
   @pattern("^[0-9a-f]{64}$")
   decision_sha256: string;
@@ -87,6 +96,12 @@ model ProjectDecisionApproval {
 /** A decision's status: proposed, accepted or rejected */
 union ProjectDecisionStatus {
   "proposed",
+  "accepted",
+  "rejected",
+}
+
+/** A status only the user's approval sets: accepted or rejected */
+union ProjectApprovedStatus {
   "accepted",
   "rejected",
 }

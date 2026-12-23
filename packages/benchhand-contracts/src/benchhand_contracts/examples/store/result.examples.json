@@ -16,6 +16,23 @@
             "recovered": [],
             "recovered_omitted": 0
           }
+        },
+        {
+          "format": "benchhand.result/1",
+          "op_id": "01JH0000000000000000000003",
+          "kind": "decision",
+          "plan_id": "01JH0000000000000000000004",
+          "at": "2026-12-22T10:00:00Z",
+          "reply": {
+            "decision": "DR-004",
+            "path": "decisions/DR-004-hinge-pin.md",
+            "title": "Hinge pin",
+            "status": "proposed",
+            "created": true,
+            "rewritten": [],
+            "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+            "decision_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          }
         }
       ],
       "invalid": [
@@ -70,6 +87,72 @@
               "to": "2222222222222222222222222222222222222222",
               "recovered": [],
               "recovered_omitted": 0
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/format",
+          "instance": {
+            "op_id": "01JH0000000000000000000003",
+            "kind": "decision",
+            "plan_id": "01JH0000000000000000000004",
+            "at": "2026-12-22T10:00:00Z",
+            "reply": {
+              "decision": "DR-004",
+              "path": "decisions/DR-004-hinge-pin.md",
+              "title": "Hinge pin",
+              "status": "proposed",
+              "created": true,
+              "rewritten": [],
+              "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+              "decision_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "format": "benchhand.result/1",
+            "op_id": "01JH0000000000000000000003",
+            "kind": "decision",
+            "plan_id": "01JH0000000000000000000004",
+            "at": "2026-12-22T10:00:00Z",
+            "reply": {
+              "decision": "DR-004",
+              "path": "decisions/DR-004-hinge-pin.md",
+              "title": "Hinge pin",
+              "status": "proposed",
+              "created": true,
+              "rewritten": [],
+              "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+              "decision_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/format",
+          "instance": {
+            "format": 12345,
+            "op_id": "01JH0000000000000000000003",
+            "kind": "decision",
+            "plan_id": "01JH0000000000000000000004",
+            "at": "2026-12-22T10:00:00Z",
+            "reply": {
+              "decision": "DR-004",
+              "path": "decisions/DR-004-hinge-pin.md",
+              "title": "Hinge pin",
+              "status": "proposed",
+              "created": true,
+              "rewritten": [],
+              "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+              "decision_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
             }
           }
         }

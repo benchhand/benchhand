@@ -109,7 +109,9 @@ class OnePathWrite:
 
     ``limit`` bounds each read of the path: a file past it is ``write.conflict``, as bytes other than start are.
     ``recheck`` runs under the lock once the path is classified as start or absent, before anything moves: a
-    finding it returns refuses the write, and nothing at the path is touched."""
+    finding it returns refuses the write, and nothing at the path is touched. ``finish`` runs once the path holds
+    the goal, with the plan's id, before ``plan.json`` goes, such as to store the call's result [C-17]: a finding
+    it returns keeps the plan, so the next open's recovery finishes it (:data:`Installed`)."""
 
     path: str
     start: str | None
@@ -118,6 +120,7 @@ class OnePathWrite:
     allocated: str | None = None
     limit: int | None = None
     recheck: Callable[[], Finding | None] | None = None
+    finish: Callable[[str], Finding | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -127,6 +130,13 @@ class OnePathResult:
 
     written: bool
     findings: tuple[Finding, ...] = ()
+    plan_id: str | None = None
+
+
+Installed = Callable[[str, OnePathPlan], Finding | None]
+"""What a recovery runs for a plan whose path holds its goal, before the plan goes: given the plan's id and the plan,
+it can finish what the write's caller had left to do, such as a decision's result [C-17]; a finding stops the
+recovery with the plan kept."""
 
 
 def sha256_of(data: bytes) -> str:
@@ -153,8 +163,11 @@ def write_one_path(folder: Path, write: OnePathWrite, layout: Layout = PROJECT) 
     _write_plan(tmp, plan, write.goal, observe(folder / write.path, write.limit).mode)
     fault_point("plan.synced")
     result, done = _apply(folder, plan, PlanRef(plan_id, layout), tmp / GOAL_NAME, write)
+    result = replace(result, plan_id=plan_id)
     if not done:  # a displaced entry stays in its slot, and the next open settles it from the plan
         return result
+    if result.written and write.finish is not None and (refused := write.finish(plan_id)) is not None:
+        return replace(result, written=False, findings=(refused,))  # the plan stays for the next open
     _finish(tmp)
     return result
 
@@ -372,12 +385,15 @@ def pending_path(folder: Path, plan_id: str, layout: Layout = PROJECT) -> str | 
     return None if isinstance(plan, Finding) else plan.path
 
 
-def recover_one_path_writes(folder: Path, layout: Layout = PROJECT) -> list[Finding] | Finding:
+def recover_one_path_writes(
+    folder: Path, layout: Layout = PROJECT, installed: Installed | None = None
+) -> list[Finding] | Finding:
     """Recover each one-path write that a kill left in the project folder ``folder``, under the store lock that the
     caller holds: roll back an incomplete edit, keep every slot, and remove its ``tmp/write-<ulid>/``. Returns the
     open's warnings (``write.conflict`` where an editor's bytes hold the path, ``write.recovered`` for a slot an
     editor wrote into, ``write.goal_kept`` for each goal name a link install kept), or the refusal of a ``plan.json``
-    or slot record it can't read, ``store.format_unknown`` or ``write.record_invalid``, with nothing moved."""
+    or slot record it can't read, ``store.format_unknown`` or ``write.record_invalid``, with nothing moved.
+    ``installed`` runs for each plan whose path holds its goal once the plan is settled, before it goes."""
     root = folder / layout.tmp
     try:
         names = sorted(os.listdir(root))
@@ -388,14 +404,16 @@ def recover_one_path_writes(folder: Path, layout: Layout = PROJECT) -> list[Find
         plan_id = name.removeprefix(WRITE_PREFIX)
         if plan_id == name or not is_ulid(plan_id):
             continue
-        recovered = _recover_plan(folder, plan_id, root / name, layout)
+        recovered = _recover_plan(folder, plan_id, root / name, layout, installed)
         if isinstance(recovered, Finding):
             return recovered
         found.extend(recovered)
     return found
 
 
-def _recover_plan(folder: Path, plan_id: str, tmp: Path, layout: Layout) -> list[Finding] | Finding:
+def _recover_plan(
+    folder: Path, plan_id: str, tmp: Path, layout: Layout, installed: Installed | None
+) -> list[Finding] | Finding:
     try:
         plan = read_record(tmp / PLAN_NAME, folder, (PLAN_FORMAT, PLAN_SCHEMA, OnePathPlan))
     except FileNotFoundError:  # a kill came before it was written
@@ -415,8 +433,20 @@ def _recover_plan(folder: Path, plan_id: str, tmp: Path, layout: Layout) -> list
         goals = retained_goals(folder, plan_id, layout, (plan.path,))
         found = [*rolled, *(goal_kept(folder, plan.path, kept.file) for kept in goals.kept), *goals.skipped]
         _sync_settled(folder, plan, slots)
+        finished = _finish_installed(folder, plan_id, plan, installed)
+        if finished is not None:
+            return finished
     _finish(tmp)
     return found
+
+
+def _finish_installed(
+    folder: Path, plan_id: str, plan: OnePathPlan, installed: Installed | None
+) -> Finding | None:
+    """Run ``installed`` for a plan whose path holds its goal; its refusal, or None."""
+    if installed is None or observe(folder / plan.path).sha256 != plan.goal:
+        return None
+    return installed(plan_id, plan)
 
 
 def _mismatched(plan: OnePathPlan, slots: Sequence[Slot]) -> Finding | None:

@@ -57,7 +57,7 @@ from benchhand_core.project.store import Store, find_store, location_ref, read_l
 from benchhand_core.project.ulid import is_project_id, new_ulid
 from benchhand_core.storage.lock import hold_store_lock
 
-__all__ = ["DRAFT_MESSAGE", "STALE_OPEN", "Drafted", "take_draft"]
+__all__ = ["DRAFT_MESSAGE", "STALE_OPEN", "Drafted", "take_draft", "take_draft_held"]
 
 DRAFT_MESSAGE = "benchhand: draft\n"
 STALE_OPEN = "project.stale_open"
@@ -84,18 +84,24 @@ def take_draft(opened: Opened) -> Drafted | Finding:
     found = find_store(opened.folder)
     if not isinstance(found, Store):
         return _stale(opened, "is no longer in a git repository")
-    state = WorktreeState(opened.project_id, opened.worktree_id)
     with hold_store_lock(found.common_dir, opened.project_id):
-        store = _found_again(opened, found)
-        if isinstance(store, Finding):
-            return store
-        refused = interrupted(PlanSite(store, state, opened.folder, opened.project_path))
-        if refused is not None:
-            return refused
-        drafted = _draft(store, state, opened)
-        if isinstance(drafted, Finding):
-            return drafted
-        pruned = prune_drafts(store, opened.project_id, opened.worktree_id)
+        return take_draft_held(found, opened)
+
+
+def take_draft_held(held: Store, opened: Opened) -> Drafted | Finding:
+    """:func:`take_draft` for a caller that holds the project's store lock in ``held``, such as a decision retitle,
+    which drafts and plans under one lock (design-v8.7 §5 Decisions, step 4)."""
+    store = _found_again(opened, held)
+    if isinstance(store, Finding):
+        return store
+    state = WorktreeState(opened.project_id, opened.worktree_id)
+    refused = interrupted(PlanSite(store, state, opened.folder, opened.project_path))
+    if refused is not None:
+        return refused
+    drafted = _draft(store, state, opened)
+    if isinstance(drafted, Finding):
+        return drafted
+    pruned = prune_drafts(store, opened.project_id, opened.worktree_id)
     findings = drafted.findings if pruned.finding is None else (*drafted.findings, pruned.finding)
     return replace(drafted, findings=findings, pruned=pruned.names)
 

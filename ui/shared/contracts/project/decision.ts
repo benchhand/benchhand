@@ -21,6 +21,10 @@ export type ProjectApprovalChannel = "chat" | "app";
  * A decision's status: proposed, accepted or rejected
  */
 export type ProjectDecisionStatus = "proposed" | "accepted" | "rejected";
+/**
+ * A status only the user's approval sets: accepted or rejected
+ */
+export type ProjectApprovedStatus = "accepted" | "rejected";
 
 /**
  * Provisional: a decision's front matter. The object is closed (design-v8.3 §2)
@@ -50,7 +54,7 @@ export interface DecisionFile {
   approval?: ProjectDecisionApproval;
 }
 /**
- * The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, and the digest of the content they approved (design-v8.3 §5 Decisions)
+ * The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, the status they chose, and the digest of the content they approved (design-v8.7 §5 Decisions). A status or digest other than the file's makes the decision read as proposed [C-13]
  */
 export interface ProjectDecisionApproval {
   by: ProjectNonblankText;
@@ -60,6 +64,10 @@ export interface ProjectDecisionApproval {
    * The time in UTC, to the second
    */
   at: string;
+  /**
+   * The status the user chose, which must equal the file's for the approval to count [C-13]
+   */
+  status: "accepted" | "rejected";
   /**
    * The sha256 of the RFC 8785 bytes of the decision's entity without status and approval
    */

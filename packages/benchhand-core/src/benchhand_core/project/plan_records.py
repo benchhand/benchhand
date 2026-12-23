@@ -33,7 +33,7 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.intent_schema import IntentRecord
-from benchhand_contracts.models.store.result_schema import RecoveredSlot, ResultRecord
+from benchhand_contracts.models.store.result_schema import PlanReply, RecoveredSlot, ResultRecord
 from benchhand_contracts.validation import violations
 
 from benchhand_core.middleware.digest import canonical_json
@@ -206,8 +206,8 @@ def _bounded(result: ResultRecord) -> bytes:
     """``result`` as its blob, within the read cap: when its recovered slots don't all fit, the first ones that do,
     with ``recovered_omitted`` counting the rest. A slot left out is still listed by ``recovered list``."""
     data = _dump(result)
-    if len(data) <= _RESULT_CAP:
-        return data
+    if len(data) <= _RESULT_CAP or not isinstance(result.reply, PlanReply):
+        return data  # a decision's reply holds no slots and is bounded by its fields
     kept: list[RecoveredSlot] = []
     reply = result.reply.model_copy(
         update={"recovered": kept, "recovered_omitted": len(result.reply.recovered)}

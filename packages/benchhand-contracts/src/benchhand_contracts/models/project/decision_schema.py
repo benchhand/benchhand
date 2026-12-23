@@ -19,6 +19,15 @@ class ProjectDecisionStatus(Enum):
     rejected = "rejected"
 
 
+class ProjectApprovedStatus(Enum):
+    """
+    A status only the user's approval sets: accepted or rejected
+    """
+
+    accepted = "accepted"
+    rejected = "rejected"
+
+
 class ProjectApprovalChannel(Enum):
     """
     Where the user gave an approval: chat or app; never auto
@@ -30,7 +39,7 @@ class ProjectApprovalChannel(Enum):
 
 class ProjectDecisionApproval(ContractModel):
     """
-    The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, and the digest of the content they approved (design-v8.3 §5 Decisions)
+    The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, the status they chose, and the digest of the content they approved (design-v8.7 §5 Decisions). A status or digest other than the file's makes the decision read as proposed [C-13]
     """
 
     model_config = ConfigDict(
@@ -59,6 +68,10 @@ class ProjectDecisionApproval(ContractModel):
     at: Annotated[str, Field(pattern="^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")]
     """
     The time in UTC, to the second
+    """
+    status: ProjectApprovedStatus
+    """
+    The status the user chose, which must equal the file's for the approval to count [C-13]
     """
     decision_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     """

@@ -10,6 +10,7 @@ by = "Sjors"
 channel = "chat"
 quote = "yes, PETG for the head"
 at = "2026-12-22T09:15:00Z"
+status = "accepted"
 decision_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 +++
 
