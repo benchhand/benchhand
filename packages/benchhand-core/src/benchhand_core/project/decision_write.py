@@ -32,7 +32,10 @@ Every write runs under the project's store lock, in this order:
    runs :func:`decision_recovery` on it, which stores the reply the plan holds when the plan's own records show the
    install happened (:func:`~benchhand_core.project.onepath.recover_one_path_writes`), whatever an editor saved,
    moved or removed at the path since, so a retry returns the first number and reply. A write refused, or killed
-   before its install, stores none.
+   before its install, stores none. A write killed around the link of a link install, whose path was saved over or
+   removed since, can't be told installed or not: the recovery stores an ``UndeterminedReply`` naming the files
+   that keep its bytes, never the reply, so a retry of its ``op_id`` is ``decision.outcome_unknown`` and never runs
+   again, and a create's number is never given twice.
 
 Every rendered file stays within the cap its readers read (``record.too_large``), and every reply within its
 result's read cap (``write.plan_too_large``), checked before anything is written. The folder and every file are
@@ -51,7 +54,12 @@ from typing import TYPE_CHECKING, Any
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.one_path_plan_schema import OnePathPlan
-from benchhand_contracts.models.store.result_schema import DecisionReply, Kind, ResultRecord
+from benchhand_contracts.models.store.result_schema import (
+    DecisionReply,
+    Kind,
+    ResultRecord,
+    UndeterminedReply,
+)
 
 from benchhand_core.project.decision_links import slug_words
 from benchhand_core.project.decisions import (
@@ -72,7 +80,7 @@ from benchhand_core.project.decisions import (
 )
 from benchhand_core.project.load import DECISIONS_DIR
 from benchhand_core.project.onepath import (
-    Installed,
+    Completion,
     OnePathWrite,
     conflict,
     recover_one_path_writes,
@@ -103,6 +111,7 @@ __all__ = [
     "ID_CHANGED",
     "ID_TAKEN",
     "NUMBERS_EXHAUSTED",
+    "OUTCOME_UNKNOWN",
     "REFERENCE",
     "STALE",
     "Approval",
@@ -128,6 +137,7 @@ STALE = "decision.stale"
 REFERENCE = "decision.reference"
 DUPLICATE = "decision.duplicate"
 FILE_NAME = "decision.file_name"
+OUTCOME_UNKNOWN = "decision.outcome_unknown"
 RECORD_INVALID = "write.record_invalid"
 
 
@@ -204,7 +214,7 @@ def settled_run(call: DecisionSite, run: Callable[[], Written]) -> Written:
 
     def locked_run() -> Written:
         with locked(call):
-            recovered = recover_one_path_writes(call.folder, installed=decision_recovery(call.site))
+            recovered = recover_one_path_writes(call.folder, completion=decision_recovery(call.site))
             if isinstance(recovered, Finding):
                 return Written(None, (recovered,))
             settled = settle_pending(call.site)
@@ -232,7 +242,7 @@ def guarded(run: Callable[[], Written]) -> Written:
         return Written(None, (path_outside(outside.path),))
 
 
-def _result(op_id: str, plan_id: str, reply: DecisionReply) -> ResultRecord:
+def _result(op_id: str, plan_id: str, reply: DecisionReply | UndeterminedReply) -> ResultRecord:
     return ResultRecord(
         format="benchhand.result/1",
         op_id=op_id,
@@ -262,6 +272,8 @@ def stored_reply(site: PlanSite, op_id: str) -> Written | None:
     if stored is not None:
         if isinstance(stored.reply, DecisionReply):
             return Written(stored.reply)
+        if isinstance(stored.reply, UndeterminedReply):
+            return Written(None, (outcome_unknown(op_id, stored.reply),))
         message = (
             f"op_id {op_id} already names the result of a write plan, not of this call; name a new op_id"
         )
@@ -270,6 +282,18 @@ def stored_reply(site: PlanSite, op_id: str) -> Written | None:
     if pending is not None:
         return Written(None, (pending.model_copy(update={"severity": Severity.error}),))
     return None
+
+
+def outcome_unknown(op_id: str, reply: UndeterminedReply) -> Finding:
+    """``decision.outcome_unknown``: the write of ``op_id`` was interrupted as it linked its file, which was saved
+    over or removed since, so whether it was installed can't be told, and it never runs again."""
+    kept = ", ".join(reply.kept) or "no file"
+    message = (
+        f"a kill interrupted op_id {op_id}'s write of {reply.decision} as it linked {reply.path}, and that file was "
+        f"saved over or removed since, so whether the write was installed can't be told; its bytes are kept in "
+        f"{kept}. Check decisions/ against them, then call again with a new op_id"
+    )
+    return error(OUTCOME_UNKNOWN, reply.path, message)
 
 
 # --- reading ---------------------------------------------------------------------------------------------------
@@ -478,11 +502,14 @@ def _approve(call: DecisionSite, approval: Approval) -> Written:
 # --- recovery [C-17] -------------------------------------------------------------------------------------------
 
 
-def decision_recovery(site: PlanSite) -> Installed:
-    """What the open's one-path recovery runs for a decision write whose install happened and that a kill left with
-    no result: it stores the reply the write put in its ``plan.json`` before the install, never one rebuilt from the
-    bytes at the path, which an editor may have saved since. A retry then returns the first reply, and a create's
-    number is never given again. A plan with no reply is no decision write's."""
+def decision_recovery(site: PlanSite) -> Completion:
+    """What the open's one-path recovery runs for a decision write that a kill left with no result. For one whose
+    install happened it stores the reply the write put in its ``plan.json`` before the install, never one rebuilt
+    from the bytes at the path, which an editor may have saved since: a retry then returns the first reply, and a
+    create's number is never given again. For one whose install can't be told, it stores an ``UndeterminedReply``
+    naming the files that keep its bytes, never the reply, which only an install earns: a retry is then
+    ``decision.outcome_unknown``, and never gives a create a second number. A plan with no reply is no decision
+    write's."""
 
     def installed(plan_id: str, plan: OnePathPlan) -> Finding | None:
         if plan.reply is None or read_result(site, plan.op_id) is not None:
@@ -490,4 +517,13 @@ def decision_recovery(site: PlanSite) -> Installed:
         pause("decision.recovering")
         return store_reply(site, plan.op_id, plan_id, plan.reply)
 
-    return installed
+    def undetermined(plan_id: str, plan: OnePathPlan, kept: tuple[str, ...]) -> Finding | None:
+        if plan.reply is None or read_result(site, plan.op_id) is not None:
+            return None
+        reply = UndeterminedReply(
+            outcome="undetermined", decision=plan.reply.decision, path=plan.reply.path, kept=list(kept)
+        )
+        stored = write_result(site, _result(plan.op_id, plan_id, reply))
+        return stored if isinstance(stored, Finding) else None
+
+    return Completion(installed, undetermined)

@@ -57,9 +57,12 @@ empty. A plan whose goal has only its kept name was killed around the link of a 
 second name was linked, as the link gives it and a move keeps it, so the install finished; otherwise whether the link
 happened and the user deleted the file since can't be told, the path stays empty too, and ``write.not_restored``
 names the slot that keeps the bytes it held. A plan whose install finished, or whose path holds its goal, gets its
-caller's ``installed`` step, such as a decision's result [C-17]; no other plan does. So does a path whose folder is gone, which a write of an ``existing`` file
-doesn't make again. A slot whose record names another path
-or start than its plan is ``write.record_invalid``, and nothing moves. Each folder the rollback relies on is synced
+caller's ``installed`` step, such as a decision's result [C-17], and so does a path whose folder is gone, which a
+write of an ``existing`` file doesn't make again. A plan whose install can't be told, and whose path doesn't hold its
+goal, gets its caller's ``undetermined`` step instead, such as a decision's record that keeps its ``op_id`` from
+running again. No other plan gets either, and a plan that holds a decision's reply is left for a recovery that has
+both steps. A slot whose record names another path or start than its plan is ``write.record_invalid``, and nothing
+moves. Each folder the rollback relies on is synced
 before the plan goes. No step deletes a slot, a slot record or a kept goal [V7-1, FI-1]."""
 
 from __future__ import annotations
@@ -117,8 +120,11 @@ __all__ = [
     "NOT_RESTORED",
     "RECOVERED",
     "WRITE_PREFIX",
+    "Completion",
+    "Installed",
     "OnePathResult",
     "OnePathWrite",
+    "Undetermined",
     "pending_path",
     "pending_paths",
     "recover_one_path_writes",
@@ -184,6 +190,22 @@ Installed = Callable[[str, OnePathPlan], Finding | None]
 """What a recovery runs for a plan whose install finished, or whose path holds its goal, before the plan goes: given
 the plan's id and the plan, it can finish what the write's caller had left to do, such as a decision's result
 [C-17]; a finding stops the recovery with the plan kept."""
+
+Undetermined = Callable[[str, OnePathPlan, tuple[str, ...]], Finding | None]
+"""What a recovery runs for a plan whose install can't be told, before the plan goes: a kill around the link of a
+link install, after which the path was saved over or removed. Given the plan's id, the plan and the names, relative
+to the folder, of the files that keep its bytes, sorted: its goal's kept names and its slots. It can keep what the
+write's caller would otherwise do again from happening, such as a decision create giving a second number [C-17]; a
+finding stops the recovery with the plan kept."""
+
+
+@dataclass(frozen=True)
+class Completion:
+    """A caller's steps for a recovered plan: ``installed`` for one whose install finished or whose path holds its
+    goal, ``undetermined`` for one whose install can't be told."""
+
+    installed: Installed
+    undetermined: Undetermined
 
 
 def sha256_of(data: bytes) -> str:
@@ -652,7 +674,7 @@ def pending_path(folder: Path, plan_id: str, layout: Layout = PROJECT) -> str | 
 
 
 def recover_one_path_writes(
-    folder: Path, layout: Layout = PROJECT, installed: Installed | None = None
+    folder: Path, layout: Layout = PROJECT, completion: Completion | None = None
 ) -> list[Finding] | Finding:
     """Recover each one-path write that a kill left in the project folder ``folder``, under the store lock that the
     caller holds: roll back an incomplete edit, keep every slot, and remove its ``tmp/write-<ulid>/``. Returns the
@@ -660,13 +682,15 @@ def recover_one_path_writes(
     editor wrote into, ``write.goal_kept`` for each goal name a link install kept), or the refusal of a ``plan.json``
     or slot record it can't read, ``store.format_unknown`` or ``write.record_invalid``, or of a folder on the way to
     the path or its slot that is a link or not a folder, ``write.path_outside``, with nothing moved and the plan kept
-    for the next open. ``installed`` runs for each plan whose install finished, or whose path holds its goal, once
-    the plan is settled and before it goes."""
+    for the next open. ``completion`` runs for each plan whose install finished, or whose path holds its goal, or
+    whose install can't be told, once the plan is settled and before it goes. A plan that holds a caller's reply,
+    a decision write's, is left as it is without ``completion``, so no recovery that can't store the reply
+    discards it [C-17]."""
     root = folder / layout.tmp
     found: list[Finding] = []
     for name in _plan_folders(folder, layout):
         plan_id = name.removeprefix(WRITE_PREFIX)
-        recovered = _recover_plan(folder, plan_id, root / name, layout, installed)
+        recovered = _recover_plan(folder, plan_id, root / name, layout, completion)
         if isinstance(recovered, Finding):
             return recovered
         found.extend(recovered)
@@ -674,7 +698,7 @@ def recover_one_path_writes(
 
 
 def _recover_plan(
-    folder: Path, plan_id: str, tmp: Path, layout: Layout, installed: Installed | None
+    folder: Path, plan_id: str, tmp: Path, layout: Layout, completion: Completion | None
 ) -> list[Finding] | Finding:
     try:
         plan = read_record(tmp / PLAN_NAME, folder, (PLAN_FORMAT, PLAN_SCHEMA, OnePathPlan))
@@ -685,14 +709,33 @@ def _recover_plan(
     if plan is None:
         _finish(tmp, installed=False)
         return []
+    if plan.reply is not None and completion is None:
+        return []  # only a recovery that can store the caller's reply settles it
     settled = _recover_paths(folder, plan, plan_id, layout, tmp)
     if isinstance(settled, Finding):
         return settled
-    found, done = settled
-    if done and installed is not None and (refused := installed(plan_id, plan)) is not None:
+    if completion is not None and (refused := _complete(completion, plan_id, plan, settled)) is not None:
         return refused
-    _finish(tmp, installed=done)
-    return found
+    _finish(tmp, installed=settled.done)
+    return settled.found
+
+
+def _complete(completion: Completion, plan_id: str, plan: OnePathPlan, settled: _Settled) -> Finding | None:
+    if settled.done:
+        return completion.installed(plan_id, plan)
+    if settled.undetermined is not None:
+        return completion.undetermined(plan_id, plan, settled.undetermined)
+    return None
+
+
+@dataclass(frozen=True)
+class _Settled:
+    """A plan's rollback: its findings, whether its install finished or its path holds its goal, and, for one whose
+    install can't be told, the names of the files that keep its bytes."""
+
+    found: list[Finding]
+    done: bool
+    undetermined: tuple[str, ...] | None = None
 
 
 _INSTALLED = "installed"
@@ -718,9 +761,9 @@ def _install_state(tmp: Path, kept: Sequence[KeptGoal]) -> str:
 
 def _recover_paths(
     folder: Path, plan: OnePathPlan, plan_id: str, layout: Layout, tmp: Path
-) -> tuple[list[Finding], bool] | Finding:
+) -> _Settled | Finding:
     """The rollback of one plan, its kept goals named, and every folder it relied on synced; and whether its install
-    finished or its path holds its goal, as the caller's ``installed`` step needs."""
+    finished or its path holds its goal, as the caller's ``installed`` step needs, or else can't be told."""
     slots = read_slots(folder, plan_id, layout)
     if isinstance(slots, Finding):
         return slots
@@ -737,7 +780,11 @@ def _recover_paths(
         return rolled
     _sync_settled(folder, plan, slots)
     found = [*rolled, *(goal_kept(folder, plan.path, kept.file) for kept in goals.kept), *goals.skipped]
-    return found, done
+    if done or state != _UNKNOWN:
+        return _Settled(found, done)
+    kept = {goal.file.relative_to(folder).as_posix() for goal in goals.kept}
+    kept.update(slot.shown for slot in slots if slot.filled())
+    return _Settled(found, done, tuple(sorted(kept)))
 
 
 def _mismatched(plan: OnePathPlan, slots: Sequence[Slot]) -> Finding | None:

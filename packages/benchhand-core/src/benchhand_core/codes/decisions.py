@@ -26,6 +26,7 @@ CODES: Mapping[str, str] = {
     "decision.no_project": "a decision tool was called with no open project, so there is no decisions/ folder",
     "decision.not_approving": "a decision, an anchor, a selection or a verification row cites a decision that doesn't approve",
     "decision.numbers_exhausted": "decisions/ holds DR-999, so no number is left for a new decision",
+    "decision.outcome_unknown": "a kill hid whether a decision write was installed, so a retry of its op_id is refused rather than run again",
     "decision.policy_scope": "a change of design/policy.yaml has no decision that names it",
     "decision.recheck_exclusive": "a recheck decision carries accepts, confirms or migrated_gate, and it is audit only",
     "decision.recheck_not_lower": "a recheck decision doesn't lower recheck_from, the only change it records",

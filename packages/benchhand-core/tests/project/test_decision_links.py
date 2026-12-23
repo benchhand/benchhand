@@ -101,10 +101,36 @@ def test_rewrite_links_resolves_a_link_from_the_folder_of_its_own_document() -> 
             "- a\n\n  ``code [x](DR-003-old.md) ``\n\n  [y]:\n    DR-003-new.md\n",
             id="a-code-span-in-a-list-and-a-definition-on-its-next-line",
         ),
+        pytest.param(
+            "> - [a](DR-003-old.md) [b](DR-003-old.md)\r\n>   [c](<DR-003-old.md#why>)\r\n\n# [d](DR-003-old.md) #\n",
+            "> - [a](DR-003-new.md) [b](DR-003-new.md)\r\n>   [c](<DR-003-new.md#why>)\r\n\n# [d](DR-003-new.md) #\n",
+            id="links-in-a-quoted-list-a-crlf-line-an-angle-destination-and-a-heading",
+        ),
+        pytest.param(
+            "-\t[a](DR-003-old.md)\n\n>\t[e](DR-003-old.md)\n\n![a [b](DR-003-old.md)](DR-003-old.md)\n",
+            "-\t[a](DR-003-new.md)\n\n>\t[e](DR-003-new.md)\n\n![a [b](DR-003-old.md)](DR-003-new.md)\n",
+            id="tab-padded-items-and-a-link-in-an-image-description",
+        ),
     ],
 )
 def test_rewrite_links_changes_only_what_markdown_parses_as_a_destination(text: str, expected: str) -> None:
     assert rewrite_links(text, FROM_DECISIONS, OLD, NEW) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            "~~~example/../DR-003-old.md\n[x](DR-003-old.md)\n~~~\n", id="a-fence-whose-info-is-the-path"
+        ),
+        pytest.param("```\nsee [x](../decisions/DR-003-old.md)\n```\n", id="a-fenced-block"),
+        pytest.param("para\n\n    [x](DR-003-old.md)\n    [y]: DR-003-old.md\n", id="an-indented-block"),
+    ],
+)
+def test_rewrite_links_leaves_a_code_block_byte_for_byte(text: str) -> None:
+    """Text in a code block that looks like a link, even one whose opening fence is itself a path to the old file,
+    stays as it was."""
+    assert rewrite_links(text, FROM_DECISIONS, OLD, NEW) == text
 
 
 @pytest.mark.parametrize(

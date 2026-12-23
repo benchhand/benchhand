@@ -21,7 +21,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.2.0",
       note: """
-        `store/result.schema.json` 0.2.0 lets `reply` be a `DecisionReply` besides a `PlanReply`: the reply of a decision that `record.write_decision` created or updated, or `record.approve_decision` approved, through the one-path write, with `decision`, `path`, `title`, `status`, `created`, `rewritten`, `sha256` and `decision_sha256`. Its `plan_id` is then the one-path write's `.benchhand/tmp/write-<plan_id>/`, and `kind` is `decision` (design-v8.7 §5 Decisions, step 5; bead `bhn-gp6tx.13`) [C-17]. A `DecisionReply`'s `title` is at most 500 characters. `PlanReply` gains the optional `decision`, the `DecisionReply` of a decision retitle in the direction its plan finished, so a retry returns it without reading a commit that a later draft left unreachable. Migration note: none; every 0.1.0 record reads as before.
+        `store/result.schema.json` 0.2.0 lets `reply` be a `DecisionReply` besides a `PlanReply`: the reply of a decision that `record.write_decision` created or updated, or `record.approve_decision` approved, through the one-path write, with `decision`, `path`, `title`, `status`, `created`, `rewritten`, `sha256` and `decision_sha256`. Its `plan_id` is then the one-path write's `.benchhand/tmp/write-<plan_id>/`, and `kind` is `decision` (design-v8.7 §5 Decisions, step 5; bead `bhn-gp6tx.13`) [C-17]. A `DecisionReply`'s `title` is at most 500 characters. `PlanReply` gains the optional `decision`, the `DecisionReply` of a decision retitle in the direction its plan finished, so a retry returns it without reading a commit that a later draft left unreachable. `reply` can also be an `UndeterminedReply`, `outcome` `undetermined` with `decision`, `path` and `kept`: a decision write that a kill interrupted as it linked the new file to its path, on a file system with no no-replace rename, after which the path was saved over or removed, so whether the write was installed can't be told. It keeps the `op_id`, and a create's number, from being used again, and a retry is refused with `decision.outcome_unknown` naming the kept files. Migration note: none; every 0.1.0 record reads as before.
         """,
     },
     #{
@@ -34,7 +34,7 @@ using TypeSpec.JsonSchema;
 )
 namespace Store.Result;
 
-/** Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, or the DecisionReply of a decision that a one-path write created, updated or approved. The object is closed */
+/** Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, or the UndeterminedReply of a decision write whose outcome a kill hid. The object is closed */
 @summary("ResultRecord")
 @id("https://benchhand.dev/contracts/store/result.schema.json")
 @extension("x-version", "0.2.0")
@@ -51,7 +51,15 @@ model ResultRecord {
   plan_id: string;
 
   at: ResultTimestamp;
-  reply: PlanReply | DecisionReply;
+  reply: PlanReply | DecisionReply | UndeterminedReply;
+}
+
+/** A decision write that a kill interrupted as it linked the new file to path, on a file system with no no-replace rename, after which path was saved over or removed, so whether the write was installed can't be told: decision is the decision it wrote, whose number a create never gives again, path its file, and kept the names under .benchhand/recovered/ that keep its bytes, the new file's kept name and the slot of the file it replaced, sorted. A retry of its op_id is refused, never run again */
+model UndeterminedReply {
+  outcome: "undetermined";
+  decision: Project.Decision.ProjectDecisionId;
+  path: ResultFilePath;
+  kept: ResultFilePath[];
 }
 
 /** The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot. decision is a decision retitle's reply */
@@ -137,6 +145,24 @@ scalar ResultTimestamp extends string;
       rewritten: #[],
       sha256: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
       decision_sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    },
+  }
+);
+@@example(
+  ResultRecord,
+  #{
+    format: "benchhand.result/1",
+    op_id: "01JH0000000000000000000005",
+    kind: "decision",
+    plan_id: "01JH0000000000000000000006",
+    at: "2026-12-22T10:00:00Z",
+    reply: #{
+      outcome: "undetermined",
+      decision: "DR-004",
+      path: "decisions/DR-004-hinge-pin.md",
+      kept: #[
+        ".benchhand/recovered/01JH0000000000000000000006/kept-01JH0000000000000000000007/decisions/DR-004-hinge-pin.md"
+      ],
     },
   }
 );

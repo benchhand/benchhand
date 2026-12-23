@@ -24,10 +24,11 @@ file and rewrites every relative Markdown link to the old name in ``spec.md`` an
 - begin the plan (:func:`~benchhand_core.project.plan.begin_held`): right before its intent, and again right before
   the new file's install, the decision is checked again, still the one file of its id and still the caller's bytes,
   and the new name still free, so a file an editor moved to another slug meanwhile is ``write.conflict`` with
-  nothing written; B1 covers T and every object made for it. A move of the old file once the new one is installed
-  is ``write.conflict`` at the old file's deletion, which counts only a slot of the plan holding the old file as its
-  own: the plan stays interrupted, and ``--abort`` takes the new file and the rewrites back and leaves the editor's
-  file where it is. Then the intent, ``decision.rename``, the paths, the result, ``<W>/head`` moved from D to T, and the
+  nothing written; B1 covers T and every object made for it. A move of the old file, or of a document the plan
+  rewrites, once the new one is installed is ``write.conflict``: an absent file of the plan counts as its own only
+  when a slot of the plan holds it, so nothing an editor moved is recreated, and the run takes the new file and its
+  rewrites back at once and leaves the editor's file where it is, with no plan left interrupted. A replay of a
+  killed retitle resumes only while no file but the old and the new one holds the decision's id. Then the intent, ``decision.rename``, the paths, the result, ``<W>/head`` moved from D to T, and the
   intent deleted. ``--resume`` and ``--abort`` finish a killed one.
 
 The plan's result holds the decision's reply in the direction it finished, read from the blob it installed
@@ -40,7 +41,7 @@ import os
 import stat
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 import pygit2
 from benchhand_contracts import Finding
@@ -156,9 +157,10 @@ class _Budget:
     files: int = 0
     size: int = 0
 
-    def take(self, path: str, data: bytes) -> Finding | None:
+    def take(self, path: str, size: int) -> Finding | None:
+        """Count one more document of ``size`` bytes, before it is read; the refusal once past a limit."""
         self.files += 1
-        self.size += len(data)
+        self.size += size
         if self.files > MAX_LINKED_FILES:
             return _past(path, MAX_LINKED_FILES, "files", "record.link_files")
         if self.size > MAX_LINKED_BYTES:
@@ -202,7 +204,7 @@ class _Retitle:
 
 def _retitle(call: DecisionSite, current: Current, change: DecisionChange, slug: str) -> Written:
     new_path = decision_file(change.decision_id, slug)
-    if observe_below(call.folder, new_path).sha256 is not None:
+    if observe_below(call.folder, new_path, TOML_CAP_BYTES).sha256 is not None:
         return Written(None, (conflict(new_path, ()),))
     drafted = take_draft_held(call.site.store, call.opened)
     if isinstance(drafted, Finding):
@@ -277,9 +279,9 @@ def _moved(retitle: _Retitle) -> Finding | None:
     names = named(decision_names(folder), retitle.change.decision_id)
     if names != [PurePosixPath(current.path).name]:
         return conflict(current.path, ())
-    if observe_below(folder, current.path).sha256 != retitle.change.sha256:
+    if observe_below(folder, current.path, TOML_CAP_BYTES).sha256 != retitle.change.sha256:
         return conflict(current.path, ())
-    if observe_below(folder, retitle.new_path).sha256 is not None:
+    if observe_below(folder, retitle.new_path, TOML_CAP_BYTES).sha256 is not None:
         return conflict(retitle.new_path, ())
     return None
 
@@ -335,9 +337,10 @@ def _linking(retitle: _Retitle) -> list[_Document] | Finding:
         in_tree.add(path)
         if path == retitle.current.path or entry is None:
             continue
-        data = retitle.repo[entry.id].peel(pygit2.Blob).data
-        if (past := retitle.read.take(path, data)) is not None:
+        _kind, size = retitle.repo.odb.read_header(entry.id)
+        if (past := retitle.read.take(path, size)) is not None:
             return past
+        data = retitle.repo[entry.id].peel(pygit2.Blob).data
         rewritten = _rewritten(path, data, retitle)
         if isinstance(rewritten, Finding):
             return rewritten
@@ -354,14 +357,12 @@ def _on_disk(retitle: _Retitle, in_tree: set[str]) -> list[_Document] | Finding:
         path = f"{DECISIONS_DIR}/{name}"
         if not name.endswith(".md") or path in in_tree or path == retitle.current.path:
             continue
-        read = _read_disk(retitle.call.folder, name, path)
+        read = _read_disk(retitle, name, path)
         if read is None:
             continue
         if isinstance(read, Finding):
             return read
         data, mode = read
-        if (past := retitle.read.take(path, data)) is not None:
-            return past
         rewritten = _rewritten(path, data, retitle)
         if isinstance(rewritten, Finding):
             return rewritten
@@ -370,13 +371,17 @@ def _on_disk(retitle: _Retitle, in_tree: set[str]) -> list[_Document] | Finding:
     return found
 
 
-def _read_disk(folder: Path, name: str, path: str) -> tuple[bytes, int] | Finding | None:
+def _read_disk(retitle: _Retitle, name: str, path: str) -> tuple[bytes, int] | Finding | None:
     """The bytes and permission bits of ``decisions/<name>``, read with no link followed and within the cap of a
-    decision; None for a link, a folder or a file gone since the listing, which hold no document."""
+    decision, its size counted against the scan's limits before the read; None for a link, a folder or a file gone
+    since the listing, which hold no document."""
+    folder = retitle.call.folder
     try:
         info = os.stat(folder / DECISIONS_DIR / name, follow_symlinks=False)
         if not stat.S_ISREG(info.st_mode):
             return None
+        if (past := retitle.read.take(path, min(info.st_size, TOML_CAP_BYTES + 1))) is not None:
+            return past
         data = read_regular_below(folder, (DECISIONS_DIR, name), TOML_CAP_BYTES)
     except (FileNotFoundError, NotRegularFileError):
         return None

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts import Finding
 from benchhand_core.middleware import ServerSession
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.open import Opened, open_project
@@ -564,6 +565,64 @@ def test_a_retry_in_a_session_that_opened_the_project_before_the_kill_returns_th
     ]
 
 
+def test_a_link_install_killed_at_its_link_and_saved_over_is_never_retried_into_a_second_number(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no no-replace rename, a kill right after the link leaves the goal's kept name and no ``installed``
+    marker; an editor's atomic save over DR-004 then leaves the kept name one link, so whether the create installed
+    can't be told. A retry in the session that was open before the kill keeps the op_id reserved: it is
+    ``decision.outcome_unknown`` naming the kept name, the editor's bytes stay, and no DR-005 appears."""
+    _no_rename(monkeypatch)
+    _three(project)
+    op_id = new_ulid()
+    child = Child(project.folder, {"op_id": op_id, "title": "Hinge pin"}, "goal.linked")
+    child.wait()
+    child.kill()
+    edited = _save(project.folder)
+
+    again = project.write(op_id, title="Hinge pin")
+    twice = project.write(op_id, title="Hinge pin")
+
+    assert again["status"] == "refused" and "decision.outcome_unknown" in codes(again), again
+    assert (twice["status"], codes(twice)) == ("refused", ["decision.outcome_unknown"]), twice
+    kept = sorted(
+        (project.folder / ".benchhand" / "recovered").glob("*/kept-*/decisions/DR-004-hinge-pin.md")
+    )
+    assert (
+        len(kept) == 1 and kept[0].relative_to(project.folder).as_posix() in twice["findings"][0]["message"]
+    )
+    assert (project.folder / HINGE).read_bytes() == edited
+    assert [name for name in project.decisions() if name.startswith(("DR-004", "DR-005"))] == [
+        "DR-004-hinge-pin.md"
+    ]
+
+
+def test_a_create_killed_after_its_install_and_opened_with_its_settings_moved_aside_keeps_its_first_reply(
+    run: tuple[Inputs, Any], project: Project
+) -> None:
+    """With ``benchhand.toml`` moved aside, the open recovers under the lock of the project the location ref
+    names, and stores the killed create's reply before it refuses; once the file is back, a retry returns it."""
+    op_id, installed = _killed_create(project)
+    settings = project.folder / "benchhand.toml"
+    aside = project.folder.parent / "benchhand.toml.aside"
+    settings.rename(aside)
+    inputs, chain = run
+    inputs.session.current = ServerSession()
+    opened = Project(chain, inputs.session, project.folder).call(
+        "project.open", {"folder": str(project.folder)}
+    )
+    aside.rename(settings)
+
+    again = open_through_chain_again(inputs, chain, project.folder).write(op_id, title="Hinge pin")
+
+    assert opened["status"] != "ok", opened
+    assert again["status"] == "ok", again
+    assert (again["payload"]["decision"], again["payload"]["sha256"]) == ("DR-004", installed)
+    assert [name for name in project.decisions() if name.startswith(("DR-004", "DR-005"))] == [
+        "DR-004-hinge-pin.md"
+    ]
+
+
 # --- a retitle whose old file an editor moves ------------------------------------------------------------------
 
 
@@ -620,11 +679,22 @@ def _replayed_both_ways(folder: Path, moved: bytes, spec: bytes) -> None:
     assert (aborted / SPEC).read_bytes() == spec
 
 
-def test_a_decision_moved_after_its_old_path_is_classified_is_a_conflict_and_abort_keeps_the_editors_file(
+def _settled_back(project: Project, moved: tuple[Path, bytes], cited: dict[str, bytes]) -> None:
+    """Right after the refusal, before any replay: the plan's new file and rewrites are taken back, the editor's
+    file is where the editor left it, nothing is recreated, and no plan is left interrupted."""
+    folder = project.folder
+    assert moved[0].read_bytes() == moved[1]
+    assert not (folder / SHOULDER).exists()
+    for path, data in cited.items():
+        assert (folder / path).read_bytes() == data, path
+    assert isinstance(replay(site_at(folder), ABORT), Finding)  # write.not_interrupted
+
+
+def test_a_decision_moved_after_its_old_path_is_classified_is_a_conflict_and_takes_its_changes_back_at_once(
     project: Project,
 ) -> None:
     created = _cited(project)
-    spec = (project.folder / SPEC).read_bytes()
+    cited = {path: (project.folder / path).read_bytes() for path in (SPEC, BUSHINGS)}
     child = Child(project.folder, _retitle_arguments(created), f"classified({PINS})")
     child.wait()
     moved = _move(project.folder)
@@ -632,7 +702,49 @@ def test_a_decision_moved_after_its_old_path_is_classified_is_a_conflict_and_abo
     reply = child.finish()
 
     assert (reply["status"], codes(reply)) == ("refused", ["write.conflict"]), reply
-    _replayed_both_ways(project.folder, moved, spec)
+    _settled_back(project, (project.folder / SHOP, moved), cited)
+    assert not (project.folder / PINS).exists()
+    assert [name for name in project.decisions() if name.startswith("DR-003")] == ["DR-003-shop-pins.md"]
+
+
+def test_a_cited_spec_moved_after_it_is_classified_is_never_recreated_nor_reported_as_rewritten(
+    project: Project,
+) -> None:
+    created = _cited(project)
+    pins = (project.folder / PINS).read_bytes()
+    child = Child(project.folder, _retitle_arguments(created), f"classified({SPEC})")
+    child.wait()
+    aside = project.folder / "spec-aside.md"
+    (project.folder / SPEC).rename(aside)
+
+    reply = child.finish()
+
+    assert (reply["status"], codes(reply)) == ("refused", ["write.conflict"]), reply
+    assert "payload" not in reply
+    assert not (project.folder / SPEC).exists()
+    _settled_back(project, (aside, SPEC_TEXT.encode()), {PINS: pins})
+
+
+def test_a_retitle_killed_after_its_new_file_moved_by_an_editor_to_a_third_slug_is_not_resumed(
+    project: Project,
+) -> None:
+    """Resume finds the decision's id in a file that is neither the plan's old nor its new one: it recreates
+    neither, removes nothing and stays interrupted."""
+    created = _cited(project)
+    child = Child(project.folder, _retitle_arguments(created), f"installed({SHOULDER})")
+    child.wait()
+    child.kill()
+    third = project.folder / SHOP
+    (project.folder / SHOULDER).rename(third)
+    moved = third.read_bytes()
+    resumed = copy(project.folder, "resume")
+
+    resume = replay(site_at(resumed), RESUME)
+
+    assert isinstance(resume, Replayed) and not resume.finished, resume
+    assert [finding.code for finding in resume.findings] == ["write.conflict"]
+    assert not (resumed / SHOULDER).exists()
+    assert (resumed / SHOP).read_bytes() == moved and (resumed / PINS).is_file()
 
 
 def test_a_retitle_killed_as_it_made_the_old_files_slot_then_moved_by_an_editor_never_counts_the_move_as_its_own(
