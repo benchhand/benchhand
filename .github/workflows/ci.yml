@@ -454,7 +454,7 @@ jobs:
         run: task provider-conformance
       - name: The sheet-flatmat provider's tests, in its own uv project
         run: task provider-sheet-flatmat
-      - name: The topopt-scikit provider's tests, in its own uv project
+      - name: The topopt-scikit provider's tests, in its own uv project, and its start from its lock through the host
         run: task provider-topopt-scikit
       # The `gate_run` tests (a whole project through the gate tools, 1.5 to 2 s each) stay off the pull request and the
       # merge group: `addopts` leaves them out, so the heavy tier runs them here, in the nightly run and in every

@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """What the provider refuses before any iteration: the two refusal codes of ``SolverDensityOutput``, and the
-``invalid-params`` of a request whose mesh or group map doesn't hold what it names (C-25). scikit-topt isn't loaded
-for any of these, so each call is a provider start and one reply."""
+``invalid-params`` of a request whose mesh or group map doesn't hold what it names (C-25). Every group a request
+names is checked before its supports are judged. scikit-topt isn't loaded for any of these, so each call is a
+provider start and one reply."""
 
 from __future__ import annotations
 
@@ -12,9 +13,11 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from benchhand_provider.conformance.cases import Kit
 from conftest import (
+    GROUP_MAP,
     HELD,
     KEPT,
     LOADED,
@@ -24,9 +27,15 @@ from conftest import (
     call,
     cantilever_input,
     error_of,
+    group_entry,
     group_map_with,
     result_of,
+    write_problem,
 )
+from fixtures.cantilever import block
+
+OTHER_HELD = 4
+"""A second held group, which ``_with_other_held`` adds: the same end face as group 1, by another id."""
 
 REFUSAL_FIGURES = ("iterations", "compliance", "achievedVolumeFraction", "elements")
 
@@ -63,10 +72,17 @@ def test_held_nodes_on_one_line_are_topopt_no_support(kit: Kit, tmp_path: Path, 
     assert _files(out_dir) == []
 
 
-def test_cases_that_hold_different_groups_are_topopt_cases_unsupported(kit: Kit) -> None:
-    other = {"id": "pad", "held": [HELD, KEPT], "loads": [{"group": LOADED, "forceN": [0.0, 0.0, 10.0]}]}
+def _with_other_held(value: dict[str, Any]) -> None:
+    value["groups"].append({**value["groups"][0], "id": OTHER_HELD, "feature": "fixed_end_again"})
 
-    message, out_dir = call(kit, cantilever_input(cases=[TIP, other]))
+
+def test_cases_that_hold_different_valid_held_groups_are_topopt_cases_unsupported(
+    kit: Kit, tmp_path: Path
+) -> None:
+    other = {"id": "pad", "held": [OTHER_HELD], "loads": [{"group": LOADED, "forceN": [0.0, 0.0, 10.0]}]}
+    group_map = group_map_with(tmp_path, _with_other_held)
+
+    message, out_dir = call(kit, cantilever_input(groupMap=str(group_map), cases=[TIP, other]))
 
     result = result_of(message)
     assert result["output"] == {
@@ -76,6 +92,68 @@ def test_cases_that_hold_different_groups_are_topopt_cases_unsupported(kit: Kit)
     }
     assert result["coverage"]["status"] == "fail"
     assert not any(figure in result["output"] for figure in REFUSAL_FIGURES)
+    assert _files(out_dir) == []
+
+
+def test_a_second_case_holding_a_kept_group_is_refused_for_its_role_not_for_its_supports(kit: Kit) -> None:
+    other = {"id": "pad", "held": [HELD, KEPT], "loads": [{"group": LOADED, "forceN": [0.0, 0.0, 10.0]}]}
+
+    message, out_dir = call(kit, cantilever_input(cases=[TIP, other]))
+
+    assert error_of(message) == (
+        "invalid-params",
+        "the request uses group 3 as held, but the group map says keep",
+    )
+    assert _files(out_dir) == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"keep": [9]}, "the request names group 9, which the group map doesn't hold"),
+        ({"meshSha256": "0" * 64}, "the mesh's digest isn't the input's meshSha256"),
+        (
+            {"cases": [{**TIP, "held": [], "loads": [{"group": HELD, "forceN": [0.0, -1.0, 0.0]}]}]},
+            "the request uses group 1 as loaded, but the group map says held",
+        ),
+    ],
+    ids=["a kept group the map lacks", "another mesh", "a held group loaded"],
+)
+def test_a_case_with_no_held_group_is_refused_for_a_group_the_map_doesnt_match_first(
+    kit: Kit, changes: dict[str, Any], expected: str
+) -> None:
+    density_input = cantilever_input(cases=[{**TIP, "held": []}])
+    density_input.update(changes)
+
+    message, _ = call(kit, density_input)
+
+    assert error_of(message) == ("invalid-params", expected)
+
+
+def test_a_part_of_the_mesh_that_no_held_group_touches_is_topopt_no_support(kit: Kit, tmp_path: Path) -> None:
+    """Two blocks 20 mm apart: the first held at x = 0, the load on the far end of the second, which is free."""
+    first, first_cells = block((20.0, 10.0, 10.0))
+    second, second_cells = block((20.0, 10.0, 10.0), (40.0, 0.0, 0.0))
+    points = np.concatenate([first, second])
+    cells = first_cells + [[node + len(first) for node in cell] for cell in second_cells]
+    held = np.flatnonzero(points[:, 0] == 0.0)
+    loaded = np.flatnonzero(points[:, 0] == 60.0)
+    files = write_problem(
+        tmp_path,
+        points,
+        cells,
+        [group_entry(HELD, "held", held, cells), group_entry(LOADED, "loaded", loaded, cells)],
+    )
+
+    message, out_dir = call(kit, cantilever_input(**files))
+
+    result = result_of(message)
+    assert result["output"] == {"converged": False, "code": "topopt.no_support", "libraryVersion": "0.3.15"}
+    assert result["coverage"] == {
+        "status": "fail",
+        "reason": f"topopt.no_support: the mesh has 2 separate parts, and the part with node {len(first) + 1} "
+        "touches no held group, so nothing stops it moving",
+    }
     assert _files(out_dir) == []
 
 
@@ -106,6 +184,30 @@ MAP_REFUSALS = {
     "an element id of 0": (_element_zero, "the group map breaks SolverGroupMap at /groups/0/elements/0: 0 is less than the minimum of 1"),
     "one group twice": (_two_of_one_group, "the group map holds group 1 twice"),
 }  # fmt: skip
+
+
+def _raw_map(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "groups.json"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_a_group_map_that_names_one_key_twice_is_refused_not_read_as_its_last(
+    kit: Kit, tmp_path: Path
+) -> None:
+    text = GROUP_MAP.read_text(encoding="utf-8").replace(
+        '"role": "held",', '"role": "keep", "role": "held",', 1
+    )
+
+    message, _ = call(kit, cantilever_input(groupMap=str(_raw_map(tmp_path, text))))
+
+    assert error_of(message) == ("invalid-params", "the group map names the key 'role' twice in one object")
+
+
+def test_a_group_map_nested_past_the_decoders_depth_is_refused_as_not_json(kit: Kit, tmp_path: Path) -> None:
+    message, _ = call(kit, cantilever_input(groupMap=str(_raw_map(tmp_path, "[" * 100_000 + "]" * 100_000))))
+
+    assert error_of(message) == ("invalid-params", "the input's group map is not JSON")
 
 
 @pytest.mark.parametrize("label", MAP_REFUSALS)

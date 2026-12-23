@@ -4,11 +4,10 @@
 
 """The provider against the conformance kit, and its manifest and lock.
 
-A ``solver/density`` input names its ``field`` by an absolute path beneath the request's ``outDir``, which the kit
-makes fresh for each call, so no static kit input can be valid. The cases that send one are left out until the kit
-can name ``outDir`` in its inputs: ``call``, ``coverage``, ``cancel``, ``cancel-examples``, ``timeout`` and
-``shutdown-in-flight``, and ``hook-examples``, whose generic ``input`` the provider rightly refuses.
-``test_density.py`` and ``test_refusals.py`` make those calls themselves, through the same kit session.
+A ``solver/density`` input names its ``field`` by an absolute path beneath the request's ``outDir``: the kit fills
+in ``${outDir}`` for each call, so its inputs are the cantilever's. ``call`` and ``outside`` stop after three
+iterations; ``slow`` runs up to 200, many seconds, so the live ``cancel``, ``timeout`` and ``shutdown-in-flight``
+cases reach it in flight. Every density result is ``unknown``, so any input is outside the hook's coverage.
 """
 
 from __future__ import annotations
@@ -16,10 +15,26 @@ from __future__ import annotations
 import hashlib
 
 from benchhand_provider.conformance import load_manifest, run_conformance
-from conftest import COMMAND, MANIFEST
+from conftest import COMMAND, MANIFEST, cantilever_input
 from lock import LOCK, exported_lock
 
+FIELD = "${outDir}/topopt/density.vtu"
+INPUTS = {
+    "solver/density": {
+        "call": cantilever_input(maxIterations=3, field=FIELD),
+        "outside": cantilever_input(maxIterations=3, field=FIELD),
+        "slow": cantilever_input(volumeFraction=0.3, filterRadiusMm=6.0, maxIterations=200, field=FIELD),
+    }
+}
+
 APPLICABLE_CASES = [
+    "call",
+    "coverage",
+    "cancel",
+    "cancel-examples",
+    "timeout",
+    "shutdown-in-flight",
+    "hook-examples",
     "schema-refusals",
     "request-examples",
     "initialize-examples",
@@ -39,10 +54,10 @@ APPLICABLE_CASES = [
 ]
 
 
-def test_the_provider_passes_every_case_of_the_kit_that_needs_no_density_input() -> None:
-    report = run_conformance(COMMAND, manifest=load_manifest(MANIFEST), only=APPLICABLE_CASES)
-    statuses = {case.name: case.status for case in report.results}
-    assert statuses == {name: "pass" for name in APPLICABLE_CASES} | {"concurrent": "not-applicable"}
+def test_the_provider_passes_every_case_of_the_kit() -> None:
+    report = run_conformance(COMMAND, manifest=load_manifest(MANIFEST), inputs=INPUTS, only=APPLICABLE_CASES)
+    statuses = {case.name: (case.status, case.detail) for case in report.results if case.status != "pass"}
+    assert statuses == {"concurrent": ("not-applicable", "maxInFlight is 1")}
     assert report.exit_code == 0
 
 

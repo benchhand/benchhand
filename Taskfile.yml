@@ -656,11 +656,14 @@ tasks:
 
   # The topopt-scikit provider's tests, in its own uv project: scikit-topt brings numba and matplotlib, which stay out
   # of the root workspace (providers/topopt-scikit/README.md). They start the provider and drive it with the
-  # conformance kit, with real scikit-topt runs on the topopt-cantilever fixture.
+  # conformance kit, with real scikit-topt runs on the topopt-cantilever fixture. Then, in the root workspace, which
+  # has benchhand-core, the real host builds the provider's environment from its shipped lock and starts it
+  # (host_tests/, which fetches scikit-topt from the index).
   provider-topopt-scikit:
-    desc: The topopt-scikit provider's tests, in its own uv project.
+    desc: The topopt-scikit provider's tests, in its own uv project, then its start from its lock through the host.
     cmds:
       - uv run --project providers/topopt-scikit --locked pytest providers/topopt-scikit/tests -n 4
+      - uv run --locked pytest -c pyproject.toml --rootdir . --timeout=0 providers/topopt-scikit/host_tests
 
   # The FreeCAD provider's lock (spec 015, FR-046; providers/freecad/README.md): `uv lock` providers/freecad/lock/,
   # export

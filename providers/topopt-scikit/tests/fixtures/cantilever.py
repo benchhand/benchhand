@@ -37,12 +37,16 @@ GROUPS = (
 )
 
 
-def block() -> tuple[np.ndarray, list[list[int]]]:
-    """The nodes, row by row along x, then y, then z, and the tetrahedra as node indices, positively oriented."""
-    counts = [round(side / SIZE) for side in (LENGTH, HEIGHT, THICKNESS)]
+def block(
+    sides: tuple[float, float, float] = (LENGTH, HEIGHT, THICKNESS),
+    origin: tuple[float, float, float] = (0.0, 0.0, 0.0),
+) -> tuple[np.ndarray, list[list[int]]]:
+    """The nodes of a block of ``sides`` at ``origin``, row by row along x, then y, then z, and the tetrahedra as
+    node indices, positively oriented."""
+    counts = [round(side / SIZE) for side in sides]
     axes = [
-        np.linspace(0.0, side, count + 1)
-        for side, count in zip((LENGTH, HEIGHT, THICKNESS), counts, strict=True)
+        np.linspace(start, start + side, count + 1)
+        for start, side, count in zip(origin, sides, counts, strict=True)
     ]
     points = np.array([(x, y, z) for z in axes[2] for y in axes[1] for x in axes[0]])
 

@@ -7,13 +7,20 @@
 The map is the core's own copy of what ``solver/mesh`` wrote (``SolverGroupMap``). The provider refuses a request
 with ``invalid-params`` (protocol, the ``solver`` kind) when:
 
-- the map breaks ``SolverGroupMap``, or its ``meshSha256`` isn't the digest of the mesh's bytes;
+- the map isn't JSON, names one key twice in an object, breaks ``SolverGroupMap``, or its ``meshSha256`` isn't the
+  digest of the mesh's bytes;
 - a node or element id of the map isn't in the mesh;
 - a group the request names isn't in the map, or has another role there: a held group must be ``held``, a loaded
   one ``loaded`` and a kept one ``keep``;
-- a loaded group holds no node, or shares a node with a held group, whose support would take part of its force.
+- a loaded group holds no node, or shares a node with a held group of its case, whose support would take part of
+  its force.
 
-Every failure is a :class:`GroupError` with that message.
+Every group the request names is checked so before the provider decides that the cases have no support or
+different supports. Every failure is a :class:`GroupError` with that message.
+
+The supports are checked against the mesh before any solve (:func:`support_problem`): each part of the mesh that
+its elements connect must hold three held nodes that aren't on one line, or it is free to move or turn, and the
+solve of a free part means nothing.
 """
 
 from __future__ import annotations
@@ -28,8 +35,9 @@ from numpy.typing import NDArray
 
 from .mesh import Mesh, read_bounded
 
-MAX_GROUP_MAP_BYTES = 64 * 1024**2
-"""The largest group map the provider reads: a fixed read cap (ADR-0026)."""
+MAX_GROUP_MAP_BYTES = 16 * 1024**2
+"""The largest group map the provider reads: a fixed read cap (ADR-0026). A map of 64 groups, each with every node
+and element of a mesh at the caps, would be larger, but a group holds a feature's faces, not the whole mesh."""
 MAP_DEFINITION = "SolverGroupMap"
 
 
@@ -46,14 +54,32 @@ class Group:
     elements: NDArray[np.int64]
 
 
+def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A JSON object, refused when it names a key twice: the later value would silently replace the earlier."""
+    value: dict[str, Any] = {}
+    for key, item in pairs:
+        if key in value:
+            raise GroupError(f"the group map names the key {key[:40]!r} twice in one object")
+        value[key] = item
+    return value
+
+
+def _decoded(body: bytes) -> Any:
+    try:
+        return json.loads(body, object_pairs_hook=_object)
+    except GroupError:
+        raise
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise GroupError("the input's group map is not JSON") from None
+
+
 def read_group_map(path: str, mesh: Mesh, mesh_sha256: str) -> dict[int, Group]:
     """The groups of the map at ``path`` by id, checked against ``mesh``, whose bytes have ``mesh_sha256``."""
-    body = read_bounded(path, MAX_GROUP_MAP_BYTES, "group map")
+    value = _decoded(read_bounded(path, MAX_GROUP_MAP_BYTES, "group map"))
     try:
-        value = json.loads(body)
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise GroupError("the input's group map is not JSON") from None
-    found = contract.check(MAP_DEFINITION, value)
+        found = contract.check(MAP_DEFINITION, value)
+    except RecursionError:
+        raise GroupError(f"the group map breaks {MAP_DEFINITION}: it nests too deeply") from None
     if found:
         first = found[0]
         raise GroupError(f"the group map breaks {MAP_DEFINITION} at {first.pointer or '/'}: {first.message}")
@@ -84,10 +110,12 @@ def _indices(ids: NDArray[np.int64], wanted: list[int], what: str) -> NDArray[np
 
 @dataclass(frozen=True)
 class Case:
-    """One load case: the nodal force array ``(nodes, 3)`` in N, each load spread evenly over its group's nodes, and
-    the nodes of its loaded groups."""
+    """One load case: the groups it holds and their nodes, the nodal force array ``(nodes, 3)`` in N, each load
+    spread evenly over its group's nodes, and the nodes of its loaded groups."""
 
     id: str
+    held_groups: frozenset[int]
+    held: NDArray[np.int64]
     forces: NDArray[np.float64]
     nodes: NDArray[np.int64]
 
@@ -118,27 +146,13 @@ def group_of(groups: dict[int, Group], group_id: int, role: str) -> Group:
     return group
 
 
-def held_nodes(request: dict[str, Any], groups: dict[int, Group]) -> NDArray[np.int64]:
-    """The nodes the request holds, which every case shares; empty when it holds none."""
-    held = request["cases"][0]["held"]
-    parts = [group_of(groups, group_id, "held").nodes for group_id in held]
+def _union(parts: list[NDArray[np.int64]]) -> NDArray[np.int64]:
     return np.unique(np.concatenate(parts)) if parts else np.zeros(0, np.int64)
 
 
-def holds_still(mesh: Mesh, held: NDArray[np.int64]) -> bool:
-    """Whether fixing ``held`` in every direction stops the part moving: the nodes don't all lie on one line.
-
-    Nodes on one line leave the part free to turn about it, and the solve then gives a finite but meaningless
-    compliance, so the run is refused instead."""
-    points = mesh.points[held]
-    if len(points) < 3:
-        return False
-    spread = points - points.mean(axis=0)
-    scale = float(np.abs(spread).max())
-    return scale > 0 and int(np.linalg.matrix_rank(spread, tol=1e-9 * scale)) >= 2
-
-
-def case_of(entry: dict[str, Any], groups: dict[int, Group], mesh: Mesh, held: NDArray[np.int64]) -> Case:
+def case_of(entry: dict[str, Any], groups: dict[int, Group], mesh: Mesh) -> Case:
+    """One case of the request, each group it names checked against the map."""
+    held = _union([group_of(groups, group_id, "held").nodes for group_id in entry["held"]])
     forces = np.zeros((len(mesh.node_ids), 3))
     nodes: list[NDArray[np.int64]] = []
     for load in entry["loads"]:
@@ -151,25 +165,75 @@ def case_of(entry: dict[str, Any], groups: dict[int, Group], mesh: Mesh, held: N
             )
         forces[group.nodes] += np.asarray(load["forceN"], dtype=np.float64) / len(group.nodes)
         nodes.append(group.nodes)
-    return Case(id=entry["id"], forces=forces, nodes=np.unique(np.concatenate(nodes)))
+    return Case(
+        id=entry["id"], held_groups=frozenset(entry["held"]), held=held, forces=forces, nodes=_union(nodes)
+    )
+
+
+def cases_of(request: dict[str, Any], groups: dict[int, Group], mesh: Mesh) -> tuple[Case, ...]:
+    return tuple(case_of(entry, groups, mesh) for entry in request["cases"])
 
 
 def kept_elements(request: dict[str, Any], groups: dict[int, Group]) -> NDArray[np.int64]:
-    parts = [group_of(groups, group_id, "keep").elements for group_id in request["keep"]]
-    return np.unique(np.concatenate(parts)) if parts else np.zeros(0, np.int64)
+    return _union([group_of(groups, group_id, "keep").elements for group_id in request["keep"]])
+
+
+def holds_still(points: NDArray[np.float64]) -> bool:
+    """Whether fixing nodes at ``points`` in every direction stops a connected part moving: they don't all lie on
+    one line. Nodes on one line leave the part free to turn about it."""
+    if len(points) < 3:
+        return False
+    spread = points - points.mean(axis=0)
+    scale = float(np.abs(spread).max())
+    return scale > 0 and int(np.linalg.matrix_rank(spread, tol=1e-9 * scale)) >= 2
+
+
+def parts_of(mesh: Mesh) -> tuple[int, NDArray[np.int64]]:
+    """How many parts the mesh's elements connect, and the part of each node: two elements that share a node are
+    in one part."""
+    from scipy.sparse import coo_matrix  # noqa: PLC0415 - scipy only for a request whose groups check
+    from scipy.sparse.csgraph import connected_components  # noqa: PLC0415
+
+    count = len(mesh.node_ids)
+    first = np.repeat(mesh.elements[:, 0], 3)
+    others = mesh.elements[:, 1:].ravel()
+    graph = coo_matrix((np.ones(len(first), np.int8), (first, others)), shape=(count, count))
+    parts, labels = connected_components(graph, directed=False)
+    return int(parts), labels
+
+
+def support_problem(mesh: Mesh, held: NDArray[np.int64]) -> str | None:
+    """Why fixing ``held`` doesn't stop the mesh moving, or None: a part of the mesh with no held node is free to
+    move, and one whose held nodes lie on one line is free to turn. Either makes the stiffness singular, whatever
+    the density, so the run is refused before it solves."""
+    parts, labels = parts_of(mesh)
+    for part in range(parts):
+        mine = held[labels[held] == part]
+        node = int(mesh.node_ids[np.flatnonzero(labels == part)[0]])
+        if len(mine) == 0:
+            return (
+                f"the mesh has {parts} separate parts, and the part with node {node} touches no held group, "
+                "so nothing stops it moving"
+            )
+        if not holds_still(mesh.points[mine]):
+            if parts == 1:
+                return "the held nodes lie on one line, so they don't stop the part turning"
+            return (
+                f"the mesh has {parts} separate parts, and the held nodes of the part with node {node} lie on one "
+                "line, so they don't stop it turning"
+            )
+    return None
 
 
 def problem_of(
-    request: dict[str, Any], mesh: Mesh, groups: dict[int, Group], held: NDArray[np.int64]
+    request: dict[str, Any], mesh: Mesh, cases: tuple[Case, ...], kept: NDArray[np.int64]
 ) -> Problem:
-    """The run of a request whose cases share one held set ``held``, which isn't empty."""
-    cases = tuple(case_of(entry, groups, mesh, held) for entry in request["cases"])
-    loaded = np.unique(np.concatenate([case.nodes for case in cases]))
+    """The run of a request whose cases share one held set, which isn't empty."""
     return Problem(
         mesh=mesh,
-        held=held,
-        loaded=loaded,
-        kept=kept_elements(request, groups),
+        held=cases[0].held,
+        loaded=_union([case.nodes for case in cases]),
+        kept=kept,
         cases=cases,
         e_mpa=float(request["material"]["eMpa"]),
         nu=float(request["material"]["nu"]),

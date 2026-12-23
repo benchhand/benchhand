@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from benchhand_provider.conformance import load_manifest
 from benchhand_provider.conformance.cases import Kit
@@ -97,3 +98,47 @@ def result_of(message: dict[str, Any]) -> dict[str, Any]:
 
 def error_of(message: dict[str, Any]) -> tuple[str, str]:
     return message["error"]["data"]["code"], message["error"]["message"]
+
+
+def mesh_bytes(points: np.ndarray, tetrahedra: list[list[int]]) -> bytes:
+    """A MSH 4.1 file of ``points`` (node ids from 1) and ``tetrahedra`` (node indices; element ids from 1), in one
+    block each, as gmsh writes one with no physical surfaces."""
+    count, cells = len(points), len(tetrahedra)
+    lines = ["$MeshFormat", "4.1 0 8", "$EndMeshFormat", "$Nodes", f"1 {count} 1 {count}", f"3 1 0 {count}"]
+    lines += [str(node + 1) for node in range(count)]
+    lines += [" ".join(f"{value:g}" for value in point) for point in points]
+    lines += ["$EndNodes", "$Elements", f"1 {cells} 1 {cells}", f"3 1 4 {cells}"]
+    lines += [f"{tag + 1} " + " ".join(str(node + 1) for node in cell) for tag, cell in enumerate(tetrahedra)]
+    lines.append("$EndElements")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def group_entry(group_id: int, role: str, nodes: np.ndarray, tetrahedra: list[list[int]]) -> dict[str, Any]:
+    """A ``SolverGroup`` of the node indices ``nodes``, with the elements that hold one of them."""
+    chosen = set(nodes.tolist())
+    elements = [tag + 1 for tag, cell in enumerate(tetrahedra) if chosen & set(cell)]
+    return {
+        "id": group_id,
+        "role": role,
+        "feature": f"group_{group_id}",
+        "nodes": sorted(node + 1 for node in chosen),
+        "elements": elements,
+    }
+
+
+def write_problem(
+    folder: Path, points: np.ndarray, tetrahedra: list[list[int]], groups: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """The mesh and group map written to ``folder``: the ``mesh``, ``meshSha256`` and ``groupMap`` of an input."""
+    body = mesh_bytes(points, tetrahedra)
+    mesh, group_map = folder / "mesh.msh", folder / "groups.json"
+    mesh.write_bytes(body)
+    digest = hashlib.sha256(body).hexdigest()
+    group_map.write_text(json.dumps({"meshSha256": digest, "groups": groups}), encoding="utf-8")
+    return {"mesh": str(mesh), "meshSha256": digest, "groupMap": str(group_map)}
+
+
+def cell_volumes(points: np.ndarray, cells: np.ndarray) -> np.ndarray:
+    """Each tetrahedron's volume, from its corners."""
+    corners = points[cells]
+    return np.abs(np.linalg.det(corners[:, 1:] - corners[:, :1])) / 6.0

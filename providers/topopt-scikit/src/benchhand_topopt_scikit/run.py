@@ -15,6 +15,18 @@ the largest change of the field from iteration ``k - 1`` is under ``DENSITY_TOLE
 by under ``COMPLIANCE_TOLERANCE`` of its value. Otherwise the design is updated, until ``max_iterations``
 evaluations. The returned field is the one of the last evaluation, so ``compliance[-1]`` is its compliance.
 
+The field may keep at most ``volumeFraction`` of the design space's volume, up to ``VOLUME_TOLERANCE``. The first
+design is the inverse projection of the design elements' share, so its projected field keeps exactly that share,
+and each update's bisection holds the projected field's volume to it. A field over the limit is never declared
+converged, and never returned: the run raises :class:`OverBudget`.
+
+Every compliance is checked to be a finite number from a solve in equilibrium: the stiffness times the
+displacement gives back the forces at the free degrees of freedom within ``EQUILIBRIUM_TOLERANCE``. A solve that
+isn't is :class:`Unsolvable`, as for supports that don't stop the part moving.
+
+The density filter's neighbour pairs are counted before its matrix is built, and more than ``MAX_FILTER_PAIRS`` is
+:class:`TooLarge`: a radius that spans the mesh would otherwise take memory in the square of its elements.
+
 The elements of the held and loaded nodes, and the kept ones, stay solid at density 1, as scikit-topt keeps the
 boundary elements. The volume target holds for the whole design space: the elements left to design get the share
 of the volume that the solid ones don't take.
@@ -89,6 +101,16 @@ SCALING_LIMITS = (0.7, 1.3)
 """How far one update may scale a design density, both ways (scikit-topt's defaults)."""
 DOF_COMPONENTS = ("u^1", "u^2", "u^3")
 
+VOLUME_TOLERANCE = 1e-3
+"""How far the field's share of the design space's volume may pass ``volumeFraction``. The bisection holds the
+design elements' share to ``BISECTION_VOLUME_TOLERANCE``, which is tighter."""
+BISECTION_VOLUME_TOLERANCE = 1e-4
+EQUILIBRIUM_TOLERANCE = 1e-6
+"""The largest residual of a solve, as a share of its forces' norm, at the free degrees of freedom."""
+MAX_FILTER_PAIRS = 10_000_000
+"""The most neighbour pairs the density filter may hold, 100 per element at the element cap: about 0.8 GB while its
+matrix is built."""
+
 logging.getLogger("sktopt").setLevel(logging.WARNING)  # one INFO line per solve otherwise
 
 
@@ -97,7 +119,16 @@ class InfeasibleTarget(ValueError):
 
 
 class Unsolvable(ValueError):
-    """The solve gave a compliance that isn't a finite number, as for supports that don't stop the part moving."""
+    """The solve gave a compliance that isn't a finite number, or displacements that aren't in equilibrium with the
+    forces, as for supports that don't stop the part moving."""
+
+
+class TooLarge(ValueError):
+    """The run would take more than the provider's limits: the message says which and why."""
+
+
+class OverBudget(RuntimeError):
+    """The run's field keeps more of the volume than ``volumeFraction`` allows: it is never published."""
 
 
 @dataclass(frozen=True)
@@ -118,8 +149,15 @@ class Filter:
     def __init__(self, mesh: object, radius: float, design_mask: NDArray[np.bool_]) -> None:
         kernel, support = make_kernel("gaussian", r_min=radius)
         self.mask = design_mask
+        centers = get_element_centers(mesh)
+        pairs = neighbour_pairs(centers[:, design_mask].T, support)
+        if pairs > MAX_FILTER_PAIRS:
+            raise TooLarge(
+                f"a filterRadiusMm of {radius:g} gives the density filter {pairs} neighbour pairs, over the limit of "
+                f"{MAX_FILTER_PAIRS}: use a smaller radius or a coarser mesh"
+            )
         self.matrix = build_filter_matrix(
-            get_element_centers(mesh), kernel, support, volume_correction=False, design_mask=design_mask
+            centers, kernel, support, volume_correction=False, design_mask=design_mask
         )
 
     def forward(self, rho: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -131,6 +169,23 @@ class Filter:
         gradient = np.zeros_like(value)
         gradient[self.mask] = self.matrix.T @ value[self.mask]
         return gradient
+
+
+def neighbour_pairs(centers: NDArray[np.float64], radius: float) -> int:
+    """The ordered pairs of ``centers`` within ``radius`` of each other, each point with itself among them: the
+    entries of the filter's matrix. A dual-tree count, so it takes no memory per pair."""
+    from scipy.spatial import cKDTree  # noqa: PLC0415 - scipy loads with scikit-topt
+
+    tree = cKDTree(centers)
+    return int(tree.count_neighbors(tree, radius))
+
+
+def unprojected(share: float) -> float:
+    """The design density whose Heaviside projection is ``share``: the inverse of ``heaviside_projection``."""
+    tanh_eta = math.tanh(BETA * THRESHOLD)
+    denominator = tanh_eta + math.tanh(BETA * (1.0 - THRESHOLD)) + 1e-12
+    inner = min(max(share * denominator - tanh_eta, -1.0 + 1e-15), 1.0 - 1e-15)
+    return min(max(THRESHOLD + math.atanh(inner) / BETA, RHO_MIN), 1.0)
 
 
 def skfem_mesh(mesh: Mesh) -> object:
@@ -187,13 +242,41 @@ class Model:
 
     def compliance(self, field: NDArray[np.float64]) -> float:
         """The compliance of ``field`` in N·mm, averaged over the cases. Raises :class:`Unsolvable` for one that
-        isn't a finite number: a run never reports it, nor compares it."""
+        isn't a finite number, or whose displacements aren't in equilibrium: a run never reports it, nor compares
+        it."""
         compliance = float(self.fem.objectives_multi_load(field, PENALTY, self.displacements).mean())
         if not math.isfinite(compliance):
             raise Unsolvable(
-                "the solve gave a compliance that isn't a finite number: the held groups may not stop the part moving"
+                "the solve gave a compliance that isn't a finite number, so the held groups don't stop the part moving"
+            )
+        residual = self.equilibrium_error(field)
+        if not residual <= EQUILIBRIUM_TOLERANCE:
+            raise Unsolvable(
+                f"the solve's displacements leave a residual of {residual:.3g} of the forces, so they aren't in "
+                "equilibrium and the held groups don't stop the part moving"
             )
         return compliance
+
+    def equilibrium_error(self, field: NDArray[np.float64]) -> float:
+        """The largest residual of the last solve over the cases, ``|K u - f|`` at the free degrees of freedom as
+        a share of ``|f|`` there, with ``K`` assembled afresh for ``field``."""
+        stiffness = composer.assemble_stiffness_matrix(
+            self.task.basis,
+            field,
+            self.fem.E_max,
+            self.fem.E_min,
+            PENALTY,
+            self.task.nu,
+            self.fem.density_interpolation,
+        ).tocsr()[self.task.free_dofs]
+        worst = 0.0
+        for case, force in enumerate(self.task.neumann_linear):
+            residual = float(
+                np.linalg.norm(stiffness @ self.displacements[:, case] - force[self.task.free_dofs])
+            )
+            scale = float(np.linalg.norm(force[self.task.free_dofs]))
+            worst = max(worst, residual / scale if scale > 0 else (0.0 if residual == 0 else math.inf))
+        return worst
 
     def sensitivity(self, rho: NDArray[np.float64], field: NDArray[np.float64]) -> NDArray[np.float64]:
         """The compliance's gradient with respect to the design, after ``compliance(field)`` solved the cases."""
@@ -233,6 +316,7 @@ class Model:
             gradient[design] / scale, current, rho, design, self.filter, RHO_MIN, 1.0, MOVE_LIMIT, DAMPING,
             1e-12, share, BETA, THRESHOLD, scratch[0], new, scratch[1], scratch[2], self.volumes[design],
             float(self.volumes[design].sum()), *SCALING_LIMITS, *candidates, max_iter=1000, tolerance=1e-5,
+            vol_tol=BISECTION_VOLUME_TOLERANCE,
         )  # fmt: skip
         result = rho.copy()
         result[design] = new
@@ -242,8 +326,17 @@ class Model:
         return float((field * self.volumes).sum() / self.volumes.sum())
 
 
-def converged(fields_: tuple[NDArray[np.float64], NDArray[np.float64]], compliance: list[float]) -> bool:
-    if len(compliance) < 2:
+def within_budget(achieved: float, volume_fraction: float) -> bool:
+    """Whether a field that keeps ``achieved`` of the volume keeps no more than ``volume_fraction`` allows."""
+    return achieved <= volume_fraction + VOLUME_TOLERANCE
+
+
+def converged(
+    fields_: tuple[NDArray[np.float64], NDArray[np.float64]], compliance: list[float], feasible: bool
+) -> bool:
+    """Whether the run stops at the last of ``fields_``: its field keeps to the volume, it changed by under
+    ``DENSITY_TOLERANCE`` from the one before and its compliance by under ``COMPLIANCE_TOLERANCE``."""
+    if len(compliance) < 2 or not feasible:
         return False
     change = float(np.max(np.abs(fields_[1] - fields_[0])))
     return (
@@ -252,20 +345,33 @@ def converged(fields_: tuple[NDArray[np.float64], NDArray[np.float64]], complian
     )
 
 
+def _published(
+    converged_: bool, compliance: list[float], field: NDArray[np.float64], model: Model, target: float
+) -> Run:
+    achieved = model.achieved(field)
+    if not within_budget(achieved, target):
+        raise OverBudget(
+            f"the run's field keeps {achieved:.6f} of the design space's volume, over the volumeFraction of "
+            f"{target} by more than {VOLUME_TOLERANCE}"
+        )
+    return Run(converged_, compliance, field, achieved)
+
+
 def optimise(problem: Problem, on_iteration: Callable[[int], None]) -> Run:
     """The run of ``problem``. ``on_iteration(k)`` is called before iteration ``k``, to report or cancel."""
     model = Model(problem)
     share = model.design_fraction(problem.volume_fraction)
     rho = np.ones(len(problem.mesh.element_ids))
-    rho[model.design] = share
+    rho[model.design] = unprojected(share)
     compliance: list[float] = []
     previous = field = model.field(rho)
     for iteration in range(1, problem.max_iterations + 1):
         on_iteration(iteration)
         previous, field = field, model.field(rho)
         compliance.append(model.compliance(field))
-        if converged((previous, field), compliance):
-            return Run(True, compliance, field, model.achieved(field))
+        feasible = within_budget(model.achieved(field), problem.volume_fraction)
+        if converged((previous, field), compliance, feasible):
+            return _published(True, compliance, field, model, problem.volume_fraction)
         if iteration < problem.max_iterations:
             rho = model.updated(rho, model.sensitivity(rho, field), share)
-    return Run(False, compliance, field, model.achieved(field))
+    return _published(False, compliance, field, model, problem.volume_fraction)

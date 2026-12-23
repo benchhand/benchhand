@@ -12,16 +12,21 @@ element, in the mesh's element order, with the element ids beside it.
 
 - A converged run, or one that reached ``maxIterations`` (``topopt.not_converged``), returns its field. Its
   coverage is ``unknown``, since a field judges nothing: FEA judges the part modelled from it.
-- A case that holds no node gives ``topopt.no_support``. Cases that don't hold the same groups give
-  ``topopt.cases_unsupported``: scikit-topt optimises several cases over one set of supports. Both are ``fail``,
-  with no run figures and no field.
+- Cases that don't hold the same groups give ``topopt.cases_unsupported``: scikit-topt optimises several cases
+  over one set of supports. A case that holds no group gives ``topopt.no_support``, and so do held groups that
+  leave a part of the mesh free to move or turn (``groups.support_problem``), or a solve that isn't in equilibrium
+  (``run.Unsolvable``). Each is ``fail``, with no run figures and no field. They are decided only once the mesh,
+  the group map and every group the request names have been checked.
 
 The request is refused with ``invalid-params``, before any run, when its input breaks ``SolverDensityInput`` (read
 as a receiver reads it), its ``field`` isn't a plain path beneath ``outDir``, the mesh or group map can't be read or
-doesn't match (``mesh.py``, ``groups.py``), or the solid elements leave nothing to design.
+doesn't match (``mesh.py``, ``groups.py``), the solid elements leave nothing to design, or the density filter
+would hold more neighbour pairs than ``run.MAX_FILTER_PAIRS``. A run that runs out of the process's memory limit
+(``memory.py``) is ``invalid-params`` too, and writes no field.
 
 The provider requires the ``artifacts`` feature and takes one request at a time: each run is a single-threaded
-direct solve per iteration, bounded by ``maxIterations`` (at most 200) and the mesh caps of ``mesh.py``.
+direct solve per iteration, bounded by ``maxIterations`` (at most 200), the mesh caps of ``mesh.py``, the filter's
+pair limit and the memory limit.
 """
 
 from __future__ import annotations
@@ -47,7 +52,8 @@ from benchhand_provider import (
 )
 from numpy.typing import NDArray
 
-from .groups import GroupError, held_nodes, holds_still, problem_of, read_group_map
+from .groups import Case, GroupError, cases_of, kept_elements, problem_of, read_group_map, support_problem
+from .memory import MEMORY_LIMIT_BYTES
 from .mesh import Mesh, MeshError, read_mesh
 
 NAME = "topopt-scikit"
@@ -124,18 +130,19 @@ def refusal(code: str, reason: str) -> HookResultBase:
     )
 
 
-def support_refusal(request: dict[str, Any]) -> HookResultBase | None:
+def support_refusal(cases: tuple[Case, ...], mesh: Mesh) -> HookResultBase | None:
     """``topopt.cases_unsupported`` for cases that don't share their held groups, ``topopt.no_support`` for a case
-    that holds none, else ``None``."""
-    held = [frozenset(case["held"]) for case in request["cases"]]
-    if len(set(held)) > 1:
+    that holds none or held groups that leave a part of the mesh free, else ``None``. The cases' groups were
+    checked against the map already."""
+    if len({case.held_groups for case in cases}) > 1:
         return refusal(
             "topopt.cases_unsupported",
             "scikit-topt optimises several load cases over one set of supports, and these cases hold different groups",
         )
-    if not held[0]:
-        return refusal("topopt.no_support", f"load case {request['cases'][0]['id']} holds no group")
-    return None
+    if not cases[0].held_groups:
+        return refusal("topopt.no_support", f"load case {cases[0].id} holds no group")
+    problem = support_problem(mesh, cases[0].held)
+    return None if problem is None else refusal("topopt.no_support", problem)
 
 
 def _checked_output(output: dict[str, Any]) -> dict[str, Any]:
@@ -173,33 +180,54 @@ def _iteration_reporter(ctx: Context, limit: int) -> Any:
     return report
 
 
-@provider.hook("solver", "density")
-def density(params: HookParamsBase, ctx: Context) -> HookResultBase:
-    request = checked_input(params)
-    name = destination(params.out_dir, request["field"])
-    refuse_links(params.out_dir, name)
-    refused = support_refusal(request)
-    if refused is not None:
-        return refused
+def _resolved(request: dict[str, Any]) -> tuple[Mesh, tuple[Case, ...], NDArray[np.int64]]:
+    """The mesh, the cases and the kept elements of ``request``, each group it names checked against the map, or
+    ``invalid-params``."""
     try:
         mesh, digest = read_mesh(request["mesh"])
         if digest != request["meshSha256"]:
             raise GroupError("the mesh's digest isn't the input's meshSha256")
         groups = read_group_map(request["groupMap"], mesh, digest)
-        held = held_nodes(request, groups)
-        problem = problem_of(request, mesh, groups, held)
+        return mesh, cases_of(request, groups, mesh), kept_elements(request, groups)
     except (MeshError, GroupError) as error:
         raise _invalid(str(error)) from None
-    if not holds_still(mesh, held):
-        return refusal(
-            "topopt.no_support", "the held nodes lie on one line, so they don't stop the part turning"
-        )
+
+
+OUT_OF_MEMORY = (
+    f"the run needs more than the provider's memory limit of {MEMORY_LIMIT_BYTES // 1024**3} GiB: use a coarser mesh "
+    "or a smaller filterRadiusMm"
+)
+
+
+def _optimised(problem: Any, ctx: Context) -> Any:
+    """The run of ``problem``, or the refusal or error of one that can't run (``run.py``)."""
     from . import run  # scikit-topt loads numba and scipy: only for a request that runs
 
     try:
-        result = run.optimise(problem, _iteration_reporter(ctx, problem.max_iterations))
-    except (run.InfeasibleTarget, run.Unsolvable) as error:
+        return run.optimise(problem, _iteration_reporter(ctx, problem.max_iterations))
+    except run.Unsolvable as error:
+        return refusal("topopt.no_support", str(error))
+    except (run.InfeasibleTarget, run.TooLarge) as error:
         raise _invalid(str(error)) from None
+    except MemoryError:
+        raise _invalid(OUT_OF_MEMORY) from None
+    except run.OverBudget as error:
+        raise ProtocolError("internal-error", str(error)) from None
+
+
+@provider.hook("solver", "density")
+def density(params: HookParamsBase, ctx: Context) -> HookResultBase:
+    request = checked_input(params)
+    name = destination(params.out_dir, request["field"])
+    refuse_links(params.out_dir, name)
+    mesh, cases, kept = _resolved(request)
+    refused = support_refusal(cases, mesh)
+    if refused is not None:
+        return refused
+    problem = problem_of(request, mesh, cases, kept)
+    result = _optimised(problem, ctx)
+    if isinstance(result, HookResultBase):
+        return result
     output = _checked_output(
         {
             "converged": result.converged,
