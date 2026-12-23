@@ -238,23 +238,27 @@ def open_folder_at(fd: int, name: str) -> int | None:
 def _open_child(fd: int, name: str, *, create: bool, sync: bool = False) -> int | None:
     """The folder `name` in the open folder `fd`, opened with no link followed, and made first with `create`. With
     `sync`, `fd` is synced once the child is open, unless making the child synced it already."""
+    child = _opened(fd, name)
     made = False
-    for attempt in range(2):
-        try:
-            child = os.open(name, _WRITE_FOLDER, dir_fd=fd)
-        except FileNotFoundError:
-            if not create or attempt:
-                return None
-        except OSError as failed:
-            if failed.errno in _NOT_A_FOLDER:
-                raise LinkedFolderError(f"{name}: a link or not a folder") from failed
-            raise
-        else:
-            if sync and not made:
-                _sync_holding(fd, child)
-            return child
+    if child is None and create:
         made = _made(fd, name)  # False when made meanwhile: the open that follows refuses a link
-    return None
+        child = _opened(fd, name)
+    if child is not None and sync and not made:
+        _sync_holding(fd, child)
+    return child
+
+
+def _opened(fd: int, name: str) -> int | None:
+    """The folder `name` in the open folder `fd`, opened with no link followed; None when it is missing, and
+    `LinkedFolderError` when it is a link or not a folder."""
+    try:
+        return os.open(name, _WRITE_FOLDER, dir_fd=fd)
+    except FileNotFoundError:
+        return None
+    except OSError as failed:
+        if failed.errno in _NOT_A_FOLDER:
+            raise LinkedFolderError(f"{name}: a link or not a folder") from failed
+        raise
 
 
 def _made(fd: int, name: str) -> bool:
