@@ -58,7 +58,7 @@ MAX_MODEL_BYTES = 1 << 20
 """The most of a ``model.py`` the host reads for its header: 1 MiB."""
 
 DEFAULT_REQUIRES_PYTHON = ">=3.12,<3.13"
-DEFAULT_DEPENDENCIES = ("build123d==0.13.0", "cadquery-ocp-novtk==8.0.1.1.0")
+DEFAULT_DEPENDENCIES = ("build123d==0.14.0", "cadquery-ocp-novtk==8.0.1.1.0")
 """The build123d header of a new part: kernel-build123d's pins of the same two distributions
 (``providers/kernel/locks/build123d/pyproject.toml``). A test holds them to that lock. The part SDK's pin joins
 them when K8 gives the standalone script (FR-050)."""

@@ -655,6 +655,53 @@ def test_a_cube_nested_in_a_container_gives_one_component_of_its_whole_volume(
     ]
 
 
+def test_only_pairs_whose_boxes_meet_are_ranked_and_the_rows_keep_the_request_order(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An assembly whose bounding boxes are all apart gives no row and asks the collision model for no mesh
+    distance, so the implicit pairs of a large clear assembly are never held or ranked (M3.19). Where pairs meet, the
+    nested cube (mesh distance 2 mm) is listed before the crossing blocks (0 mm), as the request orders them."""
+    from benchhand_kernel import collision
+
+    asked: list[Any] = []
+    measured = collision.CollisionModel.mesh_distance
+    monkeypatch.setattr(
+        collision.CollisionModel,
+        "mesh_distance",
+        lambda self, *ends: asked.append(ends) or measured(self, *ends),
+    )
+    parts = [
+        world.part("TST-0301", box((0, 0, 0), (10, 10, 10))),
+        world.part("TST-0302", box((0, 0, 0), (2, 2, 2))),
+    ]
+
+    def interfere(occurrences: list[tuple[str, str, list[float]]]) -> list[tuple[str, str, float]]:
+        request = inspection.KernelInterferenceInput.model_validate(
+            {
+                "operation": "interference",
+                "geometry": parts,
+                "occurrences": [{"occurrence": o, "pn": pn, "placement": p} for o, pn, p in occurrences],
+            }
+        )
+        rows = inspection.op_interference(request, world.base / "tmp").values["pairs"]
+        return [(each["a"], each["b"], round(each["overlap_mm3"], 6)) for each in rows]
+
+    clear = interfere([(f"c{n}", "TST-0302", at(10.0 * n, 0, 0)) for n in range(6)])
+    assert (clear, asked) == ([], [])
+
+    found = interfere(
+        [
+            ("nest", "TST-0301", IDENTITY),
+            ("inner", "TST-0302", at(4, 4, 4)),
+            ("a", "TST-0302", at(50, 0, 0)),
+            ("b", "TST-0302", at(51, 0, 0)),
+            ("far", "TST-0302", at(200, 0, 0)),
+        ]
+    )
+    assert found == [("nest", "inner", 8.0), ("a", "b", 4.0)]
+    assert len(asked) == (2 if collision.AVAILABLE else 0)
+
+
 def test_an_interference_far_below_a_cubic_micron_is_reported_for_a_named_and_an_implicit_pair(
     world: World,
 ) -> None:

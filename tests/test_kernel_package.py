@@ -62,10 +62,12 @@ def test_the_workspace_installs_benchhand_kernel_without_a_kernel() -> None:
             "kernel-build123d.toml",
             [
                 "benchhand-kernel==0.0.0",
-                "build123d==0.13.0",
+                "build123d==0.14.0",
                 "cadquery-ocp-novtk==8.0.1.1.0",
                 "bd_warehouse==0.4.0",
                 "bd_materials==0.2.6",
+                "python-fcl==0.7.0.11",
+                "pin==4.1.0",
             ],
         ),
     ],
@@ -315,7 +317,7 @@ def test_a_workspace_wheel_is_stored_by_its_sha256_and_pinned_as_a_direct_file_w
     resolved = {dist.name: dist for dist in parse_resolved_set(text, default_index="https://pypi.org/simple")}
     assert resolved["benchhand-kernel"].sha256 == (digest,)
     assert resolved["benchhand-kernel"].source == DirectSource(wheel.path.as_uri())
-    assert resolved["build123d"].version == "0.13.0"
+    assert resolved["build123d"].version == "0.14.0"
     assert resolved["cadquery-ocp-novtk"].version == "8.0.1.1.0"
 
 

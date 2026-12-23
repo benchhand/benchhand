@@ -39,7 +39,7 @@ import itertools
 import shutil
 import stat
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -302,9 +302,10 @@ def op_mass_props(request: KernelMassPropsInput, work: Path) -> Outcome:
     return Outcome({"parts": rows})
 
 
-def _pairs(request: KernelInterferenceInput, names: Sequence[str]) -> list[tuple[str, str]]:
+def _pairs(request: KernelInterferenceInput, names: Sequence[str]) -> Iterable[tuple[str, str]]:
+    """The request's pairs, or every pair of its occurrences, generated as they're read and never held whole."""
     if request.pairs is None:
-        return list(itertools.combinations(names, 2))
+        return itertools.combinations(names, 2)
     pairs = [(each.a, each.b) for each in request.pairs]
     for one, other in pairs:
         for name in (one, other):
@@ -329,9 +330,9 @@ def _row(one: str, other: str, components: Sequence[measure.Component]) -> dict[
 
 
 class _Scene:
-    """The occurrences of an interference request, each placed once, and the collision model that orders their pairs
-    nearest first (design-v8.7 §6, C-02). The order never decides a result: every pair gets the exact Boolean, unless
-    its bounds are apart (``measure.overlap_components``)."""
+    """The occurrences of an interference request, each placed once with its bounding box, and the collision model
+    that orders the pairs whose boxes meet, nearest first (design-v8.7 §6, C-02). The order never decides a result:
+    a pair whose boxes are apart has no overlap, and every other pair gets the exact Boolean."""
 
     def __init__(self, request: KernelInterferenceInput, work: Path) -> None:
         self.parts = Parts(request.geometry, work)
@@ -339,6 +340,7 @@ class _Scene:
         if len(self.leaves) != len(request.occurrences):
             raise Refusal(QUERY_INVALID, "the occurrences name an occurrence twice")
         self._shapes: dict[str, Any] = {}
+        self._boxes: dict[str, Any] = {}
         self._model = collision.CollisionModel(self.parts.shape)
 
     def shape(self, name: str) -> Any:
@@ -348,12 +350,19 @@ class _Scene:
                 self._shapes[name] = measure.placed(self.parts.shape(leaf.pn), leaf.placement)
             except ValueError as failure:
                 raise Refusal(QUERY_INVALID, f"the placement of {name}: {failure}") from None
+            self._boxes[name] = measure.box(self._shapes[name])
         return self._shapes[name]
+
+    def meet(self, pair: tuple[str, str]) -> bool:
+        """Whether the pair's bounding boxes meet, the only test that clears a pair without the Boolean. A placement
+        OCCT refuses is refused here first, by name, in the request's order."""
+        for name in pair:
+            self.shape(name)
+        one, other = pair
+        return not self._boxes[one].IsOut(self._boxes[other])
 
     def apart(self, pair: tuple[str, str]) -> float:
         """The mesh distance of the pair, which orders it and clears nothing."""
-        for name in pair:
-            self.shape(name)  # a placement OCCT refuses is refused here first, by name
         one, other = (self.leaves[name] for name in pair)
         return self._model.mesh_distance((one.pn, one.placement), (other.pn, other.placement))
 
@@ -369,12 +378,23 @@ class _Scene:
 
 
 def op_interference(request: KernelInterferenceInput, work: Path) -> Outcome:
-    """Each pair's overlap components, checked nearest first by the collision model and listed in the request's
-    order, so the result is the same with FCL as without it."""
+    """Each pair's overlap components, listed in the request's order, so the result is the same with FCL as without
+    it. Only the pairs whose boxes meet are held, checked nearest first by the collision model, and only the rows a
+    result reports are kept: every listed pair's, and of the implicit pairs those that overlap."""
     scene = _Scene(request, work)
-    pairs = _pairs(request, list(scene.leaves))
-    found = {pair: scene.components(pair) for pair in collision.nearest_first(pairs, scene.apart)}
-    rows = [_row(*pair, found[pair]) for pair in pairs if found[pair] or request.pairs is not None]
+    listed = request.pairs is not None
+    meeting = [
+        (index, pair) for index, pair in enumerate(_pairs(request, list(scene.leaves))) if scene.meet(pair)
+    ]
+    found: dict[int, dict[str, Any]] = {}
+    for index, pair in collision.nearest_first(meeting, lambda each: scene.apart(each[1])):
+        components = scene.components(pair)
+        if components or listed:
+            found[index] = _row(*pair, components)
+    if request.pairs is None:
+        rows = [found[index] for index in sorted(found)]
+    else:
+        rows = [found.get(index) or _row(each.a, each.b, []) for index, each in enumerate(request.pairs)]
     if len(rows) > MAX_PAIRS:
         raise Refusal(QUERY_INVALID, f"{len(rows)} pairs overlap, more than the {MAX_PAIRS} a result lists")
     return Outcome({"pairs": rows})

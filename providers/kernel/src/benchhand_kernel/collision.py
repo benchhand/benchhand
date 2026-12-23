@@ -5,9 +5,10 @@
 """The collision model: one FCL bounding-volume tree per part, from the kernel's tessellation at a recorded linear
 deflection (design-v8.7 §6 Motion sweeps, Kinematics and collision model; §14 M3.19; OA-18).
 
-The model orders pairs, nearest first, so the exact checks run where contact is likeliest. It never clears one: a
-triangle distance can't prove two solids disjoint, because a closed solid inside another has a positive mesh
-distance and a nonzero overlap, and a mesh lies up to its deflection off the surface [C-02, K-6]. Every overlap and
+The model orders the pairs whose bounding boxes meet, nearest first, so the exact checks run where contact is
+likeliest. It never clears one: a triangle distance can't prove two solids disjoint, because a closed solid inside
+another has a positive mesh distance and a nonzero overlap, and a mesh only approximates the surface, with no proven
+bound on how far [C-02, K-6]. Every overlap and
 every distance a result reports is the kernel's exact one (``measure``). FCL's continuous collision isn't used.
 
 ``python-fcl`` is in the build123d lock only (design-v8.7 §13, Libraries); the cadquery lock gains none, so there
@@ -23,9 +24,10 @@ from typing import Any, Final
 from benchhand_kernel import glb, placement
 
 DEFLECTION_MM: Final = glb.LINEAR_CAP_MM
-"""The linear deflection δ of every collision mesh, in mm: the coarsest a part's GLB is ever meshed at. A mesh
-vertex lies on the surface and a chord at most δ off it, so the mesh distance of two parts less 2δ bounds their
-exact distance from below (design-v8.7 §21, M3.19 tests it)."""
+"""The linear deflection δ of every collision mesh, in mm: the coarsest a part's GLB is ever meshed at. It is
+recorded, not a bound: OCCT meshes toward it and proves no distance from the exact surface to the mesh, and a mesh
+distance says nothing of a solid inside another. So no mesh distance, less δ or any multiple of it, clears a pair or
+credits a clearance [C-02, K-6]; the 200-pose qualification that would have measured such a bound is cut."""
 
 AVAILABLE: Final = importlib.util.find_spec("fcl") is not None
 """Whether this environment holds ``python-fcl``: the build123d provider's does, the cadquery provider's doesn't."""

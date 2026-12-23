@@ -29,7 +29,7 @@ CONFORMANCE = MANIFESTS.parent / "conformance"
 INPUTS = CONFORMANCE / "cadquery" / "conformance-inputs.json"
 """Both kernels' inputs hold the same ``outside`` entries; the typed ``call`` cases run in the kernel environments."""
 COMMAND = [sys.executable, "-m", "benchhand_kernel"]
-PROVIDERS = [("kernel-cadquery", "cadquery", "2.8.0"), ("kernel-build123d", "build123d", "0.13.0")]
+PROVIDERS = [("kernel-cadquery", "cadquery", "2.8.0"), ("kernel-build123d", "build123d", "0.14.0")]
 
 
 def _kernel_metadata(folder: Path, *kernels: tuple[str, str]) -> Path:

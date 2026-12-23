@@ -19,6 +19,7 @@ import os
 import sys
 import tomllib
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -52,9 +53,31 @@ def _apply(matrix: Sequence[float], point: Sequence[float]) -> tuple[float, floa
 
 
 def _rotation_error_rad(one: Sequence[float], other: Sequence[float]) -> float:
-    """The angle of the rotation that takes ``one``'s 3x3 block to ``other``'s."""
-    trace = sum(one[4 * k + i] * other[4 * k + i] for i in range(3) for k in range(3))
-    return math.acos(max(-1.0, min(1.0, (trace - 1.0) / 2.0)))
+    """The angle of the rotation that takes ``one``'s 3x3 block to ``other``'s, as the atan2 of its sine and cosine
+    parts: an acos of the trace rounds an error of 1e-8 rad to 0, and this keeps it."""
+    m = [[sum(one[4 * k + i] * other[4 * k + j] for k in range(3)) for j in range(3)] for i in range(3)]
+    sine = math.hypot(m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1]) / 2.0
+    return math.atan2(sine, (m[0][0] + m[1][1] + m[2][2] - 1.0) / 2.0)
+
+
+def _offset_mm(one: Sequence[float], other: Sequence[float]) -> float:
+    """The Euclidean distance between the two placements' translations."""
+    return math.dist([one[i] for i in (3, 7, 11)], [other[i] for i in (3, 7, 11)])
+
+
+def _turned(
+    point: Sequence[float], origin: Sequence[float], axis: Sequence[float], degrees: float
+) -> list[float]:
+    """``point`` turned by ``degrees`` about the line through ``origin`` along the unit ``axis`` (Rodrigues)."""
+    v = [point[i] - origin[i] for i in range(3)]
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    cross = (
+        axis[1] * v[2] - axis[2] * v[1],
+        axis[2] * v[0] - axis[0] * v[2],
+        axis[0] * v[1] - axis[1] * v[0],
+    )
+    dot = sum(axis[i] * v[i] for i in range(3))
+    return [origin[i] + v[i] * c + cross[i] * s + axis[i] * dot * (1 - c) for i in range(3)]
 
 
 def _joints(fixture: str) -> dict[str, Any]:
@@ -151,7 +174,7 @@ def test_pinocchio_places_every_occurrence_at_nominal_where_the_composed_transfo
 
     assert sorted(placed) == sorted(composed)
     for path, matrix in composed.items():
-        assert max(abs(placed[path][i] - matrix[i]) for i in (3, 7, 11)) <= 1e-9, path
+        assert _offset_mm(placed[path], matrix) <= 1e-9, path
         assert _rotation_error_rad(placed[path], matrix) <= 1e-9, path
 
 
@@ -164,20 +187,66 @@ def test_at_nominal_plus_30_degrees_the_hinge_plate_s_corner_lies_where_a_rotati
     corner = _apply(composed["moving"], (15.0, 40.0, 0.0))
     origin = _apply(composed["fixed"], (0.0, 0.0, 0.0))
     axis = tuple(_apply(composed["fixed"], (1.0, 0.0, 0.0))[i] - origin[i] for i in range(3))
-    v = [corner[i] - origin[i] for i in range(3)]
-    c, s = math.cos(math.radians(30.0)), math.sin(math.radians(30.0))
-    cross = (
-        axis[1] * v[2] - axis[2] * v[1],
-        axis[2] * v[0] - axis[0] * v[2],
-        axis[0] * v[1] - axis[1] * v[0],
-    )
-    dot = sum(axis[i] * v[i] for i in range(3))
-    expected = [origin[i] + v[i] * c + cross[i] * s + axis[i] * dot * (1 - c) for i in range(3)]
 
     placed = _kinematics("hinge-sweep").placements({"j-001": 30.0})
 
-    assert math.dist(_apply(placed["moving"], (15.0, 40.0, 0.0)), expected) <= 1e-9
+    assert math.dist(_apply(placed["moving"], (15.0, 40.0, 0.0)), _turned(corner, origin, axis, 30.0)) <= 1e-9
     assert placed["fixed"] == composed["fixed"]
+
+
+@dataclass(frozen=True)
+class _Swept:
+    """A fixture's j-001 re-authored at ``origin`` and ``axis``, in the parent's frame, with ``nominal``, and moved to
+    ``value``: ``child`` rides on it, ``still`` on nothing."""
+
+    fixture: str
+    child: str
+    still: str
+    origin: tuple[float, float, float]
+    axis: tuple[float, float, float]
+    nominal: float
+    value: float
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        _Swept("hinge-sweep", "moving", "stop-block", (5.0, -2.0, 3.0), (1.0, 1.0, 0.0), 20.0, 50.0),
+        _Swept("slider-sweep", "carriage", "end-stop", (3.0, 4.0, -1.0), (1.0, 0.0, 1.0), 5.0, 25.0),
+    ],
+    ids=["revolute", "prismatic"],
+)
+def test_a_joint_with_a_nonzero_nominal_and_origin_moves_its_child_by_the_value_less_the_nominal(
+    case: _Swept,
+) -> None:
+    """The composed transform is the pose at ``nominal``. A point of the child turns about, or slides along, the axis
+    through ``origin``, both in the parent's frame, by ``value - nominal``; at nominal nothing moves."""
+    from benchhand_kernel.kinematics import Kinematics
+
+    composed = _composed(case.fixture)
+    joints = _joints(case.fixture)
+    parent = joints["j-001"].parent
+    joints["j-001"] = joints["j-001"].model_copy(
+        update={"origin": list(case.origin), "axis": list(case.axis), "nominal": case.nominal}
+    )
+    kinematics = Kinematics(joints, composed)
+    unit = [each / math.hypot(*case.axis) for each in case.axis]
+    origin = _apply(composed[parent], case.origin)
+    tip = _apply(composed[parent], [case.origin[i] + unit[i] for i in range(3)])
+    direction = [tip[i] - origin[i] for i in range(3)]
+    point = (1.0, 2.0, 3.0)
+    before, travel = _apply(composed[case.child], point), case.value - case.nominal
+    if joints["j-001"].type.value == "revolute":
+        expected = _turned(before, origin, direction, travel)
+    else:
+        expected = [before[i] + direction[i] * travel for i in range(3)]
+
+    at_nominal, moved = kinematics.placements(), kinematics.placements({"j-001": case.value})
+
+    assert max(_offset_mm(at_nominal[path], composed[path]) for path in composed) <= 1e-9
+    assert max(_rotation_error_rad(at_nominal[path], composed[path]) for path in composed) <= 1e-9
+    assert math.dist(_apply(moved[case.child], point), expected) <= 1e-9
+    assert moved[case.still] == composed[case.still]
 
 
 def test_the_slider_s_carriage_moves_along_the_rail_s_axis_by_its_value_in_mm() -> None:
@@ -236,21 +305,18 @@ def _clear_by(name: str, gap: float) -> tuple[float, ...]:
     return _translation(5.0 + gap + reach)
 
 
-def test_the_regression_corpus_0_05_to_1_mm_apart_gives_the_exact_results_and_the_mesh_bound_holds() -> None:
-    """Every pair is apart: no overlap component, the exact distance is the gap, and the mesh distance less 2δ
-    never exceeds it, the assumption the sweep's bound rests on (design-v8.7 §21)."""
-    from benchhand_kernel import collision, measure
+def test_the_regression_corpus_0_05_to_1_mm_apart_gives_the_exact_results() -> None:
+    """Every pair is apart: no overlap component, and the exact distance is the gap. The mesh distance is not
+    checked against any bound: it orders pairs and credits no clearance [C-02, K-6]."""
+    from benchhand_kernel import measure
 
     shapes = _corpus()
-    model = collision.CollisionModel(shapes.__getitem__)
     for name in ("sphere", "cylinder", "torus"):
         for gap in CORPUS_GAPS:
             placed = measure.placed(shapes[name], _clear_by(name, gap))
-            mesh = model.mesh_distance(("cube", IDENTITY), (name, _clear_by(name, gap)))
 
             assert measure.overlap_components(shapes["cube"], placed) == [], (name, gap)
             assert measure.distance(shapes["cube"], placed) == pytest.approx(gap, abs=1e-6), (name, gap)
-            assert mesh - 2 * model.deflection_mm <= gap + 1e-9, (name, gap, mesh)
 
 
 def test_fcl_orders_pairs_nearest_first_and_two_runs_give_the_same_order_and_distances() -> None:
@@ -278,13 +344,16 @@ def test_fcl_never_clears_a_pair_a_solid_inside_another_has_a_positive_mesh_dist
     None
 ):
     """A triangle distance can't prove two solids disjoint: the sphere inside the cube is 2 mm from its faces as
-    meshes, and the exact Boolean still gives its whole volume."""
+    meshes, more than 2δ, so a mesh bound less 2δ would credit it about 1.9 mm of clearance. The exact Boolean decides,
+    and gives its whole volume."""
     from benchhand_kernel import collision
 
     shapes = _corpus()
     model = collision.CollisionModel(shapes.__getitem__)
+    mesh = model.mesh_distance(("cube", IDENTITY), ("sphere", IDENTITY))
 
-    assert model.mesh_distance(("cube", IDENTITY), ("sphere", IDENTITY)) == pytest.approx(2.0, abs=0.06)
+    assert mesh == pytest.approx(2.0, abs=0.06)
+    assert mesh - 2 * model.deflection_mm > 1.8
     assert _overlaps(shapes["cube"], shapes["sphere"]) == [round(4 / 3 * math.pi * 27, 3)]
 
 

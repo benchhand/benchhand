@@ -39,7 +39,7 @@ HEADER = """#!/usr/bin/env -S uv run --script
 """
 BUILD123D_HEADER = """# /// script
 # requires-python = ">=3.12,<3.13"
-# dependencies = ["build123d==0.13.0", "cadquery-ocp-novtk==8.0.1.1.0"]
+# dependencies = ["build123d==0.14.0", "cadquery-ocp-novtk==8.0.1.1.0"]
 # ///
 """
 
@@ -104,7 +104,7 @@ PYTHON = 'requires-python = ">=3.12,<3.13"'
     [
         (_block(PYTHON, 'dependencies = ["pyyaml>=6.0"]'), "its dependencies name neither kernel"),
         (
-            _block(PYTHON, 'dependencies = ["cadquery==2.8.0", "build123d==0.13.0"]'),
+            _block(PYTHON, 'dependencies = ["cadquery==2.8.0", "build123d==0.14.0"]'),
             "its dependencies name both kernels",
         ),
         ("# /// script\n# dependencies = [\n# ///\n", "its script block isn't TOML"),
@@ -115,20 +115,20 @@ PYTHON = 'requires-python = ">=3.12,<3.13"'
         ),
         # FR-008: a part pins one Python, so a header that declares none, or an empty one, names no interpreter
         (
-            _block('dependencies = ["build123d==0.13.0"]'),
+            _block('dependencies = ["build123d==0.14.0"]'),
             "it declares no `requires-python`, and a part pins one Python",
         ),
         (
-            _block('requires-python = ""', 'dependencies = ["build123d==0.13.0"]'),
+            _block('requires-python = ""', 'dependencies = ["build123d==0.14.0"]'),
             "its `requires-python` is empty, and a part pins one Python",
         ),
         (
-            _block('requires-python = "3.12"', 'dependencies = ["build123d==0.13.0"]'),
+            _block('requires-python = "3.12"', 'dependencies = ["build123d==0.14.0"]'),
             "its `requires-python` '3.12' isn't a PEP 440 specifier",
         ),
         (_block(PYTHON, 'dependencies = ["==1.0"]'), "its dependency '==1.0' isn't a PEP 508 requirement"),
         (
-            _block(PYTHON, 'dependencies = ["build123d==0.13.0", "numpy>=2 ; python_flavour == \'posix\'"]'),
+            _block(PYTHON, 'dependencies = ["build123d==0.14.0", "numpy>=2 ; python_flavour == \'posix\'"]'),
             "its dependency \"numpy>=2 ; python_flavour == 'posix'\" isn't a PEP 508 requirement",
         ),
     ],
@@ -175,14 +175,15 @@ def _with(*extra: str) -> PartHeader:
 
 def test_a_header_the_manifest_lock_does_not_satisfy_is_refused() -> None:
     locked = header.applied_lock(_locked(BUILD123D_LOCK), LINUX).entries
-    assert (locked["build123d"].version, locked["cadquery-ocp-novtk"].version) == ("0.13.0", "8.0.1.1.0")
-    wrong_pin = _part(BUILD123D_HEADER.replace("build123d==0.13.0", "build123d==0.12.0"))
+    assert (locked["build123d"].version, locked["cadquery-ocp-novtk"].version) == ("0.14.0", "8.0.1.1.0")
+    # a part written before M3.19 moved the lock to build123d 0.14.0 still pins 0.13.0, and is refused
+    wrong_pin = _part(BUILD123D_HEADER.replace("build123d==0.14.0", "build123d==0.13.0"))
     wrong_python = _part(BUILD123D_HEADER.replace(">=3.12,<3.13", ">=3.13"))
     other_kernel = _part(HEADER.replace('#     "PyYAML>=6.0",\n', ""))
     absent = _with("no-such-dist==1.0")
 
     assert [_messages(each, LINUX) for each in (wrong_pin, wrong_python, other_kernel, absent)] == [
-        ["the header pins build123d==0.12.0 and the lock holds 0.13.0"],
+        ["the header pins build123d==0.13.0 and the lock holds 0.14.0"],
         ["the header requires Python >=3.13 and the lock selects 3.12.7"],
         [
             "the header needs cadquery and the lock holds none for Python 3.12.7 on linux-x86_64",
@@ -231,24 +232,24 @@ def test_a_requirement_whose_marker_is_false_in_the_environment_does_not_apply_a
 
 def test_a_header_whose_only_kernel_pin_does_not_apply_on_the_target_is_refused() -> None:
     """FR-072: an inactive dependency is skipped, but the kernel the header selects must have a pin that applies,
-    or the lock's build123d 0.13.0 would build a part that pins 0.12.0 on Windows only."""
+    or the lock's build123d 0.14.0 would build a part that pins 0.12.0 on Windows only."""
     default = header.default_header()
     windows_pin = _part(
-        default.replace('"build123d==0.13.0"', "\"build123d==0.12.0; sys_platform == 'win32'\"")
+        default.replace('"build123d==0.14.0"', "\"build123d==0.12.0; sys_platform == 'win32'\"")
     )
     assert windows_pin.header.kernel is KernelName.build123d
 
     assert _messages(windows_pin, LINUX) == [
         "the header selects build123d and no pin of it applies on linux-x86_64"
     ]
-    assert _messages(windows_pin, WINDOWS) == ["the header pins build123d==0.12.0 and the lock holds 0.13.0"]
+    assert _messages(windows_pin, WINDOWS) == ["the header pins build123d==0.12.0 and the lock holds 0.14.0"]
 
 
 def test_a_requirement_the_checker_cannot_verify_is_refused_not_dropped() -> None:
     url = _part(
-        BUILD123D_HEADER.replace('"build123d==0.13.0"', '"build123d @ https://example.invalid/b.whl"')
+        BUILD123D_HEADER.replace('"build123d==0.14.0"', '"build123d @ https://example.invalid/b.whl"')
     )
-    extra = _part(BUILD123D_HEADER.replace('"build123d==0.13.0"', '"build123d[docs]==0.13.0"'))
+    extra = _part(BUILD123D_HEADER.replace('"build123d==0.14.0"', '"build123d[docs]==0.14.0"'))
     unknown_variable = _with("numpy>=1 ; platform_release >= '6'")
     unknown_platform = _with("numpy>=1 ; sys_platform == 'linux'")
 
@@ -267,7 +268,7 @@ def test_a_requirement_the_checker_cannot_verify_is_refused_not_dropped() -> Non
 def test_a_lock_entry_whose_marker_cannot_be_decided_or_that_applies_twice_is_not_credited() -> None:
     source = _locked(BUILD123D_LOCK)[0].source
     lock = (
-        ResolvedDistribution("build123d", "0.13.0", ("0" * 64,), source),
+        ResolvedDistribution("build123d", "0.14.0", ("0" * 64,), source),
         ResolvedDistribution(
             "cadquery-ocp-novtk", "8.0.1.1.0", ("1" * 64,), source, "platform_release >= '6'"
         ),
@@ -283,7 +284,7 @@ def test_a_lock_entry_whose_marker_cannot_be_decided_or_that_applies_twice_is_no
 
 
 def test_a_header_the_lock_satisfies_gives_no_finding_and_the_cadquery_lock_takes_a_cadquery_header() -> None:
-    build123d = _part(BUILD123D_HEADER.replace('"build123d==0.13.0"', '"build123d>=0.13,<0.14"'))
+    build123d = _part(BUILD123D_HEADER.replace('"build123d==0.14.0"', '"build123d>=0.14,<0.15"'))
     cadquery = _part(HEADER.replace('#     "PyYAML>=6.0",\n', ""))
 
     assert _messages(build123d, LINUX) == []
@@ -295,13 +296,13 @@ def test_the_default_header_is_build123d() -> None:
     parsed = header.parse_header(text, PATH)
 
     assert text == BUILD123D_HEADER.replace(
-        'dependencies = ["build123d==0.13.0", "cadquery-ocp-novtk==8.0.1.1.0"]',
-        'dependencies = [\n#     "build123d==0.13.0",\n#     "cadquery-ocp-novtk==8.0.1.1.0",\n# ]',
+        'dependencies = ["build123d==0.14.0", "cadquery-ocp-novtk==8.0.1.1.0"]',
+        'dependencies = [\n#     "build123d==0.14.0",\n#     "cadquery-ocp-novtk==8.0.1.1.0",\n# ]',
     )
     assert parsed.kernel is KernelName.build123d
     assert (parsed.requires_python, parsed.pinned("build123d"), parsed.pinned("cadquery-ocp-novtk")) == (
         ">=3.12,<3.13",
-        "0.13.0",
+        "0.14.0",
         "8.0.1.1.0",
     )
     # the pins are the kernel-build123d lock's, so the lock moving without the default header fails here
