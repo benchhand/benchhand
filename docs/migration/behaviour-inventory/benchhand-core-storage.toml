@@ -1,0 +1,135 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_atomic.py"
+disposition = "keep"
+bead = "M2.1"
+reason = "atomic.py is kept (§13); INV-13: M2.1 adds the direct write_new and sync_folder tests to this module; M5.5 ports :90-134"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_baseline.py"
+disposition = "retire"
+reason = "baselines of sealed versions; seals are dropped (§13)"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_bundles.py"
+disposition = "retire"
+reason = "bundles are dropped (§13); the version tree replaces them (§3)"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_collect.py"
+disposition = "port"
+bead = "M5.2"
+reason = "M5.2 and §9 port the interleaved publisher and collector, the unreadable root and fresh-file cases (:181,215,435)"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_git_main_line.py"
+disposition = "port"
+bead = "M4.6"
+reason = "INV-12: the cases of a git that times out, answers at length, is absent, fails or is steered by GIT_* port to the bounded system git runner (M6.12 takes the gc cases); the main-line branch cases retire, because v8 reads HEAD through pygit2"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_hashing.py"
+disposition = "port"
+bead = "M2.3"
+reason = "snapshot of the tree with junk skipped, links and fifos refused, same-size edit detected; M2.3 names the re-stat only"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_ignores.py"
+disposition = "port"
+bead = "M2.8"
+reason = "case_collision survives as save.path_not_portable (WB25); INV-10: the record_ignored cases become M2.3 and M2.9 tests of a named source file a rule hides; sealed, LFS and attribute cases retire"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_inside.py"
+disposition = "keep"
+bead = "M1.4"
+reason = "inside.py is kept (§13); M1.4 reads TOML through read_regular under the cap"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_labels.py"
+disposition = "retire"
+reason = "labels and claims are dropped (§13)"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_layout.py"
+disposition = "retire"
+reason = "ProjectLayout and its zones are replaced by §1's layout"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_objects.py"
+disposition = "retire"
+reason = "object store is dropped (§13); git objects replace it"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_observed.py"
+disposition = "keep"
+reason = "observed.py is kept with inside.py (§13)"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_parts.py"
+disposition = "retire"
+reason = "parts of a sealed version; seals are dropped (§13)"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_project_lock.py"
+disposition = "port"
+bead = "M1.6"
+reason = "lock.py is kept with the new path (§13): bound, killed holder, containment and the nesting case (INV-11) carry over; the flow-write nesting case uses the write plan"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_publication.py"
+disposition = "port"
+bead = "M5.5"
+reason = "M5.5 ports :358-389 (a kill at each boundary; a full disk after the commit point); the rest is seal publication and retires"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_record_changes.py"
+disposition = "retire"
+reason = "an edit during a build; a v8 build reads the saved tree, so the edit cannot matter (M3.1)"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_seal.py"
+disposition = "retire"
+reason = "the seal service is replaced by the named save (M2.8); its kill cases are WB10 to WB12"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_setup.py"
+disposition = "retire"
+reason = "setup of the main line and managed ignore files is replaced by project init (M1.6) and §1; INV-10: the refusal of a source file a user rule ignores is replaced by M2.3 and M2.9 tests that capture and stage it"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_staging.py"
+disposition = "retire"
+reason = "the staged-build writer is replaced by the job directory (M3.1)"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_state.py"
+disposition = "port"
+bead = "M3.7"
+reason = "INV-8: WAL, the kept jobs table, a damaged file moved aside, the journal turned off with a reason and containment move to jobs.sqlite"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_storage_doc.py"
+disposition = "retire"
+reason = "pins docs/contract/storage.md bounds for the old zones"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_verify.py"
+disposition = "port"
+bead = "M4.7"
+reason = "re-hash of sealed bundles becomes version.verify of manifest, snapshot and outputs; M4.7 names tamper cases only"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_version_verify.py"
+disposition = "port"
+bead = "M4.7"
+reason = "the on-demand re-hash (version.verify) survives; M4.7 covers a tampered manifest, snapshot and output"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/test_version_verify_tool.py"
+disposition = "port"
+bead = "M4.7"
+reason = "the version.verify tool through the registry and chain survives (M4.7 'version.verify and benchhand verify')"

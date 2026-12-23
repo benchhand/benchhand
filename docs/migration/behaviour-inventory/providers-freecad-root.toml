@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "providers/freecad/tests/test_runtime_stamp.py"
+disposition = "retire"
+reason = "the runtime report reaching the provenance stamp; the stamp is dropped after M5 (M5.7a), and RuntimeReport itself is tested in tests/test_runtime_contract.py"

@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "packages/benchhand-core/tests/recheck/test_git.py"
+disposition = "retire"
+reason = "recheck/ is dropped after M5 (§13, M5.7c): the seal stamp has no v8 entity"
+
+[[module]]
+path = "packages/benchhand-core/tests/recheck/test_stamp.py"
+disposition = "retire"
+reason = "recheck/ is dropped after M5 (§13, M5.7c): the seal stamp has no v8 entity"
+
+[[module]]
+path = "packages/benchhand-core/tests/recheck/test_verify.py"
+disposition = "retire"
+reason = "recheck/ is dropped after M5 (§13, M5.7c): the seal stamp has no v8 entity"
+
+[[module]]
+path = "packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py"
+disposition = "retire"
+reason = "recheck/ is dropped after M5 (§13, M5.7c): the seal stamp has no v8 entity"

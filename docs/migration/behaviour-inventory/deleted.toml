@@ -1,0 +1,176 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The M1.2 behaviour inventory (constitution VIII; design-v8.2 section 14, M1.2; ADR-0015).
+#
+# This directory is the table: the loader merges every `*.toml` file in it. `deleted.toml` holds the `[[deleted]]`
+# entries and this header. Every other file holds the `[[module]]` rows of one area, named `<package>-<folder under
+# tests/>` after the module's path (`benchhand-core-record.toml`; `-root` for a module directly under a tests/ folder),
+# so two changes that add rows in different areas touch different files. A row in another file still counts.
+#
+# One row per test module of the v8 migration. `tests/test_behaviour_inventory.py` derives the scope from the paths
+# and from each module's imports and fails when this table and the tree disagree. Edit a row when its module moves,
+# and delete the row when the module goes (the slice that deletes the module does both).
+#
+#   disposition  port    the behaviour survives; `bead` names the v8 bead whose acceptance check owns a test of it
+#                retire  the behaviour is deleted, and `reason` says why; `bead` stays empty
+#                keep    the module tests code v8 leaves alone; `bead` names the bead that consumes that code, if one does
+#
+#   slice        optional: the slice of M5.7 a row's module depends on by a route no scan sees (a subprocess, a docs page);
+#                a string or a list. Import and asset hits are found by the check, so a row names only what it can't see.
+#
+# A `keep` row may not depend on code M5.7 deletes or an asset it changes (the `deleted` entries below). A row's `bead`
+# must be an entry of `v8-beads.toml`, which is kept apart from this table. The owner answered O3 (c): the CEL flow
+# graph stays (flow.toml, CEL conditions on the existing engine, advisory gates and loop-back), so cel/ and the flow
+# loader are not deleted and no row waits on O3. Counts per disposition are in the check's output, not here.
+#
+# A `deleted` entry lists the module prefixes a slice removes. A prefix outside the project's packages (`yaml`) is an
+# external package; `import_roots` limits the entry's imports to the test modules under those folders, so dev tooling
+# that keeps PyYAML (tests of CI workflows under tests/) isn't hit. `assets` lists files the slice changes, found by name
+# in a test module or in a helper it imports.
+
+[[deleted]]
+slice = "M5.7a"
+source = "middleware/ keeps validation, policy, audit and bounding; provenance.py and cache.py go after M5 (section 13); the stamp contracts and providers/uses.py go with it"
+modules = [
+  "benchhand_core.middleware.provenance",
+  "benchhand_core.middleware.cache",
+  "benchhand_core.providers.uses",
+  "benchhand_contracts.provenance",
+  "benchhand_contracts.models.tool.provenance_schema",
+]
+
+[[deleted]]
+slice = "M5.7b"
+source = "the old tools (section 13 tools/)"
+modules = [
+  "benchhand_core.tools.version_seal",
+  "benchhand_core.tools.evidence_job",
+  "benchhand_core.tools.evidence_tools",
+  "benchhand_core.tools.recheck_stamp",
+  "benchhand_core.tools.recheck_verify",
+  "benchhand_core.tools.flow_migrate",
+  "benchhand_core.tools.selection_confirmation",
+]
+
+[[deleted]]
+slice = "M5.7c"
+source = "recheck/ (section 13)"
+modules = [
+  "benchhand_core.recheck",
+]
+
+[[deleted]]
+slice = "M5.7d"
+source = "record/migrate/ (section 13)"
+modules = [
+  "benchhand_core.record.migrate",
+]
+
+[[deleted]]
+slice = "M5.7e"
+source = "flow/ except the loader group that flow.toml keeps, gateflow/ (the YAML gate flow's bounds, locator, constants and project rule-list loader, which M2.13 moved out of flow/), record/evidence/, record/impact/ and record/selection/ (section 13; cel/ stays under O3 (c))"
+modules = [
+  "benchhand_core.flow.activation",
+  "benchhand_core.flow.approval_scope",
+  "benchhand_core.flow.basis",
+  "benchhand_core.flow.boundary",
+  "benchhand_core.flow.commitment_facts",
+  "benchhand_core.flow.decision_index",
+  "benchhand_core.flow.decision_request",
+  "benchhand_core.flow.decision_writer",
+  "benchhand_core.flow.decisions",
+  "benchhand_core.flow.evidence_binding",
+  "benchhand_core.flow.expected",
+  "benchhand_core.flow.facts",
+  "benchhand_core.flow.freeze_check",
+  "benchhand_core.flow.gate_view",
+  "benchhand_core.flow.gates",
+  "benchhand_core.flow.interval_credit",
+  "benchhand_core.flow.invariant",
+  "benchhand_core.flow.item_states",
+  "benchhand_core.flow.items",
+  "benchhand_core.flow.listing",
+  "benchhand_core.flow.migration",
+  "benchhand_core.flow.migration_surface",
+  "benchhand_core.flow.next_actions",
+  "benchhand_core.flow.obligations",
+  "benchhand_core.flow.phase",
+  "benchhand_core.flow.recheck_threshold",
+  "benchhand_core.flow.routing",
+  "benchhand_core.flow.sealed_basis",
+  "benchhand_core.flow.sealed_bundles",
+  "benchhand_core.flow.snapshot",
+  "benchhand_core.flow.transition",
+  "benchhand_core.flow.unconfirmed",
+  "benchhand_core.flow.version_findings",
+  "benchhand_core.gateflow",
+  "benchhand_core.record.evidence",
+  "benchhand_core.record.impact",
+  "benchhand_core.record.selection",
+]
+
+[[deleted]]
+slice = "M5.7f"
+source = "the record store and the storage modules other than atomic, lock, inside, observed, served and ignores (section 13 storage/)"
+modules = [
+  "benchhand_core.record.store",
+  "benchhand_core.storage.baseline",
+  "benchhand_core.storage.bundles",
+  "benchhand_core.storage.carried_inventory",
+  "benchhand_core.storage.carry",
+  "benchhand_core.storage.cleanup",
+  "benchhand_core.storage.collection",
+  "benchhand_core.storage.git",
+  "benchhand_core.storage.hashing",
+  "benchhand_core.storage.labels",
+  "benchhand_core.storage.layout",
+  "benchhand_core.storage.legacy",
+  "benchhand_core.storage.objects",
+  "benchhand_core.storage.parts",
+  "benchhand_core.storage.project_setup",
+  "benchhand_core.storage.record_changes",
+  "benchhand_core.storage.recovery",
+  "benchhand_core.storage.seal",
+  "benchhand_core.storage.staged_results",
+  "benchhand_core.storage.staging",
+  "benchhand_core.storage.state",
+  "benchhand_core.storage.strict_read",
+  "benchhand_core.storage.verify",
+  "benchhand_core.storage.version_verify",
+]
+
+[[deleted]]
+slice = "M5.7g"
+source = "YAML and PyYAML after flags.json (section 13: flag_provider.py and flags.yaml read flags.json; middleware/descriptors.py drops yaml); `rg -n \"import yaml\" packages/` finds nothing afterwards, while reference/, GitHub Actions and tool configs keep their YAML"
+modules = ["yaml"]
+import_roots = ["packages", "providers"]
+assets = ["flags.yaml"]
+
+[[deleted]]
+slice = "M5.7h"
+source = "the seal, evidence, provenance and flow contracts (section 13 packages/benchhand-contracts); the cel, rules and flow/flow, flow/rules and flow/activation contracts stay under O3 (c)"
+modules = [
+  "benchhand_contracts.seal_intent",
+  "benchhand_contracts.evidence_assessment",
+  "benchhand_contracts.verification_row",
+  "benchhand_contracts.models.record.seal_intent_schema",
+  "benchhand_contracts.models.record.evidence_assessment_schema",
+  "benchhand_contracts.models.record.verification_row_schema",
+  "benchhand_contracts.models.record.manufacturing_evidence_schema",
+  "benchhand_contracts.models.record.recheck_stamp_schema",
+  "benchhand_contracts.models.record.label_claim_schema",
+  "benchhand_contracts.models.record.bundle_manifest_schema",
+  "benchhand_contracts.models.record.staged_build_schema",
+  "benchhand_contracts.models.record.selection_assessment_schema",
+  "benchhand_contracts.models.record.change_impact_schema",
+  "benchhand_contracts.models.record.service_scope_schema",
+  "benchhand_contracts.models.version.seal_schema",
+  "benchhand_contracts.models.recheck",
+  "benchhand_contracts.models.selection",
+  "benchhand_contracts.models.flow.gate_state_schema",
+  "benchhand_contracts.models.flow.impact_schema",
+  "benchhand_contracts.models.flow.migration_schema",
+  "benchhand_contracts.models.flow.view_schema",
+]
