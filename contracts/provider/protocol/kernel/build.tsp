@@ -1,0 +1,878 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// kernel/build: what a request carries in `input` and a result in `output`. Part of provider/protocol: protocol.tsp imports it, in order.
+
+import "@typespec/json-schema";
+
+using TypeSpec.JsonSchema;
+
+namespace Provider.Protocol;
+
+/** What a `kernel/build` request carries in `input`: a `parts` stage, one per kernel provider with parts to build, then one `assemble` stage (FR-057, FR-058) */
+@oneOf
+union KernelBuildInput {
+  KernelBuildPartsInput,
+  KernelBuildAssembleInput,
+}
+
+/** The `parts` stage: the parts this provider builds, at most 5,000. The parts are unique by `pn`, every part names this provider's kernel, and the result follows their order (FR-002) */
+model KernelBuildPartsInput {
+  stage: "parts";
+
+  @minItems(1)
+  @maxItems(5000)
+  parts: KernelPartRequest[];
+
+  /** The workers the host granted at dispatch: kernel.build_workers, capped by the parts and by the server-wide bound (FR-018, FR-067) */
+  @minValue(1)
+  @maxValue(64)
+  workers: integer;
+
+  /** The pinned font, required when a part has text; no system font is used. An unusable font is kernel.font_unusable (FR-027, FR-070) */
+  font?: KernelFileRef;
+}
+
+/** One part to build (FR-002, FR-008, FR-025, FR-026) */
+model KernelPartRequest {
+  pn: KernelPartNumber;
+
+  /** Written as the STEP product name, encoded as data (FR-022, FR-029) */
+  name?: KernelLabel;
+
+  /** The part's model.py */
+  `model`: KernelAbsPath;
+
+  /** From the part record's model_frame */
+  modelFrame?: "assembly_zero" | "part_local";
+
+  /** From the model.py inline header; a different value fails the part (FR-008) */
+  kernel: KernelName;
+
+  /** Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066) */
+  outputs: {
+    step: KernelAbsPath;
+    glb: KernelAbsPath;
+    manufactureStep?: KernelAbsPath;
+
+    /** The part's PartBuildRecord */
+    record: KernelAbsPath;
+
+    /** The part's features document (store/features FeaturesDocument), holding this part alone. When it is given, the worker calls the model's drawing_features(params, shape) on the built shape, writes the document, with no feature when the model defines no such hook, and lists it under the role features. A result that breaks store/features' DrawingFeaturesResult fails the part with kernel.features_invalid (design-v8.7 §2 Features) */
+    features?: KernelAbsPath;
+  };
+
+  /** The part record's different manufacturing state and its volume tolerance (FR-026) */
+  manufacture?: {
+    @maxLength(64)
+    @pattern("^[a-z][a-z0-9_]*$")
+    state: string;
+
+    @minProperties(1)
+    tolerance: {
+      /** allowed |V_manufactured - V_installed| / V_installed */
+      @minValueExclusive(0)
+      @maxValue(0.1)
+      rel?: float64;
+
+      /** the absolute floor of the allowed volume difference, in mm³ */
+      @minValueExclusive(0)
+      @maxValue(1000)
+      absMm3?: float64;
+    };
+  };
+
+  /** The solid count the record declares, for the read-back (FR-025): an integer of 1 or more */
+  @minValue(1)
+  expectedSolids: integer;
+}
+
+/** The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other. A leafless request is prohibited: the trees together reference at least one part, so `geometry` holds at least one entry */
+model KernelBuildAssembleInput {
+  stage: "assemble";
+
+  /** One per exported model, an assembly or a single part */
+  @minItems(1)
+  @maxItems(8000)
+  trees: ExportTree[];
+
+  @minItems(1)
+  @maxItems(5000)
+  geometry: PartGeometry[];
+
+  /** One per tree, each path made by the host under `outDir/models/<model>/` before dispatch (FR-069) */
+  @minItems(1)
+  @maxItems(8000)
+  outputs: {
+    `model`: KernelModelName;
+    productStep: KernelAbsPath;
+    sceneStep: KernelAbsPath;
+    productGlb: KernelAbsPath;
+    sceneGlb: KernelAbsPath;
+  }[];
+}
+
+/** An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it */
+@maxLength(64)
+@pattern("^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")
+scalar KernelModelName extends string;
+
+/** A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only */
+model PartGeometry {
+  pn: KernelPartNumber;
+  step: KernelFileRef;
+  glb: KernelFileRef;
+  source: "built" | "reused";
+}
+
+/** One exported model's product and scene trees, from spec 006's resolver (research R14). The trees carry occurrences and the groups that hold them, nothing else: no joint marker, pose, envelope, finding, construction item or saved view, so the assemble stage writes none of them (FR-021) */
+model ExportTree {
+  `model`: KernelModelName;
+  product: ExportTreeNode;
+  scene: ExportTreeNode;
+}
+
+/** A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000 and the receiver enforces both bounds, before it validates the tree against this schema, with benchhand_contracts.kernel_tree_bounds: the host refuses a tree past either bound before dispatch, and the provider refuses a request that holds one with invalid-params */
+@extension("x-max-depth", 288)
+@extension("x-max-nodes", 20000)
+model ExportTreeNode {
+  /** A subassembly id or a reserved group name */
+  key: KernelSlug;
+
+  label: KernelLabel;
+  hidden: boolean;
+
+  /** The node's children in order, at most 20,000 */
+  @maxItems(20000)
+  children: ExportTreeChild[];
+}
+
+/** A child of a tree node: another node, or a leaf */
+@oneOf
+union ExportTreeChild {
+  ExportTreeNode,
+  ExportTreeLeaf,
+}
+
+/** The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators */
+@maxLength(16704)
+@pattern("^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+scalar KernelInstancePath extends string;
+
+/** One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path */
+model ExportTreeLeaf {
+  /** The occurrence's instance path; an occurrence at the top of a model has its id alone */
+  occurrence: KernelInstancePath;
+
+  pn: KernelPartNumber;
+
+  /** A 4×4 row-major matrix, in mm */
+  @minItems(16)
+  @maxItems(16)
+  placement: float64[];
+}
+
+/** What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran */
+@oneOf
+union KernelBuildOutput {
+  KernelBuildPartsOutput,
+  KernelBuildAssembleOutput,
+}
+
+model KernelBuildPartsOutput {
+  stage: "parts";
+  kernel: KernelIdentity;
+
+  /** One per requested part, in request order (FR-002) */
+  @minItems(1)
+  @maxItems(5000)
+  parts: KernelPartResult[];
+}
+
+/** A part's build: pass or fail */
+union KernelPartStatus {
+  "pass",
+  "fail",
+}
+
+/** What one part's build says of itself, apart from the file it wrote: its part number, its status, the time it took, a failure and its location, and the kernel's warnings. A provider's KernelPartResult adds the record's path to it, and a build child job's result (kernel/build-jobs) states it without any path (FR-003, FR-060) */
+model KernelPartDiagnostics {
+  pn: KernelPartNumber;
+  status: KernelPartStatus;
+
+  @minValue(0)
+  seconds?: float64;
+
+  /** The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown. A part whose model, kernel or STEP write raised fails with kernel.model_failed, and a part whose STEP file reads back as an invalid shape, or with another number of solids than expectedSolids, with kernel.step_invalid */
+  error?: {
+    @extension("not", #{ `const`: "kernel.agreement_unknown" })
+    code: KernelCode;
+
+    message: KernelText;
+
+    /** The file, relative to the project root */
+    @minLength(1)
+    @maxLength(4096)
+    @pattern("^[^/\\\\][^\\\\]*$")
+    @extension("not", #{ pattern: "(^|/)\\.\\.(/|$)" })
+    file?: string;
+
+    @minValue(1)
+    line?: integer;
+  };
+
+  /** Kernel warnings, for diagnosis only (FR-046) */
+  @maxItems(64)
+  warnings: KernelText[];
+}
+
+/** One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024) */
+@extension("if", #{ properties: #{ status: #{ `const`: "fail" } } })
+@extension("then", #{ required: #["error"], not: #{ required: #["record"] } })
+@extension("else", #{ required: #["record"], not: #{ required: #["error"] } })
+model KernelPartResult {
+  ...KernelPartDiagnostics;
+
+  /** The part's PartBuildRecord, the request's outputs.record relative to `outDir` */
+  record?: KernelOutDirPath;
+}
+
+model KernelBuildAssembleOutput {
+  stage: "assemble";
+  kernel: KernelIdentity;
+
+  /** One per tree, in request order; each file is the request's destination and is also listed as an artifact */
+  @minItems(1)
+  @maxItems(8000)
+  models: {
+    `model`: KernelModelName;
+
+    @minItems(1)
+    @maxItems(4)
+    files: KernelFileRef[];
+  }[];
+}
+
+@@example(
+  KernelBuildInput,
+  #{
+    stage: "parts",
+    parts: #[
+      #{
+        pn: "LMP-0003",
+        `model`: "/work/lamp/design/parts/LMP-0003/model.py",
+        kernel: "build123d",
+        outputs: #{
+          step: "/work/lamp/out/parts/LMP-0003/part.step",
+          glb: "/work/lamp/out/parts/LMP-0003/part.glb",
+          record: "/work/lamp/out/parts/LMP-0003/build.json",
+        },
+        expectedSolids: 1,
+      }
+    ],
+    workers: 1,
+  }
+);
+
+@@example(
+  KernelBuildInput,
+  #{
+    stage: "assemble",
+    trees: #[
+      #{
+        `model`: "LMP-0003",
+        product: #{
+          key: "product",
+          label: "LMP-0003",
+          hidden: false,
+          children: #[
+            #{
+              occurrence: "arm",
+              pn: "LMP-0003",
+              placement: #[
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+            }
+          ],
+        },
+        scene: #{
+          key: "scene",
+          label: "LMP-0003",
+          hidden: false,
+          children: #[
+            #{
+              occurrence: "arm",
+              pn: "LMP-0003",
+              placement: #[
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+            }
+          ],
+        },
+      }
+    ],
+    geometry: #[
+      #{
+        pn: "LMP-0003",
+        step: #{
+          path: "/work/lamp/out/verified/LMP-0003.step",
+          sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+        glb: #{
+          path: "/work/lamp/out/verified/LMP-0003.glb",
+          sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+        },
+        source: "built",
+      }
+    ],
+    outputs: #[
+      #{
+        `model`: "LMP-0003",
+        productStep: "/work/lamp/out/models/LMP-0003/product.step",
+        sceneStep: "/work/lamp/out/models/LMP-0003/scene.step",
+        productGlb: "/work/lamp/out/models/LMP-0003/product.glb",
+        sceneGlb: "/work/lamp/out/models/LMP-0003/scene.glb",
+      }
+    ],
+  }
+);
+
+@@example(
+  KernelBuildPartsInput,
+  #{
+    stage: "parts",
+    parts: #[
+      #{
+        pn: "LMP-0003",
+        name: "arm link",
+        `model`: "/work/lamp/design/parts/LMP-0003/model.py",
+        modelFrame: "part_local",
+        kernel: "build123d",
+        outputs: #{
+          step: "/work/lamp/out/parts/LMP-0003/part.step",
+          glb: "/work/lamp/out/parts/LMP-0003/part.glb",
+          record: "/work/lamp/out/parts/LMP-0003/build.json",
+        },
+        expectedSolids: 1,
+      },
+      #{
+        pn: "LMP-0007",
+        `model`: "/work/lamp/design/parts/LMP-0007/model.py",
+        kernel: "build123d",
+        outputs: #{
+          step: "/work/lamp/out/parts/LMP-0007/part.step",
+          glb: "/work/lamp/out/parts/LMP-0007/part.glb",
+          manufactureStep: "/work/lamp/out/parts/LMP-0007/manufacture.step",
+          record: "/work/lamp/out/parts/LMP-0007/build.json",
+        },
+        manufacture: #{ state: "flat", tolerance: #{ rel: 0.005 } },
+        expectedSolids: 1,
+      }
+    ],
+    workers: 2,
+    font: #{
+      path: "/work/lamp/fonts/osifont.ttf",
+      sha256: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+    },
+  }
+);
+
+@@example(
+  KernelPartRequest,
+  #{
+    pn: "LMP-0004",
+    `model`: "/work/lamp/design/parts/LMP-0004/model.py",
+    kernel: "cadquery",
+    outputs: #{
+      step: "/work/lamp/out/parts/LMP-0004/part.step",
+      glb: "/work/lamp/out/parts/LMP-0004/part.glb",
+      record: "/work/lamp/out/parts/LMP-0004/build.json",
+    },
+    expectedSolids: 2,
+  }
+);
+
+@@example(
+  KernelBuildAssembleInput,
+  #{
+    stage: "assemble",
+    trees: #[
+      #{
+        `model`: "lamp",
+        product: #{
+          key: "product",
+          label: "Desk lamp",
+          hidden: false,
+          children: #[
+            #{
+              key: "arm",
+              label: "Arm",
+              hidden: false,
+              children: #[
+                #{
+                  occurrence: "arm-lower",
+                  pn: "LMP-0003",
+                  placement: #[
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    40.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                  ],
+                }
+              ],
+            }
+          ],
+        },
+        scene: #{
+          key: "scene",
+          label: "Desk lamp",
+          hidden: false,
+          children: #[
+            #{
+              occurrence: "arm-lower",
+              pn: "LMP-0003",
+              placement: #[
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                40.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+            },
+            #{
+              key: "context",
+              label: "Context",
+              hidden: true,
+              children: #[
+                #{
+                  occurrence: "desk",
+                  pn: "LMP-0009",
+                  placement: #[
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                  ],
+                }
+              ],
+            }
+          ],
+        },
+      }
+    ],
+    geometry: #[
+      #{
+        pn: "LMP-0003",
+        step: #{
+          path: "/work/lamp/out/verified/LMP-0003.step",
+          sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+        glb: #{
+          path: "/work/lamp/out/verified/LMP-0003.glb",
+          sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+        },
+        source: "built",
+      },
+      #{
+        pn: "LMP-0009",
+        step: #{
+          path: "/work/lamp/.benchhand/objects/44/4444.step",
+          sha256: "4444444444444444444444444444444444444444444444444444444444444444",
+        },
+        glb: #{
+          path: "/work/lamp/.benchhand/objects/55/5555.glb",
+          sha256: "5555555555555555555555555555555555555555555555555555555555555555",
+        },
+        source: "reused",
+      }
+    ],
+    outputs: #[
+      #{
+        `model`: "lamp",
+        productStep: "/work/lamp/out/models/lamp/product.step",
+        sceneStep: "/work/lamp/out/models/lamp/scene.step",
+        productGlb: "/work/lamp/out/models/lamp/product.glb",
+        sceneGlb: "/work/lamp/out/models/lamp/scene.glb",
+      }
+    ],
+  }
+);
+
+@@example(
+  PartGeometry,
+  #{
+    pn: "LMP-0009",
+    step: #{
+      path: "/work/lamp/.benchhand/objects/44/4444.step",
+      sha256: "4444444444444444444444444444444444444444444444444444444444444444",
+    },
+    glb: #{
+      path: "/work/lamp/.benchhand/objects/55/5555.glb",
+      sha256: "5555555555555555555555555555555555555555555555555555555555555555",
+    },
+    source: "reused",
+  }
+);
+
+@@example(
+  ExportTree,
+  #{
+    `model`: "LMP-0003",
+    product: #{
+      key: "product",
+      label: "LMP-0003",
+      hidden: false,
+      children: #[
+        #{
+          occurrence: "arm",
+          pn: "LMP-0003",
+          placement: #[
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+        }
+      ],
+    },
+    scene: #{
+      key: "scene",
+      label: "LMP-0003",
+      hidden: false,
+      children: #[
+        #{
+          occurrence: "arm",
+          pn: "LMP-0003",
+          placement: #[
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+        }
+      ],
+    },
+  }
+);
+
+@@example(
+  ExportTreeNode,
+  #{
+    key: "scene",
+    label: "Desk lamp",
+    hidden: false,
+    children: #[
+      #{
+        key: "tooling",
+        label: "Tooling",
+        hidden: true,
+        children: #[
+          #{
+            occurrence: "jig",
+            pn: "LMP-0011",
+            placement: #[
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+          },
+          #{
+            key: "fasteners",
+            label: "[Fasteners]",
+            hidden: false,
+            children: #[
+              #{
+                occurrence: "screw-1",
+                pn: "LMP-0012",
+                placement: #[
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+              }
+            ],
+          }
+        ],
+      }
+    ],
+  }
+);
+
+@@example(
+  ExportTreeLeaf,
+  #{
+    occurrence: "arm-upper",
+    pn: "LMP-0003",
+    placement: #[
+      0.0,
+      -1.0,
+      0.0,
+      10.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      120.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+  }
+);
+
+@@example(
+  KernelBuildOutput,
+  #{
+    stage: "parts",
+    kernel: #{ name: "cadquery", version: "2.5.2" },
+    parts: #[
+      #{
+        pn: "LMP-0004",
+        status: "pass",
+        seconds: 1.8,
+        warnings: #[],
+        record: "parts/LMP-0004/build.json",
+      }
+    ],
+  }
+);
+
+@@example(
+  KernelBuildPartsOutput,
+  #{
+    stage: "parts",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    parts: #[
+      #{
+        pn: "LMP-0003",
+        status: "pass",
+        seconds: 2.4,
+        warnings: #["fillet radius clamped to 0.4 mm on a cosmetic edge"],
+        record: "parts/LMP-0003/build.json",
+      },
+      #{
+        pn: "LMP-0006",
+        status: "pass",
+        seconds: 1.1,
+        warnings: #[],
+        record: "parts/LMP-0006/build.json",
+      },
+      #{
+        pn: "LMP-0007",
+        status: "fail",
+        seconds: 0.6,
+        error: #{
+          code: "kernel.glb_disagrees",
+          message: "the GLB of LMP-0007 does not depict its STEP shape",
+        },
+        warnings: #[],
+      }
+    ],
+  }
+);
+
+@@example(
+  KernelPartDiagnostics,
+  #{
+    pn: "LMP-0006",
+    status: "pass",
+    seconds: 1.8,
+    warnings: #["a fillet was relaxed by 0.01 mm"],
+  }
+);
+
+@@example(
+  KernelPartDiagnostics,
+  #{
+    pn: "LMP-0005",
+    status: "fail",
+    error: #{
+      code: "kernel.model_raised",
+      message: "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+      file: "design/parts/LMP-0005/model.py",
+      line: 42,
+    },
+    warnings: #[],
+  }
+);
+
+@@example(
+  KernelPartResult,
+  #{
+    pn: "LMP-0005",
+    status: "fail",
+    error: #{
+      code: "kernel.model_raised",
+      message: "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+      file: "design/parts/LMP-0005/model.py",
+      line: 42,
+    },
+    warnings: #[],
+  }
+);
+
+@@example(
+  KernelPartResult,
+  #{
+    pn: "LMP-0006",
+    status: "pass",
+    warnings: #[],
+    record: "parts/LMP-0006/build.json",
+  }
+);
+
+@@example(
+  KernelPartResult,
+  #{
+    pn: "LMP-0008",
+    status: "fail",
+    error: #{
+      code: "kernel.worker_died",
+      message: "the worker building LMP-0008 exited with signal 9",
+    },
+    warnings: #[],
+  }
+);
+
+@@example(
+  KernelBuildAssembleOutput,
+  #{
+    stage: "assemble",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    models: #[
+      #{
+        `model`: "lamp",
+        files: #[
+          #{
+            path: "/work/lamp/out/models/lamp/product.step",
+            sha256: "1111111111111111111111111111111111111111111111111111111111111111",
+          },
+          #{
+            path: "/work/lamp/out/models/lamp/scene.step",
+            sha256: "2222222222222222222222222222222222222222222222222222222222222222",
+          }
+        ],
+      }
+    ],
+  }
+);

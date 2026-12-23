@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Finding codes: Save checks: schema, references and assembly_lint over a project's files (design-v8.7 §2, M2.7)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+CODES: Mapping[str, str] = {
+    "assembly.depth": "a subassembly nests more than three levels below the top assembly, by parent or by an occurrence that places it",
+    "assembly.input_invalid": "the assembly isn't readable or breaks its contract, so its structure isn't linted",
+    "assembly.reference_unknown": "an assembly entry names a part or a subassembly that the project doesn't hold",
+    "assembly.split_suggested": "an assembly file holds more than 40 occurrences",
+    "interface.end_unknown": "an interface end names no part of the project and no occurrence of one",
+    "joint.mount_not_fixed": "a joint that isn't fixed declares a mount",
+    "joint.mount_point_missing": "a joint's mount names no point",
+    "parameters.bad_range": "a parameter's min is above its max",
+    "parameters.out_of_range": "a parameter's value is above its max or below its min",
+    "parameters.unrepresentable": "a parameter's value, min or max is a number that no float holds, so its range isn't checked",
+    "part.designation_ineligible": "a bought part's designation names no commodity item: no part standard, a feature standard alone, a size that doesn't fit, or no length",
+    "part.input_unknown": "a part binds a model parameter to an input that benchhand.toml's [build.inputs] doesn't hold",
+    "part.material_unknown": "a part names a material that materials.toml doesn't hold",
+    "part.sourcing_missing": "a bought part has no manufacturer with an mpn and no eligible designation, and states no sourcing",
+    "part.sourcing_unresolved": "a bought part states that it isn't orderable yet, or is ordered to a drawing that it lacks",
+    "references.input_invalid": "a file that the references check reads breaks its contract, so what it names isn't checked",
+    "requirement.bound_one_sided": "a requirement's lower limit is on a quantity that its check reports only as an upper bound",
+    "requirement.check_mismatch": "a requirement's verified_by names a check that doesn't establish the requirement's quantity",
+    "requirement.check_unknown": "a requirement's verified_by names a check with no declared quantity",
+    "requirement.no_limit": "a requirement measures a scalar quantity and states no limit to judge it by",
+    "requirement.unit_mismatch": "a requirement's limit is in a unit of another dimension than its quantity",
+}
