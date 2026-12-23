@@ -274,7 +274,7 @@ bead = "M5.7a"
 reason = "residency, leases and the restart rule stay; the providers-used report of the stamp goes with the stamp (providers/uses.py)"
 
 [[module]]
-path = "packages/benchhand-core/tests/api/test_record_write_decision.py"
+path = "packages/benchhand-core/tests/project/test_decision_write.py"
 disposition = "port"
 bead = "M2.12"
 reason = "record.write_decision through the chain: numbering, retitle with link rewrite, supersede; rebuilt over the TOML layout (INV-1)"
