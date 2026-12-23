@@ -653,7 +653,7 @@ jobs:
 
   # The shared hygiene checks (ci-workflows v3.6.0, docs/hygiene.md) in a job of their own, through hygiene.yml with
   # lint.yml's rules (`policy: ratchet`): a pull request and a merge group fail only on what their base lacks, and
-  # every other event checks the whole tree. Not lint.yml's `hygiene` input: lint.yml always runs its own lint task
+  # every other event checks the whole tree, a same-repository `release-please--*` pull request included. Not lint.yml's `hygiene` input: lint.yml always runs its own lint task
   # first, and `lint` stays local (above). Python only, as the checks this replaces were.
   # - vulture at 100% confidence in each package's `src`, enforced (it is at 0). The parameters a protocol names but
   #   its body ignores are listed in .ciwf/vulture-whitelist.py.
