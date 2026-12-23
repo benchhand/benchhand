@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The solver-calculix provider: its own uv project, outside the root workspace. It runs gmsh and ccx as separate
+# programs and imports neither. `task provider-solver-calculix` runs its tests.
+[project]
+name = "benchhand-solver-calculix"
+version = "0.1.0"
+license = "MPL-2.0"
+description = "The solver provider: static analysis with gmsh and CalculiX, run as separate processes."
+requires-python = ">=3.12"
+dependencies = ["benchhand-provider", "platformdirs>=4.3"]
+
+[dependency-groups]
+dev = ["hatchling>=1.27", "pytest>=8.3", "pytest-xdist==3.8.0"]
+
+[tool.uv.sources]
+benchhand-provider = { path = "../../packages/benchhand-provider" }
+benchhand-contracts = { path = "../../packages/benchhand-contracts" }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/benchhand_solver_calculix"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests", "."]

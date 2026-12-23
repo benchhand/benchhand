@@ -15,6 +15,9 @@ CODES: Mapping[str, str] = {
     "setup.freecad_declined": "the FreeCAD download was declined, so what needs FreeCAD stays unavailable",
     "setup.no_main_line": "no main line is recorded, because the project isn't on a git branch",
     "setup.plan_changed": "the plan changed after it was reviewed, so no step ran",
+    "setup.solver_declined": "the gmsh and CalculiX download was declined, so FEA stays unavailable until both are on PATH",
+    "setup.solver_download_failed": "the download of gmsh or CalculiX failed or passed its time limit",
+    "setup.solver_refused": "a gmsh or CalculiX download didn't match its pinned SHA-256, or wasn't what the pin says, and was not kept",
     "setup.source_failed": "a step source, or the project folder, can't be resolved, so setup made no complete plan",
     "setup.step_failed": "a step of setup failed",
 }

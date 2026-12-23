@@ -58,7 +58,7 @@ tasks:
       - |
         set +e
         set -uo pipefail
-        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck reuse lint spell lint-toml lint-workflows dead-code complexity import-lint"
+        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat provider-solver-calculix test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck reuse lint spell lint-toml lint-workflows dead-code complexity import-lint"
         # The tasks run side by side, so reuse must not see bytecode the tests write mid-scan: its ignore list
         # is read once at the start, and a .pyc created after it counts as an unlicensed file.
         export PYTHONDONTWRITEBYTECODE=1
@@ -653,6 +653,13 @@ tasks:
     desc: The sheet-flatmat provider's tests, in its own uv project.
     cmds:
       - uv run --project providers/sheet-flatmat --locked pytest providers/sheet-flatmat/tests -n 4
+
+  # The solver-calculix provider's tests, in its own uv project: it runs gmsh and ccx as separate programs, and its
+  # tests use stand-ins on PATH (providers/solver-calculix/README.md).
+  provider-solver-calculix:
+    desc: The solver-calculix provider's tests, in its own uv project.
+    cmds:
+      - uv run --project providers/solver-calculix --locked pytest providers/solver-calculix/tests -n 4
 
   # The FreeCAD provider's lock (spec 015, FR-046; providers/freecad/README.md): `uv lock` providers/freecad/lock/,
   # export

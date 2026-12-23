@@ -154,11 +154,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/env/setup.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/env/setup.schema.json#/$defs/SetupResult",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "env.setup.input.schema.json",
       "output_schema": "env.setup.output.schema.json"

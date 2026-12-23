@@ -58,6 +58,8 @@ __all__ = [
     "FREECAD_DOWNLOAD_STEP",
     "MAIN_LINE_STEP",
     "PLAN_CHANGED",
+    "SOLVER_DECLINED",
+    "SOLVER_STEP_PREFIX",
     "SOURCE_FAILED",
     "STEP_FAILED",
     "WITHOUT_FREECAD",
@@ -87,6 +89,11 @@ STEP_FAILED = "setup.step_failed"
 FREECAD_DECLINED = "setup.freecad_declined"
 """The warning of a declined FreeCAD download (data-model.md, the envelope). Provisional."""
 
+SOLVER_DECLINED = "setup.solver_declined"
+"""The warning of a declined gmsh and CalculiX download (design-v8.7 §6 Install). Provisional."""
+SOLVER_STEP_PREFIX = "solver."
+"""The start of the id of each solver step, ``solver.gmsh`` and ``solver.ccx``, which ``env/solvers`` plans."""
+
 MAIN_LINE_STEP = "record.main_line"
 """The main-line step's id, the only step that names a branch (``env/setup`` 0.1.0)."""
 FREECAD_DOWNLOAD_STEP = "freecad.download"
@@ -103,6 +110,10 @@ _OS_ERROR_FIX = (
 )
 _ERROR_FIX = "Run benchhand doctor to find what is missing, then run benchhand setup again."
 _DECLINED = "The FreeCAD download was declined."
+_SOLVER_DECLINED = "The download of the solver was declined."
+_SOLVER_FIXES = (
+    "Run benchhand setup again and agree to the gmsh and CalculiX download, or put gmsh and ccx on PATH."
+)
 _FREECAD_FIXES = (
     "Run benchhand setup again and agree to the FreeCAD download, or set FREECADCMD to a supported FreeCAD."
 )
@@ -112,8 +123,10 @@ def installed_sources() -> tuple[StepSource, ...]:
     """The step sources this install has, in plan order, for the ``env.setup`` body."""
     from benchhand_core.env.steps import StorageSource, SystemLibrariesSource  # noqa: PLC0415 - steps imports this module.
 
+    from benchhand_core.env.solvers import SolverSource  # noqa: PLC0415 - solvers imports this module.
+
     # STUB(bhn-unr7): spec 28's managed FreeCAD download source joins here, planning FREECAD_DOWNLOAD_STEP.
-    return (StorageSource(), SystemLibrariesSource())
+    return (StorageSource(), SystemLibrariesSource(), SolverSource())
 
 
 @dataclass(frozen=True)
@@ -255,7 +268,7 @@ class SetupPlanner:
         plan = self._plan(root)
         if plan.refusal is not None:
             return SetupOutcome(plan.result(), plan.findings, plan.refusal)
-        if (arguments.apply or arguments.download_freecad) and not arguments.consent:
+        if (arguments.apply or arguments.download_freecad or arguments.download_solver) and not arguments.consent:
             message = "Setup changes nothing without consent to the plan."
             return _refused(
                 plan, CONSENT_MISSING, message, "Run benchhand setup --yes, or answer yes at its prompt."
@@ -267,7 +280,7 @@ class SetupPlanner:
             return _refused(
                 plan, PLAN_CHANGED, message, "Review the new plan, then run benchhand setup again."
             )
-        return _Run(plan, arguments.download_freecad).outcome()
+        return _Run(plan, arguments.download_freecad, arguments.download_solver).outcome()
 
     def _plan(self, root: Path) -> _Plan:
         resolved, cause = _resolved_root(root)
@@ -306,9 +319,12 @@ _NEEDS_FREECAD = {
 class _Run:
     """One run of a plan the user consented to."""
 
-    def __init__(self, plan: _Plan, download_freecad: bool) -> None:
+    def __init__(self, plan: _Plan, download_freecad: bool, download_solver: bool = False) -> None:
         self.plan = plan
         self.download_freecad = download_freecad
+        self.download_solver = download_solver
+        self.solver_warned = False
+        self.solver_unmet = False
         downloads = any(item.step.id == FREECAD_DOWNLOAD_STEP for item in plan.planned)
         self.freecad = _Freecad.PENDING if downloads else _Freecad.PRESENT
         self.ran = False
@@ -318,6 +334,8 @@ class _Run:
     def outcome(self) -> SetupOutcome:
         steps = [self._take(item) for item in self.plan.planned]
         unavailable = () if self.freecad is _Freecad.PRESENT else WITHOUT_FREECAD
+        if self.solver_unmet and "FEA" not in unavailable:
+            unavailable = (*unavailable, "FEA")
         result = self.plan.result(steps, self.ran, unavailable)
         return SetupOutcome(result, tuple(self.findings), None, tuple(self.written))
 
@@ -329,13 +347,26 @@ class _Run:
             self.freecad = _Freecad.DECLINED
             self.findings.append(_declined_warning())
             return _settled(step, StepState.skipped, skip_reason=_DECLINED)
+        if step.id.startswith(SOLVER_STEP_PREFIX) and not self.download_solver:
+            return self._solver_declined(step)
         if step.needs_freecad and self.freecad is not _Freecad.PRESENT:
             return _settled(step, StepState.skipped, skip_reason=_NEEDS_FREECAD[self.freecad])
         self.ran = True
         outcome, cause = _invoke(item, self.plan.context)
         if step.id == FREECAD_DOWNLOAD_STEP:
             self.freecad = _freecad_after(outcome)
+        if step.id.startswith(SOLVER_STEP_PREFIX) and not isinstance(outcome, StepDone):
+            self.solver_unmet = True
         return self._settle(step, outcome, cause)
+
+    def _solver_declined(self, step: SetupStep) -> SetupStep:
+        """A solver step with no agreement to the download: skipped, with the one warning of it, and FEA stays
+        unavailable. A manual step is never run and never reaches here."""
+        self.solver_unmet = True
+        if not self.solver_warned:
+            self.solver_warned = True
+            self.findings.append(_solver_declined_warning())
+        return _settled(step, StepState.skipped, skip_reason=_SOLVER_DECLINED)
 
     def _settle(self, step: SetupStep, outcome: StepOutcome, cause: str | None) -> SetupStep:
         match outcome:
@@ -503,6 +534,12 @@ def _declined_warning() -> Finding:
     message = f"The FreeCAD download was declined, so {unavailable} stay unavailable until a supported FreeCAD is present."
     fields = {"code": FREECAD_DECLINED, "severity": Severity.warning, "message": message}
     return Finding.model_validate(fields | {"action": _FREECAD_FIXES, "subject": FREECAD_DOWNLOAD_STEP})
+
+
+def _solver_declined_warning() -> Finding:
+    message = "The gmsh and CalculiX download was declined, so FEA stays unavailable until both are on PATH or installed."
+    fields = {"code": SOLVER_DECLINED, "severity": Severity.warning, "message": message}
+    return Finding.model_validate(fields | {"action": _SOLVER_FIXES, "subject": "solver.binaries"})
 
 
 def _step_failure(step: SetupStep, code: str, fix: str, cause: str | None) -> Finding:

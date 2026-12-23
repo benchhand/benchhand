@@ -29,10 +29,10 @@ const envSetupTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of env.setup, which benchhand setup runs (spec 009, FR-032 to FR-039, FR-067). Without apply the call returns the plan and changes nothing. An apply carries back the plan_sha256 of the plan the user reviewed; the body recomputes the plan and refuses a different digest with setup.plan_changed and the new plan, running no step. apply without consent, and download_freecad without consent, are refused by the body with setup.consent_missing, not by this contract */
+/** Provisional: the arguments of env.setup, which benchhand setup runs (spec 009, FR-032 to FR-039, FR-067). Without apply the call returns the plan and changes nothing. An apply carries back the plan_sha256 of the plan the user reviewed; the body recomputes the plan and refuses a different digest with setup.plan_changed and the new plan, running no step. apply without consent, and download_freecad or download_solver without consent, are refused by the body with setup.consent_missing, not by this contract */
 @summary("benchhand setup arguments, provisional")
 @id("https://benchhand.dev/contracts/env/setup.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", envSetupTool)
 @extension("x-tool-payload", SetupResult)
@@ -50,6 +50,9 @@ model SetupInput {
 
   /** The user agreed to the FreeCAD download, which needs consent too (FR-033, FR-035) */
   download_freecad?: boolean = false;
+
+  /** The user agreed to the downloads of gmsh and CalculiX, which need consent too (design-v8.7 §6 Install, OA-19). Declined, a project with load cases keeps its solver steps planned and skipped, and the plan warns setup.solver_declined */
+  download_solver?: boolean = false;
 
   /** The digest of the plan the user reviewed, SetupResult.plan_sha256 of the planning call. Required with apply (FR-067) */
   plan_sha256?: Provider.Protocol.Sha256;
