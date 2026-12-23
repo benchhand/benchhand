@@ -50,14 +50,15 @@ def plain_git(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPath
     for level in _CONFIG_LEVELS:
         pygit2.option(Option.SET_SEARCH_PATH, level, empty)
     try:
-        _plain_environment(monkeypatch)
+        plain_git_env(monkeypatch)
         yield
     finally:
         for level, path in before.items():
             pygit2.option(Option.SET_SEARCH_PATH, level, path)
 
 
-def _plain_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+def plain_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What :func:`plain_git` sets in the environment, for a fixture of a wider scope than a test's."""
     for name in _REDIRECTS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
