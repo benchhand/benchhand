@@ -44,23 +44,8 @@ requires-dist = [
 ]
 
 [[package]]
-name = "benchhand-provider"
-version = "0.0.0"
-source = { directory = "../../packages/benchhand-provider" }
-dependencies = [
-    { name = "benchhand-contracts" },
-    { name = "msgspec" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "benchhand-contracts", editable = "../../packages/benchhand-contracts" },
-    { name = "msgspec", specifier = ">=0.23" },
-]
-
-[[package]]
-name = "benchhand-sheet-flatmat"
-version = "1.0.0"
+name = "benchhand-flatmat"
+version = "1.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "benchhand-provider" },
@@ -83,6 +68,21 @@ requires-dist = [
 dev = [
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-xdist", specifier = "==3.8.0" },
+]
+
+[[package]]
+name = "benchhand-provider"
+version = "0.0.0"
+source = { directory = "../../packages/benchhand-provider" }
+dependencies = [
+    { name = "benchhand-contracts" },
+    { name = "msgspec" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "benchhand-contracts", editable = "../../packages/benchhand-contracts" },
+    { name = "msgspec", specifier = ">=0.23" },
 ]
 
 [[package]]

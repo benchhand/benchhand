@@ -651,9 +651,10 @@ def _uv_environment(
     lock = _lock_text(provider, preparation.inputs)
     if isinstance(lock, ProviderFailure):
         return lock
-    request = _uv_request(provider, lock)
     try:
-        return builder.build(request, cancel=preparation.closing)
+        if lock is not None:
+            lock = _with_checkout_wheels(provider, builder, lock, preparation.closing)
+        return builder.build(_uv_request(provider, lock), cancel=preparation.closing)
     except EnvironmentBuildFailure as failure:
         return failure
     except OSError as error:
@@ -662,6 +663,23 @@ def _uv_environment(
             f"the environment of the manifest {provider.name} can't be built, so it isn't started: "
             f"{error.strerror or error}",
         )
+
+
+def _with_checkout_wheels(
+    provider: DiscoveredProvider, builder: EnvironmentBuilder, lock: str, cancel: threading.Event
+) -> str:
+    """The lock text a ``uv`` provider is built from: from a source checkout, its unpublished pins of benchhand's own
+    distributions replaced with wheels built from the checkout, pinned by their sha256; an installed release's lock
+    and one without such pins unchanged (``freecad/workspace.py``, ``uv_lock_text``)."""
+    from benchhand_core.freecad.workspace import (  # noqa: PLC0415 - it imports this package
+        UV_MEMBERS,
+        source_checkout,
+        uv_lock_text,
+    )
+
+    sha256 = hashlib.sha256(lock.encode("utf-8")).hexdigest()  # _lock_text checked it against the manifest's
+    checkout = source_checkout(members=UV_MEMBERS)
+    return uv_lock_text(builder, lock, sha256, cancel=cancel, checkout=checkout)
 
 
 def _uv_request(provider: DiscoveredProvider, lock: str | None) -> BuildRequest:

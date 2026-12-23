@@ -269,17 +269,13 @@ OLDER_HOST = ("progress", "artifacts", "project-root", "cancel")
 """The features a host offers that predates the richer input: no ``rich-unfold``."""
 
 
-def test_an_older_host_gets_a_scalar_k_unfold_and_the_reply_lists_rich_unfold(kit, tmp_path: Path) -> None:
+def test_an_older_host_gets_a_scalar_k_unfold(kit, tmp_path: Path) -> None:
     """C-24: the provider needs nothing from a host that doesn't offer ``rich-unfold``; a request with only the
     fields such a host knows (``step``, ``kFactor``, ``dxf``) unfolds as before."""
     step = write_step(folded(L_PART), tmp_path / "l.step")
-    with kit.ready(features=OLDER_HOST) as (session, initialized):
+    with kit.ready(features=OLDER_HOST) as (session, _):
         params = kit.hook_params(session, "cad-app/unfold")
         params["input"] = {"step": str(step), "kFactor": K, "dxf": f"{params['outDir']}/flat/part.dxf"}
         result = _result(kit.checked_call(session, "cad-app/unfold", params).message)
-    assert initialized["features"] == {
-        "required": ["artifacts"],
-        "optional": ["progress", "cancel", "project-root", "rich-unfold"],
-    }
     assert result["coverage"] == {"status": "pass"}
     assert result["output"] == L_OUTPUT

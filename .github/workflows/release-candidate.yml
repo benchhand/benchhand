@@ -149,7 +149,9 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: false
-      # The stamp changes this checkout only; no commit carries a release version.
+      # The stamp changes this checkout only; no commit carries a release version. benchhand-flatmat, the
+      # sheet-flatmat provider, is a uv project outside the workspace at a version of its own, so it is built by
+      # path; the stamp pinned its wheel, and the two it needs, in the built-in lock (design-v8.7 §6, C-15).
       - name: Stamp ${{ needs.validate.outputs.version }} and build every wheel and sdist
         env:
           VERSION: ${{ needs.validate.outputs.version }}
@@ -158,6 +160,7 @@ jobs:
           set -euo pipefail
           python3 -m release_gate stamp "${VERSION}"
           uv build --all-packages --out-dir dist
+          uv build providers/sheet-flatmat --out-dir dist
           rm -f dist/.gitignore
           python3 -m release_gate check-dist dist "${VERSION}"
       # The ci job has checked that the committed schemas are the generated ones (contracts-check), so they are
@@ -222,7 +225,11 @@ jobs:
           export UV_TOOL_DIR="${RUNNER_TEMP}/tools" UV_TOOL_BIN_DIR="${RUNNER_TEMP}/bin"
           cd dist
           with=()
-          for wheel in benchhand_*.whl; do with+=(--with "./${wheel}"); done
+          # benchhand-flatmat runs in an environment of its own that the host builds from the lock, never in this one.
+          for wheel in benchhand_*.whl; do
+            case "${wheel}" in benchhand_flatmat-*) continue ;; esac
+            with+=(--with "./${wheel}")
+          done
           uv tool install --python 3.12 "./benchhand-${VERSION}-py3-none-any.whl" "${with[@]}"
           test "$("${UV_TOOL_BIN_DIR}/benchhand" version)" = "${VERSION}"
       - run: uv sync --all-packages --locked

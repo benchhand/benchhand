@@ -66,7 +66,7 @@ from benchhand_sheet_flatmat.refusals import invalid
 NAME = "sheet-flatmat"
 RICH_UNFOLD = "rich-unfold"
 """The feature that says this provider's ``cad-app/unfold`` takes the richer input (protocol section 3)."""
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 INPUT_DEFINITION = "CadAppUnfoldInput"
 OUTPUT_DEFINITION = "CadAppUnfoldOutput"
 DXF_MEDIA_TYPE = "image/vnd.dxf"

@@ -129,15 +129,17 @@ class FreecadLock:
         lines += [_requirement_line(distribution) for distribution in self.packages]
         return "".join(f"{line}\n" for line in lines)
 
-    def with_workspace_wheels(self, wheels: tuple[WorkspaceWheel, ...]) -> FreecadLock:
+    def with_workspace_wheels(
+        self, wheels: tuple[WorkspaceWheel, ...], allowed: tuple[str, ...] = WORKSPACE_DISTRIBUTIONS
+    ) -> FreecadLock:
         """This lock with each of ``wheels`` in place of the entry of its distribution (FR-060). A wheel of a
-        distribution other than ``WORKSPACE_DISTRIBUTIONS``, of one the lock doesn't pin, or two wheels of one,
-        are refused."""
-        outside = sorted({wheel.name for wheel in wheels} - set(WORKSPACE_DISTRIBUTIONS))
+        distribution other than ``allowed`` (by default ``WORKSPACE_DISTRIBUTIONS``), of one the lock doesn't pin,
+        or two wheels of one, are refused."""
+        outside = sorted({wheel.name for wheel in wheels} - set(allowed))
         if outside:
             raise EnvironmentBuildFailure(
                 f"the workspace wheels of {', '.join(outside)} aren't of a workspace distribution; only "
-                f"{', '.join(WORKSPACE_DISTRIBUTIONS)} are replaced",
+                f"{', '.join(allowed)} are replaced",
                 state="finished",
             )
         by_name: dict[str, WorkspaceWheel] = {}

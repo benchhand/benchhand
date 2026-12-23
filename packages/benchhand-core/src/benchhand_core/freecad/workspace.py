@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The workspace wheels a ``freecad`` build uses when benchhand runs from its source checkout (spec 015, FR-060).
+"""The workspace wheels a built-in provider's build uses when benchhand runs from its source checkout (spec 015,
+FR-060): a ``freecad`` build's, and a ``uv`` build's for the sheet-flatmat provider (``uv_lock_text``).
 
 The shipped lock pins benchhand's own distributions that run under FreeCAD (``benchhand-contracts``,
 ``benchhand-freecad``, ``benchhand-provider``) at the unpublished placeholder until a release stamps them: version
@@ -55,16 +56,27 @@ WHEELS_FOLDER = "workspace-wheels"
 """The folder under the cache root that keeps each built workspace wheel under its sha256."""
 
 
-def source_checkout(package: Path | None = None) -> Path | None:
+UV_MEMBERS = {
+    "benchhand-contracts": Path("packages/benchhand-contracts"),
+    "benchhand-flatmat": Path("providers/sheet-flatmat"),
+    "benchhand-provider": Path("packages/benchhand-provider"),
+}
+"""The member of each of benchhand's distributions that a ``uv`` provider's built-in lock pins at the placeholder,
+the sheet-flatmat provider's (design-v8.7 §6 Sheet metal, C-15), relative to the checkout's root.
+``providers/sheet-flatmat`` is a uv project of its own, outside the root workspace, but a checkout holds it."""
+
+
+def source_checkout(package: Path | None = None, members: dict[str, Path] = WORKSPACE_MEMBERS) -> Path | None:
     """The root of the source checkout whose ``benchhand_core`` is ``package`` (by default the one in use), or None
-    when it isn't one: an installed release, or a checkout that lacks a workspace member above."""
+    when it isn't one: an installed release, or a checkout that lacks one of ``members`` (by default the FreeCAD
+    provider's ``WORKSPACE_MEMBERS``)."""
     here = (package or Path(__file__).parents[1]).resolve()
     if len(here.parents) < 4:
         return None
     root = here.parents[3]
     if root / CORE_PACKAGE != here:
         return None
-    for name, member in WORKSPACE_MEMBERS.items():
+    for name, member in members.items():
         try:
             project = tomllib.loads((root / member / "pyproject.toml").read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
@@ -74,32 +86,34 @@ def source_checkout(package: Path | None = None) -> Path | None:
     return root
 
 
-def unpublished_pins(lock: FreecadLock) -> tuple[str, ...]:
-    """The distributions of ``WORKSPACE_DISTRIBUTIONS`` that ``lock`` pins at the unpublished placeholder, sorted."""
+def unpublished_pins(lock: FreecadLock, names: tuple[str, ...] = WORKSPACE_DISTRIBUTIONS) -> tuple[str, ...]:
+    """The distributions of ``names`` (by default ``WORKSPACE_DISTRIBUTIONS``) that ``lock`` pins at the unpublished
+    placeholder, sorted."""
     return tuple(
         sorted(
             package.name
             for package in lock.packages
-            if package.name in WORKSPACE_DISTRIBUTIONS
+            if package.name in names
             and (package.version == PLACEHOLDER_VERSION or package.sha256 == (UNPUBLISHED_SHA256,))
         )
     )
 
 
-def checkout_wheels(
+def checkout_wheels(  # noqa: PLR0913 - the lock and its digest, then keyword-only bounds and members
     builder: EnvironmentBuilder,
     lock: bytes,
     lock_sha256: str,
     *,
     cancel: threading.Event,
     checkout: Path | None,
+    members: dict[str, Path] = WORKSPACE_MEMBERS,
 ) -> tuple[WorkspaceWheel, ...]:
     """The workspace wheels for the build of ``lock``, whose bytes must hash to ``lock_sha256``: none when it pins
-    no workspace distribution at the placeholder, and otherwise one built from ``checkout`` for each it does, under
-    the builder's time limit and ``cancel``. Raises ``EnvironmentBuildFailure`` for a lock that doesn't match or
-    can't be read, for a placeholder pin with no checkout, and for a wheel that doesn't build."""
+    none of ``members``' distributions at the placeholder, and otherwise one built from ``checkout`` for each it
+    does, under the builder's time limit and ``cancel``. Raises ``EnvironmentBuildFailure`` for a lock that doesn't
+    match or can't be read, for a placeholder pin with no checkout, and for a wheel that doesn't build."""
     names = unpublished_pins(
-        read_lock(lock, expected_sha256=lock_sha256, default_index=builder.default_index)
+        read_lock(lock, expected_sha256=lock_sha256, default_index=builder.default_index), tuple(members)
     )
     if not names:
         return ()
@@ -115,9 +129,29 @@ def checkout_wheels(
     store = builder.cache / WHEELS_FOLDER
     with tempfile.TemporaryDirectory(prefix="benchhand-workspace-wheels-") as scratch:
         return tuple(
-            _built_wheel(builder, checkout / WORKSPACE_MEMBERS[name], Path(scratch, name), store, bounds)
+            _built_wheel(builder, checkout / members[name], Path(scratch, name), store, bounds)
             for name in names
         )
+
+
+def uv_lock_text(
+    builder: EnvironmentBuilder,
+    lock: str,
+    lock_sha256: str,
+    *,
+    cancel: threading.Event,
+    checkout: Path | None,
+) -> str:
+    """The text a ``uv`` provider's environment is built from, for its lock's text ``lock``: the lock as it is when
+    it pins none of ``UV_MEMBERS``' distributions at the placeholder, as a release's lock and the kernel providers'
+    do, and otherwise the lock with each of those entries replaced by the wheel built from ``checkout``, pinned by its
+    sha256 (``FreecadLock.with_workspace_wheels``). Raises ``EnvironmentBuildFailure`` as ``checkout_wheels`` does."""
+    data = lock.encode("utf-8")
+    wheels = checkout_wheels(builder, data, lock_sha256, cancel=cancel, checkout=checkout, members=UV_MEMBERS)
+    if not wheels:
+        return lock
+    pinned = read_lock(data, expected_sha256=lock_sha256, default_index=builder.default_index)
+    return pinned.with_workspace_wheels(wheels, tuple(UV_MEMBERS)).installer_requirements()
 
 
 def _built_wheel(
