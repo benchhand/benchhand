@@ -4197,6 +4197,33 @@ def test_fake_provider_an_invalid_example_of_the_schema_is_refused_with_its_sche
     assert (failure.pointer or "/") == pointer
 
 
+def test_fake_provider_an_initialize_result_that_breaks_the_schema_is_refused_though_the_provider_exits_before_the_start_ends_the_connection(
+    fake: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reader reads the refused reply, then the provider's exit, before the thread that started the handshake
+    ends the connection: the refusal is the first reason, not the exit (FR-005, FR-023). The start thread is held
+    until the provider has exited and the reader has read it."""
+    each = fake("invalid:InitializeResult:0", in_process=monkeypatch)
+    connection = each.connection
+    reader, stop = connection._reader, connection._stop  # noqa: SLF001 - the two threads' order is the point
+
+    def stop_once_the_exit_is_read(failure: ProviderFailure) -> ProviderFailure:
+        if threading.current_thread() is not reader:
+            each.process.stdin.close()  # the provider reads its end of file, and exits
+            reader.join(KILLED_SECONDS)
+            assert not reader.is_alive(), "the reader never read the provider's exit"
+        return stop(failure)
+
+    monkeypatch.setattr(connection, "_stop", stop_once_the_exit_is_read)
+    failure = failed_start(each)
+    assert (failure.diagnostic, failure.code) == (
+        "provider-protocol-violation",
+        "infra.provider.protocol_violation",
+    )
+    assert failure.schema_path == f"{PROTOCOL_SCHEMA}#/$defs/InitializeResult/required"
+    assert (failure.pointer or "/") == "/"
+
+
 # ---- FR-004, FR-012, FR-023, FR-073: each sink holds provider-supplied text as written, cut at its byte limit
 
 MARKER = "SINK_MARKER_7F3A!!"  # 18 bytes. Text is never scanned or masked (ADR-0026), so it shows as written.
