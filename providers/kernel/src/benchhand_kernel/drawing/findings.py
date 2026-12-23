@@ -18,6 +18,10 @@ SHEET_TOO_SMALL = "drawing.sheet_too_small"
 CHARACTERISTIC_MISSING = "drawing.characteristic_missing"
 LOCATION_UNDEFINED = "frame.location_undefined"
 OVER_BUDGET = "drawing.over_budget"
+SECTION_UNDEFINED = "drawing.section_undefined"
+NO_MATERIAL = "section.no_material"
+SECTION_HATCH = "section.hatch"
+PLANE_MARKED = "section.plane_marked"
 
 
 @dataclass(frozen=True)

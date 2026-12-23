@@ -24,3 +24,8 @@ export declare const validateSheetCircle: ValidateFunction;
 export declare const validateSheetRect: ValidateFunction;
 export declare const validateSheetText: ValidateFunction;
 export declare const validateSheetFinding: ValidateFunction;
+export declare const validateSheetSection: ValidateFunction;
+export declare const validateSheetSectionLetter: ValidateFunction;
+export declare const validateSheetPlane: ValidateFunction;
+export declare const validateSheetCutFace: ValidateFunction;
+export declare const validateSheetLoop: ValidateFunction;

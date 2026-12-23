@@ -8,8 +8,9 @@ Draw; ``contracts/provider/protocol.tsp``, ``KernelDrawSheetInput``).
 It reads the part's STEP and the ``features.json`` that holds the part's entry, each once and checked against its
 sha256 as every inspection reads its inputs (``benchhand_kernel.inspection``), and draws the sheet from them. A drawn
 sheet answers coverage ``pass`` with the painted list and the annotation model; a refused one answers ``fail`` with
-its findings and no sheet. An input file the provider can't use, or a features file that breaks
-``store/features``, gives one ``KernelQueryInvalidOutput`` finding, as any inspection does."""
+its findings and no sheet, and so does one whose values pass 12 MiB of JSON, which a reply couldn't carry. An input
+file the provider can't use, or a features file that breaks ``store/features``, gives one ``KernelQueryInvalidOutput``
+finding, as any inspection does."""
 
 from __future__ import annotations
 
@@ -30,12 +31,15 @@ from benchhand_contracts.validation import violations
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
 from benchhand_kernel.drawing.compose import draw_sheet
-from benchhand_kernel.drawing.findings import DrawingRefused
+from benchhand_kernel.drawing.findings import OVER_BUDGET, DrawingRefused
 from benchhand_kernel.drawing.sheet import painted_list
 from benchhand_kernel.drawing.titleblock import Title
 from benchhand_kernel.inspection import Refusal, read_verified, refused, scratch, verified_copy
 
 MAX_FINDINGS = 1000
+MAX_REPLY_BYTES = 12 * 1024 * 1024
+"""The most a drawn sheet's values may hold as JSON: inside the protocol's 16 MiB default frame, with room for the
+reply's envelope, so a sheet past it is refused with ``drawing.over_budget`` rather than failing on the wire."""
 
 
 FEATURES_SCHEMA = "https://benchhand.dev/contracts/store/features.schema.json"
@@ -97,6 +101,15 @@ def _values(
         reason = f"the sheet is refused: {findings[0]['code']}: {findings[0]['message']}"[:4000]
         return {"findings": findings}, Coverage(status=Status.fail, reason=reason)
     values = {"sheet": painted_list(sheet), "annotations": sheet.model.contract()}
+    size = len(json.dumps(values, separators=(",", ":")).encode())
+    if size > MAX_REPLY_BYTES:
+        message = (
+            f"the sheet's reply holds {size} bytes, over the {MAX_REPLY_BYTES} a draw_sheet reply carries"
+        )
+        finding = {"code": OVER_BUDGET, "message": message}
+        return {"findings": [finding]}, Coverage(
+            status=Status.fail, reason=f"the sheet is refused: {OVER_BUDGET}: {message}"
+        )
     return values, Coverage(status=Status.pass_)
 
 

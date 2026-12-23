@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        Section views on part sheets (design-v8.7 §10 Part sheets; M4.13, bead `bhn-hdcaj.13`). `DrawingSheet` gains the optional `sections`, one `SheetSection` per section view (defined in `drawing/section.tsp`: its view and parent view ids, its letter, its cutting plane and its cut faces' loops in sheet millimetres). `SheetRole` gains `hatch` (a cut face's lining or solid fill) and `section` (the cutting-plane line, its arrows and letters, and the view's label), and `SheetView.beside` gains `section` for a view placed clear of the others. Migration note: additive; a sheet without a section view is unchanged, and a reader that ignores `sections` still paints every item and view.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `drawing/sheet.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §10 Part sheets; ADR-0029 decision 3; M4.11, bead `bhn-hdcaj.11`). Its root, `DrawingSheet`, is a part sheet's painted list, `sheet.json`: `format` `benchhand.sheet/1`, the `pn`, the `page` (an ISO A size in landscape), the `scale`, the `projection`, the `font`, the title block `fields`, 1 to 16 `views` (each with its directions, its origin, the sheet box of its image and the `svg` of its edges, at most 4 MiB) and at most 20,000 `items`, each a line, polygon, circle, rectangle or text in sheet millimetres with its `role` and `owner`. `SheetFinding` is a finding that refused a sheet. Migration note: none, because the contract is new.
@@ -29,7 +35,7 @@ namespace Drawing.Sheet;
 /** Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets) */
 @summary("DrawingSheet")
 @id("https://benchhand.dev/contracts/drawing/sheet.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model DrawingSheet {
   format: "benchhand.sheet/1";
@@ -57,6 +63,10 @@ model DrawingSheet {
   /** What is painted over the views: annotations first, then the border and the title block */
   @maxItems(20000)
   items: SheetItem[];
+
+  /** The section views, in view order; omitted when the sheet has none. Each also has its entry in `views` */
+  @maxItems(16)
+  sections?: SheetSection[];
 }
 
 /** A part number, as the kernel build names it */
@@ -110,7 +120,7 @@ union SheetFieldKey {
 /** One orthographic view: its id, where it sits beside the principal view, the model directions it looks along and up, the sheet position of the model origin, and the SVG of its visible and hidden edges with the sheet box that image fills */
 model SheetView {
   id: SheetSlug;
-  beside: "principal" | "above" | "below" | "left" | "right";
+  beside: "principal" | "above" | "below" | "left" | "right" | "section";
 
   /** From the part toward the viewer, a unit vector in the coordinates of the part's STEP */
   direction: SheetVec3;
@@ -160,7 +170,7 @@ union SheetItem {
   SheetText,
 }
 
-/** What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block */
+/** What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block; hatch a section view's lining or solid fill, and section its cutting-plane line, arrows and letters and its label */
 union SheetRole {
   "dimension",
   "extension",
@@ -177,6 +187,8 @@ union SheetRole {
   "furniture",
   "cell",
   "label",
+  "hatch",
+  "section",
 }
 
 /** The annotation or furniture an item belongs to, such as a dimension id, datum_A or title_block */

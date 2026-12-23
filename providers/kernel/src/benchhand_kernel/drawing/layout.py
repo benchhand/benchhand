@@ -557,6 +557,7 @@ class _Board:
         found += [f for solid in new_solids for f in lint.geometry_findings(solid, self.strokes)]
         found += [f for solid in new_solids for f in lint.crossed_findings(solid, old_lines)]
         found += lint.pair_findings(new_solids, old_solids)
+        found += [f for solid in new_solids for f in lint.filled_findings(solid, lint.fills(self.primitives))]
         found += [f for solid in old_solids for f in lint.crossed_findings(solid, new_lines)]
         found += lint.dimension_line_findings(new_lines, self.geometry)
         return bool(found) or _along_another(new_lines, old_lines) or bool(self._own_findings(part))
@@ -598,10 +599,16 @@ def _along_another(new: Sequence[Line], old: Sequence[Line]) -> bool:
     )
 
 
-def place(annotations: Annotations, views: dict[str, View], features: dict[str, Feature]) -> list[Place]:
-    """The first placement of each annotation, in placing order, that clashes with nothing placed before it.
+def place(
+    annotations: Annotations,
+    views: dict[str, View],
+    features: dict[str, Feature],
+    fixed: Sequence[Primitive] = (),
+) -> list[Place]:
+    """The first placement of each annotation, in placing order, that clashes with nothing placed before it, nor
+    with the ``fixed`` primitives, which are already painted, such as a section's cutting-plane marks.
     ``DrawingRefused`` with ``drawing.layout_unplaced`` names the first annotation that has none."""
-    centre = _centre_lines(views, features, annotations)
+    centre = [*_centre_lines(views, features, annotations), *fixed]
     board = _Board(views, features, centre, lint.strokes(views.values()), _geometry(views))
     chosen: list[Place] = []
     for item in _items(annotations, views, features):

@@ -28,7 +28,7 @@ MAX_SAMPLES = 200_000  # sampled points of one view's edges
 MAX_SVG_BYTES = 4 * 1024 * 1024  # drawing/sheet's bound on one view's SVG
 
 
-def _samples(edge: bd.Edge, scale: float) -> int:
+def samples(edge: bd.Edge, scale: float) -> int:
     if edge.geom_type == bd.GeomType.LINE:
         return 1
     radius = max((edge.radius if edge.geom_type == bd.GeomType.CIRCLE else edge.length) * scale, 1e-6)
@@ -75,12 +75,13 @@ def _write(exporter: bd.ExportSVG) -> str:
 VIEWBOX = re.compile(r'viewBox="([-0-9.e]+) ([-0-9.e]+) ([-0-9.e]+) ([-0-9.e]+)"')
 
 
-def draw_view(part: bd.Part, plan: ViewPlan, scale: float) -> View:
-    """The view with the model origin at sheet (0, 0); `moved` places it."""
+def draw_view(part: bd.Part, plan: ViewPlan, scale: float, hidden_edges: bool = True) -> View:
+    """The view with the model origin at sheet (0, 0); `moved` places it. A section view leaves its hidden edges
+    out (``hidden_edges=False``)."""
     viewpoint = tuple(c * VIEWPOINT_DISTANCE for c in plan.direction)
     visible, hidden = part.drawing_view(viewpoint, up=plan.up, look_at=(0, 0, 0))
-    seen, unseen = list(visible), list(hidden)
-    seen_counts, unseen_counts = [_samples(e, scale) for e in seen], [_samples(e, scale) for e in unseen]
+    seen, unseen = list(visible), list(hidden) if hidden_edges else []
+    seen_counts, unseen_counts = [samples(e, scale) for e in seen], [samples(e, scale) for e in unseen]
     points = sum(n + 1 for n in (*seen_counts, *unseen_counts))  # n segments of an edge take n + 1 points
     if points > MAX_SAMPLES:
         raise refused(
