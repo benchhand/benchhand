@@ -11,6 +11,7 @@ direction: right
     "name": "string" { constraint: "req" }
     "density_g_cm3": "number" { constraint: "req" }
     "fdm": "FdmMaterial"
+    "sheet": "SheetMaterial"
     "mechanical": "MaterialMechanical"
     "[key]": "object"
   }
@@ -28,6 +29,12 @@ direction: right
   label: "FdmMaterial\n(process/fdm)"
   link: "../../process/fdm/fdmmachine.svg"
 }
+"stub__process_sheet__SheetMaterial": {
+  class: stub
+  label: "SheetMaterial\n(process/sheet)"
+  link: "../../process/sheet/sheetbend.svg"
+}
 
 "aggregate__project_materials__ProjectMaterial"."project_materials__ProjectMaterial"."fdm" -> "stub__process_fdm__FdmMaterial": "fdm [0..1]" { class: association }
+"aggregate__project_materials__ProjectMaterial"."project_materials__ProjectMaterial"."sheet" -> "stub__process_sheet__SheetMaterial": "sheet [0..1]" { class: association }
 "aggregate__project_materials__ProjectMaterial"."project_materials__ProjectMaterial"."mechanical" -> "aggregate__project_materials__ProjectMaterial"."project_materials__MaterialMechanical": "mechanical [0..1]" { class: composition }

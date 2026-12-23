@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/machine.list.output.schema.json",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineListPayload",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1146,7 +1146,7 @@
       }
     },
     "server.machine-tools.MachineEntry": {
-      "description": "One machine of the library or of the project's machines.toml. calibrated is whether it holds measured values",
+      "description": "One machine of the library or of the project's machines.toml. calibrated is whether it is a usable machine that holds measured values: calibrated values for an FDM machine, and a coupon-measured bend row for a press brake. An entry that breaks a machine rule, such as a bend row whose die the entry lacks, is never calibrated, and machine.list names the rule it breaks",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1159,7 +1159,7 @@
           "$ref": "#/$defs/store.machine-snapshot.MachineName"
         },
         "process": {
-          "const": "fdm"
+          "$ref": "#/$defs/store.machine-snapshot.MachineProcess"
         },
         "calibrated": {
           "type": "boolean"
@@ -1170,11 +1170,16 @@
           "id": "h2d",
           "process": "fdm",
           "calibrated": false
+        },
+        {
+          "id": "brake-a",
+          "process": "sheet",
+          "calibrated": true
         }
       ]
     },
     "server.machine-tools.MachineInUse": {
-      "description": "The machine a project uses for a process: its id, and whether it resolves to a complete machine",
+      "description": "The machine a project uses for a process: its id, and whether it resolves to a complete machine of that process. A machine of another process never resolves for it",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1184,7 +1189,7 @@
       ],
       "properties": {
         "process": {
-          "const": "fdm"
+          "$ref": "#/$defs/store.machine-snapshot.MachineProcess"
         },
         "id": {
           "$ref": "#/$defs/store.machine-snapshot.MachineName"
@@ -1267,6 +1272,13 @@
       "description": "A machine's id: lower case letters, digits, _ and -, starting with a letter or digit",
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "store.machine-snapshot.MachineProcess": {
+      "description": "The process plugin a machine belongs to: fdm or sheet",
+      "enum": [
+        "fdm",
+        "sheet"
+      ]
     },
     "tool.descriptor.ToolName": {
       "description": "A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it",

@@ -599,6 +599,12 @@ bead = "M1.6"
 reason = "server/project-open and contracts-describe survive; project.open gains init, relocate and new_id (M1.6) and the test must follow"
 
 [[module]]
+path = "tests/test_sheet_record.py"
+disposition = "keep"
+bead = "M3.23"
+reason = "new v8 test module: the sheet-bracket record (hints, material sub-table and press brake) against design-v8.7 §§6, 7"
+
+[[module]]
 path = "tests/test_spec013_tool_contracts.py"
 disposition = "retire"
 reason = "selection/assess, flow/impact and recheck tools; all dropped"

@@ -172,6 +172,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 |---|
 | [`process/check-result`](process/check-result.md) |
 | [`process/fdm`](process/fdm.md) |
+| [`process/sheet`](process/sheet.md) |
 
 ### `project`
 

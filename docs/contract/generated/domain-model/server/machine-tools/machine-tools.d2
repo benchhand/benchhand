@@ -5,9 +5,9 @@ direction: right
   class: document
   label: "machine-tools  «document»"
   shape: sql_table
-  "process": "const fdm" { constraint: "req" }
+  "process": "MachineProcess = fdm|sheet" { constraint: "req" }
   "id": "MachineName" { constraint: "req" }
-  "fields": "FdmMachineOverride"
+  "fields": "MachineFields"
 }
 "aggregate__server_machine_tools__MachineListPayload": {
   class: aggregate
@@ -17,14 +17,14 @@ direction: right
     label: "MachineEntry  «type»"
     shape: sql_table
     "id": "MachineName" { constraint: "req" }
-    "process": "const fdm" { constraint: "req" }
+    "process": "MachineProcess = fdm|sheet" { constraint: "req" }
     "calibrated": "boolean" { constraint: "req" }
   }
   "server_machine_tools__MachineInUse": {
     class: owned
     label: "MachineInUse  «type»"
     shape: sql_table
-    "process": "const fdm" { constraint: "req" }
+    "process": "MachineProcess = fdm|sheet" { constraint: "req" }
     "id": "MachineName" { constraint: "req" }
     "resolved": "boolean" { constraint: "req" }
   }
@@ -56,9 +56,9 @@ direction: right
     label: "MachineNewPayload  «type»"
     shape: sql_table
     "id": "MachineName" { constraint: "req" }
-    "process": "const fdm" { constraint: "req" }
+    "process": "MachineProcess = fdm|sheet" { constraint: "req" }
     "written": "boolean" { constraint: "req" }
-    "machine": "FdmMachine"
+    "machine": "SnapshotMachine"
     "missing": "MachineMissingField[]" { constraint: "req" }
   }
 }
@@ -67,22 +67,22 @@ direction: right
   label: "MachineEditInput  «type»"
   shape: sql_table
   "id": "MachineName" { constraint: "req" }
-  "fields": "FdmMachineOverride" { constraint: "req" }
+  "fields": "MachineFields" { constraint: "req" }
 }
 "server_machine_tools__MachineShowInput": {
   class: owned
   label: "MachineShowInput  «type»"
   shape: sql_table
   "id": "MachineName"
-  "process": "const fdm"
+  "process": "MachineProcess = fdm|sheet"
 }
 "server_machine_tools__MachineEditPayload": {
   class: owned
   label: "MachineEditPayload  «type»"
   shape: sql_table
   "id": "MachineName" { constraint: "req" }
-  "process": "const fdm" { constraint: "req" }
-  "machine": "FdmMachine" { constraint: "req" }
+  "process": "MachineProcess = fdm|sheet" { constraint: "req" }
+  "machine": "SnapshotMachine" { constraint: "req" }
   "changed": "string[]" { constraint: "req" }
 }
 "server_machine_tools__MachineShowPayload": {
@@ -90,26 +90,39 @@ direction: right
   label: "MachineShowPayload  «type»"
   shape: sql_table
   "id": "MachineName" { constraint: "req" }
-  "process": "const fdm" { constraint: "req" }
-  "machine": "FdmMachine" { constraint: "req" }
+  "process": "MachineProcess = fdm|sheet" { constraint: "req" }
+  "machine": "SnapshotMachine" { constraint: "req" }
   "provenance": "MachineSource = library|project by key" { constraint: "req" }
 }
-"stub__process_fdm__FdmMachine": {
-  class: stub
-  label: "FdmMachine\n(process/fdm)"
-  link: "../../process/fdm/fdmmachine.svg"
+"server_machine_tools__MachineFields": {
+  class: union
+  label: "MachineFields  «abstract»"
+  shape: sql_table
+  "process": "discriminator" { constraint: "req" }
 }
 "stub__process_fdm__FdmMachineOverride": {
   class: stub
   label: "FdmMachineOverride\n(process/fdm)"
   link: "../../process/fdm/fdmmachine.svg"
 }
+"stub__process_sheet__SheetMachineOverride": {
+  class: stub
+  label: "SheetMachineOverride\n(process/sheet)"
+  link: "../../process/sheet/sheetbend.svg"
+}
+"stub__store_machine_snapshot__SnapshotMachine": {
+  class: stub
+  label: "SnapshotMachine\n(store/machine-snapshot)"
+  link: "../../store/machine-snapshot/machine-snapshot.svg"
+}
 
-"server_machine_tools"."fields" -> "stub__process_fdm__FdmMachineOverride": "fields [0..1]" { class: association }
-"server_machine_tools__MachineEditInput"."fields" -> "stub__process_fdm__FdmMachineOverride": "fields [1]" { class: association }
-"aggregate__server_machine_tools__MachineNewPayload"."server_machine_tools__MachineNewPayload"."machine" -> "stub__process_fdm__FdmMachine": "machine [0..1]" { class: association }
+"stub__process_fdm__FdmMachineOverride" -> "server_machine_tools__MachineFields": { class: inheritance }
+"stub__process_sheet__SheetMachineOverride" -> "server_machine_tools__MachineFields": { class: inheritance }
+"server_machine_tools"."fields" -> "server_machine_tools__MachineFields": "fields [0..1]" { class: composition }
+"server_machine_tools__MachineEditInput"."fields" -> "server_machine_tools__MachineFields": "fields [1]" { class: composition }
+"aggregate__server_machine_tools__MachineNewPayload"."server_machine_tools__MachineNewPayload"."machine" -> "stub__store_machine_snapshot__SnapshotMachine": "machine [0..1]" { class: association }
 "aggregate__server_machine_tools__MachineNewPayload"."server_machine_tools__MachineNewPayload"."missing" -> "aggregate__server_machine_tools__MachineNewPayload"."server_machine_tools__MachineMissingField": "missing [0..*]" { class: composition }
-"server_machine_tools__MachineEditPayload"."machine" -> "stub__process_fdm__FdmMachine": "machine [1]" { class: association }
+"server_machine_tools__MachineEditPayload"."machine" -> "stub__store_machine_snapshot__SnapshotMachine": "machine [1]" { class: association }
 "aggregate__server_machine_tools__MachineListPayload"."server_machine_tools__MachineListPayload"."library" -> "aggregate__server_machine_tools__MachineListPayload"."server_machine_tools__MachineEntry": "library [0..*]" { class: composition }
 "aggregate__server_machine_tools__MachineListPayload"."server_machine_tools__MachineListPayload"."in_use" -> "aggregate__server_machine_tools__MachineListPayload"."server_machine_tools__MachineInUse": "in_use [0..*]" { class: composition }
-"server_machine_tools__MachineShowPayload"."machine" -> "stub__process_fdm__FdmMachine": "machine [1]" { class: association }
+"server_machine_tools__MachineShowPayload"."machine" -> "stub__store_machine_snapshot__SnapshotMachine": "machine [1]" { class: association }

@@ -15,9 +15,10 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | ProjectMaterial | association via `fdm` | FdmMaterial (process/fdm) | 0..1 |
+| ProjectMaterial | association via `sheet` | SheetMaterial (process/sheet) | 0..1 |
 | ProjectMaterial | composition via `mechanical` | MaterialMechanical | 0..1 |
 
-Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md).
+Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md), [`process/sheet`](../process/sheet.md).
 
 ## Types
 
@@ -30,6 +31,7 @@ One material. Every other key is a [\<id>.\<process>] sub-table, a table: one fo
 | `name` | `string` | yes |  |
 | `density_g_cm3` | `number` | yes | The density in g/cm3 |
 | `fdm` | `FdmMaterial` | no |  |
+| `sheet` | `SheetMaterial` | no |  |
 | `mechanical` | `MaterialMechanical` | no | The elastic data of static analysis, the `[<id>.mechanical]` sub-table (design-v8.7 §6 Static analysis) |
 | `[key]` | `object` | no |  |
 

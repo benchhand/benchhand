@@ -6,8 +6,11 @@
 bead bhn-gp6tx.6).
 
 Each plan edits the text of ``machines.toml`` with ``tomlkit``, which keeps the user's comments, key order and
-layout, and judges the whole result against the library contract before it gives the bytes. A plan that can't give
-valid bytes gives findings and no bytes, so nothing invalid is ever written. Writing the bytes is
+layout, and judges the whole result against the library contract and its byte cap before it gives the bytes. A plan
+that can't give valid bytes gives findings and no bytes, so nothing invalid is ever written. A table such as
+``calibrated`` or a press brake's ``rules`` is set field by field, and an edit of ``rules`` that gives another source
+while keeping a figure the entry holds is ``machine.rules_relabel``
+(:func:`~benchhand_core.machines.sheet_rules.relabel_findings`). Writing the bytes is
 :func:`~benchhand_core.machines.library.write_library`'s."""
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from tomlkit.items import InlineTable, Table
 from benchhand_core.machines.library import Library, judge_library
 from benchhand_core.machines.resolve import NOT_FOUND
 from benchhand_core.machines.rules import rule_findings
+from benchhand_core.machines.sheet_rules import relabel_findings
 
 __all__ = ["EXISTS", "Planned", "plan_edit", "plan_new"]
 
@@ -86,6 +90,8 @@ def plan_edit(library: Library, machine_id: str, fields: Mapping[str, Any]) -> P
     table or an inline ``calibrated = { ... }``."""
     if machine_id not in library.entries:
         return _stop(NOT_FOUND, f"the machine library holds no machine {machine_id}", machine_id)
+    if relabelled := relabel_findings(machine_id, library.entries[machine_id], fields, "the edit"):
+        return Planned(findings=relabelled)
     document = _document(library)
     table = document[machine_id]
     assert isinstance(table, TABLES)  # the library contract makes each machine a table
