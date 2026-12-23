@@ -63,7 +63,9 @@ def test_a_golden_sheet_passes_veraPDF_for_the_profile(  # noqa: N802 - the tool
     assert not failed, "\n".join(failed)
 
 
-def test_a_pdf_that_is_not_pdf_a_fails_the_gate_with_the_rule_s_id(layout: Layout, version: str, tmp_path: Path) -> None:
+def test_a_pdf_that_is_not_pdf_a_fails_the_gate_with_the_rule_s_id(
+    layout: Layout, version: str, tmp_path: Path
+) -> None:
     """The gate is no rubber stamp: Typst's default PDF has no PDF/A identification, and veraPDF names that rule."""
     pdf = tmp_path / "plain.pdf"
     pdf.write_bytes(typst.compile(b"hello"))

@@ -52,7 +52,9 @@ def validate(layout: Layout, pdf: Path, profile: Profile, version: str) -> list[
         return [f"{pdf.name}: {profile.name}: veraPDF did not run: {exc}"]
     found = failures(done.stdout, pdf, profile, version)
     if not found and done.returncode != 0:
-        found.append(f"{pdf.name}: {profile.name}: veraPDF exited {done.returncode} with no failed rule in its report")
+        found.append(
+            f"{pdf.name}: {profile.name}: veraPDF exited {done.returncode} with no failed rule in its report"
+        )
     return found
 
 

@@ -79,12 +79,18 @@ class Layout:
 
 def platform_key() -> str:
     """``linux-x86_64`` or ``linux-aarch64``, the keys of the JRE pins."""
-    machine = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
+    machine = {"amd64": "x86_64", "arm64": "aarch64"}.get(
+        platform.machine().lower(), platform.machine().lower()
+    )
     return f"{platform.system().lower()}-{machine}"
 
 
 def _download(table: Any, where: str) -> Download:
-    if not isinstance(table, dict) or not isinstance(table.get("url"), str) or not isinstance(table.get("sha256"), str):
+    if (
+        not isinstance(table, dict)
+        or not isinstance(table.get("url"), str)
+        or not isinstance(table.get("sha256"), str)
+    ):
         raise InstallError(f"{PINS.name}: {where} has no url and sha256")
     if not table["url"].startswith("https://"):
         raise InstallError(f"{PINS.name}: {where} is not an https URL")
@@ -103,7 +109,11 @@ def read_pins(text: str, key: str) -> Pins:
     jre = data.get("jre", {}).get(key)
     if jre is None:
         raise InstallError(f"{PINS.name}: no JRE is pinned for {key}")
-    return Pins(version, _download(data["verapdf"].get("installer"), "[verapdf.installer]"), _download(jre, f"[jre.{key}]"))
+    return Pins(
+        version,
+        _download(data["verapdf"].get("installer"), "[verapdf.installer]"),
+        _download(jre, f"[jre.{key}]"),
+    )
 
 
 def fetch(download: Download, destination: Path, opener: Opener | None = None) -> None:
@@ -190,7 +200,9 @@ def _check_version(pins: Pins, layout: Layout) -> None:
     )
     first = done.stdout.splitlines()[0] if done.stdout else ""
     if done.returncode != 0 or first != f"veraPDF {pins.version}":
-        raise InstallError(f"the installed veraPDF says {first!r} (exit {done.returncode}), not 'veraPDF {pins.version}'")
+        raise InstallError(
+            f"the installed veraPDF says {first!r} (exit {done.returncode}), not 'veraPDF {pins.version}'"
+        )
 
 
 def install(home: Path, pins: Pins, opener: Opener | None = None) -> Layout:

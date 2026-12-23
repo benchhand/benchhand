@@ -47,7 +47,9 @@ def _report(
         "compliant": not failed,
     }
     report: dict[str, Any] = {
-        "buildInformation": {"releaseDetails": [{"id": "core", "version": VERSION}, {"id": "apps", "version": VERSION}]},
+        "buildInformation": {
+            "releaseDetails": [{"id": "core", "version": VERSION}, {"id": "apps", "version": VERSION}]
+        },
         "jobs": [{"itemDetails": {"name": str(PDF), "size": 30117}, "validationResult": [result]}],
         "batchSummary": {"totalJobs": 1, "outOfMemory": 0, "veraExceptions": 0, "failedParsingJobs": 0},
     }
@@ -91,7 +93,10 @@ def test_a_failed_rule_is_named_by_its_specification_clause_and_test() -> None:
         ("not json", "veraPDF wrote no readable report"),
         ("[]", "veraPDF wrote no readable report"),
         ('{"report": {}}', "the report lacks a field this check reads"),
-        (_report(jobs__0__itemDetails__name="/work/other.pdf"), "the report doesn't hold exactly one result for this file"),
+        (
+            _report(jobs__0__itemDetails__name="/work/other.pdf"),
+            "the report doesn't hold exactly one result for this file",
+        ),
         (_report(jobs=[]), "the report doesn't hold exactly one result for this file"),
         (_report(batchSummary__failedParsingJobs=1), "veraPDF reports failedParsingJobs = 1"),
         (_report(batchSummary__veraExceptions=1), "veraPDF reports veraExceptions = 1"),
@@ -101,8 +106,14 @@ def test_a_failed_rule_is_named_by_its_specification_clause_and_test() -> None:
             _report(buildInformation__releaseDetails=[{"id": "apps", "version": "1.28.2"}]),
             "veraPDF is ['1.28.2'], not the pinned 1.30.4",
         ),
-        (_report("PDF/UA-1 validation profile"), "the report is not for the profile 'PDF/A-3a validation profile'"),
-        (_report(jobs__0__validationResult=[]), "the report is not for the profile 'PDF/A-3a validation profile'"),
+        (
+            _report("PDF/UA-1 validation profile"),
+            "the report is not for the profile 'PDF/A-3a validation profile'",
+        ),
+        (
+            _report(jobs__0__validationResult=[]),
+            "the report is not for the profile 'PDF/A-3a validation profile'",
+        ),
         (_report(jobs__0__validationResult__0__jobEndStatus="timeout"), "the job ended 'timeout'"),
         (
             _report(jobs__0__validationResult__0__compliant=False),
@@ -113,7 +124,9 @@ def test_a_failed_rule_is_named_by_its_specification_clause_and_test() -> None:
         (_report(jobs__0__validationResult__0__details=None), "the result lacks a field this check reads"),
     ],
 )
-def test_a_report_that_does_not_show_the_file_passing_is_a_failure_with_its_reason(text: str, reason: str) -> None:
+def test_a_report_that_does_not_show_the_file_passing_is_a_failure_with_its_reason(
+    text: str, reason: str
+) -> None:
     """Each row is a report that must never read as a pass: no report, another file, version or profile, an
     incomplete job, a file that is not compliant with no rule named, and no rule checked."""
     assert failures(text, PDF, PDF_A_3A, VERSION) == [f"BRK-0001.pdf: PDF/A-3a: {reason}"]
@@ -141,7 +154,9 @@ def test_a_download_whose_sha256_differs_from_its_pin_is_refused_and_not_kept(tm
 
 def test_a_download_with_its_pinned_sha256_is_kept(tmp_path: Path) -> None:
     target = tmp_path / "installer.zip"
-    pin = Download("https://example.test/v.zip", "e34210a6de4f653edf588301431c3d69a633638cbf587345cc50a7fed9f38f4c")
+    pin = Download(
+        "https://example.test/v.zip", "e34210a6de4f653edf588301431c3d69a633638cbf587345cc50a7fed9f38f4c"
+    )
 
     fetch(pin, target, _serving(BYTES))
 
@@ -153,10 +168,15 @@ def test_the_pin_file_pins_veraPDF_and_a_jre_by_version_and_sha256() -> None:  #
     pins = read_pins(text, "linux-x86_64")
 
     assert pins.version == "1.30.4"
-    assert pins.installer.url == "https://software.verapdf.org/rel/1.30/verapdf-greenfield-1.30.4-installer.zip"
+    assert (
+        pins.installer.url == "https://software.verapdf.org/rel/1.30/verapdf-greenfield-1.30.4-installer.zip"
+    )
     assert pins.installer.sha256 == "04415ef3f149526a3048b9889723e81320ddf013bd891bcc7f0f297f3eadcc23"
     assert pins.jre.url.endswith("/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz")
-    assert read_pins(text, "linux-aarch64").jre.sha256 == "52bc58323d9266538a6361a3cf8365fc1186dd9510d7f33f623681c4aabb7e72"
+    assert (
+        read_pins(text, "linux-aarch64").jre.sha256
+        == "52bc58323d9266538a6361a3cf8365fc1186dd9510d7f33f623681c4aabb7e72"
+    )
 
 
 def test_a_platform_with_no_jre_pin_is_refused() -> None:
