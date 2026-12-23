@@ -26,7 +26,14 @@ Then the rules of ADR-0021 that name parts and other steps, each a ``fail``:
   unit. An occurrence that names both a part and a subassembly, which the contract forbids, is never a target.
 - ``operation.reference_ambiguous``: a part number the assembly places more than once, counted as the scene
   expands it (``kernel/scene.py``): a subassembly that two occurrences place places each of its parts twice. ``@``
-  and an occurrence id names one, when that occurrence expands to a single instance.
+  and an occurrence id names one only when that occurrence expands to a single instance, so an id inside a
+  subassembly that is placed twice is as ambiguous as its part number. A step of a sub-build acts once per instance
+  of the sub-build's unit, so it counts a reference within one instance of that unit: a part number placed once in
+  the unit resolves though the unit is placed twice, and one placed twice in it is ambiguous. A reference with no
+  occurrence in the unit is counted over the whole assembly. A unit that a place or joining step installs is
+  counted the same way, within one instance of the step's own sub-build's unit when that holds it, else over the
+  whole assembly: a unit held more than once there names no one instance to install, and one whose instances
+  can't be counted is ``operation.placements_unknown``.
 - ``operation.placements_unknown``: a part number placed fewer than twice as far as it can be counted, with an
   occurrence in a subassembly whose instances can't be: on its way to the top, a container names no subassembly, or
   an occurrence that places one names a part too. It is ``unknown``, never a pass. The count reads the files as
@@ -36,7 +43,8 @@ Then the rules of ADR-0021 that name parts and other steps, each a ``fail``:
 - ``assembly.place_unretained``: a ``place`` of a unit, or of an occurrence whose effective role is ``product`` in
   any of its instances, without ``retained_by``. The roles are the scene's (``kernel/scene.py``): an occurrence's
   own, else the nearest subassembly's that states one, else ``context`` for an existing part and ``product`` for
-  any other. While the assembly or a part record it names doesn't load, no role is known, and such a place is
+  any other. A place of a sub-build's step reads the roles of the instances inside its unit, those it acts on. While
+  the assembly or a part record it names doesn't load, no role is known, and such a place is
   ``unknown`` with ``operation.role_unknown``, never a pass.
 - ``assembly.retained_by_unknown`` and ``assembly.retained_by_not_joining``: a ``retained_by`` id that names no step,
   or a step that isn't a later joining step of the place's own build, before that build's unit is installed.
@@ -46,7 +54,9 @@ Then the rules of ADR-0021 that name parts and other steps, each a ``fail``:
 
 Every lookup reads the files as parsed, valid or not, and takes a value as a key only once it is a string. The
 indexes the rules read, the occurrences by part number, the steps by id and each unit's first install, are built once
-per assembly, so the rules are linear in the steps and occurrences. The scene is built once, within its own bounds.
+per assembly, so the rules are linear in the steps and occurrences. The counts within a sub-build's unit take one
+walk of the subassemblies for each unit the steps name, and keep only the subassemblies the unit holds; the roles
+within it keep only the occurrences it holds. The scene is built once, within its own bounds.
 
 The order, closure and access rules are ``assembly_order``'s (M4.9). An assembly the loader couldn't make one
 document of is ``unknown`` with ``operation.input_invalid``, so the check never passes over it."""
@@ -130,59 +140,123 @@ class _Steps:
 
 
 @dataclass(frozen=True)
+class _Roles:
+    """The effective roles of each occurrence's instances, by occurrence id, as the scene gives them: over the whole
+    assembly, and within the instances of each unit a step names as its ``sub_build``, there only for the
+    occurrences with an instance inside one."""
+
+    whole: Mapping[str, frozenset[str]]
+    within: Mapping[str, Mapping[str, frozenset[str]]]
+
+    def of(self, occurrence: str, unit: str | None) -> frozenset[str] | None:
+        """The roles of ``occurrence``'s instances, those inside an instance of ``unit`` while it is given; ``None``
+        while none is known."""
+        found = self.whole if unit is None else self.within.get(unit, {})
+        return found.get(occurrence)
+
+
+@dataclass(frozen=True)
 class _Project:
     """What the part and role rules read, each indexed once: each part's supply as its part.toml states it, the part
-    number of each occurrence that places a part and no subassembly, the occurrences of each part number, how many
-    instances each of those expands to (``_expansions``), the occurrences that name both a part and a subassembly,
-    the subassembly ids, and the effective roles of each occurrence's instances, ``None`` when the scene can't be
-    built."""
+    number and the container of each occurrence that places a part and no subassembly, the occurrences of each part
+    number, the occurrences that name both a part and a subassembly, the subassembly ids, how many instances each
+    subassembly expands to (``_expansions``), and, within one instance of each unit a step names as its
+    ``sub_build``, the subassemblies it holds and how often (``within``: only those it holds or can't count, so one
+    that is absent has no instance there), and the roles (``None`` when the scene can't be built)."""
 
     supply: Mapping[str, Any]
     occurrence_pn: Mapping[str, str]
+    container: Mapping[str, Any]
     placed: Mapping[str, list[str]]
-    instances: Mapping[str, int | None]
     both: frozenset[str]
     subassemblies: frozenset[str]
-    roles: Mapping[str, frozenset[str]] | None
+    expansions: Mapping[str, int | None]
+    within: Mapping[str, Mapping[str, int | None]]
+    roles: _Roles | None
 
-    def occurrence(self, ref: str) -> str | None:
-        """The occurrence id ``ref`` names: ``@`` and an occurrence of a part, or a part number that the expanded
-        assembly places once."""
+    def _inside(self, scope: str | None) -> Mapping[str, int | None] | None:
+        return None if scope is None else self.within.get(scope)
+
+    def _instances(self, container: Any, inside: Mapping[str, int | None] | None) -> int | None:
+        """How many instances ``container`` has over the whole assembly, or, with ``inside``, within one instance of
+        a unit: none for the top or a subassembly ``inside`` doesn't hold, ``None`` for one that names no
+        subassembly."""
+        if inside is None:
+            return _count(container, self.expansions)
+        if container is _TOP:
+            return 0
+        return (
+            inside.get(container, 0)
+            if isinstance(container, str) and container in self.subassemblies
+            else None
+        )
+
+    def _view(self, ref: str, scope: str | None) -> tuple[list[str], list[int | None], bool]:
+        """The occurrences ``ref`` may name, the instances each counts, and whether they are counted within one
+        instance of the unit ``scope``: those of the part number, or the one an ``@`` and an id names. A step of the
+        sub-build ``scope`` counts them within one instance of its unit, unless none of them is in the unit, or it
+        names no unit of the project: then over the whole assembly."""
         if ref.startswith("@"):
-            return ref[1:] if ref[1:] in self.occurrence_pn else None
-        if self.placements(ref) != 1:
+            candidates = [ref[1:]] if ref[1:] in self.occurrence_pn else []
+        else:
+            candidates = self.placed.get(ref, [])
+        inside = self._inside(scope)
+        if inside is not None:
+            counts = [self._instances(self.container[each], inside) for each in candidates]
+            if _sum(counts) != 0:
+                return candidates, counts, True
+        return candidates, [self._instances(self.container[each], None) for each in candidates], False
+
+    def occurrence(self, ref: str, scope: str | None = None) -> str | None:
+        """The occurrence id ``ref`` names: an ``@`` and an occurrence of a part, or a part number, that expands to
+        one instance, as the sub-build ``scope`` counts it."""
+        candidates, counts, _ = self._view(ref, scope)
+        if _sum(counts) != 1:
             return None
-        return next(each for each in self.placed[ref] if self.instances[each] == 1)
+        return next(each for each, count in zip(candidates, counts, strict=True) if count == 1)
 
-    def placements(self, ref: str) -> int | None:
-        """How many instances the part number ``ref`` has once the subassemblies expand, counted to ``MANY``;
-        ``None`` while one of its occurrences can't be counted and the others make fewer than ``MANY``."""
-        return _sum([self.instances[each] for each in self.placed.get(ref, [])])
+    def placements(self, ref: str, scope: str | None = None) -> int | None:
+        """How many instances ``ref`` has once the subassemblies expand, counted to ``MANY``; ``None`` while one
+        of its occurrences can't be counted and the others make fewer than ``MANY``. ``0`` for a reference that
+        names no occurrence of a part."""
+        return _sum(self._view(ref, scope)[1])
 
-    def ambiguous(self, ref: str) -> bool:
-        """Whether ``ref`` is a part number that the expanded assembly places more than once."""
-        return not ref.startswith("@") and self.placements(ref) == MANY
+    def unit_placements(self, unit: str, scope: str | None = None) -> int | None:
+        """How many instances the subassembly ``unit`` has, counted to ``MANY``, within one instance of the unit
+        ``scope`` when it holds one there, else over the whole assembly; ``None`` while that can't be counted."""
+        inside = self._inside(scope)
+        if inside is not None and unit != scope and inside.get(unit, 0) != 0:
+            return inside[unit]
+        return self.expansions.get(unit)
 
-    def uncounted(self, ref: str) -> bool:
-        """Whether ``ref`` is a part number whose number of placements isn't known."""
-        return not ref.startswith("@") and self.placements(ref) is None
+    def ambiguous(self, ref: str, scope: str | None = None) -> bool:
+        """Whether ``ref`` expands to more than one instance."""
+        return self.placements(ref, scope) == MANY
 
-    def nameable(self, ref: str) -> list[str]:
+    def uncounted(self, ref: str, scope: str | None = None) -> bool:
+        """Whether the number of instances ``ref`` expands to isn't known."""
+        return self.placements(ref, scope) is None
+
+    def nameable(self, ref: str, scope: str | None = None) -> list[str]:
         """The occurrences of the part number ``ref`` that each expand to one instance, so ``@`` and the id names
         it."""
-        return [each for each in self.placed.get(ref, []) if self.instances[each] == 1]
+        candidates, counts, _ = self._view(ref, scope)
+        return [each for each, count in zip(candidates, counts, strict=True) if count == 1]
 
-    def supply_of(self, ref: str) -> Any:
-        occurrence = self.occurrence(ref)
+    def supply_of(self, ref: str, scope: str | None = None) -> Any:
+        occurrence = self.occurrence(ref, scope)
         return None if occurrence is None else self.supply.get(self.occurrence_pn[occurrence])
 
-    def product(self, ref: str) -> bool | None:
-        """Whether any instance of the occurrence ``ref`` names has the role ``product``; ``None`` when no role is
-        known."""
-        occurrence = self.occurrence(ref)
-        if self.roles is None or occurrence is None or occurrence not in self.roles:
+    def product(self, ref: str, scope: str | None = None) -> bool | None:
+        """Whether any instance that ``ref`` names has the role ``product``: within the instances of the unit
+        ``scope`` when the reference is counted there, so an instance outside it, which the step doesn't act on,
+        gives it no role. ``None`` when no role is known."""
+        occurrence = self.occurrence(ref, scope)
+        if self.roles is None or occurrence is None:
             return None
-        return PRODUCT in self.roles[occurrence]
+        scoped = self._view(ref, scope)[2]
+        found = self.roles.of(occurrence, scope if scoped else None)
+        return None if found is None else PRODUCT in found
 
 
 def assembly_operations_issues(project: LoadedProject) -> list[Issue]:
@@ -193,7 +267,8 @@ def assembly_operations_issues(project: LoadedProject) -> list[Issue]:
         return [issue(UNKNOWN, "operation.input_invalid", assembly.path, message, subject=assembly.path)]
     found: list[Issue] = []
     steps = list(_steps(assembly, found))
-    facts = _facts(project, assembly.document)
+    units = {each.operation.sub_build for each in steps if each.operation is not None}
+    facts = _facts(project, assembly.document, units)
     index = _Steps.of(steps)
     for step in steps:
         if step.operation is not None:
@@ -271,16 +346,17 @@ def _schema(entry: Mapping[str, Any], where: str) -> None:
         raise OperationsError(f"{where}{first.pointer}: {described(first)}")
 
 
-def _facts(project: LoadedProject, merged: Mapping[str, Any]) -> _Project:
-    """The project's index. An occurrence that names both a part and a subassembly is no target: the contract
-    allows one of them, so it places no one part, and the schema check fails it."""
+def _facts(project: LoadedProject, merged: Mapping[str, Any], units: set[str | None]) -> _Project:
+    """The project's index, with the instances within one instance of each subassembly of ``units``. An occurrence
+    that names both a part and a subassembly is no target: the contract allows one of them, so it places no one part,
+    and the schema check fails it."""
     supply = {pn: (part.document or {}).get("supply") for pn, part in project.parts.items()}
     occurrences = _mapping(merged.get("occurrence"))
     subs = _mapping(merged.get("subassembly"))
-    expansions = _expansions(subs, occurrences)
+    containers = _containers(subs, occurrences)
     occurrence_pn: dict[str, str] = {}
+    container: dict[str, Any] = {}
     placed: dict[str, list[str]] = {}
-    instances: dict[str, int | None] = {}
     both: set[str] = set()
     for key, entry in occurrences.items():
         pn = entry.get("pn") if isinstance(entry, Mapping) else None
@@ -290,10 +366,28 @@ def _facts(project: LoadedProject, merged: Mapping[str, Any]) -> _Project:
             both.add(key)
         elif pn in supply:
             occurrence_pn[key] = pn
+            container[key] = entry.get("parent", _TOP)
             placed.setdefault(pn, []).append(key)
-            instances[key] = _count(entry.get("parent", _TOP), expansions)
-    names = frozenset(key for key in subs if isinstance(key, str))
-    return _Project(supply, occurrence_pn, placed, instances, frozenset(both), names, _roles(project))
+    names = frozenset(containers)
+    scopes = frozenset(unit for unit in units if unit in names)
+    return _Project(
+        supply,
+        occurrence_pn,
+        container,
+        placed,
+        frozenset(both),
+        names,
+        _expansions(containers),
+        {unit: _within(unit, containers) for unit in scopes},
+        _roles(project, scopes),
+    )
+
+
+def _within(unit: str, containers: Mapping[str, list[Any]]) -> Mapping[str, int | None]:
+    """How many instances each subassembly has within one instance of the subassembly ``unit``, ``unit`` itself
+    once: only those it holds, or can't count, so the index holds no row for what lies outside the unit."""
+    counts = _expansions(containers, 0, {unit: 1})
+    return {key: count for key, count in counts.items() if count != 0}
 
 
 def _mapping(value: Any) -> Mapping[Any, Any]:
@@ -306,10 +400,10 @@ _UNREAD = object()
 """A container that can't be read: a subassembly that isn't a table, or an occurrence that names a part too."""
 
 
-def _count(container: Any, expansions: Mapping[str, int | None]) -> int | None:
-    """How many instances ``container`` expands to: once for the top, a subassembly's count, else ``None``."""
+def _count(container: Any, expansions: Mapping[str, int | None], top: int = 1) -> int | None:
+    """How many instances ``container`` expands to: ``top`` for the top, a subassembly's count, else ``None``."""
     if container is _TOP:
-        return 1
+        return top
     return expansions.get(container) if isinstance(container, str) else None
 
 
@@ -319,29 +413,38 @@ def _sum(counts: list[int | None]) -> int | None:
     return None if known < MANY and None in counts else known
 
 
-def _expansions(subs: Mapping[Any, Any], occurrences: Mapping[Any, Any]) -> Mapping[str, int | None]:
-    """How many instances each subassembly expands to, counted to ``MANY``, as ``kernel/scene.py`` expands the
-    assembly: once for each instance of the container of each occurrence that places it, or, while none places it,
-    once for each instance of its ``parent``. ``None`` where that isn't known: a subassembly in a cycle, or one whose
-    container names no subassembly, isn't a string or can't be read. Each subassembly is counted once, without
-    recursion, so the count is linear in the occurrences and subassemblies."""
+def _containers(subs: Mapping[Any, Any], occurrences: Mapping[Any, Any]) -> Mapping[str, list[Any]]:
+    """What each subassembly is expanded in, as ``kernel/scene.py`` expands the assembly: the container of each
+    occurrence that places it, or, while none places it, its ``parent``. A container is ``_UNREAD`` for a
+    subassembly that isn't a table or an occurrence that names a part too."""
     placers: dict[str, list[Any]] = {}
     for entry in occurrences.values():
         if isinstance(entry, Mapping) and isinstance(entry.get("sub"), str):
             container = _UNREAD if "pn" in entry else entry.get("parent", _TOP)
             placers.setdefault(entry["sub"], []).append(container)
-    containers = {
+    return {
         key: placers.get(key) or [value.get("parent", _TOP) if isinstance(value, Mapping) else _UNREAD]
         for key, value in subs.items()
         if isinstance(key, str)
     }
-    counts: dict[str, int | None] = {}
+
+
+def _expansions(
+    containers: Mapping[str, list[Any]], top: int = 1, fixed: Mapping[str, int | None] | None = None
+) -> Mapping[str, int | None]:
+    """How many instances each subassembly of ``containers`` expands to, counted to ``MANY``: once for each
+    instance of each of its containers. ``None`` where that isn't known: a subassembly in a cycle, or one whose
+    container names no subassembly, isn't a string or can't be read. Each subassembly is counted once, without
+    recursion, so the count is linear in the occurrences and subassemblies. The top expands ``top`` times, and the
+    subassemblies of ``fixed`` have the count it gives, so ``top=0`` and one unit fixed at ``1`` counts the instances
+    within one instance of that unit."""
+    counts: dict[str, int | None] = dict(fixed or {})
     for key in containers:
-        _expand(key, containers, counts)
+        _expand(key, containers, counts, top)
     return counts
 
 
-def _expand(start: str, containers: Mapping[str, list[Any]], counts: dict[str, int | None]) -> None:
+def _expand(start: str, containers: Mapping[str, list[Any]], counts: dict[str, int | None], top: int) -> None:
     """``counts`` of ``start`` and of each subassembly it waits on, depth first; a subassembly that waits on one
     still open is in a cycle, and its count is ``None``. The loader refuses a cycle, so this only keeps the walk
     finite."""
@@ -363,14 +466,15 @@ def _expand(start: str, containers: Mapping[str, list[Any]], counts: dict[str, i
             stack.extend(waiting)
             continue
         else:
-            counts[key] = _sum([_count(each, counts) for each in containers[key]])
+            counts[key] = _sum([_count(each, counts, top) for each in containers[key]])
         open_.discard(key)
         stack.pop()
 
 
-def _roles(project: LoadedProject) -> Mapping[str, frozenset[str]] | None:
-    """The effective roles of each occurrence's instances, by occurrence id, as the scene gives them; ``None`` when
-    the assembly or a part record it names doesn't load, or the scene refuses the assembly."""
+def _roles(project: LoadedProject, units: frozenset[str]) -> _Roles | None:
+    """The effective roles of each occurrence's instances as the scene gives them, over the whole assembly and within
+    the instances of each of ``units``; ``None`` when the assembly or a part record it names doesn't load, or the
+    scene refuses the assembly."""
     model = project.assembly.model
     if not isinstance(model, AssemblyFile):
         return None
@@ -381,10 +485,57 @@ def _roles(project: LoadedProject) -> Mapping[str, frozenset[str]] | None:
         built = build_scene("assembly_operations", model, parts)
     except SceneRefusedError:
         return None
-    roles: dict[str, set[str]] = {}
+    holders = _Holders(model)
+    whole: dict[str, set[str]] = {}
+    within: dict[str, dict[str, set[str]]] = {}
     for each in built.instances:
-        roles.setdefault(each.path.rsplit("/", 1)[-1], set()).add(each.role.value)
+        occurrence, role = each.path.rsplit("/", 1)[-1], each.role.value
+        whole.setdefault(occurrence, set()).add(role)
+        held = holders.of(each.path) if units else frozenset[str]()
+        if held is None:
+            return None
+        for unit in held & units:
+            within.setdefault(unit, {}).setdefault(occurrence, set()).add(role)
+    return _Roles(_frozen(whole), {unit: _frozen(found) for unit, found in within.items()})
+
+
+def _frozen(roles: Mapping[str, set[str]]) -> Mapping[str, frozenset[str]]:
     return {occurrence: frozenset(found) for occurrence, found in roles.items()}
+
+
+class _Holders:
+    """The subassemblies that hold an instance of an assembly the scene built, read off its path as the scene
+    makes it: each id on the path is an occurrence, and what holds it is its ``parent`` and, while that is a
+    subassembly no occurrence places, that subassembly's ``parent``, up to a placed one or the top. The scene
+    refuses a container that isn't defined and a cycle, so each walk ends; each container's is made once."""
+
+    def __init__(self, model: AssemblyFile) -> None:
+        self._occurrences = model.occurrence or {}
+        self._subs = model.subassembly or {}
+        self._placed = frozenset(each.sub for each in self._occurrences.values() if each.sub is not None)
+        self._chains: dict[str | None, frozenset[str]] = {}
+
+    def of(self, path: str) -> frozenset[str] | None:
+        """The subassemblies that hold the instance at ``path``; ``None`` for a path with an id that is no
+        occurrence, which leaves the roles within a unit unknown rather than empty."""
+        chains: list[frozenset[str]] = []
+        for ident in path.split("/"):
+            occurrence = self._occurrences.get(ident)
+            if occurrence is None:
+                return None
+            chains.append(self._chain(occurrence.parent))
+        return frozenset[str]().union(*chains)
+
+    def _chain(self, container: str | None) -> frozenset[str]:
+        if container in self._chains:
+            return self._chains[container]
+        found: list[str] = []
+        sub = container
+        while sub is not None and sub in self._subs and sub not in found:
+            found.append(sub)
+            sub = None if sub in self._placed else self._subs[sub].parent
+        self._chains[container] = frozenset(found)
+        return self._chains[container]
 
 
 def _rules(step: _Step, op: AssemblyOperation, steps: _Steps, facts: _Project) -> Iterator[Issue]:
@@ -393,9 +544,9 @@ def _rules(step: _Step, op: AssemblyOperation, steps: _Steps, facts: _Project) -
         yield from _retainer_needed(step, op, facts)
     if isinstance(op.retained_by, tuple):
         yield from _retainer_issues(step, op, op.retained_by, steps)
-    if op.names_unit or facts.occurrence(op.part) is None:
+    if op.names_unit or facts.occurrence(op.part, op.sub_build) is None:
         return
-    supply = facts.supply_of(op.part)
+    supply = facts.supply_of(op.part, op.sub_build)
     if supply == PartSupply.existing.value:
         yield from _existing_issues(step, op)
     elif not (isinstance(supply, str) and supply in SUPPLIES) and op.kind not in ("place", "disassemble"):
@@ -409,8 +560,11 @@ def _rules(step: _Step, op: AssemblyOperation, steps: _Steps, facts: _Project) -
 def _retainer_needed(step: _Step, op: AssemblyOperation, facts: _Project) -> Iterator[Issue]:
     """A place without ``retained_by``: a ``fail`` for a unit, a ``product`` occurrence or a part that names no one
     occurrence, so an unresolved part never lets a place pass; ``unknown`` while no role is known."""
-    unresolved = not op.names_unit and facts.occurrence(op.part) is None and not facts.uncounted(op.part)
-    product = True if op.names_unit or unresolved else facts.product(op.part)
+    scope = op.sub_build
+    unresolved = (
+        not op.names_unit and facts.occurrence(op.part, scope) is None and not facts.uncounted(op.part, scope)
+    )
+    product = True if op.names_unit or unresolved else facts.product(op.part, scope)
     if product is None:
         message = (
             f"place {op.id} names no step that retains {op.part}, whose role isn't known: the assembly or a part "
@@ -424,7 +578,7 @@ def _retainer_needed(step: _Step, op: AssemblyOperation, facts: _Project) -> Ite
 
 def _references(step: _Step, op: AssemblyOperation, facts: _Project) -> Iterator[Issue]:
     """A ``fail`` for each of the step's part, receiver and closed parts that names no one occurrence of a part,
-    and for a unit as the part of a kind that doesn't install one."""
+    for a unit as the part of a kind that doesn't install one, and for a unit its build holds more than once."""
     if op.names_unit and op.part not in facts.subassemblies:
         message = (
             f"{op.id} names part {op.part!r}, which is no part, occurrence or subassembly of the project"
@@ -435,11 +589,19 @@ def _references(step: _Step, op: AssemblyOperation, facts: _Project) -> Iterator
             f"{op.id} is a {op.kind} of the unit {op.part}, which only a place or a joining step installs"
         )
         yield _fail(step, "operation.unit_not_installing", message)
+    elif op.names_unit and op.part == op.sub_build:
+        message = (
+            f"{op.id} names part {op.part}, the unit its own build is of: a unit holds its parts, not another "
+            "instance of itself, so the step installs no instance of it"
+        )
+        yield _fail(step, "operation.reference_unknown", message)
+    elif op.names_unit and facts.unit_placements(op.part, op.sub_build) != 1:
+        yield _unit_unresolved(step, op, facts.unit_placements(op.part, op.sub_build))
     named = [("into", op.into), *(("closes", each) for each in op.closes)]
     if not op.names_unit:
         named.insert(0, ("part", op.part))
     for role, ref in named:
-        if ref is not None and facts.occurrence(ref) is None:
+        if ref is not None and facts.occurrence(ref, op.sub_build) is None:
             yield _unresolved(step, op, (role, ref), facts)
 
 
@@ -447,12 +609,14 @@ def _unresolved(step: _Step, op: AssemblyOperation, named: tuple[str, str], fact
     """Why ``ref`` names no one occurrence: a part number placed more than once, one whose placements can't be
     counted, an occurrence that names both a part and a subassembly, or nothing."""
     role, ref = named
-    if facts.ambiguous(ref):
-        nameable = facts.nameable(ref)
-        how = f"name one of {_some(nameable)}" if nameable else "no occurrence id names one of them alone"
-        message = f"{op.id} names {role} {ref}, which the assembly places more than once as it expands: {how}"
+    scope = op.sub_build
+    if facts.ambiguous(ref, scope):
+        message = (
+            f"{op.id} names {role} {ref}, which the assembly places more than once as it expands: "
+            + _how(ref, facts, scope)
+        )
         return _fail(step, "operation.reference_ambiguous", message)
-    if facts.uncounted(ref):
+    if facts.uncounted(ref, scope):
         message = (
             f"{op.id} names {role} {ref}, which sits in a subassembly whose instances can't be counted: on its way to "
             "the top, a container names no subassembly, or an occurrence that places one names a part too"
@@ -463,6 +627,30 @@ def _unresolved(step: _Step, op: AssemblyOperation, named: tuple[str, str], fact
         return _fail(step, "operation.reference_unknown", message)
     message = f"{op.id} names {role} {ref!r}, which names no occurrence of a part of the project"
     return _fail(step, "operation.reference_unknown", message)
+
+
+def _unit_unresolved(step: _Step, op: AssemblyOperation, count: int | None) -> Issue:
+    """Why the unit ``op`` installs is no one instance: its build holds it more than once, or how often can't be
+    counted. A subassembly always expands at least once, so a count of none is never a pass either."""
+    if count is None:
+        message = (
+            f"{op.id} names part {op.part}, a subassembly whose instances can't be counted: on its way to the top, "
+            "a container names no subassembly, or an occurrence that places one names a part too"
+        )
+        return _unknown_step(step, "operation.placements_unknown", message)
+    message = (
+        f"{op.id} names part {op.part}, which its build holds {'more than once' if count else 'no instance of'} "
+        "as the assembly expands, so the step names no one instance of the unit to install"
+    )
+    return _fail(step, "operation.reference_ambiguous", message)
+
+
+def _how(ref: str, facts: _Project, scope: str | None) -> str:
+    """What names one instance in place of the ambiguous ``ref``: an occurrence id, if one expands to one."""
+    if ref.startswith("@"):
+        return "its subassembly is placed more than once, so no id names one instance of it"
+    nameable = facts.nameable(ref, scope)
+    return f"name one of {_some(nameable)}" if nameable else "no occurrence id names one of them alone"
 
 
 def _some(occurrences: list[str]) -> str:
