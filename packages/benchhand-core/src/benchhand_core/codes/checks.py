@@ -23,6 +23,7 @@ CODES: Mapping[str, str] = {
     "interference.reply_inconsistent": "the kernel's interference reply for a pair gives an overlap total that isn't the sum of its components, or a component box that is inside out, so the pair can't be judged and the result is unknown",
     "limit.missing": "no source gives a check the limit it judges a figure by, such as a machine field the machine omits, so its result is unknown",
     "machine.bend_k_form": "a bend row's K table of a press brake gives two points at one r_over_t, so its K is unclear and the machine isn't resolved or written",
+    "machine.bend_stale": "an update of a press brake, a project's override or a machine.edit, gives a punch or a die another geometry under the same name while it keeps a bend row that names the tool, so the row was measured on another tool: the edit writes nothing, and the project's machine resolves without the row, so it never counts as calibration",
     "machine.bend_tool_unknown": "a bend row of a press brake names a punch or a die that the entry doesn't hold, so the machine isn't resolved or written",
     "machine.exists": "machine.new names an id that the machine library already holds, so nothing is written",
     "machine.field_missing": "machine.new leaves out a field every machine of its process must have, so it returns the missing fields and writes nothing",

@@ -24,6 +24,7 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.process.sheet_schema import SheetMachine
 from benchhand_core.machines import library as library_module
+from benchhand_core.machines.fields import calibrated
 from benchhand_core.machines.library import judge_library
 from benchhand_core.machines.resolve import ResolvedMachine, resolve
 from benchhand_core.machines.snapshot import snapshot_documents, snapshot_hashes
@@ -678,3 +679,121 @@ def test_a_gooseneck_with_its_throat_between_its_tip_and_its_height_is_accepted(
     punch = {**PUNCH, "throat_depth_mm": 30, "throat_bottom_mm": 20, "throat_top_mm": 80}
 
     assert _resolved(_brake(punches=[punch])).punches[0].throat_top_mm == 80
+
+
+# --- a tool's geometry under the same name ------------------------------------------------------------------------
+
+RESHAPED = {
+    "the punch's tip radius": ({"punches": [{**PUNCH, "tip_radius_mm": 2.0}]}, "bends.0.punch"),
+    "the die's V": ({"dies": [{**DIE, "v_mm": 16}]}, "bends.0.die"),
+}
+OVERRIDE_DIE_TOML = (
+    '[brake-a]\n[[brake-a.dies]]\nname = "v12"\nv_mm = 16\nangle_deg = 88\nshoulder_radius_mm = 1.5\n'
+)
+
+
+def _stale(found: tuple[Any, ...] | list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """Each ``machine.bend_stale`` of ``found``, findings or a reply's, as its code and the field it names."""
+    pairs = [
+        (each["code"], each["message"]) if isinstance(each, dict) else (each.code, each.message)
+        for each in found
+    ]
+    return [(code, message.split(": ")[1]) for code, message in pairs if code == "machine.bend_stale"]
+
+
+@pytest.mark.parametrize(("tools", "field"), RESHAPED.values(), ids=RESHAPED.keys())
+def test_a_project_that_reshapes_a_tool_a_coupon_row_names_resolves_uncalibrated_with_bend_stale(
+    tools: dict[str, Any], field: str
+) -> None:
+    resolved = resolve("brake-a", BRAKE_A, tools)
+
+    assert isinstance(resolved, ResolvedMachine), resolved
+    assert _stale(resolved.findings) == [("machine.bend_stale", field)]
+    assert all(each.severity.value == "warning" for each in resolved.findings)
+    assert "bends" not in resolved.values
+    assert not calibrated(dict(resolved.values))
+
+
+def test_a_project_that_reshapes_a_tool_and_restates_the_bend_rows_keeps_them() -> None:
+    resolved = resolve("brake-a", BRAKE_A, {"dies": [{**DIE, "v_mm": 16}], "bends": [_bend(k=0.9)]})
+
+    assert isinstance(resolved, ResolvedMachine), resolved
+    assert resolved.findings == ()
+    assert calibrated(dict(resolved.values))
+    assert resolved.values["bends"][0]["k"] == 0.9
+
+
+def test_machine_list_and_show_give_bend_stale_for_a_project_that_reshapes_a_die(
+    world: World, tmp_path: Path
+) -> None:
+    world.library.mkdir(parents=True)
+    (world.library / "machines.toml").write_bytes((BRACKET / "machines.toml").read_bytes())
+    folder = tmp_path / "bracket"
+    shutil.copytree(BRACKET, folder)
+    (folder / "machines.toml").write_text(OVERRIDE_DIE_TOML)
+    assert world.call("project.open", {"folder": str(folder), "init": True})["status"] == "ok"
+
+    listed = world.call("machine.list", {})
+    shown = world.call("machine.show", {"process": "sheet"})
+
+    assert listed["payload"]["in_use"] == [{"process": "sheet", "id": "brake-a", "resolved": True}]
+    assert _stale(listed["findings"]) == [("machine.bend_stale", "bends.0.die")]
+    assert listed["next_actions"] == []
+    assert shown["status"] == "ok", shown
+    assert _stale(shown["findings"]) == [("machine.bend_stale", "bends.0.die")]
+    assert "bends" not in shown["payload"]["machine"]
+
+
+@pytest.mark.parametrize(("tools", "field"), RESHAPED.values(), ids=RESHAPED.keys())
+def test_machine_edit_that_reshapes_a_tool_a_coupon_row_names_is_refused_and_keeps_the_library(
+    world: World, tools: dict[str, Any], field: str
+) -> None:
+    world.library.mkdir(parents=True)
+    file = world.library / "machines.toml"
+    file.write_bytes((BRACKET / "machines.toml").read_bytes())
+    before = file.read_bytes()
+
+    result = world.call("machine.edit", {"id": "brake-a", "fields": tools})
+
+    assert result["status"] == "error"
+    assert _stale(result["findings"]) == [("machine.bend_stale", field)]
+    assert _codes(result) == ["machine.bend_stale"]
+    assert file.read_bytes() == before
+
+
+def test_machine_edit_that_reshapes_a_tool_no_bend_row_names_is_written(world: World) -> None:
+    world.library.mkdir(parents=True)
+    file = world.library / "machines.toml"
+    spare = '\n[[brake-a.dies]]\nname = "v16"\nv_mm = 16\nangle_deg = 88\nshoulder_radius_mm = 1.5\n'
+    file.write_bytes((BRACKET / "machines.toml").read_bytes() + spare.encode())
+    dies = [DIE, {"name": "v16", "v_mm": 20, "angle_deg": 88, "shoulder_radius_mm": 2.0}]
+
+    result = world.call("machine.edit", {"id": "brake-a", "fields": {"dies": dies}})
+    listed = world.call("machine.list", {})
+
+    assert result["status"] == "ok", result
+    assert result["findings"] == []
+    assert tomllib.loads(file.read_text())["brake-a"]["dies"][1]["v_mm"] == 20
+    assert listed["payload"]["library"] == [{"id": "brake-a", "process": "sheet", "calibrated": True}]
+
+
+# --- machine.list gives each resolution's findings ----------------------------------------------------------------
+
+
+def test_machine_list_gives_the_findings_of_a_machine_in_use_that_doesnt_resolve_without_machine_new(
+    world: World, tmp_path: Path
+) -> None:
+    folder = tmp_path / "bracket"
+    shutil.copytree(BRACKET, folder)
+    text = (
+        (folder / "machines.toml").read_text().replace('die = "v12"\nconvention', 'die = "v99"\nconvention')
+    )
+    (folder / "machines.toml").write_text(text)
+    assert world.call("project.open", {"folder": str(folder), "init": True})["status"] == "ok"
+
+    listed = world.call("machine.list", {})
+
+    assert listed["payload"]["in_use"] == [{"process": "sheet", "id": "brake-a", "resolved": False}]
+    found = [(each["code"], each["message"].split(": ")[1]) for each in listed["findings"]]
+    assert found == [("machine.bend_tool_unknown", "bends.0.die")]
+    assert listed["next_actions"] == []

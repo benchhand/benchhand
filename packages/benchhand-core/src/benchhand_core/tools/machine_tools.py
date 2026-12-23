@@ -14,7 +14,9 @@ made part and no machine for its process gets ``machine.missing`` and the next a
 it names that neither the library nor its ``machines.toml`` holds gets ``machine.not_found`` and ``machine.new``
 with that id. A machine it names for a process that is of another process, a printer as its ``sheet`` machine, is
 ``machine.process_mismatch`` and never resolves for that process. ``machine.list`` calls an entry calibrated only when
-it is a usable machine, and names the rule a broken entry breaks. While the project's ``machines.toml`` fails to load,
+it is a usable machine, and names the rule a broken entry breaks. ``machine.list`` and ``machine.show`` give the
+findings of each machine in use's resolution, such as ``machine.invalid`` for one that doesn't resolve or the warning
+``machine.bend_stale`` for a bend row it left out. While the project's ``machines.toml`` fails to load,
 no machine resolves. A write's reply carries the
 warnings of any interrupted write it recovered first, which say where the recovered bytes are kept.
 
@@ -50,7 +52,6 @@ from benchhand_core.machines.project import (
 from benchhand_core.machines.resolve import (
     MISSING,
     NOT_FOUND,
-    PROCESS_MISMATCH,
     ResolvedMachine,
     entry_findings,
 )
@@ -314,8 +315,10 @@ def _not_found(process: str, machine_id: str) -> EnvelopeNextAction:
 def _in_use(
     library: Library, view: MachineView
 ) -> tuple[list[dict[str, Any]], list[Finding], list[EnvelopeNextAction]]:
-    """The machine each process uses and whether it resolves, with ``machine.not_found`` and the next action
-    ``machine.new`` for each that no source holds."""
+    """The machine each process uses and whether it resolves, with the findings of its resolution: why it doesn't
+    resolve, or the warnings of one that does, such as ``machine.bend_stale``. Only a machine that no source holds,
+    ``machine.not_found``, gets the next action ``machine.new``. While ``machines.toml`` fails to load, the view's
+    own findings say why, and are not repeated."""
     rows: list[dict[str, Any]] = []
     found: list[Finding] = []
     actions: list[EnvelopeNextAction] = []
@@ -324,13 +327,12 @@ def _in_use(
             continue
         resolved = resolve_in_use(view, library, process)
         rows.append({"process": process, "id": name, "resolved": isinstance(resolved, ResolvedMachine)})
-        if not isinstance(resolved, tuple) or view.overrides_failed:
-            continue
-        if resolved[0].code == NOT_FOUND:
+        if isinstance(resolved, ResolvedMachine):
+            found.extend(resolved.findings)
+        elif not view.overrides_failed:
             found.extend(resolved)
-            actions.append(_not_found(process, name))
-        elif resolved[0].code == PROCESS_MISMATCH:
-            found.extend(resolved)
+            if any(each.code == NOT_FOUND for each in resolved):
+                actions.append(_not_found(process, name))
     return rows, found, actions
 
 
@@ -411,7 +413,7 @@ def _shown(library: Library, view: MachineView, machine_id: str | None, process:
         "machine": _values(resolved),
         "provenance": dict(resolved.provenance),
     }
-    return _ok(payload, [*library.findings, *view.findings])
+    return _ok(payload, [*library.findings, *view.findings, *resolved.findings])
 
 
 def _unresolved(

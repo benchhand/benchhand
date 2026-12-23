@@ -21,7 +21,13 @@ A finding names the field and the rule, never the value.
 :func:`relabel_findings` judges an update of a table whose ``source`` labels all of its figures, a press brake's
 ``rules``: the update is laid over the table field by field, so one that gives another source and leaves a figure
 of the table as it was would relabel that figure. It is ``machine.rules_relabel``, and nothing is resolved or
-written."""
+written.
+
+:func:`stale_bends` judges an update of the tools: a punch or a die that it gives a new shape under the same name,
+any field but ``name`` changed, while the update keeps the entry's bend rows that name the tool, leaves those rows
+measured on another tool. Such a row is no evidence until the update restates or removes ``bends``. It is
+``machine.bend_stale``: a ``machine.edit`` that would keep one writes nothing, and a project's override that keeps
+one resolves without the row, so a coupon row of the old tool never makes the machine calibrated."""
 
 from __future__ import annotations
 
@@ -35,6 +41,7 @@ from benchhand_core.process.sheet.bend_table import bend_key
 
 __all__ = [
     "BEND_K_FORM",
+    "BEND_STALE",
     "BEND_TOOL_UNKNOWN",
     "K_AMBIGUOUS",
     "RULES_RELABEL",
@@ -43,9 +50,12 @@ __all__ = [
     "TOOL_GEOMETRY",
     "relabel_findings",
     "sheet_rule_findings",
+    "stale_bends",
+    "stale_findings",
 ]
 
 BEND_K_FORM = "machine.bend_k_form"
+BEND_STALE = "machine.bend_stale"
 BEND_TOOL_UNKNOWN = "machine.bend_tool_unknown"
 K_AMBIGUOUS = "bend.k_ambiguous"
 RULES_RELABEL = "machine.rules_relabel"
@@ -53,6 +63,8 @@ TOOL_DUPLICATE = "machine.tool_duplicate"
 TOOL_GEOMETRY = "machine.tool_geometry"
 SOURCED = ("rules",)
 """The tables whose one ``source`` states where all of their other fields came from."""
+TOOLS = (("punches", "punch"), ("dies", "die"))
+"""Each table of tools and the field of a bend row that names one of its tools."""
 
 
 def _finding(code: str, machine_id: str, where: str, field: str, rule: str) -> Finding:
@@ -152,3 +164,46 @@ def relabel_findings(
             )
             found.append(_finding(RULES_RELABEL, machine_id, where, f"{table}.source", rule))
     return tuple(found)
+
+
+def _shape(tool: Mapping[str, Any]) -> dict[str, Any]:
+    """A tool's geometry: every field but its name."""
+    return {key: value for key, value in tool.items() if key != "name"}
+
+
+def _reshaped(held: Sequence[Mapping[str, Any]] | None, given: Sequence[Mapping[str, Any]]) -> set[str]:
+    """The names of ``held``'s tools that ``given`` holds under the same name with another geometry."""
+    before = {tool["name"]: _shape(tool) for tool in held or ()}
+    return {tool["name"] for tool in given if tool["name"] in before and _shape(tool) != before[tool["name"]]}
+
+
+def stale_bends(base: Mapping[str, Any] | None, update: Mapping[str, Any]) -> tuple[tuple[int, str], ...]:
+    """Each bend row of ``base`` that ``update``, laid over it, keeps while it changes the geometry of a tool the row
+    names, as the row's index and its field that names the tool, ``punch`` or ``die``. An update that states
+    ``bends`` restates or removes every row, and keeps none."""
+    if base is None or "bends" in update:
+        return ()
+    changed = {field: _reshaped(base.get(table), update[table]) for table, field in TOOLS if table in update}
+    return tuple(
+        (index, field)
+        for index, row in enumerate(base.get("bends") or ())
+        for field, names in changed.items()
+        if row.get(field) in names
+    )
+
+
+def stale_findings(
+    machine_id: str, stale: Sequence[tuple[int, str]], where: str, severity: Severity = Severity.error
+) -> tuple[Finding, ...]:
+    """``machine.bend_stale`` for each row of :func:`stale_bends`, at ``severity``: an error for a write that would
+    keep the row, a warning for a resolution that leaves it out."""
+    rule = (
+        "names a {} whose geometry the update changes under the same name, so the row was measured on another tool "
+        "and is no evidence; restate or remove the bend rows with the new tool"
+    )
+    return tuple(
+        _finding(BEND_STALE, machine_id, where, f"bends.{index}.{field}", rule.format(field)).model_copy(
+            update={"severity": severity}
+        )
+        for index, field in stale
+    )
