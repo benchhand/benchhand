@@ -14,18 +14,17 @@ from __future__ import annotations
 import datetime
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 from benchhand_contracts import Finding
 
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, ToolBody
-from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.recheck.git import GIT_UNAVAILABLE, READ_LIMIT, SNAPSHOT_UNAVAILABLE
 from benchhand_core.recheck.stamp import Assessor, pinned_assessment, stamp
 from benchhand_core.record import documents
 from benchhand_core.record.finding import error
 from benchhand_core.storage.lock import ProjectLock, StorageBusyError
+from benchhand_core.tools.envelopes import no_provider_envelope
 
 __all__ = ["TOOL", "recheck_stamp_body"]
 
@@ -38,23 +37,11 @@ _ERRORS = frozenset({GIT_UNAVAILABLE, READ_LIMIT, SNAPSHOT_UNAVAILABLE})
 """The codes FR-064 gives as ``status: error``; every other refusal of the stamp is ``refused``."""
 
 
-def _envelope(status: str, findings: tuple[Finding, ...], **fields: Any) -> Envelope:
-    wire = {
-        "status": status,
-        "warm": True,
-        "warm_reason": NO_PROVIDER_RAN,
-        "findings": [finding.to_wire() for finding in findings],
-        "next_actions": [],
-        **fields,
-    }
-    return Envelope.model_validate(wire)
-
-
 def _refused(finding: Finding) -> Envelope:
     if finding.code in _ERRORS:
-        return _envelope("error", (finding,))
+        return no_provider_envelope("error", (finding,))
     again = {"tool": TOOL, "arguments": {}, "reason": _AGAIN, "needs_user": False}
-    return _envelope("refused", (finding,), reason=_REFUSED, next_actions=[again])
+    return no_provider_envelope("refused", (finding,), reason=_REFUSED, next_actions=[again])
 
 
 def recheck_stamp_body(
@@ -66,14 +53,16 @@ def recheck_stamp_body(
     def body(call: CallState) -> Envelope:
         root: Path | None = call.context.project_root
         if root is None:
-            return _envelope("error", (error(NO_PROJECT, documents.PRODUCT.path, _NO_PROJECT),))
+            return no_provider_envelope("error", (error(NO_PROJECT, documents.PRODUCT.path, _NO_PROJECT),))
         try:
             with ProjectLock.hold(root) as lock:
                 stamped = stamp(root, lock, today=today(), assessor=assessor)
         except StorageBusyError as busy:
-            return _envelope("error", (busy.finding(),))
+            return no_provider_envelope("error", (busy.finding(),))
         if isinstance(stamped, Finding):
             return _refused(stamped)
-        return _envelope("ok", (), payload=stamped.model_dump(mode="json", by_alias=True, exclude_none=True))
+        return no_provider_envelope(
+            "ok", (), payload=stamped.model_dump(mode="json", by_alias=True, exclude_none=True)
+        )
 
     return body

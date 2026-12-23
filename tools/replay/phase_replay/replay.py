@@ -508,7 +508,8 @@ class Replay:
         due = [r["id"] for r in sealed if (r.get("verification") or {}).get("trial") == when]
         return [f"trial missing before {when}: {req}" for req in due if req not in tried]
 
-    def hybrid_freeze(self, label: str) -> Verdict:
+    def _freeze_stage_reasons(self, label: str) -> list[str]:
+        """The stage check of a freeze and each staged gate not yet approved, hybrid or legacy alike."""
         stage = self.stage_of(label)
         reasons = (
             []
@@ -521,6 +522,10 @@ class Replay:
             for g in self.profile.staged_gates
             if gates.get(g) != "approved"
         ]
+        return reasons
+
+    def hybrid_freeze(self, label: str) -> Verdict:
+        reasons = self._freeze_stage_reasons(label)
         reasons += self._commitment_reasons(label, ("brief", "approach"))
         reasons += self.evidence(label, "freeze").reasons
         return Verdict.of(reasons + self._trial_reasons(label, "freeze"))
@@ -560,18 +565,7 @@ class Replay:
     # Legacy: the stage check and gate state of the pinned flow, and evidence as the aggregate of the runs present
 
     def legacy_freeze(self, label: str) -> Verdict:
-        stage = self.stage_of(label)
-        reasons = (
-            []
-            if stage == "design_freeze"
-            else [f"stage check: freeze runs only at design_freeze; the stage is {stage}"]
-        )
-        gates = self._gates(version_number(label))
-        reasons += [
-            f"gate {g} is {gates.get(g, 'open')}"
-            for g in self.profile.staged_gates
-            if gates.get(g) != "approved"
-        ]
+        reasons = self._freeze_stage_reasons(label)
         worst = {b.worst for b in current(self.bundles(label))}
         present = next((r for r in ("missing", "fail", "unknown") if r in worst), "pass")
         return Verdict.of(reasons + ([f"runs present: {present}"] if present != "pass" else []))

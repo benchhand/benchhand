@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
@@ -76,15 +77,18 @@ def parse_arguments(raw: bytes, bounds: ArgumentBounds = DEFAULT_BOUNDS) -> Json
     return value
 
 
-def nests_deeper_than(text: str, bound: int) -> bool:
-    """Whether the brackets outside strings in the JSON ``text`` nest deeper than ``bound``, the outermost
-    counting as one, counted before parsing, so a deep value never reaches the recursive parser. One linear pass
-    over the text, malformed text included: it tracks whether it is inside a string, which character an escape
-    consumes, and the depth. The CEL host's manifest read shares it (spec 002, FR-048)."""
-    depth = 0
+UNTERMINATED = "\0"
+"""What ``outside_strings`` yields last when the text ends inside a string. No pattern matches it."""
+
+
+def outside_strings(text: str, pattern: re.Pattern[str]) -> Iterator[str]:
+    """Each match of ``pattern`` in the JSON ``text`` that stands outside a string, in order, then ``UNTERMINATED``
+    when the text ends inside one. The quotes that open and close a string aren't yielded, and ``pattern`` must
+    match ``"`` and ``\\``, the two characters that decide where a string ends. One linear pass over the text,
+    malformed text included: it tracks whether it is inside a string and which character an escape consumes."""
     in_string = False
     escaped = -1  # the index of the character the last backslash in a string escapes
-    for match in _SIGNIFICANT.finditer(text):
+    for match in pattern.finditer(text):
         at, char = match.start(), match.group()
         if at == escaped:
             continue
@@ -94,7 +98,20 @@ def nests_deeper_than(text: str, bound: int) -> bool:
             in_string = char != '"'
         elif char == '"':
             in_string = True
-        elif char in "[{":
+        else:
+            yield char
+    if in_string:
+        yield UNTERMINATED
+
+
+def nests_deeper_than(text: str, bound: int) -> bool:
+    """Whether the brackets outside strings in the JSON ``text`` nest deeper than ``bound``, the outermost
+    counting as one, counted before parsing, so a deep value never reaches the recursive parser. One linear pass
+    over the text, malformed text included (``outside_strings``). The CEL host's manifest read shares it (spec 002,
+    FR-048)."""
+    depth = 0
+    for char in outside_strings(text, _SIGNIFICANT):
+        if char in "[{":
             depth += 1
             if depth > bound:
                 return True

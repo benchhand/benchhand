@@ -14,10 +14,11 @@ can't hold one) counts as unknown, never as a known empty string. `legal_owner` 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Protocol
 
 from benchhand_core.record.model import Product
 
-__all__ = ["Identity", "Known", "Unknown", "read"]
+__all__ = ["Identity", "IdentityGroup", "Known", "Unknown", "of_group", "read"]
 
 
 @dataclass(frozen=True)
@@ -51,9 +52,21 @@ def _field(value: str | None) -> Field:
     return Known(value)
 
 
-def read(product: Product) -> Identity:
-    """Each of title, maker, contact and licensor of `product.identity`, known or unknown."""
-    group = product.identity
+class IdentityGroup(Protocol):
+    """What holds the four identity fields: the record's ``identity`` group and the project's ``[project]`` table."""
+
+    @property
+    def title(self) -> str | None: ...
+    @property
+    def maker(self) -> str | None: ...
+    @property
+    def contact(self) -> str | None: ...
+    @property
+    def licensor(self) -> str | None: ...
+
+
+def of_group(group: IdentityGroup | None) -> Identity:
+    """Each of title, maker, contact and licensor of ``group``, known or unknown; all four are unknown without a group."""
     if group is None:
         return Identity(Unknown(), Unknown(), Unknown(), Unknown())
     return Identity(
@@ -62,3 +75,8 @@ def read(product: Product) -> Identity:
         contact=_field(group.contact),
         licensor=_field(group.licensor),
     )
+
+
+def read(product: Product) -> Identity:
+    """Each of title, maker, contact and licensor of `product.identity`, known or unknown."""
+    return of_group(product.identity)

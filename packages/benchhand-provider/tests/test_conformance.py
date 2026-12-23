@@ -95,6 +95,35 @@ def test_the_kit_exits_0_for_a_provider_written_without_the_runtime(
     assert f"{len(CASES)} passed, 0 failed, 0 incomplete, 0 not applicable" in out
 
 
+def test_the_cases_run_in_the_order_their_groups_join() -> None:
+    """The kit reports and runs its cases in ``CASES`` order, which joins the four case modules in turn."""
+    assert [case.name for case in CASES] == [
+        "schema-refusals",
+        "request-examples",
+        "initialize-examples",
+        "hook-examples",
+        "cancel-examples",
+        "request-ids",
+        "framing-recoverable",
+        "framing-fatal",
+        "message-limits",
+        "before-initialize",
+        "version-range",
+        "initialize",
+        "features",
+        "unknown-method",
+        "call",
+        "coverage",
+        "concurrent",
+        "cancel",
+        "timeout",
+        "crash",
+        "exit-in-flight",
+        "shutdown",
+        "shutdown-in-flight",
+    ]
+
+
 def test_the_raw_provider_imports_no_benchhand_code() -> None:
     tree = ast.parse(RAW.read_text(encoding="utf-8"))
     imported = {

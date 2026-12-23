@@ -23,8 +23,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from benchhand_contracts import Finding
-
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.flow.migration_surface import (
     MigrationArguments,
@@ -34,9 +32,9 @@ from benchhand_core.flow.migration_surface import (
     run_migration,
 )
 from benchhand_core.middleware import CallState, Envelope, ToolBody
-from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.record import documents
 from benchhand_core.record.finding import error
+from benchhand_core.tools.envelopes import no_provider_envelope
 
 __all__ = ["NO_PROJECT", "TOOL", "flow_migrate_body", "hybrid_target"]
 
@@ -46,18 +44,6 @@ _NO_PROJECT = "the call names no project, so the migration has nothing to previe
 _APPLY = "Make the move once the user agrees to this preview"
 _AGAIN = "Preview the move again and show it to the user"
 _REFUSED = "The move wasn't made; the findings say why"
-
-
-def _envelope(status: str, findings: tuple[Finding, ...], **fields: Any) -> Envelope:
-    wire = {
-        "status": status,
-        "warm": True,
-        "warm_reason": NO_PROVIDER_RAN,
-        "findings": [finding.to_wire() for finding in findings],
-        "next_actions": [],
-        **fields,
-    }
-    return Envelope.model_validate(wire)
 
 
 def _next(arguments: dict[str, Any], reason: str, *, needs_user: bool) -> dict[str, Any]:
@@ -72,13 +58,15 @@ def _of(migrated: MigrationCall) -> Envelope:
     findings = (*migrated.findings, *migrated.records)
     if migrated.refused:
         again = _next({}, _AGAIN, needs_user=False)
-        return _envelope("refused", findings, payload=payload, reason=_REFUSED, next_actions=[again])
+        return no_provider_envelope(
+            "refused", findings, payload=payload, reason=_REFUSED, next_actions=[again]
+        )
     shown = migrated.result.preview
     actions = []
     if not migrated.result.applied and shown.status.value == "ready":
         apply = {"apply": True, "preview_sha256": shown.preview_sha256}
         actions.append(_next(apply, _APPLY, needs_user=True))
-    return _envelope("ok", findings, payload=payload, next_actions=actions)
+    return no_provider_envelope("ok", findings, payload=payload, next_actions=actions)
 
 
 def hybrid_target() -> MigrationTarget | None:
@@ -102,10 +90,10 @@ def flow_migrate_body(
             raise TypeError("flow.migrate runs only on its validated arguments")
         root: Path | None = call.context.project_root
         if root is None:
-            return _envelope("error", (error(NO_PROJECT, documents.PRODUCT.path, _NO_PROJECT),))
+            return no_provider_envelope("error", (error(NO_PROJECT, documents.PRODUCT.path, _NO_PROJECT),))
         loaded = target()
         if loaded is None:
-            return _envelope("error", (profile_unavailable(),))
+            return no_provider_envelope("error", (profile_unavailable(),))
         return _of(run_migration(root, arguments, loaded, today=today()))
 
     return body

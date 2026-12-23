@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from file_symbols import names_symbol
+from graph_cycles import find_cycles
 from md_anchors import anchors
 
 from .specs import (
@@ -197,30 +198,13 @@ def _dependency_problem(
 def _cycles(specs: list[Spec]) -> Iterator[str]:
     """The blocks and their block dependencies form a graph without cycles; each cycle is reported once."""
     edges = {block["id"]: block_dependencies(block) for spec in specs for block in spec.blocks}
-    done: set[str] = set()
-    for start in edges:
-        path = _cycle_from(start, edges, [], done)
-        if path:
-            yield "block dependencies have a cycle: " + " -> ".join(path)
-            done.update(path)
+    for path in find_cycles(edges):
+        yield "block dependencies have a cycle: " + " -> ".join(path)
 
 
 def block_dependencies(block: dict[str, Any]) -> list[str]:
     """The blocks a block depends on, leaving out its questions and capabilities."""
     return [target for target in block["depends_on"] if not target.startswith((QUESTION, CAPABILITY))]
-
-
-def _cycle_from(node: str, edges: dict[str, list[str]], trail: list[str], done: set[str]) -> list[str]:
-    if node in trail:
-        return [*trail[trail.index(node) :], node]
-    if node in done or node not in edges:
-        return []
-    for target in edges[node]:
-        found = _cycle_from(target, edges, [*trail, node], done)
-        if found:
-            return found
-    done.add(node)
-    return []
 
 
 def _requirements(specs: list[Spec], sources: Sources, repo_root: Path) -> Iterator[str]:
