@@ -115,7 +115,22 @@
                 "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
                 "record": "/work/lamp/out/parts/LMP-0003/build.json"
               },
-              "expectedSolids": 1
+              "expectedSolids": 1,
+              "parameters": {
+                "engraving": "LMP",
+                "text_size": 8,
+                "text_at": [
+                  0,
+                  -44
+                ],
+                "stop": false
+              },
+              "inputs": {
+                "font_path": {
+                  "path": "/work/lamp/fonts/osifont.ttf",
+                  "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+                }
+              }
             },
             {
               "pn": "LMP-0007",
@@ -179,6 +194,43 @@
         "cadquery",
         "build123d"
       ]
+    },
+    "provider.protocol.KernelParameter": {
+      "description": "One parameter a model reads: a number or a vector in project units, a string of at most 256 characters, or a boolean, passed as it is",
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "$ref": "#/$defs/provider.protocol.KernelParameterVector"
+        },
+        {
+          "$ref": "#/$defs/provider.protocol.KernelParameterText"
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "provider.protocol.KernelParameterName": {
+      "description": "A parameter name as a model reads it: a Python identifier",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "provider.protocol.KernelParameterText": {
+      "description": "A string parameter, at most 256 characters",
+      "type": "string",
+      "maxLength": 256
+    },
+    "provider.protocol.KernelParameterVector": {
+      "description": "A vector of 1 to 1,000 numbers, in project units",
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "maxItems": 1000,
+      "minItems": 1
     },
     "provider.protocol.KernelPartNumber": {
       "description": "A part number, as `KernelBuildPart` has it",
@@ -279,6 +331,28 @@
           "description": "The solid count the record declares, for the read-back (FR-025): an integer of 1 or more",
           "type": "integer",
           "minimum": 1
+        },
+        "parameters": {
+          "description": "The part's parameters by the name the model reads, as part.toml's [parameters] holds them, a long form by its value. The model's hooks get exactly these and the bound inputs, never a PARAMS default, so a hook that reads one the request lacks fails the part with parameters.missing; one that no hook reads is a parameters.unused warning (design-v8.7 §2 Parameters). Omitted, the part has none",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/provider.protocol.KernelParameterName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/provider.protocol.KernelParameter"
+          },
+          "maxProperties": 1000
+        },
+        "inputs": {
+          "description": "The part's bound inputs, by the model parameter that receives each: a staged file and its sha256. The provider reads each once, checks its sha256 and gives the model the path of a verified copy. font_path is the pinned font: it must be the stage's font, and a part gets the font only through it (design-v8.7 §2 Input bindings)",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/provider.protocol.KernelParameterName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/provider.protocol.KernelFileRef"
+          },
+          "maxProperties": 64
         }
       },
       "required": [

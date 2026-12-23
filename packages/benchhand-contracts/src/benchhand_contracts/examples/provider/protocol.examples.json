@@ -1997,7 +1997,22 @@
                 "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
                 "record": "/work/lamp/out/parts/LMP-0003/build.json"
               },
-              "expectedSolids": 1
+              "expectedSolids": 1,
+              "parameters": {
+                "engraving": "LMP",
+                "text_size": 8,
+                "text_at": [
+                  0,
+                  -44
+                ],
+                "stop": false
+              },
+              "inputs": {
+                "font_path": {
+                  "path": "/work/lamp/fonts/osifont.ttf",
+                  "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+                }
+              }
             },
             {
               "pn": "LMP-0007",
@@ -2043,7 +2058,22 @@
                   "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
                   "record": "/work/lamp/out/parts/LMP-0003/build.json"
                 },
-                "expectedSolids": 1
+                "expectedSolids": 1,
+                "parameters": {
+                  "engraving": "LMP",
+                  "text_size": 8,
+                  "text_at": [
+                    0,
+                    -44
+                  ],
+                  "stop": false
+                },
+                "inputs": {
+                  "font_path": {
+                    "path": "/work/lamp/fonts/osifont.ttf",
+                    "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+                  }
+                }
               },
               {
                 "pn": "LMP-0007",
@@ -2089,7 +2119,22 @@
                   "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
                   "record": "/work/lamp/out/parts/LMP-0003/build.json"
                 },
-                "expectedSolids": 1
+                "expectedSolids": 1,
+                "parameters": {
+                  "engraving": "LMP",
+                  "text_size": 8,
+                  "text_at": [
+                    0,
+                    -44
+                  ],
+                  "stop": false
+                },
+                "inputs": {
+                  "font_path": {
+                    "path": "/work/lamp/fonts/osifont.ttf",
+                    "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+                  }
+                }
               },
               {
                 "pn": "LMP-0007",
@@ -2136,7 +2181,22 @@
                   "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
                   "record": "/work/lamp/out/parts/LMP-0003/build.json"
                 },
-                "expectedSolids": 1
+                "expectedSolids": 1,
+                "parameters": {
+                  "engraving": "LMP",
+                  "text_size": 8,
+                  "text_at": [
+                    0,
+                    -44
+                  ],
+                  "stop": false
+                },
+                "inputs": {
+                  "font_path": {
+                    "path": "/work/lamp/fonts/osifont.ttf",
+                    "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+                  }
+                }
               },
               {
                 "pn": "LMP-0007",

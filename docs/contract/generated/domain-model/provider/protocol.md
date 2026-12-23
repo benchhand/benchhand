@@ -33,6 +33,7 @@ Relationships in diagram 2:
 | KernelPartRequest | composition via `outputs` | KernelPartRequest.outputs | 1 |
 | KernelPartRequest.manufacture | composition via `tolerance` | KernelPartRequest.manufacture.tolerance | 1 |
 | KernelPartRequest | composition via `manufacture` | KernelPartRequest.manufacture | 0..1 |
+| KernelPartRequest | composition via `inputs` | KernelFileRef | 0..64 |
 | KernelBuildPartsInput | composition via `parts` | KernelPartRequest | 1..5000 |
 | KernelBuildPartsInput | composition via `font` | KernelFileRef | 0..1 |
 | ExportTreeChild | inheritance (the source is the parent) | ExportTreeNode | — |
@@ -555,6 +556,8 @@ One part to build (FR-002, FR-008, FR-025, FR-026)
 | `outputs` | `object` | yes | Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066) |
 | `manufacture` | `object` | no | The part record's different manufacturing state and its volume tolerance (FR-026) |
 | `expectedSolids` | `integer` | yes | The solid count the record declares, for the read-back (FR-025): an integer of 1 or more |
+| `parameters` | `KernelParameter by key` | no | The part's parameters by the name the model reads, as part.toml's [parameters] holds them, a long form by its value. The model's hooks get exactly these and the bound inputs, never a PARAMS default, so a hook that reads one the request lacks fails the part with parameters.missing; one that no hook reads is a parameters.unused warning (design-v8.7 §2 Parameters). Omitted, the part has none |
+| `inputs` | `KernelFileRef by key` | no | The part's bound inputs, by the model parameter that receives each: a staged file and its sha256. The provider reads each once, checks its sha256 and gives the model the path of a verified copy. font_path is the pinned font: it must be the stage's font, and a part gets the font only through it (design-v8.7 §2 Input bindings) |
 
 ### `KernelPartRequest.outputs`
 

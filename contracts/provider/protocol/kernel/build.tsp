@@ -86,7 +86,39 @@ model KernelPartRequest {
   /** The solid count the record declares, for the read-back (FR-025): an integer of 1 or more */
   @minValue(1)
   expectedSolids: integer;
+
+  /** The part's parameters by the name the model reads, as part.toml's [parameters] holds them, a long form by its value. The model's hooks get exactly these and the bound inputs, never a PARAMS default, so a hook that reads one the request lacks fails the part with parameters.missing; one that no hook reads is a parameters.unused warning (design-v8.7 §2 Parameters). Omitted, the part has none */
+  @maxProperties(1000)
+  @extension("propertyNames", KernelParameterName)
+  parameters?: Record<KernelParameter>;
+
+  /** The part's bound inputs, by the model parameter that receives each: a staged file and its sha256. The provider reads each once, checks its sha256 and gives the model the path of a verified copy. font_path is the pinned font: it must be the stage's font, and a part gets the font only through it (design-v8.7 §2 Input bindings) */
+  @maxProperties(64)
+  @extension("propertyNames", KernelParameterName)
+  inputs?: Record<KernelFileRef>;
 }
+
+/** A parameter name as a model reads it: a Python identifier */
+@maxLength(128)
+@pattern("^[A-Za-z_][A-Za-z0-9_]*$")
+scalar KernelParameterName extends string;
+
+/** One parameter a model reads: a number or a vector in project units, a string of at most 256 characters, or a boolean, passed as it is */
+union KernelParameter {
+  float64,
+  KernelParameterVector,
+  KernelParameterText,
+  boolean,
+}
+
+/** A vector of 1 to 1,000 numbers, in project units */
+@minItems(1)
+@maxItems(1000)
+model KernelParameterVector is float64[];
+
+/** A string parameter, at most 256 characters */
+@maxLength(256)
+scalar KernelParameterText extends string;
 
 /** The `assemble` stage: the product and scene files of each exported model, from the trees and the verified geometry of every part a leaf names, whichever kernel built it or whether it was reused (FR-021, FR-058). `geometry` holds exactly one entry for each part a leaf of any tree names, and no other. A leafless request is prohibited: the trees together reference at least one part, so `geometry` holds at least one entry */
 model KernelBuildAssembleInput {
@@ -385,6 +417,18 @@ model KernelBuildAssembleOutput {
           record: "/work/lamp/out/parts/LMP-0003/build.json",
         },
         expectedSolids: 1,
+        parameters: #{
+          engraving: "LMP",
+          text_size: 8.0,
+          text_at: #[0.0, -44.0],
+          stop: false,
+        },
+        inputs: #{
+          font_path: #{
+            path: "/work/lamp/fonts/osifont.ttf",
+            sha256: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+          },
+        },
       },
       #{
         pn: "LMP-0007",

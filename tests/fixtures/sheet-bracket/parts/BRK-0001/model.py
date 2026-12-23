@@ -18,16 +18,6 @@ import math
 import cadquery as cq
 
 KERNEL = "cadquery"
-PARAMS = {
-    "thickness": 2.0,
-    "inner_radius": 2.0,
-    "base_width": 40.0,
-    "depth": 30.0,
-    "flange_height": 20.0,
-    "hole_diameter": 6.0,
-    "relief_width": 1.5,
-}
-"""The defaults, which part.toml's [parameters] restates."""
 
 
 def _section(t: float, r: float, width: float, rise: float) -> cq.Workplane:

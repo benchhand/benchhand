@@ -22,7 +22,7 @@ and the LMP-0011 ring bears on the bushing's lower end.
 import math
 
 import cadquery as cq
-from cadmodel.safe import safe_cut
+from benchhand_sdk import safe_cut
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf

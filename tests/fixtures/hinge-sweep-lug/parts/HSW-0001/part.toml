@@ -6,3 +6,7 @@ model = "model.py"
 
 [parameters]
 stop = true
+bore_r = 1.99
+bushing_r = 4.0
+half_width = 10.0
+stop_deg = 30.5

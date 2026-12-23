@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/receipt.schema.json",
+  "title": "BuildReceipt",
+  "description": "Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recipe"
+  ],
+  "properties": {
+    "recipe": {
+      "$ref": "#/$defs/BuildRecipe"
+    }
+  },
+  "examples": [
+    {
+      "recipe": {
+        "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+        "inputs": {
+          "font": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "BuildRecipe": {
+      "description": "The version a build read and the input files it staged. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version_commit",
+        "inputs"
+      ],
+      "properties": {
+        "version_commit": {
+          "description": "The version commit V the job materialised its source from",
+          "$ref": "manifest.schema.json#/$defs/CommitId"
+        },
+        "inputs": {
+          "description": "The sha256 of each [build.inputs] file as the job staged it, by the input's name",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+          },
+          "maxProperties": 1000
+        }
+      }
+    }
+  }
+}

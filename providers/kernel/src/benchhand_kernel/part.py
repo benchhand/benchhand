@@ -9,8 +9,11 @@ runs inside a worker, in the part's scratch folder, and for one request:
 1. imports the kernel through its adapter and silences OCCT's printers (``benchhand_kernel.quiet``), before any model
    code runs;
 2. refuses text with no font path, checks the request's verified copy of the pinned font
-   (``benchhand_kernel.fonts``), loads the part's ``model.py`` and calls its ``build``, with the copy's path,
-   relative to the part's scratch folder, in ``params`` and the kernel's text calls bound to that copy;
+   (``benchhand_kernel.fonts``), loads the part's ``model.py`` and calls its ``build`` with exactly the request's
+   parameters, the path of a verified copy of each bound input and, when the part binds ``font_path``, the font
+   copy's path, relative to the part's scratch folder, with the kernel's text calls bound to that copy. A hook that
+   reads a parameter the request lacks fails the part with ``parameters.missing``, and one no hook reads is a
+   ``parameters.unused`` warning in the record (``benchhand_kernel.model``);
 3. writes the shape as STEP AP242 to the request's ``step`` path (``benchhand_kernel.step``), and reads that file
    back: the product name must read back as the request names it, and the shape's validity and measurements are
    the record's. A shape that reads back invalid, or with another number of solids than the request expects,
@@ -48,7 +51,7 @@ from typing import Any
 
 from benchhand_sdk import report, warnings
 
-from benchhand_kernel import adapters, features, fonts, glb, manufacture, model, quiet, readback, step
+from benchhand_kernel import adapters, features, fonts, glb, inputs, manufacture, model, quiet, readback, step
 
 CODE_MODEL_FAILED = "kernel.model_failed"
 """The code of a part whose model, kernel or STEP write raised."""
@@ -101,6 +104,7 @@ def _record(
     read: step.ReadBack,
     layout: glb.Layout,
     verdict: readback.Agreement,
+    unused: list[str],
 ) -> dict[str, Any]:
     step_path, glb_path = Path(request["step"]), Path(request["glb"])
     pn = request["pn"]
@@ -108,6 +112,8 @@ def _record(
     warned = _kept_warnings()
     if verdict.status == readback.UNKNOWN:
         warned = [*warned, f"kernel.agreement_unknown: {verdict.reason}"[:MAX_TEXT]][:MAX_WARNINGS]
+    if unused:
+        warned = [*warned, f"{model.UNUSED}: no hook read {', '.join(unused)}"[:MAX_TEXT]][:MAX_WARNINGS]
     record: dict[str, Any] = {
         "pn": pn,
         "kernel": {"name": request["kernel"], "version": request["kernel_version"]},
@@ -159,18 +165,33 @@ def _depict(read: step.ReadBack, glb_path: Path) -> tuple[glb.Layout, readback.A
     return layout, verdict
 
 
-def _features(module: Any, shape: Any, runner: dict[str, Any], wanted: bool) -> dict[str, Any] | None:
+def _features(module: Any, shape: Any, params: model.Parameters, wanted: bool) -> dict[str, Any] | None:
     """The part's checked features from its ``drawing_features`` hook, called with the installed ``shape``: none
     when the model has no hook, and None when the request names no features file."""
     if not wanted:
         return None
     if features.hook_of(module) is None:
         return {}
-    return features.checked(model.call(module, features.HOOK, runner=runner, args=(shape,)))
+    return features.checked(model.call(module, features.HOOK, params, args=(shape,)))
+
+
+def _parameters(request: dict[str, Any], font: str | None) -> model.Parameters:
+    """What every hook of the part gets: exactly the request's parameters, the path of a verified copy of each bound
+    input, written below the part's scratch folder (``benchhand_kernel.inputs``), and the pinned font's copy when the
+    part binds ``font_path`` (design-v8.7 §2 Parameters and Input bindings)."""
+    values = dict(request.get("parameters") or {})
+    for name, ref in sorted((request.get("inputs") or {}).items()):
+        data = inputs.read_verified(ref["path"], ref["sha256"], f"the input {name} of {request['pn']}")
+        values[name] = str(
+            inputs.materialize(data, Path.cwd() / "inputs" / name, Path(ref["path"]).name).resolve()
+        )
+    if font is not None:
+        values[fonts.FONT_PARAM] = font
+    return model.Parameters(values)
 
 
 def _shapes(
-    request: dict[str, Any], adapter: Any, runner: dict[str, Any]
+    request: dict[str, Any], adapter: Any, params: model.Parameters
 ) -> tuple[Any, Any, dict[str, Any] | None]:
     """The installed shape, the shape of a different manufacturing state when the record declares one, and the
     part's features when the request names a features file, all from the model's own hooks with the same
@@ -178,15 +199,16 @@ def _shapes(
     them runs. Their text calls are bound to the pinned font's verified copy (``benchhand_kernel.fonts.bound``)."""
     path = Path(request["model"])
     wanted = request.get("features") is not None
-    with fonts.bound(adapter, runner.get(fonts.FONT_PARAM)):
+    with fonts.bound(adapter, dict.get(params, fonts.FONT_PARAM)):
         module = model.load_model(path)
         declared = request.get("manufacture")
         hook = manufacture.hook_for(module, declared, request.get("manufacture_step"))
         if wanted:
             features.hook_of(module)
-        installed = adapter.shape_of(model.call(module, "build", runner=runner), path)
-        made = adapter.shape_of(model.call(module, manufacture.HOOK, runner=runner), path) if hook else None
-        found = _features(module, installed, runner, wanted)
+        installed = adapter.shape_of(model.call(module, "build", params), path)
+        made = adapter.shape_of(model.call(module, manufacture.HOOK, params), path) if hook else None
+        found = _features(module, installed, params, wanted)
+    params.check()
     return installed, made, found
 
 
@@ -215,7 +237,8 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
     quiet.install()
     try:
         font = fonts.prepare(request.get("font"), refused, Path.cwd())
-        shape, made_shape, found = _shapes(request, adapter, {fonts.FONT_PARAM: font} if font else {})
+        params = _parameters(request, font)
+        shape, made_shape, found = _shapes(request, adapter, params)
     finally:
         logs += quiet.drain()
     step_path, name = Path(request["step"]), request["name"]
@@ -234,7 +257,7 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
     finally:
         logs += quiet.drain(("warning", "error"))
         quiet.drain()
-    record = _record(request, read, layout, verdict)
+    record = _record(request, read, layout, verdict, params.unused(request.get("parameters") or {}))
     if found is not None:
         features.write(Path(request["features"]), request["pn"], found)
     Path(request["record"]).write_bytes(

@@ -17,6 +17,13 @@ export type BuildJobArtifactRole = string;
  * The provider's `kernel/build` output as a child's result states it: the same stage and kernel, and for each part or model what it says of itself, but never a path. The record path of a part and the files of a model stay with the host, which verified them: the artifacts name them by role, sha256 and size (FR-060; research R18)
  */
 export type BuildJobOutput = BuildJobPartsOutput | BuildJobAssembleOutput;
+/**
+ * A vector of 1 to 1,000 numbers, in project units
+ *
+ * @minItems 1
+ * @maxItems 1000
+ */
+export type KernelParameterVector = [number, ...number[]];
 
 /**
  * Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's `kernel/build` output without any path, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor
@@ -171,7 +178,7 @@ export interface KernelBuildPartsInput {
    * The workers the host granted at dispatch: kernel.build_workers, capped by the parts and by the server-wide bound (FR-018, FR-067)
    */
   workers: number;
-  font?: KernelFileRef;
+  font?: KernelFileRef1;
 }
 /**
  * One part to build (FR-002, FR-008, FR-025, FR-026)
@@ -242,11 +249,39 @@ export interface KernelPartRequest {
    * The solid count the record declares, for the read-back (FR-025): an integer of 1 or more
    */
   expectedSolids: number;
+  /**
+   * The part's parameters by the name the model reads, as part.toml's [parameters] holds them, a long form by its value. The model's hooks get exactly these and the bound inputs, never a PARAMS default, so a hook that reads one the request lacks fails the part with parameters.missing; one that no hook reads is a parameters.unused warning (design-v8.7 §2 Parameters). Omitted, the part has none
+   */
+  parameters?: {
+    /**
+     * One parameter a model reads: a number or a vector in project units, a string of at most 256 characters, or a boolean, passed as it is
+     */
+    [k: string]: number | KernelParameterVector | string | boolean;
+  };
+  /**
+   * The part's bound inputs, by the model parameter that receives each: a staged file and its sha256. The provider reads each once, checks its sha256 and gives the model the path of a verified copy. font_path is the pinned font: it must be the stage's font, and a part gets the font only through it (design-v8.7 §2 Input bindings)
+   */
+  inputs?: {
+    [k: string]: KernelFileRef;
+  };
 }
 /**
- * The pinned font, required when a part has text; no system font is used. An unusable font is kernel.font_unusable (FR-027, FR-070)
+ * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
  */
 export interface KernelFileRef {
+  /**
+   * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+   */
+  path: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  sha256: string;
+}
+/**
+ * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
+ */
+export interface KernelFileRef1 {
   /**
    * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
    */
@@ -412,20 +447,7 @@ export interface PartGeometry {
    * A part number, as `KernelBuildPart` has it
    */
   pn: string;
-  step: KernelFileRef1;
-  glb: KernelFileRef1;
+  step: KernelFileRef;
+  glb: KernelFileRef;
   source: "built" | "reused";
-}
-/**
- * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
- */
-export interface KernelFileRef1 {
-  /**
-   * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
-   */
-  path: string;
-  /**
-   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
-   */
-  sha256: string;
 }

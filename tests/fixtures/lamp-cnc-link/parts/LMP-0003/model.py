@@ -23,7 +23,7 @@ both along Y.
 import math
 
 import cadquery as cq
-from cadmodel.safe import safe_cut, safe_fuse, safe_intersect
+from benchhand_sdk import safe_cut, safe_fuse, safe_intersect
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepClass import BRepClass_FaceClassifier

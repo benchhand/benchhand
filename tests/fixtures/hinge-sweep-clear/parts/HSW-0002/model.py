@@ -12,8 +12,6 @@ from build123d import Box, Cylinder, Part, Pos, Rot
 
 KERNEL = "build123d"
 
-PARAMS = {"pin_r": 2.0, "pin_half_length": 15.0, "lug": False}
-
 
 def _box(low: tuple, high: tuple) -> Part:
     size = [b - a for a, b in zip(low, high, strict=True)]

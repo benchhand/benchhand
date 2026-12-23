@@ -11,8 +11,6 @@ from build123d import Box, Part, Pos
 
 KERNEL = "build123d"
 
-PARAMS = {"reach": 20.0, "meet_deg": 60.0}
-
 
 def build(params: dict) -> Part:
     p = params
