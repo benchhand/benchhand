@@ -177,8 +177,9 @@ def test_jobs_that_share_an_identity_are_judged_separately_after_a_restart(proje
 
 
 def test_the_service_names_no_process_type() -> None:
-    source = Path(service_module.__file__).read_text()
-    assert "SupervisedProcess" not in source
+    folder = Path(service_module.__file__).parent
+    for name in ("service", "service_journal", "service_lifecycle", "service_reads", "specs", "kept_output"):
+        assert "SupervisedProcess" not in (folder / f"{name}.py").read_text(), name
 
 
 class TerminateFails(SyntheticWork):
