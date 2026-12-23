@@ -552,10 +552,10 @@ disposition = "keep"
 reason = "release tooling"
 
 [[module]]
-path = "tests/test_release_sheet_flatmat.py"
+path = "tests/test_release_providers.py"
 disposition = "keep"
-bead = "M3.24"
-reason = "new v8 test module: a stamped candidate installed outside the checkout builds sheet-flatmat from its wheel folder and unfolds sheet-bracket"
+bead = "bhn-mlgww"
+reason = "new v8 test module: a stamped candidate installed outside the checkout builds sheet-flatmat, solver-calculix and topopt-scikit from its wheel folder and each answers a call (M3.24, bhn-mlgww)"
 
 [[module]]
 path = "tests/test_release_gate.py"
