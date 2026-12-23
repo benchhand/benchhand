@@ -93,15 +93,18 @@ def test_a_cancel_just_as_the_work_returns_is_request_cancelled_never_the_stop(t
 def test_a_cancel_during_the_bend_order_search_ends_flatmats_search_before_it_returns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The search of this part runs about 15 s. The cancel comes 0.5 s in; the search must end by the cancel, which
-    shows as the spy seeing an exception leave ``plan_bends`` and no plan come back."""
+    """The search of this part runs about 15 s. The cancel comes once the search has started, which the spy signals
+    with an event, not a timer; the search must end by the cancel, which shows as the spy seeing an exception leave
+    ``plan_bends`` and no plan come back."""
     step = write_step(folded(SLOW_SEARCH), tmp_path / "zigzag.step")
     pattern = flatmat.unfold_step(str(step), k=0.44)
     ctx, flag = context(tmp_path)
     outcomes: list[str] = []
+    searching = threading.Event()
     real = flatmat.dfm.plan_bends
 
     def spy(*args: Any, **kwargs: Any) -> Any:
+        searching.set()
         try:
             plan = real(*args, **kwargs)
         except BaseException as stopped:
@@ -111,13 +114,14 @@ def test_a_cancel_during_the_bend_order_search_ends_flatmats_search_before_it_re
         return plan
 
     monkeypatch.setattr(flatmat.dfm, "plan_bends", spy)
-    timer = threading.Timer(0.5, flag.set)
-    timer.start()
+    canceller = threading.Thread(target=lambda: searching.wait(60) and flag.set(), daemon=True)
+    canceller.start()
     try:
         with pytest.raises(RequestCancelled):
             cancellable(ctx, run_check, pattern, {"material": STEEL, "tooling": TOOLING, "sequence": True})
     finally:
-        timer.cancel()
+        searching.set()  # frees the canceller if the search never started
+        canceller.join()
     assert outcomes == ["_Stop"]
 
 
