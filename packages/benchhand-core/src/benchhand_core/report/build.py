@@ -15,13 +15,16 @@ equipment, placed or not.
 Each load case of a made part is expected (§2 Expected set), so each one gets an entry: its solver report when one
 exists, and the matched result of ``fea.strength`` and ``fea.stiffness`` on it. A case with no solver report is still
 listed, and its solve reads "not assessed". Each case has its own pair on ``<PN>/<case>``, and no other subject's
-result is read for it. Any part the roll-up names without a revision, a load-case id a part holds twice, an expected
-FEA pair with no matched result, a solver report of no expected case or two of one, or any file that doesn't load,
-refuses the report."""
+result is read for it. Each matched ``joint_sweep`` result is listed as the report's sweep of its joint side, or of its
+fixed joint, in the order the build matched them, which is the record's joint order; a result whose subject is no
+joint of the record refuses the report. Only when the record has no joint is the result on ``project`` the placeholder
+of the listed check; a fixed joint named ``project`` keeps its joint. Any part the roll-up names without a revision, a
+load-case id a part holds twice, an expected FEA pair with no matched result, a solver report of no expected case or
+two of one, or any file that doesn't load, refuses the report."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,13 +39,17 @@ from benchhand_contracts.models.report.report_schema import (
     ReportIdentity,
     ReportSourcing,
     ReportSupply,
+    ReportSweep,
+    ReportSweepSide,
 )
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.manifest_schema import PartRevision
 
-from benchhand_core.checks.expected import load_case_subject, made_parts
+from benchhand_core.checks.expected import PROJECT, SWEEP_SIDES, load_case_subject, made_parts
 from benchhand_core.kernel.scene import BomLine, Built
+from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.checks.designation import designation_problem
+from benchhand_core.project.checks.loaded import RECORD_MISSING
 from benchhand_core.project.identity import Identity, Known, read_identity
 from benchhand_core.project.load import load_part
 from benchhand_core.project.settings import load_project_settings
@@ -53,6 +60,7 @@ FORMAT = "benchhand.report/1"
 SAFETY = "safety not assessed"
 STRENGTH = "fea.strength"
 STIFFNESS = "fea.stiffness"
+JOINT_SWEEP = "joint_sweep"
 
 
 class ReportRefusedError(ValueError):
@@ -100,6 +108,7 @@ def build_report(
                 _furnished(pn, part) for pn, part in parts.items() if part.supply is PartSupply.existing
             ],
             "analyses": _analyses(parts, outcome.checks, outcome.analyses),
+            "sweeps": _sweeps(root, outcome.checks),
         }
     )
 
@@ -145,6 +154,38 @@ def _cases(parts: Mapping[str, PartFile]) -> list[tuple[str, str]]:
             seen.add((pn, case.id))
             cases.append((pn, case.id))
     return cases
+
+
+def _sweeps(root: Path, checks: Iterable[CheckResult]) -> list[ReportSweep]:
+    swept = [each for each in checks if each.check == JOINT_SWEEP]
+    if not swept:
+        return []
+    joints = _joint_ids(root)
+    return [_sweep(each, joints) for each in swept]
+
+
+def _joint_ids(root: Path) -> set[str]:
+    """The ids of the record's joints, read from its assembly. A project with no assembly file has none."""
+    loaded = load_assembly(root)
+    if loaded.model is not None:
+        return set(loaded.model.joint or {})
+    if [finding.code for finding in loaded.findings] == [RECORD_MISSING]:
+        return set()
+    raise ReportRefusedError("the assembly doesn't load, so no report is built", loaded.findings)
+
+
+def _sweep(result: CheckResult, joints: Collection[str]) -> ReportSweep:
+    """The sweep entry of a matched ``joint_sweep`` result: its subject is ``<joint>/<side>`` or a fixed joint's id.
+    ``project`` is the placeholder of the listed check only while the record has no joint: a joint of that id is a
+    joint like any other."""
+    joint, _, side = result.subject.partition("/")
+    if not joints and result.subject == PROJECT:
+        return ReportSweep(result=result)
+    if joint not in joints or (side and side not in SWEEP_SIDES):
+        raise ReportRefusedError(
+            f"{result.subject} is no joint or side of one, so the sweep can't be reported"
+        )
+    return ReportSweep(joint=joint, side=ReportSweepSide(side) if side else None, result=result)
 
 
 def _matched(results: Mapping[tuple[str, str], CheckResult], check: str, subject: str) -> CheckResult:

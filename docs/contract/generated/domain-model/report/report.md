@@ -22,6 +22,8 @@ Relationships in diagram 1:
 | ReportAnalysisCase | association via `strength` | check-result (process/check-result) | 1 |
 | ReportAnalysisCase | association via `stiffness` | check-result (process/check-result) | 1 |
 | report | composition via `analyses` | ReportAnalysisCase | 0..* |
+| ReportSweep | association via `result` | check-result (process/check-result) | 1 |
+| report | composition via `sweeps` | ReportSweep | 0..* |
 
 Types of other contracts, drawn as stubs: [`process/check-result`](../process/check-result.md), [`project/part`](../project/part.md), [`solver/analysis`](../solver/analysis.md).
 
@@ -38,6 +40,7 @@ Types of other contracts, drawn as stubs: [`process/check-result`](../process/ch
 | `bom` | `ReportBomRow[]` | yes | The BOM roll-up: one row per part number that ships, by part number |
 | `furnished` | `ReportFurnishedPart[]` | yes | Every existing part of the version, placed or not, by part number: customer-furnished, never supplied, and its ranges authored and never checked (design-v8.7 §2, Q3 (c)). The record caps neither the parts nor their ranges, so neither does the report |
 | `analyses` | `ReportAnalysisCase[]` | yes | Each load case the build expects, one per made part and load case, by part and load case: the solve and the matched result of each FEA check (design-v8.7 §§2, 6) |
+| `sweeps` | `ReportSweep[]` | yes | The motion sweep of each joint the build expects, one entry per side of a revolute or prismatic joint and one per fixed joint, in the record's joint order: the matched result of joint_sweep on it (design-v8.7 §§2, 6). It is empty when the record has no joint to sweep |
 
 ### `ReportIdentity`
 
@@ -91,6 +94,16 @@ One load case the build expects of a made part: how its solve went, apart from t
 | `strength` | `check-result` | yes | The matched result of fea.strength on the case (design-v8.7 §2 Matching) |
 | `stiffness` | `check-result` | yes | The matched result of fea.stiffness on the case |
 
+### `ReportSweep`
+
+The matched joint_sweep result of one side of a joint, or of a fixed joint, or of the project when a flow list names joint_sweep and the record has no joint. The result's measured is the travel the sweep certified, in the joint's unit, and it is absent when none was; a requirement's verdict on it is not here
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `joint` | `string` | no | The joint's id; absent for the project's one pair |
+| `side` | `ReportSweepSide = low\|high` | no | The side of nominal: low toward the range's minimum, high toward its maximum; absent for a fixed joint and for the project's one pair |
+| `result` | `check-result` | yes |  |
+
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
@@ -99,3 +112,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 |---|---|---|
 | `ReportSupply` | `make`, `buy` | The supply of a part that ships: an existing part never does |
 | `ReportSourcing` | `made`, `orderable`, `to drawing`, `not orderable` | made: the build makes it. orderable: a bought part with an order identity. to drawing: a bought part ordered against its own drawing. not orderable: a bought part that states unresolved sourcing, or has no order identity (design-v8.7 §2, C-10) |
+| `ReportSweepSide` | `low`, `high` | The side of a joint's nominal that a sweep covers |

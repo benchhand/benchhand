@@ -20,6 +20,7 @@ CODES: Mapping[str, str] = {
     "interference.fit_boundary": "an overlap of two parts reaches the face of a fit region within the rounding of the kernel's bounds, so it can't be told inside the region and the result is unknown",
     "interference.fit_unlocalized": "two parts overlap and a fit interface that names them states no region, so the overlap can't be told from a collision and the result is unknown",
     "interference.reply_inconsistent": "the kernel's interference reply for a pair gives an overlap total that isn't the sum of its components, or a component box that is inside out, so the pair can't be judged and the result is unknown",
+    "joint.fixed": "a fixed joint has no travel to sweep, so the check registry declares joint_sweep not applicable to it and it needs no waiver",
     "limit.missing": "no source gives a check the limit it judges a figure by, such as a machine field the machine omits, so its result is unknown",
     "machine.exists": "machine.new names an id that the machine library already holds, so nothing is written",
     "machine.field_missing": "machine.new leaves out a field every machine of its process must have, so it returns the missing fields and writes nothing",
@@ -39,6 +40,10 @@ CODES: Mapping[str, str] = {
     "output.unplanned": "a process plugin returned an output for a role it didn't plan for that part, so the build doesn't write it and outputs_present fails",
     "process.result_unexpected": "a process plugin returned a result for a pair that isn't one of its own expected pairs for the part it ran on, so the result is dropped and credits nothing",
     "process.unsupported": "a made part's process has no plugin, so its process checks are unknown",
+    "sweep.clearance_unbounded": "the clearance bound of a joint's sweep reached its floor with neither a collision nor a clear bound on an interval, so its travel isn't certified and the result is unknown",
+    "sweep.collision": "a joint's sweep found an unintended overlap at a pose before the end of its range, so the side fails with the travel certified clear up to it",
+    "sweep.fit_boundary": "a joint's sweep found an overlap that reaches the face of a fit region, with no collision, so it can't be told inside the region and the result is unknown",
+    "sweep.reply_inconsistent": "the kernel's sweep reply for a joint contradicts the record's joint table, such as a unit, a travel or a pose that doesn't fit the joint, so nothing is credited and the result is unknown",
     "wall.indeterminate": "a part's wall thickness sampling is indeterminate, because a face went unsampled or fewer than 95 % of its rays hit an opposite face, so no wall limit is judged and the result is unknown until waived",
     "wall.sampled": "a part's wall thickness is only sampled, which bounds nothing between samples, so a wall check that finds no thin sample is unknown and never a pass",
 }
