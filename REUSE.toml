@@ -105,6 +105,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
+# The topopt-cantilever mesh (providers/topopt-scikit/tests/fixtures/cantilever.py writes it): a gmsh MSH file
+# whose sha256 its group map holds, so it cannot take a header.
+[[annotations]]
+path = "providers/topopt-scikit/tests/fixtures/*.msh"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "MPL-2.0"
+
 # The geometry the kernel conformance inputs name (providers/kernel/conformance/geometry/): STEP and GLB files whose
 # sha256 values the inputs hold, so they cannot take a header.
 [[annotations]]

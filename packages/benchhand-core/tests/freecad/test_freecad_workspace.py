@@ -178,6 +178,28 @@ def test_a_placeholder_pin_with_a_marker_is_refused_not_left_to_fail_at_the_hash
         uv_lock_with_workspace_wheels(builder, text, cancel=threading.Event(), checkout=REPO)
 
 
+def test_a_uv_lock_the_builder_cant_read_is_left_for_the_builder_to_refuse(tmp_path: Path) -> None:
+    """Ported from #1081: a lock that isn't a resolved set goes on as it is, with its placeholder, and nothing is
+    built, so the builder refuses it with its own reason."""
+    builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
+    text = ".\n" + SOLVER_LOCK
+    assert uv_lock_with_workspace_wheels(builder, text, cancel=threading.Event(), checkout=REPO) == text
+    assert not (tmp_path / "cache").exists()
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_a_placeholder_pin_at_another_version_than_its_members_wheel_is_refused(tmp_path: Path) -> None:
+    """Ported from #1081: the wheel built from the member must be at the version the lock pins."""
+    assert UV is not None
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    text = PYPI + f"benchhand-contracts==9.9.9 --hash=sha256:{EMPTY}\n"
+    with pytest.raises(
+        EnvironmentBuildFailure, match=r"pins benchhand-contracts 9\.9\.9, but the workspace wheel"
+    ):
+        uv_lock_with_workspace_wheels(builder, text, cancel=threading.Event(), checkout=REPO)
+
+
 @pytest.mark.wheel
 @pytest.mark.skipif(UV is None, reason="needs uv")
 def test_the_shipped_solver_lock_gets_a_direct_pin_of_each_wheel_built_from_its_member(
