@@ -49,11 +49,15 @@ class RecordWriteDecisionArguments(ContractModel):
     """
     proposed; accepted and rejected need record.approve_decision
     """
-    supersedes: list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None = None
+    supersedes: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None, Field(max_length=100)
+    ] = None
     """
     The decisions it supersedes
     """
-    affects: list[Annotated[str, StringConstraints(min_length=1)]] | None = None
+    affects: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1)]] | None, Field(max_length=100)
+    ] = None
     """
     What it affects: part numbers, requirement ids, or flow
     """

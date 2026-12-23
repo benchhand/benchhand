@@ -178,6 +178,20 @@ def test_front_matter_with_another_id_is_decision_id_changed(project: Project) -
     assert unchanged(project.folder) == before
 
 
+def test_an_update_of_a_decision_file_that_doesnt_parse_is_refused_and_its_bytes_stay(project: Project) -> None:
+    """Ported from F6's malformed decision: the file the update reads breaks its TOML."""
+    _three(project)
+    malformed = b'+++\nid = "DR-003"\ntitle = [Press-fit\n+++\nA body.\n'
+    (project.folder / PINS).write_bytes(malformed)
+    before = unchanged(project.folder)
+
+    refused = project.write(decision_id="DR-003", sha256=project.read(PINS)["sha256"], body="Mine.\n")
+
+    assert (refused["status"], codes(refused)) == ("refused", ["save.invalid"])
+    assert refused["findings"][0]["path"] == PINS
+    assert unchanged(project.folder) == before
+
+
 def test_an_update_of_an_unknown_decision_is_refused(project: Project) -> None:
     refused = project.write(decision_id="DR-003", sha256="0" * 64, body="x\n")
 

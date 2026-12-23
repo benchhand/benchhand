@@ -11,8 +11,8 @@ direction: right
   "title": "ProjectNonblankText"
   "body": "string"
   "status": "ProjectDecisionStatus = proposed|accepted|rejected"
-  "supersedes": "ProjectDecisionId[]"
-  "affects": "ProjectDecisionAffects[]"
+  "supersedes": "ProjectDecisionId[0..100]"
+  "affects": "ProjectDecisionAffects[0..100]"
   "slug": "string"
 }
 "record_write_decision__RecordWriteDecisionPayload": {

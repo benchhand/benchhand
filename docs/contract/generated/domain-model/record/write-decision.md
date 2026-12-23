@@ -24,8 +24,8 @@ Diagram 1 has no relationships.
 | `title` | `ProjectNonblankText` | no | One line, the title the slug comes from |
 | `body` | `string` | no | The decision's Markdown body, which replaces the one it has |
 | `status` | `ProjectDecisionStatus = proposed\|accepted\|rejected` | no | proposed; accepted and rejected need record.approve_decision |
-| `supersedes` | `ProjectDecisionId[]` | no | The decisions it supersedes |
-| `affects` | `ProjectDecisionAffects[]` | no | What it affects: part numbers, requirement ids, or flow |
+| `supersedes` | `ProjectDecisionId[0..100]` | no | The decisions it supersedes |
+| `affects` | `ProjectDecisionAffects[0..100]` | no | What it affects: part numbers, requirement ids, or flow |
 | `slug` | `string` | no | The file name's slug, lowercase letters and digits joined by - |
 
 ### `RecordWriteDecisionPayload`

@@ -104,6 +104,7 @@ STALE = "decision.stale"
 REFERENCE = "decision.reference"
 DUPLICATE = "decision.duplicate"
 FILE_NAME = "decision.file_name"
+RECORD_INVALID = "write.record_invalid"
 
 
 @dataclass(frozen=True)
@@ -228,7 +229,8 @@ def stored_reply(site: PlanSite, op_id: str) -> Written | None:
     if stored is not None:
         if isinstance(stored.reply, DecisionReply):
             return Written(stored.reply)
-        return None  # a retitle's plan reply: decision_rename reads it
+        message = f"op_id {op_id} already names the result of a write plan, not of this call; name a new op_id"
+        return Written(None, (error(RECORD_INVALID, DECISIONS_DIR, message),))
     pending = interrupted(site)
     if pending is not None:
         return Written(None, (pending.model_copy(update={"severity": Severity.error}),))

@@ -87,10 +87,12 @@ model RecordWriteDecisionArguments {
 
   /** The decisions it supersedes */
   @uniqueItems
+  @maxItems(100)
   supersedes?: Project.Decision.ProjectDecisionId[];
 
   /** What it affects: part numbers, requirement ids, or flow */
   @uniqueItems
+  @maxItems(100)
   affects?: Project.Decision.ProjectDecisionAffects[];
 
   /** The file name's slug, lowercase letters and digits joined by - */

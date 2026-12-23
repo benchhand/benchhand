@@ -32,11 +32,15 @@ export interface RecordWriteDecisionArguments {
   /**
    * The decisions it supersedes
    *
+   * @maxItems 100
+   *
    * Items: A decision id, DR- and three digits
    */
   supersedes?: string[];
   /**
    * What it affects: part numbers, requirement ids, or flow
+   *
+   * @maxItems 100
    *
    * Items: A part number, a requirement id, or flow
    */

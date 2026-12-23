@@ -19,8 +19,8 @@ Type: object
 | `title` | [`ProjectNonblankText`](../project/decision.md#projectnonblanktext) | no | One line, the title the slug comes from `maxLength: 500`, `not: {"pattern": "[\\n\\r]"}` |
 | `body` | string | no | The decision's Markdown body, which replaces the one it has `maxLength: 1048576` |
 | `status` | [`ProjectDecisionStatus`](../project/decision.md#projectdecisionstatus) | no | proposed; accepted and rejected need record.approve_decision |
-| `supersedes` | array of [`ProjectDecisionId`](../project/decision.md#projectdecisionid) | no | The decisions it supersedes `uniqueItems: true` |
-| `affects` | array of [`ProjectDecisionAffects`](../project/decision.md#projectdecisionaffects) | no | What it affects: part numbers, requirement ids, or flow `uniqueItems: true` |
+| `supersedes` | array of [`ProjectDecisionId`](../project/decision.md#projectdecisionid) | no | The decisions it supersedes `maxItems: 100`, `uniqueItems: true` |
+| `affects` | array of [`ProjectDecisionAffects`](../project/decision.md#projectdecisionaffects) | no | What it affects: part numbers, requirement ids, or flow `maxItems: 100`, `uniqueItems: true` |
 | `slug` | string | no | The file name's slug, lowercase letters and digits joined by - `maxLength: 100`, `pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"` |
 
 No other properties are allowed.

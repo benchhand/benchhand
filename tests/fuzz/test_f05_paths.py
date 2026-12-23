@@ -25,6 +25,7 @@ on surface ``cli``, as the user runs it: ``debug`` refuses it at dispatch, befor
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections.abc import Callable, Mapping
@@ -86,6 +87,7 @@ SEED_RESULTS: dict[str, tuple[str, str | None, Callable[[Path], Any]]] = {
         lambda project: {
             "path": SEED_PATHS["record.read"],
             "text": (project / SEED_PATHS["record.read"]).read_text(encoding="utf-8"),
+            "sha256": hashlib.sha256((project / SEED_PATHS["record.read"]).read_bytes()).hexdigest(),
         },
     ),
     "rules.compile": ("ok", "rules.compile.no_lists", lambda _project: {"bundles": []}),

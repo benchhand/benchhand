@@ -13,7 +13,7 @@ a tool behind a release flag off by default isn't offered, and a stub-list tool'
 no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``evidence`` family
 (``evidence.assess`` and ``evidence.digest``), the ``flow`` family (``flow.guide``), the ``machine`` family (``machine.edit``, ``machine.list``, ``machine.new`` and ``machine.show``), the ``project`` family
 (``project.open``), the ``recheck`` family (``recheck.verify`` and ``recheck.stamp``), the ``record`` family
-(``record.read``, ``record.validate`` and ``record.write_decision``), the ``result`` family (``result.retrieve``),
+(``record.approve_decision``, ``record.read``, ``record.validate`` and ``record.write_decision``), the ``result`` family (``result.retrieve``),
 the ``sdk`` family (``sdk.describe``) and the ``version`` family (``version.parts``, ``version.seal`` and
 ``version.verify``) run."""
 
@@ -46,11 +46,9 @@ from release_eval.tree_states import (
     Expect,
     ExpectedOutcome,
     Prepare,
-    Prepared,
     TreeDamage,
     TreeStateCell,
     damage_combinations,
-    fresh_copy,
 )
 from test_f01_tool_arguments import ENTRIES, OFF_FLAGS, STUB_BEADS, TOOLS, is_admin, seed_arguments
 
@@ -75,10 +73,13 @@ its body reads a part file, a stamp or a lock, and no damage reaches it."""
 
 # The tools whose F6 result no damage changes, with that result.
 UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
-    # record.read's seed reads design/product.yaml, and a new decision reads no part file and no stamp, so no damage
-    # reaches either.
+    # record.read's seed reads design/product.yaml, so no damage reaches it.
     "record.read": ExpectedOutcome("ok", ()),
-    "record.write_decision": ExpectedOutcome("ok", ()),
+    # The decision tools write decisions/ of a v8 project; the seed holds design/, the prototype's layout, so each
+    # ends in decision.no_project before it reads a part file, a stamp or a lock, whatever is damaged. Their damaged
+    # decision cases run on a v8 project in packages/benchhand-core/tests/project/test_decision_write.py.
+    "record.approve_decision": ExpectedOutcome("error", ("decision.no_project",)),
+    "record.write_decision": ExpectedOutcome("error", ("decision.no_project",)),
     # The F6 seed tree seals no version, so both evidence tools fail closed before they read a damaged file.
     "evidence.assess": ExpectedOutcome("error", ("evidence.version_unknown",)),
     "evidence.digest": ExpectedOutcome("error", ("evidence.version_unknown",)),
@@ -366,7 +367,7 @@ def test_only_the_flow_machine_project_recheck_record_result_sdk_and_version_fam
         "machine": ("machine.edit", "machine.list", "machine.new", "machine.show"),
         "project": ("project.open",),
         "recheck": ("recheck.stamp", "recheck.verify"),
-        "record": ("record.read", "record.validate", "record.write_decision"),
+        "record": ("record.approve_decision", "record.read", "record.validate", "record.write_decision"),
         "result": ("result.retrieve",),
         "sdk": ("sdk.describe",),
         "version": ("version.parts", "version.seal", "version.verify"),
@@ -414,52 +415,6 @@ def test_a_random_example_never_draws_damage_that_reaches_no_recheck_input(examp
     }
 
     assert {(DamageKind(item["kind"]), item["file"]) for item in example["damages"]} <= reaching
-
-
-DAMAGED_DECISION = "design/decisions/DR-003-press-fit-pivot-pins.md"
-MALFORMED_DECISION = b"---\nid: DR-003\nkind: [design\ntitle: Press-fit pivot pins\n---\nA body.\n"
-UPDATE_DAMAGED = json.dumps({"decision_id": "DR-003", "title": "Press-fit pivot pins, again"})
-
-
-def record_files(root: Path) -> dict[str, bytes]:
-    """Every file of the project but Git's and the tool's own state."""
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not {".git", ".benchhand"} & set(path.relative_to(root).parts)
-    }
-
-
-def test_an_update_of_a_malformed_decision_is_refused_and_its_bytes_stay(
-    debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f06_context: TreeContext
-) -> None:
-    """The matrix's damages never reach a decision file; this one does: the file an update reads doesn't parse. The
-    update is refused with `record.unreadable`, on that file, and not one byte of the project changes."""
-
-    def prepare(root: Path, _value: Any) -> Prepared:
-        fresh_copy(copies.work.parent, seed_project, root)
-        (root / DAMAGED_DECISION).write_bytes(MALFORMED_DECISION)
-        return Prepared((DAMAGED_DECISION,))
-
-    copies = ProjectCopies.plant(tmp_path, seed_project)
-    cell = TreeStateCell(
-        "F6/malformed_decision/record",
-        "F6",
-        {"record": ("record.write_decision",)},
-        {"record.write_decision": UPDATE_DAMAGED},
-        LIMITS,
-        debug_worker,
-        copies,
-        prepare,
-        lambda *_: ExpectedOutcome("refused", ("record.unreadable",), path=DAMAGED_DECISION),
-        f06_context.volatile,
-    )
-
-    judged = cell.check({"family": "record", "damages": []}, 1)
-
-    assert judged.failure is None, judged.detail
-    assert (copies.work / DAMAGED_DECISION).read_bytes() == MALFORMED_DECISION
-    assert record_files(copies.work) == {**record_files(seed_project), DAMAGED_DECISION: MALFORMED_DECISION}
 
 
 # The oracles catch a tool that loses data or passes a damaged record (FR-036)

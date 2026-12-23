@@ -73,13 +73,10 @@ def update_decision(call: DecisionSite, change: DecisionChange) -> Written:
 
 def _stored(call: DecisionSite, change: DecisionChange) -> Written | None:
     """A stored reply of ``op_id``, a retitle's plan reply included, or the refusal of an interrupted plan."""
-    found = stored_reply(call.site, change.op_id)
-    if found is not None:
-        return found
     stored = read_result(call.site, change.op_id)
     if isinstance(stored, ResultRecord) and isinstance(stored.reply, PlanReply):
         return plan_reply(call, stored.reply, change.decision_id)
-    return None
+    return stored_reply(call.site, change.op_id)
 
 
 def _update(call: DecisionSite, change: DecisionChange) -> Written:

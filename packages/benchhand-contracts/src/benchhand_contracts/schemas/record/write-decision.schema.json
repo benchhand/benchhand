@@ -43,6 +43,7 @@
     "supersedes": {
       "description": "The decisions it supersedes",
       "type": "array",
+      "maxItems": 100,
       "uniqueItems": true,
       "items": {
         "$ref": "../project/decision.schema.json#/$defs/ProjectDecisionId"
@@ -51,6 +52,7 @@
     "affects": {
       "description": "What it affects: part numbers, requirement ids, or flow",
       "type": "array",
+      "maxItems": 100,
       "uniqueItems": true,
       "items": {
         "$ref": "../project/decision.schema.json#/$defs/ProjectDecisionAffects"
