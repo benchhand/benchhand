@@ -20,9 +20,10 @@ Git tracks under its paths, sorted by path, each ending in a newline: what ``git
 xargs -0 sha256sum | sha256sum`` prints under ``LC_ALL=C``. The paths stand in for ``tests/freecad_compat/inputs.toml``
 until the compatibility suite lands it (``bhn-marll``); the gate job that reads the records is ``bhn-i3l0f``.
 
-The result is ``pass`` only when every step succeeded, the shipped lock matches its manifest's sha256, the platform is
-the leg's, and the JUnit report holds at least one test and no failure, error or skip: a skipped FreeCAD test is no
-evidence. Exit 0 for a pass and 1 otherwise, after the record is written and, on a runner, added to the step summary;
+The result is ``pass`` only when both steps, ``install`` and ``tests``, are given and succeeded, the shipped lock
+matches its manifest's sha256, the platform is the leg's, the JUnit report holds no failure, error or skip (a skipped
+FreeCAD test is no evidence), and each case of ``REQUIRED_CASES`` is in it and passed: the version, lookup, import and
+template checks, and the export and read-back through the host's hand-off. A green run of other tests is no evidence. Exit 0 for a pass and 1 otherwise, after the record is written and, on a runner, added to the step summary;
 2 for bad arguments.
 
 Usage: ``python tools/ci/freecad_evidence.py --version 1.1.4 --platform linux-x86_64 --junit freecad-tests.xml
@@ -70,6 +71,20 @@ SUITE_PATHS = (
     WORKFLOW,
 )
 """The suite the workflow runs: the base cases, the document export and read-back case, and the steps around them."""
+REQUIRED_STEPS = ("install", "tests")
+"""The steps a leg has to give, each ``success``: the pinned archive's install, and the tests run on it."""
+BASE_CASES = "test_base_cases_freecad"
+EXPORT_CASES = "test_document_export_freecad"
+REQUIRED_CASES = (
+    (BASE_CASES, "test_the_list_pins_an_archive_of_the_candidate_for_this_platform"),
+    (BASE_CASES, "test_the_lookup_reads_exactly_the_version_and_follows_its_status"),
+    (BASE_CASES, "test_freecad_starts_headless_and_reports_its_version"),
+    (BASE_CASES, "test_part_techdraw_and_assembly_import"),
+    (BASE_CASES, "test_the_techdraw_templates_are_there_and_a_page_loads_one"),
+    (EXPORT_CASES, "test_the_host_builds_the_shipped_lock_and_exports_a_read_back_document"),
+)
+"""The cases a pass needs, as (test module, test function): each in the JUnit report and passed. Counts alone would
+let a base-only run, or any other green tests, qualify a leg without the host's export and read-back."""
 
 
 def digest(root: Path, paths: tuple[str, ...]) -> str:
@@ -98,13 +113,31 @@ class TestCounts:
     skipped: int
 
 
-def junit_counts(path: Path) -> TestCounts | None:
-    """The counts of the JUnit report at ``path``, or None when there is none or it can't be read."""
+def junit_suites(path: Path) -> list[ElementTree.Element] | None:
+    """The test suites of the JUnit report at ``path``, or None when there is none or it can't be read."""
     try:
         root = ElementTree.parse(path).getroot()  # noqa: S314 - the report this job's pytest wrote
     except (OSError, ElementTree.ParseError):
         return None
-    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+    return [root] if root.tag == "testsuite" else root.findall("testsuite")
+
+
+def junit_cases(suites: list[ElementTree.Element]) -> dict[tuple[str, str], str]:
+    """The outcome, ``passed`` or the first problem found (``failed``, ``errored``, ``skipped``), of each case in
+    ``suites``, by (test module, test function). A module is the last dotted part of the case's class name."""
+    problems = {"failure": "failed", "error": "errored", "skipped": "skipped"}
+    found: dict[tuple[str, str], str] = {}
+    for case in (each for suite in suites for each in suite.iter("testcase")):
+        module = case.get("classname", "").rsplit(".", 1)[-1]
+        outcome = next((problems[child.tag] for child in case if child.tag in problems), "passed")
+        key = (module, case.get("name", ""))
+        if found.get(key, "passed") == "passed":
+            found[key] = outcome
+    return found
+
+
+def junit_counts(suites: list[ElementTree.Element]) -> TestCounts:
+    """The counts of ``suites``, summed."""
 
     def total(name: str) -> int:
         return sum(int(suite.get(name, "0")) for suite in suites)
@@ -138,22 +171,37 @@ def this_platform() -> str | None:
     return None if found is None else found.value
 
 
+def case_problems(cases: dict[tuple[str, str], str]) -> list[str]:
+    """Each of ``REQUIRED_CASES`` that is missing from ``cases`` or didn't pass."""
+    return [
+        f"the required case {module}::{name} {cases.get((module, name), 'is not in the report')}"
+        for module, name in REQUIRED_CASES
+        if cases.get((module, name)) != "passed"
+    ]
+
+
 def reasons(
-    steps: dict[str, str], counts: TestCounts | None, *, platform: str, archive: str | None, root: Path
+    steps: dict[str, str],
+    suites: list[ElementTree.Element] | None,
+    *,
+    platform: str,
+    archive: str | None,
+    root: Path,
 ) -> list[str]:
     """Each reason the leg isn't a pass; none for a pass."""
-    found = [
+    found = [f"the step {name} was not given" for name in REQUIRED_STEPS if name not in steps]
+    found += [
         f"the step {name} gave {outcome}" for name, outcome in sorted(steps.items()) if outcome != "success"
     ]
-    if not steps:
-        found.append("no step outcome was given")
-    if counts is None:
+    if suites is None:
         found.append("the tests wrote no JUnit report")
-    elif counts.total == 0 or counts.failures or counts.errors or counts.skipped:
+    elif (counts := junit_counts(suites)).total == 0 or counts.failures or counts.errors or counts.skipped:
         found.append(
             f"the tests ran {counts.total} with {counts.failures} failed, {counts.errors} errors and "
             f"{counts.skipped} skipped; a pass needs at least one, all passed and none skipped"
         )
+    if suites is not None:
+        found += case_problems(junit_cases(suites))
     if (problem := lock_problem(root)) is not None:
         found.append(problem)
     if archive is None:
@@ -166,9 +214,10 @@ def reasons(
 def record(args: argparse.Namespace, root: Path = ROOT) -> dict[str, object]:
     """The evidence record of this leg."""
     steps = dict(step.split("=", 1) for step in args.step)
-    counts = junit_counts(args.junit)
+    suites = junit_suites(args.junit)
+    counts = None if suites is None else junit_counts(suites)
     archive = archive_sha256(args.version, args.platform)
-    failed = reasons(steps, counts, platform=args.platform, archive=archive, root=root)
+    failed = reasons(steps, suites, platform=args.platform, archive=archive, root=root)
     server, repository, run = (
         os.environ.get(name) for name in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")
     )

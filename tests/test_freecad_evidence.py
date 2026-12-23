@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """A qualification leg's evidence record (spec 015, FR-049, FR-055; ``tools/ci/freecad_evidence.py``): its key, and
-that only a leg whose steps all succeeded and whose tests all ran and passed is a pass."""
+that only a leg with both steps successful and every required case in its report, passed, is a pass."""
 
 from __future__ import annotations
 
@@ -20,8 +20,29 @@ from benchhand_core.freecad.versions import downloads, shipped
 ROOT = Path(__file__).resolve().parents[1]
 GIT = shutil.which("git")
 pytestmark = pytest.mark.skipif(GIT is None, reason="needs git")
-PASSED = '<testsuites><testsuite tests="5" failures="0" errors="0" skipped="0"/></testsuites>'
-SKIPPED = '<testsuites><testsuite tests="5" failures="0" errors="0" skipped="5"/></testsuites>'
+EXPORT = "test_the_host_builds_the_shipped_lock_and_exports_a_read_back_document"
+
+
+def report(
+    cases: list[tuple[str, str]], *, skipped: tuple[str, ...] = (), failed: tuple[str, ...] = ()
+) -> str:
+    """A pytest JUnit report of ``cases`` (test module, test function), as pytest writes class names."""
+    body = "".join(
+        f'<testcase classname="providers.freecad.tests.{module}" name="{name}">'
+        + ("<skipped/>" if name in skipped else "<failure/>" if name in failed else "")
+        + "</testcase>"
+        for module, name in cases
+    )
+    count = len(cases)
+    return (
+        f'<testsuites><testsuite tests="{count}" failures="{len(failed)}" errors="0" skipped="{len(skipped)}">'
+        f"{body}</testsuite></testsuites>"
+    )
+
+
+REQUIRED = list(freecad_evidence.REQUIRED_CASES)
+PASSED = report(REQUIRED)
+SKIPPED = report(REQUIRED, skipped=tuple(name for _, name in REQUIRED[:5]))
 
 
 def repository(root: Path, files: dict[str, bytes]) -> Path:
@@ -86,14 +107,15 @@ def test_a_leg_whose_steps_succeeded_and_whose_tests_all_passed_is_a_pass_keyed_
         "lockSha256": hashlib.sha256(lock).hexdigest(),
         "suiteRevision": freecad_evidence.digest(ROOT, freecad_evidence.SUITE_PATHS),
     }
-    assert evidence["tests"] == {"total": 5, "failures": 0, "errors": 0, "skipped": 0}
+    assert evidence["tests"] == {"total": 6, "failures": 0, "errors": 0, "skipped": 0}
 
 
 def test_skipped_tests_are_no_evidence(tmp_path: Path) -> None:
     code, evidence = run(tmp_path, SKIPPED, "install=success", "tests=success")
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
-        "the tests ran 5 with 0 failed, 0 errors and 5 skipped; a pass needs at least one, all passed and none skipped"
+        "the tests ran 6 with 0 failed, 0 errors and 5 skipped; a pass needs at least one, all passed and none skipped",
+        *(f"the required case {module}::{name} skipped" for module, name in REQUIRED[:5]),
     ]
 
 
@@ -106,3 +128,48 @@ def test_a_failed_install_and_no_junit_report_fail_the_leg(tmp_path: Path) -> No
         "the tests wrote no JUnit report",
     ]
     assert evidence["tests"] is None
+
+
+def test_the_required_cases_are_the_version_base_checks_and_the_host_export_and_read_back() -> None:
+    assert [name for _, name in REQUIRED] == [
+        "test_the_list_pins_an_archive_of_the_candidate_for_this_platform",
+        "test_the_lookup_reads_exactly_the_version_and_follows_its_status",
+        "test_freecad_starts_headless_and_reports_its_version",
+        "test_part_techdraw_and_assembly_import",
+        "test_the_techdraw_templates_are_there_and_a_page_loads_one",
+        EXPORT,
+    ]
+
+
+def test_a_missing_install_outcome_fails_the_leg(tmp_path: Path) -> None:
+    code, evidence = run(tmp_path, PASSED, "tests=success")
+    assert (code, evidence["result"]) == (1, "fail")
+    assert evidence["reasons"] == ["the step install was not given"]
+
+
+def test_no_step_outcome_fails_the_leg_for_each_missing_step(tmp_path: Path) -> None:
+    code, evidence = run(tmp_path, PASSED)
+    assert (code, evidence["result"]) == (1, "fail")
+    assert evidence["reasons"] == ["the step install was not given", "the step tests was not given"]
+
+
+def test_a_green_run_without_the_host_export_and_read_back_fails_the_leg(tmp_path: Path) -> None:
+    base_only = report([case for case in REQUIRED if case[1] != EXPORT])
+    code, evidence = run(tmp_path, base_only, "install=success", "tests=success")
+    assert (code, evidence["result"]) == (1, "fail")
+    assert evidence["reasons"] == [
+        f"the required case test_document_export_freecad::{EXPORT} is not in the report"
+    ]
+
+
+def test_a_green_run_of_other_tests_fails_the_leg_for_every_required_case(tmp_path: Path) -> None:
+    other = report([("test_other", "test_one")] * 5)
+    code, evidence = run(tmp_path, other, "install=success", "tests=success")
+    assert (code, evidence["result"]) == (1, "fail")
+    assert len(evidence["reasons"]) == len(REQUIRED)  # type: ignore[arg-type]
+
+
+def test_a_required_case_that_failed_fails_the_leg(tmp_path: Path) -> None:
+    code, evidence = run(tmp_path, report(REQUIRED, failed=(EXPORT,)), "install=success", "tests=success")
+    assert (code, evidence["result"]) == (1, "fail")
+    assert f"the required case test_document_export_freecad::{EXPORT} failed" in evidence["reasons"]  # type: ignore[operator]

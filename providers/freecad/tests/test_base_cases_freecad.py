@@ -77,6 +77,8 @@ def real_freecadcmd() -> Path | None:
     return Path(named).resolve() if printed.startswith(f"FreeCAD {VERSION}") else None
 
 
+ALLOWED_STATUSES = ("candidate", "supported")
+"""The statuses the version may have while it is qualified: the commit that promotes it runs these cases too."""
 FREECADCMD = real_freecadcmd()
 pytestmark = [
     pytest.mark.wheel,
@@ -126,25 +128,34 @@ def this_host(tmp_path: Path) -> Host:
 
 
 def test_the_list_pins_an_archive_of_the_candidate_for_this_platform() -> None:
+    """The archive pin is the same before and after promotion; only the status moves from ``candidate`` to
+    ``supported``, on the commit whose legs qualify it."""
     entry = shipped().find(VERSION)
     platform = Host.current().platform
     assert entry is not None and platform is not None
-    assert entry.status.value == "candidate"
+    assert entry.status.value in ALLOWED_STATUSES
     assert download_for(entry, platform) is not None
 
 
-def test_the_lookup_reads_exactly_the_version_and_selects_it_only_as_unlisted(tmp_path: Path) -> None:
-    """FR-009, FR-054: the candidate is refused without ``--allow-unsupported``, and selected as unlisted with it, so
-    no verdict under it passes until it is promoted."""
+def test_the_lookup_reads_exactly_the_version_and_follows_its_status(tmp_path: Path) -> None:
+    """FR-009, FR-054: under ``candidate`` the lookup refuses without ``--allow-unsupported`` and selects as unlisted
+    with it, so no verdict under it passes; under ``supported`` it selects the version either way, as supported."""
+    entry = shipped().find(VERSION)
+    assert entry is not None
     host = this_host(tmp_path)
-    refused = lookup(host)
+    plain = lookup(host)
     allowed = lookup(host, allow_unsupported=True)
 
-    assert isinstance(refused, Refused)
-    assert refused.candidate.version == VERSION
     assert isinstance(allowed, Selected)
     assert allowed.version == VERSION
-    assert allowed.status.value == "unlisted"
+    if entry.status.value == "candidate":
+        assert isinstance(plain, Refused)
+        assert plain.candidate.version == VERSION
+        assert allowed.status.value == "unlisted"
+    else:
+        assert isinstance(plain, Selected)
+        assert plain.version == VERSION
+        assert plain.status.value == allowed.status.value == "supported"
 
 
 def test_freecad_starts_headless_and_reports_its_version(cases: dict[str, Any]) -> None:
