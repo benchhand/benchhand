@@ -337,6 +337,8 @@ def described(violation: ContractViolation) -> str:
         message = violation.message
     elif keyword in _UNDECLARED_KEYWORDS:
         message = "the object holds a property its contract doesn't declare"
+        if violation.unexpected:
+            message = f"{message}: {', '.join(violation.unexpected)}"
     else:
         message = "the value doesn't match the field's rule"
     if violation.quote is not None:

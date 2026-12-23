@@ -20,6 +20,8 @@ Relationships in diagram 1:
 | part | composition via `parameters` | PartParameterRange | 0..* |
 | PartHints | association via `fdm` | FdmHints (process/fdm) | 0..1 |
 | part | composition via `hints` | PartHints | 0..1 |
+| LoadCase | composition via `forces` | LoadCaseForce | 1..64 |
+| part | composition via `load_case` | LoadCase | 0..* |
 
 Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md).
 
@@ -49,6 +51,7 @@ Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md).
 | `parameters` | `PartParameter by key` | no | The build parameters, by the name the model reads; TOML is authoritative (design-v8.3 §2) |
 | `inputs` | `PartInputName by key` | no | The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml |
 | `hints` | `PartHints` | no |  |
+| `load_case` | `LoadCase[]` | no | The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis) |
 
 ### `PartSourcing`
 
@@ -99,6 +102,26 @@ The part's process hints, one table per process plugin and typed by it. A table 
 |---|---|---|---|
 | `fdm` | `FdmHints` | no |  |
 | `[key]` | `object` | no |  |
+
+### `LoadCase`
+
+One static load case of a part: the faces held in every direction, and the forces on others. It is solved alone, in the part's own frame, with no contact (design-v8.7 §6 Static analysis). The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `LoadCaseId` | yes |  |
+| `fixed` | `LoadCaseFeature[1..64]` | yes | The features whose faces are held in every direction. At least one: a part with nothing held has no solution |
+| `forces` | `LoadCaseForce[1..64]` | yes | The forces, each spread evenly over the faces of its feature. At least one |
+| `exclude_mm` | `number` | no | The size in mm of the zone round a held or loaded face that stress is not judged in, because a fully held face gives a singularity at its edge. Omitted, the solver's default of 5 mm (design-v8.7 §6 Convergence) |
+
+### `LoadCaseForce`
+
+A total force on the faces of one feature: n is [x, y, z] in newtons, in the part's frame
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `feature` | `LoadCaseFeature` | yes |  |
+| `n` | `ProjectVec3` | yes |  |
 
 ## Enums
 

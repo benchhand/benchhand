@@ -236,11 +236,23 @@ Relationships in diagram 12:
 | CadAppUnfoldOutput | composition via `bends` | CadAppUnfoldBend | 0..* |
 | CadAppUnfoldOutput | composition via `warnings` | CadAppUnfoldWarning | 0..* |
 
-### 13. `HookResultBase`
+### 13. `SolverDensityInput`
 
-![Diagram 13 of provider/protocol, HookResultBase: the table below lists its relationships](protocol/hookresultbase.svg)
+![Diagram 13 of provider/protocol, SolverDensityInput: the table below lists its relationships](protocol/solverdensityinput.svg)
 
 Relationships in diagram 13:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| SolverDensityInput | composition via `material` | SolverElasticMaterial | 1 |
+| SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
+| SolverDensityInput | composition via `cases` | SolverDensityCase | 1..16 |
+
+### 14. `HookResultBase`
+
+![Diagram 14 of provider/protocol, HookResultBase: the table below lists its relationships](protocol/hookresultbase.svg)
+
+Relationships in diagram 14:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -257,11 +269,11 @@ Relationships in diagram 13:
 | KernelExportOutput | composition via `files` | KernelExportOutput.files | 0..10000 |
 | KernelExportOutput | composition via `checks` | KernelExportOutput.checks | 0..10000 |
 
-### 14. `KernelMassPropsOutput`
+### 15. `KernelMassPropsOutput`
 
-![Diagram 14 of provider/protocol, KernelMassPropsOutput: the table below lists its relationships](protocol/kernelmasspropsoutput.svg)
+![Diagram 15 of provider/protocol, KernelMassPropsOutput: the table below lists its relationships](protocol/kernelmasspropsoutput.svg)
 
-Relationships in diagram 14:
+Relationships in diagram 15:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -272,13 +284,25 @@ Relationships in diagram 14:
 | KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
 | CadAppDocumentObject | composition via `properties` | CadAppDocumentProperties | 1 |
 | CadAppDocumentExportOutput | composition via `objects` | CadAppDocumentObject | 0..100000 |
+| SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..64 |
+| SolverMeshOutput | composition via `groups` | SolverGroupCount | 1..64 |
+
+### 16. `SolverGroupMap`
+
+![Diagram 16 of provider/protocol, SolverGroupMap: the table below lists its relationships](protocol/solvergroupmap.svg)
+
+Relationships in diagram 16:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| SolverGroupMap | composition via `groups` | SolverGroup | 1..64 |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
 
-### 15. `ProgressParams`
+### 17. `PartGeometry`
 
-![Diagram 15 of provider/protocol, ProgressParams: the table below lists its relationships](protocol/progressparams.svg)
+![Diagram 17 of provider/protocol, PartGeometry: the table below lists its relationships](protocol/partgeometry.svg)
 
-Relationships in diagram 15:
+Relationships in diagram 17:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -1312,9 +1336,62 @@ What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6
 | `bends` | `CadAppUnfoldBend[]` | yes | One row per bend, in flatmat's order. |
 | `warnings` | `CadAppUnfoldWarning[]` | yes |  |
 
-### `Artifact`
+### `SolverDensityInput`
 
 In diagram 13.
+
+What a `solver/density` request carries in `input`: the core's own verified copy of a mesh and its group map, the material, one or more load cases in terms of the map's groups, and the run's targets. The provider returns a density field and never a solid or a check result. The host checks `input` against this definition before it sends the request, and refuses a `field` that isn't a plain path beneath the request's `outDir`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `mesh` | `AbsPath` | yes | The core's copy of the mesh |
+| `meshSha256` | `Sha256` | yes | The digest of that copy, which the group map's `meshSha256` must equal |
+| `groupMap` | `AbsPath` | yes | The core's copy of the group map |
+| `material` | `SolverElasticMaterial` | yes |  |
+| `cases` | `SolverDensityCase[1..16]` | yes | The load cases to optimise for. More than the provider supports is `topopt.cases_unsupported` |
+| `keep` | `SolverGroupId[0..64]` | yes | The groups whose elements stay solid at density 1 |
+| `volumeFraction` | `number` | yes | The share of the design space's volume the field may keep, above 0 and up to 1 |
+| `filterRadiusMm` | `number` | yes | The density filter's radius in mm |
+| `maxIterations` | `integer` | yes | The iteration limit, at most 200 |
+| `field` | `AbsPath` | yes | Where the provider writes the density field, a VTU file with one value per element, under `outDir`. Its artifact role is `density-field` |
+
+### `SolverElasticMaterial`
+
+In diagram 13.
+
+The isotropic, linear elastic data of the design space, from the part's material
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `eMpa` | `number` | yes | Young's modulus in MPa |
+| `nu` | `number` | yes | Poisson's ratio, from 0 up to but not including 0.5 |
+
+### `SolverDensityCase`
+
+In diagram 13.
+
+One load case in terms of the group map: the groups held, and a force on each loaded group, in N and in the part's frame
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | yes | The load case's id in the part's `[[load_case]]` tables |
+| `held` | `SolverGroupId[0..64]` | yes | At least one group, or the case has no support (`topopt.no_support`) |
+| `loads` | `SolverDensityLoad[1..64]` | yes |  |
+
+### `SolverDensityLoad`
+
+In diagram 13.
+
+A total force on one group of nodes, spread evenly over them
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `group` | `SolverGroupId` | yes |  |
+| `forceN` | `SolverVec3` | yes |  |
+
+### `Artifact`
+
+In diagram 14.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1326,7 +1403,7 @@ In diagram 13.
 
 ### `HookResultBase`
 
-In diagram 13.
+In diagram 14.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1337,7 +1414,7 @@ In diagram 13.
 
 ### `Coverage`
 
-In diagram 13.
+In diagram 14.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1346,7 +1423,7 @@ In diagram 13.
 
 ### `InitializeParams`
 
-In diagram 13.
+In diagram 14.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1359,7 +1436,7 @@ In diagram 13.
 
 ### `InitializeParams.host`
 
-In diagram 13.
+In diagram 14.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1368,7 +1445,7 @@ In diagram 13.
 
 ### `InitializeParams.capabilities`
 
-In diagram 13.
+In diagram 14.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1377,7 +1454,7 @@ In diagram 13.
 
 ### `KernelExportInput`
 
-In diagram 13.
+In diagram 14.
 
 What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
 
@@ -1390,7 +1467,7 @@ What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): th
 
 ### `KernelExportInput.parts`
 
-In diagram 13.
+In diagram 14.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1400,7 +1477,7 @@ In diagram 13.
 
 ### `KernelExportInput.outputs`
 
-In diagram 13.
+In diagram 14.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1410,7 +1487,7 @@ In diagram 13.
 
 ### `KernelExportOutput`
 
-In diagram 13.
+In diagram 14.
 
 What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, and each mesh check (FR-033)
 
@@ -1422,7 +1499,7 @@ What a `kernel/export` result carries in `output`: each file at its destination,
 
 ### `KernelExportOutput.files`
 
-In diagram 13.
+In diagram 14.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1434,7 +1511,7 @@ In diagram 13.
 
 ### `KernelExportOutput.checks`
 
-In diagram 13.
+In diagram 14.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1446,7 +1523,7 @@ In diagram 13.
 
 ### `KernelMassPropsOutput`
 
-In diagram 14.
+In diagram 15.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1456,7 +1533,7 @@ In diagram 14.
 
 ### `KernelMassPropsOutput.values`
 
-In diagram 14.
+In diagram 15.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1464,7 +1541,7 @@ In diagram 14.
 
 ### `KernelMassPropsOutput.values.parts`
 
-In diagram 14.
+In diagram 15.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1475,7 +1552,7 @@ In diagram 14.
 
 ### `CadAppDocumentProperties`
 
-In diagram 14.
+In diagram 15.
 
 The properties of a read-back object that the readback reports
 
@@ -1485,7 +1562,7 @@ The properties of a read-back object that the readback reports
 
 ### `CadAppDocumentObject`
 
-In diagram 14.
+In diagram 15.
 
 One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties
 
@@ -1498,7 +1575,7 @@ One object of the read-back document: its Label, its type, the Label of the obje
 
 ### `CadAppDocumentExportOutput`
 
-In diagram 14.
+In diagram 15.
 
 What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job read it back from the saved file. FreeCAD's own origin features of an App::Part, which it makes with the part, are left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role `document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the provider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.
 
@@ -1509,7 +1586,7 @@ What a `cad-app/document-export` result carries in `output`: the document's obje
 
 ### `KernelPartDiagnostics`
 
-In diagram 14.
+In diagram 15.
 
 What one part's build says of itself, apart from the file it wrote: its part number, its status, the time it took, a failure and its location, and the kernel's warnings. A provider's KernelPartResult adds the record's path to it, and a build child job's result (kernel/build-jobs) states it without any path (FR-003, FR-060)
 
@@ -1523,7 +1600,7 @@ What one part's build says of itself, apart from the file it wrote: its part num
 
 ### `KernelPartDiagnostics.error`
 
-In diagram 14.
+In diagram 15.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1532,9 +1609,88 @@ In diagram 14.
 | `file` | `string` | no | The file, relative to the project root |
 | `line` | `integer` | no |  |
 
+### `SolverMeshInput`
+
+In diagram 15.
+
+What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The host checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap` that isn't a plain path beneath the request's `outDir`. A feature that resolves to no face is a `fail` with no `output`, as `fea.feature_unknown`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `step` | `AbsPath` | yes | The design space's solid, as a STEP |
+| `features` | `AbsPath` | yes | The part's `features.json`, which resolves each feature id to faces |
+| `sizeMm` | `number` | yes | The target element size in mm |
+| `order` | `integer` | yes | The element order: 1 for linear tetrahedra, 2 for second-order ones |
+| `groups` | `SolverGroupRequest[1..64]` | yes | The groups to mark, one per feature and role. At least one |
+| `mesh` | `AbsPath` | yes | Where the provider writes the mesh, as a gmsh MSH 4.1 ASCII file, under `outDir`. Its artifact role is `mesh` |
+| `groupMap` | `AbsPath` | yes | Where the provider writes the group map, a `SolverGroupMap` as JSON, under `outDir`. Its artifact role is `group-map` |
+
+### `SolverGroupRequest`
+
+In diagram 15.
+
+One group to mark: the faces of one feature, under an id the core chose
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `SolverGroupId` | yes |  |
+| `role` | `SolverGroupRole = held\|loaded\|keep` | yes |  |
+| `feature` | `SolverFeatureId` | yes |  |
+
+### `SolverMeshOutput`
+
+In diagram 15.
+
+What a `solver/mesh` result carries in `output`. The counts let the core refuse a group that holds no node, as `fea.load_unapplied`, before it reads the group map.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `gmshVersion` | `string` | yes | The gmsh version that wrote the mesh |
+| `order` | `integer` | yes |  |
+| `nodes` | `integer` | yes | The nodes of the mesh |
+| `elements` | `integer` | yes | The volume elements of the mesh |
+| `groups` | `SolverGroupCount[1..64]` | yes | One count per requested group, in the request's order |
+
+### `SolverGroupCount`
+
+In diagram 15.
+
+How many nodes and volume elements one group holds
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `SolverGroupId` | yes |  |
+| `nodes` | `integer` | yes |  |
+| `elements` | `integer` | yes |  |
+
+### `SolverGroupMap`
+
+In diagram 16.
+
+The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: which nodes and volume elements belong to each group. The core checks it against the mesh and passes its own copy to `solver/density`. `topopt-scikit` refuses a request with `invalid-params` when a group id of the request isn't in the map, when a node or element id of the map isn't in the mesh, or when the mesh's digest isn't `meshSha256`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `meshSha256` | `Sha256` | yes | The digest of the mesh file the map belongs to |
+| `groups` | `SolverGroup[1..64]` | yes |  |
+
+### `SolverGroup`
+
+In diagram 16.
+
+One group: the nodes on its faces, and the volume elements that own a face of it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `SolverGroupId` | yes |  |
+| `role` | `SolverGroupRole = held\|loaded\|keep` | yes |  |
+| `feature` | `SolverFeatureId` | yes |  |
+| `nodes` | `SolverMeshId[]` | yes |  |
+| `elements` | `SolverMeshId[]` | yes |  |
+
 ### `CliRunInput`
 
-In diagram 14.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1543,7 +1699,7 @@ In diagram 14.
 
 ### `CliRunParams`
 
-In diagram 14.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1553,7 +1709,7 @@ In diagram 14.
 
 ### `HookParamsBase`
 
-In diagram 14.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1563,7 +1719,7 @@ In diagram 14.
 
 ### `CancelParams`
 
-In diagram 14.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1571,7 +1727,7 @@ In diagram 14.
 
 ### `ProgressParams`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1582,7 +1738,7 @@ In diagram 15.
 
 ### `LogParams`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1592,7 +1748,7 @@ In diagram 15.
 
 ### `KernelBuildPart`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1605,7 +1761,7 @@ In diagram 15.
 
 ### `KernelBuildPartResult`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1616,7 +1772,7 @@ In diagram 15.
 
 ### `CadAppUnfoldInput`
 
-In diagram 15.
+In diagram 16.
 
 What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold (CAD-libraries D-44, amended 2026-12-16). The host checks `input` against this definition before it sends the request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.
 
@@ -1627,9 +1783,25 @@ What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part 
 | `dxf` | `AbsPath` | yes | Where the provider writes the flat pattern's DXF, under `outDir`. Its artifact role is `dxf`. |
 | `flatStep` | `AbsPath` | no | Where the provider writes a flat STEP, extruded from the pattern's outline and holes, under `outDir`. Its artifact role is `flat-step`. Without it, no flat STEP is made. |
 
+### `SolverDensityOutput`
+
+In diagram 16.
+
+What a `solver/density` result carries in `output`. A converged run has no code. A run that reached the iteration limit has `topopt.not_converged` and its field. A refusal has `topopt.no_support` or `topopt.cases_unsupported` and no run figures, and no field is written. The host holds one rule the schema can't, because it joins `output` with the artifacts: a run with figures lists a verified artifact at the input's `field` with role `density-field`. The record beside the field, with the version, the part, the load cases and the keep set, is the core's.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `converged` | `boolean` | yes | The run stopped on its criteria: the largest density change under 0.01 and the compliance change under 0.1 % |
+| `code` | `SolverDensityCode = topopt.not_converged\|topopt.no_support\|topopt.cases_unsupported` | no |  |
+| `iterations` | `integer` | no | The iterations run |
+| `compliance` | `number[0..200]` | no | The compliance at each iteration |
+| `achievedVolumeFraction` | `number` | no | The share of the design space's volume the field keeps, from 0 to 1 |
+| `elements` | `integer` | no | The values in the field, one per volume element of the mesh |
+| `libraryVersion` | `string` | yes | The scikit-topt version that ran |
+
 ### `PartGeometry`
 
-In diagram 15.
+In diagram 17.
 
 A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only
 
@@ -1653,6 +1825,8 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `KernelStrictBooleanStatus` | `pass`, `fail`, `not_run` | OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check |
 | `KernelWallThicknessStatus` | `sampled`, `indeterminate` | Whether a part's sampled thickness is a measurement: sampled when every face of the part belongs to a valid closed solid and has a sample point, and at least 95 % of the rays hit an opposite face; indeterminate otherwise. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14) |
 | `KernelRefusalCode` | `kernel.query_invalid`, `kernel.input_missing`, `kernel.input_unreadable`, `kernel.input_too_large`, `kernel.geometry_mismatch` | The code of an inspection the provider refused |
-| `Method` | `initialize`, `initialized`, `shutdown`, `exit`, `$/cancelRequest`, `$/progress`, `$/log`, `kernel/build`, `kernel/export`, `kernel/inspect`, `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold`, `cad-app/document-export`, `solver/solve`, `collision/check`, `collision/sweep`, `renderer/render`, `renderer/snapshot`, `viewer/show`, `viewer/compare`, `viewer/capture`, `process-check/check`, `store/put`, `store/get`, `store/list`, `policy/evaluate`, `cli/run` |  |
+| `SolverGroupRole` | `held`, `loaded`, `keep` | What a group of faces is for. held: fixed in every direction. loaded: carries a force. keep: stays solid in the topology run |
+| `SolverDensityCode` | `topopt.not_converged`, `topopt.no_support`, `topopt.cases_unsupported` | The code of a run that isn't a plain converged run. `topopt.not_converged` keeps its field. The other two are refusals before any iteration |
+| `Method` | `initialize`, `initialized`, `shutdown`, `exit`, `$/cancelRequest`, `$/progress`, `$/log`, `kernel/build`, `kernel/export`, `kernel/inspect`, `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold`, `cad-app/document-export`, `solver/solve`, `solver/mesh`, `solver/density`, `collision/check`, `collision/sweep`, `renderer/render`, `renderer/snapshot`, `viewer/show`, `viewer/compare`, `viewer/capture`, `process-check/check`, `store/put`, `store/get`, `store/list`, `policy/evaluate`, `cli/run` |  |
 | `ErrorObject.data.code` | `parse-error`, `invalid-request`, `method-not-found`, `invalid-params`, `internal-error`, `protocol-version-unsupported`, `required-feature-missing`, `not-initialized`, `message-too-large`, `request-cancelled`, `input-unsupported`, `external-missing` |  |
 | `KernelQueryInvalidOutput.operation` | `measure`, `section`, `mass_props`, `interference`, `inspect`, `wall_thickness`, `step_query`, `diff` |  |

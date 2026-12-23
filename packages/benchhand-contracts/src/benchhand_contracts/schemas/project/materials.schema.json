@@ -4,7 +4,7 @@
   "title": "MaterialsFile",
   "description": "Provisional: materials.toml, the project's materials by id. A part's material names one of these or a built-in of its process plugin. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "propertyNames": {
     "$ref": "shared.schema.json#/$defs/ProjectMaterialId"
@@ -27,6 +27,11 @@
             90
           ],
           "enclosure": "none"
+        },
+        "mechanical": {
+          "e_mpa": 2000,
+          "nu": 0.35,
+          "strength_mpa": 40
         }
       }
     }
@@ -50,6 +55,10 @@
         },
         "fdm": {
           "$ref": "../process/fdm.schema.json#/$defs/FdmMaterial"
+        },
+        "mechanical": {
+          "description": "The elastic data of static analysis, the `[<id>.mechanical]` sub-table (design-v8.7 §6 Static analysis)",
+          "$ref": "#/$defs/MaterialMechanical"
         }
       },
       "required": [
@@ -59,6 +68,36 @@
       "additionalProperties": {
         "type": "object"
       }
+    },
+    "MaterialMechanical": {
+      "description": "The isotropic, linear elastic data of a material for static analysis. Every field is optional: a field a load case needs and the table lacks gives `unknown` with `fea.material_missing`, which is a check result, not a schema refusal. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "e_mpa": {
+          "description": "Young's modulus in MPa",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "nu": {
+          "description": "Poisson's ratio, from 0 up to but not including 0.5. A value of 0.5 or more makes the solid incompressible and the stiffness matrix singular",
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMaximum": 0.5
+        },
+        "strength_mpa": {
+          "description": "The strength in MPa the safety factor is judged against: the user's figure for the part as printed, not a datasheet value for the filament",
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "examples": [
+        {
+          "e_mpa": 2000,
+          "nu": 0.35,
+          "strength_mpa": 40
+        }
+      ]
     }
   }
 }

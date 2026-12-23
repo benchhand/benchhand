@@ -105,6 +105,7 @@ def _stated(violation: ContractViolation) -> ContractViolation:
         violation.schema_id, violation.pointer, violation.schema_path, rule, violation.missing
     )
     stated.quote = violation.quote
+    stated.unexpected = violation.unexpected
     return stated
 
 

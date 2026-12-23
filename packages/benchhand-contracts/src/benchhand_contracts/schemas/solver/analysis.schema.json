@@ -1,0 +1,473 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/solver/analysis.schema.json",
+  "title": "AnalysisReport",
+  "description": "Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "part",
+    "load_case",
+    "label",
+    "status",
+    "levels",
+    "zone"
+  ],
+  "properties": {
+    "part": {
+      "description": "The part the load case belongs to",
+      "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+    },
+    "load_case": {
+      "description": "The load case's id in the part's `[[load_case]]` tables; with the part it names the checks' subject",
+      "$ref": "../project/part.schema.json#/$defs/LoadCaseId"
+    },
+    "label": {
+      "description": "What the model is, shown next to every value (design-v8.7 §6, C-31)",
+      "const": "homogeneous solid model; infill and orientation not modelled"
+    },
+    "status": {
+      "$ref": "#/$defs/AnalysisStatus"
+    },
+    "code": {
+      "description": "Why the analysis isn't converged: required for any status but converged, and refused for converged",
+      "$ref": "#/$defs/AnalysisCode"
+    },
+    "levels": {
+      "description": "The values at each mesh size, coarsest first, at most five. The finest level's values are the reported ones",
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "$ref": "#/$defs/AnalysisLevel"
+      }
+    },
+    "convergence": {
+      "description": "The change between the last two levels. Present once two levels have run",
+      "$ref": "#/$defs/AnalysisChange"
+    },
+    "zone": {
+      "$ref": "#/$defs/AnalysisZone"
+    },
+    "loads": {
+      "description": "One check for each force of the load case, against the authored force",
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/AnalysisLoadCheck"
+      }
+    },
+    "reaction_n": {
+      "description": "The sum of the reaction forces at the held faces in N, which a solve that kept its loads balances against the applied total",
+      "$ref": "../project/shared.schema.json#/$defs/ProjectVec3"
+    },
+    "eligibility": {
+      "$ref": "#/$defs/StrengthEligibility"
+    },
+    "displacement_mm": {
+      "description": "The largest displacement of the finest level in mm: the measured value of `fea.stiffness`",
+      "type": "number",
+      "minimum": 0
+    },
+    "safety_factor": {
+      "description": "The material's strength over the largest von Mises stress outside the exclusion zone: the measured value of `fea.strength`. A ratio, so its unit is dimensionless",
+      "type": "number",
+      "exclusiveMinimum": 0
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "converged"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "displacement_mm",
+          "loads",
+          "reaction_n"
+        ],
+        "properties": {
+          "levels": {
+            "minItems": 2
+          },
+          "loads": {
+            "minItems": 1
+          }
+        },
+        "not": {
+          "required": [
+            "code"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "code"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "displacement_mm"
+              ]
+            },
+            {
+              "required": [
+                "safety_factor"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "dependentSchemas": {
+    "safety_factor": {
+      "required": [
+        "eligibility"
+      ],
+      "properties": {
+        "eligibility": {
+          "properties": {
+            "eligible": {
+              "const": true
+            }
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "part": "BEAM-0001",
+      "load_case": "tip",
+      "label": "homogeneous solid model; infill and orientation not modelled",
+      "status": "converged",
+      "levels": [
+        {
+          "level": 1,
+          "size_mm": 7.2,
+          "nodes": 1180,
+          "max_displacement_mm": 1.335,
+          "max_von_mises_mpa": 6.03,
+          "nodes_outside_zone": 410
+        },
+        {
+          "level": 2,
+          "size_mm": 4.8,
+          "nodes": 3920,
+          "max_displacement_mm": 1.36,
+          "max_von_mises_mpa": 6.1,
+          "nodes_outside_zone": 1630
+        }
+      ],
+      "convergence": {
+        "displacement_pct": 1.8,
+        "stress_pct": 1.1
+      },
+      "zone": {
+        "exclude_mm": 5,
+        "features": [
+          "fixed_end",
+          "load_end"
+        ]
+      },
+      "loads": [
+        {
+          "feature": "load_end",
+          "applied_n": [
+            0,
+            0,
+            -10
+          ],
+          "resultant_n": [
+            0,
+            0,
+            -10
+          ]
+        }
+      ],
+      "reaction_n": [
+        0,
+        0,
+        10
+      ],
+      "eligibility": {
+        "eligible": true,
+        "kept_fraction": 0.42
+      },
+      "displacement_mm": 1.36,
+      "safety_factor": 6.5
+    },
+    {
+      "part": "BEAM-0001",
+      "load_case": "tip",
+      "label": "homogeneous solid model; infill and orientation not modelled",
+      "status": "not_converged",
+      "code": "fea.not_converged",
+      "levels": [
+        {
+          "level": 1,
+          "size_mm": 7.2,
+          "nodes": 1180,
+          "max_displacement_mm": 1.31,
+          "max_von_mises_mpa": 5.9,
+          "nodes_outside_zone": 410
+        }
+      ],
+      "zone": {
+        "exclude_mm": 5,
+        "features": [
+          "fixed_end",
+          "load_end"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "AnalysisStatus": {
+      "description": "converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out. failed: a mesh, a solver run, a bound or a check of the loads stopped it",
+      "enum": [
+        "converged",
+        "not_converged",
+        "failed"
+      ]
+    },
+    "AnalysisCode": {
+      "description": "The finding code of a report that isn't converged. `fea.material_missing` and `fea.solver_missing` aren't here: they come before any solve, so no report exists",
+      "enum": [
+        "fea.not_converged",
+        "fea.mesh_failed",
+        "fea.solver_failed",
+        "fea.timeout",
+        "fea.feature_unknown",
+        "fea.load_unapplied",
+        "fea.load_mismatch"
+      ]
+    },
+    "AnalysisLevel": {
+      "description": "One mesh level of a load case",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "size_mm",
+        "nodes",
+        "max_displacement_mm",
+        "max_von_mises_mpa",
+        "nodes_outside_zone"
+      ],
+      "properties": {
+        "level": {
+          "description": "1 for the coarsest mesh",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "size_mm": {
+          "description": "The target element size in mm: the bounding box's diagonal over 20 at level 1, then the last size over 1.5",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "nodes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_displacement_mm": {
+          "description": "The largest displacement in mm",
+          "type": "number",
+          "minimum": 0
+        },
+        "max_von_mises_mpa": {
+          "description": "The largest von Mises stress in MPa, over the nodes outside the exclusion zone only",
+          "type": "number",
+          "minimum": 0
+        },
+        "nodes_outside_zone": {
+          "description": "The nodes outside the exclusion zone, which the stress was taken over",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "examples": [
+        {
+          "level": 1,
+          "size_mm": 7.2,
+          "nodes": 1180,
+          "max_displacement_mm": 1.31,
+          "max_von_mises_mpa": 5.9,
+          "nodes_outside_zone": 410
+        }
+      ]
+    },
+    "AnalysisChange": {
+      "description": "How much each tracked value changed between the last two levels, in percent of the later one",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "displacement_pct",
+        "stress_pct"
+      ],
+      "properties": {
+        "displacement_pct": {
+          "type": "number",
+          "minimum": 0
+        },
+        "stress_pct": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "examples": [
+        {
+          "displacement_pct": 1.8,
+          "stress_pct": 1.1
+        }
+      ]
+    },
+    "AnalysisZone": {
+      "description": "The zone round the held and loaded faces that the stress isn't judged in. Its size stays the same in mm across levels",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "exclude_mm",
+        "features"
+      ],
+      "properties": {
+        "exclude_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "features": {
+          "description": "The held and loaded features the zone surrounds",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "$ref": "../project/part.schema.json#/$defs/LoadCaseFeature"
+          }
+        }
+      },
+      "examples": [
+        {
+          "exclude_mm": 5,
+          "features": [
+            "fixed_end",
+            "load_end"
+          ]
+        }
+      ]
+    },
+    "AnalysisLoadCheck": {
+      "description": "One force against what the mesh took of it: the authored force and the resultant over the nodes of its feature's faces, both in N",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "feature",
+        "applied_n",
+        "resultant_n"
+      ],
+      "properties": {
+        "feature": {
+          "$ref": "../project/part.schema.json#/$defs/LoadCaseFeature"
+        },
+        "applied_n": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectVec3"
+        },
+        "resultant_n": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectVec3"
+        }
+      },
+      "examples": [
+        {
+          "feature": "load_end",
+          "applied_n": [
+            0,
+            0,
+            -10
+          ],
+          "resultant_n": [
+            0,
+            0,
+            -10
+          ]
+        }
+      ]
+    },
+    "StrengthEligibility": {
+      "description": "Whether the converged stress counts as strength evidence. The assessed region is the part outside the exclusion zone. When it isn't eligible, the report says why and holds no safety factor, and the stiffness is unaffected. An eligible stress keeps at least 10 % of the nodes (design-v8.7 C-06)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "eligible",
+        "kept_fraction"
+      ],
+      "properties": {
+        "eligible": {
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge",
+          "$ref": "#/$defs/StrengthIneligibleReason"
+        },
+        "kept_fraction": {
+          "description": "The share of the nodes outside the zone, from 0 to 1",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "eligible": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kept_fraction": {
+                "minimum": 0.1
+              }
+            },
+            "not": {
+              "required": [
+                "reason"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "reason"
+            ]
+          }
+        }
+      ],
+      "examples": [
+        {
+          "eligible": true,
+          "kept_fraction": 0.42
+        },
+        {
+          "eligible": false,
+          "reason": "region_small",
+          "kept_fraction": 0.04
+        }
+      ]
+    },
+    "StrengthIneligibleReason": {
+      "enum": [
+        "region_empty",
+        "region_small",
+        "peak_at_zone_edge"
+      ]
+    }
+  }
+}

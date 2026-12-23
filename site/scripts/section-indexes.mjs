@@ -35,6 +35,7 @@ const AREAS = [
   { dir: "env", title: "Environment", intro: "The arguments and results of `benchhand doctor` and `benchhand setup`: the machine's prerequisites, and the plan that installs what is missing." },
   { dir: "rules", title: "Rules", intro: "The arguments and result of `benchhand rules compile`, which compiles rule lists into their bundles." },
   { dir: "selection", title: "Selection", intro: "The arguments and payload of `selection.assess`, the read-only assessment of a project's manufacturing selection." },
+  { dir: "solver", title: "Solver", intro: "The report of one static analysis: the values per mesh level, the exclusion zone, the load checks and the measured values of a converged solve." },
   { dir: "recheck", title: "Recheck", intro: "The arguments and payloads of `recheck.stamp` and `recheck.verify`: the stamp that binds a gate decision to its evidence, and the verdict that checks it against the tree." },
   { dir: "validation", title: "Validation", intro: "The arguments and payload of `record.validate`, `evidence.assess` and `evidence.digest`: the record's validation, a sealed version's evidence assessment and its acceptance digest." },
   { dir: "process", title: "Process", intro: "What the process plugins contribute: one check's result on one subject, and the FDM process's machine, material and part hints." },

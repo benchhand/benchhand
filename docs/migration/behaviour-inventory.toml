@@ -1762,6 +1762,11 @@ disposition = "keep"
 reason = "Ajv helper for the contract tests"
 
 [[module]]
+path = "tests/test_analysis_record.py"
+disposition = "keep"
+reason = "new v8 test module: the analysis record (load cases, mechanical data, the solver report and the topology handoff) against design-v8.7 §6"
+
+[[module]]
 path = "tests/test_annotations_contract.py"
 disposition = "retire"
 reason = "annotations.schema.json has no v8 entity (§2)"

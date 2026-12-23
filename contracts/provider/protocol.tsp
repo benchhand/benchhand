@@ -1438,6 +1438,325 @@ union SolverSolveResult {
   HookResultBase,
 }
 
+union SolverMeshParams {
+  HookParamsBase,
+}
+
+union SolverMeshResult {
+  HookResultBase,
+}
+
+union SolverDensityParams {
+  HookParamsBase,
+}
+
+union SolverDensityResult {
+  HookResultBase,
+}
+
+// ---- The topology handoff: `solver/mesh` and `solver/density` (design-v8.7 §6 Topology optimisation; C-25) --
+// `solver-calculix` serves `solver/mesh`: it meshes a design space with gmsh, as for a solve, with the held,
+// loaded and kept faces as physical groups, and writes no deck and runs no solve. The core checks the mesh and
+// the group map, and keeps its own copy of both. `topopt-scikit` serves `solver/density`: it takes that copy,
+// never the mesh the first provider wrote, and returns a density field. Neither provider calls the other. The
+// definitions below are what each request carries in `input` and each result in `output`, so the change is
+// additive. Both hooks are in the `solver` kind; the manifest of each provider names its own hook id.
+
+/** A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag */
+@minValue(1)
+@maxValue(2147483647)
+scalar SolverGroupId extends integer;
+
+/** A node or an element of the mesh, by the id the mesh file gives it */
+@minValue(1)
+@maxValue(9007199254740991)
+scalar SolverMeshId extends integer;
+
+/** A feature id of the part's `features.json`, as a load case names it */
+@pattern("^[a-z][a-z0-9_]*$")
+@maxLength(64)
+scalar SolverFeatureId extends string;
+
+/** What a group of faces is for. held: fixed in every direction. loaded: carries a force. keep: stays solid in the topology run */
+union SolverGroupRole {
+  "held",
+  "loaded",
+  "keep",
+}
+
+/** A vector [x, y, z] */
+@minItems(3)
+@maxItems(3)
+model SolverVec3 is float64[];
+
+/**
+ * What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The
+ * host checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap`
+ * that isn't a plain path beneath the request's `outDir`. A feature that resolves to no face is a `fail` with no
+ * `output`, as `fea.feature_unknown`.
+ */
+model SolverMeshInput {
+  /** The design space's solid, as a STEP */
+  step: AbsPath;
+
+  /** The part's `features.json`, which resolves each feature id to faces */
+  features: AbsPath;
+
+  /** The target element size in mm */
+  @minValueExclusive(0)
+  sizeMm: float64;
+
+  /** The element order: 1 for linear tetrahedra, 2 for second-order ones */
+  @minValue(1)
+  @maxValue(2)
+  order: integer;
+
+  /** The groups to mark, one per feature and role. At least one */
+  @minItems(1)
+  @maxItems(64)
+  groups: SolverGroupRequest[];
+
+  /** Where the provider writes the mesh, as a gmsh MSH 4.1 ASCII file, under `outDir`. Its artifact role is `mesh` */
+  mesh: AbsPath;
+
+  /** Where the provider writes the group map, a `SolverGroupMap` as JSON, under `outDir`. Its artifact role is `group-map` */
+  groupMap: AbsPath;
+}
+
+/** One group to mark: the faces of one feature, under an id the core chose */
+model SolverGroupRequest {
+  id: SolverGroupId;
+  role: SolverGroupRole;
+  feature: SolverFeatureId;
+}
+
+/**
+ * What a `solver/mesh` result carries in `output`. The counts let the core refuse a group that holds no node,
+ * as `fea.load_unapplied`, before it reads the group map.
+ */
+model SolverMeshOutput {
+  /** The gmsh version that wrote the mesh */
+  @minLength(1)
+  @maxLength(32)
+  gmshVersion: string;
+
+  @minValue(1)
+  @maxValue(2)
+  order: integer;
+
+  /** The nodes of the mesh */
+  @minValue(1)
+  nodes: integer;
+
+  /** The volume elements of the mesh */
+  @minValue(1)
+  elements: integer;
+
+  /** One count per requested group, in the request's order */
+  @minItems(1)
+  @maxItems(64)
+  groups: SolverGroupCount[];
+}
+
+/** How many nodes and volume elements one group holds */
+model SolverGroupCount {
+  id: SolverGroupId;
+
+  @minValue(0)
+  nodes: integer;
+
+  @minValue(0)
+  elements: integer;
+}
+
+/**
+ * The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: which nodes and volume elements
+ * belong to each group. The core checks it against the mesh and passes its own copy to `solver/density`.
+ * `topopt-scikit` refuses a request with `invalid-params` when a group id of the request isn't in the map, when
+ * a node or element id of the map isn't in the mesh, or when the mesh's digest isn't `meshSha256`.
+ */
+model SolverGroupMap {
+  /** The digest of the mesh file the map belongs to */
+  meshSha256: Sha256;
+
+  @minItems(1)
+  @maxItems(64)
+  groups: SolverGroup[];
+}
+
+/** One group: the nodes on its faces, and the volume elements that own a face of it */
+model SolverGroup {
+  id: SolverGroupId;
+  role: SolverGroupRole;
+  feature: SolverFeatureId;
+
+  @uniqueItems
+  nodes: SolverMeshId[];
+
+  @uniqueItems
+  elements: SolverMeshId[];
+}
+
+/**
+ * What a `solver/density` request carries in `input`: the core's own verified copy of a mesh and its group map,
+ * the material, one or more load cases in terms of the map's groups, and the run's targets. The provider
+ * returns a density field and never a solid or a check result. The host checks `input` against this definition
+ * before it sends the request, and refuses a `field` that isn't a plain path beneath the request's `outDir`.
+ */
+model SolverDensityInput {
+  /** The core's copy of the mesh */
+  mesh: AbsPath;
+
+  /** The digest of that copy, which the group map's `meshSha256` must equal */
+  meshSha256: Sha256;
+
+  /** The core's copy of the group map */
+  groupMap: AbsPath;
+
+  material: SolverElasticMaterial;
+
+  /** The load cases to optimise for. More than the provider supports is `topopt.cases_unsupported` */
+  @minItems(1)
+  @maxItems(16)
+  cases: SolverDensityCase[];
+
+  /** The groups whose elements stay solid at density 1 */
+  @maxItems(64)
+  keep: SolverGroupId[];
+
+  /** The share of the design space's volume the field may keep, above 0 and up to 1 */
+  @minValueExclusive(0)
+  @maxValue(1)
+  volumeFraction: float64;
+
+  /** The density filter's radius in mm */
+  @minValueExclusive(0)
+  filterRadiusMm: float64;
+
+  /** The iteration limit, at most 200 */
+  @minValue(1)
+  @maxValue(200)
+  maxIterations: integer;
+
+  /** Where the provider writes the density field, a VTU file with one value per element, under `outDir`. Its artifact role is `density-field` */
+  field: AbsPath;
+}
+
+/** The isotropic, linear elastic data of the design space, from the part's material */
+model SolverElasticMaterial {
+  /** Young's modulus in MPa */
+  @minValueExclusive(0)
+  eMpa: float64;
+
+  /** Poisson's ratio, from 0 up to but not including 0.5 */
+  @minValue(0)
+  @maxValueExclusive(0.5)
+  nu: float64;
+}
+
+/** One load case in terms of the group map: the groups held, and a force on each loaded group, in N and in the part's frame */
+model SolverDensityCase {
+  /** The load case's id in the part's `[[load_case]]` tables */
+  @pattern("^[a-z][a-z0-9_-]*$")
+  @maxLength(64)
+  id: string;
+
+  /** At least one group, or the case has no support (`topopt.no_support`) */
+  @maxItems(64)
+  held: SolverGroupId[];
+
+  @minItems(1)
+  @maxItems(64)
+  loads: SolverDensityLoad[];
+}
+
+/** A total force on one group of nodes, spread evenly over them */
+model SolverDensityLoad {
+  group: SolverGroupId;
+  forceN: SolverVec3;
+}
+
+/** The code of a run that isn't a plain converged run. `topopt.not_converged` keeps its field. The other two are refusals before any iteration */
+union SolverDensityCode {
+  "topopt.not_converged",
+  "topopt.no_support",
+  "topopt.cases_unsupported",
+}
+
+/**
+ * What a `solver/density` result carries in `output`. A converged run has no code. A run that reached the
+ * iteration limit has `topopt.not_converged` and its field. A refusal has `topopt.no_support` or
+ * `topopt.cases_unsupported` and no run figures, and no field is written. The host holds one rule the schema
+ * can't, because it joins `output` with the artifacts: a run with figures lists a verified artifact at the
+ * input's `field` with role `density-field`. The record beside the field, with the version, the part, the load
+ * cases and the keep set, is the core's.
+ */
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{
+        properties: #{
+          code: #{ `enum`: #["topopt.no_support", "topopt.cases_unsupported"] },
+        },
+        required: #["code"],
+      },
+      then: #{
+        not: #{
+          anyOf: #[
+            #{ required: #["iterations"] },
+            #{ required: #["compliance"] },
+            #{ required: #["achievedVolumeFraction"] },
+            #{ required: #["elements"] }
+          ],
+        },
+      },
+      `else`: #{
+        required: #[
+          "iterations",
+          "compliance",
+          "achievedVolumeFraction",
+          "elements"
+        ],
+      },
+    },
+    #{
+      `if`: #{ properties: #{ converged: #{ `const`: true } } },
+      then: #{ not: #{ required: #["code"] } },
+      `else`: #{ required: #["code"] },
+    }
+  ]
+)
+model SolverDensityOutput {
+  /** The run stopped on its criteria: the largest density change under 0.01 and the compliance change under 0.1 % */
+  converged: boolean;
+
+  code?: SolverDensityCode;
+
+  /** The iterations run */
+  @minValue(0)
+  @maxValue(200)
+  iterations?: integer;
+
+  /** The compliance at each iteration */
+  @maxItems(200)
+  compliance?: float64[];
+
+  /** The share of the design space's volume the field keeps, from 0 to 1 */
+  @minValue(0)
+  @maxValue(1)
+  achievedVolumeFraction?: float64;
+
+  /** The values in the field, one per volume element of the mesh */
+  @minValue(1)
+  elements?: integer;
+
+  /** The scikit-topt version that ran */
+  @minLength(1)
+  @maxLength(32)
+  libraryVersion: string;
+}
+
 union CollisionCheckParams {
   HookParamsBase,
 }
@@ -1567,6 +1886,8 @@ union Method {
   "cad-app/unfold",
   "cad-app/document-export",
   "solver/solve",
+  "solver/mesh",
+  "solver/density",
   "collision/check",
   "collision/sweep",
   "renderer/render",
@@ -3156,6 +3477,111 @@ union ErrorCodes {
     ],
     warnings: #[],
   }
+);
+
+@@example(SolverGroupRequest, #{ id: 1, role: "held", feature: "fixed_end" });
+
+@@example(
+  SolverMeshInput,
+  #{
+    step: "/work/beam/out/BEAM-0001.step",
+    features: "/work/beam/out/BEAM-0001.features.json",
+    sizeMm: 2.5,
+    order: 1,
+    groups: #[
+      #{ id: 1, role: "held", feature: "fixed_end" },
+      #{ id: 2, role: "loaded", feature: "load_end" }
+    ],
+    mesh: "/work/beam/out/BEAM-0001.msh",
+    groupMap: "/work/beam/out/BEAM-0001.groups.json",
+  }
+);
+
+@@example(SolverGroupCount, #{ id: 1, nodes: 25, elements: 32 });
+
+@@example(
+  SolverMeshOutput,
+  #{
+    gmshVersion: "4.13.1",
+    order: 1,
+    nodes: 5605,
+    elements: 25200,
+    groups: #[
+      #{ id: 1, nodes: 25, elements: 32 },
+      #{ id: 2, nodes: 25, elements: 32 }
+    ],
+  }
+);
+
+@@example(
+  SolverGroup,
+  #{
+    id: 1,
+    role: "held",
+    feature: "fixed_end",
+    nodes: #[1, 2, 3],
+    elements: #[1, 2],
+  }
+);
+
+@@example(
+  SolverGroupMap,
+  #{
+    meshSha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    groups: #[
+      #{
+        id: 1,
+        role: "held",
+        feature: "fixed_end",
+        nodes: #[1, 2, 3],
+        elements: #[1, 2],
+      }
+    ],
+  }
+);
+
+@@example(SolverElasticMaterial, #{ eMpa: 2000, nu: 0.35 });
+
+@@example(SolverDensityLoad, #{ group: 2, forceN: #[0, 0, -10] });
+
+@@example(
+  SolverDensityCase,
+  #{ id: "tip", held: #[1], loads: #[#{ group: 2, forceN: #[0, 0, -10] }] }
+);
+
+@@example(
+  SolverDensityInput,
+  #{
+    mesh: "/work/beam/cache/topopt/mesh.msh",
+    meshSha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    groupMap: "/work/beam/cache/topopt/groups.json",
+    material: #{ eMpa: 2000, nu: 0.35 },
+    cases: #[
+      #{ id: "tip", held: #[1], loads: #[#{ group: 2, forceN: #[0, 0, -10] }] }
+    ],
+    keep: #[],
+    volumeFraction: 0.4,
+    filterRadiusMm: 3,
+    maxIterations: 200,
+    field: "/work/beam/out/density.vtu",
+  }
+);
+
+@@example(
+  SolverDensityOutput,
+  #{
+    converged: true,
+    iterations: 87,
+    compliance: #[412.5, 301.2, 288.9],
+    achievedVolumeFraction: 0.4,
+    elements: 25200,
+    libraryVersion: "0.3.15",
+  }
+);
+
+@@example(
+  SolverDensityOutput,
+  #{ converged: false, code: "topopt.no_support", libraryVersion: "0.3.15" }
 );
 
 @@example(
