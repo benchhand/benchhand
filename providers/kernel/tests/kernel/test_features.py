@@ -70,19 +70,15 @@ def features_request(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def run(
-    tmp_path: Path,
-    source: str,
-    pn: str = "TST-0001",
-    wanted: bool = True,
-    name: str = "run",
-    parameters: dict[str, Any] | None = None,
+    tmp_path: Path, source: str, pn: str = "TST-0001", wanted: bool = True, name: str = "run", **fields: Any
 ) -> tuple[Path, Result]:
+    """Build ``source`` as part ``pn``, with ``fields``, such as its ``parameters``, in its request."""
     base = tmp_path / name
     project, out, scratch = base / "project", base / "out", base / "tmp"
     for folder in (project, scratch):
         folder.mkdir(parents=True, exist_ok=True)
     with provider(project, scratch) as host:
-        request = {**part(project, out, pn, source), "parameters": parameters or {}}
+        request = {**part(project, out, pn, source), **fields}
         result = host.build(out, [features_request(request) if wanted else request])
     return out, result
 
