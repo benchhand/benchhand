@@ -5,8 +5,8 @@
 """Read the provider's own DXF back with ezdxf and compare it with the flat pattern it came from.
 
 flatmat writes the DXF and the provider hands its bytes to the host, so a writer fault would otherwise ship as a
-pass. The readback shares no code with the writer: it parses the text with ezdxf, flattens each entity to a line
-work with ezdxf's own path module, and compares that with the flat pattern's loops and bend lines with shapely.
+pass. The readback shares no code with the writer: it parses the text with ezdxf, samples each entity to a line
+work (arcs exactly, splines with ezdxf's path module), and compares that with the flat pattern's loops and bend lines with shapely.
 It looks at:
 
 - the drawing units: ``$INSUNITS`` is 4, millimetres;
@@ -86,12 +86,42 @@ def _units(doc: Drawing) -> list[Problem]:
     return [_problem("units", f"the DXF's $INSUNITS is {units}, not {MM} (millimetres)")]
 
 
+def _arc(center: Point, radius: float, start_deg: float, sweep_deg: float) -> list[Point]:
+    """Points on a circular arc from ``start_deg`` counter-clockwise through ``sweep_deg``, with a chord error of at
+    most ``FLATTEN``. ezdxf's own path module approximates an arc with Bezier curves, which are off by up to 0.03 %
+    of the radius, far over the tolerance for a hole, so arcs are sampled here."""
+    step = 2 * math.acos(max(-1.0, 1 - FLATTEN / radius)) if radius > FLATTEN else math.pi / 4
+    count = max(4, math.ceil(math.radians(sweep_deg) / max(step, 1e-6)))
+    start = math.radians(start_deg)
+    return [
+        (
+            center[0] + radius * math.cos(start + math.radians(sweep_deg) * i / count),
+            center[1] + radius * math.sin(start + math.radians(sweep_deg) * i / count),
+        )
+        for i in range(count + 1)
+    ]
+
+
+def _points(entity: DXFGraphic) -> list[Point]:
+    """One curve entity as a polyline: a line's ends, an arc or circle sampled exactly, a spline flattened."""
+    kind = entity.dxftype()
+    if kind == "LINE":
+        return [(entity.dxf.start.x, entity.dxf.start.y), (entity.dxf.end.x, entity.dxf.end.y)]
+    if kind == "CIRCLE":
+        return _arc((entity.dxf.center.x, entity.dxf.center.y), entity.dxf.radius, 0.0, 360.0)
+    if kind == "ARC":
+        sweep = (entity.dxf.end_angle - entity.dxf.start_angle) % 360.0
+        center = (entity.dxf.center.x, entity.dxf.center.y)
+        return _arc(center, entity.dxf.radius, entity.dxf.start_angle, sweep)
+    return [(v.x, v.y) for v in ezpath.make_path(entity).flattening(FLATTEN)]
+
+
 def _lines(entities: Iterable[DXFGraphic]) -> list[LineString]:
-    """The line work of the curve entities: each one flattened to a polyline."""
+    """The line work of the curve entities: each one as a polyline."""
     found = []
     for entity in entities:
         if entity.dxftype() in {"LINE", "ARC", "CIRCLE", "SPLINE"}:
-            points = [(v.x, v.y) for v in ezpath.make_path(entity).flattening(FLATTEN)]
+            points = _points(entity)
             if len(points) >= 2:
                 found.append(LineString(points))
     return found
