@@ -60,7 +60,7 @@ CONFORMANCE = {
         "access": "admin",
         "input": SETUP_ID,
         "payload": RESULT_ID,
-        "version": "0.2.0",
+        "version": "0.3.0",
         "phase": 3,
         "annotations": {"read_only": False, "destructive": False, "idempotent": True, "open_world": True},
     },

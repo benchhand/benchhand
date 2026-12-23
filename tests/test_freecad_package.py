@@ -152,7 +152,10 @@ def test_the_one_manifest_is_built_in_package_data_with_the_probe_entry_the_docu
 ):
     assert sorted(
         path.relative_to(REPO).as_posix() for path in REPO.glob("providers/**/benchhand-provider.toml")
-    ) == ["providers/sheet-flatmat/benchhand-provider.toml"]
+    ) == [
+        "providers/sheet-flatmat/benchhand-provider.toml",
+        "providers/solver-calculix/benchhand-provider.toml",
+    ]
     assert MANIFEST.relative_to(REPO).as_posix() == (
         "packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml"
     )
