@@ -27,7 +27,7 @@ export interface RecoveredSlots {
   goals_kept: KeptGoalReport[];
 }
 /**
- * One slot. plan_id and attempt name it, as .benchhand/recovered/<plan_id>/<attempt>/, and slot is its file, relative to the project folder. path, plan_kind, direction, start and start_held_by come from its slot record, a one-path write's or a write plan's, at is when that record was written. size is the slot file's size and equals_start whether its bytes are start, both null when the slot holds no file, because its rename never happened. only_copy is true when its bytes differ from start or no commit holds start: equal bytes alone don't prove that a draft or version holds them
+ * One slot. plan_id and attempt name it, as .benchhand/recovered/<plan_id>/<attempt>/, and slot is its file, relative to the project folder. path, plan_kind, direction, start and start_held_by come from its slot record, a one-path write's or a write plan's, at is when that record was written. size is the slot file's size and equals_start whether its bytes are start, both null when the slot holds no file, because its rename never happened. only_copy is true when its bytes differ from start or no commit holds start: equal bytes alone don't prove that a draft or version holds them; and when the slot holds a folder or anything else that isn't a file, which nothing benchhand hashed holds
  */
 export interface SlotReport {
   plan_id: PlanUlid;
@@ -35,9 +35,9 @@ export interface SlotReport {
   path: ReportFilePath;
   slot: ReportFilePath;
   /**
-   * The write whose plan displaced the file: a one-path write, or a multi-file plan's restore, decision retitle or flow loop back
+   * The write whose plan displaced the file: a one-path write, a multi-file plan's restore, decision retitle or flow loop back, or a named save's worktree plan
    */
-  plan_kind: "single" | "restore" | "decision.rename" | "flow.loop_back";
+  plan_kind: "single" | "restore" | "decision.rename" | "flow.loop_back" | "save";
   direction: "resume" | "abort";
   /**
    * The sha256 of a file's bytes, in lowercase hex

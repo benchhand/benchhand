@@ -2,6 +2,38 @@
 // Source: contracts/store/save-result.tsp
 
 /**
+ * What step 8 of a named save decided for the branch, the index and the worktree files. outcome integrated moved them to C; skipped left them, with the reason; checkout_not_updated saved the version and left the checkout, with the reason (design-v8.7 §12). worktree_conflicts lists each worktree-plan path whose bytes step 4 kept as the user's, and recovered each slot step 4 named as write.recovered: for integrated, where the index holds C's blob for each path, and for checkout_not_updated once step 4 ran; a skip ran no step 4 and has neither. integrated has no reason, and each other outcome has one of its own
+ */
+export type SaveDisposition = {
+  outcome: "integrated" | "skipped" | "checkout_not_updated";
+  reason:
+    | (
+        | "detached"
+        | "tag_only"
+        | "in_progress"
+        | "filtered_path"
+        | "submodule"
+        | "branch_checked_out"
+        | "index_busy"
+        | "index_too_large"
+        | "index_differs"
+        | "branch_moved"
+        | "lock_lost"
+        | "index_lock_lost"
+        | "head_moved"
+      )
+    | null;
+  /**
+   * Items: A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+   */
+  worktree_conflicts?: string[];
+  recovered?: RecoveredSlot[];
+  /**
+   * The folder of the other worktree that has the branch checked out, for the reason branch_checked_out only
+   */
+  checked_out_in?: string;
+};
+/**
  * The measured value of a finding about a measured quantity; the message still names it
  */
 export type Quantity = {
@@ -153,11 +185,17 @@ export interface SaveReply {
   suggestion: SaveSuggestion;
 }
 /**
- * What step 8 of a named save decided for the branch, the index and the worktree files. outcome integrated moved them to C; skipped left them, with the reason; checkout_not_updated saved the version and left the checkout, with the reason (design-v8.7 §12)
+ * A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder
  */
-export interface SaveDisposition {
-  outcome: "integrated" | "skipped" | "checkout_not_updated";
-  reason: ("detached" | "tag_only") | null;
+export interface RecoveredSlot {
+  /**
+   * A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+   */
+  path: string;
+  /**
+   * A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+   */
+  slot: string;
 }
 /**
  * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject

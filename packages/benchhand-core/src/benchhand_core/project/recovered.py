@@ -23,7 +23,10 @@ can hold the only copy of the file. Both refuse a ``.benchhand/recovered/`` that
 ``write.path_outside``, so neither reads nor deletes outside the project. ``clear`` holds each plan's folder open,
 with no link followed, from the listing of its names to their deletion, and deletes through that descriptor, so a
 folder swapped for a link meanwhile sends no deletion elsewhere. A goal folder that holds anything but its one kept
-file is ``recovered.goal_skipped``: listed as a warning, and left by ``clear``."""
+file is ``recovered.goal_skipped``: listed as a warning, and left by ``clear``. So is a slot that holds a folder or
+anything else that isn't a regular file, which a checkout put at a path between a write's read and its move and which
+the write couldn't put back: it is listed as the only copy, since nothing benchhand hashed holds it, with
+``recovered.slot_skipped``, and ``clear`` leaves it and its records for the user to empty."""
 
 from __future__ import annotations
 
@@ -66,9 +69,10 @@ from benchhand_core.project.slots import (
 from benchhand_core.storage.atomic import sync_fd
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
-__all__ = ["CLEAR_TARGET", "WRITE_PENDING", "Recovered", "clear_slots", "list_slots"]
+__all__ = ["CLEAR_TARGET", "SLOT_SKIPPED", "WRITE_PENDING", "Recovered", "clear_slots", "list_slots"]
 
 CLEAR_TARGET = "recovered.target_missing"
+SLOT_SKIPPED = "recovered.slot_skipped"
 WRITE_PENDING = "recovered.write_pending"
 _NONE = "none"
 
@@ -108,10 +112,25 @@ def _held(site: PlanSite, record: SlotRecord) -> bool:
     return isinstance(blob, pygit2.Blob) and hashlib.sha256(blob.data).hexdigest() == record.start
 
 
+def _holds_other(entry: Slot) -> bool:
+    """Whether the slot holds a folder or anything else that isn't a regular file."""
+    return observe(entry.file).sha256 == OTHER
+
+
+def _slot_skipped(entry: Slot) -> Finding:
+    message = (
+        f"{entry.shown} holds a folder or something else that isn't a file, which a checkout put at {entry.record.path} "
+        "while a write moved it aside; it can be the only copy of what it holds, so clear leaves it: move out what "
+        "you need, then delete it yourself"
+    )
+    return Finding(code=SLOT_SKIPPED, severity=Severity.warning, path=entry.shown, message=message)
+
+
 def _report(site: PlanSite, entry: Slot) -> SlotReport:
     record = entry.record
     measured = _measure(entry)
     equals = None if measured is None else measured[1] == record.start
+    only = _holds_other(entry) or (measured is not None and (not equals or not _held(site, record)))
     return SlotReport.model_validate(
         {
             "plan_id": entry.plan_id,
@@ -125,7 +144,7 @@ def _report(site: PlanSite, entry: Slot) -> SlotReport:
             "at": record.at,
             "size": None if measured is None else measured[0],
             "equals_start": equals,
-            "only_copy": measured is not None and (not equals or not _held(site, record)),
+            "only_copy": only,
         }
     )
 
@@ -204,7 +223,9 @@ def _pass(site: PlanSite, plan_id: str | None, layout: Layout, *, remove: bool) 
 def _read_plan(
     site: PlanSite, plan: PlanRef, plan_fd: int, found: _Found
 ) -> tuple[list[str], list[Slot], Goals] | Finding:
-    """One plan's names, slots and goals, read from its folder's descriptor, their reports added to ``found``."""
+    """One plan's names, the slots ``clear`` deletes, and its goals, read from its folder's descriptor, the reports of
+    every slot and goal added to ``found``: a slot that holds anything but a regular file is reported, skipped with
+    ``recovered.slot_skipped``, and left."""
     names = os.listdir(plan_fd)
     slots = slots_named(site.folder, plan, names)
     if isinstance(slots, Finding):
@@ -213,10 +234,12 @@ def _read_plan(
     if (pending := pending_path(site.folder, plan.plan_id, plan.layout)) is not None:
         known.append(pending)
     goals = read_goals(site.folder, plan, plan_fd, names, known)
+    other = [entry for entry in slots if _holds_other(entry)]
     found.slots.extend(_report(site, entry) for entry in slots)
     found.goals.extend(_goal_report(site, goal) for goal in goals.kept)
     found.skipped.extend(goals.skipped)
-    return names, slots, goals
+    found.skipped.extend(_slot_skipped(entry) for entry in other)
+    return names, [entry for entry in slots if entry not in other], goals
 
 
 def clear_slots(site: PlanSite, plan_id: str | None, layout: Layout = PROJECT) -> Recovered | Finding:

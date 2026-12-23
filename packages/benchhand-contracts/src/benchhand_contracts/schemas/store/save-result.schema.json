@@ -4,7 +4,7 @@
   "title": "SaveResultRecord",
   "description": "Provisional: the stored reply of a finished named save. at is when the result was written, in UTC to the second. The object is closed",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [

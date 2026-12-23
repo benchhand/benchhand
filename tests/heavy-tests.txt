@@ -277,6 +277,7 @@ packages/benchhand-core/tests/middleware/test_cut_seam.py::test_fallback_bytes_c
 packages/benchhand-core/tests/middleware/test_cut_seam.py::test_the_largest_fallback_and_the_reserve_fit_the_least_bound_the_registry_allows  # 2.4 s slowest of 1 case
 packages/benchhand-core/tests/middleware/test_cut_seam.py::test_the_largest_job_handle_fits_the_handle_budget  # 2.4 s slowest of 1 case
 packages/benchhand-core/tests/middleware/test_final_bound.py::test_the_largest_fallback_that_counts_unsaved_findings_still_fits_the_least_bound_with_the_reserve  # 2.3 s slowest of 1 case
+packages/benchhand-core/tests/project/test_branch_update.py::test_a_save_stages_a_named_source_file_an_ignore_rule_hides  # 1.6 s: a save of the whole lamp (M2.3's fixture, which INV-10 names), with its machine and save checks
 packages/benchhand-core/tests/recheck/test_stamp.py::test_a_decision_without_an_evidence_digest_refuses  # 1.0 s slowest of 1 case
 packages/benchhand-core/tests/recheck/test_stamp.py::test_a_pinned_sealed_blob_that_doesnt_read_or_isnt_the_approved_one_refuses_the_packet  # 1.2 s slowest of 3 cases
 packages/benchhand-core/tests/recheck/test_stamp.py::test_an_edit_to_the_working_tree_after_staging_changes_neither_the_stamp_nor_its_verdict  # 1.0 s slowest of 1 case

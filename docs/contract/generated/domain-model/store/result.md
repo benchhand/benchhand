@@ -19,6 +19,15 @@ Relationships in diagram 1:
 
 ## Types
 
+### `RecoveredSlot`
+
+A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | `ResultFilePath` | yes |  |
+| `slot` | `ResultFilePath` | yes |  |
+
 ### `result`
 
 | Field | Type | Required | Description |
@@ -40,12 +49,3 @@ The reply of a write plan that finished: the direction it finished in, to, the c
 | `to` | `string` | yes |  |
 | `recovered` | `RecoveredSlot[]` | yes |  |
 | `recovered_omitted` | `integer` | yes |  |
-
-### `RecoveredSlot`
-
-A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `path` | `ResultFilePath` | yes |  |
-| `slot` | `ResultFilePath` | yes |  |

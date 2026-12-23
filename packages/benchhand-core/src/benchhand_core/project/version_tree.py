@@ -18,7 +18,8 @@ steps 5 and 6; bead bhn-gp6tx.9) [C-55].
 - **The worktree plan** lists each path of ``.gitignore`` and ``.benchhand/version/**`` whose bytes C changes:
   ``expect`` is the captured ``.gitignore`` blob and H0's blob (or absent) for each generated file, ``target`` C's.
   A side with a file takes its mode as it is: the captured ``.gitignore``'s permission bits, on both sides, and an H0
-  entry's mode, 0755 when executable; an addition takes 0644 (design-v8.7 §5 Write plans).
+  entry's mode, 0755 when executable; an addition takes 0644 (design-v8.7 §5 Write plans). A submodule (a gitlink)
+  under ``.benchhand/version/`` is never a side: its commit is no blob, and step 8 skips a save that changes one.
 - **Portable names** [O]: a captured path with a character Windows refuses (``<>:"|?*\\`` or a control
   character), a segment that ends in a dot or a space, a Windows device name, or two paths that differ only in case
   are ``save.path_not_portable``. So is a path the version tree holds, or a folder along it, that differs only in
@@ -245,6 +246,8 @@ def _version_plan(
     plan: list[PlanPath] = []
     for path in sorted({*before, *generated}):
         held, target = before.get(path), generated.get(path)
+        if held is not None and held.mode == FileMode.COMMIT:
+            continue  # a submodule: its commit is no blob a plan can write, and step 8 skips such a save
         expect = None if held is None else held.id
         if expect == target and held is not None and held.mode == FileMode.BLOB:
             continue

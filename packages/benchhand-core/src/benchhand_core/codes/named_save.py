@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The finding codes of the named save: its git locks, its commit point and its settlement (design-v8.7 §§4, 5 Named
-save, 12; M2.8)."""
+save, 12; M2.8, M2.9)."""
 
 from __future__ import annotations
 
@@ -11,10 +11,14 @@ from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
     "git.branch_skipped": "the save made the version as its tag only and left the branch, the index and the worktree files as they were",
+    "git.busy": "another tool holds HEAD.lock or index.lock while an interrupted save is settled, so its record stays for the next open or mutator",
+    "git.filtered_path": "a path the save changes has a filter, text or eol attribute, or core.autocrlf is on, so the version is its tag only",
+    "git.lock_lost": "a git lock the save held no longer holds its token, so nothing more was written to git and the version is its tag only",
     "git.tag_prefix_changed": "the project's tag prefix differs from the one its versions hold, which is fixed after the first, so no version was made",
     "git.tag_prefix_conflict": "a tag under the project's tag prefix names no version of this project, so no version was made",
     "git.tag_prefix_invalid": "the tag prefix and the version make a tag name git refuses, so no version was made",
     "save.checkout_changed": "a git command rewrote the index or the files while the save captured them, so no version was made; retry once it ends",
+    "save.checkout_not_updated": "the version is saved, and the branch, the index or the files weren't updated to it, for the reason the finding names",
     "save.git_busy": "git holds HEAD.lock or index.lock in this worktree, so the save wrote nothing; retry once the git command ends",
     "save.identity_incomplete": "the git identity (the GIT_AUTHOR_* and GIT_COMMITTER_* variables, author.*, committer.* and user.* config) names a name or an email but not both, or one that is blank or unusable, so the save has no identity to sign the version with and no version was made, and it wrote nothing",
     "save.lock_left": "the save couldn't remove its own git lock or pending-save ref, so the next open or mutator removes it",
@@ -26,6 +30,7 @@ CODES: Mapping[str, str] = {
     "save.settled": "an open or a mutator finished or cleared a named save that a crash interrupted",
     "save.too_large": "the save's message or a record it writes is past the cap its reader reads, so no version was made",
     "save.version_taken": "a tag or a deleted version's tombstone holds the version's name, so no version was made",
+    "save.worktree_conflict": "a file the save writes changed meanwhile, so the user's bytes are kept and the index holds the version's",
     "save.write_failed": "an object, ref or lock of the save couldn't be written; published says whether the version tag is in place",
     "store.sync_failed": "a ref a save or its settlement wrote couldn't be synced to disk; published says whether the version tag is in place",
 }
