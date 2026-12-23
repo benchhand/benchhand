@@ -299,9 +299,8 @@ def _derive_file(collector: Collector, loads: _Loads, path: str, document: dict[
         _derive_decision(collector, path, document, loads.bodies.get(path, ""))
 
 
-_OWN = (
-    object()
-)  # what `_part_value` returns for a key that is entities of its own, so nothing stays in the part
+# What `_part_value` returns for a key whose entries are entities of their own, so nothing stays in the part.
+_OWN = object()
 
 
 def _derive_part(collector: Collector, path: str, pn: str, document: dict[str, Any]) -> None:
