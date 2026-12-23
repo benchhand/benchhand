@@ -18,7 +18,8 @@ import pytest
 import tomlkit
 from benchhand_contracts import violations
 from benchhand_core.project.assembly import load_assembly
-from benchhand_core.project.checks.operations import RULES
+from benchhand_core.project.checks.loaded import load_project
+from benchhand_core.project.checks.operations import RULES, _facts
 from benchhand_core.project.toml import parse_toml
 from benchhand_core.record.rules.steps.normalize import normalize_step
 
@@ -673,6 +674,108 @@ def test_a_sub_build_step_counts_a_part_outside_its_unit_over_the_assembly(tmp_p
 
     assert operations(twice) == [("fail", "operation.reference_ambiguous", "step")]
     assert operations(once) == []
+
+
+ARM_AND_HAND = {"arm_sub": {"title": "Arm"}, "hand_sub": {"title": "Hand"}}
+HANDS = REPEATED | {
+    "o-0004": {"pn": "LMP-0004", "parent": "arm_sub"},
+    "o-0010": {"pn": "LMP-0010", "parent": "hand_sub"},
+    "hand_a": {"sub": "hand_sub", "parent": "arm_sub"},
+    "hand_b": {"sub": "hand_sub", "parent": "arm_sub", "at": [0, 50, 0]},
+}
+"""REPEATED with the head LMP-0004 in arm_sub and hand_sub, which holds LMP-0010, placed twice in arm_sub."""
+
+
+def test_a_sub_build_join_fails_a_unit_its_unit_holds_twice(tmp_path: Path) -> None:
+    """Each arm holds hand_a and hand_b, two instances of hand_sub, so a step of arm_sub's sub-build that installs
+    hand_sub names neither, though its receiver LMP-0004 is one per arm. With hand_b gone there is one hand per
+    arm, though two in the finished assembly, and the join resolves."""
+    join = step("join", ident="install_hand", part="hand_sub", into="LMP-0004", sub_build="arm_sub")
+    twice = steps_project(
+        tmp_path / "twice", [join], tables={"subassembly": ARM_AND_HAND, "occurrence": HANDS}
+    )
+    one_hand = {key: value for key, value in HANDS.items() if key != "hand_b"}
+    once = steps_project(
+        tmp_path / "once", [join], tables={"subassembly": ARM_AND_HAND, "occurrence": one_hand}
+    )
+    results = save_checks(twice)
+
+    assert results["schema"].status.value == "pass"
+    assert findings(results["assembly_operations"]) == [
+        ("fail", "operation.reference_ambiguous", "install_hand")
+    ]
+    [message] = messages(twice, "operation.reference_ambiguous")
+    assert message.startswith("install_hand names part hand_sub,")
+    assert operations(once) == []
+
+
+def test_a_top_level_install_fails_a_unit_the_assembly_places_twice(tmp_path: Path) -> None:
+    """arm_left and arm_right each place arm_sub, so a top-level place of the unit arm_sub names neither."""
+    install = step("place", part="arm_sub", retained_by=OPEN)
+    root = steps_project(tmp_path, [install], tables={"occurrence": REPEATED})
+
+    assert operations(root) == [("fail", "operation.reference_ambiguous", "step")]
+
+
+def test_a_unit_whose_instances_cant_be_counted_is_unknown_never_a_pass(tmp_path: Path) -> None:
+    """arm_sub sits in a subassembly that isn't defined, so how often it expands isn't known."""
+    install = step("place", part="arm_sub", retained_by=OPEN)
+    tables = {"subassembly": {"arm_sub": {"title": "Arm", "parent": "nowhere"}}}
+    root = steps_project(tmp_path, [install], tables=tables)
+
+    result = save_checks(root)["assembly_operations"]
+    assert (result.status.value, findings(result)) == (
+        "unknown",
+        [("unknown", "operation.placements_unknown", "step")],
+    )
+
+
+TOOLED = {
+    **{f"o-{pn[-4:]}": {"pn": pn} for pn in PNS},
+    "o-0009": {"pn": "LMP-0009", "parent": "hand_sub"},
+    "hand_in_arm": {"sub": "hand_sub", "parent": "arm_sub"},
+    "hand_top": {"sub": "hand_sub", "at": [100, 0, 0]},
+}
+"""The bought LMP-0009 in the role-less hand_sub, placed once in arm_sub and once at the top."""
+
+
+@pytest.mark.parametrize("part", ["LMP-0009", "@o-0009"])
+def test_a_sub_build_place_reads_the_roles_of_the_instances_its_unit_holds(tmp_path: Path, part: str) -> None:
+    """In a tooling arm_sub, the LMP-0009 that arm_sub's sub-build places is tooling, so the place needs no
+    retained_by, though the hand at the top holds a product LMP-0009 that the step doesn't act on. In a role-less
+    arm_sub the one it places is product, and the place fails without retained_by."""
+    place = step("place", part=part, sub_build="arm_sub")
+    tooling_arm = ARM_AND_HAND | {"arm_sub": {"title": "Arm", "role": "tooling"}}
+    tooling = steps_project(
+        tmp_path / "tooling", [place], tables={"subassembly": tooling_arm, "occurrence": TOOLED}
+    )
+    product = steps_project(
+        tmp_path / "product", [place], tables={"subassembly": ARM_AND_HAND, "occurrence": TOOLED}
+    )
+    results = save_checks(tooling)
+
+    assert results["schema"].status.value == "pass"
+    assert findings(results["assembly_operations"]) == []
+    assert operations(product) == [("fail", "assembly.place_unretained", "step")]
+
+
+def test_the_counts_within_a_unit_hold_only_what_the_unit_holds(tmp_path: Path) -> None:
+    """The index of arm_sub's sub-build holds arm_sub and the hand_sub in it, and no row for the 60 occurrences
+    and the subassembly outside it, so it grows with the unit, not with the assembly."""
+    outside = {f"o-{index:04}": {"pn": "LMP-0003", "at": [index, 0, 0]} for index in range(100, 160)}
+    subs = ARM_AND_HAND | {"leg_sub": {"title": "Leg"}}
+    occurrences = HANDS | outside | {"o-0003": {"pn": "LMP-0003", "parent": "leg_sub"}}
+    root = steps_project(
+        tmp_path,
+        [step("inspect", sub_build="arm_sub")],
+        tables={"subassembly": subs, "occurrence": occurrences},
+    )
+    project = load_project(root)
+    assert project.assembly.document is not None
+
+    facts = _facts(project, project.assembly.document, {"arm_sub", None})
+
+    assert facts.within == {"arm_sub": {"arm_sub": 1, "hand_sub": 2}}
 
 
 @pytest.mark.parametrize(
