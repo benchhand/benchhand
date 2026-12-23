@@ -36,6 +36,7 @@ from benchhand_kernel.drawing.detail import (
     parent_circle,
     records,
     text_of,
+    written,
 )
 from benchhand_kernel.drawing.detail_layout import LABEL_GAPS, NEAR_MM
 from benchhand_kernel.drawing.extension import (
@@ -160,13 +161,18 @@ def _close(first: Sequence[float], second: Sequence[float]) -> bool:
 
 
 def _svg_findings(view: DetailView, name: str, sheet: Sheet) -> list[Finding]:
-    """The SVG clipped to the circle its parent gives, and cropped to that circle's box at the view's scale."""
+    """The SVG clipped to the circle its parent gives, and cropped to that circle's box at the view's scale, each
+    read at the precision the SVG is written at."""
     parent, feature = sheet.views[view.parent], sheet.features[view.feature]
     assert isinstance(feature, AxisFeature)  # _expected holds
     bound = boundary(feature, parent)
     root = _svg_root(view.svg)
     clip = None if root is None else _svg_clip(root)
-    if root is None or clip is None or not _close(clip, (bound.u, -bound.v, bound.radius)):
+    if (
+        root is None
+        or clip is None
+        or not _close(clip, [written(x) for x in (bound.u, -bound.v, bound.radius)])
+    ):
         return [Finding(DETAIL_BOUNDARY, f"{name}: its image isn't clipped to its circle")]
     width, height, view_box = crop(bound, view.scale)
     painted = [

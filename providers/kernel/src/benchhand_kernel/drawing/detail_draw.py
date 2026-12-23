@@ -7,8 +7,9 @@ M4.14). What a detail view is, and what the checks read of it, is ``detail``, wh
 
 A detail's parent is the first view that shows its feature: one that looks along the axis, draws a visible edge on
 the feature's circle, and sees the feature's own rim. ``rim_seen`` tests the rim on the part: a ray toward the viewer
-from just inside the rim, at the end nearest the viewer, meets no material. So a hole behind another hole's rim on
-the same circle is never credited with that rim. The parent view is then drawn again at the detail's scale and cut at
+from the rim itself, ``RIM_INSET_MM`` toward the axis at the end nearest the viewer, meets no material. So a hole
+behind another hole's rim on the same circle is never credited with that rim, even when the two diameters differ by
+less than the 0.01 mm the drawn circle is matched within. The parent view is then drawn again at the detail's scale and cut at
 the circle (``detail.clipped_svg``)."""
 
 from __future__ import annotations
@@ -37,7 +38,9 @@ from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature, Vector, cross, dot
 from benchhand_kernel.drawing.views import MAX_SVG_BYTES, draw_view
 
-RAY_INSET = 0.95  # where the rays start, as a fraction of the radius from the axis: just inside the rim
+RIM_INSET_MM = (
+    1e-4  # the rays start this far inside the rim, toward the axis: a hundredth of the circle's match
+)
 RAY_START_MM = 1e-3  # and this far in front of the rim, toward the viewer
 RAYS = 8  # round the rim
 RAY_MET_MM = 1e-6  # a ray that runs through more material than this is blocked
@@ -59,18 +62,18 @@ def _blocked(shape: bd.Shape, start: bd.Vector, toward: bd.Vector, reach: float)
 
 def rim_seen(shape: bd.Shape, feature: AxisFeature, direction: Vector) -> bool:
     """Whether a viewer along ``direction`` (from the part toward the viewer) sees the feature's own rim: one of
-    eight rays toward the viewer, each from just inside the rim at the axis end nearest the viewer, meets no
-    material of the part."""
+    eight rays toward the viewer, each from the rim at the axis end nearest the viewer, ``RIM_INSET_MM`` toward the
+    axis, meets no material of the part."""
     near = max(feature.ends, key=lambda end: dot(end, direction))
     first, second = _across(feature.direction)
     toward = bd.Vector(*direction)
     box = shape.bounding_box()
     reach = 2 * box.diagonal + 1.0
-    inset = RAY_INSET * feature.radius
+    off_axis = max(feature.radius - RIM_INSET_MM, 0.0)
     for index in range(RAYS):
         angle = 2 * math.pi * index / RAYS
         offset = [
-            inset * (math.cos(angle) * a + math.sin(angle) * b) for a, b in zip(first, second, strict=True)
+            off_axis * (math.cos(angle) * a + math.sin(angle) * b) for a, b in zip(first, second, strict=True)
         ]
         start = bd.Vector(*near) + bd.Vector(*offset) + toward * RAY_START_MM
         if not _blocked(shape, start, toward, reach):

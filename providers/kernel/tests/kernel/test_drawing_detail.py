@@ -22,16 +22,19 @@ from typing import Any
 from xml.etree import ElementTree
 
 import pytest
-from test_drawing import SUITE, Built, _build, draw, refusal
+from provider_driver import provider
+from test_drawing import SUITE, Built, _build, _ref, draw, refusal
+from test_drawing import TITLE as TITLE_BLOCK
 
 if SUITE != "build123d":
     pytest.skip("draw_sheet is kernel-build123d's", allow_module_level=True)
 
 import json  # noqa: E402
+import re  # noqa: E402
 
 import build123d as bd  # noqa: E402
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
-from benchhand_kernel.drawing import checks, detail, detail_checks, detail_draw, serve  # noqa: E402
+from benchhand_kernel.drawing import checks, detail, detail_checks, detail_draw  # noqa: E402
 from benchhand_kernel.drawing import compose as compose_module  # noqa: E402
 from benchhand_kernel.drawing.compose import compose  # noqa: E402
 from benchhand_kernel.drawing.detail import DetailView  # noqa: E402
@@ -40,6 +43,7 @@ from benchhand_kernel.drawing.geometry import Box, Point, Segment  # noqa: E402
 from benchhand_kernel.drawing.primitives import Circle, Line, Text  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
+from benchhand_provider import framing  # noqa: E402
 
 PROJECT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "bracket-sheet-detail"
 TABLE = tomllib.loads((PROJECT / "parts" / "BRK-0001" / "part.toml").read_text(encoding="utf-8"))["drawing"]
@@ -604,33 +608,125 @@ def test_a_sheet_whose_view_svgs_pass_the_reply_s_budget_is_refused_before_layou
     )
 
 
-def test_a_reply_past_the_message_budget_is_refused_as_over_budget(
-    brk_0001: Built, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from benchhand_contracts.models.provider.protocol_schema import KernelDrawSheetInput
+# --- round 2: a rim within the check tolerance, a part far from the origin, the negotiated message limit ------------
 
-    entry = json.loads(brk_0001.features.read_text(encoding="utf-8"))["parts"]["BRK-0001"]["features"]
-    request = KernelDrawSheetInput.model_validate(
-        {
-            "operation": "draw_sheet",
-            "pn": "BRK-0001",
-            "step": {"path": str(brk_0001.step), "sha256": "0" * 64},
-            "features": {"path": str(brk_0001.features), "sha256": "0" * 64},
-            "drawing": TABLE,
-            "defaults": DEFAULTS,
-            "title_block": {
-                "title": TITLE.title,
-                "material": TITLE.material,
-                "finish": TITLE.finish,
-                "revision": TITLE.revision,
-                "date": TITLE.date,
-            },
-        }
+STEPPED = _block(
+    30.0,
+    10.0,
+    "        with bd.Locations((0, 0, 5)):\n            bd.Hole(3.001, depth=5)\n"
+    "        with bd.Locations(bd.Location((0, 0, -5), (180, 0, 0))):\n            bd.Hole(3, depth=5)\n",
+    '        "upper_hole": _bore((3.001, 0.0, 2.5), (-1.0, 0.0, 0.0)),\n'
+    '        "lower_hole": _bore((3.0, 0.0, -2.5), (-1.0, 0.0, 0.0)),\n',
+)
+
+
+def test_a_detail_of_a_bore_whose_rim_hides_behind_a_step_narrower_than_the_check_tolerance_is_drawn_from_its_own_side(
+    tmp_path: Path,
+) -> None:
+    built = _build(tmp_path / "build", STEPPED)
+    table = _block_table(
+        [{"id": "detail_upper", "kind": "detail", "feature": "upper_hole", "scale": "5:1"}],
+        [
+            {
+                "id": "upper_diameter",
+                "operation": "diameter",
+                "features": ["upper_hole"],
+                "presentation": "detail",
+            }
+        ],
     )
-    monkeypatch.setattr(serve, "MAX_REPLY_BYTES", 10_000)
-    values, coverage = serve._values(request, bd.import_step(str(brk_0001.step)), entry)
-    assert coverage.status.value == "fail"
-    [finding] = values["findings"]
-    assert finding["code"] == "drawing.over_budget"
-    assert finding["message"].startswith("the reply takes ")
-    assert finding["message"].endswith(" bytes; a draw_sheet reply holds 10000")
+    front, top, detail_view = table["views"]
+    table["views"] = [
+        front,
+        {"id": "bottom", "kind": "orthographic", "normal_to": "bottom_face"},
+        top,
+        detail_view,
+    ]
+    # the bottom view, listed first, draws the Ø6 bore's rim within 0.01 mm of the Ø6.002 bore's circle, and the
+    # Ø6.002 bore's own rim at the step faces the top: from below the 0.001 mm step hides it
+    assert _hole_parent(_compose(built, table)) == ("detail_upper", "top")
+
+
+TRANSLATED = (
+    SOURCE
+    + """
+
+OFFSET = (1234.567894999, -98.765432123, 456.789123457)
+_at_origin, _features_at_origin = build, drawing_features
+
+
+def build(params):
+    return _at_origin(params).moved(bd.Location(OFFSET))
+
+
+def _moved(point):
+    return [a + b for a, b in zip(point, OFFSET)]
+
+
+def drawing_features(params, shape):
+    found = _features_at_origin(params, shape)
+    for feature in found.values():
+        for patch in feature["patches"]:
+            patch["point_mm"] = _moved(patch["point_mm"])
+        for anchor in feature.get("anchors", {}).values():
+            anchor["point_mm"] = _moved(anchor["point_mm"])
+    return found
+"""
+)
+
+
+def test_the_fixture_moved_far_from_the_origin_passes_with_its_clip_circle_read_as_written(
+    tmp_path: Path,
+) -> None:
+    built = _build(tmp_path / "build", TRANSLATED)
+    result = draw(tmp_path / "draw", "BRK-0001", built, TABLE, defaults=DEFAULTS)
+    assert result["coverage"] == {"status": "pass"}
+    painted = result["output"]["values"]["sheet"]
+    assert [d["view"] for d in painted["details"]] == ["detail_bend", "detail_hole"]
+    sheet = _compose(built, TABLE)
+    view = _hole(sheet)
+    circle = ElementTree.fromstring(view.svg).find(f".//{SVG}clipPath/{SVG}circle")
+    assert circle is not None
+    # nine significant digits put the clip circle within 1e-5 mm of the bound, but not within the 1e-6 mm check
+    clip = (float(circle.get("cx", "")), float(circle.get("cy", "")), float(circle.get("r", "")))
+    exact = (view.bound.u, -view.bound.v, view.bound.radius)
+    assert max(abs(a - b) for a, b in zip(clip, exact, strict=True)) > 1e-6
+    assert detail_checks.check_details(sheet) == []
+
+
+PLATE = _block(
+    60.0,
+    4.0,
+    "        with bd.Locations((-22, -6, 2)):\n            bd.Hole(1)\n"
+    "        with bd.BuildSketch(bd.Plane.XY.offset(2)):\n            bd.RegularPolygon(6, 400)\n"
+    "        bd.extrude(amount=-1, mode=bd.Mode.SUBTRACT)\n",
+    '        "hole": _bore((-23.0, -6.0, 0.0), (1.0, 0.0, 0.0)),\n',
+)
+LEAST_MESSAGE_BYTES = 65536  # provider/protocol's least maxMessageBytes
+
+
+def test_a_reply_past_the_negotiated_message_limit_is_refused_as_over_budget(tmp_path: Path) -> None:
+    # a plate with a hole in a detail and a pocket of 400 sides, whose sheet fits the default limit, not the least
+    built = _build(tmp_path / "build", PLATE)
+    table = _block_table([{"id": "detail_hole", "kind": "detail", "feature": "hole", "scale": "5:1"}], [])
+    del table["dimensions"]
+    request = {
+        "operation": "draw_sheet",
+        "pn": "BRK-0001",
+        "step": _ref(built.step),
+        "features": _ref(built.features),
+        "drawing": table,
+        "defaults": DEFAULTS,
+        "title_block": TITLE_BLOCK,
+    }
+    (tmp_path / "project").mkdir()
+    (tmp_path / "tmp").mkdir()
+    with provider(tmp_path / "project", tmp_path / "tmp", limit=LEAST_MESSAGE_BYTES) as host:
+        assert host.initialized.result["limits"]["maxMessageBytes"] == LEAST_MESSAGE_BYTES
+        result = host.inspect(tmp_path / "out", request).result
+    [(code, message)] = refusal(result)
+    assert code == "drawing.over_budget"
+    match = re.fullmatch(r"the reply takes (\d+) bytes; a draw_sheet reply holds (\d+)", message)
+    assert match is not None
+    assert LEAST_MESSAGE_BYTES < int(match.group(1)) < framing.DEFAULT_MAX_MESSAGE_BYTES - 4096
+    assert int(match.group(2)) == LEAST_MESSAGE_BYTES - 4096

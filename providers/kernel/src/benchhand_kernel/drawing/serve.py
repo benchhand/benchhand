@@ -8,8 +8,8 @@ Draw; ``contracts/provider/protocol.tsp``, ``KernelDrawSheetInput``).
 It reads the part's STEP and the ``features.json`` that holds the part's entry, each once and checked against its
 sha256 as every inspection reads its inputs (``benchhand_kernel.inspection``), and draws the sheet from them. A drawn
 sheet answers coverage ``pass`` with the painted list and the annotation model; a refused one answers ``fail`` with
-its findings and no sheet, and so does a sheet whose reply would pass the message budget, with
-``drawing.over_budget``. An input file the provider can't use, or a features file that breaks
+its findings and no sheet, and so does a sheet whose reply would pass the ``maxMessageBytes`` initialize
+negotiated, with ``drawing.over_budget``. An input file the provider can't use, or a features file that breaks
 ``store/features``, gives one ``KernelQueryInvalidOutput`` finding, as any inspection does."""
 
 from __future__ import annotations
@@ -37,9 +37,10 @@ from benchhand_kernel.drawing.titleblock import Title
 from benchhand_kernel.inspection import Refusal, read_verified, refused, scratch, verified_copy
 
 MAX_FINDINGS = 1000
-MAX_REPLY_BYTES = framing.DEFAULT_MAX_MESSAGE_BYTES - 64 * 1024
-"""The provider protocol's default maxMessageBytes, less room for the reply's envelope, its coverage and its
-operation and kernel."""
+REPLY_ENVELOPE_BYTES = 4096
+"""What a reply keeps of the negotiated maxMessageBytes for its JSON-RPC envelope, its coverage, its operation and
+its kernel's name and version, a few hundred bytes; the sheet's values get the rest, so even the protocol's least
+limit, 64 KiB, carries a sheet that fits it."""
 
 
 FEATURES_SCHEMA = "https://benchhand.dev/contracts/store/features.schema.json"
@@ -92,12 +93,12 @@ def _title(request: KernelDrawSheetInput) -> Title:
 
 
 def _values(
-    request: KernelDrawSheetInput, shape: bd.Shape, features: dict[str, Any]
+    request: KernelDrawSheetInput, shape: bd.Shape, features: dict[str, Any], max_message_bytes: int
 ) -> tuple[dict[str, Any], Coverage]:
     try:
         sheet = draw_sheet(shape, features, request.drawing, request.defaults, _title(request))
         values = {"sheet": painted_list(sheet), "annotations": sheet.model.contract()}
-        _reply_budget(values)
+        _reply_budget(values, max_message_bytes - REPLY_ENVELOPE_BYTES)
     except DrawingRefused as refusal:
         findings = [{"code": f.code, "message": f.message[:4000]} for f in refusal.findings[:MAX_FINDINGS]]
         reason = f"the sheet is refused: {findings[0]['code']}: {findings[0]['message']}"[:4000]
@@ -105,12 +106,12 @@ def _values(
     return values, Coverage(status=Status.pass_)
 
 
-def _reply_budget(values: dict[str, Any]) -> None:
-    """The sheet's values, encoded as the reply carries them, within ``MAX_REPLY_BYTES``, so a sheet past the
-    message budget is refused as ``drawing.over_budget`` rather than by the transport."""
+def _reply_budget(values: dict[str, Any], budget: int) -> None:
+    """The sheet's values, encoded as the reply carries them, within ``budget``, so a sheet past the negotiated
+    message limit is refused as ``drawing.over_budget`` rather than by the transport."""
     size = len(framing.dumps(values))
-    if size > MAX_REPLY_BYTES:
-        message = f"the reply takes {size} bytes; a draw_sheet reply holds {MAX_REPLY_BYTES}"
+    if size > budget:
+        message = f"the reply takes {size} bytes; a draw_sheet reply holds {budget}"
         raise DrawingRefused([Finding(OVER_BUDGET, message)])
 
 
@@ -118,12 +119,12 @@ def serve_draw_sheet(
     request: KernelDrawSheetInput, params: HookParamsBase, ctx: Context, kernel: KernelIdentity
 ) -> HookResultBase:
     """Answer one ``draw_sheet`` request."""
-    del ctx  # the sheet is the reply's output, not an artifact
+    # the sheet is the reply's output, not an artifact: of ctx, only the negotiated message limit matters
     try:
         with scratch(Path(params.out_dir)) as work:
             features = _features(request)
             shape = _shape(request, work)
-            values, coverage = _values(request, shape, features)
+            values, coverage = _values(request, shape, features, ctx.max_message_bytes)
     except Refusal as refusal:
         return refused(request.operation, refusal, kernel)
     output = KernelInspectOutput.model_validate(

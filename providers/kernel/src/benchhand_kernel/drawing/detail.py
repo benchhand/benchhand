@@ -178,6 +178,12 @@ def _number(value: float) -> str:
     return format(value + 0.0, ".9g")  # + 0.0 turns -0.0 into 0.0, so the bytes are stable
 
 
+def written(value: float) -> float:
+    """The number as the clipped SVG holds it, at nine significant digits: what a check that reads the SVG must
+    compare with, however far the part is from its origin."""
+    return float(_number(value))
+
+
 SVG_OPEN = re.compile(r"<svg\b[^>]*>")
 
 

@@ -47,9 +47,16 @@ class Result:
 
 
 class Host:
-    """One provider process. ``stderr`` is everything it wrote to standard error."""
+    """One provider process. ``stderr`` is everything it wrote to standard error. ``limit`` is the
+    ``maxMessageBytes`` it proposes."""
 
-    def __init__(self, project_root: Path, tmp: Path, features: tuple[str, ...] = FEATURES) -> None:
+    def __init__(
+        self,
+        project_root: Path,
+        tmp: Path,
+        features: tuple[str, ...] = FEATURES,
+        limit: int = framing.DEFAULT_MAX_MESSAGE_BYTES,
+    ) -> None:
         self.project_root = project_root
         self._next = 1
         self._stderr = bytearray()
@@ -63,7 +70,7 @@ class Host:
         )
         assert self.process.stderr is not None
         threading.Thread(target=self._drain, args=(self.process.stderr,), daemon=True).start()
-        self._limit = framing.DEFAULT_MAX_MESSAGE_BYTES
+        self._limit = limit
         params = messages.initialize_params(
             features=features,
             versions=(1, contract.protocol_version()),
@@ -156,8 +163,13 @@ class Host:
 
 
 @contextlib.contextmanager
-def provider(project_root: Path, tmp: Path, features: tuple[str, ...] = FEATURES) -> Iterator[Host]:
-    host = Host(project_root, tmp, features)
+def provider(
+    project_root: Path,
+    tmp: Path,
+    features: tuple[str, ...] = FEATURES,
+    limit: int = framing.DEFAULT_MAX_MESSAGE_BYTES,
+) -> Iterator[Host]:
+    host = Host(project_root, tmp, features, limit)
     try:
         yield host
     finally:
