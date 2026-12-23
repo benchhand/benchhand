@@ -718,7 +718,9 @@ def test_a_sub_build_join_fails_to_install_its_own_unit(tmp_path: Path) -> None:
     results = save_checks(root)
 
     assert results["schema"].status.value == "pass"
-    assert findings(results["assembly_operations"]) == [("fail", "operation.reference_unknown", "install_arm")]
+    assert findings(results["assembly_operations"]) == [
+        ("fail", "operation.reference_unknown", "install_arm")
+    ]
     [message] = messages(root, "operation.reference_unknown")
     assert message.startswith("install_arm names part arm_sub,")
 
