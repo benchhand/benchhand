@@ -6,8 +6,8 @@
 FR-060; task T012).
 
 These run in the workspace environment, which has no FreeCAD. The tests marked ``wheel`` build wheels and install them
-in a fresh environment, as `task test-wheel` does. The runner, the probe and the conformance run against the shipped
-manifest are later tasks (T013 to T018).
+in a fresh environment, as `task test-wheel` does. The probe's body is a later task (T018); the document hook's tests are in
+providers/freecad/tests.
 """
 
 from __future__ import annotations
@@ -124,7 +124,7 @@ def test_the_workspace_environment_has_benchhand_freecad_and_importing_it_loads_
     assert Path(done.stdout.split(" ", 1)[0]).is_relative_to(PACKAGE)
 
 
-def test_the_package_is_mpl_2_0_with_pypi_metadata_python_3_11_and_an_empty_hooks_folder() -> None:
+def test_the_package_is_mpl_2_0_with_pypi_metadata_python_3_11_and_the_document_export_hook() -> None:
     project = _toml(PACKAGE / "pyproject.toml")["project"]
     assert project["name"] == "benchhand-freecad"  # type: ignore[index]
     assert project["license"] == "MPL-2.0"  # type: ignore[index]
@@ -134,14 +134,20 @@ def test_the_package_is_mpl_2_0_with_pypi_metadata_python_3_11_and_an_empty_hook
     assert project["readme"] == "README.md"  # type: ignore[index]
     assert {"description", "authors", "keywords", "classifiers", "urls"} <= set(project)  # type: ignore[arg-type]
     hooks = PACKAGE / "src" / "benchhand_cad_app_freecad" / "hooks"
-    assert sorted(path.name for path in hooks.iterdir() if path.name != "__pycache__") == ["__init__.py"]
+    assert sorted(path.name for path in hooks.iterdir() if path.name != "__pycache__") == [
+        "__init__.py",
+        "document.py",
+        "document_export.py",
+        "document_export_job.py",
+        "document_readback_job.py",
+    ]
     assert (PACKAGE / "LICENSE").read_bytes() == (REPO / "LICENSE").read_bytes()
 
 
 # The manifest ----------------------------------------------------------------------------------------------------
 
 
-def test_the_one_manifest_is_built_in_package_data_of_kind_cli_with_the_probe_entry_and_needs_freecad() -> (
+def test_the_one_manifest_is_built_in_package_data_with_the_probe_entry_the_document_hook_and_needs_freecad() -> (
     None
 ):
     assert sorted(
@@ -152,8 +158,11 @@ def test_the_one_manifest_is_built_in_package_data_of_kind_cli_with_the_probe_en
     )
     manifest = load_manifest(MANIFEST)
     assert manifest.name == "freecad"
-    assert [kind.value for kind in manifest.kinds] == ["cli"]
-    assert [(hook.kind.value, hook.id) for hook in manifest.hooks] == [("cli", "run")]
+    assert [kind.value for kind in manifest.kinds] == ["cli", "cad-app"]
+    assert [(hook.kind.value, hook.id) for hook in manifest.hooks] == [
+        ("cli", "run"),
+        ("cad-app", "document-export"),
+    ]
     assert manifest.environment.kind == "freecad"
     assert [(entry.name, entry.access.value) for entry in manifest.cli or []] == [("probe", "read")]
     assert manifest.needs.freecad is True
@@ -200,7 +209,7 @@ def test_spec_010s_built_in_discovery_lists_the_manifest_and_imports_nothing_of_
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == (
-        '{"providers": ["freecad"], "findings": [], "kinds": ["cli"], "imported": []}'
+        '{"providers": ["freecad"], "findings": [], "kinds": ["cli", "cad-app"], "imported": []}'
     )
 
 
@@ -370,11 +379,13 @@ def _provider_module():  # noqa: ANN202 - the module under test
     return importlib.import_module("benchhand_cad_app_freecad.provider")
 
 
-def test_the_provider_registers_exactly_the_probe_entry_and_declares_freecad_as_a_need() -> None:
+def test_the_provider_registers_the_document_hook_and_the_probe_entry_and_declares_freecad_as_a_need() -> (
+    None
+):
     provider = _provider_module().make_provider()
     assert provider.name == "freecad"
     assert provider.version == "0.0.0"
-    assert sorted(provider._hooks) == ["cli/run"]  # noqa: SLF001 - the registration is the thing under test
+    assert list(provider._hooks) == ["cad-app/document-export", "cli/run"]  # noqa: SLF001 - the registration is under test
     assert provider.options.needs.freecad is True
     assert provider.options.max_in_flight == 1
 
@@ -533,4 +544,6 @@ def test_discovery_from_installed_wheels_lists_the_manifest_without_importing_th
         "  sorted(m for m in ('benchhand_cad_app_freecad', 'FreeCAD') if m in sys.modules)]))\n"
     )
     out = _run(python, "-c", script, REPO, tmp_path, cwd=tmp_path, env=env)
-    assert out.strip() == '["freecad", "builtin", ["cli"], "freecad", true, false, ["probe"], [], []]'
+    assert (
+        out.strip() == '["freecad", "builtin", ["cli", "cad-app"], "freecad", true, false, ["probe"], [], []]'
+    )

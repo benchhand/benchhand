@@ -36,7 +36,7 @@ What the runner hands a FreeCAD job. It carries no deadline: spec 010's host own
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `run_id` | `FreecadJobRunId` | yes |  |
-| `hook` | `FreecadJobHook = cad-app/drawing\|cad-app/assembly\|cad-app/fem` | yes |  |
+| `hook` | `FreecadJobHook = cad-app/drawing\|cad-app/assembly\|cad-app/fem\|cad-app/document-export` | yes |  |
 | `params` | `HookParamsBase` | yes | The hook's params, as the params model of the hook named in hook |
 | `result_path` | `AbsPath` | yes | Where the job writes its JobResult: a path inside the call's private scratch folder, outside the request's outDir, which the runner removes before it answers (FR-068) |
 
@@ -61,5 +61,5 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `FreecadJobHook` | `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem` | A cad-app hook that runs as a FreeCAD job. cad-app/unfold runs flatmat outside FreeCAD (CAD-libraries D-44), so it isn't one |
+| `FreecadJobHook` | `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/document-export` | A cad-app hook that runs as a FreeCAD job. cad-app/unfold runs flatmat outside FreeCAD (CAD-libraries D-44), so it isn't one |
 | `FreecadJobStatus` | `ok`, `failed` | ok: the hook ran and result holds its result. failed: the job couldn't give a result, and finding says why |

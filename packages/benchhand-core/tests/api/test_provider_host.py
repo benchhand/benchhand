@@ -4128,6 +4128,17 @@ REFUSED_NOT_SENT = {  # the definitions the host never receives, with how many i
     "CadAppUnfoldBend": 3,
     "CadAppUnfoldWarning": 3,
     "CadAppUnfoldOutput": 3,
+    "CadAppRotation": 3,
+    "CadAppDocumentVersion": 3,
+    "CadAppDocumentMaterial": 3,
+    "CadAppDocumentPart": 3,
+    "CadAppDocumentSubassembly": 3,
+    "CadAppDocumentOccurrence": 3,
+    "CadAppDocumentJoint": 3,
+    "CadAppDocumentExportInput": 3,
+    "CadAppDocumentProperties": 3,
+    "CadAppDocumentObject": 3,
+    "CadAppDocumentExportOutput": 3,
 }
 
 

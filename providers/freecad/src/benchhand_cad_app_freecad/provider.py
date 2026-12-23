@@ -4,9 +4,12 @@
 
 """The FreeCAD provider on benchhand-provider (spec 015, FR-026, FR-043, FR-056).
 
-It declares only what the shipped manifest declares: the kind ``cli`` and its ``probe`` entry. No ``cad-app`` hook
-is defined here (FR-032), and the provider isn't resident (FR-043). Until the probe's body lands (spec 015, T018),
-``probe`` answers coverage ``unknown`` with that reason, never a pass.
+It declares what the shipped manifest declares: the kind ``cli`` with its ``probe`` entry, and the kind ``cad-app``
+with the hook ``document-export`` (design-v8.7 §22, O26), and the provider isn't resident (FR-043). Until the probe's
+body lands (spec 015, T018), ``probe`` answers coverage ``unknown`` with that reason, never a pass.
+
+``make_provider(runtime, environment)`` runs the hook's FreeCAD jobs in the selected ``freecad`` environment
+``environment``. Without one the hook answers ``unknown`` and starts no job.
 
 ``make_provider(runtime)`` sends ``runtime``, the process's runtime report (FreeCAD's version and its addons' commits,
 ``runtime_report.py``), in its ``initialize`` reply. Spec 010's host keeps it for the process and spec 011's
@@ -33,6 +36,7 @@ from benchhand_provider import (
     ProviderOptions,
 )
 
+from benchhand_cad_app_freecad.hooks import document_export
 from benchhand_cad_app_freecad.runner import end_jobs
 
 NAME = "freecad"
@@ -47,9 +51,10 @@ def probe(_params: CliRunParams, _ctx: Context) -> HookResultBase:
     return HookResultBase(coverage=Coverage(status=Status.unknown, reason=reason), artifacts=[])
 
 
-def make_provider(runtime: RuntimeReport | None = None) -> Provider:
-    """The provider with its ``probe`` entry registered, as the manifest lists it, whose ``initialize`` reply sends
-    ``runtime``; ``main()`` gives it the process's report."""
+def make_provider(runtime: RuntimeReport | None = None, environment: Path | None = None) -> Provider:
+    """The provider with its ``probe`` entry and its ``document-export`` hook registered, as the manifest lists them,
+    whose ``initialize`` reply sends ``runtime``; ``main()`` gives it the process's report and the selected
+    ``freecad`` environment."""
     provider = Provider(
         NAME,
         version("benchhand-freecad"),
@@ -57,6 +62,8 @@ def make_provider(runtime: RuntimeReport | None = None) -> Provider:
         code_roots=[CODE_ROOT],
         runtime=runtime,
     )
+    # The hook first: a client that tries one hook, such as the conformance kit's cancel and timeout cases, tries it.
+    provider.hook("cad-app", document_export.ID)(document_export.document_export(environment))
     provider.cli(PROBE)(probe)
     provider.at_exit(end_jobs)
     return provider

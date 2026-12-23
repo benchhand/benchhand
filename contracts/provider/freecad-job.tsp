@@ -15,7 +15,7 @@ namespace Provider.FreecadJob;
 /** Provisional: the two files that pass between the FreeCAD provider's job runner and a FreeCAD job, a separate freecadcmd process (spec 015, FR-027 to FR-029, FR-048). The runner writes a JobSpec and the job writes a JobResult back, both in the call's scratch folder, and the root is either file. params and result refer to the params and result models that each hook's own spec adds to provider/protocol; this contract adds no hook payload */
 @summary("benchhand FreeCAD job shapes, provisional")
 @id("https://benchhand.dev/contracts/provider/freecad-job.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 union FreecadJob {
   JobSpec,
@@ -32,6 +32,7 @@ union FreecadJobHook {
   "cad-app/drawing",
   "cad-app/assembly",
   "cad-app/fem",
+  "cad-app/document-export",
 }
 
 /** ok: the hook ran and result holds its result. failed: the job couldn't give a result, and finding says why */
@@ -65,6 +66,16 @@ union FreecadJobStatus {
       then: #{
         properties: #{
           params: #{ $ref: "protocol.schema.json#/$defs/CadAppFemParams" },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ hook: #{ `const`: "cad-app/document-export" } } },
+      then: #{
+        properties: #{
+          params: #{
+            $ref: "protocol.schema.json#/$defs/CadAppDocumentExportParams",
+          },
         },
       },
     }
@@ -106,7 +117,8 @@ model FreecadJobResult {
   result?:
     | Provider.Protocol.CadAppDrawingResult
     | Provider.Protocol.CadAppAssemblyResult
-    | Provider.Protocol.CadAppFemResult;
+    | Provider.Protocol.CadAppFemResult
+    | Provider.Protocol.CadAppDocumentExportResult;
 
   /** With failed: the one finding that says why, its text capped at the sink (FR-035, FR-067) */
   finding?: Common.Finding.Finding;

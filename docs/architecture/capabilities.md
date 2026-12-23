@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 114 (59 planned, 49 proposed, 6 dropped). CLI commands: 35 (6 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
+MCP tools: 114 (59 planned, 49 proposed, 6 dropped). CLI commands: 35 (6 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -116,7 +116,7 @@ MCP tools: 114 (59 planned, 49 proposed, 6 dropped). CLI commands: 35 (6 built, 
 | [check-orchestration](#check-orchestration) | Running a version's checks | core | `containers.md:evidence` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [fits-calculators](#fits-calculators) | Fits and stack-ups | core | `containers.md:domain` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [fea-analysis](#fea-analysis) | Structural analysis | providers | `containers.md:solver` | planned | baseline | `providers/solver-calculix`, `providers/freecad` | 3 | 0 |
-| [motion-analysis](#motion-analysis) | Motion, sweeps and access | providers | `containers.md:collision` | planned | baseline | `packages/benchhand-core`, `providers/collision-fcl`, `providers/freecad` | 9 | 0 |
+| [motion-analysis](#motion-analysis) | Motion, sweeps and access | providers | `containers.md:collision` | planned | baseline | `packages/benchhand-core`, `providers/kernel`, `providers/freecad` | 9 | 0 |
 | [render-output](#render-output) | Product renders | providers | `containers.md:renderer` | planned | baseline | `providers/render-chromium` | 2 | 0 |
 | [drawings](#drawings) | Part and assembly drawings | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 5 | 0 |
 | [bom](#bom) | Engineering BOM | core | `containers.md:domain` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
@@ -1134,16 +1134,6 @@ No phase of the Steps delivers the --container launcher; Phase 6 lists install -
 - Blocking: yes. Owner: project-owner. Decision needed: The phase that delivers the --container launcher.
 - Cited by: [container-launcher](#container-launcher), `benchhand mcp --container`, `benchhand doctor --clean`
 
-### document-export-hook
-
-Is the structured .FCStd export a cad-app hook? Phase 4 names `cad-app` `document.export`; the plan's hook table and the provider protocol list drawing, assembly and fem only. (catalogue)
-
-- Pointers: `docs/design-plan.md#steps-phased`, `docs/design-plan.md#6-provider-protocol-d13`, `docs/contract/provider-protocol.md#4-hooks`
-- `docs/design-plan.md#steps-phased`: the structured .FCStd export is `cad-app` `document.export`.
-- `docs/contract/provider-protocol.md#4-hooks`: the cad-app hooks are cad-app/drawing, cad-app/assembly and cad-app/fem.
-- Blocking: yes. Owner: project-owner. Decision needed: Whether the structured .FCStd export is a cad-app hook, and if so the provider protocol change.
-- Cited by: [documentation-set](#documentation-set)
-
 ### read-only-cli
 
 Which read-only CLI adapters over the MCP tools' core does the CLI carry (inspect, measure, parts, diff, view, docs, standards, docset)? The owner accepted the ADR-0001 amendment on 2026-11-27 (CAD-libraries decision D-28), which allows read-only subcommands such as docset and inspect and leaves the list to the cli-app spec. (catalogue)
@@ -2050,7 +2040,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 - Layer and container: providers, `containers.md:collision`
 - Phase and status: P4, planned, baseline
-- Owner: `packages/benchhand-core`, `providers/collision-fcl`, `providers/freecad`
+- Owner: `packages/benchhand-core`, `providers/kernel`, `providers/freecad`
 - Contracts: `provider/protocol.schema.json#/$defs/CollisionSweepParams`, `provider/protocol.schema.json#/$defs/CadAppAssemblyParams`, `record/assembly.schema.json`
 - MCP tools: `motion.pose`, `motion.render`, `motion.plan`, `motion.check`, `motion.sweep`, `motion.spot_check`, `motion.access`, `motion.play`, `motion.simulate`
 - CLI: –
@@ -2129,14 +2119,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Layer and container: providers, `containers.md:freecadProvider`
 - Phase and status: P4, planned, baseline
 - Owner: `providers/freecad`, `providers/render-chromium`, `packages/benchhand-core`
-- Contracts: –
+- Contracts: `provider/protocol.schema.json#/$defs/CadAppDocumentExportParams`, `provider/protocol.schema.json#/$defs/CadAppDocumentExportResult`, `provider/protocol.schema.json#/$defs/CadAppDocumentExportInput`, `provider/protocol.schema.json#/$defs/CadAppDocumentExportOutput`
 - MCP tools: –
 - CLI: –
 - Depends on: [annotation-set](#annotation-set), [drawings](#drawings), [render-output](#render-output), [existing-equipment](#existing-equipment)
 - ADRs: ADR-0007, ADR-0018
+- Note: The structured .FCStd is the cad-app hook cad-app/document-export, one hook entry in the provider protocol (owner decision O26, 2026-12-22; docs/contract/provider-protocol.md#4-hooks). Its id has a hyphen where the design plan's document.export has a dot, because a HookId has no dot.
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `skills/cad-record/scripts/build_guide.py`, `skills/cad-record/scripts/generated_docs.py`, `skills/cad-record/assets/docs-templates/`
-- Open questions: [document-export-hook](#document-export-hook), [annotation-set-phase](#annotation-set-phase)
+- Open questions: [annotation-set-phase](#annotation-set-phase)
 
 ### store-provider
 

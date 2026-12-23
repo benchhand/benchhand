@@ -1,0 +1,450 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``cad-app/document-export`` on the shipped FreeCAD manifest, without FreeCAD (design-v8.7 §22, M4.17; O26, C-63).
+
+The conformance kit runs the shipped manifest's provider under a stand-in ``freecadcmd`` (``freecad_stand_in.py``)
+whose ``FreeCAD`` module hangs in ``Part.read``, as a FreeCAD stuck on a STEP would, and notes the job's pid first.
+The provider gets a built-looking environment through ``main(environment)``, because the host's hand-off of the
+selected environment isn't built yet. Spec 010's host then runs the shipped manifest with no FreeCAD and with a
+FreeCAD 1.1.4 that the version list names as a candidate. ``test_document_export_freecad.py`` runs the hook under the
+real FreeCAD.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from benchhand_cad_app_freecad.hooks.document_export import publish
+from benchhand_core.freecad.host import Host
+from benchhand_core.freecad.locator import FreeCADLocator
+from benchhand_core.freecad.versions import VersionList, read_versions
+from benchhand_provider import contract
+from benchhand_provider.conformance import Timers, load_manifest, run_conformance
+from benchhand_provider.conformance.cases import Kit
+from benchhand_provider.conformance.runner import Report
+from benchhand_provider.conformance.session import Reply, Session, provider_environment
+from freecad_stand_in import (
+    WAIT,
+    assert_gone,
+    host_over,
+    make_environment,
+    make_stand_in,
+    private_state,  # noqa: F401 - an autouse fixture
+)
+from wait_support import wait_until
+
+SHIPPED = (
+    Path(__file__).resolve().parents[3]
+    / "packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml"
+)
+METHOD = "cad-app/document-export"
+FAST_TIMERS = Timers(cancel_grace=1.0, shutdown=2.0, exit=2.0)
+HUNG_FREECAD = """
+class _Document:
+    Name = "benchhand"
+
+def newDocument(name):
+    return _Document()
+
+def closeDocument(name):
+    pass
+"""
+HUNG_PART = """\
+import os, time
+
+def read(path):
+    with open({note!r}, "w") as handle:
+        handle.write(str(os.getpid()))
+    while True:
+        time.sleep(0.1)
+"""
+UNREADABLE_PART = """\
+def read(path):
+    raise RuntimeError("not a STEP file FreeCAD can read")
+"""
+RACING_PART = """\
+def read(path):
+    with open({race!r}) as handle:
+        destination = handle.read()
+    with open(destination, "wb") as other:
+        other.write({other!r})
+    raise RuntimeError("not a STEP file FreeCAD can read")
+"""
+OTHER_SAVE = b"PK another program's save of the same name, which appeared while FreeCAD read the STEP"
+EARLIER_DOCUMENT = b"PK an earlier run's document, which this call must not touch"
+CANDIDATE_LIST = """
+[[versions]]
+version = "1.1.4"
+status = "candidate"
+release_url = "https://example.com/1.1.4"
+checksums_url = "https://example.com/1.1.4/"
+
+[[versions.platforms]]
+name = "linux-x86_64"
+kind = "appimage"
+url = "https://example.com/1.1.4/a.AppImage"
+sha256 = "{sha}"
+""".replace("{sha}", "ab" * 32)
+
+
+def scene(step: Path) -> dict[str, Any]:
+    """A one-part scene whose part's STEP is ``step``."""
+    return {
+        "project": "cube",
+        "version": {"name": "0.1.0", "commit": "0" * 40},
+        "parts": [{"pn": "CUB-0001", "title": "Cube", "supply": "make", "step": str(step)}],
+        "subassemblies": [],
+        "occurrences": [
+            {
+                "id": "cube",
+                "pn": "CUB-0001",
+                "at": [0, 0, 0],
+                "rot": {"axis": [0, 0, 1], "deg": 0},
+                "role": "product",
+            }
+        ],
+        "joints": [],
+    }
+
+
+class HungKit:
+    """The kit over the shipped manifest, run under a stand-in FreeCAD that hangs in ``Part.read``."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: str = HUNG_PART) -> None:
+        stand_in = make_stand_in(tmp_path / "freecad")
+        self.root, self.program = tmp_path, stand_in.freecadcmd
+        lib = stand_in.freecadcmd.parent.parent / "lib"
+        self.note = tmp_path / "job.pid"
+        with (lib / "FreeCAD.py").open("a") as module:
+            module.write(HUNG_FREECAD)
+        self.race = tmp_path / "race.destination"
+        (lib / "Part.py").write_text(part.format(note=str(self.note), race=str(self.race), other=OTHER_SAVE))
+        monkeypatch.setenv("PATH", f"{stand_in.freecadcmd.parent}:{os.environ['PATH']}")
+        monkeypatch.delenv("FREECADCMD", raising=False)
+        environment = make_environment(tmp_path / "environment")
+        self.command = [
+            str(stand_in.freecadcmd),
+            "-c",
+            f"import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main({str(environment)!r})",
+        ]
+        step = tmp_path / "cube.step"
+        step.write_text("ISO-10303-21;\nEND-ISO-10303-21;\n")
+        self.inputs = {
+            METHOD: {"slow": scene(step), "outside": scene(tmp_path / "missing.step")},
+            "cli/run": {"outside": {"command": "probe", "args": []}},
+        }
+
+    def run(self, case: str, probe_deadline: float = 0.5) -> Report:
+        return run_conformance(
+            self.command,
+            manifest=load_manifest(SHIPPED),
+            inputs=self.inputs,
+            timers=FAST_TIMERS,
+            probe_deadline=probe_deadline,
+            only=[case],
+        )
+
+
+@pytest.fixture
+def hung(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HungKit:
+    return HungKit(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HungKit:
+    """The same kit, whose FreeCAD raises in ``Part.read``: a regular STEP file it can't read."""
+    return HungKit(tmp_path, monkeypatch, part=UNREADABLE_PART)
+
+
+@pytest.fixture
+def racing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HungKit:
+    """The same kit, whose FreeCAD saves another file at the destination inside ``Part.read`` (the file whose path
+    ``race`` holds), then fails: a save from another program that lands after the hook's check."""
+    return HungKit(tmp_path, monkeypatch, part=RACING_PART)
+
+
+def answer(kit: Kit, session: Session, params: Any) -> Reply:
+    """The reply to one call, without the kit's reconcile of ``outDir`` with the artifacts: it counts a file that
+    was there before the call, as these tests put one, as an unlisted write of the provider's."""
+    request = session.request(METHOD, params)
+    with patch.object(Session, "_reconcile"):
+        return session.await_call(request, time.monotonic() + kit.timers.hook_seconds(METHOD))
+
+
+def call_over(
+    kit: HungKit, which: str, earlier: bytes | None, *, racing: bool = False
+) -> tuple[dict[str, Any], Path]:
+    """One ``document-export`` call, in an ``outDir`` that holds ``earlier`` at ``cad/cube.FCStd`` when given: the
+    call's structured result, and the destination. With ``racing``, the kit's FreeCAD writes ``OTHER_SAVE`` there
+    during the job."""
+    run = Kit(
+        command=kit.command,
+        scratch=(kit.root / "kit").resolve(),
+        env=provider_environment([]),
+        timers=FAST_TIMERS,
+        manifest=load_manifest(SHIPPED),
+        inputs=kit.inputs,
+    )
+    run.scratch.mkdir()
+    with run.ready() as (session, _):
+        params = run.hook_params(session, METHOD, which)
+        destination = Path(params["outDir"]) / "cad" / "cube.FCStd"
+        if earlier is not None:
+            destination.parent.mkdir()
+            destination.write_bytes(earlier)
+        if racing:
+            destination.parent.mkdir(exist_ok=True)
+            kit.race.write_text(str(destination))
+        reply = answer(run, session, params)
+    return reply.message["result"], destination
+
+
+def processes_under(program: Path) -> list[int]:
+    """The processes whose command line names ``program``."""
+    listing = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True, text=True, check=True).stdout
+    return [int(line.split()[0]) for line in listing.splitlines() if str(program) in line]
+
+
+def statuses(report: Report) -> dict[str, str]:
+    return {result.name: result.status for result in report.results}
+
+
+def test_a_failed_export_over_an_earlier_document_is_unknown_and_keeps_that_document_byte_for_byte(
+    unreadable: HungKit,
+) -> None:
+    """A rerun in a retained ``outDir``: FreeCAD can't read the STEP, and the answer is ``unknown`` while the
+    earlier ``.FCStd`` is what it was. The call names the taken destination and starts no job."""
+    result, destination = call_over(unreadable, "slow", EARLIER_DOCUMENT)
+
+    assert destination.read_bytes() == EARLIER_DOCUMENT
+    assert result["coverage"]["status"] == "unknown"
+    assert str(destination) in result["coverage"]["reason"]
+    assert "output" not in result
+    assert result["artifacts"] == []
+    assert not unreadable.note.exists()
+
+
+def test_a_taken_destination_is_unknown_and_starts_no_job_and_keeps_the_file(hung: HungKit) -> None:
+    result, destination = call_over(hung, "slow", EARLIER_DOCUMENT)
+
+    assert result["coverage"]["status"] == "unknown"
+    assert "already taken" in result["coverage"]["reason"]
+    assert destination.read_bytes() == EARLIER_DOCUMENT
+    assert not hung.note.exists()
+
+
+def test_a_file_that_appears_at_the_destination_during_the_job_is_kept_byte_for_byte(racing: HungKit) -> None:
+    """The destination is free at the hook's check, and another save lands there while FreeCAD reads the STEP,
+    which fails. The hook removes only its own staged file: the answer is ``unknown`` and that save stays."""
+    result, destination = call_over(racing, "slow", None, racing=True)
+
+    assert destination.read_bytes() == OTHER_SAVE
+    assert sorted(each.name for each in destination.parent.iterdir()) == ["cube.FCStd"]
+    assert result["coverage"]["status"] == "unknown"
+    assert "output" not in result
+    assert result["artifacts"] == []
+
+
+def test_a_publish_never_replaces_a_file_or_a_link_at_the_destination(tmp_path: Path) -> None:
+    staged, taken, dangling = tmp_path / "staged", tmp_path / "taken", tmp_path / "dangling"
+    staged.write_bytes(b"the staged document")
+    taken.write_bytes(OTHER_SAVE)
+    dangling.symlink_to(tmp_path / "nowhere")
+
+    assert "already taken" in str(publish(staged, taken))
+    assert "already taken" in str(publish(staged, dangling))
+    assert taken.read_bytes() == OTHER_SAVE
+    assert not (tmp_path / "nowhere").exists()
+    assert publish(staged, tmp_path / "free") is None
+    assert (tmp_path / "free").read_bytes() == b"the staged document"
+
+
+def test_a_cad_folder_that_isnt_a_folder_is_unknown_and_the_file_there_is_kept(hung: HungKit) -> None:
+    run = Kit(
+        command=hung.command,
+        scratch=(hung.root / "kit").resolve(),
+        env=provider_environment([]),
+        timers=FAST_TIMERS,
+        manifest=load_manifest(SHIPPED),
+        inputs=hung.inputs,
+    )
+    run.scratch.mkdir()
+    with run.ready() as (session, _):
+        params = run.hook_params(session, METHOD, "slow")
+        folder = Path(params["outDir"]) / "cad"
+        folder.write_bytes(EARLIER_DOCUMENT)
+        result = answer(run, session, params).message["result"]
+
+    assert result["coverage"]["status"] == "unknown"
+    assert "not a plain folder" in result["coverage"]["reason"]
+    assert folder.read_bytes() == EARLIER_DOCUMENT
+    assert not hung.note.exists()
+
+
+def test_a_failed_export_in_a_fresh_outdir_leaves_nothing_behind(unreadable: HungKit) -> None:
+    """The job runs, FreeCAD can't read the STEP, the answer is ``unknown`` with FreeCAD's reason, and ``outDir``
+    holds no ``cad`` folder."""
+    result, destination = call_over(unreadable, "slow", None)
+
+    assert result["coverage"]["status"] == "unknown"
+    assert "couldn't read the STEP of CUB-0001" in result["coverage"]["reason"]
+    assert not destination.parent.exists()
+
+
+@pytest.mark.parametrize("name", ["lamp:rev-b", "lamp rev", "Lamp.v2", "..lamp", "ünï", "a" * 128])
+def test_the_input_takes_any_single_segment_basename_as_the_project(name: str) -> None:
+    """``store/location`` keeps ``:`` and the like in a project path, so its basename is a valid project name."""
+    given = scene(Path("/tmp/cube.step")) | {"project": name}
+
+    assert contract.check("CadAppDocumentExportInput", given) == []
+
+
+@pytest.mark.parametrize("name", ["", ".", "..", "hw/lamp", "lamp\nrev", "lamp\x7f", "a" * 129])
+def test_the_input_refuses_a_project_that_isnt_a_single_path_segment(name: str) -> None:
+    given = scene(Path("/tmp/cube.step")) | {"project": name}
+
+    assert contract.check("CadAppDocumentExportInput", given) != []
+
+
+def test_the_manifest_declares_the_hook_and_its_id_has_the_hook_id_grammar() -> None:
+    """The id is ``document-export``: the design plan's ``document.export`` breaks ``HookId`` (C-63)."""
+    manifest = load_manifest(SHIPPED)
+
+    assert manifest["kinds"] == ["cli", "cad-app"]
+    assert {"kind": "cad-app", "id": "document-export"} in manifest["hooks"]
+    assert contract.check("HookDecl", {"kind": "cad-app", "id": "document-export"}) == []
+    assert contract.check("HookDecl", {"kind": "cad-app", "id": "document.export"}) != []
+
+
+def test_the_initialize_reply_lists_the_hook_and_agrees_with_the_manifest(hung: HungKit) -> None:
+    report = hung.run("initialize")
+
+    assert statuses(report) == {"initialize": "pass"}
+    assert report.results[0].detail == "hooks cad-app/document-export, cli/run; manifest agrees"
+
+
+def test_an_input_outside_the_hooks_coverage_is_unknown_and_starts_no_job(hung: HungKit) -> None:
+    """The ``outside`` input names a STEP that isn't there."""
+    report = hung.run("coverage")
+
+    assert statuses(report) == {"coverage": "pass"}
+    assert report.results[0].detail == "cad-app/document-export, cli/run"
+    assert not hung.note.exists()
+
+
+def test_the_kits_cancel_case_passes_and_leaves_no_freecad_process(hung: HungKit) -> None:
+    """The kit's case passes only when the call is answered within the cancel grace. It cancels at once, so the
+    job may not have started: no process started under this test's stand-in is left after it."""
+    report = hung.run("cancel")
+
+    assert statuses(report) == {"cancel": "pass"}, report.results[0].detail
+    assert processes_under(hung.program) == []
+
+
+def test_the_time_bound_ends_the_freecadcmd_job(hung: HungKit) -> None:
+    """PR-justified: the hook's only guard against a FreeCAD that hangs; about 2.5 s, the kit's 1.5 s deadline and
+    the job's grace. The kit's timeout case sends ``$/cancelRequest`` once the call outlives the deadline, by which
+    time the job hangs in ``Part.read``, and passes only when the call is answered within the grace."""
+    report = hung.run("timeout", probe_deadline=1.5)
+
+    assert statuses(report) == {"timeout": "pass"}, report.results[0].detail
+    # On a slow host the deadline can pass before the job reaches Part.read and writes its pid; the call is still
+    # answered in time, and no process of the job may be left either way.
+    if hung.note.exists():
+        assert_gone([int(hung.note.read_text())])
+    assert processes_under(hung.program) == []
+
+
+def test_a_cancel_once_the_job_hangs_in_freecad_ends_the_job(hung: HungKit) -> None:
+    """The job surely started: the cancel comes once it hangs in ``Part.read``."""
+    kit = Kit(
+        command=hung.command,
+        scratch=(hung.root / "kit").resolve(),
+        env=provider_environment([]),
+        timers=FAST_TIMERS,
+        manifest=load_manifest(SHIPPED),
+        inputs=hung.inputs,
+    )
+    kit.scratch.mkdir()
+    with kit.ready() as (session, _):
+        request = session.request(METHOD, kit.hook_params(session, METHOD, "slow"))
+        wait_until(hung.note.exists, WAIT, what="the job to hang in Part.read")
+        reply = session.cancel_and_wait(request, "a cancelled document export")
+
+    assert reply.code == "request-cancelled"
+    assert_gone([int(hung.note.read_text())])
+
+
+def test_with_no_freecad_found_the_hook_is_unknown_naming_freecad_and_no_job_starts(tmp_path: Path) -> None:
+    stand_in = make_stand_in(tmp_path / "freecad")
+    home = tmp_path / "home"
+    (tmp_path / "bin").mkdir()
+    machine = Host(
+        system="linux",
+        machine="x86_64",
+        home=home,
+        environ={"PATH": str(tmp_path / "bin"), "HOME": str(home)},
+        data_dir=home / "data",
+    )
+    world = host_over(
+        tmp_path / "world", stand_in, manifest=SHIPPED, name="freecad", freecad=FreeCADLocator(machine)
+    )
+    try:
+        outcome = world.lease("freecad").call(METHOD, world.params(world.out_dir())).result(WAIT)
+    finally:
+        world.host.close()
+
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert outcome.failure.diagnostic == "external-missing"
+    assert "FreeCAD" in (outcome.reason or "")
+    assert stand_in.version_reads() == []
+
+
+def test_a_stand_in_freecad_listed_as_candidate_gives_unknown_and_starts_no_provider(tmp_path: Path) -> None:
+    """The stand-in says it is FreeCAD 1.1.4, which the list names a candidate, and the locator finds it by
+    ``FREECADCMD``: the lookup counts a candidate as unlisted (spec 015, FR-054), so nothing runs under it."""
+    stand_in = make_stand_in(tmp_path / "freecad")
+    program = tmp_path / "bin" / "freecadcmd"
+    program.parent.mkdir()
+    program.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "--version" ]; then echo "FreeCAD 1.1.4, Libs: 1.1.4R39000"; exit 0; fi\n'
+        f'exec {stand_in.freecadcmd} "$@"\n'
+    )
+    program.chmod(0o755)
+    listed: VersionList = read_versions(CANDIDATE_LIST.encode())
+    assert listed.findings == ()
+    home = tmp_path / "home"
+    machine = Host(
+        system="linux",
+        machine="x86_64",
+        home=home,
+        environ={"PATH": str(program.parent), "HOME": str(home), "FREECADCMD": str(program)},
+        data_dir=home / "data",
+    )
+    world = host_over(
+        tmp_path / "world",
+        stand_in,
+        manifest=SHIPPED,
+        name="freecad",
+        freecad=FreeCADLocator(machine, versions=listed),
+    )
+    try:
+        outcome = world.lease("freecad").call(METHOD, world.params(world.out_dir())).result(WAIT)
+    finally:
+        world.host.close()
+
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert outcome.failure.diagnostic == "external-missing"
+    assert "candidate" in (outcome.reason or "")
+    assert stand_in.version_reads() == []
