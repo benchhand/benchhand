@@ -1937,7 +1937,9 @@ class CadAppDocumentExportInput(ContractModel):
 
 class CadAppDocumentProperties(ContractModel):
     """
-    The properties of a read-back object that the readback reports
+    The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are
+    the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, and the
+    solid of a part with a material has `Material`.
     """
 
     model_config = ConfigDict(
@@ -1948,6 +1950,36 @@ class CadAppDocumentProperties(ContractModel):
     """
     Whether the object is shown
     """
+    linked_object: Annotated[str | None, Field(alias="LinkedObject", max_length=256, min_length=1)] = None
+    """
+    An App::Link's linked object: its Label
+    """
+    placement: Annotated[list[float] | None, Field(alias="Placement", max_length=16, min_length=16)] = None
+    """
+    An App::Link's Placement, as a matrix in its parent's frame
+    """
+    material: Annotated[CadAppDocumentMaterial | None, Field(alias="Material")] = None
+    """
+    A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own
+    """
+
+
+class CadAppDocumentMeta(ContractModel):
+    """
+    What the document says of itself, as the readback reads it: the version name and commit of `Meta`'s
+    `benchhand.version` and `benchhand.version_commit`, `benchhand.status` (DRAFT), the document's `CreatedBy` and its
+    `Comment`. The values are as read, so a document whose stamp was changed reads as it is.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version: Annotated[str, Field(max_length=64)]
+    version_commit: Annotated[str, Field(alias="versionCommit", max_length=64)]
+    status: Annotated[str, Field(max_length=64)]
+    created_by: Annotated[str, Field(alias="createdBy", max_length=64)]
+    comment: Annotated[str, Field(max_length=256)]
 
 
 class CadAppDocumentObject(ContractModel):
@@ -1976,7 +2008,7 @@ class CadAppDocumentObject(ContractModel):
 class CadAppDocumentExportOutput(ContractModel):
     """
     What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job
-    read it back from the saved file. FreeCAD's own origin features of an App::Part, which it makes with the part,
+    read it back from the saved file. FreeCAD's own origin features of an App::Part or an Assembly, which it makes with the object,
     are left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role
     `document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the
     provider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.
@@ -1990,6 +2022,7 @@ class CadAppDocumentExportOutput(ContractModel):
     """
     The document's Label
     """
+    meta: CadAppDocumentMeta
     objects: Annotated[list[CadAppDocumentObject], Field(max_length=100000)]
 
 
