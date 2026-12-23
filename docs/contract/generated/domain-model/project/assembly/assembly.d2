@@ -1,0 +1,74 @@
+...@../../classes
+direction: right
+
+"aggregate__project_assembly": {
+  class: aggregate
+  label: "assembly"
+  "project_assembly": {
+    class: document
+    label: "assembly  «document»"
+    shape: sql_table
+    "subassembly": "ProjectSubassembly by key"
+    "occurrence": "ProjectOccurrence by key"
+    "joint": "ProjectJoint by key"
+    "kit": "ProjectKitLine by key"
+  }
+  "project_assembly__ProjectSubassembly": {
+    class: owned
+    label: "ProjectSubassembly  «type»"
+    shape: sql_table
+    "title": "string" { constraint: "req" }
+    "parent": "ProjectEntityId"
+    "role": "ProjectRole = product|kit|context|tooling"
+  }
+  "project_assembly__ProjectOccurrence": {
+    class: owned
+    label: "ProjectOccurrence  «type»"
+    shape: sql_table
+    "pn": "ProjectPartNumber"
+    "sub": "ProjectEntityId"
+    "parent": "ProjectEntityId"
+    "at": "ProjectVec3"
+    "rot": "ProjectRotation"
+    "role": "ProjectRole = product|kit|context|tooling"
+  }
+  "project_assembly__ProjectJoint": {
+    class: owned
+    label: "ProjectJoint  «type»"
+    shape: sql_table
+    "type": "ProjectJointType = revolute|prismatic|fixed" { constraint: "req" }
+    "parent": "string" { constraint: "req" }
+    "child": "string" { constraint: "req" }
+    "axis": "ProjectVec3" { constraint: "req" }
+    "origin": "ProjectVec3" { constraint: "req" }
+    "nominal": "number" { constraint: "req" }
+    "range": "number[2]" { constraint: "req" }
+    "mount": "ProjectMount"
+  }
+  "project_assembly__ProjectMount": {
+    class: owned
+    label: "ProjectMount  «type»"
+    shape: sql_table
+    "point": "ProjectVec3"
+  }
+  "project_assembly__ProjectKitLine": {
+    class: owned
+    label: "ProjectKitLine  «type»"
+    shape: sql_table
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "qty": "integer" { constraint: "req" }
+    "note": "string"
+  }
+}
+"stub__project_shared__ProjectRotation": {
+  class: stub
+  label: "ProjectRotation\n(project/shared)"
+  link: "../shared/projectrotation.svg"
+}
+
+"aggregate__project_assembly"."project_assembly"."subassembly" -> "aggregate__project_assembly"."project_assembly__ProjectSubassembly": "subassembly [0..*]" { class: composition }
+"aggregate__project_assembly"."project_assembly__ProjectOccurrence"."rot" -> "stub__project_shared__ProjectRotation": "rot [0..1]" { class: association }
+"aggregate__project_assembly"."project_assembly"."occurrence" -> "aggregate__project_assembly"."project_assembly__ProjectOccurrence": "occurrence [0..*]" { class: composition }
+"aggregate__project_assembly"."project_assembly__ProjectJoint"."mount" -> "aggregate__project_assembly"."project_assembly__ProjectMount": "mount [0..1]" { class: composition }
+"aggregate__project_assembly"."project_assembly"."joint" -> "aggregate__project_assembly"."project_assembly__ProjectJoint": "joint [0..*]" { class: composition }
+"aggregate__project_assembly"."project_assembly"."kit" -> "aggregate__project_assembly"."project_assembly__ProjectKitLine": "kit [0..*]" { class: composition }

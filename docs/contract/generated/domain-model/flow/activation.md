@@ -6,11 +6,9 @@ Provisional: the activations of the flow's CEL expressions, what each standalone
 
 ## Diagrams
 
-70 types in 8 diagrams.
-
 ### 1. `RecordFacts`
 
-![Diagram 1 of flow/activation, RecordFacts: the table below lists its relationships](activation/01-recordfacts.svg)
+![Diagram 1 of flow/activation, RecordFacts: the table below lists its relationships](activation/recordfacts.svg)
 
 Relationships in diagram 1:
 
@@ -34,7 +32,7 @@ Relationships in diagram 1:
 
 ### 2. `GateActivation`
 
-![Diagram 2 of flow/activation, GateActivation: the table below lists its relationships](activation/02-gateactivation.svg)
+![Diagram 2 of flow/activation, GateActivation: the table below lists its relationships](activation/gateactivation.svg)
 
 Relationships in diagram 2:
 
@@ -60,7 +58,7 @@ Relationships in diagram 2:
 
 ### 3. `VersionFacts`
 
-![Diagram 3 of flow/activation, VersionFacts: the table below lists its relationships](activation/03-versionfacts.svg)
+![Diagram 3 of flow/activation, VersionFacts: the table below lists its relationships](activation/versionfacts.svg)
 
 Relationships in diagram 3:
 
@@ -85,7 +83,7 @@ Relationships in diagram 3:
 
 ### 4. `ChecksByIterationActivation`
 
-![Diagram 4 of flow/activation, ChecksByIterationActivation: the table below lists its relationships](activation/04-checksbyiterationactivation.svg)
+![Diagram 4 of flow/activation, ChecksByIterationActivation: the table below lists its relationships](activation/checksbyiterationactivation.svg)
 
 Relationships in diagram 4:
 
@@ -102,7 +100,7 @@ Relationships in diagram 4:
 
 ### 5. `EdgeActivation`
 
-![Diagram 5 of flow/activation, EdgeActivation: the table below lists its relationships](activation/05-edgeactivation.svg)
+![Diagram 5 of flow/activation, EdgeActivation: the table below lists its relationships](activation/edgeactivation.svg)
 
 Relationships in diagram 5:
 
@@ -119,7 +117,7 @@ Relationships in diagram 5:
 
 ### 6. `LightReviewFacts`
 
-![Diagram 6 of flow/activation, LightReviewFacts: the table below lists its relationships](activation/06-lightreviewfacts.svg)
+![Diagram 6 of flow/activation, LightReviewFacts: the table below lists its relationships](activation/lightreviewfacts.svg)
 
 Relationships in diagram 6:
 
@@ -132,7 +130,7 @@ Relationships in diagram 6:
 
 ### 7. `ReapprovalScopeActivation`
 
-![Diagram 7 of flow/activation, ReapprovalScopeActivation: the table below lists its relationships](activation/07-reapprovalscopeactivation.svg)
+![Diagram 7 of flow/activation, ReapprovalScopeActivation: the table below lists its relationships](activation/reapprovalscopeactivation.svg)
 
 Relationships in diagram 7:
 
@@ -144,7 +142,7 @@ Relationships in diagram 7:
 
 ### 8. `VoidScopeActivation`
 
-![Diagram 8 of flow/activation, VoidScopeActivation: the table below lists its relationships](activation/08-voidscopeactivation.svg)
+![Diagram 8 of flow/activation, VoidScopeActivation: the table below lists its relationships](activation/voidscopeactivation.svg)
 
 Relationships in diagram 8:
 

@@ -1,0 +1,61 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelInterferenceOutput": {
+  class: aggregate
+  label: "KernelInterferenceOutput"
+  "provider_protocol__KernelInterferenceOutput": {
+    class: owned
+    label: "KernelInterferenceOutput  «type»"
+    shape: sql_table
+    "operation": "const interference" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelInterferenceOutput__values": {
+    class: owned
+    label: "KernelInterferenceOutput.values  «type»"
+    shape: sql_table
+    "pairs": "object[0..10000]" { constraint: "req" }
+  }
+  "provider_protocol__KernelInterferenceOutput__values__pairs": {
+    class: owned
+    label: "KernelInterferenceOutput.values.pairs  «type»"
+    shape: sql_table
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
+    "overlap_mm3": "number" { constraint: "req" }
+    "components": "object[0..256]" { constraint: "req" }
+  }
+  "provider_protocol__KernelInterferenceOutput__values__pairs__components": {
+    class: owned
+    label: "KernelInterferenceOutput.values.pairs.components  «type»"
+    shape: sql_table
+    "volume_mm3": "number" { constraint: "req" }
+    "bbox": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelInterferenceOutput__values__pairs__components__bbox": {
+    class: owned
+    label: "KernelInterferenceOutput.values.pairs.components.bbox  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
+  }
+}
+"stub__provider_protocol__KernelIdentity": {
+  class: stub
+  label: "KernelIdentity"
+  link: "./kernelinspectoutput.svg"
+}
+"stub__provider_protocol__KernelInspectOutput": {
+  class: stub
+  label: "KernelInspectOutput"
+  link: "./kernelinspectoutput.svg"
+}
+
+"aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput__values__pairs__components"."bbox" -> "aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput__values__pairs__components__bbox": "bbox [1]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput__values__pairs"."components" -> "aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput__values__pairs__components": "components [0..256]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput__values"."pairs" -> "aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput__values__pairs": "pairs [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput"."values" -> "aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput__values": "values [1]" { class: composition }

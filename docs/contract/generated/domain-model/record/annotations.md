@@ -6,11 +6,9 @@ Provisional: the user's annotation edits, design/annotations.yaml (spec 005, FR-
 
 ## Diagrams
 
-31 types in 3 diagrams.
-
 ### 1. `annotations`
 
-![Diagram 1 of record/annotations, annotations: the table below lists its relationships](annotations/01-annotations.svg)
+![Diagram 1 of record/annotations, annotations: the table below lists its relationships](annotations/annotations.svg)
 
 Relationships in diagram 1:
 
@@ -39,7 +37,7 @@ Relationships in diagram 1:
 
 ### 2. `AnnotationSet`
 
-![Diagram 2 of record/annotations, AnnotationSet: the table below lists its relationships](annotations/02-annotationset.svg)
+![Diagram 2 of record/annotations, AnnotationSet: the table below lists its relationships](annotations/annotationset.svg)
 
 Relationships in diagram 2:
 
@@ -65,7 +63,7 @@ Relationships in diagram 2:
 
 ### 3. `assembly_step`
 
-![Diagram 3 of record/annotations, assembly_step: the table below lists its relationships](annotations/03-assembly-step.svg)
+![Diagram 3 of record/annotations, assembly_step: the table below lists its relationships](annotations/assembly-step.svg)
 
 Relationships in diagram 3:
 

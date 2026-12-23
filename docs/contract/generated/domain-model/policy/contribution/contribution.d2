@@ -1,0 +1,40 @@
+...@../../classes
+direction: right
+
+"aggregate__policy_contribution": {
+  class: aggregate
+  label: "contribution"
+  "policy_contribution": {
+    class: document
+    label: "contribution  «document»"
+    shape: sql_table
+    "rules": "PolicyRuleLists"
+    "gates": "PolicyGateRequirements by key"
+  }
+  "policy_contribution__PolicyRuleLists": {
+    class: owned
+    label: "PolicyRuleLists  «type»"
+    shape: sql_table
+    "checks_by_iteration": "RuleListReference"
+    "dispatch": "RuleListReference"
+    "fidelity": "RuleListReference"
+    "rigor": "RuleListReference"
+  }
+  "policy_contribution__PolicyGateRequirements": {
+    class: owned
+    label: "PolicyGateRequirements  «type»"
+    shape: sql_table
+    "provisional": "CelExpressions"
+    "full": "CelExpressions"
+    "human": "CelExpressions"
+  }
+}
+"stub__flow_rules__RuleListReference": {
+  class: stub
+  label: "RuleListReference\n(flow/rules)"
+  link: "../../flow/rules/rules.svg"
+}
+
+"aggregate__policy_contribution"."policy_contribution__PolicyRuleLists" -> "stub__flow_rules__RuleListReference": "checks_by_iteration, dispatch, fidelity, rigor [0..1]" { class: association }
+"aggregate__policy_contribution"."policy_contribution"."rules" -> "aggregate__policy_contribution"."policy_contribution__PolicyRuleLists": "rules [0..1]" { class: composition }
+"aggregate__policy_contribution"."policy_contribution"."gates" -> "aggregate__policy_contribution"."policy_contribution__PolicyGateRequirements": "gates [0..*]" { class: composition }

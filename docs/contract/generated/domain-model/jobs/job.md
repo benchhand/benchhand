@@ -6,11 +6,9 @@ A long-running job of the job service. JobJournalEntry is the entry of one row o
 
 ## Diagrams
 
-7 types in 2 diagrams.
-
 ### 1. `job`
 
-![Diagram 1 of jobs/job, job: the table below lists its relationships](job/01-job.svg)
+![Diagram 1 of jobs/job, job: the table below lists its relationships](job/job.svg)
 
 Relationships in diagram 1:
 
@@ -25,7 +23,7 @@ Relationships in diagram 1:
 
 ### 2. `JobSettings`
 
-![Diagram 2 of jobs/job, JobSettings: the table below lists its relationships](job/02-jobsettings.svg)
+![Diagram 2 of jobs/job, JobSettings: the table below lists its relationships](job/jobsettings.svg)
 
 Diagram 2 has no relationships.
 

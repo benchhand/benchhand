@@ -6,11 +6,9 @@ Provisional: the two files that pass between the FreeCAD provider's job runner a
 
 ## Diagrams
 
-4 types in 1 diagrams.
-
 ### 1. `freecad-job`
 
-![Diagram 1 of provider/freecad-job, freecad-job: the table below lists its relationships](freecad-job/01-freecad-job.svg)
+![Diagram 1 of provider/freecad-job, freecad-job: the table below lists its relationships](freecad-job/freecad-job.svg)
 
 Relationships in diagram 1:
 

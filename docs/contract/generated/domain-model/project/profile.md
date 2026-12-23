@@ -6,11 +6,9 @@ Provisional: the arguments of project.record_profile (spec 005, FR-002 to FR-007
 
 ## Diagrams
 
-22 types in 3 diagrams.
-
 ### 1. `profile`
 
-![Diagram 1 of project/profile, profile: the table below lists its relationships](profile/01-profile.svg)
+![Diagram 1 of project/profile, profile: the table below lists its relationships](profile/profile.svg)
 
 Relationships in diagram 1:
 
@@ -27,7 +25,7 @@ Relationships in diagram 1:
 
 ### 2. `ProfileProcessAnswers`
 
-![Diagram 2 of project/profile, ProfileProcessAnswers: the table below lists its relationships](profile/02-profileprocessanswers.svg)
+![Diagram 2 of project/profile, ProfileProcessAnswers: the table below lists its relationships](profile/profileprocessanswers.svg)
 
 Relationships in diagram 2:
 
@@ -49,7 +47,7 @@ Relationships in diagram 2:
 
 ### 3. `ProfileQuestions`
 
-![Diagram 3 of project/profile, ProfileQuestions: the table below lists its relationships](profile/03-profilequestions.svg)
+![Diagram 3 of project/profile, ProfileQuestions: the table below lists its relationships](profile/profilequestions.svg)
 
 Relationships in diagram 3:
 

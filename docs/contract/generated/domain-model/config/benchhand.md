@@ -6,11 +6,9 @@ Provisional: one benchhand.toml, the user's or the project's, and their merge. E
 
 ## Diagrams
 
-12 types in 1 diagrams.
-
 ### 1. `benchhand`
 
-![Diagram 1 of config/benchhand, benchhand: the table below lists its relationships](benchhand/01-benchhand.svg)
+![Diagram 1 of config/benchhand, benchhand: the table below lists its relationships](benchhand/benchhand.svg)
 
 Relationships in diagram 1:
 

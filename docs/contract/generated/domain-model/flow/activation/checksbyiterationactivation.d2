@@ -1,0 +1,79 @@
+...@../../classes
+direction: right
+
+"aggregate__flow_activation__ChecksByIterationActivation": {
+  class: aggregate
+  label: "ChecksByIterationActivation"
+  "flow_activation__ChecksByIterationActivation": {
+    class: owned
+    label: "ChecksByIterationActivation  «type»"
+    shape: sql_table
+    "iteration": "Iteration = inner|commit|provisional|full|design_freeze|rel…" { constraint: "req" }
+    "stage": "stage" { constraint: "req" }
+    "stage_order": "StageOrderEntries" { constraint: "req" }
+    "gates": "GateApprovalEntries" { constraint: "req" }
+    "version": "ChecksVersionFacts" { constraint: "req" }
+    "unit": "UnitFacts"
+    "stale": "StaleFamilies" { constraint: "req" }
+    "record": "RecordFacts" { constraint: "req" }
+  }
+  "flow_activation__GateApprovalEntries": {
+    class: owned
+    label: "GateApprovalEntries  «type»"
+    shape: sql_table
+    "entries": "GateApprovals" { constraint: "req" }
+  }
+  "flow_activation__GateApproval": {
+    class: owned
+    label: "GateApproval  «type»"
+    shape: sql_table
+    "approved": "boolean" { constraint: "req" }
+  }
+  "flow_activation__ChecksVersionFacts": {
+    class: owned
+    label: "ChecksVersionFacts  «type»"
+    shape: sql_table
+    "git_commit": "boolean" { constraint: "req" }
+    "has_independent_joint": "boolean" { constraint: "req" }
+  }
+  "flow_activation__UnitFacts": {
+    class: owned
+    label: "UnitFacts  «type»"
+    shape: sql_table
+    "moving_pairs_changed": "boolean" { constraint: "req" }
+    "role": "string" { constraint: "req" }
+  }
+  "flow_activation__StaleFamilies": {
+    class: owned
+    label: "StaleFamilies  «type»"
+    shape: sql_table
+    "items": "StaleFacts[]" { constraint: "req" }
+  }
+  "flow_activation__StaleFacts": {
+    class: owned
+    label: "StaleFacts  «type»"
+    shape: sql_table
+    "family": "string" { constraint: "req" }
+    "changed_part": "boolean" { constraint: "req" }
+  }
+}
+"flow_activation__StageOrderEntries": {
+  class: owned
+  label: "StageOrderEntries  «type»"
+  shape: sql_table
+  "entries": "StageOrder" { constraint: "req" }
+}
+"stub__flow_activation__RecordFacts": {
+  class: stub
+  label: "RecordFacts"
+  link: "./recordfacts.svg"
+}
+
+"aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__ChecksByIterationActivation"."stage_order" -> "flow_activation__StageOrderEntries": "stage_order [1]" { class: composition }
+"aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__GateApprovalEntries"."entries" -> "aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__GateApproval": "entries [0..*]" { class: composition }
+"aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__ChecksByIterationActivation"."gates" -> "aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__GateApprovalEntries": "gates [1]" { class: composition }
+"aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__ChecksByIterationActivation"."version" -> "aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__ChecksVersionFacts": "version [1]" { class: composition }
+"aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__ChecksByIterationActivation"."unit" -> "aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__UnitFacts": "unit [0..1]" { class: composition }
+"aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__StaleFamilies"."items" -> "aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__StaleFacts": "items [0..*]" { class: composition }
+"aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__ChecksByIterationActivation"."stale" -> "aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__StaleFamilies": "stale [1]" { class: composition }
+"aggregate__flow_activation__ChecksByIterationActivation"."flow_activation__ChecksByIterationActivation"."record" -> "stub__flow_activation__RecordFacts": "record [1]" { class: composition }

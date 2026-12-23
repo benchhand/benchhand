@@ -1,0 +1,39 @@
+...@../../classes
+direction: right
+
+"aggregate__tool_registry": {
+  class: aggregate
+  label: "registry"
+  "tool_registry__ContractReference": {
+    class: owned
+    label: "ContractReference  «type»"
+    shape: sql_table
+    "id": "string" { constraint: "req" }
+    "version": "string" { constraint: "req" }
+  }
+  "tool_registry": {
+    class: document
+    label: "registry  «document»"
+    shape: sql_table
+    "tools": "ToolRegistryEntry[]" { constraint: "req" }
+  }
+  "tool_registry__ToolRegistryEntry": {
+    class: owned
+    label: "ToolRegistryEntry  «type»"
+    shape: sql_table
+    "descriptor": "descriptor" { constraint: "req" }
+    "input": "ContractReference" { constraint: "req" }
+    "payload": "ContractReference" { constraint: "req" }
+    "input_schema": "ToolSchemaPath" { constraint: "req" }
+    "output_schema": "ToolSchemaPath" { constraint: "req" }
+  }
+}
+"stub__tool_descriptor": {
+  class: stub
+  label: "descriptor\n(tool/descriptor)"
+  link: "../descriptor/descriptor.svg"
+}
+
+"aggregate__tool_registry"."tool_registry__ToolRegistryEntry"."descriptor" -> "stub__tool_descriptor": "descriptor [1]" { class: association }
+"aggregate__tool_registry"."tool_registry__ToolRegistryEntry" -> "aggregate__tool_registry"."tool_registry__ContractReference": "input, payload [1]" { class: composition }
+"aggregate__tool_registry"."tool_registry"."tools" -> "aggregate__tool_registry"."tool_registry__ToolRegistryEntry": "tools [0..*]" { class: composition }

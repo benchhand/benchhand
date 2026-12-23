@@ -6,11 +6,9 @@ Provisional: the inspect tools' arguments and payloads (spec 016, FR-034 to FR-0
 
 ## Diagrams
 
-20 types in 3 diagrams.
-
 ### 1. `inspect`
 
-![Diagram 1 of model/inspect, inspect: the table below lists its relationships](inspect/01-inspect.svg)
+![Diagram 1 of model/inspect, inspect: the table below lists its relationships](inspect/inspect.svg)
 
 Relationships in diagram 1:
 
@@ -28,7 +26,7 @@ Relationships in diagram 1:
 
 ### 2. `InspectPartsPayload`
 
-![Diagram 2 of model/inspect, InspectPartsPayload: the table below lists its relationships](inspect/02-inspectpartspayload.svg)
+![Diagram 2 of model/inspect, InspectPartsPayload: the table below lists its relationships](inspect/inspectpartspayload.svg)
 
 Relationships in diagram 2:
 
@@ -43,7 +41,7 @@ Relationships in diagram 2:
 
 ### 3. `SectionInput`
 
-![Diagram 3 of model/inspect, SectionInput: the table below lists its relationships](inspect/03-sectioninput.svg)
+![Diagram 3 of model/inspect, SectionInput: the table below lists its relationships](inspect/sectioninput.svg)
 
 Relationships in diagram 3:
 

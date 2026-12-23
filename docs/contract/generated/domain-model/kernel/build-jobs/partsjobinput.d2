@@ -1,0 +1,32 @@
+...@../../classes
+direction: right
+
+"kernel_build_jobs__PartsJobInput": {
+  class: owned
+  label: "PartsJobInput  «type»"
+  shape: sql_table
+  "parent_job_id": "JobId" { constraint: "req" }
+  "provider": "KernelProvider = kernel-cadquery|kernel-build123d" { constraint: "req" }
+  "params": "KernelBuildPartsInput" { constraint: "req" }
+}
+"kernel_build_jobs__AssembleJobInput": {
+  class: owned
+  label: "AssembleJobInput  «type»"
+  shape: sql_table
+  "parent_job_id": "JobId" { constraint: "req" }
+  "provider": "KernelProvider = kernel-cadquery|kernel-build123d" { constraint: "req" }
+  "params": "KernelBuildAssembleInput" { constraint: "req" }
+}
+"stub__provider_protocol__KernelBuildAssembleInput": {
+  class: stub
+  label: "KernelBuildAssembleInput\n(provider/protocol)"
+  link: "../../provider/protocol/kernelbuildinput.svg"
+}
+"stub__provider_protocol__KernelBuildPartsInput": {
+  class: stub
+  label: "KernelBuildPartsInput\n(provider/protocol)"
+  link: "../../provider/protocol/kernelbuildinput.svg"
+}
+
+"kernel_build_jobs__PartsJobInput"."params" -> "stub__provider_protocol__KernelBuildPartsInput": "params [1]" { class: association }
+"kernel_build_jobs__AssembleJobInput"."params" -> "stub__provider_protocol__KernelBuildAssembleInput": "params [1]" { class: association }

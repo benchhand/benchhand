@@ -6,11 +6,9 @@ One design/bom.csv row. The column order is the property order: the required col
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `bom-row`
 
-![Diagram 1 of record/bom-row, bom-row: the table below lists its relationships](bom-row/01-bom-row.svg)
+![Diagram 1 of record/bom-row, bom-row: the table below lists its relationships](bom-row/bom-row.svg)
 
 Diagram 1 has no relationships.
 

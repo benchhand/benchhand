@@ -6,11 +6,9 @@ Provisional: one tool call's audit entry, written when the call ends. A known to
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `audit`
 
-![Diagram 1 of tool/audit, audit: the table below lists its relationships](audit/01-audit.svg)
+![Diagram 1 of tool/audit, audit: the table below lists its relationships](audit/audit.svg)
 
 Relationships in diagram 1:
 

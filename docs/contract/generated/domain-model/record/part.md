@@ -6,11 +6,9 @@ One part's record, design/parts/\<PN>/part.yaml: identity and revision, material
 
 ## Diagrams
 
-42 types in 6 diagrams.
-
 ### 1. `part`
 
-![Diagram 1 of record/part, part: the table below lists its relationships](part/01-part.svg)
+![Diagram 1 of record/part, part: the table below lists its relationships](part/part.svg)
 
 Relationships in diagram 1:
 
@@ -35,7 +33,7 @@ Relationships in diagram 1:
 
 ### 2. `operation`
 
-![Diagram 2 of record/part, operation: the table below lists its relationships](part/02-operation.svg)
+![Diagram 2 of record/part, operation: the table below lists its relationships](part/operation.svg)
 
 Relationships in diagram 2:
 
@@ -74,7 +72,7 @@ Relationships in diagram 2:
 
 ### 3. `intent`
 
-![Diagram 3 of record/part, intent: the table below lists its relationships](part/03-intent.svg)
+![Diagram 3 of record/part, intent: the table below lists its relationships](part/intent.svg)
 
 Relationships in diagram 3:
 
@@ -100,7 +98,7 @@ Relationships in diagram 3:
 
 ### 4. `purchase`
 
-![Diagram 4 of record/part, purchase: the table below lists its relationships](part/04-purchase.svg)
+![Diagram 4 of record/part, purchase: the table below lists its relationships](part/purchase.svg)
 
 Relationships in diagram 4:
 
@@ -120,7 +118,7 @@ Relationships in diagram 4:
 
 ### 5. `setup`
 
-![Diagram 5 of record/part, setup: the table below lists its relationships](part/05-setup.svg)
+![Diagram 5 of record/part, setup: the table below lists its relationships](part/setup.svg)
 
 Relationships in diagram 5:
 
@@ -147,7 +145,7 @@ Relationships in diagram 5:
 
 ### 6. `operation.orientation`
 
-![Diagram 6 of record/part, operation.orientation: the table below lists its relationships](part/06-operation-orientation.svg)
+![Diagram 6 of record/part, operation.orientation: the table below lists its relationships](part/operation-orientation.svg)
 
 Relationships in diagram 6:
 

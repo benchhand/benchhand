@@ -6,11 +6,9 @@ Provisional: the result of every benchhand MCP tool call, carried as structuredC
 
 ## Diagrams
 
-6 types in 2 diagrams.
-
 ### 1. `envelope`
 
-![Diagram 1 of envelope/envelope, envelope: the table below lists its relationships](envelope/01-envelope.svg)
+![Diagram 1 of envelope/envelope, envelope: the table below lists its relationships](envelope/envelope.svg)
 
 Relationships in diagram 1:
 
@@ -27,7 +25,7 @@ Relationships in diagram 1:
 
 ### 2. `EnvelopeSettings`
 
-![Diagram 2 of envelope/envelope, EnvelopeSettings: the table below lists its relationships](envelope/02-envelopesettings.svg)
+![Diagram 2 of envelope/envelope, EnvelopeSettings: the table below lists its relationships](envelope/envelopesettings.svg)
 
 Diagram 2 has no relationships.
 

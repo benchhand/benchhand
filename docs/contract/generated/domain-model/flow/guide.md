@@ -6,17 +6,15 @@ Provisional: the arguments of flow.guide. The object is closed. role holds no pa
 
 ## Diagrams
 
-5 types in 2 diagrams.
-
 ### 1. `guide`
 
-![Diagram 1 of flow/guide, guide: the table below lists its relationships](guide/01-guide.svg)
+![Diagram 1 of flow/guide, guide: the table below lists its relationships](guide/guide.svg)
 
 Diagram 1 has no relationships.
 
 ### 2. `GuidePayload`
 
-![Diagram 2 of flow/guide, GuidePayload: the table below lists its relationships](guide/02-guidepayload.svg)
+![Diagram 2 of flow/guide, GuidePayload: the table below lists its relationships](guide/guidepayload.svg)
 
 Relationships in diagram 2:
 

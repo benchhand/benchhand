@@ -1,0 +1,55 @@
+...@../../classes
+direction: right
+
+"aggregate__project_profile__ProfileQuestions": {
+  class: aggregate
+  label: "ProfileQuestions"
+  "project_profile__ProfileQuestions": {
+    class: owned
+    label: "ProfileQuestions  «type»"
+    shape: sql_table
+    "questions": "ProfileQuestion[]" { constraint: "req" }
+  }
+  "project_profile__ProfileQuestion": {
+    class: owned
+    label: "ProfileQuestion  «type»"
+    shape: sql_table
+    "number": "integer" { constraint: "req" }
+    "wording": "string" { constraint: "req" }
+    "applies": "boolean" { constraint: "req" }
+    "reason": "ProfileNotApplicable = fdm_not_planned|print_in_place_not_o…"
+    "fields": "ProfileQuestionField[]" { constraint: "req" }
+  }
+  "project_profile__ProfileQuestionField": {
+    class: owned
+    label: "ProfileQuestionField  «type»"
+    shape: sql_table
+    "field": "ProfileField" { constraint: "req" }
+    "default": "any" { constraint: "req" }
+    "applies": "boolean" { constraint: "req" }
+    "reason": "ProfileNotApplicable = fdm_not_planned|print_in_place_not_o…"
+  }
+}
+"project_profile__RecordedProfile": {
+  class: owned
+  label: "RecordedProfile  «type»"
+  shape: sql_table
+  "decision": "decision" { constraint: "req" }
+  "asked": "ProfileAskedEntries" { constraint: "req" }
+}
+"project_profile__ProfileCheck": {
+  class: owned
+  label: "ProfileCheck  «type»"
+  shape: sql_table
+  "verdict": "ProfileVerdict = pass|fail" { constraint: "req" }
+  "findings": "finding[]" { constraint: "req" }
+}
+"stub__common_finding": {
+  class: stub
+  label: "finding\n(common/finding)"
+  link: "../../common/finding/finding.svg"
+}
+
+"aggregate__project_profile__ProfileQuestions"."project_profile__ProfileQuestion"."fields" -> "aggregate__project_profile__ProfileQuestions"."project_profile__ProfileQuestionField": "fields [0..*]" { class: composition }
+"aggregate__project_profile__ProfileQuestions"."project_profile__ProfileQuestions"."questions" -> "aggregate__project_profile__ProfileQuestions"."project_profile__ProfileQuestion": "questions [0..*]" { class: composition }
+"project_profile__ProfileCheck"."findings" -> "stub__common_finding": "findings [0..*]" { class: association }

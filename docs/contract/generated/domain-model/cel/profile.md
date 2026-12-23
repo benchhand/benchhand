@@ -6,11 +6,9 @@ Provisional: one rule scope's environment profile manifest, benchhand_contracts/
 
 ## Diagrams
 
-6 types in 1 diagrams.
-
 ### 1. `profile`
 
-![Diagram 1 of cel/profile, profile: the table below lists its relationships](profile/01-profile.svg)
+![Diagram 1 of cel/profile, profile: the table below lists its relationships](profile/profile.svg)
 
 Relationships in diagram 1:
 

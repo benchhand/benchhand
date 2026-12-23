@@ -6,11 +6,9 @@ Provisional: one part.toml. model and step are exclusive, and an mpn needs its m
 
 ## Diagrams
 
-6 types in 1 diagrams.
-
 ### 1. `part`
 
-![Diagram 1 of project/part, part: the table below lists its relationships](part/01-part.svg)
+![Diagram 1 of project/part, part: the table below lists its relationships](part/part.svg)
 
 Relationships in diagram 1:
 

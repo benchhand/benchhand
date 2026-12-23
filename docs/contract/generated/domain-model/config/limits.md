@@ -6,11 +6,9 @@ Provisional: the limit list, the payload of config.list, config.get and config.s
 
 ## Diagrams
 
-4 types in 1 diagrams.
-
 ### 1. `limits`
 
-![Diagram 1 of config/limits, limits: the table below lists its relationships](limits/01-limits.svg)
+![Diagram 1 of config/limits, limits: the table below lists its relationships](limits/limits.svg)
 
 Relationships in diagram 1:
 

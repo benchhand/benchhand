@@ -6,11 +6,9 @@ Provisional: interfaces.toml, the interfaces by id. The object is closed (design
 
 ## Diagrams
 
-6 types in 1 diagrams.
-
 ### 1. `ProjectInterface`
 
-![Diagram 1 of project/interfaces, ProjectInterface: the table below lists its relationships](interfaces/01-projectinterface.svg)
+![Diagram 1 of project/interfaces, ProjectInterface: the table below lists its relationships](interfaces/projectinterface.svg)
 
 Relationships in diagram 1:
 

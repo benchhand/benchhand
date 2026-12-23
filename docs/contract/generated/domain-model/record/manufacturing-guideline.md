@@ -6,11 +6,9 @@ One file of published design-for-manufacturing guidance for a process. A guideli
 
 ## Diagrams
 
-9 types in 1 diagrams.
-
 ### 1. `manufacturing-guideline`
 
-![Diagram 1 of record/manufacturing-guideline, manufacturing-guideline: the table below lists its relationships](manufacturing-guideline/01-manufacturing-guideline.svg)
+![Diagram 1 of record/manufacturing-guideline, manufacturing-guideline: the table below lists its relationships](manufacturing-guideline/manufacturing-guideline.svg)
 
 Relationships in diagram 1:
 

@@ -6,11 +6,9 @@ Provisional: spec 002's CEL settings: the development build of the compile tool.
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `settings`
 
-![Diagram 1 of cel/settings, settings: the table below lists its relationships](settings/01-settings.svg)
+![Diagram 1 of cel/settings, settings: the table below lists its relationships](settings/settings.svg)
 
 Diagram 1 has no relationships.
 

@@ -8,11 +8,9 @@ row states both. A blank cell reads back as null, so a null reason or decision c
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `verification-row`
 
-![Diagram 1 of record/verification-row, verification-row: the table below lists its relationships](verification-row/01-verification-row.svg)
+![Diagram 1 of record/verification-row, verification-row: the table below lists its relationships](verification-row/verification-row.svg)
 
 Diagram 1 has no relationships.
 

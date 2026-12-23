@@ -6,11 +6,9 @@ One producer's required-check packet for one version: the obligations it was ask
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `manufacturing-check-result`
 
-![Diagram 1 of record/manufacturing-check-result, manufacturing-check-result: the table below lists its relationships](manufacturing-check-result/01-manufacturing-check-result.svg)
+![Diagram 1 of record/manufacturing-check-result, manufacturing-check-result: the table below lists its relationships](manufacturing-check-result/manufacturing-check-result.svg)
 
 Relationships in diagram 1:
 

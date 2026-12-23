@@ -6,11 +6,9 @@ Requirements, preferences, assumptions and open questions, kept apart: a mandato
 
 ## Diagrams
 
-9 types in 1 diagrams.
-
 ### 1. `requirements`
 
-![Diagram 1 of record/requirements, requirements: the table below lists its relationships](requirements/01-requirements.svg)
+![Diagram 1 of record/requirements, requirements: the table below lists its relationships](requirements/requirements.svg)
 
 Relationships in diagram 1:
 

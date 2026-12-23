@@ -6,11 +6,9 @@ Provisional: the service-class table, which gives each service class the obligat
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `service-scope`
 
-![Diagram 1 of record/service-scope, service-scope: the table below lists its relationships](service-scope/01-service-scope.svg)
+![Diagram 1 of record/service-scope, service-scope: the table below lists its relationships](service-scope/service-scope.svg)
 
 Relationships in diagram 1:
 

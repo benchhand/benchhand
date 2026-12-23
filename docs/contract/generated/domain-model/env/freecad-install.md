@@ -6,11 +6,9 @@ Provisional: what the managed download installed (spec 015, FR-013 to FR-019, FR
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `freecad-install`
 
-![Diagram 1 of env/freecad-install, freecad-install: the table below lists its relationships](freecad-install/01-freecad-install.svg)
+![Diagram 1 of env/freecad-install, freecad-install: the table below lists its relationships](freecad-install/freecad-install.svg)
 
 Diagram 1 has no relationships.
 

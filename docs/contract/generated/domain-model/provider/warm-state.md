@@ -6,11 +6,9 @@ Provisional: the warm-up state of one provider environment, which spec 009's doc
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `warm-state`
 
-![Diagram 1 of provider/warm-state, warm-state: the table below lists its relationships](warm-state/01-warm-state.svg)
+![Diagram 1 of provider/warm-state, warm-state: the table below lists its relationships](warm-state/warm-state.svg)
 
 Diagram 1 has no relationships.
 

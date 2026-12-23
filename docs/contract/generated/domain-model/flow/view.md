@@ -6,11 +6,9 @@ Provisional: the read-only data of one phase's view (spec 001, FR-067). The engi
 
 ## Diagrams
 
-8 types in 1 diagrams.
-
 ### 1. `view`
 
-![Diagram 1 of flow/view, view: the table below lists its relationships](view/01-view.svg)
+![Diagram 1 of flow/view, view: the table below lists its relationships](view/view.svg)
 
 Relationships in diagram 1:
 

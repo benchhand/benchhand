@@ -6,11 +6,9 @@ Provisional: the payload of evidence.digest (spec 007, FR-028, FR-044; data-mode
 
 ## Diagrams
 
-3 types in 1 diagrams.
-
 ### 1. `tools`
 
-![Diagram 1 of validation/tools, tools: the table below lists its relationships](tools/01-tools.svg)
+![Diagram 1 of validation/tools, tools: the table below lists its relationships](tools/tools.svg)
 
 Diagram 1 has no relationships.
 

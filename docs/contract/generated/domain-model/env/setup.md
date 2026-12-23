@@ -6,11 +6,9 @@ Provisional: the arguments of env.setup, which benchhand setup runs (spec 009, F
 
 ## Diagrams
 
-4 types in 1 diagrams.
-
 ### 1. `setup`
 
-![Diagram 1 of env/setup, setup: the table below lists its relationships](setup/01-setup.svg)
+![Diagram 1 of env/setup, setup: the table below lists its relationships](setup/setup.svg)
 
 Relationships in diagram 1:
 

@@ -6,11 +6,9 @@ Provisional: one check's result on one subject. not_applicable needs a reason. T
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `check-result`
 
-![Diagram 1 of process/check-result, check-result: the table below lists its relationships](check-result/01-check-result.svg)
+![Diagram 1 of process/check-result, check-result: the table below lists its relationships](check-result/check-result.svg)
 
 Relationships in diagram 1:
 

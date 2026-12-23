@@ -6,11 +6,9 @@ Provisional: materials.toml, the project's materials by id. A part's material na
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `ProjectMaterial`
 
-![Diagram 1 of project/materials, ProjectMaterial: the table below lists its relationships](materials/01-projectmaterial.svg)
+![Diagram 1 of project/materials, ProjectMaterial: the table below lists its relationships](materials/projectmaterial.svg)
 
 Relationships in diagram 1:
 

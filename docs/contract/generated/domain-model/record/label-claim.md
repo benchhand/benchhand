@@ -6,11 +6,9 @@ Provisional: a label claim, .benchhand/sealed/versions/\<V>.\<first 12 hex digit
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `label-claim`
 
-![Diagram 1 of record/label-claim, label-claim: the table below lists its relationships](label-claim/01-label-claim.svg)
+![Diagram 1 of record/label-claim, label-claim: the table below lists its relationships](label-claim/label-claim.svg)
 
 Diagram 1 has no relationships.
 

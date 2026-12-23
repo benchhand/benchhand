@@ -6,17 +6,15 @@ Provisional: the arguments of version.seal, which seals the latest completed sta
 
 ## Diagrams
 
-5 types in 2 diagrams.
-
 ### 1. `seal`
 
-![Diagram 1 of version/seal, seal: the table below lists its relationships](seal/01-seal.svg)
+![Diagram 1 of version/seal, seal: the table below lists its relationships](seal/seal.svg)
 
 Diagram 1 has no relationships.
 
 ### 2. `VersionSealPayload`
 
-![Diagram 2 of version/seal, VersionSealPayload: the table below lists its relationships](seal/02-versionsealpayload.svg)
+![Diagram 2 of version/seal, VersionSealPayload: the table below lists its relationships](seal/versionsealpayload.svg)
 
 Relationships in diagram 2:
 

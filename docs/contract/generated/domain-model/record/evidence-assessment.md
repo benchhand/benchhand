@@ -6,11 +6,9 @@ The evidence of one built record version: the status of every obligation the rec
 
 ## Diagrams
 
-9 types in 1 diagrams.
-
 ### 1. `evidence-assessment`
 
-![Diagram 1 of record/evidence-assessment, evidence-assessment: the table below lists its relationships](evidence-assessment/01-evidence-assessment.svg)
+![Diagram 1 of record/evidence-assessment, evidence-assessment: the table below lists its relationships](evidence-assessment/evidence-assessment.svg)
 
 Relationships in diagram 1:
 

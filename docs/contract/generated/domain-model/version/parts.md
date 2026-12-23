@@ -6,11 +6,9 @@ Provisional: the arguments of version.parts, which reads a sealed version and wr
 
 ## Diagrams
 
-4 types in 1 diagrams.
-
 ### 1. `parts`
 
-![Diagram 1 of version/parts, parts: the table below lists its relationships](parts/01-parts.svg)
+![Diagram 1 of version/parts, parts: the table below lists its relationships](parts/parts.svg)
 
 Relationships in diagram 1:
 
