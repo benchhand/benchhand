@@ -23,43 +23,13 @@ name: macos
 # its unit tests use a stand-in hdiutil and behave the same on Linux. The M4.1 report suite is not here: Typst runs with
 # its embedded fonts only and system fonts off (report/__init__.py), so its bytes don't depend on the host's fonts.
 #
-# It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. Hosted
-# macOS capacity is scarce, so a pull request runs it only when it changes one of the files below (the paths of the
-# macOS-specific code and its tests, the root configuration and lockfile, the package manifests, the workflows and the
-# CI setup action). `merge_group` takes no path filter, so a queue entry always runs it, and so do the nightly run (the
-# slot of ci.yml's heavy tier), a release-candidate tag and a dispatch. A push to `main` doesn't: the queue has tested
-# that tree (owner, 2026-12-23; beads bhn-yeg9o and bhn-dc90p).
+# It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. It runs
+# on the nightly run (the slot of ci.yml's heavy tier), on a release-candidate tag and on a dispatch, never on a pull
+# request or a merge-queue entry: hosted macOS capacity is scarce, and waiting for it held up landing (owner, 2026-12-23:
+# macOS moves to nightly and release only; it was path-filtered on pull requests and always run in the queue before,
+# beads bhn-yeg9o and bhn-dc90p). A push to `main` doesn't run it either. A regression on the macOS paths shows up in
+# the next nightly run and on the release-candidate tag.
 on:
-  pull_request:
-    paths:
-      - packages/benchhand-core/src/benchhand_core/storage/atomic.py
-      - packages/benchhand-core/src/benchhand_core/storage/bundles.py
-      - packages/benchhand-core/src/benchhand_core/storage/lock.py
-      - packages/benchhand-core/src/benchhand_core/project/onepath.py
-      - packages/benchhand-core/src/benchhand_core/project/refs.py
-      - packages/benchhand-core/src/benchhand_core/jobs/identity.py
-      - providers/freecad/src/benchhand_cad_app_freecad/job_guard.py
-      - packages/benchhand-core/tests/storage/test_atomic.py
-      - packages/benchhand-core/tests/storage/test_bundles.py
-      - packages/benchhand-core/tests/storage/test_project_lock.py
-      - packages/benchhand-core/tests/storage/test_rename_new.py
-      - packages/benchhand-core/tests/project/test_one_path.py
-      - packages/benchhand-core/tests/project/test_refs.py
-      - packages/benchhand-core/tests/test_job_recovery.py
-      - packages/benchhand-core/tests/test_job_interrupted.py
-      - providers/freecad/tests/test_job_guard.py
-      - providers/sheet-flatmat/**
-      - packages/benchhand-core/src/benchhand_core/providers/builtin/sheet-flatmat/**
-      - pyproject.toml
-      - uv.lock
-      - Taskfile.yml
-      - mise.toml
-      - mise.lock
-      - packages/*/pyproject.toml
-      - providers/*/pyproject.toml
-      - .github/workflows/**
-      - .github/actions/**
-  merge_group:
   schedule:
     - cron: "17 3 * * *"
   push:
@@ -67,9 +37,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # One group per ref and event; a newer push to a pull request replaces its running macOS job, and nothing else is cancelled.
+  # One group per ref and event; nothing is cancelled.
   group: macos-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
