@@ -40,7 +40,9 @@ from benchhand_kernel.drawing.compose import compose  # noqa: E402
 from benchhand_kernel.drawing.detail import DetailView  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused, Finding  # noqa: E402
 from benchhand_kernel.drawing.geometry import Box, Point, Segment  # noqa: E402
+from benchhand_kernel.drawing.layout import LeaderPlace, diameter_with_frames  # noqa: E402
 from benchhand_kernel.drawing.primitives import Circle, Line, Polygon, Text  # noqa: E402
+from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
 from benchhand_provider import framing  # noqa: E402
@@ -647,6 +649,132 @@ def test_a_leader_painted_on_the_coaxial_hole_s_rim_does_not_reach_the_hole_the_
             "drawing.characteristic_missing",
             "dimension bottom_hole_diameter: its painted lines don't reach bottom_hole",
         )
+    ]
+
+
+THIN_WEB = _block(
+    30.0,
+    10.0,
+    "        with bd.Locations((0, 0, 5)):\n            bd.Hole(3, depth=4.99975)\n"
+    "        with bd.Locations(bd.Location((0, 0, -5), (180, 0, 0))):\n            bd.Hole(3, depth=4.99975)\n",
+    '        "top_hole": _bore((3.0, 0.0, 2.5), (-1.0, 0.0, 0.0)),\n'
+    '        "bottom_hole": _bore((3.0, 0.0, -2.5), (-1.0, 0.0, 0.0)),\n',
+)
+
+
+@pytest.fixture(scope="module")
+def thin_web(tmp_path_factory: pytest.TempPathFactory) -> Built:
+    return _build(tmp_path_factory.mktemp("thin_web"), THIN_WEB)
+
+
+@pytest.mark.parametrize("operation", ["diameter", "radius"])
+def test_a_thin_web_does_not_expose_the_opposite_blind_bore(thin_web: Built, operation: str) -> None:
+    """Two Ø6 blind bores, 4.99975 mm deep from either face of a 10 mm block, leave a 0.0005 mm web between their
+    floors: the top view sees the top bore's floor on the bottom bore's circle, and the web hides the bottom bore."""
+    dimension = {"id": f"bottom_hole_{operation}", "operation": operation, "features": ["bottom_hole"]}
+    assert _refused(thin_web, _block_table([], [dimension])) == [
+        (
+            "drawing.layout_unplaced",
+            f"dimension bottom_hole_{operation}: no view draws bottom_hole's own rim, so no leader can end on it",
+        )
+    ]
+    sheet = _compose(thin_web, _block_table(BOTH_VIEWS, [dimension]))
+    assert _dimension_view(sheet, f"bottom_hole_{operation}") == "bottom"
+    assert checks.check_sheet(sheet) == []
+
+
+HALF_MASKED = _block(
+    30.0,
+    10.0,
+    # the rear bore opens on the top face; a plate 3 mm above it covers model x >= 0, on a rib at the back, with a
+    # Ø6 counterbore 1 mm deep over a Ø4 opening on the rear bore's axis
+    "        with bd.Locations((0, 0, 5)):\n            bd.Hole(3, depth=3)\n"
+    "        with bd.Locations((7.5, 9, 6.5)):\n            bd.Box(15, 2, 3)\n"
+    "        with bd.Locations((7.5, 0, 9)):\n            bd.Box(15, 20, 2)\n"
+    "        with bd.Locations((0, 0, 10)):\n            bd.CounterBoreHole(2, 3, 1, depth=2)\n",
+    '        "rear_hole": _bore((3.0, 0.0, 3.5), (-1.0, 0.0, 0.0)),\n'
+    '        "plate_counterbore": _bore((3.0, 0.0, 9.5), (-1.0, 0.0, 0.0)),\n',
+)
+
+
+@pytest.fixture(scope="module")
+def half_masked(tmp_path_factory: pytest.TempPathFactory) -> Built:
+    return _build(tmp_path_factory.mktemp("half_masked"), HALF_MASKED)
+
+
+def _leader_at(sheet: Sheet, owner: str, place: LeaderPlace) -> Sheet:
+    """The sheet with the owner's painted diameter drawn again at ``place``."""
+    [dimension] = [d for d in sheet.model.dimensions if d.id == owner]
+    feature = sheet.features[dimension.features[0]]
+    assert isinstance(feature, AxisFeature)
+    drawn = diameter_with_frames(dimension, place, sheet.views[place.view], feature, []).primitives
+    return _tampered(sheet, annotations=[p for p in sheet.annotations if p.owner != owner] + drawn)
+
+
+def test_an_exposed_arc_does_not_credit_a_leader_on_the_masked_arc(half_masked: Built) -> None:
+    """The top view draws the Ø6 circle whole: the rear bore's own rim on the left half, where it is exposed, and the
+    plate's counterbore rim on the right half, over the rear rim it masks. Only a leader on the left half is on the
+    rear bore's own rim."""
+    sheet = _compose(half_masked, _block_table([], [_leader_dimension("rear_hole")]))
+    [placed] = [p for p in sheet.annotations if isinstance(p, Polygon) and p.owner == "rear_hole_diameter"]
+    top, feature = sheet.views["top"], sheet.features["rear_hole"]
+    assert _dimension_view(sheet, "rear_hole_diameter") == "top"
+    assert placed.points[0].x < top.to_sheet(feature.point).x  # the arrow is on the exposed half
+    assert checks.reconcile(sheet) == []
+    masked = _leader_at(sheet, "rear_hole_diameter", LeaderPlace("top", 60.0, 32.0))
+    assert [(f.code, f.message) for f in checks.reconcile(masked)] == [
+        (
+            "drawing.characteristic_missing",
+            "dimension rear_hole_diameter: its painted lines don't reach rear_hole",
+        )
+    ]
+    assert checks.reconcile(_leader_at(sheet, "rear_hole_diameter", LeaderPlace("top", 120.0, 32.0))) == []
+
+
+def test_a_leader_on_the_circle_where_a_half_counterbore_has_no_face_does_not_reach_it(
+    half_masked: Built,
+) -> None:
+    """The plate's counterbore is half a cylinder, on model x >= 0. On the left half the top view draws the rear
+    bore's rim on the same circle, and nothing of the plate is in the way: a leader there is on no rim of the
+    counterbore's."""
+    dimension = {"id": "counterbore_radius", "operation": "radius", "features": ["plate_counterbore"]}
+    sheet = _compose(half_masked, _block_table([], [dimension]))
+    [placed] = [p for p in sheet.annotations if isinstance(p, Polygon) and p.owner == "counterbore_radius"]
+    top, feature = sheet.views["top"], sheet.features["plate_counterbore"]
+    assert _dimension_view(sheet, "counterbore_radius") == "top"
+    assert placed.points[0].x > top.to_sheet(feature.point).x
+    assert checks.reconcile(sheet) == []
+    assert [
+        (f.code, f.message)
+        for f in checks.reconcile(_leader_at(sheet, "counterbore_radius", LeaderPlace("top", 120.0, 32.0)))
+    ] == [
+        (
+            "drawing.characteristic_missing",
+            "dimension counterbore_radius: its painted lines don't reach plate_counterbore",
+        )
+    ]
+
+
+def test_the_rims_are_probed_for_the_leader_targets_only_and_within_the_sheet_s_budget(
+    coaxial: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bottom hole has a feature intent and no leader: only the top hole's rim is probed, at each of the twelve
+    leader angles in the top and bottom views, 24 probes. A budget one short refuses the sheet before any probe."""
+    table = {
+        **_block_table(BOTH_VIEWS, [_leader_dimension("top_hole")]),
+        "features": {"bottom_hole": {"presentation": "auto"}},
+    }
+    monkeypatch.setattr(detail_draw, "MAX_RIM_PROBES", 24)
+    assert _dimension_view(_compose(coaxial, table), "top_hole_diameter") == "top"
+
+    def probed(*_: Any) -> bool:
+        raise AssertionError("the part was probed")
+
+    monkeypatch.setattr(detail_draw, "MAX_RIM_PROBES", 23)
+    monkeypatch.setattr(bd.Shape, "intersect", probed)
+    monkeypatch.setattr(bd.Compound, "distance_to", probed)  # the faces of the part, which a rim test probes
+    assert _refused(coaxial, table) == [
+        ("drawing.over_budget", "the sheet's rim tests make 24 probes of the part; a sheet makes 23")
     ]
 
 

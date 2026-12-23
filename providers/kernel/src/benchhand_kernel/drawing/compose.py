@@ -47,7 +47,7 @@ from benchhand_kernel.drawing.findings import (
 )
 from benchhand_kernel.drawing.geometry import Box, Point
 from benchhand_kernel.drawing.intent import refuse_unhonoured
-from benchhand_kernel.drawing.layout import FRAME_LINE_MM, NARROW_MM, TEXT_MM, lay_out, place
+from benchhand_kernel.drawing.layout import FRAME_LINE_MM, NARROW_MM, TEXT_MM, lay_out, leader_targets, place
 from benchhand_kernel.drawing.marks import AREA_MARGIN, texture_corner, texture_symbol
 from benchhand_kernel.drawing.plan import View, ViewPlan, plan_views
 from benchhand_kernel.drawing.primitives import (
@@ -358,9 +358,11 @@ def compose(
     tolerance = general_tolerance(drawing, defaults)
     projection = _text(defaults.projection)
     placed = _placed_views(shape, plan_views(detail.ordinary_records(drawing), features, projection), scale)
-    local = detail_draw.with_rims(shape, placed, features)
-    drawn = detail_draw.draw_details(shape, drawing, local, features, _scale)
-    _svg_budget([*local.values(), *drawn])  # before any annotation is placed
+    targets = leader_targets(annotations)
+    detail_draw.rim_budget(drawing, placed, features, targets)  # before the part is probed
+    drawn = detail_draw.draw_details(shape, drawing, placed, features, _scale)
+    _svg_budget([*placed.values(), *drawn])  # before any annotation is placed
+    local = detail_draw.with_rims(shape, placed, features, targets)
     circles = detail.circle_strokes(detail.callouts(drawn, local))
     chosen = place(annotations, local, features, circles)
     laid_out = lay_out(annotations, local, features, chosen).primitives

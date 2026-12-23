@@ -7,10 +7,16 @@ M4.14). What a detail view is, and what the checks read of it, is ``detail``, wh
 
 A detail's parent is the first view that shows its feature: one that looks along the axis, draws a visible edge on
 the feature's circle, and sees the feature's own rim. ``rim_seen`` tests the rim on the part: a ray toward the viewer
-from the rim itself, ``RIM_INSET_MM`` toward the axis at the end nearest the viewer, meets no material. So a hole
-behind another hole's rim on the same circle is never credited with that rim, even when the two diameters differ by
-less than the 0.01 mm the drawn circle is matched within. The parent view is then drawn again at the detail's scale and cut at
-the circle (``detail.clipped_svg``)."""
+from the rim itself, ``RIM_INSET_MM`` toward the axis at the end nearest the viewer, meets no material. The ray
+starts on the rim, so a wall between the rim and the viewer blocks it however thin. So a hole behind another hole's
+rim on the same circle is never credited with that rim, even when the two diameters differ by less than the 0.01 mm
+the drawn circle is matched within. The parent view is then drawn again at the detail's scale and cut at the circle
+(``detail.clipped_svg``).
+
+An ordinary view's diameter or radius leader ends where the view sees its feature's own rim at the leader's tip:
+``with_rims`` tests, under the tip of each leader angle, that the feature's cylinder has a face there and casts the
+same ray from its rim, for the leader targets only, within ``MAX_RIM_PROBES`` (``rim_budget``); the placer and the
+reconciliation read what it found (``View.rims``)."""
 
 from __future__ import annotations
 
@@ -34,7 +40,7 @@ from benchhand_kernel.drawing.detail import (
 )
 from benchhand_kernel.drawing.findings import DETAIL_LABEL, OVER_BUDGET, UNSUPPORTED, refused
 from benchhand_kernel.drawing.geometry import Box, Point
-from benchhand_kernel.drawing.layout import along_view
+from benchhand_kernel.drawing.layout import LEADER_ANGLES, along_view, leader_direction
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature, Vector, cross, dot
 from benchhand_kernel.drawing.views import MAX_SVG_BYTES, draw_view
@@ -42,9 +48,11 @@ from benchhand_kernel.drawing.views import MAX_SVG_BYTES, draw_view
 RIM_INSET_MM = (
     1e-4  # the rays start this far inside the rim, toward the axis: a hundredth of the circle's match
 )
-RAY_START_MM = 1e-3  # and this far in front of the rim, toward the viewer
-RAYS = 8  # round the rim
+RAYS = 8  # round the rim, for a detail's parent
 RAY_MET_MM = 1e-6  # a ray that runs through more material than this is blocked
+ON_FACE_MM = 1e-4  # a point this near a face of the part is on it
+ON_RIM_MM = 1e-3  # the face of a feature's cylinder is tested this far back from its rim
+MAX_RIM_PROBES = 2400  # the probes of the part one sheet makes: 100 leader targets, each seen along two views
 
 
 def _across(direction: Vector) -> tuple[Vector, Vector]:
@@ -56,46 +64,91 @@ def _across(direction: Vector) -> tuple[Vector, Vector]:
     return first, cross(direction, first)
 
 
-def _blocked(shape: bd.Shape, start: bd.Vector, toward: bd.Vector, reach: float) -> bool:
-    met = shape.intersect(bd.Edge.make_line(start, start + toward * reach))
-    return met is not None and sum(e.length for e in met.edges()) > RAY_MET_MM
+def _times(k: float, v: Vector) -> Vector:
+    return (k * v[0], k * v[1], k * v[2])
+
+
+def _sum(a: Vector, b: Vector) -> Vector:
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def _clear(shape: bd.Shape, feature: AxisFeature, direction: Vector, across: Vector) -> bool:
+    """Whether a ray toward the viewer along ``direction``, from the rim at the axis end nearest the viewer, on the
+    unit ``across`` square to the axis and ``RIM_INSET_MM`` inside the rim, meets no material of the part. The ray
+    starts on the rim itself, so a wall however thin between the rim and the viewer blocks it."""
+    near = max(feature.ends, key=lambda end: dot(end, direction))
+    off_axis = max(feature.radius - RIM_INSET_MM, 0.0)
+    start = bd.Vector(*near) + bd.Vector(*across) * off_axis
+    reach = 2 * shape.bounding_box().diagonal + 1.0
+    met = shape.intersect(bd.Edge.make_line(start, start + bd.Vector(*direction) * reach))
+    return met is None or sum(e.length for e in met.edges()) <= RAY_MET_MM
 
 
 def rim_seen(shape: bd.Shape, feature: AxisFeature, direction: Vector) -> bool:
-    """Whether a viewer along ``direction`` (from the part toward the viewer) sees the feature's own rim: one of
-    eight rays toward the viewer, each from the rim at the axis end nearest the viewer, ``RIM_INSET_MM`` toward the
-    axis, meets no material of the part."""
-    near = max(feature.ends, key=lambda end: dot(end, direction))
+    """Whether a viewer along ``direction`` (from the part toward the viewer) sees the feature's own rim anywhere:
+    one of eight rays round the rim (``_clear``) meets no material of the part."""
     first, second = _across(feature.direction)
-    toward = bd.Vector(*direction)
-    box = shape.bounding_box()
-    reach = 2 * box.diagonal + 1.0
-    off_axis = max(feature.radius - RIM_INSET_MM, 0.0)
     for index in range(RAYS):
         angle = 2 * math.pi * index / RAYS
-        offset = [
-            off_axis * (math.cos(angle) * a + math.sin(angle) * b) for a, b in zip(first, second, strict=True)
-        ]
-        start = bd.Vector(*near) + bd.Vector(*offset) + toward * RAY_START_MM
-        if not _blocked(shape, start, toward, reach):
+        across = _sum(_times(math.cos(angle), first), _times(math.sin(angle), second))
+        if _clear(shape, feature, direction, across):
             return True
     return False
 
 
-def with_rims(shape: bd.Shape, views: dict[str, View], features: dict[str, Feature]) -> dict[str, View]:
-    """Each view with the ids of the axis features whose own rim it sees (``View.rims``): the view looks along the
-    feature's axis and ``rim_seen``. The rim a view draws on a feature's circle may be another feature's, which a
-    leader to the feature must not end on."""
-    axes = [f for f in features.values() if isinstance(f, AxisFeature)]
-    return {
-        key: replace(
-            view,
-            rims=frozenset(
-                f.id for f in axes if along_view(view, f) and rim_seen(shape, f, view.plan.direction)
-            ),
-        )
-        for key, view in views.items()
-    }
+def _leader_axes(
+    views: dict[str, View], features: dict[str, Feature], targets: set[str]
+) -> list[tuple[str, AxisFeature]]:
+    """The views, by key, that look along each ordinary leader target's axis, with the target."""
+    axes = [f for name, f in sorted(features.items()) if name in targets and isinstance(f, AxisFeature)]
+    return [(key, f) for key, view in views.items() for f in axes if along_view(view, f)]
+
+
+def rim_budget(drawing: Any, views: dict[str, View], features: dict[str, Feature], targets: set[str]) -> None:
+    """The probes the sheet's rim tests make of the part within ``MAX_RIM_PROBES``, before any is made: one per
+    leader angle (its face and its ray) for each ordinary leader target in each view along its axis, and a ray
+    round the rim (eight) for each detail in each view that shows its feature."""
+    probes = len(_leader_axes(views, features, targets)) * len(LEADER_ANGLES)
+    probes += RAYS * sum(
+        shows(view, features[r.feature]) for r in records(drawing) for view in views.values()
+    )
+    if probes > MAX_RIM_PROBES:
+        message = f"the sheet's rim tests make {probes} probes of the part; a sheet makes {MAX_RIM_PROBES}"
+        raise refused(OVER_BUDGET, message)
+
+
+def _has_face(faces: bd.Shape, feature: AxisFeature, direction: Vector, across: Vector) -> bool:
+    """Whether the feature's cylinder has a face of the part on the unit ``across`` square to its axis, just
+    behind the rim nearest a viewer along ``direction``: a partial cylinder, such as a round's arc or half a bore, has
+    none outside its arc, where the circle a view draws there is another feature's. The point is ``ON_RIM_MM`` back
+    from the rim, so a face at the rim's end, square to the axis, is not taken for the cylinder's."""
+    near, far = sorted(feature.ends, key=lambda end: dot(end, direction), reverse=True)
+    along = bd.Vector(*far) - bd.Vector(*near)
+    back = along.normalized() * min(ON_RIM_MM, along.length / 2) if along.length > 0 else along
+    point = bd.Vector(*near) + back + bd.Vector(*across) * feature.radius
+    return faces.distance_to(point) <= ON_FACE_MM
+
+
+def with_rims(
+    shape: bd.Shape, views: dict[str, View], features: dict[str, Feature], targets: set[str]
+) -> dict[str, View]:
+    """Each view with the leader angles at which it sees each ordinary leader target's own rim (``View.rims``): the
+    view looks along the target's axis, and under the tip of a leader at that angle the target's cylinder has a
+    face (``_has_face``) and the ray from its rim (``_clear``) meets no material. The rim a view draws on the
+    circle there may be another feature's, over the target's hidden rim or where the target has none, which a
+    leader to the target must not end on. Only ``targets`` are probed."""
+    rims: dict[str, set[tuple[str, float]]] = {key: set() for key in views}
+    faces = bd.Compound(shape.faces())  # its surface: a point inside the material is off it
+    for key, feature in _leader_axes(views, features, targets):
+        plan = views[key].plan
+        for angle in LEADER_ANGLES:
+            u = leader_direction(angle)  # sheet +y runs down the view's up
+            across = _sum(_times(u.x, plan.right), _times(-u.y, plan.up))
+            if _has_face(faces, feature, plan.direction, across) and _clear(
+                shape, feature, plan.direction, across
+            ):
+                rims[key].add((feature.id, angle))
+    return {key: replace(view, rims=frozenset(rims[key])) for key, view in views.items()}
 
 
 @dataclass(frozen=True)

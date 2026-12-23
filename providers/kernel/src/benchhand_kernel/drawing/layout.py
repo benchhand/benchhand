@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, replace
 
 from benchhand_kernel.drawing import lint
 from benchhand_kernel.drawing.annotations import Annotations, Dimension, ToleranceFrame
-from benchhand_kernel.drawing.extension import extension_findings, leader_findings, leader_tip
+from benchhand_kernel.drawing.extension import ON_GEOMETRY_MM, extension_findings, leader_findings, leader_tip
 from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, Finding, refused
 from benchhand_kernel.drawing.geometry import Box, Point, Segment, collinear_overlap
 from benchhand_kernel.drawing.plan import View
@@ -264,8 +264,7 @@ def diameter_with_frames(
     and above the shoulder (ISO 1101: the frame goes with the size dimension of the feature it controls); a radius
     has no frame. The shoulder runs on the side the leader points to."""
     centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
-    angle = math.radians(place.angle_deg)
-    u = Point(math.cos(angle), -math.sin(angle))
+    u = leader_direction(place.angle_deg)
     tip, knee = centre + u.scaled(radius), centre + u.scaled(radius + place.length)
     w, h = text_size(dimension.text, TEXT_MM)
     span = max([w, *(frame_width(f) for f in frames)])
@@ -421,18 +420,51 @@ def _linear_places(
                 yield LinearPlace(view.plan.id, side, tier)
 
 
+def leader_direction(angle_deg: float) -> Point:
+    """The sheet direction of a leader at ``angle_deg``, anticlockwise from the sheet's +x: from the circle's centre
+    through its tip."""
+    angle = math.radians(angle_deg)
+    return Point(math.cos(angle), -math.sin(angle))
+
+
+def leader_targets(annotations: Annotations) -> set[str]:
+    """The features an ordinary view's diameter or radius leader ends on: a detail's are in detail_layout."""
+    return {
+        d.features[0] for d in annotations.dimensions if d.detail is None and d.operation in LEADER_OPERATIONS
+    }
+
+
+def rim_angles(view: View, feature: AxisFeature) -> list[float]:
+    """The leader angles, in placing order, whose tip on the feature's circle the view draws on the feature's own
+    rim (``View.rims``): none when the view doesn't look along the axis."""
+    if not along_view(view, feature):
+        return []
+    return [angle for angle in LEADER_ANGLES if (feature.id, angle) in view.rims]
+
+
 def sees_rim(view: View, feature: AxisFeature) -> bool:
-    """Whether the view looks along the feature's axis and sees the feature's own rim, not another feature's rim
-    on the same circle."""
-    return along_view(view, feature) and feature.id in view.rims
+    """Whether the view sees the feature's own rim at the tip of some leader angle."""
+    return bool(rim_angles(view, feature))
+
+
+def on_own_rim(view: View, feature: AxisFeature, tip: Point) -> bool:
+    """Whether a leader's tip on the feature's circle is where the view sees the feature's own rim: at the tip of a
+    leader angle where the part has the feature's face and a ray found its rim exposed. Elsewhere on the circle the
+    drawn edge may be another feature's rim, over the feature's hidden one or where it has none, so a tip there
+    reaches nothing."""
+    centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
+    return any(
+        (centre + leader_direction(angle).scaled(radius) - tip).length() <= ON_GEOMETRY_MM
+        for angle in rim_angles(view, feature)
+    )
 
 
 def _leader_places(feature: AxisFeature, views: dict[str, View]) -> Iterator[Place]:
     for view in views.values():
-        if sees_rim(view, feature):
-            for length in LEADER_LENGTHS:
-                for angle in LEADER_ANGLES:
-                    yield LeaderPlace(view.plan.id, angle, length)
+        angles = rim_angles(view, feature)
+        for length in LEADER_LENGTHS:
+            for angle in angles:
+                yield LeaderPlace(view.plan.id, angle, length)
 
 
 def _surface_places(
@@ -598,7 +630,8 @@ class _Board:
         view, feature = self.views[dimension.view], self.features[dimension.features[0]]
         assert isinstance(feature, AxisFeature)
         centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
-        return leader_tip(painted, dimension.id, centre, radius, view) is not None
+        tip = leader_tip(painted, dimension.id, centre, radius, view)
+        return tip is not None and on_own_rim(view, feature, tip)
 
 
 def _along_another(new: Sequence[Line], old: Sequence[Line]) -> bool:

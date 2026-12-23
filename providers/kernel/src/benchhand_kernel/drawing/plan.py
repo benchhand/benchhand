@@ -94,10 +94,11 @@ class View:
     circles: tuple[tuple[Point, float], ...]  # the visible full circles: centre and sheet radius
     svg: str
     svg_box: Box  # the sheet box the SVG image covers
-    rims: frozenset[str] = field(default=frozenset(), kw_only=True)
-    """The ids of the axis features whose own rim this view sees (``detail_draw.with_rims``), as a ray on the part
-    finds it: a visible edge on a feature's circle may be another feature's rim on the same circle. A view that is
-    given none sees no feature's rim."""
+    rims: frozenset[tuple[str, float]] = field(default=frozenset(), kw_only=True)
+    """Each ordinary leader target's id with a leader angle at whose tip this view sees the target's own rim
+    (``detail_draw.with_rims``), as a ray on the part finds it: a visible edge on a feature's circle may be another
+    feature's rim over the feature's hidden one, on part of the circle or all of it. A view that is given none
+    sees no feature's rim."""
 
     def to_sheet(self, p: Vector) -> Point:
         return Point(
