@@ -15,7 +15,8 @@ equipment, placed or not.
 Each load case of a made part is expected (§2 Expected set), so each one gets an entry: its solver report when one
 exists, and the matched result of ``fea.strength`` and ``fea.stiffness`` on it. A case with no solver report is still
 listed, and its solve reads "not assessed". While those checks are deferred, their one pair on the project stands for
-every case. Any part the roll-up names without a revision, an expected FEA pair with no matched result, a solver
+every case. Each matched ``joint_sweep`` result is listed as the report's sweep of its joint side, in the order the build matched
+them, which is the record's joint order; a result whose subject is no joint side refuses the report. Any part the roll-up names without a revision, an expected FEA pair with no matched result, a solver
 report of no expected case or two of one, or any file that doesn't load, refuses the report."""
 
 from __future__ import annotations
@@ -35,11 +36,13 @@ from benchhand_contracts.models.report.report_schema import (
     ReportIdentity,
     ReportSourcing,
     ReportSupply,
+    ReportSweep,
+    ReportSweepSide,
 )
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.manifest_schema import PartRevision
 
-from benchhand_core.checks.expected import PROJECT, load_case_subject, made_parts
+from benchhand_core.checks.expected import PROJECT, SWEEP_SIDES, load_case_subject, made_parts
 from benchhand_core.kernel.scene import BomLine, Built
 from benchhand_core.project.checks.designation import designation_problem
 from benchhand_core.project.identity import Identity, Known, read_identity
@@ -52,6 +55,7 @@ FORMAT = "benchhand.report/1"
 SAFETY = "safety not assessed"
 STRENGTH = "fea.strength"
 STIFFNESS = "fea.stiffness"
+JOINT_SWEEP = "joint_sweep"
 
 
 class ReportRefusedError(ValueError):
@@ -99,6 +103,7 @@ def build_report(
                 _furnished(pn, part) for pn, part in parts.items() if part.supply is PartSupply.existing
             ],
             "analyses": _analyses(parts, outcome.checks, outcome.analyses),
+            "sweeps": [_sweep(each) for each in outcome.checks if each.check == JOINT_SWEEP],
         }
     )
 
@@ -128,6 +133,17 @@ def _analyses(
         )
         for pn, case in sorted(cases)
     ]
+
+
+def _sweep(result: CheckResult) -> ReportSweep:
+    """The sweep entry of a matched ``joint_sweep`` result: its subject is ``<joint>/<side>``, a fixed joint's id, or
+    the project's one pair while no joint is expected."""
+    joint, _, side = result.subject.partition("/")
+    if result.subject == PROJECT:
+        return ReportSweep(result=result)
+    if side and side not in SWEEP_SIDES:
+        raise ReportRefusedError(f"{result.subject} is no side of a joint, so the sweep can't be reported")
+    return ReportSweep(joint=joint, side=ReportSweepSide(side) if side else None, result=result)
 
 
 def _matched(results: Mapping[tuple[str, str], CheckResult], check: str, subject: str) -> CheckResult:

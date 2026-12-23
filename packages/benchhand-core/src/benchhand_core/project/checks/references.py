@@ -41,7 +41,7 @@ def references_issues(project: LoadedProject) -> list[Issue]:
         found.extend(interface_end_issues(parts, interfaces, assembly))
         found.extend(existing_issues(parts, interfaces, assembly))
     if project.requirements.model is not None:
-        found.extend(requirement_issues(project.requirements.model, parts))
+        found.extend(requirement_issues(project.requirements.model, parts, assembly))
     return found
 
 

@@ -71,7 +71,7 @@ def test_implemented_checks_passing_beside_one_deferred_listed_check_is_not_a_pa
     settled = settle(
         fdm_registry(), lamp_flow(), results(expected, built_tree(tmp_path), leave="joint_sweep")
     )
-    sweep = settled[("joint_sweep", "project")]
+    sweep = settled[("joint_sweep", "j-003/high")]
     assert (sweep.status.value, sweep.reason) == ("unknown", "check.not_built")
     assert aggregate(each.status for each in settled.values()) == "not_assessed"
 
@@ -82,7 +82,7 @@ def test_lamp_fdm_s_flow_without_joint_sweep_still_reads_the_sweep_unknown_and_d
     flow = lamp_flow(leave="joint_sweep")
     expected = expected_set(fdm_registry(), lamp_record(), flow)
     settled = settle(fdm_registry(), flow, results(expected, built_tree(tmp_path)))
-    sweep = settled[("joint_sweep", "project")]
+    sweep = settled[("joint_sweep", "j-003/low")]
     assert (sweep.status.value, sweep.reason) == ("unknown", "check.excluded")
     assert aggregate(each.status for each in settled.values()) == "not_assessed"
 

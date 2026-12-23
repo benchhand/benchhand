@@ -133,3 +133,16 @@ runs at either end of a range.
     check(a.stiffness)
   }
 }
+
+== Motion sweeps
+
+#if report.sweeps.len() == 0 [
+  #block[Not assessed: the record has no joint to sweep.] <sweep-none>
+] else {
+  for w in report.sweeps {
+    let c = w.result
+    let reason = if "reason" in c { " (" + c.reason + ")" } else { "" }
+    let travel = if "measured" in c { " Travel: " + str(c.measured.value) + " " + c.measured.unit + "." } else { "" }
+    [#block[Sweep #c.subject: #c.status#reason. #c.message#travel] <sweep-check>]
+  }
+}

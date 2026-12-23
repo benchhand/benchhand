@@ -21,11 +21,13 @@ from typing import Any
 
 import pytest
 from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepOutput
 from benchhand_contracts.models.report.report_schema import BuildReport
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.manifest_schema import PartRevision
 from benchhand_core.checks.expected import CheckRegistry, Record, expected_set
 from benchhand_core.checks.matching import match
+from benchhand_core.checks.sweep import sweep_results
 from benchhand_core.kernel.scene import Built, load_scene
 from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.load import load_flow, load_part
@@ -42,9 +44,12 @@ from benchhand_core.report import (
     report_compiler,
     write_report,
 )
+from checks_support import build_list
 
 FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
 LAMP = FIXTURES / "lamp-fdm"
+HINGE = FIXTURES / "hinge-sweep"
+HINGE_CLEAR = FIXTURES / "hinge-sweep-clear"
 BEAM = FIXTURES / "fea-beam"
 BEAM_PART = "parts/BEAM-0001/part.toml"
 LABEL = "homogeneous solid model; infill and orientation not modelled"
@@ -461,6 +466,122 @@ def test_a_build_with_no_load_case_reads_not_assessed() -> None:
     report = _report(LAMP)
     assert report.analyses == []
     assert _query(report, "<fea-none>", "body") == ["Not assessed: no made part has a load case."]
+
+
+def _swept(root: Path, *subjects: dict[str, Any]) -> tuple[CheckResult, ...]:
+    """M3.2's matched results of a build of ``root``, whose flow lists ``joint_sweep``, with the kernel's sweep reply
+    ``subjects`` read against the record's joints."""
+    pns = [path.parent.name for path in sorted((root / "parts").glob("*/part.toml"))]
+    parts = {pn: load_part(root, pn).model for pn in pns}
+    assembly = load_assembly(root).model
+    assert assembly is not None
+    record = Record({pn: part for pn, part in parts.items() if part is not None}, assembly)
+    output = KernelJointSweepOutput.model_validate(
+        {
+            "operation": "joint_sweep",
+            "kernel": {"name": "build123d", "version": "0.14.0"},
+            "values": {"subjects": list(subjects)},
+        }
+    )
+    found = sweep_results(assembly.joint or {}, output.values.subjects)
+    return match(expected_set(CheckRegistry(), record, build_list("joint_sweep")), found).results
+
+
+def _side(joint: str, side: str, **fields: Any) -> dict[str, Any]:
+    return {
+        "joint": joint,
+        "side": side,
+        "unit": "deg",
+        "deflection_mm": 0.05,
+        "samples": 46,
+        "left_out": [],
+        **fields,
+    }
+
+
+def test_the_sweep_section_lists_the_matched_result_of_each_side_with_its_travel() -> None:
+    """hinge-sweep-clear: both sides certified, so each entry is a pass with the travel in degrees, which the page's
+    data and the PDF show beside the result's message."""
+    checks = _swept(
+        HINGE_CLEAR,
+        _side("j-001", "low", status="pass", measured=45),
+        _side("j-001", "high", status="pass", measured=90),
+    )
+    report = _report(HINGE_CLEAR, checks=checks)
+    assert [
+        (each.joint, None if each.side is None else each.side.value, each.result.status.value)
+        for each in report.sweeps
+    ] == [("j-001", "low", "pass"), ("j-001", "high", "pass")]
+    assert [
+        (each.result.measured.quantity, each.result.measured.value, each.result.measured.unit.value)
+        for each in report.sweeps
+        if each.result.measured is not None
+    ] == [("travel", 45.0, "deg"), ("travel", 90.0, "deg")]
+    json_sweeps = json.loads(render_report(report)[JSON_PATH])["sweeps"]
+    assert [each["result"]["measured"]["value"] for each in json_sweeps] == [45.0, 90.0]
+    assert [line.rpartition("Travel: ")[2] for line in _query(report, "<sweep-check>", "body")] == [
+        "45 deg.",
+        "90 deg.",
+    ]
+
+
+def test_a_failing_side_is_listed_with_the_travel_certified_clear_and_an_unknown_one_without() -> None:
+    unbounded = [{"a": "moving", "b": "stop-block", "from": 59.984375, "to": 60.0}]
+    checks = _swept(
+        HINGE,
+        _side("j-001", "low", status="unknown", reason="sweep.clearance_unbounded", unbounded=unbounded),
+        _side(
+            "j-001",
+            "high",
+            status="fail",
+            reason="sweep.collision",
+            measured=59.96875,
+            collision={"pose": 60.015625, "a": "moving", "b": "stop-block", "overlap_mm3": 1.5},
+        ),
+    )
+    report = _report(HINGE, checks=checks)
+    assert [
+        (
+            each.side.value if each.side else None,
+            each.result.status.value,
+            each.result.reason,
+            each.result.measured is None,
+        )
+        for each in report.sweeps
+    ] == [
+        ("low", "unknown", "sweep.clearance_unbounded", True),
+        ("high", "fail", "sweep.collision", False),
+    ]
+    assert report.sweeps[1].result.measured is not None
+    assert report.sweeps[1].result.measured.value == 59.96875
+
+
+def test_a_build_whose_sweep_has_not_run_lists_each_side_unknown_and_each_fixed_joint_not_applicable() -> (
+    None
+):
+    """lamp-fdm: j-003 is revolute and j-007, j-008 and j-009 are fixed, so the report holds all five pairs. While
+    the sweep is deferred, a side reads ``check.not_built``, and a fixed joint its declared ``joint.fixed``."""
+    assert [
+        (
+            each.joint,
+            None if each.side is None else each.side.value,
+            each.result.status.value,
+            each.result.reason,
+        )
+        for each in _report(LAMP).sweeps
+    ] == [
+        ("j-003", "low", "unknown", "check.not_built"),
+        ("j-003", "high", "unknown", "check.not_built"),
+        ("j-007", None, "not_applicable", "joint.fixed"),
+        ("j-008", None, "not_applicable", "joint.fixed"),
+        ("j-009", None, "not_applicable", "joint.fixed"),
+    ]
+
+
+def test_a_build_with_no_joint_reads_the_sweep_not_assessed() -> None:
+    report = _report(BEAM)
+    assert report.sweeps == []
+    assert "Not assessed: the record has no joint to sweep." in _query(report, "<sweep-none>", "body")
 
 
 _DATA_OPEN = '<script id="report-data" type="application/json">'

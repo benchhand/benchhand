@@ -9,7 +9,8 @@
 // customer-furnished equipment with its authored ranges [Q3 (c)], each expected load case with its solve and the
 // matched result of each FEA check, each value with its model label [C-31], and the statement that safety is not
 // assessed [O28].
-// Later beads add their sections: the sweep (M3.12), the requirement results and the assembly steps (M4.10).
+// The sweep section (M3.12) holds the matched result of joint_sweep on each side of each joint. Later beads add the
+// requirement results and the assembly steps (M4.10).
 
 import "@typespec/json-schema";
 import "../project/part.tsp";
@@ -27,7 +28,7 @@ namespace Report.Build;
 /** Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10) */
 @summary("BuildReport")
 @id("https://benchhand.dev/contracts/report/report.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model BuildReport {
   format: "benchhand.report/1";
@@ -48,6 +49,9 @@ model BuildReport {
 
   /** Each load case the build expects, one per made part and load case, by part and load case: the solve and the matched result of each FEA check (design-v8.7 §§2, 6) */
   analyses: ReportAnalysisCase[];
+
+  /** The motion sweep of each joint the build expects, one entry per side of a revolute or prismatic joint and one per fixed joint, in the record's joint order: the matched result of joint_sweep on it (design-v8.7 §§2, 6). It is empty when the record has no joint to sweep */
+  sweeps: ReportSweep[];
 }
 
 /** The product's identity from benchhand.toml [project]: a field it leaves out, or holds blank, is unknown and absent here (design-v8.7 §2, Product identity) */
@@ -148,6 +152,24 @@ model ReportAnalysisCase {
   stiffness: Process.CheckResult.CheckResult;
 }
 
+/** The matched joint_sweep result of one side of a joint, or of a fixed joint, or of the project when a flow list names joint_sweep and the record has no joint. The result's measured is the travel the sweep certified, in the joint's unit, and it is absent when none was; a requirement's verdict on it is not here */
+model ReportSweep {
+  /** The joint's id; absent for the project's one pair */
+  @pattern("^[a-z][a-z0-9_-]*$")
+  joint?: string;
+
+  /** The side of nominal: low toward the range's minimum, high toward its maximum; absent for a fixed joint and for the project's one pair */
+  side?: ReportSweepSide;
+
+  result: Process.CheckResult.CheckResult;
+}
+
+/** The side of a joint's nominal that a sweep covers */
+union ReportSweepSide {
+  "low",
+  "high",
+}
+
 @@example(
   BuildReport,
   #{
@@ -195,6 +217,20 @@ model ReportAnalysisCase {
       }
     ],
     analyses: #[],
+    sweeps: #[
+      #{
+        joint: "j-001",
+        side: "high",
+        result: #{
+          milestone: "build",
+          check: "joint_sweep",
+          subject: "j-001/high",
+          status: "pass",
+          measured: #{ quantity: "travel", value: 90, unit: "deg" },
+          message: "j-001/high swept 90 deg from nominal with no unintended overlap",
+        },
+      }
+    ],
   }
 );
 

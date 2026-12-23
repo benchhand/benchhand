@@ -338,3 +338,66 @@ def test_a_mount_with_a_point_on_a_fixed_joint_passes(tmp_path: Path) -> None:
         'child = "base-bushing"\nmount = { point = [0, 0, 40] }\n',
     )
     assert save_checks(root)["schema"].status.value == "pass"
+
+
+# --- travel bindings (design-v8.7 §2 Requirements, §6 Motion sweeps; M3.12) ---------------------------------
+
+HEAD_TILT = '\n[REQ-101]\ntext = "The head tilts"\npriority = "must"\nquantity = "travel"\n'
+BOTH_SIDES = 'verified_by = [{ check = "joint_sweep", subject = "j-003/low" }, { check = "joint_sweep", subject = "j-003/high" }]\n'
+
+
+def test_a_travel_in_degrees_verified_on_both_sides_of_a_revolute_joint_passes_the_references_check(
+    tmp_path: Path,
+) -> None:
+    root = orderable_lamp(tmp_path)
+    append(root, REQUIREMENTS, HEAD_TILT + 'limit = { min = 45, unit = "deg" }\n' + BOTH_SIDES)
+    assert save_checks(root)["references"].status.value == "pass"
+
+
+def test_a_travel_in_radians_has_the_dimension_of_a_revolute_joint_s_travel(tmp_path: Path) -> None:
+    root = orderable_lamp(tmp_path)
+    append(root, REQUIREMENTS, HEAD_TILT + 'limit = { min = 0.75, unit = "rad" }\n' + BOTH_SIDES)
+    assert save_checks(root)["references"].status.value == "pass"
+
+
+def test_a_travel_limit_in_millimetres_on_a_revolute_joint_is_a_unit_mismatch(tmp_path: Path) -> None:
+    root = orderable_lamp(tmp_path)
+    append(root, REQUIREMENTS, HEAD_TILT + 'limit = { min = 45, unit = "mm" }\n' + BOTH_SIDES)
+    result = save_checks(root)["references"]
+    assert (result.status.value, result.reason) == ("fail", "requirement.unit_mismatch")
+    assert findings(result) == [("fail", "requirement.unit_mismatch", "REQ-101")]
+
+
+def test_a_travel_limit_in_degrees_on_a_prismatic_joint_is_a_unit_mismatch(tmp_path: Path) -> None:
+    root = orderable_lamp(tmp_path)
+    edit(root, "assembly.toml", '[joint.j-003]\ntype = "revolute"', '[joint.j-003]\ntype = "prismatic"')
+    append(root, REQUIREMENTS, HEAD_TILT + 'limit = { min = 45, unit = "deg" }\n' + BOTH_SIDES)
+    assert findings(save_checks(root)["references"]) == [("fail", "requirement.unit_mismatch", "REQ-101")]
+
+
+def test_a_travel_limit_in_millimetres_on_a_prismatic_joint_passes_the_references_check(
+    tmp_path: Path,
+) -> None:
+    root = orderable_lamp(tmp_path)
+    edit(root, "assembly.toml", '[joint.j-003]\ntype = "revolute"', '[joint.j-003]\ntype = "prismatic"')
+    append(root, REQUIREMENTS, HEAD_TILT + 'limit = { min = 45, unit = "mm" }\n' + BOTH_SIDES)
+    assert save_checks(root)["references"].status.value == "pass"
+
+
+def test_a_travel_limit_that_no_joint_type_can_bound_is_a_unit_mismatch(tmp_path: Path) -> None:
+    root = orderable_lamp(tmp_path)
+    append(root, REQUIREMENTS, HEAD_TILT + 'limit = { min = 45, unit = "g" }\n' + BOTH_SIDES)
+    assert findings(save_checks(root)["references"]) == [("fail", "requirement.unit_mismatch", "REQ-101")]
+
+
+def test_a_travel_bound_to_no_interference_is_a_check_mismatch(tmp_path: Path) -> None:
+    root = orderable_lamp(tmp_path)
+    append(
+        root,
+        REQUIREMENTS,
+        HEAD_TILT + 'limit = { min = 45, unit = "deg" }\n'
+        'verified_by = [{ check = "no_interference", subject = "head+upper-link" }]\n',
+    )
+    result = save_checks(root)["references"]
+    assert (result.status.value, result.reason) == ("fail", "requirement.check_mismatch")
+    assert findings(result) == [("fail", "requirement.check_mismatch", "REQ-101")]
