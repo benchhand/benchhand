@@ -438,21 +438,27 @@ def _point_at_homes(schema: dict[str, Any], rel: str, homes: dict[str, dict[str,
             for item in node:
                 walk(item)
         elif isinstance(node, dict):
-            ref = node.get("$ref")
-            if isinstance(ref, dict):
-                schema_id = ref[_ELSEWHERE]
-                home_rel, _ = _locate(schema_id)
-                pointer = homes.get(home_rel, {}).get(schema_id)
-                if pointer is None:
-                    raise NormaliseError(
-                        f"{rel}: refers to the x-inline {schema_id}, which must be used exactly once in its "
-                        f"own contract to have a place to point at"
-                    )
-                node["$ref"] = f"{posixpath.relpath(home_rel, posixpath.dirname(rel))}#{pointer}"
+            _point_at_home(node, rel, homes)
             for _, value in _subschemas(node):
                 walk(value)
 
     walk(schema)
+
+
+def _point_at_home(node: dict[str, Any], rel: str, homes: dict[str, dict[str, str | None]]) -> None:
+    """Rewrite the ``$ref`` of ``node``, if it names an x-inline schema, to a pointer into the schema's home."""
+    ref = node.get("$ref")
+    if not isinstance(ref, dict):
+        return
+    schema_id = ref[_ELSEWHERE]
+    home_rel, _ = _locate(schema_id)
+    pointer = homes.get(home_rel, {}).get(schema_id)
+    if pointer is None:
+        raise NormaliseError(
+            f"{rel}: refers to the x-inline {schema_id}, which must be used exactly once in its "
+            f"own contract to have a place to point at"
+        )
+    node["$ref"] = f"{posixpath.relpath(home_rel, posixpath.dirname(rel))}#{pointer}"
 
 
 def _check_refs(schema: dict[str, Any], rel: str, published: dict[str, dict[str, Any]]) -> None:
@@ -463,16 +469,21 @@ def _check_refs(schema: dict[str, Any], rel: str, published: dict[str, dict[str,
             for item in node:
                 walk(item)
         elif isinstance(node, dict):
-            ref = node.get("$ref")
-            if isinstance(ref, str):
-                file, _, fragment = ref.partition("#")
-                target_rel = posixpath.normpath(posixpath.join(posixpath.dirname(rel), file)) if file else rel
-                if target_rel not in published or _pointer(published[target_rel], fragment) is None:
-                    raise NormaliseError(f"{rel}: $ref {ref} doesn't resolve")
+            _check_ref(node, rel, published)
             for _, value in _subschemas(node):
                 walk(value)
 
     walk(schema)
+
+
+def _check_ref(node: dict[str, Any], rel: str, published: dict[str, dict[str, Any]]) -> None:
+    ref = node.get("$ref")
+    if not isinstance(ref, str):
+        return
+    file, _, fragment = ref.partition("#")
+    target_rel = posixpath.normpath(posixpath.join(posixpath.dirname(rel), file)) if file else rel
+    if target_rel not in published or _pointer(published[target_rel], fragment) is None:
+        raise NormaliseError(f"{rel}: $ref {ref} doesn't resolve")
 
 
 def _pointer(document: Any, fragment: str) -> Any:
@@ -581,19 +592,38 @@ def _collapse_any_of(node: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(branches, list) or not branches or any(_bare(b) != b for b in branches):
         return node
     rest = {key: value for key, value in node.items() if key != "anyOf"}
+    for collapse in (_as_type_list, _as_enum, _as_lone_ref):
+        collapsed = collapse(branches, rest)
+        if collapsed is not None:
+            return collapsed
+    return node
+
+
+def _as_type_list(branches: list[Any], rest: dict[str, Any]) -> dict[str, Any] | None:
+    """Branches that are each a bare type, as one list of types."""
     if all(set(b) == {"type"} and isinstance(b["type"], str) for b in branches) and "type" not in rest:
         return {**rest, "type": [b["type"] for b in branches]}
+    return None
+
+
+def _as_enum(branches: list[Any], rest: dict[str, Any]) -> dict[str, Any] | None:
+    """Branches that are each a const, or null, as one enum."""
     literals = [b for b in branches if set(b) == {"const"}]
     nulls = [b for b in branches if b == {"type": "null"}]
     if literals and len(literals) + len(nulls) == len(branches) and "enum" not in rest:
         # A union of one literal is an enum too; a const declaration is a scalar with a const extension.
         return {**rest, "enum": [b["const"] if "const" in b else None for b in branches]}
-    if len(branches) == 1:
-        (branch,) = branches
-        mergeable = set(branch) <= {"$ref"}
-        if mergeable and not set(branch) & set(rest):
-            return {**rest, **branch}
-    return node
+    return None
+
+
+def _as_lone_ref(branches: list[Any], rest: dict[str, Any]) -> dict[str, Any] | None:
+    """A single branch that is only a ``$ref``, merged into the node when they share no keyword."""
+    if len(branches) != 1:
+        return None
+    (branch,) = branches
+    if set(branch) <= {"$ref"} and not set(branch) & set(rest):
+        return {**rest, **branch}
+    return None
 
 
 def _drop_type_beside_const(node: dict[str, Any]) -> None:

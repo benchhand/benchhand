@@ -14,7 +14,7 @@ import sqlite3
 import statistics
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
@@ -111,19 +111,24 @@ def scan_record(root: Path, folders: tuple[str, ...] | None = None) -> RecordSca
     )
     tops = [root] if folders is None else [root / name for name in folders if (root / name).is_dir()]
     for top in tops:
-        for folder, names, filenames in os.walk(top):
-            counts["folder"] = max(counts["folder"], len(names) + len(filenames))
-            for name in filenames:
-                path = Path(folder, name)
-                if path.is_symlink() or not path.is_file():
-                    continue
-                size = path.stat().st_size
-                counts["files"] += 1
-                counts["bytes"] += size
-                counts["largest"] = max(counts["largest"], size)
-                if path.suffix in TEXT_SUFFIXES:
-                    _scan_text(path, counts)
+        for path in _regular_files(top, counts):
+            size = path.stat().st_size
+            counts["files"] += 1
+            counts["bytes"] += size
+            counts["largest"] = max(counts["largest"], size)
+            if path.suffix in TEXT_SUFFIXES:
+                _scan_text(path, counts)
     return RecordScan(*counts.values())
+
+
+def _regular_files(top: Path, counts: dict[str, int]) -> Iterator[Path]:
+    """The regular files below `top` that are not links, noting the most entries of one folder in `counts`."""
+    for folder, names, filenames in os.walk(top):
+        counts["folder"] = max(counts["folder"], len(names) + len(filenames))
+        for name in filenames:
+            path = Path(folder, name)
+            if not path.is_symlink() and path.is_file():
+                yield path
 
 
 def _scan_text(path: Path, counts: dict[str, int]) -> None:

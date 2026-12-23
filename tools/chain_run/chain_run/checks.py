@@ -85,18 +85,10 @@ def audit_problems(
     problems: list[str] = []
     entries: dict[str, dict[str, Any]] = {}
     for line in lines:
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            problems.append("an audit line is not JSON")
-            continue
-        if violations(AUDIT_SCHEMA_ID, entry):
-            problems.append("an audit line fails tool/audit")
-        try:
-            AuditEntry.model_validate(entry)
-        except ValueError:
-            problems.append("an audit line fails its generated model")
-        entries[entry["call_id"]] = entry
+        entry, line_problems = _parse_entry(line)
+        problems += line_problems
+        if entry is not None:
+            entries[entry["call_id"]] = entry
     if len(lines) != len(calls) or set(entries) != set(calls):
         problems.append(f"{len(lines)} audit lines for {len(calls)} calls, or the call ids differ")
     problems += [
@@ -111,11 +103,27 @@ def audit_problems(
             for name in AUDITED
             if entry.get(name) != fields.get(name)
         ]
-    text = "\n".join(lines)
-    found = sum(item in text for item in forbidden)
+    found = sum(item in "\n".join(lines) for item in forbidden)
     if found:
         problems.append(f"the audit holds {found} forbidden text(s)")
     return problems
+
+
+def _parse_entry(line: str) -> tuple[dict[str, Any] | None, list[str]]:
+    """The audit entry of a line, or None when the line is not JSON, and each way the entry falls short of its schema
+    and its generated model."""
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return None, ["an audit line is not JSON"]
+    problems = []
+    if violations(AUDIT_SCHEMA_ID, entry):
+        problems.append("an audit line fails tool/audit")
+    try:
+        AuditEntry.model_validate(entry)
+    except ValueError:
+        problems.append("an audit line fails its generated model")
+    return entry, problems
 
 
 def content_probes(data: bytes) -> list[str]:

@@ -14,7 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .agent_hosts import DEFAULT_HOSTS, PROFILES
+from .agent_hosts import DEFAULT_HOSTS, PROFILES, HostProfile
 from .agent_runner import AgentSetup, host_check, run_suite
 from .agent_tasks import TaskError, load_tasks
 
@@ -43,8 +43,7 @@ def run_agents(arguments: argparse.Namespace) -> int:
     executable are resolved here, so a path relative to the caller's folder keeps working in each run's folder."""
     hosts = [name.strip() for name in arguments.hosts.split(",") if name.strip()]
     unknown = [name for name in hosts if name not in PROFILES]
-    found = arguments.benchhand or (Path(found) if (found := shutil.which("benchhand")) else None)
-    found = None if found is None else found.resolve()
+    found = _benchhand(arguments)
     manifest = None if arguments.manifest is None else arguments.manifest.resolve()
     if unknown or found is None:
         problem = (
@@ -54,23 +53,39 @@ def run_agents(arguments: argparse.Namespace) -> int:
         return 2
     profiles = [PROFILES[name] for name in hosts]
     if arguments.host_check:
-        scratch = Path(tempfile.mkdtemp(prefix="benchhand-host-check-"))
-        try:
-            setup = AgentSetup(found, scratch, dict(os.environ))
-            checks = [host_check(profile, scratch / profile.name, setup) for profile in profiles]
-        finally:
-            shutil.rmtree(scratch, ignore_errors=True)
-        for check in checks:
-            print(check.line())
-        return 0 if all(check.benchhand_only and check.resume == "delivered" for check in checks) else 1
+        return _host_check(profiles, found)
     if manifest is None:
         print("eval-agents: name the round's manifest.json, or pass --host-check", file=sys.stderr)
         return 2
+    return _run_suite(arguments, profiles, found, manifest)
+
+
+def _benchhand(arguments: argparse.Namespace) -> Path | None:
+    """The resolved benchhand the command names, else the one on PATH, else None."""
+    found = arguments.benchhand or (Path(on_path) if (on_path := shutil.which("benchhand")) else None)
+    return None if found is None else found.resolve()
+
+
+def _host_check(profiles: list[HostProfile], benchhand: Path) -> int:
+    scratch = Path(tempfile.mkdtemp(prefix="benchhand-host-check-"))
+    try:
+        setup = AgentSetup(benchhand, scratch, dict(os.environ))
+        checks = [host_check(profile, scratch / profile.name, setup) for profile in profiles]
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    for check in checks:
+        print(check.line())
+    return 0 if all(check.benchhand_only and check.resume == "delivered" for check in checks) else 1
+
+
+def _run_suite(
+    arguments: argparse.Namespace, profiles: list[HostProfile], benchhand: Path, manifest: Path
+) -> int:
     try:
         tasks = [task for task in load_tasks() if not arguments.tasks or task.id in arguments.tasks]
     except TaskError as error:
         print(f"eval-agents: {error}", file=sys.stderr)
         return 1
-    setup = AgentSetup(found, manifest.parent, dict(os.environ))
+    setup = AgentSetup(benchhand, manifest.parent, dict(os.environ))
     verdicts = run_suite(manifest, tasks, profiles, setup, arguments.runs)
     return 0 if all(verdict.status == "pass" for verdict in verdicts) else 1

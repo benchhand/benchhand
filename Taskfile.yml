@@ -379,10 +379,10 @@ tasks:
     cmds:
       - uv run vulture
 
-  # Cognitive complexity of packages/ and providers/ at 15 ([tool.complexipy]). ruff's mccabe limit of 10 doesn't
+  # Cognitive complexity of packages/, providers/ and tools/ at 15 ([tool.complexipy]). ruff's mccabe limit of 10 doesn't
   # count boolean operators or comprehensions; this one does. `uvx` runs the pinned release, as `reuse` does.
   complexity:
-    desc: Cognitive complexity over 15 in packages/ and providers/ (complexipy, [tool.complexipy]).
+    desc: Cognitive complexity over 15 in packages/, providers/ and tools/ (complexipy, [tool.complexipy]).
     cmds:
       - uvx complexipy==9.0.0 --plain
 

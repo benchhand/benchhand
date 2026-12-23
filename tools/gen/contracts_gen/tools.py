@@ -455,6 +455,12 @@ def _non_local(node: Any, pointer: str) -> list[str]:
     found = []
     if not str(node.get("$ref", "#")).startswith("#") or (pointer and "$id" in node):
         found.append(pointer or "/")
+    return found + _keyword_non_local(node, pointer)
+
+
+def _keyword_non_local(node: dict[str, Any], pointer: str) -> list[str]:
+    """The non-local pointers below each schema keyword of ``node``, a map of schemas by each of its schemas."""
+    found: list[str] = []
     for key, value in node.items():
         if key in DATA_KEYWORDS or key.startswith("x-"):
             continue

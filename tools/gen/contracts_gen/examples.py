@@ -67,11 +67,14 @@ def _examples_blocks(node: Any, pointer: str = "") -> Iterator[tuple[str, list[A
     if isinstance(node, list):
         for index, item in enumerate(node):
             yield from _examples_blocks(item, f"{pointer}/{index}")
-        return
-    if not isinstance(node, dict):
-        return
-    if isinstance(node.get("examples"), list) and node["examples"]:
-        yield pointer, node["examples"]
+    elif isinstance(node, dict):
+        if isinstance(node.get("examples"), list) and node["examples"]:
+            yield pointer, node["examples"]
+        yield from _keyword_blocks(node, pointer)
+
+
+def _keyword_blocks(node: dict[str, Any], pointer: str) -> Iterator[tuple[str, list[Any]]]:
+    """The example blocks below each schema keyword of ``node``, a map of schemas by each of its schemas."""
     for key, value in node.items():
         if key in DATA_KEYWORDS or key.startswith("x-"):
             continue

@@ -68,25 +68,33 @@ def _duplicates(catalogue: Catalogue) -> Iterator[str]:
 
 
 def _references(catalogue: Catalogue) -> Iterator[str]:
-    capabilities = {item["id"] for item in catalogue.capabilities}
-    questions = {item["id"] for item in catalogue.open_questions}
-    tools = {item["name"] for item in catalogue.tools}
-    commands = {item["command"] for item in catalogue.prototype_commands}
+    known = {
+        "capabilities": {item["id"] for item in catalogue.capabilities},
+        "questions": {item["id"] for item in catalogue.open_questions},
+        "tools": {item["name"] for item in catalogue.tools},
+        "commands": {item["command"] for item in catalogue.prototype_commands},
+    }
     for where, item in _all_items(catalogue):
-        for name in item.get("depends_on", []):
-            yield from _missing(where, "depends on", name, capabilities)
-        if item.get("capability") is not None and "id" not in item:
-            yield from _missing(where, "names the capability", item["capability"], capabilities)
-        for name in item.get("open_questions", []):
-            yield from _missing(where, "cites the open question", name, questions)
-        for name in item.get("mcp", []) if isinstance(item.get("mcp"), list) else []:
-            yield from _missing(where, "names the MCP tool", name, tools)
-        for name in item["mcp"]["baseline"] if isinstance(item.get("mcp"), dict) else []:
-            yield from _missing(where, "names the baseline tool", name, tools)
-        for name in item.get("replaces", []):
-            yield from _missing(where, "replaces the prototype command", name, commands)
+        yield from _item_references(where, item, known)
     cited = {name for _, item in _all_items(catalogue) for name in item.get("open_questions", [])}
-    yield from (f"open question {name} is cited by nothing" for name in sorted(questions - cited))
+    yield from (f"open question {name} is cited by nothing" for name in sorted(known["questions"] - cited))
+
+
+def _item_references(where: str, item: dict[str, Any], known: dict[str, set[str]]) -> Iterator[str]:
+    """The problems of one item's references, in the order the item's fields are checked."""
+    for name in item.get("depends_on", []):
+        yield from _missing(where, "depends on", name, known["capabilities"])
+    if item.get("capability") is not None and "id" not in item:
+        yield from _missing(where, "names the capability", item["capability"], known["capabilities"])
+    for name in item.get("open_questions", []):
+        yield from _missing(where, "cites the open question", name, known["questions"])
+    mcp = item.get("mcp")
+    for name in mcp if isinstance(mcp, list) else []:
+        yield from _missing(where, "names the MCP tool", name, known["tools"])
+    for name in item["mcp"]["baseline"] if isinstance(mcp, dict) else []:
+        yield from _missing(where, "names the baseline tool", name, known["tools"])
+    for name in item.get("replaces", []):
+        yield from _missing(where, "replaces the prototype command", name, known["commands"])
 
 
 def _missing(where: str, verb: str, name: str, known: set[str]) -> Iterator[str]:
