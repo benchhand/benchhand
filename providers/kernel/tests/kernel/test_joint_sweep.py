@@ -60,7 +60,9 @@ def _fixture_request(world: World, fixture: str) -> dict[str, Any]:
     interfaces = tomllib.loads((FIXTURES / fixture / "interfaces.toml").read_text(encoding="utf-8"))
     return {
         "operation": "joint_sweep",
-        "geometry": [world.part(pn, _fixture_part(fixture, pn)) for pn in sorted({i.pn for i in built.instances})],
+        "geometry": [
+            world.part(pn, _fixture_part(fixture, pn)) for pn in sorted({i.pn for i in built.instances})
+        ],
         "occurrences": [
             {"occurrence": i.path, "pn": i.pn, "placement": list(i.placement)} for i in built.instances
         ],
@@ -85,7 +87,10 @@ def _fit(name: str, interface: dict[str, Any]) -> dict[str, Any]:
 def _sweep(world: World, request: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """The subjects of a sweep by ``joint/side``, or by ``joint`` for a fixed joint, from the provider."""
     values = world.values(request)
-    return {f"{each['joint']}/{each['side']}" if "side" in each else each["joint"]: each for each in values["subjects"]}
+    return {
+        f"{each['joint']}/{each['side']}" if "side" in each else each["joint"]: each
+        for each in values["subjects"]
+    }
 
 
 @pytest.fixture(scope="module")
@@ -265,7 +270,9 @@ def test_without_a_region_a_fit_leaves_nothing_out_and_its_overlap_is_a_collisio
 
     subjects = _sweep(world, request)
 
-    assert {name: (each["status"], each["collision"]["pose"], each["measured"]) for name, each in subjects.items()} == {
+    assert {
+        name: (each["status"], each["collision"]["pose"], each["measured"]) for name, each in subjects.items()
+    } == {
         "j-001/low": ("fail", 0.0, 0.0),
         "j-001/high": ("fail", 0.0, 0.0),
     }
@@ -290,14 +297,22 @@ def test_in_slider_sweep_the_low_side_passes_in_mm_and_the_high_side_fails_at_th
 
     subjects = _sweep(world, _fixture_request(world, "slider-sweep"))
 
-    assert (subjects["j-001/low"]["status"], subjects["j-001/low"]["measured"], subjects["j-001/low"]["unit"]) == (
+    assert (
+        subjects["j-001/low"]["status"],
+        subjects["j-001/low"]["measured"],
+        subjects["j-001/low"]["unit"],
+    ) == (
         "pass",
         20.0,
         "mm",
     )
     high = subjects["j-001/high"]
     assert (high["status"], high["unit"], high["measured"]) == ("fail", "mm", 19.0)
-    assert (high["collision"]["pose"], high["collision"]["a"], high["collision"]["b"]) == (21.0, "carriage", "end-stop")
+    assert (high["collision"]["pose"], high["collision"]["a"], high["collision"]["b"]) == (
+        21.0,
+        "carriage",
+        "end-stop",
+    )
 
 
 def test_a_fixed_joint_is_not_applicable_with_fixed_joint_and_has_no_side(make_world: Any) -> None:

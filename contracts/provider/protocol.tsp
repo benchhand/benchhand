@@ -2813,8 +2813,50 @@ union ErrorCodes {
       }
     ],
     occurrences: #[
-      #{ occurrence: "fixed", pn: "HSW-0001", placement: #[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] },
-      #{ occurrence: "moving", pn: "HSW-0002", placement: #[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] }
+      #{
+        occurrence: "fixed",
+        pn: "HSW-0001",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      },
+      #{
+        occurrence: "moving",
+        pn: "HSW-0002",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      }
     ],
     joints: #[
       #{
@@ -3124,13 +3166,15 @@ union ErrorCodes {
     unit: "deg",
     deflection_mm: 0.05,
     samples: 46,
-    left_out: #[#{
-    id: "IF-001",
-    kind: "fit",
-    a: "moving",
-    b: "fixed",
-    a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
-  }],
+    left_out: #[
+      #{
+        id: "IF-001",
+        kind: "fit",
+        a: "moving",
+        b: "fixed",
+        a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+      }
+    ],
   }
 );
 
@@ -3142,13 +3186,15 @@ union ErrorCodes {
     unit: "deg",
     deflection_mm: 0.05,
     samples: 46,
-    left_out: #[#{
-      id: "IF-001",
-      kind: "fit",
-      a: "moving",
-      b: "fixed",
-      a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
-    }],
+    left_out: #[
+      #{
+        id: "IF-001",
+        kind: "fit",
+        a: "moving",
+        b: "fixed",
+        a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+      }
+    ],
     status: "pass",
     measured: 45.0,
   }
@@ -3162,17 +3208,24 @@ union ErrorCodes {
     unit: "deg",
     deflection_mm: 0.05,
     samples: 62,
-    left_out: #[#{
-      id: "IF-001",
-      kind: "fit",
-      a: "moving",
-      b: "fixed",
-      a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
-    }],
+    left_out: #[
+      #{
+        id: "IF-001",
+        kind: "fit",
+        a: "moving",
+        b: "fixed",
+        a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+      }
+    ],
     status: "fail",
     reason: "sweep.collision",
     measured: 59.0,
-    collision: #{ pose: 61.0, a: "moving", b: "stop-block", overlap_mm3: 2.873294 },
+    collision: #{
+      pose: 61.0,
+      a: "moving",
+      b: "stop-block",
+      overlap_mm3: 2.873294,
+    },
   }
 );
 
@@ -3184,13 +3237,15 @@ union ErrorCodes {
     unit: "deg",
     deflection_mm: 0.05,
     samples: 130,
-    left_out: #[#{
-      id: "IF-001",
-      kind: "fit",
-      a: "moving",
-      b: "fixed",
-      a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
-    }],
+    left_out: #[
+      #{
+        id: "IF-001",
+        kind: "fit",
+        a: "moving",
+        b: "fixed",
+        a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+      }
+    ],
     status: "unknown",
     reason: "sweep.clearance_unbounded",
     unbounded: #[#{ a: "moving", b: "stop-block", from: 59.984375, to: 60.0 }],
@@ -3215,13 +3270,15 @@ union ErrorCodes {
           unit: "deg",
           deflection_mm: 0.05,
           samples: 46,
-          left_out: #[#{
-      id: "IF-001",
-      kind: "fit",
-      a: "moving",
-      b: "fixed",
-      a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
-    }],
+          left_out: #[
+            #{
+              id: "IF-001",
+              kind: "fit",
+              a: "moving",
+              b: "fixed",
+              a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+            }
+          ],
           status: "pass",
           measured: 45.0,
         },
