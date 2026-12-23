@@ -10,7 +10,7 @@
 #
 # A push of `rc/vX.Y.Z-rc.N` runs: validate (parse the tag, derive the Python version X.Y.ZrcN, require the
 # commit on main) -> ci (the whole of ci.yml on the tagged commit, its heavy tier included) and release-gate (the gate's command items)
-# -> build (stamp the version, build every wheel and sdist, check them) -> smoke (install the built wheels the
+# and verapdf (the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1) -> build (stamp the version, build every wheel and sdist, check them) -> smoke (install the built wheels the
 # way the docs say and run the gate's command items against them) -> release (attest the build provenance,
 # then publish a GitHub prerelease with the wheels, sdists, SHA256SUMS, the schema archive and SCHEMAS-SHA256SUMS).
 #
@@ -134,8 +134,34 @@ jobs:
     with:
       tag: ${{ needs.validate.outputs.tag }}
 
+  # The golden part sheets through veraPDF, for PDF/A-3a and PDF/UA-1 (bead bhn-hdcaj.31). `task verapdf` downloads
+  # veraPDF and a Java runtime, each held to the sha256 of tools/ci/verapdf-pins.toml, into a temporary folder that it
+  # deletes. It runs on a candidate tag and a dispatch, never on a pull request or in the merge queue.
+  verapdf:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The checkout is the event's commit
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: 3.55.0
+          repo-token: ${{ github.token }}
+      - run: uv sync --all-packages --locked
+      - name: The golden part sheets through veraPDF (PDF/A-3a and PDF/UA-1)
+        run: task verapdf
+
   build:
-    needs: [validate, ci, release-gate]
+    needs: [validate, ci, release-gate, verapdf]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
