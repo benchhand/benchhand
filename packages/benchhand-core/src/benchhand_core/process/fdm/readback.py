@@ -11,10 +11,12 @@ they found (``providers/kernel``, ``benchhand_kernel.print_readback``). :func:`e
 orientation the plugin asks for (:func:`~benchhand_core.process.fdm.hints.orientation_of`) into the ``rotation`` of
 the export request, and :func:`print_readback` turns the part's readback into the check's result:
 
-- ``pass`` only for one readback of the part that passed with no failure;
+- ``pass`` only for one readback of the part that passed with no failure and no reason;
 - ``fail`` for one that failed, naming each field found wrong;
-- ``unknown`` with ``readback.oracle_missing`` on a host without lib3mf, with ``readback.missing`` when the part has
-  no readback, and with ``readback.inconsistent`` for a readback that contradicts itself or a part read back twice.
+- ``unknown`` with ``readback.oracle_missing`` on a host without lib3mf, whatever status the row claims short of a
+  failure found, with ``readback.missing`` when the part has no readback (a part exported in one format has none), and
+  with ``readback.inconsistent`` for a readback that contradicts itself, such as a pass with a reason, or a part read
+  back twice.
 
 A failure is never softened and an absence is never a pass (constitution V). M3.20 adds the check to the plugin's
 expected checks, once a build produces the print files."""
@@ -58,19 +60,20 @@ def _failed(found: KernelPrintReadback) -> Step:
 
 
 def _step(found: KernelPrintReadback) -> Step:
-    if found.status is KernelReadbackStatus.unknown:
-        if found.reason == READBACK_ORACLE_MISSING:
-            return unknown(
-                "the kernel host has no lib3mf or trimesh to read the print files back",
-                READBACK_ORACLE_MISSING,
-            )
-        return unknown(f"the readback is unknown with {found.reason}", READBACK_MISSING)
     if found.status is KernelReadbackStatus.fail and found.failures:
-        return _failed(found)
-    if found.status is KernelReadbackStatus.pass_ and not found.failures:
+        return _failed(found)  # a failure found is never softened, whatever the row also says
+    if found.reason == READBACK_ORACLE_MISSING:
+        return unknown(
+            "the kernel host has no lib3mf or trimesh to read the print files back",
+            READBACK_ORACLE_MISSING,
+        )
+    if found.status is KernelReadbackStatus.unknown:
+        return unknown(f"the readback is unknown with {found.reason}", READBACK_MISSING)
+    if found.status is KernelReadbackStatus.pass_ and not found.failures and found.reason is None:
         return Step(CheckResultStatus.pass_, "lib3mf and trimesh read the print files back as asked for")
     return unknown(
-        f"the readback is {found.status.value} with {len(found.failures)} failures", READBACK_INCONSISTENT
+        f"the readback is {found.status.value} with {len(found.failures)} failures and reason {found.reason}",
+        READBACK_INCONSISTENT,
     )
 
 

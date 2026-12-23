@@ -57,6 +57,17 @@ def test_a_host_without_lib3mf_gives_unknown_with_oracle_missing() -> None:
     )
 
 
+def test_a_pass_that_names_the_missing_oracle_is_unknown_never_a_pass() -> None:
+    """The contract lets a row pass with a reason; a pass with ``readback.oracle_missing`` is no evidence."""
+    found = print_readback(PN, [row("pass", reason="readback.oracle_missing")])
+    assert (found.status.value, found.reason) == ("unknown", "readback.oracle_missing")
+
+
+def test_a_fail_that_also_names_a_reason_still_fails() -> None:
+    found = print_readback(PN, [row("fail", "stl.closed", reason="readback.oracle_missing")])
+    assert (found.status.value, found.reason) == ("fail", None)
+
+
 @pytest.mark.parametrize(
     ("readback", "reason"),
     [
@@ -66,6 +77,7 @@ def test_a_host_without_lib3mf_gives_unknown_with_oracle_missing() -> None:
         ([row("unknown", reason="kernel.export_failed")], "readback.missing"),
         ([row("unknown")], "readback.missing"),
         ([row("pass", "stl.closed")], "readback.inconsistent"),
+        ([row("pass", reason="kernel.export_failed")], "readback.inconsistent"),
         ([row("fail")], "readback.inconsistent"),
         ([row("unknown", "stl.closed", reason="readback.oracle_missing")], "readback.oracle_missing"),
         ([row("pass"), row("pass")], "readback.inconsistent"),
@@ -78,6 +90,7 @@ def test_a_host_without_lib3mf_gives_unknown_with_oracle_missing() -> None:
         "unknown with another reason",
         "unknown with no reason",
         "a pass that lists a failure",
+        "a pass with another reason",
         "a fail that lists none",
         "an oracle missing that lists a failure",
         "two passes for the part",
