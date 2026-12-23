@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import platform
 import stat
 import sys
 import textwrap
@@ -17,6 +18,7 @@ import pytest
 from benchhand_provider.conformance import load_manifest
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
+from benchhand_solver_calculix.catalogue import BUNDLES, host_platform
 
 FOLDER = Path(__file__).resolve().parents[1]
 MANIFEST = FOLDER / "benchhand-provider.toml"
@@ -56,19 +58,39 @@ def put_tools(folder: Path, *, gmsh: str = GMSH_VERSION_OUTPUT, ccx: str = CCX_V
     stand_in(folder, "ccx", printing(ccx))
 
 
+def pinned_record(version: str = "1.1.4") -> dict[str, str]:
+    """The ``install.json`` that the download step writes for the pinned ``version`` on this machine's platform."""
+    here = host_platform(sys.platform, platform.machine())
+    bundle = next(b for b in BUNDLES if (b.version, b.platform) == (version, here))
+    return {
+        "version": bundle.version,
+        "platform": bundle.platform,
+        "kind": bundle.kind,
+        "url": bundle.url,
+        "sha256": bundle.sha256,
+        "freecadcmd": "usr/bin/freecadcmd",
+        "installed_at": "2026-12-23T12:00:00Z",
+    }
+
+
 def put_install(
-    root: Path, version: str = "1.1.4", *, gmsh: str = "4.15.0\n", ccx: str = "\n  This is Version 2.23\n"
+    root: Path,
+    folder_name: str = "1.1.4",
+    *,
+    gmsh: str = "4.15.0\n",
+    ccx: str = "\n  This is Version 2.23\n",
+    record: dict[str, Any] | None = None,
 ) -> Path:
     """A managed FreeCAD install under ``root``, laid out as FreeCAD's AppImage is: ``freecadcmd``, ``gmsh`` and
-    ``ccx`` in ``usr/bin``, a ``usr/lib`` folder and the ``install.json`` that names the command. Returns its
-    ``usr/bin``."""
-    folder = root / version
+    ``ccx`` in ``usr/bin``, a ``usr/lib`` folder and the ``install.json`` that the download step writes for the pinned
+    FreeCAD on this machine's platform, or ``record`` in its place. Returns its ``usr/bin``."""
+    folder = root / folder_name
     bin_folder = folder / "usr" / "bin"
-    stand_in(bin_folder, "freecadcmd", printing(f"FreeCAD {version}\n"))
+    stand_in(bin_folder, "freecadcmd", printing("FreeCAD 1.1.4\n"))
     put_tools(bin_folder, gmsh=gmsh, ccx=ccx)
     (folder / "usr" / "lib").mkdir()
-    record = {"version": version, "freecadcmd": "usr/bin/freecadcmd"}
-    (folder / "install.json").write_text(json.dumps(record), encoding="utf-8")
+    written = pinned_record() if record is None else record
+    (folder / "install.json").write_text(json.dumps(written), encoding="utf-8")
     return bin_folder
 
 

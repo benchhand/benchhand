@@ -332,13 +332,6 @@ def _managed(host: Host, notes: list[Finding]) -> Iterator[Path]:
     """The executable of each install under the managed root that has a valid record, newest version first and
     then by folder name. A folder without a valid record is not an install (data-model.md, Managed install); one
     whose executable leads out of the folder is skipped with a finding in ``notes``."""
-    for _folder, command in managed_installs(host, notes):
-        yield command
-
-
-def managed_installs(host: Host, notes: list[Finding] | None = None) -> Iterator[tuple[Path, Path]]:
-    """``(folder, executable)`` of each runnable managed install, in the order of ``_managed``. The tools that
-    FreeCAD ships beside its ``freecadcmd`` (gmsh and ccx, ``benchhand_core.env.solvers``) are found from it."""
     try:
         folders = sorted((entry for entry in host.managed_root.iterdir() if entry.is_dir()), key=str)
     except OSError:
@@ -349,10 +342,9 @@ def managed_installs(host: Host, notes: list[Finding] | None = None) -> Iterator
     for record, folder in installs:
         command = folder / record.freecadcmd
         if _leads_out(folder, record.freecadcmd):
-            if notes is not None:
-                notes.append(findings.install_outside(str(folder), record.freecadcmd))
+            notes.append(findings.install_outside(str(folder), record.freecadcmd))
         elif runnable(command):
-            yield folder, command
+            yield command
 
 
 def read_record(folder: Path) -> FreecadInstall | None:

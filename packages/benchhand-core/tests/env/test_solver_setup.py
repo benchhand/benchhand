@@ -21,9 +21,11 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+from benchhand_contracts.models.env.freecad_versions_schema import FreecadPlatformName
 from benchhand_contracts.models.env.setup_schema import SetupInput as ContractSetupInput
 from benchhand_core.env import solvers
 from benchhand_core.env.setup import (
@@ -34,10 +36,27 @@ from benchhand_core.env.setup import (
 )
 from benchhand_core.env.solvers import SOLVER_STEP, SolverSource, reported_version
 from benchhand_core.freecad.host import Host
+from benchhand_core.freecad.versions import download_for, shipped
 from pydantic import ValidationError
 
 BEAM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "fea-beam"
-SHA256 = "0" * 64
+
+
+def pinned_record(version: str = "1.1.4") -> dict[str, str]:
+    """The ``install.json`` that the download step writes for ``version`` on Linux x86-64, the machine's platform."""
+    entry = shipped().find(version)
+    assert entry is not None
+    pin = download_for(entry, FreecadPlatformName.linux_x86_64)
+    assert pin is not None
+    return {
+        "version": version,
+        "platform": pin.name.value,
+        "kind": pin.kind.value,
+        "url": pin.url,
+        "sha256": pin.sha256,
+        "freecadcmd": "usr/bin/freecadcmd",
+        "installed_at": "2026-12-23T12:00:00Z",
+    }
 
 
 def _script(version_output: str, *, record: Path | None = None) -> bytes:
@@ -79,25 +98,23 @@ class Machine:
         _write(self.path / name, _script(output))
 
     def install(
-        self, version: str = "1.1.4", *, gmsh: str | None = GMSH_OUTPUT, ccx: str | None = CCX_OUTPUT
+        self,
+        folder: str = "1.1.4",
+        *,
+        gmsh: str | None = GMSH_OUTPUT,
+        ccx: str | None = CCX_OUTPUT,
+        record: Mapping[str, object] | None = None,
     ) -> Path:
-        """A FreeCAD install with the tools beside its ``freecadcmd``, and a ``lib`` folder; returns its ``usr``."""
-        usr = self.installs / version / "usr"
-        _write(usr / "bin" / "freecadcmd", _script(f"FreeCAD {version}\n"))
+        """A FreeCAD install with the tools beside its ``freecadcmd``, a ``lib`` folder and the record the download
+        step writes for the pinned FreeCAD, or ``record``; returns its ``usr``."""
+        usr = self.installs / folder / "usr"
+        _write(usr / "bin" / "freecadcmd", _script("FreeCAD 1.1.4\n"))
         (usr / "lib").mkdir(exist_ok=True)
         for name, output in (("gmsh", gmsh), ("ccx", ccx)):
             if output is not None:
                 _write(usr / "bin" / name, _script(output))
-        record = {
-            "version": version,
-            "platform": "linux-x86_64",
-            "kind": "appimage",
-            "url": "https://example.invalid/FreeCAD.AppImage",
-            "sha256": SHA256,
-            "freecadcmd": "usr/bin/freecadcmd",
-            "installed_at": "2026-12-23T12:00:00Z",
-        }
-        (usr.parent / "install.json").write_text(json.dumps(record), encoding="utf-8")
+        written = pinned_record() if record is None else record
+        (usr.parent / "install.json").write_text(json.dumps(written), encoding="utf-8")
         return usr
 
 
@@ -118,16 +135,21 @@ def _without_load_cases(machine: Machine) -> None:
     part.write_text(text[: text.index("# Fixed at")], encoding="utf-8")
 
 
-def test_a_part_with_a_load_case_and_no_tool_plans_one_manual_step_that_says_fea_needs_freecad(
+def test_a_part_with_a_load_case_and_no_tool_plans_one_manual_step_that_names_path_and_the_verified_platforms(
     machine: Machine,
 ) -> None:
+    """The bundled tools have run on Linux aarch64 only, so the step promises no stock host, and gives the usable
+    fallback, the accepted versions on PATH."""
     (step,) = machine.plan().result.steps
     assert (step.id, step.kind.value, step.state.value) == (SOLVER_STEP, "manual", "planned")
     assert step.id == "solver.freecad"
-    assert step.title == (
-        "Install FreeCAD (about 1 GB), which carries gmsh and ccx, or put gmsh and ccx on PATH yourself"
+    assert (
+        step.title
+        == "Put gmsh and ccx on PATH, or install FreeCAD 1.1.4 (about 1 GB), which carries gmsh and ccx"
     )
-    assert "FEA needs FreeCAD installed, about 1 GB" in step.reason
+    assert "Put gmsh 4.15.0 or 5.0.0 and ccx 2.23 or 2.24 on PATH" in step.reason
+    assert "run on Linux aarch64 only, and not yet on Linux x86-64 and macOS arm64" in step.reason
+    assert "stock host" not in step.reason
     assert "CalculiX is licensed GPL-2.0" in step.reason
     assert (step.downloads, step.destination) == (None, None)
 
@@ -168,14 +190,157 @@ def test_the_tools_of_a_freecad_install_plan_no_step_and_are_found_and_unverifie
     )
 
 
-def test_a_tool_of_a_freecad_install_is_read_with_the_installs_lib_folder_first_in_ld_library_path(
-    tmp_path: Path, machine: Machine
+def _supervisor_environments(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
+    """The environment each version read gives spec 004's supervisor, whose Python starts before the tool does."""
+    seen: list[dict[str, str]] = []
+    real = solvers.SupervisedProcess
+
+    def recording(command, **kwargs):  # noqa: ANN001, ANN202
+        seen.append(dict(kwargs["env"]))
+        return real(command, **kwargs)
+
+    monkeypatch.setattr(solvers, "SupervisedProcess", recording)
+    return seen
+
+
+def test_neither_the_supervisor_nor_a_tool_of_a_freecad_install_gets_its_lib_folder_in_the_library_path(
+    tmp_path: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The bundled tools find their libraries through their own RPATH, so no library path is set: one set for the
+    tool would reach the supervisor's Python, which the loader starts first."""
     usr = machine.install()
     seen = tmp_path / "seen"
     _write(usr / "bin" / "ccx", _script(CCX_OUTPUT, record=seen))
+    supervisors = _supervisor_environments(monkeypatch)
     assert machine.plan().result.steps == []
-    assert seen.read_text() == str(usr / "lib")
+    assert seen.read_text() == ""
+    assert len(supervisors) == 2
+    assert not any("LD_LIBRARY_PATH" in env or any(k.startswith("DYLD_") for k in env) for env in supervisors)
+
+
+def test_a_tool_on_path_after_a_refused_bundle_tool_gets_no_library_path(
+    tmp_path: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    machine.install(gmsh="4.13.1\n")
+    seen = tmp_path / "seen"
+    _write(machine.path / "gmsh", _script("5.0.0\n", record=seen))
+    supervisors = _supervisor_environments(monkeypatch)
+    planned = machine.plan()
+    assert "gmsh 5.0.0 on PATH" in planned.findings[0].message
+    assert seen.read_text() == ""
+    assert [("LD_LIBRARY_PATH" in env) for env in supervisors] == [False, False, False]
+
+
+def _marking(machine: Machine, usr: Path, marks: Path) -> None:
+    """Tools in ``usr/bin`` that print an accepted version and leave a file in ``marks``, so a test can tell
+    whether either ran, and the accepted tools on PATH."""
+    marks.mkdir()
+    for name, output in (("gmsh", GMSH_OUTPUT), ("ccx", CCX_OUTPUT)):
+        body = f"import pathlib, sys\npathlib.Path({str(marks)!r}, {name!r}).touch()\nsys.stdout.write({output!r})\n"
+        _write(usr / "bin" / name, f"#!{sys.executable}\n{body}".encode())
+        machine.tool_on_path(name, output)
+
+
+def _skipped_for_path(tmp_path: Path, machine: Machine, usr: Path) -> str:
+    """The note of a plan with accepted tools on PATH and an install at ``usr`` whose own tools must never run."""
+    marks = tmp_path / "marks"
+    _marking(machine, usr, marks)
+    planned = machine.plan()
+    assert planned.result.steps == []
+    (note,) = planned.findings
+    assert "Installed and unverified: gmsh 4.15.0 on PATH; CalculiX 2.23 on PATH." in note.message
+    assert list(marks.iterdir()) == []
+    return note.message
+
+
+def test_the_tools_of_a_pinned_freecad_install_win_over_those_on_path(
+    tmp_path: Path, machine: Machine
+) -> None:
+    """The control of the skipped installs below: the record the download step writes for the pinned FreeCAD."""
+    machine.install()
+    machine.tool_on_path("gmsh", "5.0.0\n")
+    machine.tool_on_path("ccx", "\n  This is Version 2.24\n")
+    (note,) = machine.plan().findings
+    assert "gmsh 4.15.0 in the FreeCAD install; CalculiX 2.23 in the FreeCAD install." in note.message
+    assert "Skipped" not in note.message
+
+
+def test_an_install_whose_record_is_incomplete_and_has_no_freecadcmd_is_skipped_and_path_wins(
+    tmp_path: Path, machine: Machine
+) -> None:
+    """The record names a ``freecadcmd`` that isn't there and none of where the install came from."""
+    usr = machine.install(record={"version": "1.1.4", "freecadcmd": "usr/bin/freecadcmd"})
+    (usr / "bin" / "freecadcmd").unlink()
+    message = _skipped_for_path(tmp_path, machine, usr)
+    assert (
+        f"Skipped FreeCAD installs, whose tools weren't run: {usr.parent}: its install.json breaks" in message
+    )
+
+
+def test_an_install_whose_valid_record_names_an_unpinned_freecad_is_skipped_and_path_wins(
+    tmp_path: Path, machine: Machine
+) -> None:
+    record = pinned_record() | {
+        "version": "1.2.0",
+        "url": "https://github.com/FreeCAD/FreeCAD/releases/download/1.2.0/FreeCAD_1.2.0.AppImage",
+        "sha256": "1" * 64,
+    }
+    usr = machine.install(record=record)
+    message = _skipped_for_path(tmp_path, machine, usr)
+    assert f"{usr.parent}: it is FreeCAD 1.2.0, and the tools are taken only from FreeCAD 1.1.4." in message
+
+
+def test_an_install_of_the_pinned_version_from_another_archive_or_platform_is_skipped(
+    tmp_path: Path, machine: Machine
+) -> None:
+    usr = machine.install(record=pinned_record() | {"sha256": "1" * 64})
+    message = _skipped_for_path(tmp_path, machine, usr)
+    assert "isn't the one pinned for FreeCAD 1.1.4 on linux-x86_64" in message
+    arm = download_for(shipped().find("1.1.4"), FreecadPlatformName.linux_aarch64)  # type: ignore[arg-type]
+    assert arm is not None
+    record = pinned_record() | {"platform": "linux-aarch64", "url": arm.url, "sha256": arm.sha256}
+    (usr.parent / "install.json").write_text(json.dumps(record), encoding="utf-8")
+    (note,) = machine.plan().findings
+    assert "it is FreeCAD for linux-aarch64, and this machine is linux-x86_64" in note.message
+
+
+def test_a_pinned_record_whose_freecadcmd_is_missing_is_skipped(tmp_path: Path, machine: Machine) -> None:
+    usr = machine.install(record=pinned_record() | {"freecadcmd": "usr/bin/nothing"})
+    message = _skipped_for_path(tmp_path, machine, usr)
+    assert "its freecadcmd usr/bin/nothing isn't an executable file inside it" in message
+
+
+PLAN_IN_A_CHILD = """
+import sys
+from pathlib import Path
+from benchhand_core.env.setup import SetupPlanner
+from benchhand_core.env.solvers import SolverSource
+from benchhand_core.freecad.host import Host
+tmp = Path(sys.argv[1])
+environ = {"PATH": str(tmp / "bin"), "BENCHHAND_FREECAD_ROOT": str(tmp / "freecad")}
+host = Host("linux", "x86_64", tmp, environ, tmp / "data")
+print(SetupPlanner([SolverSource(host)], tmp).plan(tmp / "project").findings[0].message)
+"""
+
+
+def test_a_fifo_with_no_writer_as_the_record_is_skipped_at_once_and_path_wins(
+    tmp_path: Path, machine: Machine
+) -> None:
+    """Opening a FIFO that no process writes to waits for a writer: a plan that did would never reach PATH."""
+    usr = machine.install()
+    machine.tool_on_path("gmsh", GMSH_OUTPUT)
+    machine.tool_on_path("ccx", CCX_OUTPUT)
+    (usr.parent / "install.json").unlink()
+    os.mkfifo(usr.parent / "install.json")
+    finished = subprocess.run(  # noqa: S603 - this interpreter and the test's own script
+        [sys.executable, "-c", PLAN_IN_A_CHILD, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    assert "gmsh 4.15.0 on PATH; CalculiX 2.23 on PATH." in finished.stdout
+    assert f"{usr.parent}: its install.json isn't a regular file" in finished.stdout
 
 
 def test_an_apply_that_finds_both_tools_still_names_fea_unavailable(machine: Machine) -> None:
@@ -203,7 +368,7 @@ def test_tools_on_path_at_accepted_versions_plan_no_step_and_are_found_and_unver
 def test_the_step_names_only_the_tool_that_is_missing(machine: Machine) -> None:
     machine.install(ccx=None)
     (step,) = machine.plan().result.steps
-    assert step.title == "Install FreeCAD (about 1 GB), which carries ccx, or put ccx on PATH yourself"
+    assert step.title == "Put ccx on PATH, or install FreeCAD 1.1.4 (about 1 GB), which carries ccx"
 
 
 def test_a_tool_of_an_install_at_another_version_falls_back_to_the_one_on_path(machine: Machine) -> None:
@@ -224,7 +389,7 @@ def test_a_ccx_that_exits_201_after_its_banner_is_found_as_the_real_one_does_and
             f"#!{sys.executable}\nimport sys\nsys.stdout.write({output!r})\nsys.exit(201)\n".encode(),
         )
     (step,) = machine.plan().result.steps
-    assert "which carries gmsh," in step.title
+    assert step.title.endswith("which carries gmsh")
 
 
 def test_a_tool_that_reports_a_longer_version_than_the_accepted_one_is_not_that_version(
@@ -233,7 +398,7 @@ def test_a_tool_that_reports_a_longer_version_than_the_accepted_one_is_not_that_
     machine.tool_on_path("gmsh", GMSH_OUTPUT)
     machine.tool_on_path("ccx", "\n  This is Version 2.23.1\n")
     (step,) = machine.plan().result.steps
-    assert "which carries ccx," in step.title
+    assert step.title.endswith("which carries ccx")
 
 
 def test_a_tool_that_resolves_outside_its_install_is_not_credited(tmp_path: Path, machine: Machine) -> None:
@@ -244,7 +409,7 @@ def test_a_tool_that_resolves_outside_its_install_is_not_credited(tmp_path: Path
     (usr / "bin" / "ccx").unlink()
     (usr / "bin" / "ccx").symlink_to(elsewhere)
     (step,) = machine.plan().result.steps
-    assert "which carries ccx," in step.title
+    assert step.title.endswith("which carries ccx")
 
 
 def test_a_manual_step_leaves_fea_unavailable_after_an_apply(machine: Machine) -> None:

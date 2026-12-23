@@ -22,8 +22,8 @@ from pathlib import Path
 
 import pytest
 from benchhand_core.config import ConfigPaths, load_config
+from benchhand_core.env.solvers import pinned_installs
 from benchhand_core.freecad.host import Host
-from benchhand_core.freecad.lookup import managed_installs
 from benchhand_core.middleware.step import CallContext, Surface, ToolReport
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
@@ -120,15 +120,16 @@ def test_the_host_starts_the_provider_from_its_shipped_manifest_and_lock_and_pro
 
 @pytest.mark.wheel
 @pytest.mark.skipif(
-    not list(managed_installs(Host.current())),
+    not pinned_installs(Host.current())[0],
     reason="needs a managed FreeCAD install, which has gmsh and ccx",
 )
 def test_the_host_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_of_the_managed_freecad(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """FreeCAD 1.1.4's own gmsh 4.15.0 and ccx 2.23: whatever PATH holds, the provider takes them first, from beside
-    the install's ``freecadcmd`` and starts them with its libraries. ``freecad-qualification.yml`` runs it on each
-    platform, after it installs FreeCAD to the managed folder (the ``wheel`` mark keeps it out of the pull request)."""
+    the install's ``freecadcmd``, with no library path set, since each finds the bundle's libraries through its
+    RPATH. ``freecad-qualification.yml`` runs it on each platform, after it installs FreeCAD to the managed folder
+    (the ``wheel`` mark keeps it out of the pull request)."""
     managed = Host.current().managed_root
     monkeypatch.setenv("BENCHHAND_FREECAD_ROOT", str(managed))
     output = _probe(tmp_path)["output"]

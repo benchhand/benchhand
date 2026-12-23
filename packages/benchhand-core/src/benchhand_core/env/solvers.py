@@ -6,13 +6,22 @@
 
 ``SolverSource`` plans a step for a project that needs gmsh and CalculiX and doesn't have them: a project with no
 ``[[load_case]]`` in any part plans none. benchhand never downloads the two tools on their own. Upstream's own Linux
-programs link against system libraries that a stock host lacks (CalculiX wants ``libgfortran.so.4``, which no current
-Ubuntu ships), so the tools come from the pinned FreeCAD install: FreeCAD 1.1.4 ships gmsh 4.15.0 and CalculiX 2.23 in
-the folder of its ``freecadcmd``, with its libraries in the ``lib`` folder beside it, and they start on a stock host
-with no system package. A tool is *there* when it starts and reports an accepted version, in full, from a managed
-FreeCAD install (run with that install's ``lib`` folder first in ``LD_LIBRARY_PATH``) or from an absolute entry of
-``PATH``. For a tool that isn't, the step is manual: it says that FEA needs FreeCAD installed, about 1 GB, or the tool
-on ``PATH``. Setup installs FreeCAD itself in its own step, and runs nothing here.
+programs link against system libraries that a stock host can lack (CalculiX wants ``libgfortran.so.4``, which no
+current Ubuntu ships), so the tools come from the pinned FreeCAD install: FreeCAD 1.1.4 ships gmsh 4.15.0 and CalculiX
+2.23 in the folder of its ``freecadcmd``, with their libraries in the ``lib`` folder beside it. Those bundled tools
+have been run on Linux aarch64 only; on Linux x86-64 and macOS arm64 they haven't been run yet (``BUNDLE_VERIFIED``).
+
+A managed install is a place the tools are taken from only when its ``install.json`` is a regular file within its cap
+that the generated ``env/freecad-install`` schema accepts, its ``freecadcmd`` is an executable file inside it, and its
+version, platform, archive kind, URL and sha256 are those that ``freecad-versions.toml`` pins for one of
+``BUNDLE_VERSIONS`` on this host's platform. The installed tree isn't hashed again. Any other folder with a record is
+skipped, and the ``setup.solver_unverified`` note names it and why, so ``PATH`` is tried next. The record is read with
+``storage.inside.read_regular``, which refuses a FIFO before it opens it and opens it without waiting. A tool is
+*there* when it starts and reports an accepted version, in full, from such an install or from an absolute entry of
+``PATH``. No library path is set for it: the bundled tools load their libraries through their own RPATH, and one set
+here would reach the supervisor's Python too. For a tool that isn't there, the step is manual: it names gmsh 4.15.0 or
+5.0.0 and ccx 2.23 or 2.24 on ``PATH``, or FreeCAD 1.1.4, and which platforms its bundled tools have run on. Setup
+installs FreeCAD itself in its own step, and runs nothing here.
 
 That is all setup checks: it doesn't say the tool can solve, and the provider calls a version a tool reports of itself
 self-reported. So a tool setup finds is *installed and unverified*, never *available*: for a project with load cases
@@ -27,6 +36,7 @@ in the FreeCAD download from upstream, which the user asks for, or from ``PATH``
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import select
@@ -38,9 +48,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from benchhand_contracts import Finding
+from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.env.freecad_install_schema import FreecadInstall
 from benchhand_contracts.models.env.setup_schema import SetupStep
+from pydantic import ValidationError
 
 from benchhand_core.env.setup import (
     SOLVER_STEP_PREFIX,
@@ -49,12 +61,23 @@ from benchhand_core.env.setup import (
     StepOutcome,
 )
 from benchhand_core.freecad.host import Host
-from benchhand_core.freecad.lookup import managed_installs
+from benchhand_core.freecad.lookup import INSTALL_RECORD, INSTALL_SCHEMA_ID, runnable
+from benchhand_core.freecad.versions import download_for, shipped, version_key
 from benchhand_core.jobs.identity import Unsupported
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.project.load import load_part
+from benchhand_core.record.formats import MAX_TEXT_BYTES
+from benchhand_core.storage.inside import (
+    FileOverCapError,
+    NotRegularFileError,
+    PathOutsideRootError,
+    inside,
+    read_regular,
+)
 
 __all__ = [
+    "BUNDLE_VERSIONS",
+    "BUNDLE_VERIFIED",
     "SOLVER_STEP",
     "TOOLS",
     "PartUnreadable",
@@ -74,6 +97,17 @@ REAP_SECONDS = 5.0
 """The longest a killed tool is waited for."""
 _INSTALLED = "solver.installed"
 """The key in ``SetupContext.state`` of where each tool was found at plan time, by name."""
+_SKIPPED = "solver.skipped"
+"""The key in ``SetupContext.state`` of each install folder skipped at plan time, and why."""
+BUNDLE_VERSIONS = ("1.1.4",)
+"""The FreeCAD versions whose bundle carries gmsh 4.15.0 and CalculiX 2.23 beside ``freecadcmd``: the tools are taken
+only from an install of one of these, from the archive ``freecad-versions.toml`` pins for it. The provider's
+``catalogue.BUNDLES`` names the same archives, and ``tests/test_solver_calculix_pins.py`` holds them equal."""
+BUNDLE_VERIFIED = ("linux-aarch64",)
+"""The platforms where FreeCAD 1.1.4's bundled gmsh and ccx have been started and reported their versions with nothing
+but ``PATH`` (bead bhn-u9dh5). On ``linux-x86_64`` and ``macos-arm64`` they were inspected, not run."""
+_UNVERIFIED_PLATFORMS = "Linux x86-64 and macOS arm64"
+_PATH_FALLBACK = "gmsh 4.15.0 or 5.0.0 and ccx 2.23 or 2.24 on PATH"
 _VERSION_READS = {
     "gmsh": (("--version",), re.compile(r"\A\s*(\d+\.\d+\.\d+)\s*\Z"), (0,)),
     "ccx": (("-v",), re.compile(r"^\s*This is Version (\d+(?:\.\d+)*)\s*$", re.MULTILINE), (0, 201)),
@@ -105,22 +139,17 @@ class PartUnreadable(Exception):  # noqa: N818 - named for what it says, not as 
     """A part file that can't be read as a document, so what the plan needs can't be told."""
 
 
-def reported_version(
-    name: str, program: str | Path, environ: Mapping[str, str], libraries: Path | None = None
-) -> str | None:
+def reported_version(name: str, program: str | Path, environ: Mapping[str, str]) -> str | None:
     """The full version ``program`` prints when asked, or None when it prints none, fails, prints more than
     ``VERSION_BYTES``, passes ``VERSION_SECONDS`` or can't be started. It runs under spec 004's supervisor
     (``jobs/process.py``), which is given this process's id when it starts and kills the tool's whole group when the
     tool ends or this process does, however abruptly, in a scratch working folder of its own. Its output is read in
     chunks up to that bound, standard error with standard output, since gmsh prints its version on standard error.
-    Whatever it started is ended, and it is waited for no longer than ``REAP_SECONDS``. A tool of a FreeCAD install
-    is given that install's ``libraries`` folder first in ``LD_LIBRARY_PATH``, as the provider runs it."""
+    Whatever it started is ended, and it is waited for no longer than ``REAP_SECONDS``. It gets ``PATH`` and
+    ``HOME`` and nothing else, so no library path: the supervisor that starts it is Python, and a bundled tool finds
+    its libraries through its own RPATH."""
     args, pattern, exit_codes = _VERSION_READS[name]
     env = {key: environ[key] for key in ("PATH", "HOME") if key in environ}
-    if libraries is not None:
-        env["LD_LIBRARY_PATH"] = os.pathsep.join(
-            [str(libraries), *filter(None, [environ.get("LD_LIBRARY_PATH")])]
-        )
     with tempfile.TemporaryDirectory(prefix="benchhand-version-") as work:
         try:
             process = SupervisedProcess([str(program), *args], cwd=Path(work), env=env, output=None)
@@ -203,36 +232,122 @@ class SolverSource:
     def plan(self, context: SetupContext) -> Sequence[SetupStep]:
         if not _has_load_cases(context.root):
             return []
-        installed = {tool.name: self._installed(tool) for tool in TOOLS}
+        bundles, skipped = pinned_installs(self._host)
+        installed = {tool.name: self._installed(tool, bundles) for tool in TOOLS}
         context.state[_INSTALLED] = installed
+        context.state[_SKIPPED] = skipped
         missing = [tool for tool in TOOLS if installed[tool.name] is None]
         return [_step(missing)] if missing else []
 
     def notes(self, context: SetupContext) -> Sequence[Finding]:
         """For a project with load cases, the note that FEA stays unavailable however the tools got here: setup only
-        reads the version each tool prints, so a tool it finds is installed and unverified, never available."""
+        reads the version each tool prints, so a tool it finds is installed and unverified, never available. It names
+        each install folder that was skipped, and why."""
         installed = context.state.get(_INSTALLED)
         if not isinstance(installed, dict):
             return []
-        return [_unverified_note(installed)]
+        skipped = context.state.get(_SKIPPED)
+        return [_unverified_note(installed, skipped if isinstance(skipped, list) else [])]
 
     def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
         """The step is manual, and the planner never runs a manual step."""
         raise ValueError(step.id)
 
-    def _installed(self, tool: Tool) -> str | None:
-        """What the tool that reports an accepted version is, and where: in a managed FreeCAD install or on ``PATH``,
-        or None when it is in neither."""
-        for folder, command in managed_installs(self._host):
-            program = command.parent / tool.name
+    def _installed(self, tool: Tool, bundles: Sequence[tuple[Path, Path]]) -> str | None:
+        """What the tool that reports an accepted version is, and where: in a pinned FreeCAD install, an install
+        folder and the folder of its ``freecadcmd`` in ``bundles``, or on ``PATH``, or None when it is in neither."""
+        for folder, bin_folder in bundles:
+            program = bin_folder / tool.name
             if not (program.is_file() and program.resolve().is_relative_to(folder.resolve())):
                 continue
-            version = reported_version(tool.name, program, self._host.environ, command.parent.parent / "lib")
-            if version in tool.versions:
+            if (version := reported_version(tool.name, program, self._host.environ)) in tool.versions:
                 return f"{tool.title} {version} in the FreeCAD install"
         on_path = shutil.which(tool.name, path=_absolute_path(self._host.environ))
         version = None if on_path is None else reported_version(tool.name, on_path, self._host.environ)
         return f"{tool.title} {version} on PATH" if version in tool.versions else None
+
+
+def pinned_installs(host: Host) -> tuple[list[tuple[Path, Path]], list[str]]:
+    """``(folder, folder of its freecadcmd)`` of each managed install that is a pinned bundle for ``host``, newest
+    version first and then by folder name, and a line for each folder with a record that was skipped, naming it and
+    why. A folder with no record at all is not an install, and is not named."""
+    try:
+        folders = sorted((entry for entry in host.managed_root.iterdir() if entry.is_dir()), key=str)
+    except OSError:
+        return [], []
+    found: list[tuple[str, Path, Path]] = []
+    skipped: list[str] = []
+    for folder in folders:
+        outcome = _pinned_install(folder, host)
+        if isinstance(outcome, tuple):
+            found.append(outcome)
+        elif outcome is not None:
+            skipped.append(f"{folder}: {outcome}")
+    # A stable sort, so installs of one version keep their folder order.
+    found.sort(key=lambda each: version_key(each[0]), reverse=True)
+    return [(folder, bin_folder) for _, folder, bin_folder in found], skipped
+
+
+def _pinned_install(folder: Path, host: Host) -> tuple[str, Path, Path] | str | None:
+    """``(version, folder, folder of its freecadcmd)`` of the install in ``folder``, why it isn't one the tools are
+    taken from, or None when it has no record."""
+    record = _install_record(folder)
+    if record is None or isinstance(record, str):
+        return record
+    if (problem := _unpinned(record, host)) is not None:
+        return problem
+    command = folder / record.freecadcmd
+    if not (_stays_inside(folder, record.freecadcmd) and runnable(command)):
+        return f"its freecadcmd {record.freecadcmd} isn't an executable file inside it"
+    return record.version, folder, command.parent
+
+
+def _stays_inside(folder: Path, relative: str) -> bool:
+    """Whether ``relative`` resolves inside ``folder``: a link out of the install is not its ``freecadcmd``."""
+    try:
+        inside(folder, relative)
+    except (PathOutsideRootError, OSError):
+        return False
+    return True
+
+
+def _install_record(folder: Path) -> FreecadInstall | str | None:
+    """The record of ``folder`` as the ``env/freecad-install`` contract reads it, why it can't be read so, or None
+    when there is none."""
+    try:
+        data = json.loads(read_regular(folder / INSTALL_RECORD, MAX_TEXT_BYTES))
+    except FileNotFoundError:
+        return None
+    except NotRegularFileError:
+        return f"its {INSTALL_RECORD} isn't a regular file"
+    except FileOverCapError:
+        return f"its {INSTALL_RECORD} is larger than {MAX_TEXT_BYTES} bytes"
+    except OSError as error:
+        return f"its {INSTALL_RECORD} can't be read ({error.strerror or type(error).__name__})"
+    except (ValueError, RecursionError):
+        return f"its {INSTALL_RECORD} isn't JSON"
+    if found := violations(INSTALL_SCHEMA_ID, data):
+        return f"its {INSTALL_RECORD} breaks the env/freecad-install contract at {found[0].pointer or '/'}"
+    try:
+        return FreecadInstall.model_validate(data)
+    except ValidationError:
+        return f"its {INSTALL_RECORD} breaks the env/freecad-install contract"
+
+
+def _unpinned(record: FreecadInstall, host: Host) -> str | None:
+    """Why ``record`` names no archive that ``freecad-versions.toml`` pins for one of ``BUNDLE_VERSIONS`` on
+    ``host``'s platform, or None when it names one."""
+    here = host.platform
+    if here is None or record.platform is not here:
+        shown = "not one FreeCAD ships for" if here is None else here.value
+        return f"it is FreeCAD for {record.platform.value}, and this machine is {shown}"
+    if record.version not in BUNDLE_VERSIONS:
+        return f"it is FreeCAD {record.version}, and the tools are taken only from FreeCAD {', '.join(BUNDLE_VERSIONS)}"
+    entry = shipped().find(record.version)
+    pin = None if entry is None else download_for(entry, here)
+    if pin is None or (pin.kind, pin.url, pin.sha256) != (record.kind, record.url, record.sha256):
+        return f"its archive kind, URL or sha256 isn't the one pinned for FreeCAD {record.version} on {here.value}"
+    return None
 
 
 def _step(missing: Sequence[Tool]) -> SetupStep:
@@ -244,12 +359,12 @@ def _step(missing: Sequence[Tool]) -> SetupStep:
     return SetupStep.model_validate(
         {
             "id": SOLVER_STEP,
-            "title": f"Install FreeCAD (about 1 GB), which carries {names}, or put {names} on PATH yourself",
+            "title": f"Put {names} on PATH, or install FreeCAD 1.1.4 (about 1 GB), which carries {names}",
             "reason": (
-                f"A part has load cases, so its analysis needs {names}. benchhand takes them from the pinned "
-                "FreeCAD install, which carries both and starts them on a stock host, so FEA needs FreeCAD "
-                f"installed, about 1 GB: run benchhand setup and agree to the FreeCAD download. Or put {names} on "
-                f"PATH yourself, in a version the solver provider accepts. Each runs as a separate program: {licences}."
+                f"A part has load cases, so its analysis needs {names}. Put {_PATH_FALLBACK}, in your own build "
+                "or package. Or install FreeCAD 1.1.4, about 1 GB, which carries both: its bundled tools have been "
+                f"run on Linux aarch64 only, and not yet on {_UNVERIFIED_PLATFORMS}, so there they may not start. "
+                f"Each runs as a separate program: {licences}."
             ),
             "kind": "manual",
             "needs_freecad": False,
@@ -258,8 +373,9 @@ def _step(missing: Sequence[Tool]) -> SetupStep:
     )
 
 
-def _unverified_note(installed: Mapping[str, str | None]) -> Finding:
-    """The ``setup.solver_unverified`` note, naming each tool that is installed already, with its version and where."""
+def _unverified_note(installed: Mapping[str, str | None], skipped: Sequence[str]) -> Finding:
+    """The ``setup.solver_unverified`` note, naming each tool that is installed already, with its version and where,
+    and each install folder skipped, with why."""
     names = " and ".join(tool.name for tool in TOOLS)
     there = "; ".join(found for tool in TOOLS if (found := installed.get(tool.name)))
     message = (
@@ -268,6 +384,8 @@ def _unverified_note(installed: Mapping[str, str | None]) -> Finding:
     )
     if there:
         message += f" Installed and unverified: {there}."
+    if skipped:
+        message += f" Skipped FreeCAD installs, whose tools weren't run: {'; '.join(skipped)}."
     return Finding.model_validate(
         {
             "code": SOLVER_UNVERIFIED,

@@ -103,15 +103,13 @@ def single_thread_environment(environ: Mapping[str, str]) -> dict[str, str]:
     return {**environ, **SINGLE_THREAD}
 
 
-def tool_environment(environ: Mapping[str, str], libraries: Path | None = None) -> dict[str, str]:
+def tool_environment(environ: Mapping[str, str]) -> dict[str, str]:
     """What a tool gets of ``environ``: ``PASSED_VARIABLES`` and nothing else, with the thread counts fixed to one.
-    A tool of a FreeCAD install gets that install's ``lib`` folder first in ``LD_LIBRARY_PATH``, so the libraries
-    that ship with it are the ones it loads, ahead of any the host has."""
+    Nothing is added to the library path, for a tool of a FreeCAD install either: FreeCAD's bundled ``gmsh`` and
+    ``ccx`` carry an RPATH of ``$ORIGIN/../lib`` (``@loader_path/../lib`` on macOS), so they load the libraries that
+    ship beside them with no ``LD_LIBRARY_PATH`` or ``DYLD_*`` set, as measured on FreeCAD 1.1.4's Linux aarch64
+    bundle. A library path given here would reach the Python watchdog too, which runs before the tool does."""
     passed = {name: environ[name] for name in PASSED_VARIABLES if name in environ}
-    if libraries is not None:
-        passed["LD_LIBRARY_PATH"] = os.pathsep.join(
-            [str(libraries), *filter(None, [passed.get("LD_LIBRARY_PATH")])]
-        )
     return single_thread_environment(passed)
 
 

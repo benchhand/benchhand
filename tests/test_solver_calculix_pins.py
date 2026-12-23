@@ -18,8 +18,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from benchhand_core.env.solvers import _VERSION_READS, TOOLS
-from benchhand_core.freecad.host import ROOT_VARIABLE, Host
+from benchhand_core.env.solvers import _VERSION_READS, BUNDLE_VERIFIED, BUNDLE_VERSIONS, TOOLS
+from benchhand_core.freecad.host import _SYSTEMS, ROOT_VARIABLE, Host
+from benchhand_core.freecad.versions import downloads, shipped
 
 CATALOGUE = (
     Path(__file__).resolve().parents[1]
@@ -81,3 +82,27 @@ def test_the_install_record_is_the_file_the_core_writes() -> None:
     from benchhand_core.freecad.lookup import INSTALL_RECORD  # noqa: PLC0415
 
     assert _catalogue().INSTALL_RECORD == INSTALL_RECORD
+
+
+def test_the_provider_takes_the_tools_from_the_archives_setup_does_as_freecad_versions_toml_pins_them() -> (
+    None
+):
+    """Setup and the provider skip the same installs: one whose record names another FreeCAD or another archive."""
+    pinned = set()
+    for version in BUNDLE_VERSIONS:
+        entry = shipped().find(version)
+        assert entry is not None
+        pinned |= {(version, pin.name.value, pin.kind.value, pin.url, pin.sha256) for pin in downloads(entry)}
+    bundles = {(b.version, b.platform, b.kind, b.url, b.sha256) for b in _catalogue().BUNDLES}
+    assert bundles == pinned
+    assert _catalogue().BUNDLE_VERIFIED == BUNDLE_VERIFIED
+
+
+@pytest.mark.parametrize("system", ["linux", "darwin", "win32", "freebsd14"])
+@pytest.mark.parametrize("machine", ["x86_64", "AMD64", "x64", "arm64", "aarch64", "riscv64", "i686"])
+def test_the_provider_names_the_platform_of_a_machine_as_the_freecad_lookup_does(
+    system: str, machine: str
+) -> None:
+    host = Host(_SYSTEMS.get(system, system), machine, Path("/home"), {}, Path("/data"))
+    expected = None if host.platform is None else host.platform.value
+    assert _catalogue().host_platform(system, machine) == expected

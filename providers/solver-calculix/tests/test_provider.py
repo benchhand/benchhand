@@ -13,7 +13,7 @@ from typing import Any
 from benchhand_provider.conformance import load_manifest, run_conformance
 from benchhand_provider.conformance.cases import Kit
 from benchhand_solver_calculix.notice import NOTICE
-from conftest import COMMAND, MANIFEST, provider_kit, put_install, put_tools
+from conftest import COMMAND, MANIFEST, pinned_record, provider_kit, put_install, put_tools
 from lock import LOCK, exported_lock
 
 Folders = tuple[Path, Path, Path]
@@ -96,6 +96,20 @@ def test_probe_with_a_freecad_install_reports_its_tools_and_where_they_came_from
         "ccx": ("2.23", "freecad", str(bin_folder / "ccx")),
     }
     assert output["missing"] == {}
+
+
+def test_probe_takes_the_tools_on_path_over_an_unpinned_install_and_names_why_it_skipped_it(
+    tmp_path: Path, folders: Folders
+) -> None:
+    path, root, _ = folders
+    put_tools(path)
+    put_install(root, record=pinned_record() | {"version": "1.2.0"})
+    result = _cli(provider_kit(tmp_path, path, root), "probe")
+    output = result["output"]
+    assert {name: tool["place"] for name, tool in output["tools"].items()} == {"gmsh": "path", "ccx": "path"}
+    reason = "it is FreeCAD 1.2.0, and the tools are taken only from FreeCAD 1.1.4"
+    assert output["skippedInstalls"] == [{"folder": str(root / "1.1.4"), "reason": reason}]
+    assert result["coverage"]["reason"].endswith(f"(skipped the FreeCAD install {root / '1.1.4'}: {reason})")
 
 
 def test_probe_names_the_tool_at_an_unlisted_version_and_is_unknown_with_no_key(

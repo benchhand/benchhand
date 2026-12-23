@@ -8,31 +8,37 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from benchhand_solver_calculix import locate as locate_module
 from benchhand_solver_calculix import provider as provider_module
-from benchhand_solver_calculix.locate import Found, NotFound, Place, locate
+from benchhand_solver_calculix import runs as runs_module
+from benchhand_solver_calculix.catalogue import BUNDLES
+from benchhand_solver_calculix.locate import Found, Located, NotFound, Place, locate
 from benchhand_solver_calculix.runs import RunBounds
 from conftest import (
     CCX_VERSION_OUTPUT,
     GMSH_VERSION_OUTPUT,
     environment,
+    pinned_record,
     put_install,
     put_tools,
     stand_in,
 )
 
 Folders = tuple[Path, Path, Path]
+BUNDLE_NOTE = (
+    "install FreeCAD 1.1.4 (about 1 GB), which carries it; its bundled tools have run on Linux aarch64 only, and not "
+    "yet on Linux x86-64 or macOS arm64"
+)
 NO_GMSH = (
-    "no gmsh (gmsh) in a FreeCAD install or on PATH: FEA needs the FreeCAD that benchhand setup installs "
-    "(about 1 GB), which carries it, or gmsh on PATH"
+    f"no gmsh (gmsh) in a FreeCAD install or on PATH: put gmsh 4.15.0 or 5.0.0 on PATH, or {BUNDLE_NOTE}"
 )
-NO_CCX = (
-    "no CalculiX (ccx) in a FreeCAD install or on PATH: FEA needs the FreeCAD that benchhand setup installs "
-    "(about 1 GB), which carries it, or ccx on PATH"
-)
+NO_CCX = f"no CalculiX (ccx) in a FreeCAD install or on PATH: put ccx 2.23 or 2.24 on PATH, or {BUNDLE_NOTE}"
 
 
 def test_stand_ins_on_path_at_the_accepted_versions_are_selected_with_no_download(folders: Folders) -> None:
@@ -103,57 +109,214 @@ def test_nothing_on_path_and_no_install_names_the_tool_as_missing(folders: Folde
     ]
 
 
-def test_the_tools_of_a_freecad_install_are_taken_before_those_on_path_and_run_with_its_libraries(
-    folders: Folders,
-) -> None:
+def test_the_tools_of_a_pinned_freecad_install_are_taken_before_those_on_path(folders: Folders) -> None:
+    """The control of the skipped installs below: a record that the download step writes for the pinned FreeCAD
+    wins over valid tools on PATH."""
     path, root, work = folders
     put_tools(path)
     bin_folder = put_install(root)
-    found = locate(environment(path, root), work).found
-    assert [(f.tool.name, f.version, f.place, f.executable) for f in found] == [
+    located = locate(environment(path, root), work)
+    assert [(f.tool.name, f.version, f.place, f.executable) for f in located.found] == [
         ("gmsh", "4.15.0", Place.freecad, bin_folder / "gmsh"),
         ("ccx", "2.23", Place.freecad, bin_folder / "ccx"),
     ]
-    assert found[0].libraries == bin_folder.parent / "lib"
 
 
-def test_a_tool_of_a_freecad_install_gets_the_installs_lib_folder_first_in_ld_library_path(
+def _marking(folder: Path, marks: Path) -> None:
+    """Stand-in ``gmsh`` and ``ccx`` in ``folder`` that print an accepted version and leave a file in ``marks``,
+    so a test can tell whether either ever ran."""
+    for name, output in (("gmsh", "4.15.0\n"), ("ccx", "\n  This is Version 2.23\n")):
+        stand_in(
+            folder,
+            name,
+            f"import pathlib, sys\npathlib.Path({str(marks)!r}, {name!r}).touch()\nsys.stdout.write({output!r})\n",
+        )
+
+
+def _skipped_for_path(
+    tmp_path: Path, folders: Folders, record: dict[str, object], *, freecadcmd: bool = True
+) -> Located:
+    """A lookup with valid tools on PATH and a managed install with ``record``, and with no ``freecadcmd`` unless
+    ``freecadcmd``, whose own tools must never run."""
+    path, root, work = folders
+    put_tools(path)
+    bin_folder = put_install(root, record=record)
+    if not freecadcmd:
+        (bin_folder / "freecadcmd").unlink()
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    _marking(bin_folder, marks)
+    located = locate(environment(path, root), work)
+    assert [(f.tool.name, f.place, f.executable) for f in located.found] == [
+        ("gmsh", Place.path, path / "gmsh"),
+        ("ccx", Place.path, path / "ccx"),
+    ]
+    assert list(marks.iterdir()) == []
+    assert [item.folder for item in located.skipped] == [root / "1.1.4"]
+    return located
+
+
+def test_an_install_whose_record_is_incomplete_and_has_no_freecadcmd_is_skipped_and_path_wins(
     tmp_path: Path, folders: Folders
 ) -> None:
+    """The record names a ``freecadcmd`` that isn't there and none of where the install came from."""
+    record = {"version": "1.1.4", "freecadcmd": "usr/bin/freecadcmd"}
+    located = _skipped_for_path(tmp_path, folders, record, freecadcmd=False)
+    assert located.skipped[0].reason.startswith("its install.json breaks the env/freecad-install contract at")
+
+
+def test_an_install_whose_valid_record_names_an_unpinned_freecad_is_skipped_and_path_wins(
+    tmp_path: Path, folders: Folders
+) -> None:
+    record = pinned_record() | {
+        "version": "1.2.0",
+        "url": "https://github.com/FreeCAD/FreeCAD/releases/download/1.2.0/FreeCAD_1.2.0.AppImage",
+        "sha256": "1" * 64,
+    }
+    located = _skipped_for_path(tmp_path, folders, record)
+    assert located.skipped[0].reason == "it is FreeCAD 1.2.0, and the tools are taken only from FreeCAD 1.1.4"
+
+
+def test_an_install_of_the_pinned_version_from_another_archive_is_skipped(
+    tmp_path: Path, folders: Folders
+) -> None:
+    located = _skipped_for_path(tmp_path, folders, pinned_record() | {"sha256": "1" * 64})
+    assert "sha256 isn't the one pinned for FreeCAD 1.1.4" in located.skipped[0].reason
+
+
+def test_an_install_for_another_platform_is_skipped(tmp_path: Path, folders: Folders) -> None:
+    other = next(b for b in BUNDLES if b.platform != pinned_record()["platform"])
+    record = pinned_record() | {
+        "platform": other.platform,
+        "kind": other.kind,
+        "url": other.url,
+        "sha256": other.sha256,
+    }
+    located = _skipped_for_path(tmp_path, folders, record)
+    assert located.skipped[0].reason.startswith(f"it is FreeCAD for {other.platform}, and this machine is ")
+
+
+def test_a_pinned_record_whose_freecadcmd_is_missing_is_skipped(tmp_path: Path, folders: Folders) -> None:
+    located = _skipped_for_path(tmp_path, folders, pinned_record() | {"freecadcmd": "usr/bin/nothing"})
+    assert located.skipped[0].reason == "its freecadcmd usr/bin/nothing isn't an executable file inside it"
+
+
+def test_a_skipped_install_is_named_in_the_reason_of_a_lookup_that_found_nothing(folders: Folders) -> None:
     path, root, work = folders
-    seen = tmp_path / "seen.txt"
-    bin_folder = put_install(root)
-    stand_in(
-        bin_folder,
-        "gmsh",
-        f"import os, sys\nopen({str(seen)!r}, 'w').write(os.environ['LD_LIBRARY_PATH'])\n"
-        "sys.stdout.write('4.15.0\\n')\n",
+    put_install(root, record=pinned_record() | {"version": "1.2.0"})
+    located = locate(environment(path, root), work)
+    assert located.reason().endswith(
+        f"(skipped the FreeCAD install {root / '1.1.4'}: it is FreeCAD 1.2.0, and the tools are taken only from "
+        "FreeCAD 1.1.4)"
     )
+
+
+LOCATE_IN_A_CHILD = """
+import json, sys
+from pathlib import Path
+from benchhand_solver_calculix.locate import locate
+located = locate(json.loads(sys.argv[1]), Path(sys.argv[2]))
+print(json.dumps([[f.tool.name, f.place.value, str(f.executable)] for f in located.found]))
+"""
+
+
+def test_a_fifo_with_no_writer_as_the_record_is_skipped_at_once_and_path_wins(folders: Folders) -> None:
+    """Opening a FIFO that no process writes to waits for a writer: a lookup that did would never reach PATH."""
+    path, root, work = folders
+    put_tools(path)
+    put_install(root)
+    record = root / "1.1.4" / "install.json"
+    record.unlink()
+    os.mkfifo(record)
+    finished = subprocess.run(
+        [sys.executable, "-c", LOCATE_IN_A_CHILD, json.dumps(environment(path, root)), str(work)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    assert json.loads(finished.stdout) == [
+        ["gmsh", "path", str(path / "gmsh")],
+        ["ccx", "path", str(path / "ccx")],
+    ]
+    assert locate(environment(path, root), work).skipped[0].reason == "its install.json isn't a regular file"
+
+
+def _library_paths(monkeypatch: pytest.MonkeyPatch) -> list[str | None]:
+    """The ``LD_LIBRARY_PATH`` and every ``DYLD_*`` value of each Python watchdog the runs start, as it starts."""
+    seen: list[str | None] = []
+    real = runs_module.subprocess.Popen
+
+    def recording(argv, **kwargs):  # noqa: ANN001, ANN202
+        env = kwargs.get("env") or {}
+        seen.append(env.get("LD_LIBRARY_PATH"))
+        seen.extend(value for name, value in env.items() if name.startswith("DYLD_"))
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(runs_module.subprocess, "Popen", recording)
+    return seen
+
+
+def _recording_its_library_path(folder: Path, name: str, output: str, seen: Path) -> None:
+    stand_in(
+        folder,
+        name,
+        f"import os, sys\nopen({str(seen)!r}, 'a').write(os.environ.get('LD_LIBRARY_PATH', '-') + '\\n')\n"
+        f"sys.stdout.write({output!r})\n",
+    )
+
+
+def test_neither_the_watchdog_nor_the_tool_gets_the_bundles_lib_folder_in_its_library_path(
+    tmp_path: Path, folders: Folders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FreeCAD's bundled tools find their libraries through their own RPATH, so no library path is set: one set
+    for the tool would reach the Python watchdog, which the loader starts first."""
+    path, root, work = folders
+    bin_folder = put_install(root)
+    seen = tmp_path / "seen.txt"
+    _recording_its_library_path(bin_folder, "gmsh", "4.15.0\n", seen)
+    watchdogs = _library_paths(monkeypatch)
     environ = environment(path, root) | {"LD_LIBRARY_PATH": "/host/lib"}
-    gmsh = locate(environ, work).results[0]
+    located = locate(environ, work)
+    assert [f.place for f in located.found] == [Place.freecad, Place.freecad]
+    assert watchdogs == ["/host/lib", "/host/lib"]
+    assert seen.read_text() == "/host/lib\n"
+    assert located.found[0].environment(environ)["LD_LIBRARY_PATH"] == "/host/lib"
+
+
+def test_a_tool_on_path_after_a_refused_bundle_tool_gets_no_bundle_library_path(
+    tmp_path: Path, folders: Folders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, root, work = folders
+    put_install(root, gmsh="4.13.1\n")
+    put_tools(path)
+    seen = tmp_path / "seen.txt"
+    _recording_its_library_path(path, "gmsh", GMSH_VERSION_OUTPUT, seen)
+    watchdogs = _library_paths(monkeypatch)
+    gmsh = locate(environment(path, root), work).results[0]
     assert isinstance(gmsh, Found)
-    assert seen.read_text() == f"{bin_folder.parent / 'lib'}:/host/lib"
-    assert gmsh.environment(environ)["LD_LIBRARY_PATH"] == f"{bin_folder.parent / 'lib'}:/host/lib"
+    assert gmsh.place is Place.path
+    assert watchdogs == [None, None, None]
+    assert seen.read_text() == "-\n"
 
 
 def test_a_tool_on_path_runs_with_the_provider_library_path_and_nothing_added(folders: Folders) -> None:
     path, root, work = folders
     put_tools(path)
     found = locate(environment(path, root) | {"LD_LIBRARY_PATH": "/host/lib"}, work).found[0]
-    assert found.libraries is None
     assert found.environment({"LD_LIBRARY_PATH": "/host/lib"})["LD_LIBRARY_PATH"] == "/host/lib"
 
 
-def test_the_newest_install_is_tried_first_and_an_older_one_is_the_fallback(folders: Folders) -> None:
+def test_a_second_pinned_install_is_the_fallback_of_the_first(folders: Folders) -> None:
     path, root, work = folders
-    old = put_install(root, "1.0.9")
-    new = put_install(root, "1.10.0", gmsh="4.13.1\n")  # 1.10.0 is newer than 1.0.9, and its gmsh is refused
+    first = put_install(root, "1.1.4", gmsh="4.13.1\n")  # its gmsh is refused
+    second = put_install(root, "1.1.4-again")
     located = locate(environment(path, root), work)
     gmsh, ccx = located.results
     assert isinstance(gmsh, Found)
-    assert gmsh.executable == old / "gmsh"
+    assert gmsh.executable == second / "gmsh"
     assert isinstance(ccx, Found)
-    assert ccx.executable == new / "ccx"
+    assert ccx.executable == first / "ccx"
 
 
 def test_a_freecad_install_is_taken_by_what_its_tool_reports_not_by_its_folder_name(folders: Folders) -> None:
@@ -173,12 +336,18 @@ def test_a_folder_without_a_usable_record_is_no_install(tmp_path: Path, folders:
         "not json",
         "[]",
         '{"version": "1.1.4"}',
-        '{"version": "1.1.4", "freecadcmd": "../x/usr/bin/f"}',
-        '{"version": "1.1.4", "freecadcmd": "/abs/usr/bin/f"}',
+        json.dumps(pinned_record() | {"freecadcmd": "../x/usr/bin/f"}),
+        json.dumps(pinned_record() | {"freecadcmd": "/abs/usr/bin/f"}),
+        json.dumps(pinned_record() | {"installed_at": None}),
+        json.dumps(pinned_record() | {"extra": 1}),
         "x" * 70_000,
     ):
         records.write_text(text, encoding="utf-8")
-        assert locate(environment(path, root), work).found == (), text
+        located = locate(environment(path, root), work)
+        assert located.found == (), text
+        assert [item.folder for item in located.skipped] == [root / "1.1.4"], text
+    records.unlink()
+    assert locate(environment(path, root), work).skipped == ()
     assert (bin_folder / "gmsh").is_file()
 
 

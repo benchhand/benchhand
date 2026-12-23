@@ -1066,16 +1066,18 @@ def test_fea_on_is_unknown_until_the_solver_provider_lands(
     assert check.reason and check.fix
 
 
-def test_fea_on_says_fea_needs_freecad_about_1_gb_or_gmsh_and_ccx_on_path(
+def test_fea_on_names_the_tools_on_path_and_the_platforms_whose_bundled_tools_have_run(
     tmp_path: Path, template_product: dict[str, Any]
 ) -> None:
-    """gmsh and CalculiX come from the FreeCAD install (bead bhn-u9dh5), so the doctor says what FEA needs."""
+    """gmsh and CalculiX come from PATH or the FreeCAD install (bead bhn-u9dh5). The bundled tools have run on Linux
+    aarch64 only, and ``benchhand setup`` isn't built, so the fix is the one a user can follow today: PATH."""
     check = only(FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})))
     assert check.reason == (
-        "No check has asked gmsh and CalculiX to mesh or solve yet. FEA needs both: they come with the FreeCAD "
-        "that benchhand installs (about 1 GB), or from gmsh and ccx on PATH."
+        "No check has asked gmsh and CalculiX to mesh or solve yet. FEA needs both: gmsh 4.15.0 or 5.0.0 and ccx "
+        "2.23 or 2.24 on PATH, or the ones a managed FreeCAD 1.1.4 install (about 1 GB) carries. Those bundled tools "
+        "have run on Linux aarch64 only, and not yet on Linux x86-64 or macOS arm64."
     )
-    assert check.fix == "Run benchhand setup to install FreeCAD, or put gmsh and ccx on PATH."
+    assert check.fix == "Put gmsh 4.15.0 or 5.0.0 and ccx 2.23 or 2.24 on PATH."
 
 
 def test_a_product_without_a_profile_is_skipped(tmp_path: Path, template_product: dict[str, Any]) -> None:
