@@ -105,6 +105,11 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return names
 
 
+def sha(text: str) -> str:
+    """The sha256 that record.read gives with ``text``: that of its UTF-8 bytes."""
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def shown(envelope: Envelope) -> dict[str, Any]:
     return envelope.model_dump(mode="json", exclude_none=True)
 

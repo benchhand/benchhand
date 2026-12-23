@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/record.write_decision.output.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1092,6 +1092,24 @@
       "type": "string",
       "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$"
     },
+    "project.decision.ProjectDecisionId": {
+      "description": "A decision id, DR- and three digits",
+      "type": "string",
+      "pattern": "^DR-[0-9]{3}$"
+    },
+    "project.decision.ProjectDecisionStatus": {
+      "description": "A decision's status: proposed, accepted or rejected",
+      "enum": [
+        "proposed",
+        "accepted",
+        "rejected"
+      ]
+    },
+    "project.decision.ProjectNonblankText": {
+      "description": "Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike",
+      "type": "string",
+      "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+    },
     "provider.protocol.AbsPath": {
       "description": "Absolute POSIX path.",
       "type": "string",
@@ -1145,45 +1163,8 @@
         "pattern": "[\\u0000-\\u001f\\u007f]"
       }
     },
-    "record.common.decision": {
-      "description": "A decision record id; design/decisions/DR-###-<slug>.md holds it",
-      "type": "string",
-      "pattern": "^DR-[0-9]{3}$"
-    },
-    "record.common.project_path": {
-      "description": "A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)",
-      "type": "string",
-      "pattern": "^(design|hw)/[^\\\\]+$",
-      "not": {
-        "pattern": "/\\.{1,2}(/|$)"
-      }
-    },
-    "record.decision.decisions": {
-      "type": "array",
-      "minItems": 1,
-      "uniqueItems": true,
-      "items": {
-        "$ref": "#/$defs/record.common.decision"
-      }
-    },
-    "record.decision.title": {
-      "description": "One line of text: at least one character that isn't whitespace, and no line break of any kind",
-      "type": "string",
-      "pattern": "^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$",
-      "not": {
-        "pattern": "[\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]"
-      }
-    },
-    "record.write-decision.DesignDecisionStatus": {
-      "enum": [
-        "proposed",
-        "accepted",
-        "rejected",
-        "superseded"
-      ]
-    },
     "record.write-decision.RecordWriteDecisionPayload": {
-      "description": "The decision as read back from disk after the write (spec 012, FR-012). rewritten lists the other project files whose links to the old file name changed, sorted",
+      "description": "What record.write_decision returns: the decision as it wrote it (Store.Result.DecisionReply)",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1192,48 +1173,64 @@
         "title",
         "status",
         "created",
-        "rewritten"
+        "rewritten",
+        "sha256",
+        "decision_sha256"
       ],
       "properties": {
         "decision": {
-          "$ref": "#/$defs/record.common.decision"
+          "$ref": "#/$defs/project.decision.ProjectDecisionId"
         },
         "path": {
-          "description": "The decision file's project path, after any rename",
-          "$ref": "#/$defs/record.common.project_path"
+          "$ref": "#/$defs/store.result.ResultFilePath"
         },
         "title": {
-          "$ref": "#/$defs/record.decision.title"
+          "maxLength": 500,
+          "$ref": "#/$defs/project.decision.ProjectNonblankText"
         },
         "status": {
-          "$ref": "#/$defs/record.write-decision.DesignDecisionStatus"
-        },
-        "superseded_by": {
-          "$ref": "#/$defs/record.decision.decisions"
+          "$ref": "#/$defs/project.decision.ProjectDecisionStatus"
         },
         "created": {
-          "description": "True for a new decision, false for an update",
           "type": "boolean"
         },
         "rewritten": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/record.common.project_path"
+            "$ref": "#/$defs/store.result.ResultFilePath"
           }
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "decision_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       },
       "examples": [
         {
           "decision": "DR-003",
-          "path": "design/decisions/DR-003-press-fit-pivot-pins-with-a-shoulder.md",
+          "path": "decisions/DR-003-press-fit-pivot-pins-with-a-shoulder.md",
           "title": "Press-fit pivot pins, with a shoulder",
-          "status": "accepted",
+          "status": "proposed",
           "created": false,
           "rewritten": [
-            "design/decisions/index.md"
-          ]
+            "spec.md"
+          ],
+          "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+          "decision_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
         }
       ]
+    },
+    "store.result.ResultFilePath": {
+      "description": "A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)",
+      "type": "string",
+      "pattern": "^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      }
     },
     "tool.descriptor.ToolName": {
       "description": "A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it",

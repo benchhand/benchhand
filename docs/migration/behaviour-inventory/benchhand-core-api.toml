@@ -75,18 +75,6 @@ bead = "M5.7a"
 reason = "residency, leases and the restart rule stay; the providers-used report of the stamp goes with the stamp (providers/uses.py)"
 
 [[module]]
-path = "packages/benchhand-core/tests/api/test_record_confirm_selection.py"
-disposition = "retire"
-slice = "M5.7b"
-reason = "record.write_decision confirm of a selection candidate is removed with record/selection and selection_confirmation (M5.7b, M5.7e)"
-
-[[module]]
-path = "packages/benchhand-core/tests/api/test_record_write_decision.py"
-disposition = "port"
-bead = "M2.12"
-reason = "record.write_decision through the chain: numbering, retitle with link rewrite, supersede; rebuilt over the TOML layout (INV-1)"
-
-[[module]]
 path = "packages/benchhand-core/tests/api/test_result_retrieve.py"
 disposition = "port"
 bead = "M5.7a"

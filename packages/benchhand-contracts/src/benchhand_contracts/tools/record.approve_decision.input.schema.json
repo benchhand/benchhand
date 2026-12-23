@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/record.approve_decision.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/record/approve-decision.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand record.approve_decision arguments, provisional",
+  "description": "Provisional: the arguments of record.approve_decision (design-v8.7 §5 Decisions, step 6; O18; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. id names the decision, decision_sha256 the digest of the content the user approved, as record.read returned it, and status the status they chose. by, channel and quote are the user's approval, as release.approve takes it: a blank by or quote, or a channel other than chat or app, is refused. The payload is RecordApproveDecisionPayload",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "op_id",
+    "id",
+    "decision_sha256",
+    "status",
+    "by",
+    "channel",
+    "quote"
+  ],
+  "properties": {
+    "op_id": {
+      "description": "The call's id, a ULID: a retry with the same op_id returns the first reply",
+      "$ref": "#/$defs/store.one-path-plan.OpUlid"
+    },
+    "id": {
+      "description": "The decision approved",
+      "$ref": "#/$defs/project.decision.ProjectDecisionId"
+    },
+    "decision_sha256": {
+      "description": "The digest of the decision's content that the user approved, as record.read returned it",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "status": {
+      "description": "The status the user chose",
+      "$ref": "#/$defs/project.decision.ProjectApprovedStatus"
+    },
+    "by": {
+      "description": "Who approved it, at most 200 characters",
+      "$ref": "#/$defs/project.decision.ProjectApprovalBy"
+    },
+    "channel": {
+      "description": "Where they approved it: chat or app",
+      "$ref": "#/$defs/project.decision.ProjectApprovalChannel"
+    },
+    "quote": {
+      "description": "The user's own words, at most 4000 characters",
+      "$ref": "#/$defs/project.decision.ProjectApprovalQuote"
+    }
+  },
+  "examples": [
+    {
+      "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WZ",
+      "id": "DR-003",
+      "decision_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "status": "accepted",
+      "by": "Sjors",
+      "channel": "chat",
+      "quote": "Yes, go with the shoulder pins"
+    }
+  ],
+  "$defs": {
+    "project.decision.ProjectApprovalBy": {
+      "description": "Who gave an approval: nonblank text of at most 200 characters",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+    },
+    "project.decision.ProjectApprovalChannel": {
+      "description": "Where the user gave an approval: chat or app; never auto",
+      "enum": [
+        "chat",
+        "app"
+      ]
+    },
+    "project.decision.ProjectApprovalQuote": {
+      "description": "The user's own words of an approval: nonblank text of at most 4000 characters",
+      "type": "string",
+      "maxLength": 4000,
+      "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+    },
+    "project.decision.ProjectApprovedStatus": {
+      "description": "A status only the user's approval sets: accepted or rejected",
+      "enum": [
+        "accepted",
+        "rejected"
+      ]
+    },
+    "project.decision.ProjectDecisionId": {
+      "description": "A decision id, DR- and three digits",
+      "type": "string",
+      "pattern": "^DR-[0-9]{3}$"
+    },
+    "store.one-path-plan.OpUlid": {
+      "description": "A ULID as benchhand makes one: 26 characters of Crockford's base32, the first at most 7",
+      "type": "string",
+      "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    }
+  }
+}
