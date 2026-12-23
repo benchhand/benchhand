@@ -271,14 +271,7 @@ def _apply(staged: _Staged, plan: OnePathPlan, write: OnePathWrite) -> tuple[One
     except PathOutsideError:
         return OnePathResult(False, (path_outside(plan.path),)), True
     if (settled := _classified(plan, write, seen)) is not None:
-        if settled.written:
-            # An earlier write may have put the goal there and failed before its folder sync: sync it before this
-            # write's plan goes and the reply says the edit landed.
-            try:
-                sync_nearest(staged.folder, plan.path)
-            except PathOutsideError:
-                return OnePathResult(False, (path_outside(plan.path),)), True
-        return settled, True
+        return (_landed(staged.folder, plan.path) if settled.written else settled), True
     fault_point("classified")
     if write.recheck is not None and (changed := write.recheck()) is not None:
         return OnePathResult(False, (changed,)), True
@@ -294,6 +287,16 @@ def _apply(staged: _Staged, plan: OnePathPlan, write: OnePathWrite) -> tuple[One
         return _check_and_install(staged, plan, slots)
     except PathOutsideError:
         return OnePathResult(False, (_outside_after(plan.path, slots),)), not slots
+
+
+def _landed(folder: Path, path: str) -> OnePathResult:
+    """The path holds the goal already: an earlier write may have put it there and failed before its folder sync,
+    so the path's folder is synced before this write's plan goes and the reply says the edit landed."""
+    try:
+        sync_nearest(folder, path)
+    except PathOutsideError:
+        return OnePathResult(False, (path_outside(path),))
+    return OnePathResult(True)
 
 
 def _classified(plan: OnePathPlan, write: OnePathWrite, seen: Observed) -> OnePathResult | None:
