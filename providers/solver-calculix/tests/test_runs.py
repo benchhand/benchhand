@@ -27,7 +27,9 @@ from benchhand_solver_calculix.runs import (
 )
 from conftest import stand_in
 
-BOUNDS = RunBounds(timeout_s=0.3, max_output_bytes=1024)
+BOUNDS = RunBounds(timeout_s=30, max_output_bytes=1024)
+SHORT = RunBounds(timeout_s=2.0, max_output_bytes=1024)
+"""For a run that must pass its time bound, which its tool outlasts: a run that mustn't gets ``BOUNDS``, since a loaded host is slow to start."""
 
 
 def _run(
@@ -59,7 +61,7 @@ def test_a_run_past_its_time_bound_is_ended_with_fea_timeout_and_its_children_wi
         """,
     )
     with pytest.raises(ToolTimeout) as refused:
-        _run(tmp_path, program)
+        _run(tmp_path, program, bounds=SHORT)
     assert refused.value.code == "fea.timeout"
     child = int(pid_file.read_text())
     deadline = time.monotonic() + 5

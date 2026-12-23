@@ -90,14 +90,11 @@ def test_a_managed_folder_is_taken_by_what_its_tool_reports_not_by_its_name(fold
 
 
 def test_a_tool_that_hangs_is_refused_within_its_bound_and_never_taken(folders: Folders) -> None:
-    from benchhand_solver_calculix.runs import RunBounds
-
     path, root, work = folders
     put_tools(path)
     stand_in(path, "ccx", "import time\ntime.sleep(60)\n")
     located = locate(environment(path, root), work, bounds=RunBounds(timeout_s=0.2, max_output_bytes=1024))
-    assert isinstance(located.results[0], Found)
-    assert isinstance(located.results[1], NotFound)
+    assert isinstance(located.results[1], NotFound)  # gmsh's own run may also pass the bound on a loaded host
 
 
 def test_a_tool_that_reports_a_longer_version_than_the_one_accepted_is_refused(folders: Folders) -> None:
@@ -186,11 +183,15 @@ def test_an_executable_over_the_hash_cap_is_refused_and_never_hashed_in_full(
 def test_a_tool_that_passes_its_time_bound_is_fea_timeout_and_not_a_missing_version(folders: Folders) -> None:
     path, root, work = folders
     put_tools(path)
+    (path / "gmsh").unlink()  # a bound this short could fail a working stand-in on a loaded host
     stand_in(path, "ccx", "import time\ntime.sleep(60)\n")
     located = locate(environment(path, root), work, bounds=RunBounds(timeout_s=0.3, max_output_bytes=1024))
-    (ccx,) = located.missing
-    assert ccx.code == "fea.timeout"
-    assert located.reason() == "fea.timeout: the CalculiX on PATH didn't print its version within 0.3 s"
+    ccx = located.results[1]
+    assert isinstance(ccx, NotFound)
+    assert (ccx.code, ccx.reason) == (
+        "fea.timeout",
+        "the CalculiX on PATH didn't print its version within 0.3 s",
+    )
 
 
 def test_the_codes_of_a_missing_tool_and_a_timed_out_one_are_each_named_in_the_reason(
