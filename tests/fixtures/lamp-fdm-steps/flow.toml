@@ -1,5 +1,5 @@
 [save]
-checks = ["schema", "references", "assembly_lint", "assembly_operations"]
+checks = ["schema", "references", "assembly_lint", "assembly_order", "assembly_operations"]
 
 [build]
 checks = [

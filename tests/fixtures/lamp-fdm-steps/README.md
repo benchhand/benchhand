@@ -2,8 +2,8 @@
 
 A copy of `lamp-fdm` whose `assembly.toml` gives the three heat-set steps of
 `reference/examples/lamp-arm/hw/assembly.yaml:177-197` a sequence that the order rules accept (design-v8.7 §14,
-M4.8 [C-56]). `flow.toml` lists `assembly_operations` under `[save]`. Everything else is `lamp-fdm`'s, and its
-README describes it.
+M4.8 [C-56]). `flow.toml` lists `assembly_operations` and `assembly_order` under `[save]`. Everything else is
+`lamp-fdm`'s, and its README describes it.
 
 The main build's base is LMP-0001, the first part the steps name. LMP-0003 is existing, so it is in place from the
 start. A `place` of the head LMP-0004 onto the upper link at IF-006 installs the one other product part. It goes

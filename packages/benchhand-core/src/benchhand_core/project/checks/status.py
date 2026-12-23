@@ -60,16 +60,16 @@ def worst(issues: Iterable[Issue]) -> Issue | None:
     return None
 
 
-def result(check: str, issues: Iterable[Issue]) -> CheckResult:
-    """The save result of ``check``: ``pass`` for no issue, else the worst status with its code as the reason. Every
-    issue is in ``report["findings"]``, each with the status it stands for."""
+def result(check: str, issues: Iterable[Issue], *, subject: str = SUBJECT) -> CheckResult:
+    """The save result of ``check`` on ``subject``: ``pass`` for no issue, else the worst status with its code as the
+    reason. Every issue is in ``report["findings"]``, each with the status it stands for."""
     found = tuple(issues)
     top = worst(found)
     if top is None:
         return CheckResult(
             milestone=CheckResultMilestone.save,
             check=check,
-            subject=SUBJECT,
+            subject=subject,
             status=PASS,
             message=f"{check}: no findings",
         )
@@ -82,7 +82,7 @@ def result(check: str, issues: Iterable[Issue]) -> CheckResult:
     return CheckResult(
         milestone=CheckResultMilestone.save,
         check=check,
-        subject=SUBJECT,
+        subject=subject,
         status=top.status,
         reason=top.finding.code,
         message=message,

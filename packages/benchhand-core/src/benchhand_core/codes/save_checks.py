@@ -3,13 +3,14 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The finding codes of save checks: schema, references and assembly_lint over a project's files (design-v8.7 §2, M2.7),
-and assembly_operations over its assembly steps (M4.8)."""
+assembly_operations over its assembly steps (M4.8), and assembly_order over their order and access (M4.9)."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
+    "access.reach_unknown": "an assembly step names a tool in tool_access, whose reach past the parts in place no check establishes",
     "assembly.depth": "a subassembly nests more than three levels below the top assembly, by parent or by an occurrence that places it",
     "assembly.input_invalid": "the assembly isn't readable or breaks its contract, so its structure isn't linted",
     "assembly.reference_unknown": "an assembly entry names a part or a subassembly that the project doesn't hold",
@@ -25,6 +26,10 @@ CODES: Mapping[str, str] = {
     "operation.reference_unknown": "an assembly step's part, receiver or closed part names no occurrence of a part, or no subassembly, of the project",
     "operation.role_unknown": "a place step without retained_by places a part whose role isn't known, since the assembly or a part record it names doesn't load",
     "operation.unit_not_installing": "an assembly step of a kind that installs no unit names a sub-build's unit as its part",
+    "order.input_invalid": "the assembly or a part record it places doesn't load, or it can't be expanded, so the order of its steps isn't judged",
+    "order.instances_repeated": "a subassembly placed more than once makes one occurrence several instances, which the order rules can't hold, so the order isn't judged",
+    "order.steps_unread": "the assembly's steps can't be read as one sequence: a step breaks its kind's rules or is named product",
+    "order.undecided": "the declared sequence doesn't decide a step or the product: a reference names no one occurrence, a hold's time isn't known, or a fact it needs is open",
     "parameters.bad_range": "a parameter's min is above its max",
     "parameters.out_of_range": "a parameter's value is above its max or below its min",
     "parameters.unrepresentable": "a parameter's value, min or max is a number that no float holds, so its range isn't checked",
