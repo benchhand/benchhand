@@ -1066,6 +1066,18 @@ def test_fea_on_is_unknown_until_the_solver_provider_lands(
     assert check.reason and check.fix
 
 
+def test_fea_on_says_fea_needs_freecad_about_1_gb_or_gmsh_and_ccx_on_path(
+    tmp_path: Path, template_product: dict[str, Any]
+) -> None:
+    """gmsh and CalculiX come from the FreeCAD install (bead bhn-u9dh5), so the doctor says what FEA needs."""
+    check = only(FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})))
+    assert check.reason == (
+        "No check has asked gmsh and CalculiX to mesh or solve yet. FEA needs both: they come with the FreeCAD "
+        "that benchhand installs (about 1 GB), or from gmsh and ccx on PATH."
+    )
+    assert check.fix == "Run benchhand setup to install FreeCAD, or put gmsh and ccx on PATH."
+
+
 def test_a_product_without_a_profile_is_skipped(tmp_path: Path, template_product: dict[str, Any]) -> None:
     """FR-025: no profile enables FEA, so the check is skipped; the default FEA on is for a profile's fea."""
     root = project_with(tmp_path, template_product, None)
