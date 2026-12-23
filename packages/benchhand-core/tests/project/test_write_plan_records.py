@@ -136,7 +136,8 @@ def test_a_result_whose_recovered_slots_pass_its_cap_names_those_that_fit_and_th
     assert isinstance(finished, Replayed) and finished.finished
     assert codes(finished) == [codes(whole)[0], ("write.recovered", None)]
     stored = read_result(site_at(fixture.folder), fixture.plan.op_id)
-    assert isinstance(stored, ResultRecord) and stored.reply.recovered_omitted == 1
+    assert isinstance(stored, ResultRecord) and isinstance(stored.reply, PlanReply)
+    assert stored.reply.recovered_omitted == 1
     assert (files(fixture.folder), head(fixture.folder)) == ({A: TA, B: TB}, str(fixture.t))
     assert begin_plan(site_at(fixture.folder), fixture.plan) == finished
 

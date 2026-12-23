@@ -178,7 +178,9 @@ def test_front_matter_with_another_id_is_decision_id_changed(project: Project) -
     assert unchanged(project.folder) == before
 
 
-def test_an_update_of_a_decision_file_that_doesnt_parse_is_refused_and_its_bytes_stay(project: Project) -> None:
+def test_an_update_of_a_decision_file_that_doesnt_parse_is_refused_and_its_bytes_stay(
+    project: Project,
+) -> None:
     """Ported from F6's malformed decision: the file the update reads breaks its TOML."""
     _three(project)
     malformed = b'+++\nid = "DR-003"\ntitle = [Press-fit\n+++\nA body.\n'

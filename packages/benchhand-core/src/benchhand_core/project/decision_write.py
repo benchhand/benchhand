@@ -229,7 +229,9 @@ def stored_reply(site: PlanSite, op_id: str) -> Written | None:
     if stored is not None:
         if isinstance(stored.reply, DecisionReply):
             return Written(stored.reply)
-        message = f"op_id {op_id} already names the result of a write plan, not of this call; name a new op_id"
+        message = (
+            f"op_id {op_id} already names the result of a write plan, not of this call; name a new op_id"
+        )
         return Written(None, (error(RECORD_INVALID, DECISIONS_DIR, message),))
     pending = interrupted(site)
     if pending is not None:
