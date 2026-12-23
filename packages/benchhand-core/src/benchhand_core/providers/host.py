@@ -43,7 +43,9 @@ unpublished pins of benchhand's own distributions are replaced with wheels built
 sha256 (``freecad/workspace.py``); an installed release builds from the shipped lock as it is.
 
 A ``uv`` provider runs its command's program from its built environment's ``bin`` folder. The start builds the
-environment with the builder, from the manifest's lock when it names one, and the launch check runs first. The lock's
+environment with the builder, from the manifest's lock when it names one, and the launch check runs first. From a
+source checkout, the lock's placeholder pins of benchhand's own distributions and of the provider's own package are
+replaced with wheels built from the workspace, as for a ``freecad`` provider (``environments/workspace.py``). The lock's
 bytes come from the opener of the lease that starts it (``lease(name, report=..., inputs=...)``), never from a
 path the host opens: bytes over the cap or that don't match the manifest's lock sha256 fail the start before any ``uv`` command and
 before ``initialize`` (FR-066, FR-076). A program that isn't in the environment fails the start with
@@ -651,9 +653,10 @@ def _uv_environment(
     lock = _lock_text(provider, preparation.inputs)
     if isinstance(lock, ProviderFailure):
         return lock
-    request = _uv_request(provider, lock)
     try:
-        return builder.build(request, cancel=preparation.closing)
+        if lock is not None:
+            lock = _with_workspace_wheels(builder, lock, preparation.closing)
+        return builder.build(_uv_request(provider, lock), cancel=preparation.closing)
     except EnvironmentBuildFailure as failure:
         return failure
     except OSError as error:
@@ -662,6 +665,15 @@ def _uv_environment(
             f"the environment of the manifest {provider.name} can't be built, so it isn't started: "
             f"{error.strerror or error}",
         )
+
+
+def _with_workspace_wheels(builder: EnvironmentBuilder, lock: str, closing: threading.Event) -> str:
+    """The lock a ``uv`` provider's build installs: from a source checkout, its placeholder pins replaced by the
+    workspace's wheels; elsewhere, or without one, ``lock`` as it is (``environments/workspace.py``)."""
+    from benchhand_core.freecad.workspace import source_checkout  # noqa: PLC0415 - it imports this package
+    from benchhand_core.providers.environments.workspace import with_checkout_wheels  # noqa: PLC0415
+
+    return with_checkout_wheels(builder, lock, cancel=closing, checkout=source_checkout())
 
 
 def _uv_request(provider: DiscoveredProvider, lock: str | None) -> BuildRequest:

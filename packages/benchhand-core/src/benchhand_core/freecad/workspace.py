@@ -115,12 +115,12 @@ def checkout_wheels(
     store = builder.cache / WHEELS_FOLDER
     with tempfile.TemporaryDirectory(prefix="benchhand-workspace-wheels-") as scratch:
         return tuple(
-            _built_wheel(builder, checkout / WORKSPACE_MEMBERS[name], Path(scratch, name), store, bounds)
+            built_wheel(builder, checkout / WORKSPACE_MEMBERS[name], Path(scratch, name), store, bounds)
             for name in names
         )
 
 
-def _built_wheel(
+def built_wheel(
     builder: EnvironmentBuilder, member: Path, out: Path, store: Path, bounds: Bounds
 ) -> WorkspaceWheel:
     """The wheel of the workspace ``member``, built into ``out`` and kept in ``store`` under its sha256."""
