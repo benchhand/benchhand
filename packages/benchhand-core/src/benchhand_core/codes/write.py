@@ -3,16 +3,20 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The finding codes of write: one-path writes, multi-file write plans and their slots under
-.benchhand/recovered/ (design-v8.7 §5, One-path writes and Write plans)."""
+.benchhand/recovered/, and the restore that runs over a write plan (design-v8.7 §5, One-path writes, Write plans
+and Restore)."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
+    "op.expired": "the op_id was made longer ago than benchhand keeps a call's stored reply, and none is kept, so the call can only be a retry whose reply is gone, and nothing was changed; a new call takes a new op_id",
     "recovered.goal_skipped": "a goal folder under .benchhand/recovered/ holds something other than the one file benchhand kept there, so recovered list and clear skip it and leave it",
     "recovered.target_missing": "recovered clear names neither one plan nor --all, or both, so nothing is deleted",
     "recovered.write_pending": "recovered clear targets the slots of a one-path write a kill interrupted, which the next open rolls back from them, so nothing is deleted",
+    "restore.link_unsupported": "a path the restore would change holds a symbolic link now or in the version, and a restore writes only regular files, so nothing was changed",
+    "restore.version_unknown": "no saved version of this project has the name the restore asks for, so nothing was changed",
     "write.checkout_changed": "git's HEAD names another ref or commit than when the plan started, so --resume moves nothing; --abort still runs",
     "write.conflict": "a path a write replaces holds bytes that are neither its start nor its goal, so they stay in place and nothing moves there",
     "write.cross_device": "a path a write replaces is on another file system than .benchhand/, so it can't be moved aside and nothing moves",

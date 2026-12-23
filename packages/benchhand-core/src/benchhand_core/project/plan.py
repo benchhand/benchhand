@@ -138,6 +138,8 @@ __all__ = [
     "begin_plan",
     "interrupted",
     "replay",
+    "run_plan",
+    "stored_reply",
 ]
 
 RESUME = "resume"
@@ -238,16 +240,27 @@ def begin_plan(site: PlanSite, plan: Plan) -> Replayed | Finding:
             found = read_intent(site)
             if found is not None:
                 return found if isinstance(found, Finding) else _interrupted(found[1])
-            head = site.store.repo.references.get(site.state.ref("head"))
-            if head is None or head.target != plan.start:
-                raise ValueError("a write plan starts from the commit <W>/head names")
-            written = write_intent(site, _new_intent(site, plan))
-            if isinstance(written, Finding):
-                return written
-            pause("intent.created")
-            return _replay(site, RESUME)
+            return run_plan(site, plan)
     except StorageBusyError as busy:
         return busy.finding()
+
+
+def run_plan(site: PlanSite, plan: Plan) -> Replayed | Finding:
+    """Create ``<W>/intent`` for ``plan`` and run it to its goal, for a caller that holds the project lock and has
+    admitted the write: no intent is there, and ``<W>/head`` names the plan's start."""
+    head = site.store.repo.references.get(site.state.ref("head"))
+    if head is None or head.target != plan.start:
+        raise ValueError("a write plan starts from the commit <W>/head names")
+    written = write_intent(site, _new_intent(site, plan))
+    if isinstance(written, Finding):
+        return written
+    pause("intent.created")
+    return _replay(site, RESUME)
+
+
+def stored_reply(site: PlanSite, stored: ResultRecord) -> Replayed:
+    """The reply a finished plan stored as ``stored``, as a retry of its ``op_id`` gives it."""
+    return _reply(site, stored)
 
 
 def _new_intent(site: PlanSite, plan: Plan) -> IntentRecord:
