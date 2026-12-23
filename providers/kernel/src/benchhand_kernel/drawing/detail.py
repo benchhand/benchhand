@@ -3,64 +3,42 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Detail views on part sheets (design-v8.7 §10 Part sheets, Detail views; M4.14). A ``detail`` view enlarges the
-region round its ``feature`` at its own ``scale``.
+region round its ``feature`` at its own ``scale``. This module holds what a detail view is and reads, and needs no
+kernel; ``detail_draw`` draws one on the part and ``detail_layout`` places it.
 
 The boundary is a circle round the feature's projected faces in the first view that shows them, 20 % larger than they
 are. The sheet draws that parent view again at the detail's scale and clips it to the circle, in both places the view
 is read: the sampled edges the checks read (each segment is cut at the circle) and the image Typst paints (the view's
-SVG holds a clip path of the same circle, and its image box is the circle's box). The parent view gets the circle and
-the detail's letter, and the detail view the label ``B (5:1)``. Letters run A, B, C in view order and skip I, O and Q.
+SVG holds a clip path of the same circle, and its size and viewBox crop it to the circle's box). The parent view gets
+the circle and the detail's letter, and the detail view the label ``B (5:1)``. Letters run A, B, C in view order and
+skip I, O and Q.
 
-A detail view stands to the right of the other views. A dimension with ``presentation = "detail"`` is drawn in the
-detail view of its feature, across the circle's two ends, as a linear dimension in sheet millimetres: its value is
-measured on the part, so it reads 6 at any scale, and its extension lines keep their 1 mm gap and 2 mm overshoot on
-the sheet, not in the part.
-
-What the layer doesn't draw yet is refused with ``drawing.unsupported``: a detail of a plane feature or of an axis
-that no parent view draws as a circle, a scale that isn't larger than the sheet's, and ``auto``. A detail whose
-record states no scale is refused with ``detail.label``, as its label could not read one."""
+Every view needs its own id, of at most 64 characters, as ``drawing/sheet`` names views; a repeated or a longer id is
+refused before any view is drawn. What the layer doesn't draw yet is refused with ``drawing.unsupported``: a detail of
+a plane feature or of an axis that no parent view shows, a scale that isn't larger than the sheet's, and ``auto``. A
+detail whose record states no scale is refused with ``detail.label``, as its label could not read one."""
 
 from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, fields, replace
-from functools import reduce
 from typing import Any
 
-import build123d as bd
-
-from benchhand_kernel.drawing import lint
-from benchhand_kernel.drawing.annotations import Annotations, Dimension
-from benchhand_kernel.drawing.findings import DETAIL_LABEL, LAYOUT_UNPLACED, OVER_BUDGET, UNSUPPORTED, refused
-from benchhand_kernel.drawing.geometry import Box, Point, Segment
-from benchhand_kernel.drawing.layout import (
-    NARROW_MM,
-    Layout,
-    LinearPlace,
-    _Board,
-    _geometry,
-    along_view,
-    centre_lines,
-    linear_dimension,
-)
+from benchhand_kernel.drawing.findings import UNSUPPORTED, refused
+from benchhand_kernel.drawing.geometry import EPSILON_MM, Box, Point, Segment
+from benchhand_kernel.drawing.layout import NARROW_MM, along_view
 from benchhand_kernel.drawing.plan import View
-from benchhand_kernel.drawing.primitives import Circle, Primitive, Tag, text_at, text_size
-from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, dot
-from benchhand_kernel.drawing.views import MAX_SVG_BYTES, draw_view
+from benchhand_kernel.drawing.primitives import Circle, Primitive
+from benchhand_kernel.drawing.resolved import AxisFeature, Feature, dot
 
 LETTERS = "ABCDEFGHJKLMNPRSTUVWXYZ"  # A to Z without I, O and Q
 MARGIN = 1.2  # the circle is 20 % larger than the feature's projected faces
-LETTER_MM = 5.0
-NEAR_MM = 15.0  # the letter stands this near its circle
-GAP_MM = 32.0  # between a detail view and what is to its left
-STACK_MM = 48.0  # between detail views, which leave room for a label above and a dimension below
 CLIP_ID = "detail_clip"
-ANGLES = (45.0, 135.0, 315.0, 225.0, 90.0, 0.0, 180.0, 270.0)
-LETTER_GAPS = (1.5, 4.0, 8.0)
-LABEL_GAPS = (3.0, 6.0, 10.0)
 TOLERANCE_MM = 1e-6
+MAX_ID = 64  # drawing/sheet's SheetSlug
+SAGITTA_MM = 0.005  # a circle's chords lie this near it, as views.MAX_SAGITTA_MM samples a curved edge
 
 
 def kind(view: Any) -> str:
@@ -114,28 +92,35 @@ def _along(segment: Segment, centre: Point, radius: float) -> bool:
     return all(abs((p - centre).length() - radius) <= 0.01 for p in (segment.a, segment.b, middle))
 
 
+def drawn_rim(view: View, feature: AxisFeature) -> list[Segment]:
+    """The visible edges a view draws along the feature's circle."""
+    centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
+    return [s for s in view.visible if _along(s, centre, radius)]
+
+
 def shows(view: View, feature: Feature) -> bool:
-    """Whether a view draws the feature's faces: a round feature seen along its axis, with a visible edge on its
-    circle."""
+    """Whether a view draws the feature's circle: a round feature seen along its axis, with a visible edge on its
+    circle. Whether that edge is the feature's own rim is ``detail_draw.rim_seen``'s."""
     if not isinstance(feature, AxisFeature) or not along_view(view, feature):
         return False
-    centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
-    return any(_along(s, centre, radius) for s in view.visible)
+    return bool(drawn_rim(view, feature))
 
 
 @dataclass(frozen=True)
 class DetailView(View):
-    """A detail view: the parent view's edges at the detail's scale, cut at the circle. ``box`` is the circle's."""
+    """A detail view: the parent view's edges at the detail's scale, cut at the circle. ``box`` is the circle's.
+    ``rim_seen`` is what ``detail_draw.rim_seen`` found on the part for the parent view's direction."""
 
     parent: str
     letter: str
     scale_text: str
     feature: str
     bound: Boundary
+    rim_seen: bool
 
     @property
     def centre(self) -> Point:
-        return Point(self.origin.x + self.scale * self.bound.u, self.origin.y - self.scale * self.bound.v)
+        return parent_circle(self, self.bound)[0]  # where its own view, at its scale, has the circle
 
     @property
     def sheet_radius(self) -> float:
@@ -171,47 +156,7 @@ def ordinary(views: dict[str, View]) -> dict[str, View]:
     return {k: v for k, v in views.items() if not isinstance(v, DetailView)}
 
 
-@dataclass(frozen=True)
-class DetailPlan:
-    id: str
-    letter: str
-    feature: str
-    scale_text: str
-    factor: float
-
-
-def plan_details(
-    drawing: Any,
-    ordinary_views: dict[str, View],
-    features: dict[str, Feature],
-    parse: Callable[[str], float],
-    sheet_factor: float,
-) -> list[tuple[DetailPlan, View]]:
-    """Each detail view's plan with its parent view, which is the first view that shows its feature."""
-    plans = []
-    for index, record in enumerate(records(drawing)):
-        text = None if record.scale is None else text_of(record.scale)
-        if text is None:
-            raise refused(
-                DETAIL_LABEL, f"detail {record.id}: it states no scale, so its label can't read one"
-            )
-        if text == "auto":
-            raise refused(UNSUPPORTED, f"detail {record.id}: scale auto: the sheet draws a stated scale")
-        factor = parse(text)
-        if factor <= sheet_factor * (1 + 1e-12):
-            raise refused(UNSUPPORTED, f"detail {record.id}: scale {text} doesn't enlarge the sheet's scale")
-        feature = features[record.feature]
-        parent = next((v for v in ordinary_views.values() if shows(v, feature)), None)
-        if parent is None:
-            raise refused(
-                UNSUPPORTED,
-                f"detail {record.id}: no view draws {record.feature} as a round feature seen along its axis",
-            )
-        plans.append((DetailPlan(record.id, LETTERS[index], record.feature, text, factor), parent))
-    return plans
-
-
-def _clip(segment: Segment, centre: Point, radius: float) -> Segment | None:
+def clip_segment(segment: Segment, centre: Point, radius: float) -> Segment | None:
     """The part of the segment inside the circle, or None when none of it is."""
     d, f = segment.b - segment.a, segment.a - centre
     a, b, c = d.x * d.x + d.y * d.y, 2 * (f.x * d.x + f.y * d.y), f.x * f.x + f.y * f.y - radius * radius
@@ -236,16 +181,23 @@ def _number(value: float) -> str:
 SVG_OPEN = re.compile(r"<svg\b[^>]*>")
 
 
+def crop(bound: Boundary, scale: float) -> tuple[str, str, str]:
+    """The SVG's width and height and its viewBox for the circle's box: the SVG's own units are part millimetres
+    with y down, so the circle's centre is (u, -v)."""
+    u, v, r = bound.u, -bound.v, bound.radius
+    size = f"{_number(2 * r * scale)}mm"
+    return size, size, f"{_number(u - r)} {_number(v - r)} {_number(2 * r)} {_number(2 * r)}"
+
+
 def clipped_svg(svg: str, bound: Boundary, scale: float) -> str:
-    """The view's SVG with its image box cut to the circle's box and its drawing clipped to the circle. The SVG's own
-    units are part millimetres with y down, so the circle's centre is (u, -v)."""
+    """The view's SVG with its image box cut to the circle's box and its drawing clipped to the circle."""
     opening = SVG_OPEN.search(svg)
     if opening is None:
         raise refused(UNSUPPORTED, "the view's SVG has no svg element")
+    width, height, view_box = crop(bound, scale)
     u, v, r = bound.u, -bound.v, bound.radius
     head = (
-        f'<svg width="{_number(2 * r * scale)}mm" height="{_number(2 * r * scale)}mm" '
-        f'viewBox="{_number(u - r)} {_number(v - r)} {_number(2 * r)} {_number(2 * r)}" version="1.1" '
+        f'<svg width="{width}" height="{height}" viewBox="{view_box}" version="1.1" '
         'xmlns="http://www.w3.org/2000/svg">'
         f'<defs><clipPath id="{CLIP_ID}"><circle cx="{_number(u)}" cy="{_number(v)}" r="{_number(r)}"/></clipPath></defs>'
         f'<g clip-path="url(#{CLIP_ID})">'
@@ -254,204 +206,78 @@ def clipped_svg(svg: str, bound: Boundary, scale: float) -> str:
     return svg[: opening.start()] + head + body.replace("</svg>", "</g></svg>")
 
 
-def draw_detail(shape: bd.Shape, plan: DetailPlan, parent: View, feature: AxisFeature) -> DetailView:
-    """The parent view drawn again at the detail's scale and cut at the circle; the model origin is at sheet (0, 0)."""
-    bound = boundary(feature, parent)
-    drawn = draw_view(shape, replace(parent.plan, id=plan.id, beside="detail"), plan.factor)
-    scale = plan.factor
-    centre, radius = Point(scale * bound.u, -scale * bound.v), scale * bound.radius
-    clipped = [
-        [c for s in edges if (c := _clip(s, centre, radius)) is not None]
-        for edges in (drawn.visible, drawn.hidden)
+# --- the circles on the parent views, as the overlap lint reads them ------------------------------------------------
+
+
+def callouts(details: Iterable[DetailView], views: dict[str, View]) -> list[Circle]:
+    """The circle each detail paints on its parent view in ``views``."""
+    out = []
+    for view in details:
+        centre, radius = parent_circle(views[view.parent], view.bound)
+        out.append(Circle(centre, radius, NARROW_MM, "detail", view.plan.id))
+    return out
+
+
+def _circles(painted: Iterable[Primitive]) -> list[Circle]:
+    return [p for p in painted if isinstance(p, Circle) and p.role == "detail"]
+
+
+def _arc(circle: Circle) -> list[Segment]:
+    """The circle as chords within ``SAGITTA_MM`` of it, as a view's curved edges are sampled."""
+    radius = max(circle.radius, 1e-6)
+    step = 2 * math.acos(max(-1.0, 1 - SAGITTA_MM / radius))
+    n = max(8, math.ceil(2 * math.pi / step))
+    points = [
+        circle.centre + Point(radius * math.cos(2 * math.pi * i / n), radius * math.sin(2 * math.pi * i / n))
+        for i in range(n + 1)
     ]
-    circles = tuple((c, r) for c, r in drawn.circles if (c - centre).length() + r <= radius + TOLERANCE_MM)
-    svg = clipped_svg(drawn.svg, bound, scale)
-    if len(svg.encode()) > MAX_SVG_BYTES:  # the clip adds a few hundred bytes to a view that fitted
-        raise refused(OVER_BUDGET, f"detail {plan.id}: its SVG is over {MAX_SVG_BYTES} bytes")
-    box = Box(centre.x - radius, centre.y - radius, centre.x + radius, centre.y + radius)
-    return DetailView(
-        drawn.plan, scale, drawn.origin, tuple(clipped[0]), tuple(clipped[1]), circles, svg, box,
-        parent.plan.id, plan.letter, plan.scale_text, plan.feature, bound,
-    )  # fmt: skip
+    return [Segment(a, b) for a, b in zip(points, points[1:], strict=False)]
 
 
-@dataclass(frozen=True)
-class Item:
-    """One thing to place: its name in a refusal, its candidate placements, and how a placement draws it."""
-
-    key: str
-    places: Callable[[], Iterator[Any]]
-    draw: Callable[[Any], Layout]
+def circle_strokes(painted: Iterable[Primitive]) -> list[tuple[Segment, float]]:
+    """Each detail circle's stroke, as the lint reads a view's edges: its chords with the circle's line width."""
+    return [(s, c.width) for c in _circles(painted) for s in _arc(c)]
 
 
-def _letter_item(detail: DetailView, parent: View) -> Item:
-    centre, radius = parent_circle(parent, detail.bound)
-    tag = Tag("detail", detail.plan.id)
-
-    def places() -> Iterator[tuple[float, float]]:
-        return ((angle, gap) for gap in LETTER_GAPS for angle in ANGLES)
-
-    def draw(place: tuple[float, float]) -> Layout:
-        angle, gap = place
-        toward = Point(math.cos(math.radians(angle)), -math.sin(math.radians(angle)))
-        middle = centre + toward.scaled(radius + gap + 0.8 * LETTER_MM)
-        w, h = text_size(detail.letter, LETTER_MM)
-        text = text_at(detail.letter, LETTER_MM, Point(middle.x - w / 2, middle.y - h / 2), tag)
-        return Layout([Circle(centre, radius, NARROW_MM, "detail", detail.plan.id), text])
-
-    return Item(f"detail {detail.plan.id}: its letter", places, draw)
+def _cross(first: Circle, second: Circle) -> bool:
+    """Whether two circles' strokes meet: their centres are nearer than their radii's sum and farther than their
+    difference, each widened by half of both strokes, less the touching allowance."""
+    reach = (first.width + second.width) / 2 - EPSILON_MM
+    apart = (first.centre - second.centre).length()
+    return abs(first.radius - second.radius) - reach < apart < first.radius + second.radius + reach
 
 
-def _label_item(detail: DetailView) -> Item:
-    def places() -> Iterator[tuple[str, float]]:
-        return ((side, gap) for side in ("above", "below") for gap in LABEL_GAPS)
-
-    def draw(place: tuple[str, float]) -> Layout:
-        side, gap = place
-        box = detail.box
-        w, h = text_size(detail.label, LETTER_MM)
-        y = box.y0 - gap - h if side == "above" else box.y1 + gap
-        text = text_at(
-            detail.label, LETTER_MM, Point((box.x0 + box.x1) / 2 - w / 2, y), Tag("label", detail.plan.id)
-        )
-        return Layout([text])
-
-    return Item(f"detail {detail.plan.id}: its label", places, draw)
-
-
-def _across(
-    dimension: Dimension, view: DetailView, feature: AxisFeature
-) -> tuple[Dimension, dict[str, Feature]]:
-    """A diameter across the circle as a distance between the two planes that touch it, which the circle's two ends
-    on the sheet's x direction stand for."""
-    right = view.plan.right
-    names = (f"{dimension.id}_left", f"{dimension.id}_right")
-    planes: dict[str, Feature] = {}
-    for name, sign in zip(names, (-1.0, 1.0), strict=True):
-        spot = tuple(p + sign * feature.radius * r for p, r in zip(feature.point, right, strict=True))
-        point = (spot[0], spot[1], spot[2])
-        planes[name] = PlaneFeature(
-            name, (sign * right[0], sign * right[1], sign * right[2]), point, (point,)
-        )
-    return replace(dimension, features=names), planes
-
-
-def _dimension_item(dimension: Dimension, view: DetailView, feature: AxisFeature) -> Item:
-    across, planes = _across(dimension, view, feature)
-
-    def places() -> Iterator[LinearPlace]:
-        return (LinearPlace(view.plan.id, side, tier) for side in ("below", "above") for tier in range(1, 9))
-
-    def draw(place: LinearPlace) -> Layout:
-        return linear_dimension(across, place, view, planes)
-
-    return Item(f"dimension {dimension.id}", places, draw)
-
-
-def _items(views: dict[str, View], annotations: Annotations, features: dict[str, Feature]) -> list[Item]:
-    items: list[Item] = []
-    for view in views.values():
-        if not isinstance(view, DetailView):
-            continue
-        items += [_letter_item(view, views[view.parent]), _label_item(view)]
-        for dimension in annotations.dimensions:
-            feature = features[dimension.features[0]]
-            if dimension.detail == view.plan.id and isinstance(feature, AxisFeature):
-                items.append(_dimension_item(dimension, view, feature))
-    return items
-
-
-def _centre(
-    views: dict[str, View], annotations: Annotations, features: dict[str, Feature]
-) -> list[Primitive]:
-    """The centre lines of each feature of size that a detail view holds."""
-    sized = {d.features[0] for d in annotations.dimensions if d.operation == "diameter"}
-    sized |= {f.feature for f in annotations.frames}
+def crossings(painted: Sequence[Primitive]) -> list[tuple[str, str]]:
+    """Each pair of detail circles whose strokes cross, later detail first."""
+    circles = _circles(painted)
     return [
-        p
-        for view in views.values()
-        if isinstance(view, DetailView)
-        for name, feature in sorted(features.items())
-        if isinstance(feature, AxisFeature) and name in sized and view.holds(feature)
-        for p in centre_lines(view, feature)
+        (second.owner, first.owner)
+        for index, first in enumerate(circles)
+        for second in circles[index + 1 :]
+        if _cross(first, second)
     ]
 
 
-@dataclass(frozen=True)
-class Details:
-    """The detail views of a sheet, placed, and where each of their annotations goes."""
-
-    views: dict[str, DetailView]
-    choices: tuple[Any, ...]
-
-    def lay_out(
-        self, views: dict[str, View], annotations: Annotations, features: dict[str, Feature]
-    ) -> Layout:
-        """The detail annotations on ``views``, which hold the detail views where this sheet has them."""
-        out = Layout(_centre(views, annotations, features), [], [])
-        for item, choice in zip(_items(views, annotations, features), self.choices, strict=True):
-            out.extend(item.draw(choice))
-        return out
+# --- what the record asks for that the sheet doesn't draw ----------------------------------------------------------
 
 
-def place_details(
-    drawn: Sequence[DetailView],
-    ordinary_views: dict[str, View],
-    annotations: Annotations,
-    features: dict[str, Feature],
-    laid_out: Sequence[Primitive],
-) -> Details:
-    """The detail views to the right of the other views and what is laid out on them, top to bottom, and a placement for each letter, label and
-    dimension that clashes with nothing placed before it. ``DrawingRefused`` with ``drawing.layout_unplaced`` names
-    the first that has none."""
-    if not drawn:
-        return Details({}, ())
-    extent = reduce(Box.union, [*(v.box for v in ordinary_views.values()), *(p.box for p in laid_out)])
-    placed: dict[str, DetailView] = {}
-    top = extent.y0
-    for view in drawn:
-        box = view.box
-        moved = view.moved(Point(extent.x1 + GAP_MM - box.x0, top - box.y0))
-        placed[view.plan.id] = moved
-        top = moved.box.y1 + STACK_MM
-    views: dict[str, View] = {**ordinary_views, **placed}
-    board = _Board(
-        views,
-        features,
-        [*laid_out, *_centre(views, annotations, features)],
-        lint.strokes(views.values()),
-        _geometry(views),
-    )
-    choices: list[Any] = []
-    for item in _items(views, annotations, features):
-        for candidate in item.places():
-            part = item.draw(candidate)
-            if not board.clashes(part):
-                board.primitives += part.primitives
-                choices.append(candidate)
-                break
-        else:
-            raise refused(LAYOUT_UNPLACED, f"{item.key}: no placement passes the overlap lint")
-    return Details(placed, tuple(choices))
-
-
-def draw_details(
-    shape: bd.Shape,
-    drawing: Any,
-    ordinary_views: dict[str, View],
-    features: dict[str, Feature],
-    parse: Callable[[str], float],
-) -> list[DetailView]:
-    """Every detail view of the record, drawn and cut at its circle, with the model origin at sheet (0, 0). ``parse``
-    reads a scale ``n:d`` as a factor, within the sheet's bounds on scales, and ``ordinary_views`` are at the
-    sheet's scale."""
-    sheet_factor = next(iter(ordinary_views.values())).scale
-    drawn = []
-    for plan, parent in plan_details(drawing, ordinary_views, features, parse, sheet_factor):
-        feature = features[plan.feature]
-        assert isinstance(feature, AxisFeature)  # shows() holds for a round feature only
-        drawn.append(draw_detail(shape, plan, parent, feature))
-    return drawn
+def id_messages(drawing: Any) -> list[str]:
+    """A view id that two views share, which would draw one view over the other, and a view id or a detail's feature
+    longer than ``drawing/sheet``'s ids."""
+    ids = [v.id for v in drawing.views or ()]
+    messages = [
+        f"views: id {name} names {ids.count(name)} views; each view needs its own id"
+        for name in dict.fromkeys(ids)
+        if ids.count(name) > 1
+    ]
+    for view in drawing.views or ():
+        if len(view.id) > MAX_ID:
+            messages.append(f"view {view.id}: its id is longer than the sheet's {MAX_ID} characters")
+        if is_detail(view) and view.feature is not None and len(view.feature) > MAX_ID:
+            messages.append(
+                f"view {view.id}: feature {view.feature}: its id is longer than the sheet's {MAX_ID} characters"
+            )
+    return messages
 
 
 def view_messages(view: Any) -> list[str]:
@@ -497,9 +323,3 @@ def dimension_messages(drawing: Any) -> list[str]:
                 f"dimension {dimension.id}: presentation detail: {dimension.features[0]} needs exactly one detail view"
             )
     return messages
-
-
-def without(annotations: Annotations) -> Annotations:
-    """The annotation model without the dimensions that a detail view draws, which the ordinary views' layout draws
-    none of."""
-    return replace(annotations, dimensions=tuple(d for d in annotations.dimensions if d.detail is None))

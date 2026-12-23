@@ -8,7 +8,8 @@ Draw; ``contracts/provider/protocol.tsp``, ``KernelDrawSheetInput``).
 It reads the part's STEP and the ``features.json`` that holds the part's entry, each once and checked against its
 sha256 as every inspection reads its inputs (``benchhand_kernel.inspection``), and draws the sheet from them. A drawn
 sheet answers coverage ``pass`` with the painted list and the annotation model; a refused one answers ``fail`` with
-its findings and no sheet. An input file the provider can't use, or a features file that breaks
+its findings and no sheet, and so does a sheet whose reply would pass the message budget, with
+``drawing.over_budget``. An input file the provider can't use, or a features file that breaks
 ``store/features``, gives one ``KernelQueryInvalidOutput`` finding, as any inspection does."""
 
 from __future__ import annotations
@@ -27,15 +28,18 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_contracts.models.store.features_schema import FeaturesDocument
 from benchhand_contracts.validation import violations
-from benchhand_provider import Context, HookParamsBase, HookResultBase
+from benchhand_provider import Context, HookParamsBase, HookResultBase, framing
 
 from benchhand_kernel.drawing.compose import draw_sheet
-from benchhand_kernel.drawing.findings import DrawingRefused
+from benchhand_kernel.drawing.findings import OVER_BUDGET, DrawingRefused, Finding
 from benchhand_kernel.drawing.sheet import painted_list
 from benchhand_kernel.drawing.titleblock import Title
 from benchhand_kernel.inspection import Refusal, read_verified, refused, scratch, verified_copy
 
 MAX_FINDINGS = 1000
+MAX_REPLY_BYTES = framing.DEFAULT_MAX_MESSAGE_BYTES - 64 * 1024
+"""The provider protocol's default maxMessageBytes, less room for the reply's envelope, its coverage and its
+operation and kernel."""
 
 
 FEATURES_SCHEMA = "https://benchhand.dev/contracts/store/features.schema.json"
@@ -92,12 +96,22 @@ def _values(
 ) -> tuple[dict[str, Any], Coverage]:
     try:
         sheet = draw_sheet(shape, features, request.drawing, request.defaults, _title(request))
+        values = {"sheet": painted_list(sheet), "annotations": sheet.model.contract()}
+        _reply_budget(values)
     except DrawingRefused as refusal:
         findings = [{"code": f.code, "message": f.message[:4000]} for f in refusal.findings[:MAX_FINDINGS]]
         reason = f"the sheet is refused: {findings[0]['code']}: {findings[0]['message']}"[:4000]
         return {"findings": findings}, Coverage(status=Status.fail, reason=reason)
-    values = {"sheet": painted_list(sheet), "annotations": sheet.model.contract()}
     return values, Coverage(status=Status.pass_)
+
+
+def _reply_budget(values: dict[str, Any]) -> None:
+    """The sheet's values, encoded as the reply carries them, within ``MAX_REPLY_BYTES``, so a sheet past the
+    message budget is refused as ``drawing.over_budget`` rather than by the transport."""
+    size = len(framing.dumps(values))
+    if size > MAX_REPLY_BYTES:
+        message = f"the reply takes {size} bytes; a draw_sheet reply holds {MAX_REPLY_BYTES}"
+        raise DrawingRefused([Finding(OVER_BUDGET, message)])
 
 
 def serve_draw_sheet(

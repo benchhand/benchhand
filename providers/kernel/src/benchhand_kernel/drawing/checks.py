@@ -7,11 +7,12 @@ checks and Reconciliation; ported from ``research/drawing-layer/drawing_layer/ch
 primitives, never the layout's intentions: a placed record says only which annotation is expected and where its
 features are, and the painted list decides whether it is there and attached.
 
-- **The overlap lint**: text and frames over each other, over view geometry or crossed by an annotation line;
-  a dimension line across a view; anything outside the frame or on the title block; views closer than 5 mm.
+- **The overlap lint**: text and frames over each other, over view geometry or a detail's circle, or crossed by an
+  annotation line; two detail circles that cross; a dimension line across a view or a detail's circle; anything
+  outside the frame or on the title block; views closer than 5 mm.
 - **The extension lines**: a 1 mm gap, a 2 mm overshoot, square, across the painted dimension line, off the outline.
 - **The frame attachment**: a frame on a feature of size beneath that feature's size dimension and on its shoulder,
-  with no leader of its own; a frame on a surface on its own leader to the surface's edge.
+  or, beneath a detail's diameter, under its dimension line where its extension lines end, with no leader of its own; a frame on a surface on its own leader to the surface's edge.
 - **The title block**: no placeholder, no claim of approval, a scale every view is drawn at, every value in its cell.
 - **Reconciliation [C-21]**: each ``[drawing]`` dimension painted on its own features with its value, its
   dimension line and its two arrows on its extension lines, its basic box when it is basic, and for a diameter or
@@ -28,7 +29,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from benchhand_kernel.drawing import detail_checks, lint
+from benchhand_kernel.drawing import detail, detail_checks, lint
 from benchhand_kernel.drawing.annotations import ToleranceFrame
 from benchhand_kernel.drawing.detail import DetailView, holds
 from benchhand_kernel.drawing.extension import (
@@ -93,8 +94,15 @@ def lint_overlaps(sheet: Sheet) -> list[Finding]:
     """Text and frames over each other, over view geometry or over any annotation line; dimension lines across the
     geometry; anything outside the frame or on the title block; views on one another."""
     crossing = lint.lines(sheet.annotations)
-    findings = lint.box_findings(lint.solids(sheet.annotations), lint.strokes(sheet.views.values()), crossing)
+    circles = detail.circle_strokes(sheet.annotations)  # a detail's circle is painted like a view's edges
+    strokes = lint.strokes(sheet.views.values()) + circles
+    findings = lint.box_findings(lint.solids(sheet.annotations), strokes, crossing)
     geometry = [s for view in sheet.views.values() for s in (*view.visible, *view.hidden)]
+    geometry += [s for s, _ in circles]
+    findings += [
+        Finding("overlap.annotation", f"the detail circle of {later} crosses the detail circle of {earlier}")
+        for later, earlier in detail.crossings(sheet.annotations)
+    ]
     return findings + lint.dimension_line_findings(crossing, geometry) + _area_findings(sheet)
 
 
@@ -130,7 +138,11 @@ def _shoulder_beneath(painted: Sequence[Primitive], size_id: str, frame: Box) ->
 
 
 def _size_frame_findings(
-    frame: PlacedFrame, size: PlacedDimension | None, painted: Sequence[Primitive], stack_top: float
+    frame: PlacedFrame,
+    size: PlacedDimension | None,
+    painted: Sequence[Primitive],
+    stack_top: float,
+    in_detail: bool = False,
 ) -> list[Finding]:
     name = f"tolerance {frame.id}"
     box = _painted_frame(painted, frame.id)
@@ -148,7 +160,10 @@ def _size_frame_findings(
         findings.append(
             Finding("frame.detached", f"{name}: the frame is not directly beneath {size.id}'s value")
         )
-    if not _shoulder_beneath(painted, size.id, box):
+    if in_detail and not detail_checks.under_dimension_line(painted, size.id, box):
+        message = f"{name}: {size.id}'s dimension line does not run above the frame"
+        findings.append(Finding("frame.detached", message))
+    elif not in_detail and not _shoulder_beneath(painted, size.id, box):
         findings.append(
             Finding("frame.detached", f"{name}: {size.id}'s leader does not run beneath the frame")
         )
@@ -171,9 +186,12 @@ def check_frame_attachment(sheet: Sheet) -> list[Finding]:
             findings += leader_findings(frame, sheet.views[frame.view], painted)
             continue
         key = frame.attached_to or ""
+        size = dimensions.get(key)
+        in_detail = size is not None and isinstance(sheet.views.get(size.view), DetailView)
         value = _value_box(painted, key)
-        top = stacks.get(key, value.y1 if value else 0.0)
-        findings += _size_frame_findings(frame, dimensions.get(key), painted, top)
+        start = detail_checks.frame_stack_top(painted, key) if in_detail else (value.y1 if value else 0.0)
+        top = stacks.get(key, start)
+        findings += _size_frame_findings(frame, size, painted, top, in_detail)
         stacks[key] = (boxes[frame.id] or frame.box).y1
     return findings
 

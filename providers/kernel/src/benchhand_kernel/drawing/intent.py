@@ -13,6 +13,7 @@ is ever dropped and drawn as a plain dimension.
   because the sheet paints a size only as a dimension, which the reconciliation then requires on the sheet; a
   feature that none measures is refused by its ``size``. A fit (``size = "interface"``), a thread, a profile, a location
   scheme, an axial location, a tolerance policy, a texture or edges of its own are M4.15's;
+- two views of one id, or a view id past ``drawing/sheet``'s 64 characters;
 - a view's selectors beyond ``normal_to``, and a view on another sheet than the first. A detail view takes its
   ``feature`` and ``scale`` only, and a dimension's presentation ``detail`` draws it in the detail view of its feature;
 - a dimension's ``instance`` other than the one centre an axis feature has, and a section presentation;
@@ -84,6 +85,7 @@ def _features(drawing: ProjectPartDrawing) -> Iterator[str]:
 
 
 def _views(drawing: ProjectPartDrawing) -> Iterator[str]:
+    yield from detail.id_messages(drawing)
     for view in drawing.views or ():
         if detail.is_detail(view):
             yield from detail.view_messages(view)

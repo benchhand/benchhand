@@ -9,8 +9,9 @@ BRK-0001's sheet: A, the outer bend R4 at 4:1, and B, the 6 mm hole at 5:1, whos
 detail. The sheet's painted list, the refusal of an unknown feature and the findings of the sheet's own checks come
 through ``draw_sheet`` on the real provider; the geometry of the views and the negative cases of the two detail
 checks (``detail.boundary``, ``detail.label``), which change the painted primitives, run in process on the same STEP.
-The module builds the part and draws the sheet once. The provider takes a few seconds, so these run in the kernel
-suites (``provider-conformance``), not on a pull request."""
+The module builds the part and draws the sheet once; two blocks, built on their own, hold a blind hole behind a
+coaxial hole's rim and two holes whose detail circles cross. The provider takes a few seconds, so these run in the
+kernel suites (``provider-conformance``), not on a pull request."""
 
 from __future__ import annotations
 
@@ -30,11 +31,12 @@ import json  # noqa: E402
 
 import build123d as bd  # noqa: E402
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
-from benchhand_kernel.drawing import checks, detail, detail_checks  # noqa: E402
+from benchhand_kernel.drawing import checks, detail, detail_checks, detail_draw, serve  # noqa: E402
+from benchhand_kernel.drawing import compose as compose_module  # noqa: E402
 from benchhand_kernel.drawing.compose import compose  # noqa: E402
 from benchhand_kernel.drawing.detail import DetailView  # noqa: E402
-from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
-from benchhand_kernel.drawing.geometry import Point, Segment  # noqa: E402
+from benchhand_kernel.drawing.findings import DrawingRefused, Finding  # noqa: E402
+from benchhand_kernel.drawing.geometry import Box, Point, Segment  # noqa: E402
 from benchhand_kernel.drawing.primitives import Circle, Line, Text  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
@@ -207,11 +209,15 @@ def test_a_circle_that_misses_the_feature_is_refused_as_detail_boundary(sheet: S
 
 
 def test_a_missing_letter_is_refused_as_detail_boundary(sheet: Sheet) -> None:
-    assert [
-        (f.code, f.message) for f in detail_checks.check_details(_without(sheet, "detail_hole", Text))
-    ] == [
-        ("detail.boundary", "detail detail_hole: its letter B is missing from its parent view"),
-        ("detail.label", "detail detail_hole: its view has no label reading its letter and scale"),
+    letter = [
+        p
+        for p in sheet.annotations
+        if isinstance(p, Text) and p.role == "detail" and p.owner == "detail_hole"
+    ]
+    assert [p.text for p in letter] == ["B"]
+    tampered = _tampered(sheet, annotations=[p for p in sheet.annotations if p not in letter])
+    assert [(f.code, f.message) for f in checks.check_sheet(tampered)] == [
+        ("detail.boundary", "detail detail_hole: its letter B is missing from its parent view")
     ]
 
 
@@ -308,8 +314,323 @@ def test_a_detail_the_sheet_doesn_t_draw_is_refused_as_unsupported(
 def test_a_detail_whose_clipped_svg_passes_the_view_bound_is_refused_as_over_budget(
     brk_0001: Built, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(detail, "MAX_SVG_BYTES", 500)
+    monkeypatch.setattr(detail_draw, "MAX_SVG_BYTES", 500)
     assert _refused(brk_0001, TABLE)[0] == (
         "drawing.over_budget",
         "detail detail_bend: its SVG is over 500 bytes",
     )
+
+
+def test_the_crop_keeps_the_chord_of_an_edge_that_crosses_the_circle_with_both_ends_outside() -> None:
+    centre, radius = Point(10.0, 20.0), 5.0
+    chord = detail.clip_segment(Segment(Point(0.0, 23.0), Point(20.0, 23.0)), centre, radius)
+    assert chord is not None
+    assert (round(chord.a.x, 9), round(chord.a.y, 9), round(chord.b.x, 9), round(chord.b.y, 9)) == (
+        6.0,
+        23.0,
+        14.0,
+        23.0,
+    )  # 3 mm below the centre the 5 mm circle is 8 mm wide
+    assert [round((p - centre).length(), 9) for p in (chord.a, chord.b)] == [radius, radius]
+    assert detail.clip_segment(Segment(Point(0.0, 26.0), Point(20.0, 26.0)), centre, radius) is None
+
+
+# --- review round 1 (PR #1059) -------------------------------------------------------------------------------------
+
+
+def _with_views(**renamed: str) -> dict[str, Any]:
+    """The fixture's table with view ids renamed, old to new; a dimension of presentation detail keeps its feature."""
+    return {**TABLE, "views": [{**v, "id": renamed.get(v["id"], v["id"])} for v in TABLE["views"]]}
+
+
+@pytest.mark.parametrize(
+    ("renamed", "message"),
+    [
+        ({"detail_bend": "detail_hole"}, "views: id detail_hole names 2 views; each view needs its own id"),
+        ({"detail_bend": "top"}, "views: id top names 2 views; each view needs its own id"),
+    ],
+)
+def test_a_view_id_that_two_views_share_is_refused_with_no_sheet(
+    brk_0001: Built, tmp_path: Path, renamed: dict[str, str], message: str
+) -> None:
+    result = draw(tmp_path, "BRK-0001", brk_0001, _with_views(**renamed), defaults=DEFAULTS)
+    assert refusal(result) == [("drawing.unsupported", message)]
+
+
+def test_a_detail_id_longer_than_the_sheet_s_ids_is_refused_before_the_sheet_is_drawn(
+    brk_0001: Built,
+) -> None:
+    long = "detail_" + "x" * 58  # 65 characters: a record id, but past drawing/sheet's 64
+    assert _refused(brk_0001, _with_detail(id=long)) == [
+        ("drawing.unsupported", f"view {long}: its id is longer than the sheet's 64 characters")
+    ]
+
+
+def test_an_svg_crop_at_another_scale_than_the_label_is_refused_as_detail_boundary(sheet: Sheet) -> None:
+    view = _hole(sheet)
+    assert 'viewBox="21.4 -3.6 7.2 7.2"' in view.svg
+    halved = view.svg.replace('viewBox="21.4 -3.6 7.2 7.2"', 'viewBox="17.8 -7.2 14.4 14.4"')
+    tampered = _tampered(sheet, views={**sheet.views, "detail_hole": dataclasses.replace(view, svg=halved)})
+    assert [(f.code, f.message) for f in checks.check_sheet(tampered)] == [
+        ("detail.boundary", "detail detail_hole: its image isn't cropped to its circle's box")
+    ]
+
+
+def test_a_boundary_larger_than_the_parent_s_circle_is_refused_as_detail_boundary(sheet: Sheet) -> None:
+    view = _hole(sheet)
+    head = 'width="36mm" height="36mm" viewBox="21.4 -3.6 7.2 7.2"'
+    assert head in view.svg and '<circle cx="25" cy="0" r="3.6"/>' in view.svg
+    svg = view.svg.replace(head, 'width="54mm" height="54mm" viewBox="19.6 -5.4 10.8 10.8"').replace(
+        '<circle cx="25" cy="0" r="3.6"/>', '<circle cx="25" cy="0" r="5.4"/>'
+    )
+    larger = dataclasses.replace(
+        view, bound=dataclasses.replace(view.bound, radius=5.4), svg=svg, svg_box=view.svg_box.grown(9.0)
+    )
+    tampered = _tampered(sheet, views={**sheet.views, "detail_hole": larger})
+    assert [(f.code, f.message) for f in detail_checks.check_details(tampered)] == [
+        (
+            "detail.boundary",
+            "detail detail_hole: its boundary isn't the circle round hole in its parent view top",
+        )
+    ]
+
+
+def test_two_detail_labels_painted_at_each_other_s_view_are_refused_as_detail_label(sheet: Sheet) -> None:
+    labels = {p.owner: p for p in sheet.annotations if isinstance(p, Text) and p.role == "label"}
+    assert [labels[k].text for k in ("detail_bend", "detail_hole")] == ["A (4:1)", "B (5:1)"]
+    a, b = labels["detail_bend"], labels["detail_hole"]
+    swapped = {a: dataclasses.replace(a, box=b.box), b: dataclasses.replace(b, box=a.box)}
+    tampered = _tampered(sheet, annotations=[swapped.get(p, p) for p in sheet.annotations])
+    assert [(f.code, f.message) for f in checks.check_sheet(tampered)] == [
+        ("detail.label", "detail detail_bend: its label isn't painted beside its view"),
+        ("detail.label", "detail detail_hole: its label isn't painted beside its view"),
+    ]
+
+
+def test_a_diameter_drawn_only_in_its_detail_keeps_the_ordinary_views_centre_lines(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    hole = next(d for d in TABLE["dimensions"] if d["id"] == "hole_diameter_detail")
+    table = {**TABLE, "dimensions": [hole], "features": {"hole": {"size": "general"}}}
+    table.pop("geometric_tolerances")
+    result = draw(tmp_path, "BRK-0001", brk_0001, table, defaults=DEFAULTS)
+    assert result["coverage"] == {"status": "pass"}
+    painted = result["output"]["values"]["sheet"]
+    items = painted["items"]
+    values = [i for i in items if i["kind"] == "text" and i["role"] == "value" and i["text"] == "\u23006"]
+    assert [i["owner"] for i in values] == ["hole_diameter_detail"]
+    centre = [
+        i for i in items if i["kind"] == "line" and i["role"] == "centre" and i["owner"] == "centre_hole"
+    ]
+    top = next(v for v in painted["views"] if v["id"] == "top")
+    at = [top["origin_mm"][0] + 2 * 25.0, top["origin_mm"][1]]  # the hole at x 25, y 0, drawn at 2:1
+    crossed = [
+        i for i in centre if [round((a + b) / 2, 3) for a, b in zip(i["a"], i["b"], strict=True)] == at
+    ]
+    # crossed in the top view and in the detail; along the axis in the front and right views
+    assert (len(centre), len(crossed)) == (6, 2)
+
+
+def test_a_frame_on_a_feature_whose_only_diameter_is_in_its_detail_goes_beneath_that_diameter(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    table = {**TABLE, "dimensions": [d for d in TABLE["dimensions"] if d["id"] != "hole_diameter"]}
+    result = draw(tmp_path, "BRK-0001", brk_0001, table, defaults=DEFAULTS)
+    assert result["coverage"] == {"status": "pass"}
+    items = result["output"]["values"]["sheet"]["items"]
+    frame = next(
+        i for i in items if i["kind"] == "rect" and i["role"] == "frame" and i["owner"] == "hole_position"
+    )
+    value = next(i for i in items if i["kind"] == "text" and i["role"] == "value" and i["text"] == "\u23006")
+    assert value["owner"] == "hole_diameter_detail"
+    assert abs(frame["box"]["x0"] - value["box"]["x0"]) <= 0.5
+    assert frame["box"]["y0"] > value["box"]["y1"]
+    detail_view = next(v for v in result["output"]["values"]["sheet"]["views"] if v["id"] == "detail_hole")
+    assert detail_view["box"]["x0"] <= frame["box"]["x0"] <= detail_view["box"]["x1"]
+
+
+BLOCK = """
+import build123d as bd
+
+KERNEL = "build123d"
+PARAMS = {{}}
+
+
+def build(params):
+    with bd.BuildPart() as part:
+        bd.Box({length}, 20, {height})
+{holes}    return part.part
+
+
+def _face(point, normal):
+    return {{"kind": "plane_face", "frame": "assembly_zero",
+             "patches": [{{"support_type": "plane", "point_mm": list(point), "normal": list(normal)}}]}}
+
+
+def _bore(point, normal):
+    return {{"kind": "bore", "frame": "assembly_zero",
+             "patches": [{{"support_type": "cylinder", "point_mm": list(point), "normal": list(normal)}}]}}
+
+
+def drawing_features(params, shape):
+    return {{
+        "front_face": _face(({front_x}, -10.0, 0.0), (0.0, -1.0, 0.0)),
+        "top_face": _face(({front_x}, 5.0, {top}), (0.0, 0.0, 1.0)),
+        "bottom_face": _face(({front_x}, 5.0, -{top}), (0.0, 0.0, -1.0)),
+{bores}    }}
+"""
+
+
+def _block(length: float, height: float, holes: str, bores: str) -> str:
+    return BLOCK.format(
+        length=length, height=height, top=height / 2, front_x=length / 2 - 2, holes=holes, bores=bores
+    )
+
+
+def _block_table(views: list[dict[str, Any]], dimensions: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "type": "detail",
+        "tolerance_policy": "fdm_general",
+        "views": [
+            {"id": "front", "kind": "orthographic", "normal_to": "front_face"},
+            {"id": "top", "kind": "orthographic", "normal_to": "top_face"},
+            *views,
+        ],
+        "dimensions": dimensions,
+        "sheet": {"sizes": ["A4", "A3"], "orientation": "landscape", "scale": "2:1"},
+    }
+
+
+def test_the_sheet_s_lint_reads_a_text_on_a_detail_circle_and_two_circles_that_cross(sheet: Sheet) -> None:
+    bend = next(p for p in sheet.annotations if isinstance(p, Circle) and p.owner == "detail_bend")
+    # down and left of the bend's circle centre the circle runs clear of the part, outside the outer round
+    at = bend.centre + Point(-bend.radius, bend.radius).scaled(0.5**0.5)
+    stray = Text("x", 1.0, Box(at.x - 0.3, at.y - 0.5, at.x + 0.3, at.y + 0.5), False, "note", "stray")
+    assert checks.lint_overlaps(_tampered(sheet, annotations=[*sheet.annotations, stray])) == [
+        Finding("overlap.geometry", "text 'x' of stray lies over the view geometry")
+    ]
+    hole = next(p for p in sheet.annotations if isinstance(p, Circle) and p.owner == "detail_hole")
+    across = dataclasses.replace(bend, centre=hole.centre + Point(hole.radius, 0.0))
+    tampered = _tampered(sheet, annotations=[across if p is bend else p for p in sheet.annotations])
+    assert Finding(
+        "overlap.annotation", "the detail circle of detail_hole crosses the detail circle of detail_bend"
+    ) in checks.lint_overlaps(tampered)
+
+
+def _hole_parent(sheet: Sheet) -> tuple[str, str]:
+    [view] = [v for v in sheet.views.values() if isinstance(v, DetailView)]
+    return view.plan.id, view.parent
+
+
+COAXIAL = _block(
+    30.0,
+    10.0,
+    "        with bd.Locations((0, 0, 5)):\n            bd.Hole(3, depth=3)\n"
+    "        with bd.Locations(bd.Location((0, 0, -5), (180, 0, 0))):\n            bd.Hole(3, depth=3)\n",
+    '        "top_hole": _bore((3.0, 0.0, 3.5), (-1.0, 0.0, 0.0)),\n'
+    '        "bottom_hole": _bore((3.0, 0.0, -3.5), (-1.0, 0.0, 0.0)),\n',
+)
+
+
+def test_a_detail_of_a_hole_behind_a_coaxial_hole_s_rim_is_drawn_from_the_view_that_sees_it(
+    tmp_path: Path,
+) -> None:
+    built = _build(tmp_path / "build", COAXIAL)
+    table = _block_table(
+        [
+            {"id": "bottom", "kind": "orthographic", "normal_to": "bottom_face"},
+            {"id": "detail_bottom", "kind": "detail", "feature": "bottom_hole", "scale": "5:1"},
+        ],
+        [
+            {
+                "id": "bottom_diameter",
+                "operation": "diameter",
+                "features": ["bottom_hole"],
+                "presentation": "detail",
+            }
+        ],
+    )
+    # the top view draws the top hole's rim on the bottom hole's circle, and sees the bottom hole nowhere
+    assert _hole_parent(_compose(built, table)) == ("detail_bottom", "bottom")
+    result = draw(tmp_path / "draw", "BRK-0001", built, table, defaults=DEFAULTS)
+    assert result["coverage"] == {"status": "pass"}
+    painted = result["output"]["values"]["sheet"]
+    # the top view draws the top hole's rim on the same circle; only the bottom view sees the bottom hole's own
+    assert painted["details"] == [
+        {"view": "detail_bottom", "parent": "bottom", "feature": "bottom_hole", "letter": "A", "scale": "5:1"}
+    ]
+    circle = next(i for i in painted["items"] if i["kind"] == "circle" and i["owner"] == "detail_bottom")
+    bottom = next(v for v in painted["views"] if v["id"] == "bottom")
+    assert bottom["box"]["y0"] <= circle["centre"][1] <= bottom["box"]["y1"]
+
+
+TWO_HOLES = _block(
+    40.0,
+    4.0,
+    "        with bd.Locations((-3.25, 0, 2), (3.25, 0, 2)):\n            bd.Hole(3)\n",
+    '        "hole_a": _bore((-6.25, 0.0, 0.0), (1.0, 0.0, 0.0)),\n'
+    '        "hole_b": _bore((6.25, 0.0, 0.0), (-1.0, 0.0, 0.0)),\n',
+)
+
+
+def test_two_detail_circles_that_cross_are_refused_though_their_holes_are_apart(tmp_path: Path) -> None:
+    built = _build(tmp_path / "build", TWO_HOLES)
+    table = _block_table(
+        [
+            {"id": "detail_a", "kind": "detail", "feature": "hole_a", "scale": "5:1"},
+            {"id": "detail_b", "kind": "detail", "feature": "hole_b", "scale": "5:1"},
+        ],
+        [],
+    )
+    del table["dimensions"]
+    result = draw(tmp_path / "draw", "BRK-0001", built, table, defaults=DEFAULTS)
+    assert refusal(result) == [
+        ("drawing.layout_unplaced", "detail detail_b: its circle crosses the circle of detail detail_a")
+    ]
+
+
+def test_a_sheet_whose_view_svgs_pass_the_reply_s_budget_is_refused_before_layout(
+    brk_0001: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unplaced(*_: Any) -> None:
+        raise AssertionError("the placer ran")
+
+    monkeypatch.setattr(compose_module, "MAX_SVG_JSON_BYTES", 1000)
+    monkeypatch.setattr(compose_module, "place", unplaced)
+    [(code, message)] = _refused(brk_0001, TABLE)
+    assert code == "drawing.over_budget"
+    assert message.startswith("the views' SVGs take ") and message.endswith(
+        " bytes of the reply; a sheet holds 1000"
+    )
+
+
+def test_a_reply_past_the_message_budget_is_refused_as_over_budget(
+    brk_0001: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from benchhand_contracts.models.provider.protocol_schema import KernelDrawSheetInput
+
+    entry = json.loads(brk_0001.features.read_text(encoding="utf-8"))["parts"]["BRK-0001"]["features"]
+    request = KernelDrawSheetInput.model_validate(
+        {
+            "operation": "draw_sheet",
+            "pn": "BRK-0001",
+            "step": {"path": str(brk_0001.step), "sha256": "0" * 64},
+            "features": {"path": str(brk_0001.features), "sha256": "0" * 64},
+            "drawing": TABLE,
+            "defaults": DEFAULTS,
+            "title_block": {
+                "title": TITLE.title,
+                "material": TITLE.material,
+                "finish": TITLE.finish,
+                "revision": TITLE.revision,
+                "date": TITLE.date,
+            },
+        }
+    )
+    monkeypatch.setattr(serve, "MAX_REPLY_BYTES", 10_000)
+    values, coverage = serve._values(request, bd.import_step(str(brk_0001.step)), entry)
+    assert coverage.status.value == "fail"
+    [finding] = values["findings"]
+    assert finding["code"] == "drawing.over_budget"
+    assert finding["message"].startswith("the reply takes ")
+    assert finding["message"].endswith(" bytes; a draw_sheet reply holds 10000")
