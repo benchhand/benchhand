@@ -16,7 +16,8 @@ folder, the worktree id and the location ref.
   and never under ``refs/worktree/``, so every worktree's ``git gc`` sees it as a root [E13]. It names a blob, the
   ``store/location`` contract's ``WorktreeLocation``: the project folder's path relative to the worktree root.
   It is created once, create-only, through :func:`~benchhand_core.project.refs.create_ref` and so with B1 and B2;
-  this module never moves it. A blob is checked against the contract's JSON
+  only :func:`move_location`, for ``project.open(relocate=true)``, moves it, by matching update. A blob is checked
+  against the contract's JSON
   Schema both ways, because the generated model drops the schema's ``not``, which refuses a ``.`` or ``..`` segment.
 - **The ``<C>`` resolver.** :func:`project_store_dir` names ``<git-common-dir>/benchhand/<project-id>/``, the
   project's local store, one folder for every worktree [C-07]; :func:`worktree_state` is the ``<W>`` resolver for
@@ -44,7 +45,7 @@ from benchhand_contracts.validation import violations
 from pygit2.ffi import C, ffi
 
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.project.refs import REF_ROOT, WorktreeRef, WorktreeState, create_ref
+from benchhand_core.project.refs import REF_ROOT, WorktreeRef, WorktreeState, create_ref, update_ref
 from benchhand_core.project.ulid import is_project_id, is_ulid, new_ulid
 from benchhand_core.storage.atomic import write_new
 from benchhand_core.storage.inside import read_regular
@@ -61,6 +62,7 @@ __all__ = [
     "find_locations",
     "find_store",
     "location_ref",
+    "move_location",
     "new_ulid",
     "project_store_dir",
     "read_location",
@@ -241,6 +243,18 @@ def create_location(store: Store, ref: str, project_path: str) -> str | Finding:
     recorded = read_location(store, ref)
     assert recorded is not None  # the ref exists now, whoever created it
     return recorded
+
+
+def move_location(store: Store, ref: str, project_path: str) -> None:
+    """Move the location ref ``ref``, which exists, to name ``project_path``, by matching update from the blob it
+    names now: a ref that another open moved meanwhile raises ``RefMovedError`` and keeps what it names."""
+    reference = store.repo.references.get(ref)
+    if reference is None:
+        raise ValueError("only a location ref that exists is moved")
+    old = reference.target
+    assert isinstance(old, pygit2.Oid)  # a location ref names its blob
+    data = canonical_json(WorktreeLocation(project_path=project_path).model_dump(mode="json"))
+    update_ref(store, ref, old, store.repo.create_blob(data))
 
 
 def find_locations(store: Store, worktree_id: str, project_path: str) -> list[str]:
