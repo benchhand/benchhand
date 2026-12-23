@@ -179,9 +179,10 @@ export type KernelInspectOutput =
  */
 export type KernelWallThicknessStatus = "sampled" | "indeterminate";
 /**
- * One side of a joint, or a fixed joint: `pass` when every interval from `nominal` to the range's end is certified clear, `fail` with `sweep.collision` at a pose with an unintended overlap, `unknown` with `sweep.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `not_applicable` with `fixed_joint` for a fixed joint
+ * One side of a joint, or a fixed joint: `pass` when every interval from `nominal` to the range's end is certified clear, `fail` with `sweep.collision` at a pose with an unintended overlap, `unknown` with `sweep.fit_boundary` when, with no collision, an overlap at a sample reaches a fit region's face, `unknown` with `sweep.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `not_applicable` with `fixed_joint` for a fixed joint
  */
-export type KernelSweepSubject = KernelSweepPass | KernelSweepFail | KernelSweepUnknown | KernelSweepFixed;
+export type KernelSweepSubject =
+  KernelSweepPass | KernelSweepFail | KernelSweepBoundary | KernelSweepUnknown | KernelSweepFixed;
 /**
  * The side of `nominal` a sweep covers: `low` toward the range's minimum, `high` toward its maximum
  */
@@ -1301,6 +1302,71 @@ export interface KernelSweepFail {
      */
     overlap_mm3: number;
   };
+}
+/**
+ * A side with no collision where an overlap at a sample reaches the face of a fit region, or comes within 1e-6 mm of it, the rounding of the kernel's bounds: it can't be told inside the region, so it is neither intended nor a collision, as `no_interference` reads it (design-v8.7 §2, `interference.fit_boundary`). No `measured` is set
+ */
+export interface KernelSweepBoundary {
+  joint: KernelSlug;
+  side: KernelSweepSide;
+  unit: KernelSweepUnit;
+  deflection_mm: number;
+  /**
+   * The poses whose interference the kernel took, the halved ones included
+   */
+  samples: number;
+  /**
+   * @maxItems 10000
+   */
+  left_out: KernelSweepFit[];
+  status: "unknown";
+  reason: "sweep.fit_boundary";
+  /**
+   * The samples with an overlap on a fit region's boundary, nearest `nominal` first, at most 64: each sample's first pair, the pairs nearest first, and the first interface whose region the overlap is on the boundary of
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  boundary: [
+    {
+      /**
+       * The travel, from `nominal`, of the sample
+       */
+      pose: number;
+      /**
+       * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+       */
+      a: string;
+      b: KernelInstancePath;
+      interface: KernelLabel;
+    },
+    ...{
+      /**
+       * The travel, from `nominal`, of the sample
+       */
+      pose: number;
+      /**
+       * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+       */
+      a: string;
+      b: KernelInstancePath;
+      interface: KernelLabel;
+    }[]
+  ];
+  /**
+   * Any intervals that no clearance bound covers as well, as `sweep.clearance_unbounded` lists them
+   *
+   * @maxItems 64
+   */
+  unbounded?: {
+    a: KernelInstancePath;
+    b: KernelInstancePath;
+    /**
+     * The interval's travel from `nominal`
+     */
+    from: number;
+    to: number;
+  }[];
 }
 export interface KernelSweepUnknown {
   joint: KernelSlug;

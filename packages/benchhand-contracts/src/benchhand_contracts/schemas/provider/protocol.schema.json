@@ -4480,13 +4480,16 @@
       ]
     },
     "KernelSweepSubject": {
-      "description": "One side of a joint, or a fixed joint: `pass` when every interval from `nominal` to the range's end is certified clear, `fail` with `sweep.collision` at a pose with an unintended overlap, `unknown` with `sweep.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `not_applicable` with `fixed_joint` for a fixed joint",
+      "description": "One side of a joint, or a fixed joint: `pass` when every interval from `nominal` to the range's end is certified clear, `fail` with `sweep.collision` at a pose with an unintended overlap, `unknown` with `sweep.fit_boundary` when, with no collision, an overlap at a sample reaches a fit region's face, `unknown` with `sweep.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `not_applicable` with `fixed_joint` for a fixed joint",
       "oneOf": [
         {
           "$ref": "#/$defs/KernelSweepPass"
         },
         {
           "$ref": "#/$defs/KernelSweepFail"
+        },
+        {
+          "$ref": "#/$defs/KernelSweepBoundary"
         },
         {
           "$ref": "#/$defs/KernelSweepUnknown"
@@ -4895,6 +4898,171 @@
               "b": "stop-block",
               "from": 59.984375,
               "to": 60
+            }
+          ]
+        }
+      ]
+    },
+    "KernelSweepBoundary": {
+      "description": "A side with no collision where an overlap at a sample reaches the face of a fit region, or comes within 1e-6 mm of it, the rounding of the kernel's bounds: it can't be told inside the region, so it is neither intended nor a collision, as `no_interference` reads it (design-v8.7 §2, `interference.fit_boundary`). No `measured` is set",
+      "type": "object",
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "side": {
+          "$ref": "#/$defs/KernelSweepSide"
+        },
+        "unit": {
+          "$ref": "#/$defs/KernelSweepUnit"
+        },
+        "deflection_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "samples": {
+          "description": "The poses whose interference the kernel took, the halved ones included",
+          "type": "integer",
+          "minimum": 1
+        },
+        "left_out": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/KernelSweepFit"
+          }
+        },
+        "status": {
+          "const": "unknown"
+        },
+        "reason": {
+          "const": "sweep.fit_boundary"
+        },
+        "boundary": {
+          "description": "The samples with an overlap on a fit region's boundary, nearest `nominal` first, at most 64: each sample's first pair, the pairs nearest first, and the first interface whose region the overlap is on the boundary of",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pose": {
+                "description": "The travel, from `nominal`, of the sample",
+                "type": "number",
+                "minimum": 0
+              },
+              "a": {
+                "description": "The pair of occurrences that overlap, the moving one first",
+                "$ref": "#/$defs/KernelInstancePath"
+              },
+              "b": {
+                "$ref": "#/$defs/KernelInstancePath"
+              },
+              "interface": {
+                "$ref": "#/$defs/KernelLabel"
+              }
+            },
+            "required": [
+              "pose",
+              "a",
+              "b",
+              "interface"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 64,
+          "minItems": 1
+        },
+        "unbounded": {
+          "description": "Any intervals that no clearance bound covers as well, as `sweep.clearance_unbounded` lists them",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "a": {
+                "$ref": "#/$defs/KernelInstancePath"
+              },
+              "b": {
+                "$ref": "#/$defs/KernelInstancePath"
+              },
+              "from": {
+                "description": "The interval's travel from `nominal`",
+                "type": "number",
+                "minimum": 0
+              },
+              "to": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "a",
+              "b",
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "joint",
+        "side",
+        "unit",
+        "deflection_mm",
+        "samples",
+        "left_out",
+        "status",
+        "reason",
+        "boundary"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "joint": "j-001",
+          "side": "low",
+          "unit": "mm",
+          "deflection_mm": 0.05,
+          "samples": 41,
+          "left_out": [
+            {
+              "id": "IF-001",
+              "kind": "fit",
+              "a": "carriage",
+              "b": "rail",
+              "a_region": {
+                "min": [
+                  -10,
+                  -5.5,
+                  -5.5
+                ],
+                "max": [
+                  10,
+                  5.5,
+                  5.5
+                ]
+              }
+            }
+          ],
+          "status": "unknown",
+          "reason": "sweep.fit_boundary",
+          "boundary": [
+            {
+              "pose": 0,
+              "a": "carriage",
+              "b": "rail",
+              "interface": "IF-001"
+            },
+            {
+              "pose": 0.5,
+              "a": "carriage",
+              "b": "rail",
+              "interface": "IF-001"
+            },
+            {
+              "pose": 1,
+              "a": "carriage",
+              "b": "rail",
+              "interface": "IF-001"
             }
           ]
         }

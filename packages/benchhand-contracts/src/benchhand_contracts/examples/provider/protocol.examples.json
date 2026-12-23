@@ -8802,6 +8802,224 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSweepBoundary",
+      "valid": [
+        {
+          "joint": "j-001",
+          "side": "low",
+          "unit": "mm",
+          "deflection_mm": 0.05,
+          "samples": 41,
+          "left_out": [
+            {
+              "id": "IF-001",
+              "kind": "fit",
+              "a": "carriage",
+              "b": "rail",
+              "a_region": {
+                "min": [
+                  -10,
+                  -5.5,
+                  -5.5
+                ],
+                "max": [
+                  10,
+                  5.5,
+                  5.5
+                ]
+              }
+            }
+          ],
+          "status": "unknown",
+          "reason": "sweep.fit_boundary",
+          "boundary": [
+            {
+              "pose": 0,
+              "a": "carriage",
+              "b": "rail",
+              "interface": "IF-001"
+            },
+            {
+              "pose": 0.5,
+              "a": "carriage",
+              "b": "rail",
+              "interface": "IF-001"
+            },
+            {
+              "pose": 1,
+              "a": "carriage",
+              "b": "rail",
+              "interface": "IF-001"
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/joint",
+          "instance": {
+            "side": "low",
+            "unit": "mm",
+            "deflection_mm": 0.05,
+            "samples": 41,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "carriage",
+                "b": "rail",
+                "a_region": {
+                  "min": [
+                    -10,
+                    -5.5,
+                    -5.5
+                  ],
+                  "max": [
+                    10,
+                    5.5,
+                    5.5
+                  ]
+                }
+              }
+            ],
+            "status": "unknown",
+            "reason": "sweep.fit_boundary",
+            "boundary": [
+              {
+                "pose": 0,
+                "a": "carriage",
+                "b": "rail",
+                "interface": "IF-001"
+              },
+              {
+                "pose": 0.5,
+                "a": "carriage",
+                "b": "rail",
+                "interface": "IF-001"
+              },
+              {
+                "pose": 1,
+                "a": "carriage",
+                "b": "rail",
+                "interface": "IF-001"
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "joint": "j-001",
+            "side": "low",
+            "unit": "mm",
+            "deflection_mm": 0.05,
+            "samples": 41,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "carriage",
+                "b": "rail",
+                "a_region": {
+                  "min": [
+                    -10,
+                    -5.5,
+                    -5.5
+                  ],
+                  "max": [
+                    10,
+                    5.5,
+                    5.5
+                  ]
+                }
+              }
+            ],
+            "status": "unknown",
+            "reason": "sweep.fit_boundary",
+            "boundary": [
+              {
+                "pose": 0,
+                "a": "carriage",
+                "b": "rail",
+                "interface": "IF-001"
+              },
+              {
+                "pose": 0.5,
+                "a": "carriage",
+                "b": "rail",
+                "interface": "IF-001"
+              },
+              {
+                "pose": 1,
+                "a": "carriage",
+                "b": "rail",
+                "interface": "IF-001"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/joint",
+          "instance": {
+            "joint": 12345,
+            "side": "low",
+            "unit": "mm",
+            "deflection_mm": 0.05,
+            "samples": 41,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "carriage",
+                "b": "rail",
+                "a_region": {
+                  "min": [
+                    -10,
+                    -5.5,
+                    -5.5
+                  ],
+                  "max": [
+                    10,
+                    5.5,
+                    5.5
+                  ]
+                }
+              }
+            ],
+            "status": "unknown",
+            "reason": "sweep.fit_boundary",
+            "boundary": [
+              {
+                "pose": 0,
+                "a": "carriage",
+                "b": "rail",
+                "interface": "IF-001"
+              },
+              {
+                "pose": 0.5,
+                "a": "carriage",
+                "b": "rail",
+                "interface": "IF-001"
+              },
+              {
+                "pose": 1,
+                "a": "carriage",
+                "b": "rail",
+                "interface": "IF-001"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSweepFixed",
       "valid": [
         {

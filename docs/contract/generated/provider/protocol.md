@@ -3248,9 +3248,9 @@ Example:
 
 ### `KernelSweepSubject`
 
-One side of a joint, or a fixed joint: `pass` when every interval from `nominal` to the range's end is certified clear, `fail` with `sweep.collision` at a pose with an unintended overlap, `unknown` with `sweep.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `not_applicable` with `fixed_joint` for a fixed joint
+One side of a joint, or a fixed joint: `pass` when every interval from `nominal` to the range's end is certified clear, `fail` with `sweep.collision` at a pose with an unintended overlap, `unknown` with `sweep.fit_boundary` when, with no collision, an overlap at a sample reaches a fit region's face, `unknown` with `sweep.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `not_applicable` with `fixed_joint` for a fixed joint
 
-Type: [`KernelSweepPass`](#kernelsweeppass) or [`KernelSweepFail`](#kernelsweepfail) or [`KernelSweepUnknown`](#kernelsweepunknown) or [`KernelSweepFixed`](#kernelsweepfixed)
+Type: [`KernelSweepPass`](#kernelsweeppass) or [`KernelSweepFail`](#kernelsweepfail) or [`KernelSweepBoundary`](#kernelsweepboundary) or [`KernelSweepUnknown`](#kernelsweepunknown) or [`KernelSweepFixed`](#kernelsweepfixed)
 
 ### `KernelSweepRun`
 
@@ -3487,6 +3487,89 @@ Example:
       "b": "stop-block",
       "from": 59.984375,
       "to": 60
+    }
+  ]
+}
+```
+
+### `KernelSweepBoundary`
+
+A side with no collision where an overlap at a sample reaches the face of a fit region, or comes within 1e-6 mm of it, the rounding of the kernel's bounds: it can't be told inside the region, so it is neither intended nor a collision, as `no_interference` reads it (design-v8.7 §2, `interference.fit_boundary`). No `measured` is set
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `joint` | [`KernelSlug`](#kernelslug) | yes |  |
+| `side` | [`KernelSweepSide`](#kernelsweepside) | yes |  |
+| `unit` | [`KernelSweepUnit`](#kernelsweepunit) | yes |  |
+| `deflection_mm` | number | yes | `exclusiveMinimum: 0` |
+| `samples` | integer | yes | The poses whose interference the kernel took, the halved ones included `minimum: 1` |
+| `left_out` | array of [`KernelSweepFit`](#kernelsweepfit) | yes | `maxItems: 10000` |
+| `status` | `"unknown"` | yes |  |
+| `reason` | `"sweep.fit_boundary"` | yes |  |
+| `boundary` | array of object | yes | The samples with an overlap on a fit region's boundary, nearest `nominal` first, at most 64: each sample's first pair, the pairs nearest first, and the first interface whose region the overlap is on the boundary of `minItems: 1`, `maxItems: 64` |
+| `boundary[].pose` | number | yes | The travel, from `nominal`, of the sample `minimum: 0` |
+| `boundary[].a` | [`KernelInstancePath`](#kernelinstancepath) | yes | The pair of occurrences that overlap, the moving one first |
+| `boundary[].b` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `boundary[].interface` | [`KernelLabel`](#kernellabel) | yes |  |
+| `unbounded` | array of object | no | Any intervals that no clearance bound covers as well, as `sweep.clearance_unbounded` lists them `maxItems: 64` |
+| `unbounded[].a` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `unbounded[].b` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `unbounded[].from` | number | yes | The interval's travel from `nominal` `minimum: 0` |
+| `unbounded[].to` | number | yes | `minimum: 0` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "joint": "j-001",
+  "side": "low",
+  "unit": "mm",
+  "deflection_mm": 0.05,
+  "samples": 41,
+  "left_out": [
+    {
+      "id": "IF-001",
+      "kind": "fit",
+      "a": "carriage",
+      "b": "rail",
+      "a_region": {
+        "min": [
+          -10,
+          -5.5,
+          -5.5
+        ],
+        "max": [
+          10,
+          5.5,
+          5.5
+        ]
+      }
+    }
+  ],
+  "status": "unknown",
+  "reason": "sweep.fit_boundary",
+  "boundary": [
+    {
+      "pose": 0,
+      "a": "carriage",
+      "b": "rail",
+      "interface": "IF-001"
+    },
+    {
+      "pose": 0.5,
+      "a": "carriage",
+      "b": "rail",
+      "interface": "IF-001"
+    },
+    {
+      "pose": 1,
+      "a": "carriage",
+      "b": "rail",
+      "interface": "IF-001"
     }
   ]
 }

@@ -4124,6 +4124,7 @@ REFUSED_NOT_SENT = {  # the definitions the host never receives, with how many i
     "KernelSweepRun": 3,
     "KernelSweepPass": 3,
     "KernelSweepFail": 3,
+    "KernelSweepBoundary": 3,
     "KernelSweepUnknown": 3,
     "KernelSweepFixed": 3,
     "KernelStepQueryOutput": 6,

@@ -56,6 +56,35 @@ direction: right
     "centre_mm": "number[3]" { constraint: "req" }
   }
 }
+"aggregate__provider_protocol__KernelSweepFit": {
+  class: aggregate
+  label: "KernelSweepFit"
+  "provider_protocol__KernelSweepFit": {
+    class: owned
+    label: "KernelSweepFit  «type»"
+    shape: sql_table
+    "id": "KernelLabel" { constraint: "req" }
+    "kind": "KernelSweepFitKind = fit|contact" { constraint: "req" }
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
+    "a_region": "object"
+    "b_region": "object"
+  }
+  "provider_protocol__KernelSweepFit__a_region": {
+    class: owned
+    label: "KernelSweepFit.a_region  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepFit__b_region": {
+    class: owned
+    label: "KernelSweepFit.b_region  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
+  }
+}
 "aggregate__provider_protocol__KernelPartDiagnostics": {
   class: aggregate
   label: "KernelPartDiagnostics"
@@ -79,25 +108,6 @@ direction: right
     "line": "integer"
   }
 }
-"aggregate__provider_protocol__CliRunParams": {
-  class: aggregate
-  label: "CliRunParams"
-  "provider_protocol__CliRunInput": {
-    class: owned
-    label: "CliRunInput  «type»"
-    shape: sql_table
-    "command": "CliCommandName" { constraint: "req" }
-    "args": "string[]" { constraint: "req" }
-  }
-  "provider_protocol__CliRunParams": {
-    class: owned
-    label: "CliRunParams  «type»"
-    shape: sql_table
-    "projectRoot": "AbsPath" { constraint: "req" }
-    "outDir": "AbsPath" { constraint: "req" }
-    "input": "CliRunInput" { constraint: "req" }
-  }
-}
 "provider_protocol__HookParamsBase": {
   class: owned
   label: "HookParamsBase  «type»"
@@ -105,12 +115,6 @@ direction: right
   "projectRoot": "AbsPath" { constraint: "req" }
   "outDir": "AbsPath" { constraint: "req" }
   "input": "object" { constraint: "req" }
-}
-"provider_protocol__CancelParams": {
-  class: owned
-  label: "CancelParams  «type»"
-  shape: sql_table
-  "id": "RequestId" { constraint: "req" }
 }
 "stub__provider_protocol__KernelIdentity": {
   class: stub
@@ -139,7 +143,8 @@ direction: right
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."occurrences" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceOccurrence": "occurrences [2..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."pairs" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput__pairs": "pairs [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."a_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__a_region": "a_region [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."b_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__b_region": "b_region [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values"."parts" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values__parts": "parts [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }
-"aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

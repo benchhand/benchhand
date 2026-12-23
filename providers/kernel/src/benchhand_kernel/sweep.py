@@ -27,15 +27,18 @@
   region is cut, in that occurrence's own frame. The fit's bound is each such remainder against the whole of the
   other occurrence; a remainder with nothing left can't meet it. A pair is certified on an interval when one fit's
   bound, or with no fit the plain one, clears it. A fit whose cut fails bounds nothing and isn't left out. At a
-  sample, a component inside every region of a qualified fit, to within a rounding of the kernel's bounds, is
-  intended; a component whose world box isn't is read again in the region's own frame. Unlike ``no_interference``
-  (M3.3b), a component that reaches a region's face is inside it, not on its boundary: a region is the box of its
-  feature, and the overlap ends at the feature.
+  sample, a component is read against each region of a qualified fit as ``no_interference`` (M3.3b) reads it, by the
+  shared rule of ``benchhand_contracts.fit_region``: inside it by more than the rounding of the kernel's bounds,
+  outside it by more, or else on its boundary. A component inside every region of a fit is intended. One on the
+  boundary of a fit's region, and outside none of them, is ambiguous: neither intended nor a collision. A component is
+  read by its world box, and where that isn't inside, again by its own bounds in the region's frame, and the better
+  reading stands: both boxes hold the component.
 - **Result of a side.** ``fail`` at the earliest sample the search reaches with an unintended overlap, naming the
   pair, with ``measured`` the travel from ``nominal`` up to which every interval, halved ones included, is certified
-  clear. ``pass`` when every interval is certified. ``unknown`` otherwise: some interval has no bound. A side with any
-  travel at all has its end sampled and bounded. A fixed joint is ``not_applicable``. Nothing is guessed: no interval
-  is certified without a bound, and no overlap is dropped without a region.
+  clear. ``pass`` when every interval is certified and no sample is ambiguous. Otherwise ``unknown``: with
+  ``sweep.fit_boundary`` when a sample is, else with ``sweep.clearance_unbounded`` when some interval has no bound. A
+  side with any travel at all has its end sampled and bounded. A fixed joint is ``not_applicable``. Nothing is
+  guessed: no interval is certified without a bound, and no overlap is dropped without a region.
 
 The kernel needs python-fcl and pin for it: the build123d provider has both and the cadquery provider neither."""
 
@@ -48,6 +51,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from benchhand_contracts import fit_region
+
 from benchhand_kernel import collision, measure, placement
 
 AVAILABLE: Final = collision.AVAILABLE and importlib.util.find_spec("pinocchio") is not None
@@ -59,12 +64,10 @@ FLOOR: Final = STEP / 64
 """The smallest step the halving reaches."""
 CLEAR_SLACK_MM: Final = 1e-6
 """What a distance must exceed the bound by: the rounding of OCCT's distance and of a pose."""
-REGION_TOLERANCE_MM: Final = 1e-6
-"""How far past a fit region's face a component's box may reach and still count as inside: the rounding of the
-kernel's bounds. A fit's region is often the box of the feature it fits, so an overlap reaching its face is in it."""
 MAX_UNBOUNDED: Final = 64
 """The most uncertified intervals a result lists, and the most it halves before it stops looking for more."""
 COLLISION: Final = "sweep.collision"
+FIT_BOUNDARY: Final = "sweep.fit_boundary"
 UNBOUNDED: Final = "sweep.clearance_unbounded"
 FIXED_JOINT: Final = "fixed_joint"
 
@@ -104,6 +107,16 @@ class Hit:
     moving: str
     other: str
     volume_mm3: float
+
+
+@dataclass(frozen=True)
+class Boundary:
+    """A sample whose overlap of a pair is on the boundary of a fit region: ``interface`` is the first such fit."""
+
+    pose: float
+    moving: str
+    other: str
+    interface: str
 
 
 @dataclass(frozen=True)
@@ -157,15 +170,10 @@ def _local(point: Sequence[float], matrix: Sequence[float], who: str) -> Point:
     )
 
 
-def _inside(bounds: tuple[Point, Point], region: Region, matrix: Sequence[float], who: str) -> bool:
-    """Whether every corner of the world box ``bounds`` lies inside ``region`` of the occurrence ``matrix`` places,
-    to within the rounding of the kernel's bounds."""
-    for corner in itertools.product(*zip(*bounds, strict=True)):
-        local = _local(corner, matrix, who)
-        for value, low, high in zip(local, region.low, region.high, strict=True):
-            if not low - REGION_TOLERANCE_MM <= value <= high + REGION_TOLERANCE_MM:
-                return False
-    return True
+def _placed_in(bounds: tuple[Point, Point], region: Region, matrix: Sequence[float], who: str) -> str:
+    """Where the world box ``bounds`` lies against ``region`` of the occurrence ``matrix`` places."""
+    local = [_local(corner, matrix, who) for corner in fit_region.corners(*bounds)]
+    return fit_region.containment(local, region.low, region.high)
 
 
 def _contains(region: Region, point: Sequence[float], matrix: Sequence[float], who: str) -> bool:
@@ -273,12 +281,8 @@ class Pose:
         return measure.distance(cut, self.shape(opposite))
 
 
-def _within(bounds: tuple[Point, Point], region: Region) -> bool:
-    """Whether ``bounds``, a box in the region's own frame, lies inside it, to within the rounding of the bounds."""
-    return all(
-        low - REGION_TOLERANCE_MM <= bottom and top <= high + REGION_TOLERANCE_MM
-        for bottom, top, low, high in zip(bounds[0], bounds[1], region.low, region.high, strict=True)
-    )
+_READINGS: Final = (fit_region.OUTSIDE, fit_region.BOUNDARY, fit_region.INSIDE)
+"""The containments from the weakest to the strongest."""
 
 
 def _inverse(matrix: Sequence[float], who: str) -> Matrix:
@@ -294,27 +298,31 @@ def _inverse(matrix: Sequence[float], who: str) -> Matrix:
     return (*rows, 0.0, 0.0, 0.0, 1.0)
 
 
-def _holds(component: measure.Component, pose: Pose, path: str, region: Region) -> bool:
-    """Whether the component lies inside ``region`` of the occurrence ``path``: by its world box, else by the tight
-    bounds of the component itself taken back to that occurrence's frame. A rotated occurrence's region is a box in
-    its own frame, and a world box round a component says too little of it."""
+def _holds(component: measure.Component, pose: Pose, path: str, region: Region) -> str:
+    """Where the component lies against ``region`` of the occurrence ``path``: by its world box, and where that isn't
+    inside, by the tight bounds of the component itself taken back to that occurrence's frame, the better of the
+    two. A rotated occurrence's region is a box in its own frame, and a world box round a component says too little
+    of it."""
     matrix = pose.matrix(path)
-    if _inside(component.bounds, region, matrix, path):
-        return True
-    if component.solid is None:
-        return False
+    world = _placed_in(component.bounds, region, matrix, path)
+    if world == fit_region.INSIDE or component.solid is None:
+        return world
     back = pose.scene.moved(path, _inverse(matrix, path), component.solid)
-    return _within(measure.bounds_of(back), region)
+    own = fit_region.containment(fit_region.corners(*measure.bounds_of(back)), region.low, region.high)
+    return max(world, own, key=_READINGS.index)
 
 
-def _loose(pair: Pair, pose: Pose, found: Sequence[measure.Component]) -> list[measure.Component]:
-    """The components of ``found`` that no qualified fit of the pair explains: none lies inside every region the fit
-    states."""
-    return [
-        each
-        for each in found
-        if not any(all(_holds(each, pose, path, region) for path, region in fit.regions) for fit in pair.fits)
-    ]
+def _located(component: measure.Component, pair: Pair, pose: Pose) -> tuple[str, str | None]:
+    """How one component reads against the pair's qualified fits: inside every region of one, with its id; on the
+    boundary of one and outside none of its regions, with the first such fit's id; or outside them all."""
+    edge = None
+    for fit in pair.fits:
+        where = fit_region.worst(_holds(component, pose, path, region) for path, region in fit.regions)
+        if where == fit_region.INSIDE:
+            return where, fit.raw.id
+        if where == fit_region.BOUNDARY and edge is None:
+            edge = fit.raw.id
+    return (fit_region.OUTSIDE, None) if edge is None else (fit_region.BOUNDARY, edge)
 
 
 @dataclass(frozen=True)
@@ -357,6 +365,7 @@ class Outcome:
     certified: float = 0.0
     hit: Hit | None = None
     gaps: list[Gap] = field(default_factory=list)
+    boundaries: list[Boundary] = field(default_factory=list)
 
     def clear(self, start: float, end: float) -> None:
         """Record ``start`` to ``end`` certified: the certified travel grows when it reaches ``start``."""
@@ -407,16 +416,24 @@ class Side:
             stops.append(self.travel)
         return stops
 
-    def sample(self, travel: float, pairs: Sequence[Pair]) -> Hit | None:
-        """The first unintended overlap of ``pairs`` at ``travel``, the nearest pairs first."""
+    def sample(self, travel: float, pairs: Sequence[Pair], found: Outcome) -> Hit | None:
+        """The first unintended overlap of ``pairs`` at ``travel``, the nearest pairs first. Without one, the first
+        pair whose overlap is on a fit region's boundary is added to ``found``."""
         self.samples += 1
         pose = self.pose(travel)
         meeting = [each for each in pairs if pose.meet(each)]
+        edge = None
         for pair in collision.nearest_first(meeting, lambda each: self._mesh(each, pose)):
-            found = measure.overlap_components(pose.shape(pair.moving), pose.shape(pair.other))
-            loose = _loose(pair, pose, found)
+            components = measure.overlap_components(pose.shape(pair.moving), pose.shape(pair.other))
+            read = [(each, *_located(each, pair, pose)) for each in components]
+            loose = [each.volume_mm3 for each, where, _ in read if where == fit_region.OUTSIDE]
             if loose:
-                return Hit(travel, pair.moving, pair.other, sum(each.volume_mm3 for each in loose))
+                return Hit(travel, pair.moving, pair.other, sum(loose))
+            ident = next((ident for _, where, ident in read if where == fit_region.BOUNDARY), None)
+            if edge is None and ident is not None:
+                edge = Boundary(travel, pair.moving, pair.other, ident)
+        if edge is not None:
+            found.boundaries.append(edge)
         return None
 
     def _mesh(self, pair: Pair, pose: Pose) -> float:
@@ -458,7 +475,7 @@ class Side:
             found.gaps.extend(Gap(each.moving, each.other, start, end) for each in open_)
             return None
         middle = (start + end) / 2
-        hit = self.sample(middle, open_)
+        hit = self.sample(middle, open_, found)
         earlier = self.certify(start, middle, open_, found)
         if earlier is not None or hit is not None:
             return earlier or hit
@@ -468,11 +485,11 @@ class Side:
         """The sweep from nominal to the end: each first-step interval searched, then the sample at its end."""
         found = Outcome()
         stops = self.stops()
-        found.hit = self.sample(stops[0], self.pairs)
+        found.hit = self.sample(stops[0], self.pairs, found)
         for start, end in itertools.pairwise(stops):
             if found.hit is not None:
                 break
-            found.hit = self.certify(start, end, self.pairs, found) or self.sample(end, self.pairs)
+            found.hit = self.certify(start, end, self.pairs, found) or self.sample(end, self.pairs, found)
         return found
 
 
@@ -565,6 +582,10 @@ def _kinematics(request: Any, scene: Scene) -> Any:
         raise SweepError(str(failure)) from None
 
 
+def _edge_row(edge: Boundary) -> dict[str, Any]:
+    return {"pose": edge.pose, "a": edge.moving, "b": edge.other, "interface": edge.interface}
+
+
 def _gap_row(gap: Gap) -> dict[str, Any]:
     return {"a": gap.moving, "b": gap.other, "from": gap.start, "to": gap.end}
 
@@ -590,9 +611,18 @@ def _subject(side: Side, found: Outcome, left_out: list[dict[str, Any]]) -> dict
             "measured": found.certified,
             "collision": collided,
         }
-    if found.gaps:
-        gaps = sorted(found.gaps, key=lambda each: (each.start, each.moving, each.other))
-        rows = [_gap_row(each) for each in gaps[:MAX_UNBOUNDED]]
+    gaps = sorted(found.gaps, key=lambda each: (each.start, each.moving, each.other))
+    rows = [_gap_row(each) for each in gaps[:MAX_UNBOUNDED]]
+    if found.boundaries:
+        edges = sorted(found.boundaries, key=lambda each: each.pose)[:MAX_UNBOUNDED]
+        ambiguous = {
+            **record,
+            "status": "unknown",
+            "reason": FIT_BOUNDARY,
+            "boundary": [_edge_row(e) for e in edges],
+        }
+        return {**ambiguous, "unbounded": rows} if rows else ambiguous
+    if rows:
         return {**record, "status": "unknown", "reason": UNBOUNDED, "unbounded": rows}
     return {**record, "status": "pass", "measured": side.travel}
 

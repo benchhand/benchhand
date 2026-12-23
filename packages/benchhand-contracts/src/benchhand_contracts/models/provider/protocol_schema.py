@@ -502,6 +502,13 @@ class PartGeometry(ContractModel):
     source: Source
 
 
+class KernelInstancePath(RootModel[str]):
+    root: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+
+
 class ExportTreeLeaf(ContractModel):
     """
     One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path
@@ -1380,6 +1387,29 @@ class UnboundedItem(ContractModel):
     to: Annotated[float, Field(ge=0.0)]
 
 
+class BoundaryItem(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pose: Annotated[float, Field(ge=0.0)]
+    """
+    The travel, from `nominal`, of the sample
+    """
+    a: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The pair of occurrences that overlap, the moving one first
+    """
+    b: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    interface: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+
+
 class KernelSweepFixed(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -2151,6 +2181,39 @@ class KernelSweepUnknown(ContractModel):
     """
 
 
+class KernelSweepBoundary(ContractModel):
+    """
+    A side with no collision where an overlap at a sample reaches the face of a fit region, or comes within 1e-6 mm of it, the rounding of the kernel's bounds: it can't be told inside the region, so it is neither intended nor a collision, as `no_interference` reads it (design-v8.7 §2, `interference.fit_boundary`). No `measured` is set
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    side: KernelSweepSide
+    unit: KernelSweepUnit
+    deflection_mm: Annotated[float, Field(gt=0.0)]
+    samples: Annotated[int, Field(ge=1)]
+    """
+    The poses whose interference the kernel took, the halved ones included
+    """
+    left_out: Annotated[list[KernelSweepFit], Field(max_length=10000)]
+    status: Literal["unknown"]
+    reason: Literal["sweep.fit_boundary"]
+    boundary: Annotated[list[BoundaryItem], Field(max_length=64, min_length=1)]
+    """
+    The samples with an overlap on a fit region's boundary, nearest `nominal` first, at most 64: each sample's first pair, the pairs nearest first, and the first interface whose region the overlap is on the boundary of
+    """
+    unbounded: Annotated[list[UnboundedItem] | None, Field(max_length=64)] = None
+    """
+    Any intervals that no clearance bound covers as well, as `sweep.clearance_unbounded` lists them
+    """
+
+
 class InitializeResult(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -2279,12 +2342,7 @@ class Values6(ContractModel):
         populate_by_name=True,
     )
     subjects: Annotated[
-        list[
-            Annotated[
-                KernelSweepPass | KernelSweepFail | KernelSweepUnknown | KernelSweepFixed,
-                Field(discriminator="status"),
-            ]
-        ],
+        list[KernelSweepPass | KernelSweepFail | KernelSweepBoundary | KernelSweepUnknown | KernelSweepFixed],
         Field(max_length=10000),
     ]
 

@@ -106,6 +106,7 @@ export declare const validateKernelSweepUnit: ValidateFunction;
 export declare const validateKernelSweepPass: ValidateFunction;
 export declare const validateKernelSweepFail: ValidateFunction;
 export declare const validateKernelSweepUnknown: ValidateFunction;
+export declare const validateKernelSweepBoundary: ValidateFunction;
 export declare const validateKernelSweepFixed: ValidateFunction;
 export declare const validateKernelStepQueryOutput: ValidateFunction;
 export declare const validateKernelStepQueryValues: ValidateFunction;

@@ -382,6 +382,8 @@ def test_a_region_that_does_not_contain_the_joint_s_origin_leaves_nothing_out(ma
 def test_in_slider_sweep_the_low_side_passes_in_mm_and_the_high_side_fails_at_the_end_stop(
     make_world: Any,
 ) -> None:
+    """IF-001's region holds the carriage with 1 mm to spare along the rail, so the sleeve the carriage and the rail
+    overlap in lies inside it by more than the rounding of the kernel's bounds."""
     world = make_world()
 
     subjects = _sweep(world, _fixture_request(world, "slider-sweep"))
@@ -401,6 +403,34 @@ def test_in_slider_sweep_the_low_side_passes_in_mm_and_the_high_side_fails_at_th
         20 + FLOOR,
         "carriage",
         "end-stop",
+    )
+
+
+@pytest.mark.parametrize("beyond", [0.0, 5e-7])
+def test_an_overlap_that_reaches_a_fit_region_s_face_is_unknown_on_the_boundary_never_intended(
+    make_world: Any, beyond: float
+) -> None:
+    """The region of IF-001 ends at the carriage's own ends, x -10 and 10, or within the rounding of the kernel's
+    bounds past them, so the sleeve the carriage and the rail overlap in reaches its face at every sample (design-v8.7
+    §2, as ``no_interference`` reads it). The high side's collision with the end stop is still a fail."""
+    world = make_world()
+    request = _fixture_request(world, "slider-sweep")
+    edge = 10.0 + beyond
+    request["fits"][0]["a_region"] = {"min": [-edge, -5.5, -5.5], "max": [edge, 5.5, 5.5]}
+
+    subjects = _sweep(world, request)
+
+    low = subjects["j-001/low"]
+    assert (low["status"], low["reason"]) == ("unknown", "sweep.fit_boundary")
+    assert "measured" not in low
+    assert low["boundary"][0] == {"pose": 0.0, "a": "carriage", "b": "rail", "interface": "IF-001"}
+    assert len(low["boundary"]) == low["samples"]
+    assert [each["pose"] for each in low["boundary"]] == sorted(each["pose"] for each in low["boundary"])
+    high = subjects["j-001/high"]
+    assert (high["status"], high["collision"]["b"], high["collision"]["pose"]) == (
+        "fail",
+        "end-stop",
+        20 + FLOOR,
     )
 
 

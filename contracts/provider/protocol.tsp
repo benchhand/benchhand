@@ -1130,11 +1130,12 @@ model KernelJointSweepOutput {
   };
 }
 
-/** One side of a joint, or a fixed joint: `pass` when every interval from `nominal` to the range's end is certified clear, `fail` with `sweep.collision` at a pose with an unintended overlap, `unknown` with `sweep.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `not_applicable` with `fixed_joint` for a fixed joint */
+/** One side of a joint, or a fixed joint: `pass` when every interval from `nominal` to the range's end is certified clear, `fail` with `sweep.collision` at a pose with an unintended overlap, `unknown` with `sweep.fit_boundary` when, with no collision, an overlap at a sample reaches a fit region's face, `unknown` with `sweep.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `not_applicable` with `fixed_joint` for a fixed joint */
 @oneOf
 union KernelSweepSubject {
   KernelSweepPass,
   KernelSweepFail,
+  KernelSweepBoundary,
   KernelSweepUnknown,
   KernelSweepFixed,
 }
@@ -1211,6 +1212,42 @@ model KernelSweepUnknown {
   @minItems(1)
   @maxItems(64)
   unbounded: {
+    a: KernelInstancePath;
+    b: KernelInstancePath;
+
+    /** The interval's travel from `nominal` */
+    @minValue(0)
+    from: float64;
+
+    @minValue(0)
+    to: float64;
+  }[];
+}
+
+/** A side with no collision where an overlap at a sample reaches the face of a fit region, or comes within 1e-6 mm of it, the rounding of the kernel's bounds: it can't be told inside the region, so it is neither intended nor a collision, as `no_interference` reads it (design-v8.7 §2, `interference.fit_boundary`). No `measured` is set */
+model KernelSweepBoundary {
+  ...KernelSweepRun;
+  status: "unknown";
+  reason: "sweep.fit_boundary";
+
+  /** The samples with an overlap on a fit region's boundary, nearest `nominal` first, at most 64: each sample's first pair, the pairs nearest first, and the first interface whose region the overlap is on the boundary of */
+  @minItems(1)
+  @maxItems(64)
+  boundary: {
+    /** The travel, from `nominal`, of the sample */
+    @minValue(0)
+    pose: float64;
+
+    /** The pair of occurrences that overlap, the moving one first */
+    a: KernelInstancePath;
+
+    b: KernelInstancePath;
+    `interface`: KernelLabel;
+  }[];
+
+  /** Any intervals that no clearance bound covers as well, as `sweep.clearance_unbounded` lists them */
+  @maxItems(64)
+  unbounded?: {
     a: KernelInstancePath;
     b: KernelInstancePath;
 
@@ -3249,6 +3286,33 @@ union ErrorCodes {
     status: "unknown",
     reason: "sweep.clearance_unbounded",
     unbounded: #[#{ a: "moving", b: "stop-block", from: 59.984375, to: 60.0 }],
+  }
+);
+
+@@example(
+  KernelSweepBoundary,
+  #{
+    joint: "j-001",
+    side: "low",
+    unit: "mm",
+    deflection_mm: 0.05,
+    samples: 41,
+    left_out: #[
+      #{
+        id: "IF-001",
+        kind: "fit",
+        a: "carriage",
+        b: "rail",
+        a_region: #{ min: #[-10.0, -5.5, -5.5], max: #[10.0, 5.5, 5.5] },
+      }
+    ],
+    status: "unknown",
+    reason: "sweep.fit_boundary",
+    boundary: #[
+      #{ pose: 0.0, a: "carriage", b: "rail", `interface`: "IF-001" },
+      #{ pose: 0.5, a: "carriage", b: "rail", `interface`: "IF-001" },
+      #{ pose: 1.0, a: "carriage", b: "rail", `interface`: "IF-001" }
+    ],
   }
 );
 

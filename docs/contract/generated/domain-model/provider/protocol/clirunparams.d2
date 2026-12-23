@@ -1,6 +1,31 @@
 ...@../../classes
 direction: right
 
+"aggregate__provider_protocol__CliRunParams": {
+  class: aggregate
+  label: "CliRunParams"
+  "provider_protocol__CliRunInput": {
+    class: owned
+    label: "CliRunInput  «type»"
+    shape: sql_table
+    "command": "CliCommandName" { constraint: "req" }
+    "args": "string[]" { constraint: "req" }
+  }
+  "provider_protocol__CliRunParams": {
+    class: owned
+    label: "CliRunParams  «type»"
+    shape: sql_table
+    "projectRoot": "AbsPath" { constraint: "req" }
+    "outDir": "AbsPath" { constraint: "req" }
+    "input": "CliRunInput" { constraint: "req" }
+  }
+}
+"provider_protocol__CancelParams": {
+  class: owned
+  label: "CancelParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+}
 "provider_protocol__ProgressParams": {
   class: owned
   label: "ProgressParams  «type»"
@@ -61,7 +86,8 @@ direction: right
 "stub__provider_protocol__KernelSweepFit": {
   class: stub
   label: "KernelSweepFit"
-  link: "./kerneljointsweepoutput.svg"
+  link: "./kernelinterferenceinput.svg"
 }
 
 "provider_protocol__KernelSweepRun"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }
+"aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

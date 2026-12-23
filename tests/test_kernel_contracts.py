@@ -109,6 +109,7 @@ KERNEL_DEFINITIONS = (
     "KernelSweepRun",
     "KernelSweepPass",
     "KernelSweepFail",
+    "KernelSweepBoundary",
     "KernelSweepUnknown",
     "KernelSweepFixed",
     "KernelStepQueryOutput",

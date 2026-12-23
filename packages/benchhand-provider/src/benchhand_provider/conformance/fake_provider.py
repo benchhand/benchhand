@@ -216,6 +216,7 @@ NOT_SENT: dict[str, str] = {
     "KernelSweepRun": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
     "KernelSweepPass": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
     "KernelSweepFail": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
+    "KernelSweepBoundary": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
     "KernelSweepUnknown": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
     "KernelSweepFixed": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
     "KernelStepQueryOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
