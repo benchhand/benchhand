@@ -47,3 +47,15 @@ exclude = ["src/benchhand_sdk/describe.json"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src/benchhand_sdk", "hatch_build.py", "README.md", "LICENSE"]
+
+# deptry (`uv run --with deptry==0.25.1 deptry .` from this folder): each exception names why it is sound.
+[tool.deptry]
+known_first_party = ["benchhand_sdk"]
+# The hatch build hook runs under the build backend, which [build-system] requires.
+extend_exclude = ["hatch_build.py"]
+
+[tool.deptry.per_rule_ignores]
+DEP001 = [
+  "OCP",       # the kernel environment provides it; benchhand_sdk._occ loads it on first use and lists no dependency
+  "build123d", # the same: only a build123d kernel environment has it (threads.py)
+]

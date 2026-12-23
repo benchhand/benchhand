@@ -202,6 +202,62 @@ extraPaths = [
   "tools/ci",
 ]
 
+# deptry (`uv run --with deptry==0.25.1 deptry .`). Each workspace member carries its own [tool.deptry] and is checked
+# from its folder, so the root checks only what no member owns: tools/, the repository's dev tooling.
+[tool.deptry]
+extend_exclude = [
+  "packages",
+  "providers",
+  "reference",      # the prototype oracle, kept unedited
+  "research",       # spikes with their own toolchains
+  "\\.specify",     # Spec Kit, written by `specify init`
+  "site",
+  "ui",
+  "specs",
+  "tests/fixtures",
+  "tools/probe",    # a PEP 723 script that declares its own dependencies inline
+]
+# The tools' own packages, which tools import from each other through their search paths (pyright's extraPaths
+# above, pytest's pythonpath).
+known_first_party = [
+  "agent_fakes",
+  "decoded",
+  "file_symbols",
+  "graph_cycles",
+  "kernel_env",
+  "md_anchors",
+  "prototype_inventory",
+  "reference_map",
+  "release_eval",
+  "release_gate",
+  "wait_support",
+]
+
+[tool.deptry.per_rule_ignores]
+# tools/ runs only in the dev environment, so its imports of the dev group are sound.
+DEP004 = [
+  "datamodel_code_generator",
+  "hypothesis",
+  "hypothesis_jsonschema",
+  "jsonschema",
+  "pytest",
+  "tzdata",
+  "yaml",
+]
+# The workspace members (tool.uv.workspace), which the root installs, and the dependencies they declare.
+DEP003 = [
+  "benchhand",
+  "benchhand_contracts",
+  "benchhand_core",
+  "benchhand_provider",
+  "cel_expr_python",
+  "google",
+  "jsonschema_rs",
+  "mcp",
+  "pydantic",
+  "referencing",
+]
+
 [tool.vulture]
 # tests/fuzz holds the only callers of the fuzz harness in tools/eval/release_eval (spec 017).
 paths = ["packages", "tools", "tests/fuzz"]
@@ -215,6 +271,10 @@ exclude = [
   "*/tools/probe/*",
   # benchhand-sdk's hatch build hook: hatchling finds its class and calls its methods.
   "*/benchhand-sdk/hatch_build.py",
+  # The prototype's tests and fixtures, kept unedited as the behavioural oracle (AGENTS.md).
+  "*/reference/*",
+  # The synced uv environment: installed packages, not this repository's code.
+  "*/.venv/*",
 ]
 ignore_decorators = [
   "@pytest.fixture",  # called by pytest
@@ -298,6 +358,9 @@ ignore_names = [
   "RECHECK_MAX_FILE_BYTES",
   "RECHECK_MAX_READ_BYTES",
   "RECHECK_DEADLINE_S",
+  "bench_arch",                   # parametrized by tests/benchmarks/conftest.py to label each benchmark
+  "socket_enabled",               # pytest-socket's fixture, requested so a local stub server may listen
+  "private_state",                # a fixture the FreeCAD provider tests import so pytest finds it
 ]
 
 [tool.coverage.run]

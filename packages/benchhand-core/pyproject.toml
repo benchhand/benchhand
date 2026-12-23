@@ -36,3 +36,16 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/benchhand_core"]
+
+# deptry (`uv run --with deptry==0.25.1 deptry .` from this folder): each exception names why it is sound.
+[tool.deptry]
+known_first_party = ["benchhand_core"]
+
+[tool.deptry.per_rule_ignores]
+DEP002 = [
+  "benchhand-sdk", # read as data, not imported: sdk.describe loads its listing and version (kernel/tools.py)
+]
+DEP003 = [
+  "pydantic_core", # pydantic's own core, which pydantic pins to one exact version
+  "referencing",   # declared by benchhand-contracts, whose schemas the middleware resolves with it
+]
