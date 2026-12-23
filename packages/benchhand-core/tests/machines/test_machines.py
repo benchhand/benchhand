@@ -43,6 +43,7 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.slots import LIBRARY, read_slots
+from benchhand_core.storage.lock import hold_library_lock
 from git_support import lamp, plain_git, snapshot
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
@@ -483,3 +484,171 @@ def test_a_library_that_breaks_its_contract_gives_no_machine_and_is_never_writte
     assert set(_codes(listed)) == {"machine.library_invalid"}
     assert file.read_bytes() == b'[h2d]\nprocess = "fdm"\nnozzle_mm = [0.4]\n'
     assert read_library(world.library).entries == {}
+
+
+# --- review fixes: inline tables, a failed override, cross-field rules, diagnostics, recovery ---------------------
+
+INLINE_TOML = b"""# my printers
+[h2d]
+process = "fdm"
+build_volume_mm = [325, 320, 325]
+nozzle_mm = [0.4]
+hotend_max_c = 350
+calibrated = { min_feature_mm = 0.45 }  # measured
+"""
+
+
+def test_machine_edit_of_an_inline_calibrated_table_keeps_its_other_fields(world: World) -> None:
+    file = _with_library(world, INLINE_TOML)
+
+    result = world.call("machine.edit", {"id": "h2d", "fields": {"calibrated": {"hole_offset_mm": 0.15}}})
+
+    assert result["status"] == "ok", result
+    assert result["payload"]["changed"] == ["calibrated.hole_offset_mm"]
+    calibrated = {"min_feature_mm": 0.45, "hole_offset_mm": 0.15}
+    assert result["payload"]["machine"]["calibrated"] == calibrated
+    assert read_library(world.library).entries["h2d"]["calibrated"] == calibrated
+    assert file.read_text().startswith("# my printers\n")
+    assert "# measured" in file.read_text()
+
+
+TYPO_OVERRIDE = "[h2d]\nbed_max_c = 90\n\n[mk4]\nnozle_mm = [0.4]\n"
+
+
+def test_an_override_file_that_fails_to_load_resolves_no_machine(world: World, tmp_path: Path) -> None:
+    _with_library(world)
+    _project(world, tmp_path, override=TYPO_OVERRIDE)
+
+    listed = world.call("machine.list", {})
+    shown = world.call("machine.show", {})
+    by_id = world.call("machine.show", {"id": "h2d"})
+
+    assert listed["status"] == "ok", listed
+    assert listed["payload"]["in_use"] == [{"process": "fdm", "id": "h2d", "resolved": False}]
+    assert any(finding.get("path") == "machines.toml" for finding in listed["findings"])
+    for answer in (shown, by_id):
+        assert answer["status"] == "error", answer
+        assert "payload" not in answer
+        assert any(finding.get("path") == "machines.toml" for finding in answer["findings"])
+
+
+@pytest.mark.parametrize(
+    ("extra", "code"),
+    [
+        ({"layer_max_mm": 0.5}, "machine.layer_range"),
+        ({"layer_min_mm": 0.3, "layer_max_mm": 0.2}, "machine.layer_range"),
+        ({"layer_min_mm": 0.2, "layer_max_mm": 0.2}, "machine.layer_range"),
+        ({"hotends": 2, "material_slots": 1}, "machine.material_slots"),
+    ],
+)
+def test_machine_new_writes_nothing_for_a_machine_that_breaks_a_sanity_rule(
+    world: World, extra: dict[str, Any], code: str
+) -> None:
+    result = world.call("machine.new", {"process": "fdm", "id": "h2d", "fields": dict(H2D, **extra)})
+
+    assert result["status"] == "error", result
+    assert _codes(result) == [code]
+    assert not (world.library / "machines.toml").exists()
+
+
+def test_a_machine_at_the_edges_of_the_sanity_rules_is_written(world: World) -> None:
+    fields = dict(H2D, layer_min_mm=0.08, layer_max_mm=0.32, hotends=2, material_slots=2)
+
+    result = world.call("machine.new", {"process": "fdm", "id": "h2d", "fields": fields})
+
+    assert result["status"] == "ok", result
+
+
+def test_an_override_that_breaks_a_sanity_rule_on_the_merged_machine_resolves_nothing() -> None:
+    library = dict(H2D, process="fdm", layer_max_mm=0.28, hotends=2, material_slots=4)
+
+    thin = resolve("h2d", library, {"nozzle_mm": [0.2]})
+    short = resolve("h2d", library, {"material_slots": 1})
+
+    assert isinstance(thin, tuple) and [finding.code for finding in thin] == ["machine.layer_range"]
+    assert isinstance(short, tuple) and [finding.code for finding in short] == ["machine.material_slots"]
+
+
+def test_library_findings_name_no_host_path_and_no_rejected_value(world: World) -> None:
+    _with_library(world, H2D_TOML.replace(b"hotend_max_c = 350", b"hotend_max_c = 9876"))
+
+    listed = world.call("machine.list", {})
+
+    assert listed["status"] == "error"
+    assert _codes(listed) == ["machine.library_invalid"]
+    assert [finding["host_path"] for finding in listed["findings"]] == ["machines.toml"]
+    text = json.dumps(listed)
+    assert "9876" not in text
+    assert str(world.home) not in text
+
+
+def test_a_held_library_lock_is_storage_busy_naming_no_host_path(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_library(world)
+    monkeypatch.setattr("benchhand_core.storage.lock.LOCK_WAIT_SECONDS", 0.05)
+
+    with hold_library_lock(world.library):
+        result = world.call("machine.edit", {"id": "h2d", "fields": {"bed_max_c": 110}})
+
+    assert result["status"] == "error"
+    assert [(finding["code"], finding.get("host_path")) for finding in result["findings"]] == [
+        ("storage.busy", "machines.lock")
+    ]
+    assert str(world.home) not in json.dumps(result)
+
+
+def test_a_read_that_finds_the_library_displaced_after_its_check_settles_the_plan_first(world: World) -> None:
+    file = _with_library(world)
+
+    def killed(point: str) -> None:
+        if point == "displaced":
+            raise RuntimeError("the process died here")
+
+    def writer_between(point: str) -> None:
+        if point == "library.checked":  # a writer starts after the read's check and is killed displaced
+            with fault_hook(killed):
+                world.call("machine.edit", {"id": "h2d", "fields": {"bed_max_c": 110}})
+
+    with fault_hook(writer_between):
+        listed = world.call("machine.list", {})
+
+    assert listed["status"] == "ok", listed
+    assert [entry["id"] for entry in listed["payload"]["library"]] == ["h2d"]
+    assert file.read_bytes() == H2D_TOML
+
+
+def test_a_write_that_recovers_a_plan_reports_where_the_recovered_bytes_went(world: World) -> None:
+    file = _with_library(world)
+
+    def killed(point: str) -> None:
+        if point == "displaced":
+            raise RuntimeError("the process died here")
+
+    with fault_hook(killed):
+        world.call("machine.edit", {"id": "h2d", "fields": {"bed_max_c": 110}})
+    file.write_bytes(EDITOR_TOML)  # an editor saves while the plan waits
+
+    result = world.call("machine.edit", {"id": "h2d", "fields": {"bed_max_c": 105}})
+
+    assert result["status"] == "ok", result
+    assert _codes(result) == ["write.conflict"]
+    assert result["findings"][0]["severity"] == "warning"
+    assert file.read_text() == EDITOR_TOML.decode().replace("bed_max_c = 120", "bed_max_c = 105")
+
+
+def test_a_selected_machine_in_neither_source_gets_the_next_action_machine_new_with_its_id(
+    world: World, tmp_path: Path
+) -> None:
+    _project(world, tmp_path)  # [machines] fdm = "h2d", and no library
+
+    listed = world.call("machine.list", {})
+    shown = world.call("machine.show", {})
+
+    assert listed["payload"]["in_use"] == [{"process": "fdm", "id": "h2d", "resolved": False}]
+    assert _codes(listed) == ["machine.not_found"]
+    expected = [("machine.new", {"process": "fdm", "id": "h2d"})]
+    assert [(action["tool"], action["arguments"]) for action in listed["next_actions"]] == expected
+    assert shown["status"] == "refused", shown
+    assert _codes(shown) == ["machine.not_found"]
+    assert [(action["tool"], action["arguments"]) for action in shown["next_actions"]] == expected

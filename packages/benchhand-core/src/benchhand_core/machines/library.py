@@ -28,6 +28,7 @@ from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.config.lines import MAX_DEPTH, depth_over, parse_error_position
+from benchhand_core.project.faults import fault_point
 from benchhand_core.project.onepath import (
     OnePathResult,
     OnePathWrite,
@@ -40,7 +41,7 @@ from benchhand_core.project.read import TOML_CAP_BYTES
 from benchhand_core.project.slots import LIBRARY
 from benchhand_core.record.errors import described
 from benchhand_core.storage.inside import read_regular
-from benchhand_core.storage.lock import hold_library_lock
+from benchhand_core.storage.lock import BUSY, LIBRARY_LOCK, LOCK_WAIT_SECONDS, hold_library_lock
 
 __all__ = [
     "LIBRARY_FILE",
@@ -48,6 +49,7 @@ __all__ = [
     "LIBRARY_SCHEMA",
     "LIBRARY_UNREADABLE",
     "Library",
+    "busy_finding",
     "contract_findings",
     "judge_library",
     "library_dir",
@@ -88,22 +90,28 @@ def library_dir(environ: Mapping[str, str], home: Path | None) -> Path | None:
     return None if home is None else home / ".config" / APP_FOLDER
 
 
-def _finding(directory: Path, code: str, message: str, *, severity: Severity = Severity.error) -> Finding:
+def _finding(code: str, message: str, *, severity: Severity = Severity.error) -> Finding:
+    """A finding on the library file, named relative to the library folder: a host's own path never leaves the
+    process."""
     return Finding(
-        code=code,
-        severity=severity,
-        host_path=str(directory / LIBRARY_FILE),
-        subject="machine library",
-        message=message,
+        code=code, severity=severity, host_path=LIBRARY_FILE, subject="machine library", message=message
     )
 
 
-def contract_findings(
-    directory: Path, document: Mapping[str, Any], *, schema: str = LIBRARY_SCHEMA
-) -> tuple[Finding, ...]:
-    """Each way ``document`` breaks the library contract, one finding with the JSON pointer in its message."""
+def busy_finding() -> Finding:
+    """``storage.busy``: another step held the library lock past the bound. It names the lock file relative to the
+    library folder."""
+    message = f"another benchhand step held the machine library lock for {LOCK_WAIT_SECONDS:g} s; try again"
+    return Finding(
+        code=BUSY, severity=Severity.error, host_path=LIBRARY_LOCK, subject="machine library", message=message
+    )
+
+
+def contract_findings(document: Mapping[str, Any], *, schema: str = LIBRARY_SCHEMA) -> tuple[Finding, ...]:
+    """Each way ``document`` breaks the library contract, one finding with the JSON pointer and the rule in its
+    message, and never the rejected value."""
     return tuple(
-        _finding(directory, LIBRARY_INVALID, f"{each.pointer or '/'}: {described(each)}")
+        _finding(LIBRARY_INVALID, f"{each.pointer or '/'}: {described(each, quoted=False)}")
         for each in violations(schema, dict(document))
     )
 
@@ -118,7 +126,7 @@ def read_library(directory: Path) -> Library:
         message = (
             f"the machine library can't be read ({type(refusal).__name__}), so no machine is taken from it"
         )
-        return Library(directory, None, {}, (_finding(directory, LIBRARY_UNREADABLE, message),))
+        return Library(directory, None, {}, (_finding(LIBRARY_UNREADABLE, message),))
     return judge_library(directory, raw)
 
 
@@ -130,23 +138,31 @@ def judge_library(directory: Path, raw: bytes) -> Library:
         position = parse_error_position(refusal, raw.decode(errors="replace"))
         where = "" if position[0] is None else f" at line {position[0]}"
         message = f"the machine library isn't valid TOML{where}, so no machine is taken from it"
-        return Library(directory, raw, {}, (_finding(directory, LIBRARY_INVALID, message),))
+        return Library(directory, raw, {}, (_finding(LIBRARY_INVALID, message),))
     if depth_over(document, MAX_DEPTH) > MAX_DEPTH:
         message = "the machine library nests tables deeper than it allows, so no machine is taken from it"
-        return Library(directory, raw, {}, (_finding(directory, LIBRARY_INVALID, message),))
-    found = contract_findings(directory, document)
+        return Library(directory, raw, {}, (_finding(LIBRARY_INVALID, message),))
+    found = contract_findings(document)
     return Library(directory, raw, {} if found else document, found)
 
 
 def open_library(directory: Path, *, held: bool = False) -> Library:
     """:func:`read_library`, after recovering a write that a kill left: under the library lock, each ``plan.json``
     is rolled back or finished, and its warnings (``write.recovered``, ``write.conflict``) come with the
-    library. Nothing is written, and no lock taken, when no plan is pending. ``held`` says the caller already holds
-    the library lock, which a second take would wait on."""
-    if not pending_paths(directory, LIBRARY):
-        return read_library(directory)
+    library. ``held`` says the caller already holds the library lock, which a second take would wait on.
+
+    Without the lock, a read that finds no file after it found no plan may have met a writer that started in
+    between and displaced the file: when the lock file exists, so a writer has run, the read takes the lock, which
+    waits for that writer, settles any plan, and reads again. Nothing is written, and no lock taken, when no plan
+    is pending and the file is there. A lock held past the bound raises
+    :class:`~benchhand_core.storage.lock.StorageBusyError`."""
     if held:
-        return _recovered(directory)
+        return _recovered(directory) if pending_paths(directory, LIBRARY) else read_library(directory)
+    if not pending_paths(directory, LIBRARY):
+        fault_point("library.checked")
+        library = read_library(directory)
+        if library.raw is not None or library.findings or not (directory / LIBRARY_LOCK).exists():
+            return library
     with hold_library_lock(directory):
         return _recovered(directory)
 

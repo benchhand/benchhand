@@ -13,7 +13,9 @@ build.
 :func:`merge` gives the merged values and the source of each field, ``library`` or ``project``, keyed by the field's
 name, or ``calibrated.<field>`` for a field of a table. The merged machine is judged against the machine contract as
 a whole, so an override that leaves it incomplete or breaks a rule across fields, such as ``chamber_max_c`` without
-``heated_chamber``, is ``machine.invalid`` naming the field, and nothing is resolved."""
+``heated_chamber``, is ``machine.invalid`` naming the field, and nothing is resolved. The sanity rules the contract
+can't state, such as a ``layer_max_mm`` the largest nozzle can't print, are judged after it
+(:mod:`~benchhand_core.machines.rules`)."""
 
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.process.fdm_schema import FdmMachine
 from pydantic import ValidationError
 
+from benchhand_core.machines.rules import rule_findings
 from benchhand_core.record.errors import described
 
 __all__ = [
@@ -111,7 +114,7 @@ def invalid_findings(machine_id: str, values: Mapping[str, Any], path: str) -> t
             code=INVALID,
             severity=Severity.error,
             subject=f"machine {machine_id}",
-            message=f"{path}: {_field(each.pointer, each.missing)}: {described(each)}",
+            message=f"{path}: {_field(each.pointer, each.missing)}: {described(each, quoted=False)}",
         )
         for each in found
     )
@@ -140,7 +143,9 @@ def resolve(
             ),
         )
     values, sources = merge(library, project)
-    found = invalid_findings(machine_id, values, "the merged machine")
+    found = invalid_findings(machine_id, values, "the merged machine") or rule_findings(
+        machine_id, values, "the merged machine"
+    )
     if found:
         return found
     try:

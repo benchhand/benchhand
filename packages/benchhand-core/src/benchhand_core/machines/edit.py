@@ -19,14 +19,17 @@ from typing import Any
 import tomlkit
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
-from tomlkit.items import Table
+from tomlkit.items import InlineTable, Table
 
 from benchhand_core.machines.library import Library, judge_library
 from benchhand_core.machines.resolve import NOT_FOUND
+from benchhand_core.machines.rules import rule_findings
 
 __all__ = ["EXISTS", "Planned", "plan_edit", "plan_new"]
 
 EXISTS = "machine.exists"
+TABLES = (Table, InlineTable)
+"""The two ways TOML writes a table: ``[h2d.calibrated]`` and ``calibrated = { ... }``."""
 
 
 @dataclass(frozen=True)
@@ -57,7 +60,10 @@ def _judged(
     judged = judge_library(library.directory, goal)
     if not judged.usable:
         return Planned(findings=judged.findings)
-    return Planned(goal=goal, values=judged.entries[machine_id], changed=changed)
+    values = judged.entries[machine_id]
+    if broken := rule_findings(machine_id, values, "the machine"):
+        return Planned(findings=broken)
+    return Planned(goal=goal, values=values, changed=changed)
 
 
 def plan_new(library: Library, machine_id: str, process: str, fields: Mapping[str, Any]) -> Planned:
@@ -76,21 +82,22 @@ def plan_new(library: Library, machine_id: str, process: str, fields: Mapping[st
 
 def plan_edit(library: Library, machine_id: str, fields: Mapping[str, Any]) -> Planned:
     """The library's text with ``fields`` set on machine ``machine_id``: a field the edit names takes its value, and
-    a table, such as ``calibrated``, is set field by field."""
+    a table, such as ``calibrated``, is set field by field, whether the file writes it as a ``[h2d.calibrated]``
+    table or an inline ``calibrated = { ... }``."""
     if machine_id not in library.entries:
         return _stop(NOT_FOUND, f"the machine library holds no machine {machine_id}", machine_id)
     document = _document(library)
     table = document[machine_id]
-    assert isinstance(table, Table)  # the library contract makes each machine a table
+    assert isinstance(table, TABLES)  # the library contract makes each machine a table
     changed = _set(table, fields, "")
     return _judged(library, document, machine_id, tuple(changed))
 
 
-def _set(table: Table, fields: Mapping[str, Any], prefix: str) -> list[str]:
+def _set(table: Table | InlineTable, fields: Mapping[str, Any], prefix: str) -> list[str]:
     changed: list[str] = []
     for key, value in fields.items():
         held = table.get(key)
-        if isinstance(value, dict) and isinstance(held, Table):
+        if isinstance(value, dict) and isinstance(held, TABLES):
             changed.extend(_set(held, value, f"{prefix}{key}."))
         else:
             table[key] = value

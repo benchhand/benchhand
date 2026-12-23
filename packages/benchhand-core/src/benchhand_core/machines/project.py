@@ -6,9 +6,11 @@
 bead bhn-gp6tx.6).
 
 :func:`load_machine_view` reads only ``benchhand.toml``'s ``[machines]`` table, ``machines.toml`` and the processes
-of the made parts, so a bad file elsewhere in the project never hides a machine. A file that is absent is empty, and
-one that is invalid is a finding with nothing taken from it. :func:`resolve_in_use` resolves the machine a process
-uses, or says the project has none: ``machine.missing`` with the next action ``machine.new``."""
+of the made parts, so a bad file elsewhere in the project never hides a machine. A ``machines.toml`` that is absent
+holds no overrides. One that can't be read or breaks its contract is a finding, and the view says so: an override
+it holds, such as a lower bed limit, is unknown, so no machine resolves from the library alone while it stands.
+:func:`resolve_in_use` resolves the machine a process uses, or says the project has none: ``machine.missing`` with
+the next action ``machine.new``."""
 
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from benchhand_core.machines.library import Library
 from benchhand_core.machines.resolve import MISSING, ResolvedMachine, resolve
 from benchhand_core.project.checks.loaded import load_project
 
-__all__ = ["MachineView", "load_machine_view", "missing_machine", "resolve_in_use"]
+__all__ = ["MachineView", "load_machine_view", "missing_machine", "resolve_id", "resolve_in_use"]
 
 RECORD_MISSING = "record.missing"
 PROCESSES = ("fdm",)
@@ -34,12 +36,14 @@ PROCESSES = ("fdm",)
 class MachineView:
     """The project's machine facts: ``picked`` is ``[machines]`` (process to machine id), ``overrides`` the
     entries of ``machines.toml`` by id, ``needed`` the processes of its made parts that have a machine kind, and
-    ``findings`` what stops a file from being read."""
+    ``findings`` what stops a file from being read. ``overrides_failed`` says ``machines.toml`` exists and failed to
+    load, so its overrides are unknown."""
 
     picked: dict[str, str] = field(default_factory=dict)
     overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
     needed: tuple[str, ...] = ()
     findings: tuple[Finding, ...] = ()
+    overrides_failed: bool = False
 
 
 def load_machine_view(root: Path) -> MachineView:
@@ -48,13 +52,15 @@ def load_machine_view(root: Path) -> MachineView:
     found: list[Finding] = list(loaded.settings.findings)
     picked = dict(loaded.settings.model.machines or {}) if loaded.settings.model is not None else {}
     overrides: dict[str, dict[str, Any]] = {}
+    failed = False
     if loaded.machines.model is not None:
         overrides = dict(loaded.machines.document or {})
     elif not _absent(loaded.machines.findings):
         found.extend(loaded.machines.findings)
+        failed = True
     processes = {each.model.process for each in loaded.parts.values() if each.model is not None}
     needed = tuple(process for process in PROCESSES if process in processes)
-    return MachineView(picked, overrides, needed, tuple(found))
+    return MachineView(picked, overrides, needed, tuple(found), failed)
 
 
 def _absent(findings: tuple[Finding, ...]) -> bool:
@@ -78,4 +84,13 @@ def resolve_in_use(
     machine_id = view.picked.get(process)
     if machine_id is None:
         return (missing_machine(process),)
+    return resolve_id(view, library, machine_id)
+
+
+def resolve_id(view: MachineView, library: Library, machine_id: str) -> ResolvedMachine | tuple[Finding, ...]:
+    """The machine ``machine_id`` as the project resolves it, or the findings that say why it doesn't: the view's
+    own findings when ``machines.toml`` failed to load, since an override it holds is unknown, else the
+    resolver's."""
+    if view.overrides_failed:
+        return view.findings
     return resolve(machine_id, library.entries.get(machine_id), view.overrides.get(machine_id))

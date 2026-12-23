@@ -54,7 +54,7 @@ const machineEditTool: Tool.Descriptor.ToolDescriptor = #{
 const machineListTool: Tool.Descriptor.ToolDescriptor = #{
   name: "machine.list",
   title: "List the machines",
-  description: "Lists the machines of the user's library and the entries of the open project's machines.toml, the machine each process of the project uses, and the machines with no calibrated values. A project with no machine for the process of its made parts gets machine.missing and the next action machine.new. Changes nothing.",
+  description: "Lists the machines of the user's library and the entries of the open project's machines.toml, the machine each process of the project uses, and the machines with no calibrated values. A project with no machine for the process of its made parts gets machine.missing and the next action machine.new, and a machine it names that neither source holds gets machine.not_found and machine.new with that id. While the project's machines.toml fails to load, no machine in use resolves. Changes nothing.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -71,7 +71,7 @@ const machineListTool: Tool.Descriptor.ToolDescriptor = #{
 const machineShowTool: Tool.Descriptor.ToolDescriptor = #{
   name: "machine.show",
   title: "Show a machine",
-  description: "Shows a machine as the open project resolves it: the library entry with the project's overrides merged field by field, and where each field came from. Without an id it shows the machine the project uses for the process, fdm by default, and refuses with machine.missing and the next action machine.new when the project has none. Changes nothing.",
+  description: "Shows a machine as the open project resolves it: the library entry with the project's overrides merged field by field, and where each field came from. Without an id it shows the machine the project uses for the process, fdm by default, and refuses with machine.missing and the next action machine.new when the project has none, or with machine.not_found and machine.new with the id when neither source holds it. Gives no machine while the project's machines.toml fails to load. Changes nothing.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
