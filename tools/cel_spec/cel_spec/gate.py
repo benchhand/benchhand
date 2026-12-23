@@ -40,19 +40,24 @@ def equal(want: dict[str, Any], got: dict[str, Any]) -> bool:
     (wkind, wval), (gkind, gval) = next(iter(want.items())), next(iter(got.items()))
     if wkind != gkind:
         return False
-    if wkind in ("int64Value", "uint64Value"):
-        return int(wval) == int(gval)
-    if wkind == "doubleValue":
-        w, g = number(wval), number(gval)
-        return (math.isnan(w) and math.isnan(g)) or w == g
-    if wkind == "bytesValue":
-        return base64.b64decode(wval or "") == base64.b64decode(gval or "")
     if wkind == "listValue":
         ws, gs = (wval or {}).get("values", []), (gval or {}).get("values", [])
         return len(ws) == len(gs) and all(equal(w, g) for w, g in zip(ws, gs, strict=True))
     if wkind == "mapValue":
         return _maps_equal((wval or {}).get("entries", []), (gval or {}).get("entries", []))
-    return wval == gval
+    return _scalars_equal(wkind, wval, gval)
+
+
+def _scalars_equal(kind: str, want: Any, got: Any) -> bool:
+    """Whether two values of a scalar kind are equal: integers by value, doubles with NaN equal to NaN, bytes decoded."""
+    if kind in ("int64Value", "uint64Value"):
+        return int(want) == int(got)
+    if kind == "doubleValue":
+        w, g = number(want), number(got)
+        return (math.isnan(w) and math.isnan(g)) or w == g
+    if kind == "bytesValue":
+        return base64.b64decode(want or "") == base64.b64decode(got or "")
+    return want == got
 
 
 def _maps_equal(want: list[dict[str, Any]], got: list[dict[str, Any]]) -> bool:

@@ -107,11 +107,14 @@ def _strict_refs(node: Any, scope: Scope, strict: bool = False) -> Iterator[str]
     if isinstance(node, list):
         for item in node:
             yield from _strict_refs(item, scope, strict)
-        return
-    if not isinstance(node, dict):
-        return
-    if strict and isinstance(node.get("$ref"), str):
-        yield node["$ref"]
+    elif isinstance(node, dict):
+        if strict and isinstance(node.get("$ref"), str):
+            yield node["$ref"]
+        yield from _keyword_strict_refs(node, scope, strict)
+
+
+def _keyword_strict_refs(node: dict[str, Any], scope: Scope, strict: bool) -> Iterator[str]:
+    """The strict ``$ref``s below each schema keyword of ``node``, which maps of schemas treat by their schemas."""
     for key, value in node.items():
         if key in DATA_KEYWORDS or key in ANNOTATIONS:
             continue

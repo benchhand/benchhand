@@ -92,6 +92,14 @@ def test_the_audit_check_names_an_entry_whose_fields_differ_from_its_call(tmp_pa
     ]
 
 
+def test_the_audit_check_names_a_line_that_is_not_json_apart_from_one_that_is_not_an_object() -> None:
+    count = "1 audit lines for 0 calls, or the call ids differ"
+
+    assert audit_problems(["{"], {}, []) == ["an audit line is not JSON", count]
+    assert audit_problems(["null"], {}, []) == ["an audit line is not a JSON object", count]
+    assert audit_problems(["[1]"], {}, []) == ["an audit line is not a JSON object", count]
+
+
 def test_an_out_folder_inside_the_record_copy_or_holding_files_is_refused(tmp_path: Path) -> None:
     project = make_record_copy(tmp_path)
     with pytest.raises(SystemExit, match="inside the record copy"):

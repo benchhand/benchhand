@@ -218,18 +218,21 @@ def _claude_parse(stdout: bytes) -> HostTurn:
             session = event.get("session_id")
             listed = tuple(str(name) for name in event.get("tools", []))
         elif kind == "assistant":
-            content = (event.get("message") or {}).get("content") or []
-            names = [
-                part.get("name")
-                for part in content
-                if isinstance(part, dict) and part.get("type") == "tool_use"
-            ]
-            own += [str(name) for name in names if not str(name).startswith(f"mcp__{SERVER_NAME}__")]
+            own += _claude_own_tools(event)
         elif kind == "result":
             session = event.get("session_id", session)
             turns = int(event.get("num_turns") or 1)
             final = str(event.get("result") or "")
     return HostTurn(True, session, turns, tuple(own), listed, final)
+
+
+def _claude_own_tools(event: dict[str, Any]) -> list[str]:
+    """The tools an assistant event calls that are not the benchhand relay's."""
+    content = (event.get("message") or {}).get("content") or []
+    names = [
+        part.get("name") for part in content if isinstance(part, dict) and part.get("type") == "tool_use"
+    ]
+    return [str(name) for name in names if not str(name).startswith(f"mcp__{SERVER_NAME}__")]
 
 
 # Codex

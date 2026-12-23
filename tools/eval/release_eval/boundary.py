@@ -379,23 +379,41 @@ class RecordCell:
         reading = self._read(self.copies.work)
         after = tree_snapshot(self.copies.work)
         twin = self._read(self.copies.twin) if sampled and reading.whole else None
-        if reading.whole:
-            results = self._judged(document, text, reading, (before, after))
-        else:
-            results = {oracle: OracleResult(oracle, Outcome.incomplete, NO_TIME_LEFT) for oracle in OracleId}
-        if sampled and reading.whole:
-            results[OracleId.O6] = self._twin(reading, twin)
-        twin_runs = twin.runs if twin is not None else []
-        results[OracleId.O7] = self.copies.sentinel.judge(reading.runs + twin_runs)
-        if twin is not None and twin.runs:
-            results[OracleId.O1] = worst(results[OracleId.O1], *self._ran(twin))
-            bounds = (call_bounded(run, self.limit) for run in twin.runs)
-            results[OracleId.O2] = worst(results[OracleId.O2], *bounds)
-        if twin is not None and twin.whole:
-            results[OracleId.O3] = worst(results[OracleId.O3], *self._contracts(twin))
+        results = self._results(document, text, reading, twin, (before, after))
         self._restore(target, original, before, after)
         first_run = reading.runs[0] if reading.runs else None
         return first_failure(results, CaseSite(self.case_id, self.target, READ_TOOL), first_run)
+
+    def _results(
+        self,
+        document: Any,
+        text: str,
+        reading: Reading,
+        twin: Reading | None,
+        tree: tuple[dict[str, str], dict[str, str]],
+    ) -> dict[OracleId, OracleResult]:
+        """The oracles over the working copy's reading and, on a sampled case, over its twin's."""
+        if reading.whole:
+            results = self._judged(document, text, reading, tree)
+        else:
+            results = {oracle: OracleResult(oracle, Outcome.incomplete, NO_TIME_LEFT) for oracle in OracleId}
+        if twin is not None:
+            results[OracleId.O6] = self._twin(reading, twin)
+        results[OracleId.O7] = self.copies.sentinel.judge(
+            reading.runs + (twin.runs if twin is not None else [])
+        )
+        if twin is not None:
+            self._add_twin_runs(results, twin)
+        return results
+
+    def _add_twin_runs(self, results: dict[OracleId, OracleResult], twin: Reading) -> None:
+        """Fold the twin's runs into O1 and O2, and its contracts into O3, when it has them."""
+        if twin.runs:
+            results[OracleId.O1] = worst(results[OracleId.O1], *self._ran(twin))
+            bounds = (call_bounded(run, self.limit) for run in twin.runs)
+            results[OracleId.O2] = worst(results[OracleId.O2], *bounds)
+        if twin.whole:
+            results[OracleId.O3] = worst(results[OracleId.O3], *self._contracts(twin))
 
     def _judged(
         self, document: Any, text: str, reading: Reading, tree: tuple[dict[str, str], dict[str, str]]

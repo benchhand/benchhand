@@ -15,7 +15,7 @@ is the entry that has the mandatory switches, and an entry without them is wrong
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -57,29 +57,38 @@ def runnable_scripts(inventory: dict[str, Any]) -> dict[str, Script]:
 
 
 def _script(file: dict[str, Any]) -> Script:
-    commands = {
-        command["command"]: frozenset(
-            flag for option in command["options"] if option["kind"] == "option" for flag in option["flags"]
-        )
-        for command in file["commands"]
-    } or {"": frozenset()}
+    commands = {command["command"]: _flags(command, lambda _: True) for command in file["commands"]} or {
+        "": frozenset()
+    }
     mandatory = {
-        command["command"]: frozenset(
-            flag
-            for option in command["options"]
-            if option["kind"] == "option"
-            and option.get("required")
-            and "store_true" in str(option.get("action"))
-            for flag in option["flags"]
+        command["command"]: _flags(
+            command, lambda option: bool(option.get("required")) and _is_store_true(option)
         )
         for command in file["commands"]
     }
-    leaves = frozenset(
+    return Script(commands, mandatory, _leaves(commands))
+
+
+def _is_store_true(option: dict[str, Any]) -> bool:
+    return "store_true" in str(option.get("action"))
+
+
+def _flags(command: dict[str, Any], wanted: Callable[[dict[str, Any]], bool]) -> frozenset[str]:
+    """The flags of the options of a command that are of kind `option` and that `wanted` accepts."""
+    return frozenset(
+        flag
+        for option in command["options"]
+        if option["kind"] == "option" and wanted(option)
+        for flag in option["flags"]
+    )
+
+
+def _leaves(commands: dict[str, frozenset[str]]) -> frozenset[str]:
+    return frozenset(
         path
         for path in commands
         if not any(other != path and other.startswith(f"{path} " if path else "") for other in commands)
     )
-    return Script(commands, mandatory, leaves)
 
 
 def check_prototype_commands(catalogue: Catalogue, inventory: dict[str, Any]) -> list[str]:

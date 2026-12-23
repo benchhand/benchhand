@@ -459,6 +459,17 @@ def _named_properties(node: Any) -> Iterator[str]:
         return
     yield from node.get("properties", {}) if isinstance(node.get("properties"), dict) else ()
     yield from (name for name in node.get("required", ()) if isinstance(name, str))
+    yield from _dependent_names(node)
+    for key in _SUBSCHEMAS:
+        yield from _named_properties(node.get(key))
+    for key in _SUBSCHEMA_LISTS:
+        branches = node.get(key)
+        for branch in branches if isinstance(branches, list) else ():
+            yield from _named_properties(branch)
+
+
+def _dependent_names(node: dict[str, Any]) -> Iterator[str]:
+    """The names a ``dependentRequired`` or ``dependentSchemas`` map holds, as its keys, its lists and its schemas."""
     for key in ("dependentRequired", "dependentSchemas"):
         mapping = node.get(key)
         if isinstance(mapping, dict):
@@ -468,12 +479,6 @@ def _named_properties(node: Any) -> Iterator[str]:
                     (name for name in value if isinstance(name, str)) if isinstance(value, list) else ()
                 )
                 yield from _named_properties(value)
-    for key in _SUBSCHEMAS:
-        yield from _named_properties(node.get(key))
-    for key in _SUBSCHEMA_LISTS:
-        branches = node.get(key)
-        for branch in branches if isinstance(branches, list) else ():
-            yield from _named_properties(branch)
 
 
 def _string_type(node: dict[str, Any], where: _Where) -> str:

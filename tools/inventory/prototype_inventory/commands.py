@@ -442,16 +442,28 @@ def _click_option(call: ast.Call, doc: str) -> OptionRecord:
     }
     if _is_true(keywords.get("required")):
         record["required"] = True
+    _add_click_keys(record, keywords)
+    _add_destination(record, keywords, strings, is_argument)
+    return record
+
+
+def _add_click_keys(record: OptionRecord, keywords: dict[str, ast.expr]) -> None:
+    """The keywords of `_CLICK_KEYS` as written, and the choices of a `click.Choice` type."""
     for key in _CLICK_KEYS:
         if key in keywords:
             record[key] = ast.unparse(keywords[key])  # type: ignore[literal-required]
     type_node = keywords.get("type")
     if isinstance(type_node, ast.Call) and _dotted(type_node.func) == "click.Choice" and type_node.args:
         record["choices"] = ast.unparse(type_node.args[0])
+
+
+def _add_destination(
+    record: OptionRecord, keywords: dict[str, ast.expr], strings: list[str], is_argument: bool
+) -> None:
+    """The destination name an option gives, and the `nargs` or `action` its boolean keywords stand for."""
     dests = [text for text in strings if not text.startswith("-")] if not is_argument else []
     if dests:
         record["dest"] = repr(dests[0])
     for key in _BOOLEAN_KEYS:
         if _is_true(keywords.get(key)):
             record["nargs" if key == "multiple" else "action"] = key
-    return record

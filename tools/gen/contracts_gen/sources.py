@@ -186,12 +186,15 @@ def _plain_cel_strings(node: Any, pointer: str) -> Iterator[str]:
     if isinstance(node, list):
         for index, item in enumerate(node):
             yield from _plain_cel_strings(item, f"{pointer}/{index}")
-        return
-    if not isinstance(node, dict):
-        return
-    description = node.get("description")
-    if isinstance(description, str) and _MENTIONS_CEL.search(description) and _is_plain_string(node):
-        yield pointer
+    elif isinstance(node, dict):
+        description = node.get("description")
+        if isinstance(description, str) and _MENTIONS_CEL.search(description) and _is_plain_string(node):
+            yield pointer
+        yield from _keyword_cel_strings(node, pointer)
+
+
+def _keyword_cel_strings(node: dict[str, Any], pointer: str) -> Iterator[str]:
+    """The plain CEL strings below each schema keyword of ``node``, a map of schemas by each of its schemas."""
     for key, value in node.items():
         child = f"{pointer}/{_escape(key)}"
         if key in _SCHEMA_MAPS and isinstance(value, dict):

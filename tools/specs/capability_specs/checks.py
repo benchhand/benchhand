@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -223,14 +223,19 @@ def _requirements(specs: list[Spec], sources: Sources, repo_root: Path) -> Itera
                     f"{spec.path}:{requirement.line}: {requirement.id} cites no source "
                     "(a `path#anchor` that resolves, an IR or RULE id of the register, or **Proposal**)"
                 )
-        claimed = {req for block in spec.blocks for req in block["requirements"]}
-        for block in spec.blocks:
-            for req in block["requirements"]:
-                if req not in counts:
-                    yield f"{spec.path}: block {block['id']} names {req}, which the spec doesn't define"
-        for requirement in requirements:
-            if requirement.id not in claimed:
-                yield f"{spec.path}:{requirement.line}: {requirement.id} is in no block"
+        yield from _requirement_claims(spec, requirements, counts)
+
+
+def _requirement_claims(spec: Spec, requirements: list[Any], counts: Counter[str]) -> Iterator[str]:
+    """Each REQ a block names that the spec doesn't define, and each REQ that no block claims."""
+    claimed = {req for block in spec.blocks for req in block["requirements"]}
+    for block in spec.blocks:
+        for req in block["requirements"]:
+            if req not in counts:
+                yield f"{spec.path}: block {block['id']} names {req}, which the spec doesn't define"
+    for requirement in requirements:
+        if requirement.id not in claimed:
+            yield f"{spec.path}:{requirement.line}: {requirement.id} is in no block"
 
 
 def _sourced(text: str, sources: Sources, repo_root: Path) -> bool:
@@ -277,20 +282,23 @@ def _block_sections(specs: list[Spec]) -> Iterator[str]:
         sections = spec.block_sections()
         blocks = {block["id"] for block in spec.blocks}
         for block in spec.blocks:
-            found = sections.get(block["id"], [])
-            if not found:
-                yield f"{spec.path}: block {block['id']} has no `### {block['id']}` section"
-                continue
-            if len(found) > 1:
-                yield f"{spec.path}: block {block['id']} has {len(found)} `### {block['id']}` sections, not one"
-                continue
-            section = "\n".join(found[0])
-            for part in ("**Scope.**", "**Acceptance.**"):
-                if part not in section:
-                    yield f"{spec.path}: the section of block {block['id']} has no {part}"
+            yield from _section_problems(spec, block, sections.get(block["id"], []))
         for heading in sections:
             if heading not in blocks:
                 yield f"{spec.path}: section `### {heading}` names no block of the front matter"
+
+
+def _section_problems(spec: Spec, block: dict[str, Any], found: list[list[str]]) -> Iterator[str]:
+    """The problems of the `### <id>` sections `found` for a block: none, several, or one without its parts."""
+    if not found:
+        yield f"{spec.path}: block {block['id']} has no `### {block['id']}` section"
+    elif len(found) > 1:
+        yield f"{spec.path}: block {block['id']} has {len(found)} `### {block['id']}` sections, not one"
+    else:
+        section = "\n".join(found[0])
+        for part in ("**Scope.**", "**Acceptance.**"):
+            if part not in section:
+                yield f"{spec.path}: the section of block {block['id']} has no {part}"
 
 
 def _issue_entries(specs: list[Spec], sources: Sources) -> Iterator[str]:
@@ -300,16 +308,22 @@ def _issue_entries(specs: list[Spec], sources: Sources) -> Iterator[str]:
     yield from (f"{issue} is closed by {count} entries" for issue, count in counts.items() if count > 1)
     covered = {capability: spec for spec in specs for capability in spec.capabilities}
     for spec in specs:
-        blocks = {block["id"] for block in spec.blocks}
-        for entry in spec.closes:
-            if entry["block"] not in blocks:
-                yield f"{spec.path}: {entry['id']} is closed by block {entry['block']}, which the spec doesn't define"
-        for entry in spec.defers:
-            if entry["id"] in {closing["id"] for closing in spec.closes}:
-                yield f"{spec.path}: {entry['id']} is both closed and deferred"
-            owner = covered.get(entry["to"])
-            if owner is not None and closed.get(entry["id"]) is not owner:
-                yield f"{spec.path}: {entry['id']} is deferred to {entry['to']}, but its spec {owner.id} doesn't close it"
+        yield from _spec_issue_entries(spec, closed, covered)
+
+
+def _spec_issue_entries(spec: Spec, closed: dict[str, Spec], covered: dict[str, Spec]) -> Iterator[str]:
+    """The entries `spec` closes by a block it doesn't define, and those it defers while closing them or to a spec
+    that doesn't close them."""
+    blocks = {block["id"] for block in spec.blocks}
+    for entry in spec.closes:
+        if entry["block"] not in blocks:
+            yield f"{spec.path}: {entry['id']} is closed by block {entry['block']}, which the spec doesn't define"
+    for entry in spec.defers:
+        if entry["id"] in {closing["id"] for closing in spec.closes}:
+            yield f"{spec.path}: {entry['id']} is both closed and deferred"
+        owner = covered.get(entry["to"])
+        if owner is not None and closed.get(entry["id"]) is not owner:
+            yield f"{spec.path}: {entry['id']} is deferred to {entry['to']}, but its spec {owner.id} doesn't close it"
 
 
 def joined_issues(spec: Spec, sources: Sources) -> list[str]:
@@ -356,9 +370,16 @@ def _body_pointer_problems(body: list[str], repo_root: Path) -> Iterator[tuple[i
     in_source_list = False
     for offset, line in enumerate(body):
         in_source_list, cited = _source_citation(line, in_source_list)
-        problems = [pointer_problem(repo_root, span) for span in _SPAN.findall(line)]
-        problems += [_source_file_problem(repo_root, span) for span in _SPAN.findall(cited)]
-        yield from ((offset, problem) for problem in problems if problem)
+        for check, text in ((pointer_problem, line), (_source_file_problem, cited)):
+            yield from ((offset, problem) for problem in _span_problems(check, text, repo_root))
+
+
+def _span_problems(check: Callable[[Path, str], str | None], text: str, repo_root: Path) -> Iterator[str]:
+    """The problem of each span of `text` that `check` finds one in, each found as the caller asks for it."""
+    for span in _SPAN.findall(text):
+        problem = check(repo_root, span)
+        if problem:
+            yield problem
 
 
 def _source_citation(line: str, in_source_list: bool) -> tuple[bool, str]:

@@ -100,17 +100,25 @@ def _entry_problems(item: dict[str, Any]) -> list[str]:
     if item.get("basis", "inferred") != "inferred":
         found.append("`basis` can only be `inferred`")
     if item["status"] == "dropped":
-        found += ["a dropped entry needs a `reason`"] if not item.get("reason") else []
-        found += [f"a dropped entry has no `{key}`" for key in ("home", "phase") if key in item]
-        return found
-    homes = item.get("home")
-    names = [homes] if isinstance(homes, str) else homes
-    if not names or not all(isinstance(home, str) and home for home in names):
-        found.append("`home` is a path or command, or a list of them")
+        return found + _dropped_problems(item)
+    found += _home_problems(item)
     found += _phase_problems(item)
     if item["status"] == "partial" and not item.get("note"):
         found.append("a partial entry needs a `note` naming what is left out and which phase owns it")
     return found + (["only a dropped entry has a `reason`"] if "reason" in item else [])
+
+
+def _dropped_problems(item: dict[str, Any]) -> list[str]:
+    found = [] if item.get("reason") else ["a dropped entry needs a `reason`"]
+    return found + [f"a dropped entry has no `{key}`" for key in ("home", "phase") if key in item]
+
+
+def _home_problems(item: dict[str, Any]) -> list[str]:
+    homes = item.get("home")
+    names = [homes] if isinstance(homes, str) else homes
+    if not names or not all(isinstance(home, str) and home for home in names):
+        return ["`home` is a path or command, or a list of them"]
+    return []
 
 
 def _phase_problems(item: dict[str, Any]) -> list[str]:
