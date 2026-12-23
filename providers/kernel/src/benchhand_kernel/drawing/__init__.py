@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Part sheets: the kernel operation ``draw_sheet`` on kernel-build123d (design-v8.7 §10 Part sheets; ADR-0029;
+bead bhn-hdcaj.11, M4.11), ported from the drawing spike in ``research/drawing-layer/``.
+
+It runs stages 1 to 7 of the spike's pipeline on the part's STEP: resolve each ``[drawing]`` feature id through
+``features.json`` (``resolve``), build the annotation model (``annotations``), plan and draw the views with build123d's
+``drawing_view`` (``views``), place the annotations with the automatic placer (``layout``), compose the smallest sheet
+that holds them (``compose``), and run the sheet's checks on the painted list (``checks``). A refusal at any stage
+gives the findings that refused it and no sheet. ``geometry``, ``primitives``, ``annotations``, ``layout``,
+``titleblock`` and ``checks`` import no kernel; ``resolve``, ``views`` and ``compose`` need build123d."""

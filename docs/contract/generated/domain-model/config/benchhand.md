@@ -30,8 +30,9 @@ Relationships in diagram 1:
 | benchhand | composition via `source` | SourceSettings | 0..1 |
 | benchhand | composition via `build` | BuildSettings | 0..1 |
 | benchhand | composition via `git` | GitSettings | 0..1 |
+| benchhand | association via `drawing` | ProjectProductDrawing (project/drawing) | 0..1 |
 
-Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/envelope.md), [`jobs/job`](../jobs/job.md), [`kernel/settings`](../kernel/settings.md), [`provider/settings`](../provider/settings.md), [`tool/audit`](../tool/audit.md).
+Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/envelope.md), [`jobs/job`](../jobs/job.md), [`kernel/settings`](../kernel/settings.md), [`project/drawing`](../project/drawing.md), [`provider/settings`](../provider/settings.md), [`tool/audit`](../tool/audit.md).
 
 ## Types
 
@@ -56,6 +57,7 @@ Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/enve
 | `source` | `SourceSettings` | no | The source table: what a version captures beyond the authored files, and what the handover zip leaves out (design-v8.3 §§1, 10) |
 | `build` | `BuildSettings` | no | The build table: the default kernel, and the input files a model opens while it builds (design-v8.3 §§1, 2) |
 | `git` | `GitSettings` | no | The git table: whether a named save moves the branch, and the prefix of version tags (design-v8.3 §§1, 4, 12) |
+| `drawing` | `ProjectProductDrawing` | no | The drawing table: the product's part-sheet defaults, its projection, standards, default sheet sizes and tolerance policies (design-v8.7 §10 Part sheets) |
 
 ### `FlowSettings`
 

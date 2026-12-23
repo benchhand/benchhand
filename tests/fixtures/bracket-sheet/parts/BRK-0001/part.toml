@@ -1,0 +1,75 @@
+title = "L-bracket 2 mm"
+supply = "make"
+material = "petg"
+process = "fdm"
+finish = "As printed; deburred"
+model = "model.py"
+
+[parameters]
+thickness = 2.0
+bend_radius = 2.0
+width = 20.0
+length = 40.0
+height = 30.0
+hole_x = 25.0
+hole_radius = 3.0
+
+[drawing]
+type = "detail"
+tolerance_policy = "fdm_general"
+views = [
+  { id = "front", kind = "orthographic", normal_to = "front_face" },
+  { id = "top", kind = "orthographic", normal_to = "base_top_face" },
+  { id = "right", kind = "orthographic", normal_to = "base_end_face" },
+]
+dimensions = [
+  { id = "length", operation = "plane_separation", features = ["upright_outer_face", "base_end_face"] },
+  { id = "height", operation = "plane_separation", features = ["base_bottom_face", "upright_top_face"] },
+  { id = "base_thickness", operation = "thickness", features = ["base_bottom_face", "base_top_face"] },
+  { id = "upright_thickness", operation = "thickness", features = ["upright_outer_face", "upright_inner_face"] },
+  { id = "width", operation = "width", features = ["front_face", "back_face"] },
+  { id = "hole_diameter", operation = "diameter", features = ["hole"] },
+  { id = "bend_inner_radius", operation = "radius", features = ["bend_inner"] },
+  { id = "bend_outer_radius", operation = "radius", features = ["bend_outer"] },
+  { id = "hole_location_x", operation = "axis_distance", features = ["upright_outer_face", "hole"] },
+  { id = "hole_location_y", operation = "axis_distance", features = ["front_face", "hole"] },
+]
+geometric_tolerances = [
+  { id = "hole_position", characteristic = "position", features = ["hole"], zone_mm = 0.1, diameter_zone = true, datum_frame = ["A", "B", "C"] },
+  { id = "datum_a_flatness", characteristic = "flatness", features = ["base_bottom_face"], zone_mm = 0.05 },
+]
+notes = [
+  { kind = "finish", text = "Remove burrs; edges per ISO 13715." },
+]
+
+[drawing.datum_features]
+A = { feature = "base_bottom_face", role = "plane" }
+B = { feature = "upright_outer_face", role = "plane" }
+C = { feature = "front_face", role = "plane" }
+
+[drawing.features]
+base_bottom_face = { size = "general" }
+base_top_face = { size = "general" }
+base_end_face = { size = "general" }
+upright_outer_face = { size = "general" }
+upright_inner_face = { size = "general" }
+upright_top_face = { size = "general" }
+front_face = { size = "general" }
+back_face = { size = "general" }
+hole = { size = "general" }
+bend_inner = { size = "general" }
+bend_outer = { size = "general" }
+
+[drawing.edges]
+external = [-0.3, 0.0]
+internal = [0.0, 0.3]
+
+[drawing.surface_texture]
+parameter = "Ra"
+limit_um = 3.2
+process = "removal_required"
+
+[drawing.sheet]
+sizes = ["A4", "A3"]
+orientation = "landscape"
+scale = "2:1"

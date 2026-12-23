@@ -1,0 +1,645 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Annotation layout on placed views, with the automatic placer (design-v8.7 §10 Part sheets, Lay out; ported from
+``research/drawing-layer/drawing_layer/layout.py``, whose layout hints aren't record data and go).
+
+The primitives follow the spike: ISO 129-1 linear dimensions, a diameter on a leader with its ISO 1101 tolerance
+frames beneath, a radius on a leader to its arc, ISO 5459 datum feature indicators, a frame on a surface on its own
+leader, and centre lines through each feature of size. The placer puts the annotations in a fixed order: diameters
+with their frames, radii, datums, surface frames, then linear dimensions from the shortest to the longest, so a
+shorter one sits nearer the view. For each it tries the views in record order, the sides away from the other views
+first, then the tiers or positions in a fixed order, and keeps the first placement that adds no overlap, no dimension
+line along another, and whose own extension lines or leader pass their checks: a leader of a diameter or a radius
+must end where the view draws an edge of the feature's circle, not only on the circle the feature computes. An
+annotation with no such placement is refused with ``drawing.layout_unplaced``. The placer returns its choices, so
+the sheet is laid out again with the same choices once the views are centred on it."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field, replace
+
+from benchhand_kernel.drawing import lint
+from benchhand_kernel.drawing.annotations import Annotations, Dimension, ToleranceFrame
+from benchhand_kernel.drawing.extension import extension_findings, leader_findings, leader_tip
+from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, Finding, refused
+from benchhand_kernel.drawing.geometry import Box, Point, Segment, collinear_overlap
+from benchhand_kernel.drawing.plan import View
+from benchhand_kernel.drawing.primitives import (
+    Circle,
+    FeaturePoint,
+    Line,
+    PlacedDimension,
+    PlacedFrame,
+    Polygon,
+    Primitive,
+    Rect,
+    Tag,
+    Text,
+    line,
+    text_at,
+    text_size,
+)
+from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, dot
+
+TEXT_MM = 3.5  # ISO 3098 lettering of the 0.5 line group
+NARROW_MM, FRAME_LINE_MM = 0.25, 0.35
+ARROW_LENGTH, ARROW_HALF_WIDTH = 3.0, 0.8  # a closed filled 30-degree arrowhead (ISO 129-1)
+EXTENSION_GAP_MM, EXTENSION_OVERSHOOT_MM = 1.0, 2.0
+TEXT_GAP_MM = 0.8  # between a dimension line and its value
+FIRST_OFFSET_MM, TIER_STEP_MM = 10.0, 8.0
+BASIC_PAD_MM = 0.6
+FRAME_HEIGHT_MM = 2 * TEXT_MM  # ISO 1101: a frame compartment is twice the lettering height
+CELL_PAD_MM = 1.0
+DATUM_TRIANGLE_HALF, DATUM_TRIANGLE_HEIGHT = 1.75, 3.0
+CENTRE_OVERSHOOT_MM = 2.0
+
+OUTWARD = {"above": Point(0, -1), "below": Point(0, 1), "left": Point(-1, 0), "right": Point(1, 0)}
+SIDES = ("above", "below", "left", "right")
+TIERS = tuple(range(1, 9))
+LEADER_LENGTHS = (6.0, 10.0, 14.0, 19.5, 25.0, 32.0)
+LEADER_ANGLES = (60.0, 45.0, 30.0, 120.0, 135.0, 150.0, 300.0, 240.0, 315.0, 225.0, 330.0, 210.0)
+ALONG = (0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9, 0.25, 0.75)
+DATUM_STEMS = (3.0, 7.0, 11.0, 15.0)
+FRAME_OFFSETS = (4.0, 6.0, 8.0, 12.0, 16.0)
+COLLINEAR_MM = 0.05
+CLEARANCE_MM = 0.5
+"""How much farther than the lint the placer keeps a candidate's texts and frames from everything else, so a
+placement at the touching limit never becomes an overlap once the sheet is centred."""
+
+
+@dataclass(frozen=True)
+class LinearPlace:
+    view: str
+    side: str  # above, below, left or right of the view
+    tier: int  # 1 is nearest the view
+
+
+@dataclass(frozen=True)
+class LeaderPlace:
+    view: str
+    angle_deg: float  # the leader's direction from the hole centre, anticlockwise from the sheet's +x
+    length: float  # sheet mm beyond the circle
+
+
+@dataclass(frozen=True)
+class SurfacePlace:
+    view: str
+    at: float  # where along the feature's edge in the view, 0 to 1
+    side: str  # the side the symbol stands off to
+    offset: float  # sheet mm the frame or the datum's label stands off beyond the edge
+
+
+Place = LinearPlace | LeaderPlace | SurfacePlace
+
+
+@dataclass
+class Layout:
+    primitives: list[Primitive] = field(default_factory=list)
+    dimensions: list[PlacedDimension] = field(default_factory=list)
+    frames: list[PlacedFrame] = field(default_factory=list)
+
+    def extend(self, part: Layout) -> None:
+        self.primitives += part.primitives
+        self.dimensions += part.dimensions
+        self.frames += part.frames
+
+
+def _dot(a: Point, b: Point) -> float:
+    return a.x * b.x + a.y * b.y
+
+
+def _arrow(tip: Point, pointing: Point, owner: str) -> Polygon:
+    """A filled arrowhead with its tip at ``tip``, pointing along the unit vector ``pointing``."""
+    back = tip - pointing.scaled(ARROW_LENGTH)
+    side = Point(-pointing.y, pointing.x).scaled(ARROW_HALF_WIDTH)
+    return Polygon((tip, back + side, back - side), True, NARROW_MM, "arrow", owner)
+
+
+def edge_on(view: View, feature: PlaneFeature) -> bool:
+    return abs(dot(feature.normal, view.plan.direction)) <= 1e-9
+
+
+def along_view(view: View, feature: AxisFeature) -> bool:
+    return abs(abs(dot(feature.direction, view.plan.direction)) - 1) <= 1e-9
+
+
+def plane_edge(view: View, feature: PlaneFeature) -> list[Point]:
+    """Every projected corner of a plane seen edge-on: they lie on one line, the plane's edge in the view."""
+    return [view.to_sheet(v) for v in feature.vertices]
+
+
+def edge_points(view: View, feature: PlaneFeature, outward: Point) -> list[Point]:
+    """The plane's projected corners on its edge nearest ``outward``; the plane must be seen edge-on."""
+    points = plane_edge(view, feature)
+    far = max(_dot(p, outward) for p in points)
+    return sorted((p for p in points if _dot(p, outward) > far - 1e-6), key=lambda p: (p.x, p.y))
+
+
+def _feature_point(view: View, feature: Feature, outward: Point) -> FeaturePoint:
+    if isinstance(feature, AxisFeature):
+        return FeaturePoint(view.to_sheet(feature.point), feature.radius * view.scale)
+    return FeaturePoint(edge_points(view, feature, outward)[0], 0.0)
+
+
+def _extension(fp: FeaturePoint, outward: Point, at: float, owner: str) -> Line:
+    start = fp.point + outward.scaled(fp.radius + EXTENSION_GAP_MM)
+    reach = at + EXTENSION_OVERSHOOT_MM - _dot(start, outward)
+    return line(start, start + outward.scaled(reach), NARROW_MM, Tag("extension", owner))
+
+
+def _value_text(dimension: Dimension, middle: Point, horizontal: bool) -> tuple[Text, list[Primitive]]:
+    """The value above a horizontal dimension line, or left of a vertical one reading from the right; ``middle`` is
+    the middle of the dimension line."""
+    pad = BASIC_PAD_MM if dimension.basic else 0.0
+    w, h = text_size(dimension.text, TEXT_MM)
+    if horizontal:
+        corner = Point(middle.x - w / 2, middle.y - TEXT_GAP_MM - pad - h)
+    else:
+        corner = Point(middle.x - TEXT_GAP_MM - pad - h, middle.y - w / 2)
+    text = text_at(dimension.text, TEXT_MM, corner, Tag("value", dimension.id), rotated=not horizontal)
+    extra: list[Primitive] = []
+    if dimension.basic:
+        extra.append(Rect(text.box.grown(pad), NARROW_MM, "basic", dimension.id))
+    return text, extra
+
+
+def linear_dimension(
+    dimension: Dimension, place: LinearPlace, view: View, features: dict[str, Feature]
+) -> Layout:
+    outward = OUTWARD[place.side]
+    points = [_feature_point(view, features[f], outward) for f in dimension.features]
+    corners = [Point(view.box.x0, view.box.y0), Point(view.box.x1, view.box.y1)]
+    at = max(_dot(c, outward) for c in corners) + FIRST_OFFSET_MM + (place.tier - 1) * TIER_STEP_MM
+    extensions = [_extension(fp, outward, at, dimension.id) for fp in points]
+    along = Point(abs(outward.y), abs(outward.x))
+    ends = sorted(
+        (fp.point + outward.scaled(at - _dot(fp.point, outward)) for fp in points),
+        key=lambda p: _dot(p, along),
+    )
+    span = _dot(ends[1] - ends[0], along)
+    prims: list[Primitive] = list(extensions)
+    if span >= 2 * ARROW_LENGTH + 1.0:
+        dim_line = line(ends[0], ends[1], NARROW_MM, Tag("dimension", dimension.id))
+        prims += [_arrow(ends[0], along.scaled(-1), dimension.id), _arrow(ends[1], along, dimension.id)]
+    else:  # arrows outside, pointing in
+        reach = along.scaled(ARROW_LENGTH + 2.0)
+        dim_line = line(ends[0] - reach, ends[1] + reach, NARROW_MM, Tag("dimension", dimension.id))
+        prims += [_arrow(ends[0], along, dimension.id), _arrow(ends[1], along.scaled(-1), dimension.id)]
+    text, extra = _value_text(dimension, (ends[0] + ends[1]).scaled(0.5), outward.x == 0)
+    prims += [dim_line, text, *extra]
+    placed = PlacedDimension(
+        dimension.id,
+        dimension.operation,
+        dimension.features,
+        view.plan.id,
+        text,
+        tuple(points),
+        tuple(extensions),
+        dim_line,
+        None,
+    )
+    return Layout(prims, [placed], [])
+
+
+def _cell_texts(frame: ToleranceFrame) -> list[str]:
+    return [frame.zone, *frame.datums]
+
+
+def frame_width(frame: ToleranceFrame) -> float:
+    cells = [max(FRAME_HEIGHT_MM, text_size(t, TEXT_MM)[0] + 2 * CELL_PAD_MM) for t in _cell_texts(frame)]
+    return FRAME_HEIGHT_MM + sum(cells)
+
+
+def symbol(characteristic: str, cell: Box, owner: str) -> list[Primitive]:
+    """GD&T symbols as vectors, not glyphs (ADR-0029 decision 5): position is a circle and a cross, flatness a
+    parallelogram."""
+    s, x, y = cell.width, cell.x0, cell.y0
+    if characteristic == "position":
+        centre = Point(x + s / 2, y + s / 2)
+        arm = 0.42 * s
+        return [
+            Circle(centre, 0.28 * s, NARROW_MM, "symbol", owner),
+            line(centre - Point(arm, 0), centre + Point(arm, 0), NARROW_MM, Tag("symbol", owner)),
+            line(centre - Point(0, arm), centre + Point(0, arm), NARROW_MM, Tag("symbol", owner)),
+        ]
+    corners = ((0.15, 0.65), (0.7, 0.65), (0.85, 0.35), (0.3, 0.35))
+    return [
+        Polygon(tuple(Point(x + a * s, y + b * s) for a, b in corners), False, NARROW_MM, "symbol", owner)
+    ]
+
+
+def tolerance_frame(frame: ToleranceFrame, corner: Point) -> tuple[Box, list[Primitive]]:
+    """The frame with its top-left corner at ``corner``: the symbol, the zone, then each datum."""
+    h = FRAME_HEIGHT_MM
+    box = Box(corner.x, corner.y, corner.x + frame_width(frame), corner.y + h)
+    prims: list[Primitive] = [Rect(box, FRAME_LINE_MM, "frame", frame.id)]
+    prims += symbol(frame.characteristic, Box(corner.x, corner.y, corner.x + h, corner.y + h), frame.id)
+    x = corner.x + h
+    for value in _cell_texts(frame):
+        prims.append(line(Point(x, corner.y), Point(x, corner.y + h), FRAME_LINE_MM, Tag("frame", frame.id)))
+        tw, th = text_size(value, TEXT_MM)
+        w = max(h, tw + 2 * CELL_PAD_MM)
+        prims.append(
+            text_at(value, TEXT_MM, Point(x + (w - tw) / 2, corner.y + (h - th) / 2), Tag("value", frame.id))
+        )
+        x += w
+    return box, prims
+
+
+def diameter_with_frames(
+    dimension: Dimension,
+    place: LeaderPlace,
+    view: View,
+    feature: AxisFeature,
+    frames: Sequence[ToleranceFrame],
+) -> Layout:
+    """A diameter or a radius on a leader to the circle, with each frame of the feature directly beneath the value
+    and above the shoulder (ISO 1101: the frame goes with the size dimension of the feature it controls); a radius
+    has no frame. The shoulder runs on the side the leader points to."""
+    centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
+    angle = math.radians(place.angle_deg)
+    u = Point(math.cos(angle), -math.sin(angle))
+    tip, knee = centre + u.scaled(radius), centre + u.scaled(radius + place.length)
+    w, h = text_size(dimension.text, TEXT_MM)
+    span = max([w, *(frame_width(f) for f in frames)])
+    x0 = knee.x + 0.5 if u.x >= 0 else knee.x - 0.5 - span  # the shoulder carries on the leader's way
+    end = x0 + span + 0.5 if u.x >= 0 else x0 - 0.5
+    shoulder = line(knee, Point(end, knee.y), NARROW_MM, Tag("leader", dimension.id))
+    prims: list[Primitive] = [line(tip, knee, NARROW_MM, Tag("leader", dimension.id)), shoulder]
+    prims.append(_arrow(tip, u.scaled(-1), dimension.id))
+    top = knee.y - TEXT_GAP_MM
+    placed_frames = []
+    for frame in reversed(frames):
+        box, frame_prims = tolerance_frame(frame, Point(x0, top - FRAME_HEIGHT_MM))
+        prims += frame_prims
+        placed_frames.append(
+            PlacedFrame(frame.id, frame.feature, True, view.plan.id, box, dimension.id, None)
+        )
+        top = box.y0
+    text = text_at(dimension.text, TEXT_MM, Point(x0, top - 0.5 - h), Tag("value", dimension.id))
+    prims.append(text)
+    placed = PlacedDimension(
+        dimension.id, dimension.operation, dimension.features, view.plan.id, text, (), (), None, shoulder
+    )
+    return Layout(prims, [placed], placed_frames)
+
+
+def _surface_target(view: View, feature: PlaneFeature, place: SurfacePlace) -> tuple[Point, Point]:
+    outward = OUTWARD[place.side]
+    edge = edge_points(view, feature, outward)
+    first, last = edge[0], edge[-1]
+    return first + (last - first).scaled(place.at), outward
+
+
+def surface_frame(frame: ToleranceFrame, place: SurfacePlace, view: View, feature: PlaneFeature) -> Layout:
+    """A frame on a surface: a leader from the frame ends with its arrow on the surface's edge."""
+    target, outward = _surface_target(view, feature, place)
+    near = target + outward.scaled(place.offset)
+    corner = Point(target.x - FRAME_HEIGHT_MM / 2, near.y if outward.y > 0 else near.y - FRAME_HEIGHT_MM)
+    box, prims = tolerance_frame(frame, corner)
+    leader = line(near, target, NARROW_MM, Tag("leader", frame.id))
+    prims += [leader, _arrow(target, outward.scaled(-1), frame.id)]
+    placed = PlacedFrame(frame.id, frame.feature, False, view.plan.id, box, None, leader)
+    return Layout(prims, [], [placed])
+
+
+def datum_indicator(label: str, place: SurfacePlace, view: View, feature: PlaneFeature) -> Layout:
+    """ISO 5459: a filled triangle on the edge, a stem, and the label in a square frame."""
+    target, outward = _surface_target(view, feature, place)
+    across = Point(-outward.y, outward.x)
+    apex = target + outward.scaled(DATUM_TRIANGLE_HEIGHT)
+    near = apex + outward.scaled(place.offset)
+    s = FRAME_HEIGHT_MM
+    centre = near + outward.scaled(s / 2)
+    box = Box(centre.x - s / 2, centre.y - s / 2, centre.x + s / 2, centre.y + s / 2)
+    owner = f"datum_{label}"
+    tw, th = text_size(label, TEXT_MM)
+    triangle = (
+        target + across.scaled(DATUM_TRIANGLE_HALF),
+        target - across.scaled(DATUM_TRIANGLE_HALF),
+        apex,
+    )
+    prims: list[Primitive] = [
+        Polygon(triangle, True, NARROW_MM, "datum", owner),
+        line(apex, near, NARROW_MM, Tag("leader", owner)),
+        Rect(box, FRAME_LINE_MM, "frame", owner),
+        text_at(label, TEXT_MM, Point(centre.x - tw / 2, centre.y - th / 2), Tag("value", owner)),
+    ]
+    return Layout(prims, [], [])
+
+
+def centre_lines(view: View, feature: AxisFeature) -> list[Primitive]:
+    """Chain lines through a hole: crossed where the axis points at the viewer, along the axis otherwise."""
+    tag = Tag("centre", f"centre_{feature.id}")
+    if along_view(view, feature):
+        centre = view.to_sheet(feature.point)
+        arm = feature.radius * view.scale + CENTRE_OVERSHOOT_MM
+        return [
+            line(centre - Point(arm, 0), centre + Point(arm, 0), NARROW_MM, tag, "chain"),
+            line(centre - Point(0, arm), centre + Point(0, arm), NARROW_MM, tag, "chain"),
+        ]
+    if abs(dot(feature.direction, view.plan.direction)) > 1e-9:
+        return []  # an axis seen at a slant: the sheet draws principal views only, so it never is
+    a, b = (view.to_sheet(end) for end in feature.ends)
+    reach = (b - a).unit().scaled(CENTRE_OVERSHOOT_MM)
+    return [line(a - reach, b + reach, NARROW_MM, tag, "chain")]
+
+
+# --- the automatic placer -----------------------------------------------------------------------------------------
+
+
+def _sheet_direction(view: View, normal: tuple[float, float, float]) -> str | None:
+    """The side of the view a plane's outward normal points to on the sheet, or None when it points elsewhere."""
+    x, y = dot(normal, view.plan.right), -dot(normal, view.plan.up)
+    for side, unit in OUTWARD.items():
+        if abs(x - unit.x) <= 1e-9 and abs(y - unit.y) <= 1e-9:
+            return side
+    return None
+
+
+def _sides(view: View, views: Sequence[View], choices: Sequence[str]) -> list[str]:
+    """``choices`` with the side that has the most room to the next view first, then in ``SIDES`` order."""
+
+    def room(side: str) -> float:
+        out = OUTWARD[side]
+        here = view.box
+        gaps = []
+        for other in views:
+            if other is view:
+                continue
+            box = other.box
+            across = (
+                box.x0 < here.x1 and here.x0 < box.x1 if out.x == 0 else box.y0 < here.y1 and here.y0 < box.y1
+            )
+            ahead = {
+                "above": here.y0 - box.y1,
+                "below": box.y0 - here.y1,
+                "left": here.x0 - box.x1,
+                "right": box.x0 - here.x1,
+            }[side]
+            if across and ahead >= 0:
+                gaps.append(ahead)
+        return min(gaps, default=math.inf)
+
+    return sorted(choices, key=lambda side: (-room(side), SIDES.index(side)))
+
+
+def _measured_side(view: View, dimension: Dimension, features: dict[str, Feature]) -> tuple[str, ...] | None:
+    """The sides a linear dimension can go on in ``view``: above and below for one along the sheet's x, left and
+    right for one along its y, or None when the view doesn't show it."""
+    normal = None
+    for name in dimension.features:
+        feature = features[name]
+        if isinstance(feature, PlaneFeature):
+            if not edge_on(view, feature):
+                return None
+            normal = feature.normal
+        elif not along_view(view, feature):
+            return None
+    side = _sheet_direction(view, normal) if normal is not None else None
+    if side is None:
+        return None
+    return ("above", "below") if side in {"left", "right"} else ("left", "right")
+
+
+def _linear_places(
+    dimension: Dimension, views: dict[str, View], features: dict[str, Feature]
+) -> Iterator[Place]:
+    for view in views.values():
+        sides = _measured_side(view, dimension, features)
+        if sides is None:
+            continue
+        for side in _sides(view, list(views.values()), sides):
+            for tier in TIERS:
+                yield LinearPlace(view.plan.id, side, tier)
+
+
+def _leader_places(feature: AxisFeature, views: dict[str, View]) -> Iterator[Place]:
+    for view in views.values():
+        if along_view(view, feature):
+            for length in LEADER_LENGTHS:
+                for angle in LEADER_ANGLES:
+                    yield LeaderPlace(view.plan.id, angle, length)
+
+
+def _surface_places(
+    feature: PlaneFeature, views: dict[str, View], offsets: Sequence[float], vertical_only: bool
+) -> Iterator[Place]:
+    for view in views.values():
+        side = _sheet_direction(view, feature.normal) if edge_on(view, feature) else None
+        if side is None or (vertical_only and side in {"left", "right"}):
+            continue
+        for offset in offsets:
+            for at in ALONG:
+                yield SurfacePlace(view.plan.id, at, side, offset)
+
+
+@dataclass(frozen=True)
+class Item:
+    """One annotation to place: its name in a refusal, its candidate placements, and how a placement draws it."""
+
+    key: str
+    places: Callable[[], Iterator[Place]]
+    draw: Callable[[Place, dict[str, View]], Layout]
+
+
+def _plane(features: dict[str, Feature], name: str) -> PlaneFeature:
+    feature = features[name]
+    if not isinstance(feature, PlaneFeature):
+        raise refused(UNSUPPORTED, f"feature {name}: a plane feature is needed here")
+    return feature
+
+
+def _frames_on_size(
+    annotations: Annotations, features: dict[str, Feature]
+) -> dict[str, list[ToleranceFrame]]:
+    """The frames on an axis feature, by feature: each goes with that feature's diameter, which must be there."""
+    on_size: dict[str, list[ToleranceFrame]] = {}
+    for frame in annotations.frames:
+        if isinstance(features[frame.feature], AxisFeature):
+            on_size.setdefault(frame.feature, []).append(frame)
+    sized = {d.features[0] for d in annotations.dimensions if d.operation == "diameter"}
+    for feature, frames in on_size.items():
+        if feature not in sized:
+            raise refused(
+                UNSUPPORTED, f"tolerance {frames[0].id}: its feature has no size dimension to go with"
+            )
+    return on_size
+
+
+LEADER_OPERATIONS = ("diameter", "radius")
+
+
+def _items(annotations: Annotations, views: dict[str, View], features: dict[str, Feature]) -> list[Item]:
+    """Every annotation in placing order: diameters with their frames, radii, datums, surface frames, then the
+    linear dimensions from the shortest."""
+    on_size = _frames_on_size(annotations, features)
+    dimensions = annotations.dimensions
+    items = [
+        _diameter_item(d, features, views, on_size)
+        for operation in LEADER_OPERATIONS
+        for d in dimensions
+        if d.operation == operation
+    ]
+    items += [_datum_item(d.label, _plane(features, d.feature), views) for d in annotations.datums]
+    items += [
+        _surface_item(f, _plane(features, f.feature), views)
+        for f in annotations.frames
+        if f.feature not in on_size
+    ]
+    linear = sorted((d for d in dimensions if d.operation not in LEADER_OPERATIONS), key=lambda d: d.value)
+    return items + [_linear_item(d, features, views) for d in linear]
+
+
+def _diameter_item(
+    dimension: Dimension,
+    features: dict[str, Feature],
+    views: dict[str, View],
+    on_size: dict[str, list[ToleranceFrame]],
+) -> Item:
+    feature = features[dimension.features[0]]
+    # the annotation model measures a diameter or radius on an axis only
+    assert isinstance(feature, AxisFeature)
+    frames = on_size.get(feature.id, []) if dimension.operation == "diameter" else []
+
+    def draw(place: Place, placed: dict[str, View]) -> Layout:
+        assert isinstance(place, LeaderPlace)
+        return diameter_with_frames(dimension, place, placed[place.view], feature, frames)
+
+    return Item(f"dimension {dimension.id}", lambda: _leader_places(feature, views), draw)
+
+
+def _datum_item(label: str, feature: PlaneFeature, views: dict[str, View]) -> Item:
+    def draw(place: Place, placed: dict[str, View]) -> Layout:
+        assert isinstance(place, SurfacePlace)
+        return datum_indicator(label, place, placed[place.view], feature)
+
+    return Item(f"datum {label}", lambda: _surface_places(feature, views, DATUM_STEMS, False), draw)
+
+
+def _surface_item(frame: ToleranceFrame, feature: PlaneFeature, views: dict[str, View]) -> Item:
+    def draw(place: Place, placed: dict[str, View]) -> Layout:
+        assert isinstance(place, SurfacePlace)
+        return surface_frame(frame, place, placed[place.view], feature)
+
+    return Item(f"tolerance {frame.id}", lambda: _surface_places(feature, views, FRAME_OFFSETS, True), draw)
+
+
+def _linear_item(dimension: Dimension, features: dict[str, Feature], views: dict[str, View]) -> Item:
+    def draw(place: Place, placed: dict[str, View]) -> Layout:
+        assert isinstance(place, LinearPlace)
+        return linear_dimension(dimension, place, placed[place.view], features)
+
+    return Item(f"dimension {dimension.id}", lambda: _linear_places(dimension, views, features), draw)
+
+
+@dataclass
+class _Board:
+    """What is placed so far, against which the placer tests a candidate."""
+
+    views: dict[str, View]
+    features: dict[str, Feature]
+    primitives: list[Primitive]
+    strokes: list[lint.Stroke]
+    geometry: list[Segment]
+
+    def clashes(self, part: Layout) -> bool:
+        """Whether ``part`` adds an overlap, a dimension line along another, or an extension line or a leader that
+        fails its own check."""
+        own_solids, new_lines = lint.solids(part.primitives), lint.lines(part.primitives)
+        new_solids = [replace(p, box=p.box.grown(CLEARANCE_MM)) for p in own_solids]
+        old_solids, old_lines = lint.solids(self.primitives), lint.lines(self.primitives)
+        found = lint.box_findings(own_solids, [], new_lines)
+        found += [f for solid in new_solids for f in lint.geometry_findings(solid, self.strokes)]
+        found += [f for solid in new_solids for f in lint.crossed_findings(solid, old_lines)]
+        found += lint.pair_findings(new_solids, old_solids)
+        found += [f for solid in old_solids for f in lint.crossed_findings(solid, new_lines)]
+        found += lint.dimension_line_findings(new_lines, self.geometry)
+        return bool(found) or _along_another(new_lines, old_lines) or bool(self._own_findings(part))
+
+    def _own_findings(self, part: Layout) -> list[Finding]:
+        own = [
+            f
+            for d in part.dimensions
+            if d.dimension_line
+            for f in extension_findings(d, self.views[d.view], part.primitives)
+        ]
+        own += [
+            Finding(LAYOUT_UNPLACED, f"dimension {d.id}: its leader ends on no edge the view draws")
+            for d in part.dimensions
+            if d.shoulder is not None and not self._tip_drawn(d, part.primitives)
+        ]
+        return own + [
+            f
+            for p in part.frames
+            if not p.of_size
+            for f in leader_findings(p, self.views[p.view], part.primitives)
+        ]
+
+    def _tip_drawn(self, dimension: PlacedDimension, painted: Sequence[Primitive]) -> bool:
+        view, feature = self.views[dimension.view], self.features[dimension.features[0]]
+        assert isinstance(feature, AxisFeature)
+        centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
+        return leader_tip(painted, dimension.id, centre, radius, view) is not None
+
+
+def _along_another(new: Sequence[Line], old: Sequence[Line]) -> bool:
+    """Whether a new dimension line runs along a placed one."""
+    return any(
+        collinear_overlap(a.segment, b.segment) > COLLINEAR_MM
+        for a in new
+        if a.role == "dimension"
+        for b in old
+        if b.role == "dimension"
+    )
+
+
+def place(annotations: Annotations, views: dict[str, View], features: dict[str, Feature]) -> list[Place]:
+    """The first placement of each annotation, in placing order, that clashes with nothing placed before it.
+    ``DrawingRefused`` with ``drawing.layout_unplaced`` names the first annotation that has none."""
+    centre = _centre_lines(views, features, annotations)
+    board = _Board(views, features, centre, lint.strokes(views.values()), _geometry(views))
+    chosen: list[Place] = []
+    for item in _items(annotations, views, features):
+        for candidate in item.places():
+            part = item.draw(candidate, views)
+            if not board.clashes(part):
+                board.primitives += part.primitives
+                chosen.append(candidate)
+                break
+        else:
+            raise refused(LAYOUT_UNPLACED, f"{item.key}: no placement on its views passes the overlap lint")
+    return chosen
+
+
+def lay_out(
+    annotations: Annotations, views: dict[str, View], features: dict[str, Feature], chosen: Sequence[Place]
+) -> Layout:
+    """Every annotation drawn at its chosen placement, after the centre lines of each axis feature."""
+    out = Layout(_centre_lines(views, features, annotations), [], [])
+    for item, candidate in zip(_items(annotations, views, features), chosen, strict=True):
+        out.extend(item.draw(candidate, views))
+    return out
+
+
+def _centre_lines(
+    views: dict[str, View], features: dict[str, Feature], annotations: Annotations
+) -> list[Primitive]:
+    """The centre lines of each feature of size: an axis with a diameter or a frame, not a round's arc."""
+    sized = {d.features[0] for d in annotations.dimensions if d.operation == "diameter"}
+    sized |= {f.feature for f in annotations.frames}
+    return [
+        p
+        for view in views.values()
+        for name, feature in sorted(features.items())
+        if isinstance(feature, AxisFeature) and name in sized
+        for p in centre_lines(view, feature)
+    ]
+
+
+def _geometry(views: dict[str, View]) -> list[Segment]:
+    return [s for view in views.values() for s in (*view.visible, *view.hidden)]

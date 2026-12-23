@@ -7,7 +7,9 @@ from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
+from ..drawing import annotations_schema, sheet_schema
 from ..common import runtime_schema
+from ..project import drawing_schema
 from ..model import diff_schema
 
 
@@ -1025,6 +1027,37 @@ class KernelStepFace(ContractModel):
     face: Annotated[int, Field(ge=0)]
 
 
+class KernelSheetTitle(ContractModel):
+    """
+    The title block fields that come from the version and the part (design-v8.7 §10, Title block). The sheet reads DRAFT and NOT APPROVED, creator benchhand and a blank legal owner whatever the request says, so the request carries none of them
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    title: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    material: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    The material's name
+    """
+    finish: Annotated[str | None, Field(max_length=200, min_length=1)] = None
+    """
+    The part's finish; omitted, the field is blank and the sheet is refused with title.placeholder
+    """
+    revision: Annotated[str, Field(max_length=32, min_length=1)]
+    """
+    The version name, <prefix><semver>
+    """
+    date: Annotated[str, Field(pattern="^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
+    """
+    The version commit's committer date in UTC
+    """
+
+
 class KernelDiffPair1(ContractModel):
     """
     One part's two geometries, as the host resolved them: a in version a, b in version b, each absent where that version lacks the part, and at least one present (FR-065)
@@ -1476,6 +1509,7 @@ class Operation(Enum):
     joint_sweep = "joint_sweep"
     step_query = "step_query"
     diff = "diff"
+    draw_sheet = "draw_sheet"
 
 
 class Invalid(ContractModel):
@@ -2736,6 +2770,14 @@ class KernelSweepBoundary(ContractModel):
     """
 
 
+class KernelSheetRefused(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    findings: Annotated[list[sheet_schema.SheetFinding], Field(max_length=1000, min_length=1)]
+
+
 class SolverMeshInput(ContractModel):
     """
     What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The
@@ -2931,6 +2973,39 @@ class KernelStepDistance(ContractModel):
     """
 
 
+class KernelDrawSheetInput(ContractModel):
+    """
+    The draw_sheet operation, which kernel-build123d serves: one part's sheet from its STEP, built or reused, so the sheet shows the geometry the zip ships (design-v8.7 §10 Part sheets, M4.11). It resolves each [drawing] feature id to the faces of the STEP that hold that id's witness points in features.json, measures every value on the STEP, draws the views with build123d's drawing_view, lays out the annotations, composes the smallest of the product's sheet sizes that holds them and runs the sheet's checks. A file the provider can't use gives one KernelQueryInvalidOutput finding, as step_query's does
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["draw_sheet"]
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    step: KernelFileRef
+    """
+    The part's STEP file, with its sha256
+    """
+    features: KernelFileRef
+    """
+    A features.json (store/features FeaturesDocument) that holds the part's entry, with its sha256
+    """
+    drawing: drawing_schema.ProjectPartDrawing
+    """
+    The part's [drawing] table
+    """
+    defaults: drawing_schema.ProjectProductDrawing
+    """
+    benchhand.toml's [drawing] defaults
+    """
+    title_block: KernelSheetTitle
+
+
 class KernelStepQueryOutput(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -3044,6 +3119,19 @@ class KernelJointSweepOutput(ContractModel):
     values: Values6
 
 
+class KernelDrawSheetValues1(ContractModel):
+    """
+    A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    sheet: sheet_schema.DrawingSheet
+    annotations: annotations_schema.DrawingAnnotations
+
+
 class KernelStepQueryInput(ContractModel):
     """
     A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
@@ -3061,34 +3149,20 @@ class KernelStepQueryInput(ContractModel):
     """
 
 
-class KernelInspectOutput(
-    RootModel[
-        KernelMeasureOutput
-        | KernelSectionOutput
-        | KernelMassPropsOutput
-        | KernelInterferenceOutput
-        | KernelInspectPartsOutput
-        | KernelWallThicknessOutput
-        | KernelJointSweepOutput
-        | KernelStepQueryOutput
-        | KernelDiffOutput
-        | KernelQueryInvalidOutput
-    ]
-):
-    root: (
-        KernelMeasureOutput
-        | KernelSectionOutput
-        | KernelMassPropsOutput
-        | KernelInterferenceOutput
-        | KernelInspectPartsOutput
-        | KernelWallThicknessOutput
-        | KernelJointSweepOutput
-        | KernelStepQueryOutput
-        | KernelDiffOutput
-        | KernelQueryInvalidOutput
-    )
+class KernelDrawSheetOutput(ContractModel):
     """
-    What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
+    A drawn sheet: the painted list and its annotation model; or a refused one: the findings that refused it, at least one. A refused sheet is never painted (design-v8.7 §10 Part sheets)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["draw_sheet"]
+    kernel: KernelIdentity
+    values: KernelDrawSheetValues1 | KernelSheetRefused
+    """
+    A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
     """
 
 
@@ -3103,6 +3177,7 @@ class KernelInspectInput(
         | KernelJointSweepInput
         | KernelStepQueryInput
         | KernelDiffInput
+        | KernelDrawSheetInput
     ]
 ):
     root: Annotated[
@@ -3114,7 +3189,8 @@ class KernelInspectInput(
         | KernelWallThicknessInput
         | KernelJointSweepInput
         | KernelStepQueryInput
-        | KernelDiffInput,
+        | KernelDiffInput
+        | KernelDrawSheetInput,
         Field(
             discriminator="operation",
             examples=[
@@ -3164,6 +3240,39 @@ class KernelInspectInput(
     ]
     """
     What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
+    """
+
+
+class KernelInspectOutput(
+    RootModel[
+        KernelMeasureOutput
+        | KernelSectionOutput
+        | KernelMassPropsOutput
+        | KernelInterferenceOutput
+        | KernelInspectPartsOutput
+        | KernelWallThicknessOutput
+        | KernelJointSweepOutput
+        | KernelStepQueryOutput
+        | KernelDiffOutput
+        | KernelQueryInvalidOutput
+        | KernelDrawSheetOutput
+    ]
+):
+    root: (
+        KernelMeasureOutput
+        | KernelSectionOutput
+        | KernelMassPropsOutput
+        | KernelInterferenceOutput
+        | KernelInspectPartsOutput
+        | KernelWallThicknessOutput
+        | KernelJointSweepOutput
+        | KernelStepQueryOutput
+        | KernelDiffOutput
+        | KernelQueryInvalidOutput
+        | KernelDrawSheetOutput
+    )
+    """
+    What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
     """
 
 

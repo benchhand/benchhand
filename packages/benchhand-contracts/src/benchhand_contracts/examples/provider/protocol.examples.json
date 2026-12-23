@@ -7025,6 +7025,350 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelDrawSheetInput",
+      "valid": [
+        {
+          "operation": "draw_sheet",
+          "pn": "BRK-0001",
+          "step": {
+            "path": "/work/bracket/out/parts/BRK-0001/part.step",
+            "sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+          },
+          "features": {
+            "path": "/work/bracket/out/features.json",
+            "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+          },
+          "drawing": {
+            "type": "detail",
+            "views": [
+              {
+                "id": "front",
+                "kind": "orthographic",
+                "normal_to": "front_face"
+              }
+            ],
+            "dimensions": [
+              {
+                "id": "width",
+                "operation": "width",
+                "features": [
+                  "front_face",
+                  "back_face"
+                ]
+              }
+            ],
+            "sheet": {
+              "sizes": [
+                "A4",
+                "A3"
+              ],
+              "scale": "2:1"
+            }
+          },
+          "defaults": {
+            "definition": "model_and_drawing",
+            "projection": "first_angle",
+            "standards": {
+              "dimensioning": "ISO 129-1"
+            },
+            "default_sheet": {
+              "sizes": [
+                "A3"
+              ]
+            },
+            "tolerance_policies": {
+              "fdm_general": {
+                "kind": "standard",
+                "standard": "ISO 2768-1:1989",
+                "class": "m",
+                "applies_to": [
+                  "fdm"
+                ]
+              }
+            },
+            "general_tolerance_policy": "fdm_general"
+          },
+          "title_block": {
+            "title": "L-bracket 2 mm",
+            "material": "PETG",
+            "finish": "As printed; deburred",
+            "revision": "v0.1.0",
+            "date": "2026-12-23"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "pn": "BRK-0001",
+            "step": {
+              "path": "/work/bracket/out/parts/BRK-0001/part.step",
+              "sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+            },
+            "features": {
+              "path": "/work/bracket/out/features.json",
+              "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+            },
+            "drawing": {
+              "type": "detail",
+              "views": [
+                {
+                  "id": "front",
+                  "kind": "orthographic",
+                  "normal_to": "front_face"
+                }
+              ],
+              "dimensions": [
+                {
+                  "id": "width",
+                  "operation": "width",
+                  "features": [
+                    "front_face",
+                    "back_face"
+                  ]
+                }
+              ],
+              "sheet": {
+                "sizes": [
+                  "A4",
+                  "A3"
+                ],
+                "scale": "2:1"
+              }
+            },
+            "defaults": {
+              "definition": "model_and_drawing",
+              "projection": "first_angle",
+              "standards": {
+                "dimensioning": "ISO 129-1"
+              },
+              "default_sheet": {
+                "sizes": [
+                  "A3"
+                ]
+              },
+              "tolerance_policies": {
+                "fdm_general": {
+                  "kind": "standard",
+                  "standard": "ISO 2768-1:1989",
+                  "class": "m",
+                  "applies_to": [
+                    "fdm"
+                  ]
+                }
+              },
+              "general_tolerance_policy": "fdm_general"
+            },
+            "title_block": {
+              "title": "L-bracket 2 mm",
+              "material": "PETG",
+              "finish": "As printed; deburred",
+              "revision": "v0.1.0",
+              "date": "2026-12-23"
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "draw_sheet",
+            "pn": "BRK-0001",
+            "step": {
+              "path": "/work/bracket/out/parts/BRK-0001/part.step",
+              "sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+            },
+            "features": {
+              "path": "/work/bracket/out/features.json",
+              "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+            },
+            "drawing": {
+              "type": "detail",
+              "views": [
+                {
+                  "id": "front",
+                  "kind": "orthographic",
+                  "normal_to": "front_face"
+                }
+              ],
+              "dimensions": [
+                {
+                  "id": "width",
+                  "operation": "width",
+                  "features": [
+                    "front_face",
+                    "back_face"
+                  ]
+                }
+              ],
+              "sheet": {
+                "sizes": [
+                  "A4",
+                  "A3"
+                ],
+                "scale": "2:1"
+              }
+            },
+            "defaults": {
+              "definition": "model_and_drawing",
+              "projection": "first_angle",
+              "standards": {
+                "dimensioning": "ISO 129-1"
+              },
+              "default_sheet": {
+                "sizes": [
+                  "A3"
+                ]
+              },
+              "tolerance_policies": {
+                "fdm_general": {
+                  "kind": "standard",
+                  "standard": "ISO 2768-1:1989",
+                  "class": "m",
+                  "applies_to": [
+                    "fdm"
+                  ]
+                }
+              },
+              "general_tolerance_policy": "fdm_general"
+            },
+            "title_block": {
+              "title": "L-bracket 2 mm",
+              "material": "PETG",
+              "finish": "As printed; deburred",
+              "revision": "v0.1.0",
+              "date": "2026-12-23"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "pn": "BRK-0001",
+            "step": {
+              "path": "/work/bracket/out/parts/BRK-0001/part.step",
+              "sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+            },
+            "features": {
+              "path": "/work/bracket/out/features.json",
+              "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+            },
+            "drawing": {
+              "type": "detail",
+              "views": [
+                {
+                  "id": "front",
+                  "kind": "orthographic",
+                  "normal_to": "front_face"
+                }
+              ],
+              "dimensions": [
+                {
+                  "id": "width",
+                  "operation": "width",
+                  "features": [
+                    "front_face",
+                    "back_face"
+                  ]
+                }
+              ],
+              "sheet": {
+                "sizes": [
+                  "A4",
+                  "A3"
+                ],
+                "scale": "2:1"
+              }
+            },
+            "defaults": {
+              "definition": "model_and_drawing",
+              "projection": "first_angle",
+              "standards": {
+                "dimensioning": "ISO 129-1"
+              },
+              "default_sheet": {
+                "sizes": [
+                  "A3"
+                ]
+              },
+              "tolerance_policies": {
+                "fdm_general": {
+                  "kind": "standard",
+                  "standard": "ISO 2768-1:1989",
+                  "class": "m",
+                  "applies_to": [
+                    "fdm"
+                  ]
+                }
+              },
+              "general_tolerance_policy": "fdm_general"
+            },
+            "title_block": {
+              "title": "L-bracket 2 mm",
+              "material": "PETG",
+              "finish": "As printed; deburred",
+              "revision": "v0.1.0",
+              "date": "2026-12-23"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSheetTitle",
+      "valid": [
+        {
+          "title": "L-bracket 2 mm",
+          "material": "PETG",
+          "revision": "v0.1.0",
+          "date": "2026-12-23"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/title",
+          "instance": {
+            "material": "PETG",
+            "revision": "v0.1.0",
+            "date": "2026-12-23"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "title": "L-bracket 2 mm",
+            "material": "PETG",
+            "revision": "v0.1.0",
+            "date": "2026-12-23",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/title",
+          "instance": {
+            "title": 12345,
+            "material": "PETG",
+            "revision": "v0.1.0",
+            "date": "2026-12-23"
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelDiffPair",
       "valid": [
         {
@@ -9455,6 +9799,400 @@
                 "reason": "budget"
               }
             ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelDrawSheetOutput",
+      "valid": [
+        {
+          "operation": "draw_sheet",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.14.0"
+          },
+          "values": {
+            "findings": [
+              {
+                "code": "drawing.feature_unknown",
+                "message": "feature slot: features.json names no such feature of the part"
+              }
+            ]
+          }
+        },
+        {
+          "operation": "draw_sheet",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.14.0"
+          },
+          "values": {
+            "sheet": {
+              "format": "benchhand.sheet/1",
+              "pn": "BRK-0001",
+              "page": {
+                "size": "A3",
+                "width_mm": 420,
+                "height_mm": 297
+              },
+              "scale": "2:1",
+              "projection": "first_angle",
+              "font": "DejaVu Sans Mono",
+              "fields": [
+                {
+                  "key": "scale",
+                  "label": "Scale",
+                  "value": "2:1"
+                }
+              ],
+              "views": [
+                {
+                  "id": "front",
+                  "beside": "principal",
+                  "direction": [
+                    0,
+                    -1,
+                    0
+                  ],
+                  "up": [
+                    0,
+                    0,
+                    1
+                  ],
+                  "origin_mm": [
+                    100,
+                    120
+                  ],
+                  "box": {
+                    "x0": 100,
+                    "y0": 60,
+                    "x1": 180,
+                    "y1": 120
+                  },
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+                }
+              ],
+              "items": []
+            },
+            "annotations": {
+              "format": "benchhand.annotations/1",
+              "dimensions": [],
+              "frames": [],
+              "datums": [],
+              "notes": []
+            }
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.14.0"
+            },
+            "values": {
+              "findings": [
+                {
+                  "code": "drawing.feature_unknown",
+                  "message": "feature slot: features.json names no such feature of the part"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "draw_sheet",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.14.0"
+            },
+            "values": {
+              "findings": [
+                {
+                  "code": "drawing.feature_unknown",
+                  "message": "feature slot: features.json names no such feature of the part"
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.14.0"
+            },
+            "values": {
+              "findings": [
+                {
+                  "code": "drawing.feature_unknown",
+                  "message": "feature slot: features.json names no such feature of the part"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.14.0"
+            },
+            "values": {
+              "sheet": {
+                "format": "benchhand.sheet/1",
+                "pn": "BRK-0001",
+                "page": {
+                  "size": "A3",
+                  "width_mm": 420,
+                  "height_mm": 297
+                },
+                "scale": "2:1",
+                "projection": "first_angle",
+                "font": "DejaVu Sans Mono",
+                "fields": [
+                  {
+                    "key": "scale",
+                    "label": "Scale",
+                    "value": "2:1"
+                  }
+                ],
+                "views": [
+                  {
+                    "id": "front",
+                    "beside": "principal",
+                    "direction": [
+                      0,
+                      -1,
+                      0
+                    ],
+                    "up": [
+                      0,
+                      0,
+                      1
+                    ],
+                    "origin_mm": [
+                      100,
+                      120
+                    ],
+                    "box": {
+                      "x0": 100,
+                      "y0": 60,
+                      "x1": 180,
+                      "y1": 120
+                    },
+                    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+                  }
+                ],
+                "items": []
+              },
+              "annotations": {
+                "format": "benchhand.annotations/1",
+                "dimensions": [],
+                "frames": [],
+                "datums": [],
+                "notes": []
+              }
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "draw_sheet",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.14.0"
+            },
+            "values": {
+              "sheet": {
+                "format": "benchhand.sheet/1",
+                "pn": "BRK-0001",
+                "page": {
+                  "size": "A3",
+                  "width_mm": 420,
+                  "height_mm": 297
+                },
+                "scale": "2:1",
+                "projection": "first_angle",
+                "font": "DejaVu Sans Mono",
+                "fields": [
+                  {
+                    "key": "scale",
+                    "label": "Scale",
+                    "value": "2:1"
+                  }
+                ],
+                "views": [
+                  {
+                    "id": "front",
+                    "beside": "principal",
+                    "direction": [
+                      0,
+                      -1,
+                      0
+                    ],
+                    "up": [
+                      0,
+                      0,
+                      1
+                    ],
+                    "origin_mm": [
+                      100,
+                      120
+                    ],
+                    "box": {
+                      "x0": 100,
+                      "y0": 60,
+                      "x1": 180,
+                      "y1": 120
+                    },
+                    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+                  }
+                ],
+                "items": []
+              },
+              "annotations": {
+                "format": "benchhand.annotations/1",
+                "dimensions": [],
+                "frames": [],
+                "datums": [],
+                "notes": []
+              }
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.14.0"
+            },
+            "values": {
+              "sheet": {
+                "format": "benchhand.sheet/1",
+                "pn": "BRK-0001",
+                "page": {
+                  "size": "A3",
+                  "width_mm": 420,
+                  "height_mm": 297
+                },
+                "scale": "2:1",
+                "projection": "first_angle",
+                "font": "DejaVu Sans Mono",
+                "fields": [
+                  {
+                    "key": "scale",
+                    "label": "Scale",
+                    "value": "2:1"
+                  }
+                ],
+                "views": [
+                  {
+                    "id": "front",
+                    "beside": "principal",
+                    "direction": [
+                      0,
+                      -1,
+                      0
+                    ],
+                    "up": [
+                      0,
+                      0,
+                      1
+                    ],
+                    "origin_mm": [
+                      100,
+                      120
+                    ],
+                    "box": {
+                      "x0": 100,
+                      "y0": 60,
+                      "x1": 180,
+                      "y1": 120
+                    },
+                    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+                  }
+                ],
+                "items": []
+              },
+              "annotations": {
+                "format": "benchhand.annotations/1",
+                "dimensions": [],
+                "frames": [],
+                "datums": [],
+                "notes": []
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSheetRefused",
+      "valid": [
+        {
+          "findings": [
+            {
+              "code": "drawing.unsupported",
+              "message": "feature hole: thread: the sheet draws no thread until M4.15"
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/findings",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "findings": [
+              {
+                "code": "drawing.unsupported",
+                "message": "feature hole: thread: the sheet draws no thread until M4.15"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/findings",
+          "instance": {
+            "findings": {
+              "not": "an-array"
+            }
           }
         }
       ]

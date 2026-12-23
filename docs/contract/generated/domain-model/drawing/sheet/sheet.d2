@@ -1,0 +1,133 @@
+...@../../classes
+direction: right
+
+"aggregate__drawing_sheet": {
+  class: aggregate
+  label: "sheet"
+  "drawing_sheet": {
+    class: document
+    label: "sheet  «document»"
+    shape: sql_table
+    "format": "const benchhand.sheet/1" { constraint: "req" }
+    "pn": "SheetPartNumber" { constraint: "req" }
+    "page": "SheetPage" { constraint: "req" }
+    "scale": "SheetScale" { constraint: "req" }
+    "projection": "enum first_angle|third_angle" { constraint: "req" }
+    "font": "const DejaVu Sans Mono" { constraint: "req" }
+    "fields": "SheetField[1..32]" { constraint: "req" }
+    "views": "SheetView[1..16]" { constraint: "req" }
+    "items": "SheetItem[0..20000]" { constraint: "req" }
+  }
+  "drawing_sheet__SheetPage": {
+    class: owned
+    label: "SheetPage  «type»"
+    shape: sql_table
+    "size": "enum A4|A3|A2|A1|A0" { constraint: "req" }
+    "width_mm": "number" { constraint: "req" }
+    "height_mm": "number" { constraint: "req" }
+  }
+  "drawing_sheet__SheetField": {
+    class: owned
+    label: "SheetField  «type»"
+    shape: sql_table
+    "key": "SheetFieldKey" { constraint: "req" }
+    "label": "string" { constraint: "req" }
+    "value": "string" { constraint: "req" }
+  }
+  "drawing_sheet__SheetView": {
+    class: owned
+    label: "SheetView  «type»"
+    shape: sql_table
+    "id": "SheetSlug" { constraint: "req" }
+    "beside": "enum principal|above|below|left|right" { constraint: "req" }
+    "direction": "SheetVec3" { constraint: "req" }
+    "up": "SheetVec3" { constraint: "req" }
+    "origin_mm": "SheetPoint" { constraint: "req" }
+    "box": "SheetBox" { constraint: "req" }
+    "svg": "string" { constraint: "req" }
+  }
+  "drawing_sheet__SheetBox": {
+    class: owned
+    label: "SheetBox  «type»"
+    shape: sql_table
+    "x0": "number" { constraint: "req" }
+    "y0": "number" { constraint: "req" }
+    "x1": "number" { constraint: "req" }
+    "y1": "number" { constraint: "req" }
+  }
+  "drawing_sheet__SheetItem": {
+    class: union
+    label: "SheetItem  «abstract»"
+    shape: sql_table
+    "kind": "discriminator" { constraint: "req" }
+  }
+  "drawing_sheet__SheetLine": {
+    class: owned
+    label: "SheetLine  «type»"
+    shape: sql_table
+    "kind": "const line" { constraint: "req" }
+    "role": "SheetRole" { constraint: "req" }
+    "owner": "SheetOwner" { constraint: "req" }
+    "a": "SheetPoint" { constraint: "req" }
+    "b": "SheetPoint" { constraint: "req" }
+    "width_mm": "SheetStroke" { constraint: "req" }
+    "dash": "enum dashed|chain"
+  }
+  "drawing_sheet__SheetPolygon": {
+    class: owned
+    label: "SheetPolygon  «type»"
+    shape: sql_table
+    "kind": "const polygon" { constraint: "req" }
+    "role": "SheetRole" { constraint: "req" }
+    "owner": "SheetOwner" { constraint: "req" }
+    "points": "SheetPoint[3..64]" { constraint: "req" }
+    "filled": "boolean" { constraint: "req" }
+    "width_mm": "SheetStroke" { constraint: "req" }
+  }
+  "drawing_sheet__SheetCircle": {
+    class: owned
+    label: "SheetCircle  «type»"
+    shape: sql_table
+    "kind": "const circle" { constraint: "req" }
+    "role": "SheetRole" { constraint: "req" }
+    "owner": "SheetOwner" { constraint: "req" }
+    "centre": "SheetPoint" { constraint: "req" }
+    "radius_mm": "number" { constraint: "req" }
+    "width_mm": "SheetStroke" { constraint: "req" }
+  }
+  "drawing_sheet__SheetRect": {
+    class: owned
+    label: "SheetRect  «type»"
+    shape: sql_table
+    "kind": "const rect" { constraint: "req" }
+    "role": "SheetRole" { constraint: "req" }
+    "owner": "SheetOwner" { constraint: "req" }
+    "box": "SheetBox" { constraint: "req" }
+    "width_mm": "SheetStroke" { constraint: "req" }
+  }
+  "drawing_sheet__SheetText": {
+    class: owned
+    label: "SheetText  «type»"
+    shape: sql_table
+    "kind": "const text" { constraint: "req" }
+    "role": "SheetRole" { constraint: "req" }
+    "owner": "SheetOwner" { constraint: "req" }
+    "text": "string" { constraint: "req" }
+    "size_mm": "number" { constraint: "req" }
+    "box": "SheetBox" { constraint: "req" }
+    "rotated": "boolean" { constraint: "req" }
+  }
+}
+
+"aggregate__drawing_sheet"."drawing_sheet__SheetLine" -> "aggregate__drawing_sheet"."drawing_sheet__SheetItem": { class: inheritance }
+"aggregate__drawing_sheet"."drawing_sheet__SheetPolygon" -> "aggregate__drawing_sheet"."drawing_sheet__SheetItem": { class: inheritance }
+"aggregate__drawing_sheet"."drawing_sheet__SheetCircle" -> "aggregate__drawing_sheet"."drawing_sheet__SheetItem": { class: inheritance }
+"aggregate__drawing_sheet"."drawing_sheet__SheetRect" -> "aggregate__drawing_sheet"."drawing_sheet__SheetItem": { class: inheritance }
+"aggregate__drawing_sheet"."drawing_sheet__SheetText" -> "aggregate__drawing_sheet"."drawing_sheet__SheetItem": { class: inheritance }
+"aggregate__drawing_sheet"."drawing_sheet"."page" -> "aggregate__drawing_sheet"."drawing_sheet__SheetPage": "page [1]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet"."fields" -> "aggregate__drawing_sheet"."drawing_sheet__SheetField": "fields [1..32]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet__SheetView"."box" -> "aggregate__drawing_sheet"."drawing_sheet__SheetBox": "box [1]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet"."views" -> "aggregate__drawing_sheet"."drawing_sheet__SheetView": "views [1..16]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet__SheetRect"."box" -> "aggregate__drawing_sheet"."drawing_sheet__SheetBox": "box [1]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet__SheetText"."box" -> "aggregate__drawing_sheet"."drawing_sheet__SheetBox": "box [1]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet"."items" -> "aggregate__drawing_sheet"."drawing_sheet__SheetItem": "items [0..20000]" { class: composition }

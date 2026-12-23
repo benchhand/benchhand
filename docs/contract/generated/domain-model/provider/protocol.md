@@ -83,8 +83,6 @@ Relationships in diagram 4:
 | PartGeometry | composition via `step` | KernelFileRef | 1 |
 | PartGeometry | composition via `glb` | KernelFileRef | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelMeasureInput | — |
-| KernelSectionInput | composition via `geometry` | PartGeometry | 1..5000 |
-| KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
 | KernelMassPropsInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelMassPropsInput | composition via `densities` | KernelMassPropsInput.densities | 0..5000 |
@@ -104,6 +102,12 @@ Relationships in diagram 4:
 | KernelDiffPair | composition via `b` | PartGeometry | 0..1 |
 | KernelDiffInput | composition via `pairs` | KernelDiffPair | 1..10000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelDiffInput | — |
+| KernelDrawSheetInput | composition via `step` | KernelFileRef | 1 |
+| KernelDrawSheetInput | composition via `features` | KernelFileRef | 1 |
+| KernelDrawSheetInput | association via `drawing` | ProjectPartDrawing (project/drawing) | 1 |
+| KernelDrawSheetInput | association via `defaults` | ProjectProductDrawing (project/drawing) | 1 |
+| KernelDrawSheetInput | composition via `title_block` | KernelSheetTitle | 1 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelDrawSheetInput | — |
 
 ### 5. `KernelInspectOutput`
 
@@ -134,6 +138,7 @@ Relationships in diagram 5:
 | KernelQueryInvalidOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelQueryInvalidOutput | composition via `invalid` | KernelQueryInvalidOutput.invalid | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelQueryInvalidOutput | — |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelDrawSheetOutput | — |
 
 ### 6. `CadAppDocumentExportInput`
 
@@ -255,11 +260,28 @@ Relationships in diagram 12:
 | KernelInspectPartsOutput | composition via `values` | KernelInspectPartsOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInspectPartsOutput | — |
 
-### 13. `CadAppUnfoldOutput`
+### 13. `KernelDrawSheetOutput`
 
-![Diagram 13 of provider/protocol, CadAppUnfoldOutput: the table below lists its relationships](protocol/cadappunfoldoutput.svg)
+![Diagram 13 of provider/protocol, KernelDrawSheetOutput: the table below lists its relationships](protocol/kerneldrawsheetoutput.svg)
 
 Relationships in diagram 13:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelDrawSheetOutput | composition via `kernel` | KernelIdentity | 1 |
+| KernelDrawSheetValues.1 | association via `sheet` | sheet (drawing/sheet) | 1 |
+| KernelDrawSheetValues.1 | association via `annotations` | annotations (drawing/annotations) | 1 |
+| KernelDrawSheetValues | inheritance (the source is the parent) | KernelDrawSheetValues.1 | — |
+| KernelSheetRefused | association via `findings` | SheetFinding (drawing/sheet) | 1..1000 |
+| KernelDrawSheetValues | inheritance (the source is the parent) | KernelSheetRefused | — |
+| KernelDrawSheetOutput | composition via `values` | KernelDrawSheetValues | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelDrawSheetOutput | — |
+
+### 14. `CadAppUnfoldOutput`
+
+![Diagram 14 of provider/protocol, CadAppUnfoldOutput: the table below lists its relationships](protocol/cadappunfoldoutput.svg)
+
+Relationships in diagram 14:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -267,11 +289,11 @@ Relationships in diagram 13:
 | CadAppUnfoldOutput | composition via `bends` | CadAppUnfoldBend | 0..* |
 | CadAppUnfoldOutput | composition via `warnings` | CadAppUnfoldWarning | 0..* |
 
-### 14. `SolverDensityInput`
+### 15. `SolverDensityInput`
 
-![Diagram 14 of provider/protocol, SolverDensityInput: the table below lists its relationships](protocol/solverdensityinput.svg)
+![Diagram 15 of provider/protocol, SolverDensityInput: the table below lists its relationships](protocol/solverdensityinput.svg)
 
-Relationships in diagram 14:
+Relationships in diagram 15:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -279,11 +301,11 @@ Relationships in diagram 14:
 | SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
 | SolverDensityInput | composition via `cases` | SolverDensityCase | 1..16 |
 
-### 15. `HookResultBase`
+### 16. `HookResultBase`
 
-![Diagram 15 of provider/protocol, HookResultBase: the table below lists its relationships](protocol/hookresultbase.svg)
+![Diagram 16 of provider/protocol, HookResultBase: the table below lists its relationships](protocol/hookresultbase.svg)
 
-Relationships in diagram 15:
+Relationships in diagram 16:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -300,11 +322,11 @@ Relationships in diagram 15:
 | KernelExportOutput | composition via `files` | KernelExportOutput.files | 0..10000 |
 | KernelExportOutput | composition via `checks` | KernelExportOutput.checks | 0..10000 |
 
-### 16. `KernelInterferenceInput`
+### 17. `KernelInterferenceInput`
 
-![Diagram 16 of provider/protocol, KernelInterferenceInput: the table below lists its relationships](protocol/kernelinterferenceinput.svg)
+![Diagram 17 of provider/protocol, KernelInterferenceInput: the table below lists its relationships](protocol/kernelinterferenceinput.svg)
 
-Relationships in diagram 16:
+Relationships in diagram 17:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -321,31 +343,34 @@ Relationships in diagram 16:
 | CadAppDocumentObject | composition via `properties` | CadAppDocumentProperties | 1 |
 | CadAppDocumentExportOutput | composition via `objects` | CadAppDocumentObject | 0..100000 |
 
-### 17. `KernelPartDiagnostics`
+### 18. `KernelPartDiagnostics`
 
-![Diagram 17 of provider/protocol, KernelPartDiagnostics: the table below lists its relationships](protocol/kernelpartdiagnostics.svg)
-
-Relationships in diagram 17:
-
-| Source | Relation | Target | Cardinality |
-|---|---|---|---|
-| KernelPartDiagnostics | composition via `error` | KernelPartDiagnostics.error | 0..1 |
-| SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..64 |
-| SolverMeshOutput | composition via `groups` | SolverGroupCount | 1..64 |
-| SolverGroupMap | composition via `groups` | SolverGroup | 1..64 |
-| CliRunParams | composition via `input` | CliRunInput | 1 |
-
-### 18. `ProgressParams`
-
-![Diagram 18 of provider/protocol, ProgressParams: the table below lists its relationships](protocol/progressparams.svg)
+![Diagram 18 of provider/protocol, KernelPartDiagnostics: the table below lists its relationships](protocol/kernelpartdiagnostics.svg)
 
 Relationships in diagram 18:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| KernelPartDiagnostics | composition via `error` | KernelPartDiagnostics.error | 0..1 |
+| KernelSectionInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
+| SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..64 |
+| SolverMeshOutput | composition via `groups` | SolverGroupCount | 1..64 |
+| SolverGroupMap | composition via `groups` | SolverGroup | 1..64 |
+| CliRunParams | composition via `input` | CliRunInput | 1 |
+
+### 19. `HookParamsBase`
+
+![Diagram 19 of provider/protocol, HookParamsBase: the table below lists its relationships](protocol/hookparamsbase.svg)
+
+Relationships in diagram 19:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
 | KernelSweepRun | composition via `left_out` | KernelSweepFit | 0..10000 |
 
-Types of other contracts, drawn as stubs: [`common/runtime`](../common/runtime.md), [`model/diff`](../model/diff.md), [`provider/freecad-job`](freecad-job.md).
+Types of other contracts, drawn as stubs: [`common/runtime`](../common/runtime.md), [`drawing/annotations`](../drawing/annotations.md), [`drawing/sheet`](../drawing/sheet.md), [`model/diff`](../model/diff.md), [`project/drawing`](../project/drawing.md), [`provider/freecad-job`](freecad-job.md).
 
 ## Types
 
@@ -725,27 +750,6 @@ What a `kernel/inspect` request carries in `input`: one operation. Each takes th
 |---|---|---|---|
 | `operation` | `discriminator` | yes |  |
 
-### `KernelSectionInput`
-
-In diagram 4.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const section` | yes |  |
-| `geometry` | `PartGeometry[1..5000]` | yes |  |
-| `plane` | `object` | yes |  |
-| `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
-| `svg` | `KernelAbsPath` | no | Where the provider writes the section drawing, made by the host under `outDir` before dispatch (FR-069). Without it, no drawing is made |
-
-### `KernelSectionInput.plane`
-
-In diagram 4.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `origin` | `number[3]` | yes |  |
-| `normal` | `number[3]` | yes |  |
-
 ### `KernelMassPropsInput`
 
 In diagram 4.
@@ -842,6 +846,36 @@ One part's two geometries, as the host resolved them: a in version a, b in versi
 | `pn` | `KernelPartNumber` | yes |  |
 | `a` | `PartGeometry` | no |  |
 | `b` | `PartGeometry` | no |  |
+
+### `KernelDrawSheetInput`
+
+In diagram 4.
+
+The draw_sheet operation, which kernel-build123d serves: one part's sheet from its STEP, built or reused, so the sheet shows the geometry the zip ships (design-v8.7 §10 Part sheets, M4.11). It resolves each [drawing] feature id to the faces of the STEP that hold that id's witness points in features.json, measures every value on the STEP, draws the views with build123d's drawing_view, lays out the annotations, composes the smallest of the product's sheet sizes that holds them and runs the sheet's checks. A file the provider can't use gives one KernelQueryInvalidOutput finding, as step_query's does
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const draw_sheet` | yes |  |
+| `pn` | `KernelPartNumber` | yes |  |
+| `step` | `KernelFileRef` | yes | The part's STEP file, with its sha256 |
+| `features` | `KernelFileRef` | yes | A features.json (store/features FeaturesDocument) that holds the part's entry, with its sha256 |
+| `drawing` | `ProjectPartDrawing` | yes | The part's [drawing] table |
+| `defaults` | `ProjectProductDrawing` | yes | benchhand.toml's [drawing] defaults |
+| `title_block` | `KernelSheetTitle` | yes |  |
+
+### `KernelSheetTitle`
+
+In diagram 4.
+
+The title block fields that come from the version and the part (design-v8.7 §10, Title block). The sheet reads DRAFT and NOT APPROVED, creator benchhand and a blank legal owner whatever the request says, so the request carries none of them
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `title` | `KernelLabel` | yes |  |
+| `material` | `KernelLabel` | yes | The material's name |
+| `finish` | `KernelLabel` | no | The part's finish; omitted, the field is blank and the sheet is refused with title.placeholder |
+| `revision` | `string` | yes | The version name, \<prefix>\<semver> |
+| `date` | `string` | yes | The version commit's committer date in UTC |
 
 ### `PartGeometry`
 
@@ -1481,9 +1515,46 @@ In diagram 12.
 | `min` | `number[3]` | yes |  |
 | `max` | `number[3]` | yes |  |
 
-### `CadAppUnfoldFlatSize`
+### `KernelDrawSheetOutput`
 
 In diagram 13.
+
+A drawn sheet: the painted list and its annotation model; or a refused one: the findings that refused it, at least one. A refused sheet is never painted (design-v8.7 §10 Part sheets)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const draw_sheet` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `values` | `KernelDrawSheetValues` | yes |  |
+
+### `KernelDrawSheetValues` «union»
+
+In diagram 13.
+
+A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
+
+No fields of its own.
+
+### `KernelDrawSheetValues.1`
+
+In diagram 13.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `sheet` | `sheet` | yes |  |
+| `annotations` | `annotations` | yes |  |
+
+### `KernelSheetRefused`
+
+In diagram 13.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `findings` | `SheetFinding[1..1000]` | yes |  |
+
+### `CadAppUnfoldFlatSize`
+
+In diagram 14.
 
 The flat pattern's bounding box in its own plane, in mm: flatmat's `FlatPattern.size`.
 
@@ -1494,7 +1565,7 @@ The flat pattern's bounding box in its own plane, in mm: flatmat's `FlatPattern.
 
 ### `CadAppUnfoldBend`
 
-In diagram 13.
+In diagram 14.
 
 One row of the bend table, from flatmat's bend table.
 
@@ -1511,7 +1582,7 @@ One row of the bend table, from flatmat's bend table.
 
 ### `CadAppUnfoldWarning`
 
-In diagram 13.
+In diagram 14.
 
 A warning flatmat gave with the flat pattern.
 
@@ -1522,7 +1593,7 @@ A warning flatmat gave with the flat pattern.
 
 ### `CadAppUnfoldOutput`
 
-In diagram 13.
+In diagram 14.
 
 What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so floating-point noise doesn't change the record. The host checks `output` against this definition, and holds three rules the schema can't, because they join `coverage` with `output` and the artifacts: a `pass` has an `output`, a `pass` has no warnings, and a `pass` lists a verified artifact at the input's `dxf` with role `dxf`, and at its `flatStep`, when given, with role `flat-step`. A part flatmat refuses, such as one that isn't sheet metal, is a `fail` with no `output`.
 
@@ -1536,7 +1607,7 @@ What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6
 
 ### `SolverDensityInput`
 
-In diagram 14.
+In diagram 15.
 
 What a `solver/density` request carries in `input`: the core's own verified copy of a mesh and its group map, the material, one or more load cases in terms of the map's groups, and the run's targets. The provider returns a density field and never a solid or a check result. The host checks `input` against this definition before it sends the request, and refuses a `field` that isn't a plain path beneath the request's `outDir`.
 
@@ -1555,7 +1626,7 @@ What a `solver/density` request carries in `input`: the core's own verified copy
 
 ### `SolverElasticMaterial`
 
-In diagram 14.
+In diagram 15.
 
 The isotropic, linear elastic data of the design space, from the part's material
 
@@ -1566,7 +1637,7 @@ The isotropic, linear elastic data of the design space, from the part's material
 
 ### `SolverDensityCase`
 
-In diagram 14.
+In diagram 15.
 
 One load case in terms of the group map: the groups held, and a force on each loaded group, in N and in the part's frame
 
@@ -1578,7 +1649,7 @@ One load case in terms of the group map: the groups held, and a force on each lo
 
 ### `SolverDensityLoad`
 
-In diagram 14.
+In diagram 15.
 
 A total force on one group of nodes, spread evenly over them
 
@@ -1589,7 +1660,7 @@ A total force on one group of nodes, spread evenly over them
 
 ### `Artifact`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1601,7 +1672,7 @@ In diagram 15.
 
 ### `HookResultBase`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1612,7 +1683,7 @@ In diagram 15.
 
 ### `Coverage`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1621,7 +1692,7 @@ In diagram 15.
 
 ### `InitializeParams`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1634,7 +1705,7 @@ In diagram 15.
 
 ### `InitializeParams.host`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1643,7 +1714,7 @@ In diagram 15.
 
 ### `InitializeParams.capabilities`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1652,7 +1723,7 @@ In diagram 15.
 
 ### `KernelExportInput`
 
-In diagram 15.
+In diagram 16.
 
 What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
 
@@ -1665,7 +1736,7 @@ What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): th
 
 ### `KernelExportInput.parts`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1675,7 +1746,7 @@ In diagram 15.
 
 ### `KernelExportInput.outputs`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1685,7 +1756,7 @@ In diagram 15.
 
 ### `KernelExportOutput`
 
-In diagram 15.
+In diagram 16.
 
 What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, and each mesh check (FR-033)
 
@@ -1697,7 +1768,7 @@ What a `kernel/export` result carries in `output`: each file at its destination,
 
 ### `KernelExportOutput.files`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1709,7 +1780,7 @@ In diagram 15.
 
 ### `KernelExportOutput.checks`
 
-In diagram 15.
+In diagram 16.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1721,7 +1792,7 @@ In diagram 15.
 
 ### `KernelInterferenceInput`
 
-In diagram 16.
+In diagram 17.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1732,7 +1803,7 @@ In diagram 16.
 
 ### `KernelInterferenceOccurrence`
 
-In diagram 16.
+In diagram 17.
 
 One placed occurrence to check for interference: an ExportTreeLeaf, whose occurrence is an instance path, as the pairs of the request and of its result name it. A subassembly placed twice gives each of its occurrences its own path, so no two occurrences of a request share a name (design-v8 §2, instance paths)
 
@@ -1744,7 +1815,7 @@ One placed occurrence to check for interference: an ExportTreeLeaf, whose occurr
 
 ### `KernelInterferenceInput.pairs`
 
-In diagram 16.
+In diagram 17.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1753,7 +1824,7 @@ In diagram 16.
 
 ### `KernelMassPropsOutput`
 
-In diagram 16.
+In diagram 17.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1763,7 +1834,7 @@ In diagram 16.
 
 ### `KernelMassPropsOutput.values`
 
-In diagram 16.
+In diagram 17.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1771,7 +1842,7 @@ In diagram 16.
 
 ### `KernelMassPropsOutput.values.parts`
 
-In diagram 16.
+In diagram 17.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1782,7 +1853,7 @@ In diagram 16.
 
 ### `CadAppDocumentProperties`
 
-In diagram 16.
+In diagram 17.
 
 The properties of a read-back object that the readback reports
 
@@ -1792,7 +1863,7 @@ The properties of a read-back object that the readback reports
 
 ### `CadAppDocumentObject`
 
-In diagram 16.
+In diagram 17.
 
 One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties
 
@@ -1805,7 +1876,7 @@ One object of the read-back document: its Label, its type, the Label of the obje
 
 ### `CadAppDocumentExportOutput`
 
-In diagram 16.
+In diagram 17.
 
 What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job read it back from the saved file. FreeCAD's own origin features of an App::Part, which it makes with the part, are left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role `document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the provider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.
 
@@ -1816,7 +1887,7 @@ What a `cad-app/document-export` result carries in `output`: the document's obje
 
 ### `KernelSweepFit`
 
-In diagram 16.
+In diagram 17.
 
 A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
 
@@ -1831,7 +1902,7 @@ A `fit` or `contact` interface between the occurrences `a` and `b`. Where its re
 
 ### `KernelSweepFit.a_region`
 
-In diagram 16.
+In diagram 17.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1840,7 +1911,7 @@ In diagram 16.
 
 ### `KernelSweepFit.b_region`
 
-In diagram 16.
+In diagram 17.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1849,7 +1920,7 @@ In diagram 16.
 
 ### `KernelPartDiagnostics`
 
-In diagram 17.
+In diagram 18.
 
 What one part's build says of itself, apart from the file it wrote: its part number, its status, the time it took, a failure and its location, and the kernel's warnings. A provider's KernelPartResult adds the record's path to it, and a build child job's result (kernel/build-jobs) states it without any path (FR-003, FR-060)
 
@@ -1863,7 +1934,7 @@ What one part's build says of itself, apart from the file it wrote: its part num
 
 ### `KernelPartDiagnostics.error`
 
-In diagram 17.
+In diagram 18.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1872,9 +1943,30 @@ In diagram 17.
 | `file` | `string` | no | The file, relative to the project root |
 | `line` | `integer` | no |  |
 
+### `KernelSectionInput`
+
+In diagram 18.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const section` | yes |  |
+| `geometry` | `PartGeometry[1..5000]` | yes |  |
+| `plane` | `object` | yes |  |
+| `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
+| `svg` | `KernelAbsPath` | no | Where the provider writes the section drawing, made by the host under `outDir` before dispatch (FR-069). Without it, no drawing is made |
+
+### `KernelSectionInput.plane`
+
+In diagram 18.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `origin` | `number[3]` | yes |  |
+| `normal` | `number[3]` | yes |  |
+
 ### `SolverMeshInput`
 
-In diagram 17.
+In diagram 18.
 
 What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The host checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap` that isn't a plain path beneath the request's `outDir`. A feature that resolves to no face is a `fail` with no `output`, as `fea.feature_unknown`.
 
@@ -1890,7 +1982,7 @@ What a `solver/mesh` request carries in `input`: one design space to mesh, with 
 
 ### `SolverGroupRequest`
 
-In diagram 17.
+In diagram 18.
 
 One group to mark: the faces of one feature, under an id the core chose
 
@@ -1902,7 +1994,7 @@ One group to mark: the faces of one feature, under an id the core chose
 
 ### `SolverMeshOutput`
 
-In diagram 17.
+In diagram 18.
 
 What a `solver/mesh` result carries in `output`. The counts let the core refuse a group that holds no node, as `fea.load_unapplied`, before it reads the group map.
 
@@ -1916,7 +2008,7 @@ What a `solver/mesh` result carries in `output`. The counts let the core refuse 
 
 ### `SolverGroupCount`
 
-In diagram 17.
+In diagram 18.
 
 How many nodes and volume elements one group holds
 
@@ -1928,7 +2020,7 @@ How many nodes and volume elements one group holds
 
 ### `SolverGroupMap`
 
-In diagram 17.
+In diagram 18.
 
 The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: which nodes and volume elements belong to each group. The core checks it against the mesh and passes its own copy to `solver/density`. `topopt-scikit` refuses a request with `invalid-params` when a group id of the request isn't in the map, when a node or element id of the map isn't in the mesh, or when the mesh's digest isn't `meshSha256`.
 
@@ -1939,7 +2031,7 @@ The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: w
 
 ### `SolverGroup`
 
-In diagram 17.
+In diagram 18.
 
 One group: the nodes on its faces, and the volume elements that own a face of it
 
@@ -1953,7 +2045,7 @@ One group: the nodes on its faces, and the volume elements that own a face of it
 
 ### `CliRunInput`
 
-In diagram 17.
+In diagram 18.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1962,7 +2054,7 @@ In diagram 17.
 
 ### `CliRunParams`
 
-In diagram 17.
+In diagram 18.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1972,7 +2064,7 @@ In diagram 17.
 
 ### `HookParamsBase`
 
-In diagram 17.
+In diagram 19.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1982,7 +2074,7 @@ In diagram 17.
 
 ### `CancelParams`
 
-In diagram 17.
+In diagram 19.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1990,7 +2082,7 @@ In diagram 17.
 
 ### `ProgressParams`
 
-In diagram 18.
+In diagram 19.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2001,7 +2093,7 @@ In diagram 18.
 
 ### `LogParams`
 
-In diagram 18.
+In diagram 19.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2011,7 +2103,7 @@ In diagram 18.
 
 ### `KernelBuildPart`
 
-In diagram 18.
+In diagram 19.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2024,7 +2116,7 @@ In diagram 18.
 
 ### `KernelBuildPartResult`
 
-In diagram 18.
+In diagram 19.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2035,7 +2127,7 @@ In diagram 18.
 
 ### `KernelSweepRun`
 
-In diagram 18.
+In diagram 19.
 
 What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one
 
@@ -2050,7 +2142,7 @@ What every swept side records: the joint and side, the unit of its travel, the l
 
 ### `CadAppUnfoldInput`
 
-In diagram 18.
+In diagram 19.
 
 What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold (CAD-libraries D-44, amended 2026-12-16). The host checks `input` against this definition before it sends the request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.
 
@@ -2063,7 +2155,7 @@ What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part 
 
 ### `SolverDensityOutput`
 
-In diagram 18.
+In diagram 19.
 
 What a `solver/density` result carries in `output`. A converged run has no code. A run that reached the iteration limit has `topopt.not_converged` and its field. A refusal has `topopt.no_support` or `topopt.cases_unsupported` and no run figures, and no field is written. The host holds one rule the schema can't, because it joins `output` with the artifacts: a run with figures lists a verified artifact at the input's `field` with role `density-field`. The record beside the field, with the version, the part, the load cases and the keep set, is the core's.
 
@@ -2098,4 +2190,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `SolverDensityCode` | `topopt.not_converged`, `topopt.no_support`, `topopt.cases_unsupported` | The code of a run that isn't a plain converged run. `topopt.not_converged` keeps its field. The other two are refusals before any iteration |
 | `Method` | `initialize`, `initialized`, `shutdown`, `exit`, `$/cancelRequest`, `$/progress`, `$/log`, `kernel/build`, `kernel/export`, `kernel/inspect`, `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold`, `cad-app/document-export`, `solver/solve`, `solver/mesh`, `solver/density`, `collision/check`, `collision/sweep`, `renderer/render`, `renderer/snapshot`, `viewer/show`, `viewer/compare`, `viewer/capture`, `process-check/check`, `store/put`, `store/get`, `store/list`, `policy/evaluate`, `cli/run` |  |
 | `ErrorObject.data.code` | `parse-error`, `invalid-request`, `method-not-found`, `invalid-params`, `internal-error`, `protocol-version-unsupported`, `required-feature-missing`, `not-initialized`, `message-too-large`, `request-cancelled`, `input-unsupported`, `external-missing` |  |
-| `KernelQueryInvalidOutput.operation` | `measure`, `section`, `mass_props`, `interference`, `inspect`, `wall_thickness`, `joint_sweep`, `step_query`, `diff` |  |
+| `KernelQueryInvalidOutput.operation` | `measure`, `section`, `mass_props`, `interference`, `inspect`, `wall_thickness`, `joint_sweep`, `step_query`, `diff`, `draw_sheet` |  |

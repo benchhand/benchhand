@@ -106,6 +106,13 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`config/limits`](config/limits.md) |
 | [`config/machine-library`](config/machine-library.md) |
 
+### `drawing`
+
+| Contract |
+|---|
+| [`drawing/annotations`](drawing/annotations.md) |
+| [`drawing/sheet`](drawing/sheet.md) |
+
 ### `env`
 
 | Contract |
@@ -179,6 +186,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 |---|
 | [`project/assembly`](project/assembly.md) |
 | [`project/decision`](project/decision.md) |
+| [`project/drawing`](project/drawing.md) |
 | [`project/flow`](project/flow.md) |
 | [`project/interfaces`](project/interfaces.md) |
 | [`project/machines`](project/machines.md) |

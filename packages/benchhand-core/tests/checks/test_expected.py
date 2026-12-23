@@ -158,7 +158,7 @@ def test_an_assembly_with_only_fixed_joints_and_one_placed_part_makes_neither_sw
 
 
 class LaterPart(PartFile):
-    """A part.toml once its bead adds ``[drawing]`` to the closed part contract; ``[[load_case]]`` is already in it."""
+    """A part.toml with ``[drawing]`` and ``[[load_case]]``, both in the closed part contract."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -239,7 +239,7 @@ def test_a_list_naming_fea_on_a_record_with_no_load_case_expects_each_once_on_th
 def test_a_made_part_with_a_drawing_table_makes_drawing_sheet_applicable_and_no_fea_pair() -> None:
     lamp = lamp_record()
     drawn = LaterPart.model_validate(
-        {**lamp.parts["LMP-0001"].model_dump(by_alias=True, exclude_none=True), "drawing": {"type": "part"}}
+        {**lamp.parts["LMP-0001"].model_dump(by_alias=True, exclude_none=True), "drawing": {"type": "detail"}}
     )
     found = keys(
         expected_set(fdm_registry(), Record({**lamp.parts, "LMP-0001": drawn}, lamp.assembly), build_list())
