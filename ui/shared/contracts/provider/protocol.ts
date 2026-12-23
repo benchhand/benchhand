@@ -436,6 +436,10 @@ export interface KernelPartRequest {
      * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
      */
     record: string;
+    /**
+     * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+     */
+    features?: string;
   };
   /**
    * The part record's different manufacturing state and its volume tolerance (FR-026)

@@ -131,6 +131,7 @@ import "./sdk/describe.tsp";
 import "./selection/assess.tsp";
 import "./server/contracts-describe.tsp";
 import "./server/project-open.tsp";
+import "./store/features.tsp";
 import "./store/location.tsp";
 import "./tool/audit.tsp";
 import "./tool/descriptor.tsp";

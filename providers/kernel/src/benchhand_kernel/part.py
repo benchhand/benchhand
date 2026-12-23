@@ -19,7 +19,11 @@ runs inside a worker, in the part's scratch folder, and for one request:
 4. when the record declares a different manufacturing state, calls the model's ``build_manufacture`` the same way,
    writes that shape to ``manufacture_step`` and checks it against the installed one
    (``benchhand_kernel.manufacture``);
-5. writes the part's ``PartBuildRecord`` to the request's ``record`` path: its STEP output with the file's sha256 and
+5. when the request names a ``features`` file, calls the model's ``drawing_features(params, shape)`` on the shape
+   ``build`` returned, checks the result and writes the part's features document there, with no feature when the
+   model has no such hook (``benchhand_kernel.features``). A result that breaks the contract fails the part with
+   ``kernel.features_invalid``;
+6. writes the part's ``PartBuildRecord`` to the request's ``record`` path: its STEP output with the file's sha256 and
    its data-section sha256, its metrics and read-back, the SDK report hook's values and the kernel warnings. The
    record holds nothing that changes from run to run, so the same inputs give the same bytes whatever the worker
    count.
@@ -43,7 +47,7 @@ from typing import Any
 
 from benchhand_sdk import report, warnings
 
-from benchhand_kernel import adapters, fonts, glb, manufacture, model, quiet, readback, step
+from benchhand_kernel import adapters, features, fonts, glb, manufacture, model, quiet, readback, step
 
 CODE_MODEL_FAILED = "kernel.model_failed"
 """The code of a part whose model, kernel or STEP write raised."""
@@ -154,19 +158,35 @@ def _depict(read: step.ReadBack, glb_path: Path) -> tuple[glb.Layout, readback.A
     return layout, verdict
 
 
-def _shapes(request: dict[str, Any], adapter: Any, runner: dict[str, Any]) -> tuple[Any, Any]:
-    """The installed shape and, when the record declares a different manufacturing state, the shape of that state,
-    both from the model's own hooks with the same parameters (FR-026, FR-027). The model is loaded and the
-    declaration checked against its hooks before any of them runs. Their text calls are bound to the pinned font's
-    verified copy (``benchhand_kernel.fonts.bound``)."""
+def _features(module: Any, shape: Any, runner: dict[str, Any], wanted: bool) -> dict[str, Any] | None:
+    """The part's checked features from its ``drawing_features`` hook, called with the installed ``shape``: none
+    when the model has no hook, and None when the request names no features file."""
+    if not wanted:
+        return None
+    if features.hook_of(module) is None:
+        return {}
+    return features.checked(model.call(module, features.HOOK, runner=runner, args=(shape,)))
+
+
+def _shapes(
+    request: dict[str, Any], adapter: Any, runner: dict[str, Any]
+) -> tuple[Any, Any, dict[str, Any] | None]:
+    """The installed shape, the shape of a different manufacturing state when the record declares one, and the
+    part's features when the request names a features file, all from the model's own hooks with the same
+    parameters (FR-026, FR-027). The model is loaded and its hooks checked against the declaration before any of
+    them runs. Their text calls are bound to the pinned font's verified copy (``benchhand_kernel.fonts.bound``)."""
     path = Path(request["model"])
+    wanted = request.get("features") is not None
     with fonts.bound(adapter, runner.get(fonts.FONT_PARAM)):
         module = model.load_model(path)
         declared = request.get("manufacture")
         hook = manufacture.hook_for(module, declared, request.get("manufacture_step"))
+        if wanted:
+            features.hook_of(module)
         installed = adapter.shape_of(model.call(module, "build", runner=runner), path)
         made = adapter.shape_of(model.call(module, manufacture.HOOK, runner=runner), path) if hook else None
-    return installed, made
+        found = _features(module, installed, runner, wanted)
+    return installed, made, found
 
 
 def _manufactured(
@@ -194,7 +214,7 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
     quiet.install()
     try:
         font = fonts.prepare(request.get("font"), refused, Path.cwd())
-        shape, made_shape = _shapes(request, adapter, {fonts.FONT_PARAM: font} if font else {})
+        shape, made_shape, found = _shapes(request, adapter, {fonts.FONT_PARAM: font} if font else {})
     finally:
         logs += quiet.drain()
     step_path, name = Path(request["step"]), request["name"]
@@ -212,6 +232,8 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
         logs += quiet.drain(("warning", "error"))
         quiet.drain()
     record = _record(request, read, layout, verdict)
+    if found is not None:
+        features.write(Path(request["features"]), request["pn"], found)
     Path(request["record"]).write_bytes(
         (json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
     )
@@ -219,15 +241,21 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
 
 
 def _remove(request: dict[str, Any]) -> None:
-    for each in (request["step"], request["glb"], request["record"], request.get("manufacture_step")):
+    for each in (
+        request["step"],
+        request["glb"],
+        request["record"],
+        request.get("manufacture_step"),
+        request.get("features"),
+    ):
         if each:
             Path(each).unlink(missing_ok=True)
 
 
 def build_part(request: dict[str, Any]) -> dict[str, Any]:
     """Build one part. ``request`` holds ``pn``, ``name`` (the STEP product name), ``model`` (its ``model.py``),
-    ``kernel`` and ``kernel_version``, ``step``, ``glb`` and ``record`` (the output paths), ``expected_solids`` and
-    ``project_root``."""
+    ``kernel`` and ``kernel_version``, ``step``, ``glb`` and ``record`` (the output paths), ``features`` (a path or
+    None), ``expected_solids`` and ``project_root``."""
     warnings.clear()
     report.reset()
     logs: list[dict[str, str]] = []

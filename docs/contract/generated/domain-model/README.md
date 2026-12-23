@@ -273,6 +273,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 
 | Contract |
 |---|
+| [`store/features`](store/features.md) |
 | [`store/location`](store/location.md) |
 
 ### `tool`

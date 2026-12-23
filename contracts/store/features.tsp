@@ -1,0 +1,237 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// A build's features.json, and what a model's drawing_features hook returns (design-v8.7 §2 Features, §3 Build tree;
+// bead bhn-ni4ib.29). The kernel worker calls drawing_features(params, shape) while it holds the part's shape and
+// writes the part's FeaturesDocument; the build's features.json holds every made part's entry. Meshing (§6, M3.15)
+// and part sheets (§10, M4.11) read it: each resolves a feature id to the faces of the part's STEP that hold that
+// id's witness points, and refuse an id with none (fea.feature_unknown, drawing.feature_unknown).
+
+import "@typespec/json-schema";
+import "../project/shared.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/store/features/")
+namespace Store.Features;
+
+/** Provisional: features.json, the named features of a build's parts, by part number (design-v8.7 §2 Features, §3 Build tree). The kernel writes one such document for each part it builds, holding that part alone; the build's features.json holds the entries of all of them. A part whose model has no drawing_features hook has an entry with no feature, so an empty document is still valid. Every point and direction is in the coordinates of the part's STEP file, in mm */
+@summary("FeaturesDocument")
+@id("https://benchhand.dev/contracts/store/features.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+model FeaturesDocument {
+  format: "benchhand.features/1";
+
+  /** The parts, by part number as the kernel build names it (KernelPartNumber), at most 5,000, that build's bound */
+  @maxProperties(5000)
+  @extension("propertyNames", #{ pattern: "^[A-Z0-9][A-Z0-9-]{1,31}$" })
+  parts: Record<PartFeatures>;
+}
+
+/** One part's features, by feature id: at most 1,024, none when the model defines no drawing_features */
+model PartFeatures {
+  @maxProperties(1024)
+  @extension("propertyNames", #{ maxLength: 64, pattern: "^[a-z][a-z0-9_]*$" })
+  features: Record<Feature>;
+}
+
+/** A named feature: its kind, the hook it came from, where it is on the part's STEP, and how it relates to the part's other features */
+model Feature {
+  /** What the feature is, such as bore or plane_face */
+  kind: FeatureSlug;
+
+  source: FeatureSource;
+  locator: FeatureLocator;
+  relations?: FeatureRelations;
+}
+
+/** The model hook a feature came from */
+union FeatureSource {
+  "drawing_features",
+}
+
+/** Where a feature is on the part's STEP: a witness point on each face that carries it, and named points such as a bore's entry. A consumer finds the feature's faces as those that hold its witness points */
+model FeatureLocator {
+  /** One witness for each face of the feature, at least one and at most 4,096 */
+  @minItems(1)
+  @maxItems(4096)
+  patches: FeaturePatch[];
+
+  anchors?: FeatureAnchors;
+}
+
+/** A face reference: a point on the face, the face's unit outward normal there, and the type of its surface. region names a part of the feature, such as one cheek of a split bore */
+model FeaturePatch {
+  support_type: FeatureSupport;
+  point_mm: Project.Shared.ProjectVec3;
+
+  /** A unit vector: its length is within 1e-6 of 1, which the writer checks */
+  normal: Project.Shared.ProjectVec3;
+
+  region?: FeatureSlug;
+}
+
+/** The surface type of a face, as OCCT names it */
+union FeatureSupport {
+  "plane",
+  "cylinder",
+  "cone",
+  "sphere",
+  "torus",
+  "bezier",
+  "bspline",
+  "revolution",
+  "extrusion",
+  "offset",
+  "other",
+}
+
+/** A feature's named points, at most 64 */
+@maxProperties(64)
+@extension("propertyNames", #{ maxLength: 64, pattern: "^[a-z][a-z0-9_]*$" })
+model FeatureAnchors is Record<FeatureAnchor>;
+
+/** A point reference, with an optional unit direction, such as the axis a bore is entered along */
+model FeatureAnchor {
+  point_mm: Project.Shared.ProjectVec3;
+
+  /** A unit vector: its length is within 1e-6 of 1, which the writer checks */
+  direction?: Project.Shared.ProjectVec3;
+}
+
+/** A feature's relations, such as coaxial_with or perpendicular_to, each naming 1 to 64 other features of the same part: at most 16 relations. That each named feature is another of the part's features is the writer's check */
+@maxProperties(16)
+@extension("propertyNames", #{ maxLength: 64, pattern: "^[a-z][a-z0-9_]*$" })
+model FeatureRelations is Record<FeatureTargets>;
+
+@minItems(1)
+@maxItems(64)
+model FeatureTargets is FeatureSlug[];
+
+/** A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters */
+@minLength(1)
+@maxLength(64)
+@pattern("^[a-z][a-z0-9_]*$")
+scalar FeatureSlug extends string;
+
+/** What a model's drawing_features(params, shape) returns, wrapped by the kernel as `{features: <the result>}` before it is checked: at least one feature by id. The hook's frame, from the prototype's model_frame, names the coordinates the model builds in, which are the STEP's, so the document doesn't keep it. A result that breaks this shape, or holds a non-unit normal or direction, or a relation to an unknown feature or to itself, fails the part with kernel.features_invalid */
+@summary("DrawingFeaturesResult")
+model DrawingFeaturesResult {
+  @minProperties(1)
+  @maxProperties(1024)
+  @extension("propertyNames", #{ maxLength: 64, pattern: "^[a-z][a-z0-9_]*$" })
+  features: Record<DrawingFeature>;
+}
+
+/** One feature as the hook returns it, the prototype's feature locator */
+model DrawingFeature {
+  kind: FeatureSlug;
+  frame?: "assembly_zero" | "part_local";
+
+  @minItems(1)
+  @maxItems(4096)
+  patches: FeaturePatch[];
+
+  anchors?: FeatureAnchors;
+  relations?: FeatureRelations;
+}
+
+@@example(
+  FeaturesDocument,
+  #{
+    format: "benchhand.features/1",
+    parts: #{
+      `BEAM-0001`: #{
+        features: #{
+          fixed_end: #{
+            kind: "plane_face",
+            source: "drawing_features",
+            locator: #{
+              patches: #[
+                #{
+                  support_type: "plane",
+                  point_mm: #[0.0, 0.0, 0.0],
+                  normal: #[-1.0, 0.0, 0.0],
+                }
+              ],
+            },
+          },
+          load_end: #{
+            kind: "plane_face",
+            source: "drawing_features",
+            locator: #{
+              patches: #[
+                #{
+                  support_type: "plane",
+                  point_mm: #[100.0, 0.0, 0.0],
+                  normal: #[1.0, 0.0, 0.0],
+                }
+              ],
+            },
+            relations: #{ parallel_to: #["fixed_end"] },
+          },
+        },
+      },
+    },
+  }
+);
+@@example(
+  FeaturesDocument,
+  #{
+    format: "benchhand.features/1",
+    parts: #{
+      `LMP-0002`: #{
+        features: #{
+          elbow_bore: #{
+            kind: "bore",
+            source: "drawing_features",
+            locator: #{
+              patches: #[
+                #{
+                  support_type: "cylinder",
+                  point_mm: #[3.0, 0.0, 10.0],
+                  normal: #[-1.0, 0.0, 0.0],
+                  region: "head_side_cheek",
+                }
+              ],
+              anchors: #{
+                entry: #{
+                  point_mm: #[0.0, 0.0, 20.0],
+                  direction: #[0.0, 0.0, -1.0],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  }
+);
+@@example(
+  FeaturesDocument,
+  #{
+    format: "benchhand.features/1",
+    parts: #{ `LMP-0003`: #{ features: #{} } },
+  }
+);
+@@example(
+  DrawingFeaturesResult,
+  #{
+    features: #{
+      bed_face: #{
+        kind: "plane_face",
+        frame: "assembly_zero",
+        patches: #[
+          #{
+            support_type: "plane",
+            point_mm: #[0.0, 0.0, 0.0],
+            normal: #[0.0, 0.0, -1.0],
+          }
+        ],
+      },
+    },
+  }
+);

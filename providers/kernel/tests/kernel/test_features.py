@@ -1,0 +1,249 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A part's named features (design-v8.7 §2 Features, §3 Build tree; bead bhn-ni4ib.29), driven over the protocol
+against the real provider and the real kernel: the worker calls ``drawing_features(params, shape)`` on the shape
+``build`` returned and writes the part's ``features.json``, which meshing (M3.15) and part sheets (M4.11) read.
+
+Ported, as behaviour, from the prototype's ``test_drawing_features.py``:
+``test_hook_results_are_captured_in_both_kernels_and_absent_without_a_hook`` and
+``test_a_hook_returning_a_kernel_object_fails_the_part``. The result's own rules, kernel-free, are
+``tests/unit/test_features.py``'s. These tests build a part through a provider each, a few seconds apiece, so they
+run in the kernel suites (``provider-conformance``), not on a pull request."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+from _builds import part
+from benchhand_contracts.models.store.features_schema import FeaturesDocument
+from benchhand_kernel import adapters, measure, step
+from provider_driver import Result, provider
+
+SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
+if SUITE not in adapters.KERNELS:
+    pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
+
+LAMP_LINK = (
+    Path(__file__).resolve().parents[4]
+    / "tests"
+    / "fixtures"
+    / "lamp-link"
+    / "parts"
+    / "LMP-0002"
+    / "model.py"
+)
+
+BEAM = {
+    "cadquery": (
+        "import cadquery as cq\n\nPARAMS = {}\n\n\ndef build(params):\n"
+        "    return cq.Workplane('XY').box(100, 10, 10, centered=(False, True, True)).val()\n\n\n"
+        "def ends(shape):\n    box = shape.BoundingBox()\n    return box.xmin, box.xmax\n"
+    ),
+    "build123d": (
+        "import build123d as bd\n\nPARAMS = {}\n\n\ndef build(params):\n"
+        "    return bd.Box(100, 10, 10, align=(bd.Align.MIN, bd.Align.CENTER, bd.Align.CENTER))\n\n\n"
+        "def ends(shape):\n    box = shape.bounding_box()\n    return box.min.X, box.max.X\n"
+    ),
+}[SUITE]
+"""A 100 by 10 by 10 mm beam along x from 0, centred on y and z, and its two end planes read from the shape."""
+
+END_FACES = (
+    "\n\ndef drawing_features(params, shape):\n"
+    "    low, high = ends(shape)\n"
+    "    def face(x, nx):\n"
+    "        return {'support_type': 'plane', 'point_mm': (x, 0, 0), 'normal': [nx, 0, 0]}\n"
+    "    return {\n"
+    "        'fixed_end': {'kind': 'plane_face', 'frame': 'assembly_zero', 'patches': [face(low, -1)]},\n"
+    "        'load_end': {'kind': 'plane_face', 'frame': 'assembly_zero', 'patches': [face(high, 1)],\n"
+    "                     'relations': {'parallel_to': ['fixed_end']}},\n"
+    "    }\n"
+)
+"""The hook the fea-beam fixture of M3.13 declares, written against the shape it is given: the beam's two end faces,
+``fixed_end`` at x = 0 and ``load_end`` at x = 100."""
+
+
+def features_request(request: dict[str, Any]) -> dict[str, Any]:
+    """``request`` with the features file the host makes beside the part's other files."""
+    request["outputs"]["features"] = str(Path(request["outputs"]["record"]).with_name("features.json"))
+    return request
+
+
+def run(tmp_path: Path, source: str, pn: str = "TST-0001", wanted: bool = True) -> tuple[Path, Result]:
+    base = tmp_path / "run"
+    project, out, scratch = base / "project", base / "out", base / "tmp"
+    for folder in (project, scratch):
+        folder.mkdir(parents=True, exist_ok=True)
+    with provider(project, scratch) as host:
+        request = part(project, out, pn, source)
+        result = host.build(out, [features_request(request) if wanted else request])
+    return out, result
+
+
+def roles(built: Result) -> list[str]:
+    return [each["role"] for each in built.result["artifacts"]]
+
+
+def test_the_hook_s_features_are_written_in_the_step_s_coordinates_with_their_source(tmp_path: Path) -> None:
+    out, built = run(tmp_path, BEAM + END_FACES)
+
+    assert [(each["pn"], each["status"]) for each in built.parts] == [("TST-0001", "pass")]
+    assert roles(built) == ["step", "glb", "features", "part-build"]
+    written = json.loads((out / "parts/TST-0001/features.json").read_text(encoding="utf-8"))
+    assert written == {
+        "format": "benchhand.features/1",
+        "parts": {
+            "TST-0001": {
+                "features": {
+                    "fixed_end": {
+                        "kind": "plane_face",
+                        "source": "drawing_features",
+                        "locator": {
+                            "patches": [
+                                {
+                                    "support_type": "plane",
+                                    "point_mm": [0.0, 0.0, 0.0],
+                                    "normal": [-1.0, 0.0, 0.0],
+                                }
+                            ]
+                        },
+                    },
+                    "load_end": {
+                        "kind": "plane_face",
+                        "source": "drawing_features",
+                        "locator": {
+                            "patches": [
+                                {
+                                    "support_type": "plane",
+                                    "point_mm": [100.0, 0.0, 0.0],
+                                    "normal": [1.0, 0.0, 0.0],
+                                }
+                            ]
+                        },
+                        "relations": {"parallel_to": ["fixed_end"]},
+                    },
+                }
+            }
+        },
+    }
+    FeaturesDocument.model_validate(written)
+
+
+def test_a_model_without_the_hook_gets_a_valid_document_with_no_feature(tmp_path: Path) -> None:
+    out, built = run(tmp_path, BEAM)
+
+    assert built.parts[0]["status"] == "pass"
+    assert roles(built) == ["step", "glb", "features", "part-build"]
+    written = (out / "parts/TST-0001/features.json").read_bytes()
+    assert written == b'{"format":"benchhand.features/1","parts":{"TST-0001":{"features":{}}}}\n'
+    FeaturesDocument.model_validate_json(written)
+
+
+def test_a_request_with_no_features_file_never_calls_the_hook(tmp_path: Path) -> None:
+    raising = BEAM + "\n\ndef drawing_features(params, shape):\n    raise RuntimeError('the hook ran')\n"
+
+    out, built = run(tmp_path, raising, wanted=False)
+
+    assert built.parts[0]["status"] == "pass"
+    assert roles(built) == ["step", "glb", "part-build"]
+    assert not (out / "parts/TST-0001/features.json").exists()
+
+
+BAD = [
+    (
+        END_FACES.replace("[nx, 0, 0]", "[nx * 2, 0, 0]"),
+        "drawing_features result at fixed_end.patches.0.normal: it isn't a unit vector, its length is 2",
+    ),
+    (
+        END_FACES.replace("(x, 0, 0)", "shape.Center() if hasattr(shape, 'Center') else shape.center()"),
+        "drawing_features returned a value that isn't plain JSON: Object of type",
+    ),
+    (
+        END_FACES.replace("['fixed_end']", "['load_end']"),
+        "drawing_features result at load_end.relations.parallel_to: 'load_end' isn't another feature of this part",
+    ),
+    ("\n\ndef drawing_features(params, shape):\n    return {}\n", "drawing_features result at the result: "),
+]
+
+
+@pytest.mark.parametrize(("hook", "message"), BAD)
+def test_a_bad_hook_result_fails_the_part_with_kernel_features_invalid_and_leaves_nothing(
+    tmp_path: Path, hook: str, message: str
+) -> None:
+    out, built = run(tmp_path, BEAM + hook)
+
+    failed = built.parts[0]
+    assert failed["status"] == "fail"
+    assert failed["error"]["code"] == "kernel.features_invalid"
+    assert message in failed["error"]["message"]
+    assert failed["error"]["file"] == "parts/TST-0001/model.py"
+    assert sorted(path.name for path in (out / "parts" / "TST-0001").iterdir()) == []
+    assert built.result["artifacts"] == []
+
+
+def test_a_hook_bound_to_no_callable_fails_the_part_before_build_runs(tmp_path: Path) -> None:
+    source = BEAM.replace("    return ", "    raise RuntimeError('build ran')\n    return ", 1)
+
+    _, built = run(tmp_path, source + "\ndrawing_features = {}\n")
+
+    error = built.parts[0]["error"]
+    assert (error["code"], error["message"].endswith("drawing_features is not callable")) == (
+        "kernel.features_invalid",
+        True,
+    )
+
+
+def test_a_hook_that_raises_fails_the_part_as_its_model_does_with_the_line(tmp_path: Path) -> None:
+    source = BEAM + "\n\ndef drawing_features(params, shape):\n    raise ValueError('no witness')\n"
+
+    _, built = run(tmp_path, source)
+
+    error = built.parts[0]["error"]
+    assert (error["code"], error["message"], error["line"]) == (
+        "kernel.model_failed",
+        "ValueError: no witness",
+        source.splitlines().index("    raise ValueError('no witness')") + 1,
+    )
+
+
+@pytest.mark.skipif(SUITE != "cadquery", reason="the lamp's LMP-0002 is a CadQuery model")
+def test_the_lamp_link_s_features_name_its_faces_and_every_witness_lies_on_its_step(tmp_path: Path) -> None:
+    """The reference lamp's lower link (``lamp/parts/LMP-0002/model.py:237``), whose hook names every final face of
+    the link by its role. Each witness is within 1e-6 mm of the shape the written STEP reads back as, which is where
+    meshing and part sheets look for it. About 10 s, the link's fillets and Booleans: it runs in the kernel suite."""
+    out, built = run(tmp_path, LAMP_LINK.read_text(encoding="utf-8"), pn="LMP-0002")
+
+    assert built.parts[0]["status"] == "pass", built.parts[0]
+    document = json.loads((out / "parts/LMP-0002/features.json").read_text(encoding="utf-8"))
+    features = document["parts"]["LMP-0002"]["features"]
+    assert {name: (each["kind"], len(each["locator"]["patches"])) for name, each in features.items()} == {
+        "bore_entry_chamfers": ("chamfer", 6),
+        "cable_channel": ("surface", 9),
+        "clevis": ("slot", 3),
+        "elbow_bore": ("bore", 2),
+        "elbow_end": ("shaft", 2),
+        "far_cheek_face": ("plane_face", 1),
+        "head_cheek_face": ("plane_face", 1),
+        "hub": ("shaft", 1),
+        "hub_bore": ("bore", 1),
+        "hub_seat": ("plane_face", 1),
+        "hub_top": ("plane_face", 1),
+        "lightening_pocket": ("slot", 5),
+        "outer_contour": ("surface", 24),
+        "outline_blends": ("round", 10),
+        "silhouette_rounds": ("round", 24),
+    }
+    assert {each["source"] for each in features.values()} == {"drawing_features"}
+    assert sorted(patch["region"] for patch in features["elbow_bore"]["locator"]["patches"]) == [
+        "far_cheek",
+        "head_side_cheek",
+    ]
+    shape = step.read_step(out / "parts/LMP-0002/part.step").shape
+    witnesses = [patch["point_mm"] for each in features.values() for patch in each["locator"]["patches"]]
+    assert max(measure.distance(measure.vertex(point), shape) for point in witnesses) <= 1e-6
+    FeaturesDocument.model_validate(document)

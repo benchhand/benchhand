@@ -975,6 +975,7 @@ Type: object
 | `outputs.glb` | [`KernelAbsPath`](#kernelabspath) | yes |  |
 | `outputs.manufactureStep` | [`KernelAbsPath`](#kernelabspath) | no |  |
 | `outputs.record` | [`KernelAbsPath`](#kernelabspath) | yes | The part's PartBuildRecord |
+| `outputs.features` | [`KernelAbsPath`](#kernelabspath) | no | The part's features document (store/features FeaturesDocument), holding this part alone. When it is given, the worker calls the model's drawing_features(params, shape) on the built shape, writes the document, with no feature when the model defines no such hook, and lists it under the role features. A result that breaks store/features' DrawingFeaturesResult fails the part with kernel.features_invalid (design-v8.7 §2 Features) |
 | `manufacture` | object | no | The part record's different manufacturing state and its volume tolerance (FR-026) |
 | `manufacture.state` | string | yes | `maxLength: 64`, `pattern: "^[a-z][a-z0-9_]*$"` |
 | `manufacture.tolerance` | object | yes | `minProperties: 1` |
