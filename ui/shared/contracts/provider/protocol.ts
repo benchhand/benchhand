@@ -116,6 +116,35 @@ export type KernelPartStatus = "pass" | "fail";
  */
 export type KernelExportFormat = "stl" | "3mf";
 /**
+ * A point or direction [x, y, z], in project units
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type ProjectVec3 = [number, number, number];
+/**
+ * A field of a print file that `fdm.print_readback` found wrong
+ */
+export type KernelReadbackField =
+  | "3mf.read"
+  | "3mf.unit"
+  | "3mf.build_items"
+  | "3mf.transform"
+  | "3mf.volume"
+  | "3mf.bodies"
+  | "stl.read"
+  | "stl.closed"
+  | "stl.winding"
+  | "stl.degenerate"
+  | "stl.bounds"
+  | "stl.triangles"
+  | "stl.volume"
+  | "stl.bodies";
+/**
+ * What a print-file readback found
+ */
+export type KernelReadbackStatus = "pass" | "fail" | "unknown";
+/**
  * What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
  */
 export type KernelInspectInput =
@@ -987,6 +1016,7 @@ export interface KernelExportInput {
        */
       colour?: string;
       material?: string;
+      rotation?: ProjectRotation;
     },
     ...{
       pn: KernelPartNumber;
@@ -995,6 +1025,7 @@ export interface KernelExportInput {
        */
       colour?: string;
       material?: string;
+      rotation?: ProjectRotation;
     }[]
   ];
   /**
@@ -1022,7 +1053,153 @@ export interface KernelExportInput {
   ];
 }
 /**
- * What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, and each mesh check (FR-033)
+ * The part's print orientation, its `[hints.fdm]` orientation (design-v8.7 §6 FDM, M3.20a): the STL's corners are turned by it about the origin, and the 3MF keeps the part's mesh as modelled with the rotation as its one build item's transform. Absent, the part is exported as modelled. A rotation about an axis of no length is refused with `kernel.export_failed`
+ */
+export interface ProjectRotation {
+  axis: ProjectVec3;
+  deg: number;
+}
+/**
+ * One field of a print file found wrong, and what was found
+ */
+export interface KernelReadbackFailure {
+  field: KernelReadbackField;
+  message: string;
+}
+/**
+ * One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL, and each file is held against the request's STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code: `readback.oracle_missing` when an oracle isn't installed, as on Linux arm64, or `readback.not_compared` when the files' bodies are past the bounded comparison with the STEP's shells. A `pass` with a `reason` is no pass
+ */
+export interface KernelPrintReadback {
+  pn: KernelPartNumber;
+  status: KernelReadbackStatus;
+  /**
+   * @maxItems 14
+   */
+  failures:
+    | []
+    | [KernelReadbackFailure]
+    | [KernelReadbackFailure, KernelReadbackFailure]
+    | [KernelReadbackFailure, KernelReadbackFailure, KernelReadbackFailure]
+    | [KernelReadbackFailure, KernelReadbackFailure, KernelReadbackFailure, KernelReadbackFailure]
+    | [
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure
+      ]
+    | [
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure
+      ]
+    | [
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure
+      ]
+    | [
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure
+      ]
+    | [
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure
+      ]
+    | [
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure
+      ]
+    | [
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure
+      ]
+    | [
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure
+      ]
+    | [
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure
+      ]
+    | [
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure
+      ];
+  reason?: KernelCode;
+}
+/**
+ * What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, each mesh check (FR-033), and each part's print-file readback
  */
 export interface KernelExportOutput {
   kernel: KernelIdentity;
@@ -1049,6 +1226,12 @@ export interface KernelExportOutput {
      */
     crack?: string;
   }[];
+  /**
+   * One per part exported in both formats whose two files were written, when the provider reads its print files back; a part exported in one format has none, and a provider before 2.6.0 sends none
+   *
+   * @maxItems 5000
+   */
+  readback?: KernelPrintReadback[];
 }
 export interface KernelMeasureInput {
   operation: "measure";

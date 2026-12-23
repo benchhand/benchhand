@@ -45,6 +45,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.6.0",
+      note: """
+        `provider/protocol.schema.json` 2.6.0 gives `kernel/export` the print orientation and the print-file readback (design-v8.7 §6 FDM, C-12; M3.20a, bead `bhn-ni4ib.34`). Each entry of `KernelExportInput`'s `parts` gains an optional `rotation`, a `project/shared` `ProjectRotation`: the STL's corners are turned by it about the origin, and the 3MF keeps the mesh as modelled with the rotation as its build item's transform. `KernelExportOutput` gains an optional `readback`, one `KernelPrintReadback` per part exported in both formats whose two files were written: lib3mf reads the 3MF and trimesh the STL, each file is held against the request's STEP shell by shell, by its figures and in space both ways, and the STL against the 3MF as its transform places it, and each wrong field is a `KernelReadbackField`, or the status is `unknown` with `readback.oracle_missing` on Linux arm64 or where lib3mf or trimesh isn't installed, or with `readback.not_compared` when the files' bodies are past the bounded comparison. A `pass` carries no `reason`. Both fields are optional, so the change is minor. Migration note: none: a request or result that 2.5.0 accepted still validates, and a request without `rotation` exports as before.
+        """,
+    },
+    #{
       version: "2.5.0",
       note: """
         `provider/protocol.schema.json` 2.5.0 adds the `mount_distance` operation of `kernel/inspect`, which both kernels serve (design-v8.7 §2 Assembly operations; M4.22a, bead `bhn-hdcaj.28`). `KernelMountDistanceInput` carries the `geometry`, the scene's placed `occurrences` and the `mounts` to measure, each a `KernelMountPoint`: the `joint`, the instance paths of its `parent` and `child`, and the `point` in the parent's frame. `KernelMountDistanceOutput` holds one `KernelMountMeasure` for each mount, in the request's order: the point in the world frame and, for each side, a `KernelMountSide` with the occurrence, its part number and the exact distance in mm from the point to the nearest face of the placed shape, 0 where the point lies on a face. The kernel measures and never judges; the `mount` check reads the distances. `KernelQueryInvalidOutput` may name `mount_distance` as its operation. A new operation is a minor change.\n
@@ -153,7 +159,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.5.0")
+@extension("x-version", "2.6.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

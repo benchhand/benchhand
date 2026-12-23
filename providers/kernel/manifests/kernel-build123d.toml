@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # kernel-build123d: benchhand-kernel's build123d provider, on OCP 8.0, with bd_warehouse and bd_materials (spec 016,
-# FR-006, FR-009), and python-fcl and pin for the collision model and the joint kinematics (design-v8.7 §6, M3.19). Its
+# FR-006, FR-009), and python-fcl and pin for the collision model and the joint kinematics (design-v8.7 §6, M3.19), and
+# lib3mf and trimesh for the print-file readback (§6 FDM, M3.20a; lib3mf not on Linux arm64). Its
 # environment is CPython 3.12 from locks/kernel-build123d.txt, beside this file, which `task
 # kernel-lock` exports from ../locks/build123d/; `dependencies` is that project's, with benchhand-kernel pinned at
 # this release. Not resident (FR-052): list item 30 adds resident kernels.
@@ -40,11 +41,13 @@ dependencies = [
   "bd_materials==0.2.6",
   "python-fcl==0.7.0.11",
   "pin==4.1.0",
+  "lib3mf==2.5.0; platform_machine != 'aarch64' or sys_platform != 'linux'",
+  "trimesh==5.2.6",
 ]
 
 [environment.lock]
 path = "locks/kernel-build123d.txt"
-sha256 = "9e6f9d1092e8ab9c29a474334dd59cd08e38884aca8a71910bb5003cfabf5c57"
+sha256 = "e457dbbb74b03fc010141e2a972aaa5d9fe8dd3822b65bfbb492ca1f11b85f9d"
 
 [needs]
 freecad = false

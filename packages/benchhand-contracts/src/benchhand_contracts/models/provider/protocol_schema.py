@@ -5,11 +5,11 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
-from enum import Enum
+from enum import Enum, StrEnum
 from benchhand_contracts.base import ContractModel
+from ..project import drawing_schema, shared_schema
 from ..drawing import annotations_schema, sheet_schema
 from ..common import runtime_schema
-from ..project import drawing_schema
 from ..model import diff_schema
 
 
@@ -665,22 +665,6 @@ class KernelExportFormat(Enum):
     field_3mf = "3mf"
 
 
-class Part(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
-    """
-    A part number, as `KernelBuildPart` has it
-    """
-    colour: Annotated[str | None, Field(pattern="^#[0-9A-F]{6}$")] = None
-    """
-    sRGB #RRGGBB
-    """
-    material: Annotated[str | None, Field(max_length=128, min_length=1)] = None
-
-
 class Output(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -697,21 +681,110 @@ class Output(ContractModel):
     """
 
 
-class KernelExportInput(ContractModel):
+class KernelReadbackField(StrEnum):
     """
-    What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
+    A field of a print file that `fdm.print_readback` found wrong
+    """
+
+    field_3mf_read = "3mf.read"
+    """
+    The 3MF doesn't open, isn't a mesh lib3mf reads, or is past the readback's limits on bytes, entries, build items or triangles
+    """
+    field_3mf_unit = "3mf.unit"
+    """
+    The 3MF's unit isn't the millimetre
+    """
+    field_3mf_build_items = "3mf.build_items"
+    """
+    The 3MF has other than one build item
+    """
+    field_3mf_transform = "3mf.transform"
+    """
+    The build item's transform isn't the part's rotation as the export writes it, at six decimals, with no shift
+    """
+    field_3mf_volume = "3mf.volume"
+    """
+    The 3MF's volume differs from the STEP's by more than the tolerance
+    """
+    field_3mf_bodies = "3mf.bodies"
+    """
+    The 3MF's mesh, as modelled, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds, and each within reach of its shell's surface both ways, at points sampled on each
+    """
+    stl_read = "stl.read"
+    """
+    The STL isn't the binary STL the export writes, is past the readback's limits, has a corner that isn't a finite number, or isn't a mesh trimesh reads
+    """
+    stl_closed = "stl.closed"
+    """
+    The STL is open
+    """
+    stl_winding = "stl.winding"
+    """
+    The STL's faces aren't wound consistently
+    """
+    stl_degenerate = "stl.degenerate"
+    """
+    The STL has a face of no area
+    """
+    stl_bounds = "stl.bounds"
+    """
+    The STL's bounding box is more than 0.001 mm from that of the 3MF's mesh placed by the transform the 3MF carries
+    """
+    stl_triangles = "stl.triangles"
+    """
+    The STL and the placed 3MF don't hold the same triangles
+    """
+    stl_volume = "stl.volume"
+    """
+    The STL's signed volume isn't positive
+    """
+    stl_bodies = "stl.bodies"
+    """
+    The STL, turned back by the part's rotation, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds, and each within reach of its shell's surface both ways, at points sampled on each
+    """
+
+
+class KernelReadbackStatus(Enum):
+    """
+    What a print-file readback found
+    """
+
+    pass_ = "pass"
+    fail = "fail"
+    unknown = "unknown"
+
+
+class KernelReadbackFailure(ContractModel):
+    """
+    One field of a print file found wrong, and what was found
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
-    parts: Annotated[list[Part], Field(max_length=5000, min_length=1)]
-    formats: Annotated[list[KernelExportFormat], Field(max_length=2, min_length=1)]
-    outputs: Annotated[list[Output], Field(max_length=10000, min_length=1)]
+    field: KernelReadbackField
+    message: Annotated[str, Field(max_length=500, min_length=1)]
+
+
+class KernelPrintReadback(ContractModel):
     """
-    Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069)
+    One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL, and each file is held against the request's STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code: `readback.oracle_missing` when an oracle isn't installed, as on Linux arm64, or `readback.not_compared` when the files' bodies are past the bounded comparison with the STEP's shells. A `pass` with a `reason` is no pass
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    status: KernelReadbackStatus
+    failures: Annotated[list[KernelReadbackFailure], Field(max_length=14)]
+    reason: Annotated[str | None, Field(max_length=128, pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")] = None
+    """
+    A finding or error code, such as kernel.glb_disagrees
     """
 
 
@@ -756,7 +829,7 @@ class Check(ContractModel):
 
 class KernelExportOutput(ContractModel):
     """
-    What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, and each mesh check (FR-033)
+    What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, each mesh check (FR-033), and each part's print-file readback
     """
 
     model_config = ConfigDict(
@@ -766,6 +839,10 @@ class KernelExportOutput(ContractModel):
     kernel: KernelIdentity
     files: Annotated[list[File], Field(max_length=10000)]
     checks: Annotated[list[Check], Field(max_length=10000)]
+    readback: Annotated[list[KernelPrintReadback] | None, Field(max_length=5000)] = None
+    """
+    One per part exported in both formats whose two files were written, when the provider reads its print files back; a part exported in one format has none, and a provider before 2.6.0 sends none
+    """
 
 
 class KernelPartRef(ContractModel):
@@ -1170,7 +1247,7 @@ class KernelSectionOutput(ContractModel):
     values: Values1
 
 
-class Part4(ContractModel):
+class Part(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -1192,7 +1269,7 @@ class Values2(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    parts: Annotated[list[Part4], Field(max_length=5000)]
+    parts: Annotated[list[Part], Field(max_length=5000)]
 
 
 class KernelMassPropsOutput(ContractModel):
@@ -2871,6 +2948,44 @@ class KernelBuildPartsOutput(ContractModel):
     parts: Annotated[list[KernelPartResult], Field(max_length=5000, min_length=1)]
     """
     One per requested part, in request order (FR-002)
+    """
+
+
+class Part3(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    colour: Annotated[str | None, Field(pattern="^#[0-9A-F]{6}$")] = None
+    """
+    sRGB #RRGGBB
+    """
+    material: Annotated[str | None, Field(max_length=128, min_length=1)] = None
+    rotation: shared_schema.ProjectRotation | None = None
+    """
+    The part's print orientation, its `[hints.fdm]` orientation (design-v8.7 §6 FDM, M3.20a): the STL's corners are turned by it about the origin, and the 3MF keeps the part's mesh as modelled with the rotation as its one build item's transform. Absent, the part is exported as modelled. A rotation about an axis of no length is refused with `kernel.export_failed`
+    """
+
+
+class KernelExportInput(ContractModel):
+    """
+    What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    parts: Annotated[list[Part3], Field(max_length=5000, min_length=1)]
+    formats: Annotated[list[KernelExportFormat], Field(max_length=2, min_length=1)]
+    outputs: Annotated[list[Output], Field(max_length=10000, min_length=1)]
+    """
+    Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069)
     """
 
 

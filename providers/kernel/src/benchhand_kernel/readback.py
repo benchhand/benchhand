@@ -80,7 +80,7 @@ def reach_mm(deflection_mm: float) -> float:
     return REACH_MARGIN * (deflection_mm + REFERENCE_FACTOR * deflection_mm) + EPS_MM
 
 
-def _reference(shape: Any, linear_mm: float, budget_mm: float) -> tuple[glb.FaceMesh, str | None]:
+def reference_mesh(shape: Any, linear_mm: float, budget_mm: float) -> tuple[glb.FaceMesh, str | None]:
     """The reference mesh of ``shape`` at ``linear_mm``, in mm, and the reason it lies beyond ``budget_mm`` from the
     surface of a face, or None."""
     import numpy as np  # noqa: PLC0415
@@ -161,7 +161,7 @@ def _samples(mesh: glb.FaceMesh) -> Any:
     return found
 
 
-def _nearest(points: Any, mesh: glb.FaceMesh) -> float:
+def farthest(points: Any, mesh: glb.FaceMesh) -> float:
     """The largest, over ``points``, of the distance to the nearest triangle of ``mesh``."""
     import numpy as np  # noqa: PLC0415
 
@@ -223,18 +223,18 @@ def agreement(shape: Any, data: bytes, *, budget_mm: float | None = None) -> Agr
     if not linear > 0 or not np.isfinite(mesh.points).all() or not len(mesh.triangles):
         return Agreement(UNKNOWN, "the GLB has no triangle, no deflection or a coordinate that isn't finite")
     limit = BUDGET_FACTOR * linear if budget_mm is None else budget_mm
-    reference, doubt = _reference(shape, REFERENCE_FACTOR * linear, limit)
+    reference, doubt = reference_mesh(shape, REFERENCE_FACTOR * linear, limit)
     if doubt is not None:
         return Agreement(UNKNOWN, doubt)
     if len(mesh.triangles) * MAX_SAMPLES * 2 > MAX_WORK or len(reference.triangles) * MAX_SAMPLES > MAX_WORK:
         return Agreement(UNKNOWN, "the meshes are too large to compare")
     reach = reach_mm(linear)
-    away = _nearest(_samples(mesh), reference)
+    away = farthest(_samples(mesh), reference)
     if away > reach:
         return Agreement(
             DISAGREE, f"a point of the GLB lies {away:.3f} mm from the STEP shape, beyond {reach:.3f} mm"
         )
-    away = _nearest(_samples(reference), mesh)
+    away = farthest(_samples(reference), mesh)
     if away > reach:
         return Agreement(
             DISAGREE, f"a point of the STEP shape lies {away:.3f} mm from the GLB, beyond {reach:.3f} mm"

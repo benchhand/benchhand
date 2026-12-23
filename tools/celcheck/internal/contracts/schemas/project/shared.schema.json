@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/project/shared.schema.json",
+  "title": "ProjectShared",
+  "description": "Provisional: the definitions the project files share. A definitions-only contract",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "examples": [
+    "LMP-0001",
+    {
+      "axis": [
+        1,
+        0,
+        0
+      ],
+      "deg": 90
+    }
+  ],
+  "$defs": {
+    "ProjectPartNumber": {
+      "description": "A part number, such as LMP-0001",
+      "type": "string",
+      "pattern": "^[A-Z]{2,5}-[0-9]{4}$"
+    },
+    "ProjectMaterialId": {
+      "description": "A material id, such as petg",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "ProjectProcessId": {
+      "description": "A process plugin id, such as fdm",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "ProjectEntityId": {
+      "description": "The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "ProjectVec3": {
+      "description": "A point or direction [x, y, z], in project units",
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "number"
+      }
+    },
+    "ProjectRotation": {
+      "description": "A rotation by deg degrees about axis",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "axis",
+        "deg"
+      ],
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/ProjectVec3"
+        },
+        "deg": {
+          "type": "number"
+        }
+      }
+    }
+  }
+}

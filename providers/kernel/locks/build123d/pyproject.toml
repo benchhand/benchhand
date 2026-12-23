@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The resolution of kernel-build123d's environment: CPython 3.12, build123d on OCP 8.0 with bd_warehouse and
-# bd_materials (CAD D-10, FR-009), python-fcl and pin (design-v8.7 §6 Motion sweeps, M3.19), and benchhand-kernel with the workspace packages it needs. `task kernel-lock`
+# bd_materials (CAD D-10, FR-009), python-fcl and pin (design-v8.7 §6 Motion sweeps, M3.19), lib3mf and trimesh (§6 FDM,
+# M3.20a), and benchhand-kernel with the workspace packages it needs. `task kernel-lock`
 # exports it to ../../manifests/locks/kernel-build123d.txt, the manifest's lock, without the workspace packages, which
 # `task kernel-env` adds as wheels built from this checkout (README.md, Locks).
 [project]
@@ -18,6 +19,10 @@ dependencies = [
   "bd_materials==0.2.6",
   "python-fcl==0.7.0.11",
   "pin==4.1.0",
+  # The oracles of fdm.print_readback (design-v8.7 §6 FDM, §13 Libraries; M3.20a): lib3mf reads the 3MF back and
+  # trimesh the STL. lib3mf has no Linux arm64 wheel, so the lock leaves it out there and the check is unknown.
+  "lib3mf==2.5.0; platform_machine != 'aarch64' or sys_platform != 'linux'",
+  "trimesh==5.2.6",
 ]
 
 [dependency-groups]

@@ -266,6 +266,7 @@ def test_a_colour_or_material_change_stales_the_3mf_artifact_of_that_part_and_a_
         "name",
         "material",
         "color",
+        "transform",  # the print orientation (M3.20a), which places the build item and is no finish
     }
 
 
@@ -462,3 +463,28 @@ def test_the_schemas_refuse_a_package_this_writer_does_not_write(tmp_path: Path)
 
     assert report["schema"]["3D/3dmodel.model"] != []
     assert report["lib3mf"].get("skipped") or report["lib3mf"].get("refused")
+
+
+QUARTER_TURN_ABOUT_Z = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+"""A row vector times this turns x into y: the 3MF form of a quarter turn about z (M3.20a)."""
+
+
+def test_a_transform_places_the_build_item_and_reads_back_as_written() -> None:
+    placed = threemf.dumps(CUBE_VERTICES, CUBE_TRIANGLES, name="TST-0001", transform=QUARTER_TURN_ABOUT_Z)
+    assert [each.transform for each in threemf.read(placed).build] == [
+        "0.000000 1.000000 0.000000 -1.000000 0.000000 0.000000 0.000000 0.000000 1.000000 0.000000 0.000000 0.000000"
+    ]
+    assert [each.transform for each in threemf.read(cube()).build] == [None]
+    with pytest.raises(threemf.ThreeMFError, match="a transform has 9 numbers, not 12"):
+        threemf.dumps(CUBE_VERTICES, CUBE_TRIANGLES, name="TST-0001", transform=QUARTER_TURN_ABOUT_Z[:9])
+
+
+def test_a_placed_package_validates_and_the_other_readers_place_it_as_written(tmp_path: Path) -> None:
+    report = _probe(
+        threemf.dumps(CUBE_VERTICES, CUBE_TRIANGLES, name="TST-0001", transform=QUARTER_TURN_ABOUT_Z),
+        tmp_path,
+    )
+    assert report["schema"] == {"[Content_Types].xml": [], "_rels/.rels": [], "3D/3dmodel.model": []}
+    assert report["trimesh"]["transform"] == [[0, -1, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+    if not report["lib3mf"].get("skipped"):
+        assert report["lib3mf"] == {"warnings": 0, "meshes": 1, "vertices": 8, "triangles": 12}

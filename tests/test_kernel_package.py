@@ -68,6 +68,8 @@ def test_the_workspace_installs_benchhand_kernel_without_a_kernel() -> None:
                 "bd_materials==0.2.6",
                 "python-fcl==0.7.0.11",
                 "pin==4.1.0",
+                "lib3mf==2.5.0; platform_machine != 'aarch64' or sys_platform != 'linux'",
+                "trimesh==5.2.6",
             ],
         ),
     ],
