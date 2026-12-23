@@ -262,6 +262,29 @@ def overlap_components(one: Any, other: Any) -> list[Component]:
     return sorted(found, key=lambda each: -each.volume_mm3)
 
 
+def cut_box(shape: Any, low: Sequence[float], high: Sequence[float]) -> Any | None:
+    """``shape`` less the box from ``low`` to ``high``, in its own frame: None when nothing of it is left.
+    ``MeasureError`` when the box has no volume, or OCCT's Boolean fails or gives an invalid shape."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut  # noqa: PLC0415
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox  # noqa: PLC0415
+    from OCP.gp import gp_Pnt  # noqa: PLC0415
+
+    if not all(math.isfinite(each) for each in (*low, *high)) or any(
+        top <= bottom for bottom, top in zip(low, high, strict=True)
+    ):
+        raise MeasureError("the box to cut has no volume")
+    tool = BRepPrimAPI_MakeBox(gp_Pnt(*low), gp_Pnt(*high)).Shape()
+    operation = BRepAlgoAPI_Cut(shape, tool)
+    if not operation.IsDone():
+        raise MeasureError("OCCT couldn't cut the box from the shape")
+    result = operation.Shape()
+    if not count_solids(result):
+        return None
+    if not is_valid(result):
+        raise MeasureError("OCCT gave the cut an invalid shape")
+    return result
+
+
 def _boolean_volume(kind: str, one: Any, other: Any) -> float:
     """The volume of the common of ``one`` and ``other``, or of ``one`` cut by ``other``: 0 when the result holds no
     solid. ``MeasureError`` when OCCT reports the Boolean failed, or gives a negative volume."""

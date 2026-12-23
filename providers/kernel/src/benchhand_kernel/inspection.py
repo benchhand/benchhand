@@ -54,6 +54,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelInspectOutput,
     KernelInspectPartsInput,
     KernelInterferenceInput,
+    KernelJointSweepInput,
     KernelMassPropsInput,
     KernelMeasureInput,
     KernelPointRef,
@@ -68,7 +69,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import collision, measure, step
+from benchhand_kernel import collision, measure, step, sweep
 
 MAX_INPUT_BYTES = 1 << 30
 """The most a provider reads of one input file, 1 GiB (FR-070)."""
@@ -400,6 +401,21 @@ def op_interference(request: KernelInterferenceInput, work: Path) -> Outcome:
     return Outcome({"pairs": rows})
 
 
+NO_SWEEP = "joint_sweep needs python-fcl and pin, which this kernel's environment doesn't hold"
+
+
+def op_joint_sweep(request: KernelJointSweepInput, work: Path) -> Outcome:
+    """Each revolute or prismatic joint of the scene moved through its range, one side of nominal at a time, and the
+    results of its sides (``benchhand_kernel.sweep``). A fixed joint is ``not_applicable``."""
+    if not sweep.AVAILABLE:
+        raise Refusal(QUERY_INVALID, NO_SWEEP)
+    parts = Parts(request.geometry, work)
+    try:
+        return Outcome(sweep.joint_sweep(request, parts.shape))
+    except sweep.SweepError as failure:
+        raise Refusal(QUERY_INVALID, str(failure)) from None
+
+
 def op_inspect(request: KernelInspectPartsInput, work: Path) -> Outcome:
     parts = Parts(request.geometry, work)
     rows, skipped = [], []
@@ -462,6 +478,7 @@ OPERATIONS: dict[type, Callable[[Any, Path], Outcome]] = {
     KernelInterferenceInput: op_interference,
     KernelInspectPartsInput: op_inspect,
     KernelWallThicknessInput: op_wall_thickness,
+    KernelJointSweepInput: op_joint_sweep,
     KernelStepQueryInput: op_step_query,
 }
 """The served operations by their input model. ``diff`` is not among them."""

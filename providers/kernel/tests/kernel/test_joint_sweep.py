@@ -1,0 +1,349 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``joint_sweep`` operation of ``kernel/inspect`` (design-v8.7 §6 Motion sweeps; §14 M3.11; O20, C-03, C-23).
+
+`task kernel-test -- build123d providers/kernel/tests/kernel/test_joint_sweep.py` drives the real provider over the
+protocol, on the sweep fixtures of M3.19 (``tests/fixtures``) and on small scenes this module builds. python-fcl and
+pin are in the build123d environment only. Each sweep runs once per module, because a sweep of 1 deg steps over a
+range takes seconds in OCCT: a kernel suite never runs on a pull request (docs/testing.md), so no case is a PR case.
+
+The hinge fixtures touch at exactly 60.0 deg and the slider's carriage at exactly 20.0 mm: a face meeting a face. A
+touch has no overlap, and its distance of 0 never certifies the interval beside it, so the sweep finds the first
+overlap at the next sample and ``measured`` is the last first-step sample whose intervals are all certified."""
+
+from __future__ import annotations
+
+import math
+import os
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_inspect import IDENTITY, World, box
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("BENCHHAND_KERNEL_SUITE") != "build123d",
+    reason="python-fcl and pin are in the build123d environment only",
+)
+
+FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
+FLOOR = 1 / 64
+FIT = {
+    "id": "IF-001",
+    "kind": "fit",
+    "a": "moving",
+    "b": "fixed",
+    "a_region": {"min": [-15.0, -4.5, -4.5], "max": [15.0, 4.5, 4.5]},
+}
+
+
+def _fixture_part(fixture: str, pn: str) -> Any:
+    from benchhand_kernel.adapters.build123d import load_shape
+
+    folder = FIXTURES / fixture / "parts" / pn
+    parameters = tomllib.loads((folder / "part.toml").read_text(encoding="utf-8")).get("parameters", {})
+    return load_shape(folder / "model.py", parameters).wrapped
+
+
+def _fixture_request(world: World, fixture: str) -> dict[str, Any]:
+    """A ``joint_sweep`` request of a fixture: its occurrences as §2 composes them, its joints and its interfaces."""
+    from benchhand_core.kernel.scene import Built, load_scene
+    from benchhand_core.project.assembly import load_assembly
+
+    built = load_scene(FIXTURES / fixture, fixture)
+    assert isinstance(built, Built), built
+    loaded = load_assembly(FIXTURES / fixture)
+    assert loaded.document is not None, loaded.findings
+    interfaces = tomllib.loads((FIXTURES / fixture / "interfaces.toml").read_text(encoding="utf-8"))
+    return {
+        "operation": "joint_sweep",
+        "geometry": [world.part(pn, _fixture_part(fixture, pn)) for pn in sorted({i.pn for i in built.instances})],
+        "occurrences": [
+            {"occurrence": i.path, "pn": i.pn, "placement": list(i.placement)} for i in built.instances
+        ],
+        "joints": [{"joint": name, **joint} for name, joint in loaded.document["joint"].items()],
+        "fits": [_fit(name, each) for name, each in interfaces.items()],
+    }
+
+
+def _fit(name: str, interface: dict[str, Any]) -> dict[str, Any]:
+    fit: dict[str, Any] = {
+        "id": name,
+        "kind": interface["kind"],
+        "a": interface["a"]["occ"],
+        "b": interface["b"]["occ"],
+    }
+    for end in ("a", "b"):
+        if "region" in interface[end]:
+            fit[f"{end}_region"] = interface[end]["region"]
+    return fit
+
+
+def _sweep(world: World, request: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The subjects of a sweep by ``joint/side``, or by ``joint`` for a fixed joint, from the provider."""
+    values = world.values(request)
+    return {f"{each['joint']}/{each['side']}" if "side" in each else each["joint"]: each for each in values["subjects"]}
+
+
+@pytest.fixture(scope="module")
+def make_world(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    def make() -> World:
+        return World(tmp_path_factory.mktemp("sweep"))
+
+    return make
+
+
+@pytest.fixture(scope="module")
+def clear(make_world: Any) -> dict[str, dict[str, Any]]:
+    world = make_world()
+    return _sweep(world, _fixture_request(world, "hinge-sweep-clear"))
+
+
+@pytest.fixture(scope="module")
+def hinge(make_world: Any) -> dict[str, Any]:
+    """The hinge-sweep request, and the subjects of two runs of it, each in a provider of its own."""
+    world = make_world()
+    request = _fixture_request(world, "hinge-sweep")
+    return {"request": request, "runs": [world.values(request), world.values(request)], "world": world}
+
+
+def _subjects(values: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {f"{each['joint']}/{each['side']}": each for each in values["subjects"]}
+
+
+def test_in_hinge_sweep_clear_every_interval_of_both_sides_is_certified_and_both_pass_with_45_and_90_deg(
+    clear: dict[str, dict[str, Any]],
+) -> None:
+    assert {name: (each["status"], each["measured"], each["unit"]) for name, each in clear.items()} == {
+        "j-001/low": ("pass", 45.0, "deg"),
+        "j-001/high": ("pass", 90.0, "deg"),
+    }
+
+
+def test_each_result_names_the_fit_region_left_out_of_the_bound_and_records_the_mesh_deflection(
+    clear: dict[str, dict[str, Any]],
+) -> None:
+    assert [each["left_out"] for each in clear.values()] == [[FIT], [FIT]]
+    assert {each["deflection_mm"] for each in clear.values()} == {0.05}
+
+
+def test_in_hinge_sweep_high_fails_with_a_collision_at_the_first_sample_at_or_past_60_deg_naming_the_block(
+    hinge: dict[str, Any],
+) -> None:
+    high = _subjects(hinge["runs"][0])["j-001/high"]
+
+    assert high["status"] == "fail"
+    assert high["reason"] == "sweep.collision"
+    assert high["collision"]["pose"] == 61.0
+    assert (high["collision"]["a"], high["collision"]["b"]) == ("moving", "stop-block")
+    assert high["collision"]["overlap_mm3"] == pytest.approx(2.8732944919760643, rel=1e-9)
+    assert high["measured"] == 59.0
+
+
+def test_in_hinge_sweep_low_passes_with_the_stop_block_on_the_other_side(hinge: dict[str, Any]) -> None:
+    low = _subjects(hinge["runs"][0])["j-001/low"]
+
+    assert (low["status"], low["measured"]) == ("pass", 45.0)
+
+
+def test_two_runs_of_a_sweep_give_identical_results(hinge: dict[str, Any]) -> None:
+    first, second = hinge["runs"]
+
+    assert first == second
+
+
+def test_a_block_that_the_plate_clears_by_a_micron_leaves_the_halving_at_its_floor_and_the_side_unknown(
+    make_world: Any,
+) -> None:
+    """The block moves 0.001 mm along the plate's top normal at 60 deg, and the range ends there, so the last
+    interval's distance is 0.001 mm at one end, below what any interval of 1/64 deg can certify at 40 mm."""
+    world = make_world()
+    request = _fixture_request(world, "hinge-sweep")
+    normal = (0.0, -math.sin(math.radians(60)), math.cos(math.radians(60)))
+    [block] = [each for each in request["occurrences"] if each["occurrence"] == "stop-block"]
+    for row, offset in zip((3, 7, 11), (0, 4, 8), strict=True):
+        block["placement"][row] += 0.001 * sum(block["placement"][offset + k] * normal[k] for k in range(3))
+    request["joints"][0]["range"] = [-45, 60]
+
+    high = _sweep(world, request)["j-001/high"]
+
+    assert (high["status"], high["reason"]) == ("unknown", "sweep.clearance_unbounded")
+    assert "measured" not in high
+    last = high["unbounded"][-1]
+    assert (last["a"], last["b"], last["to"]) == ("moving", "stop-block", 60.0)
+    assert last["to"] - last["from"] == FLOOR
+
+
+def _fin_scene(world: World, revolute: bool) -> dict[str, Any]:
+    """A fin 0.05 mm thick on a joint and a post 0.05 mm thick in its way, which meet only between the samples at
+    30 and 31 deg, or 10 and 11 mm, on a joint with a fixed ``base`` as its parent."""
+    parts = {
+        "TST-0001": box((100, 100, 100), (1, 1, 1)),
+        "TST-0002": box((-1, 20, -0.025), (2, 10, 0.05)) if revolute else box((-0.025, -1, -1), (0.05, 2, 2)),
+        "TST-0003": box((-1, 20, -0.025), (2, 10, 0.05)) if revolute else box((-0.025, -1, -1), (0.05, 2, 2)),
+    }
+    post = IDENTITY.copy()
+    if revolute:
+        c, s = math.cos(math.radians(30.5)), math.sin(math.radians(30.5))
+        post[5], post[6], post[9], post[10] = c, -s, s, c
+    else:
+        post[3] = 10.5
+    return {
+        "operation": "joint_sweep",
+        "geometry": [world.part(pn, shape) for pn, shape in parts.items()],
+        "occurrences": [
+            {"occurrence": "base", "pn": "TST-0001", "placement": IDENTITY},
+            {"occurrence": "fin", "pn": "TST-0002", "placement": IDENTITY},
+            {"occurrence": "post", "pn": "TST-0003", "placement": post},
+        ],
+        "joints": [
+            {
+                "joint": "j-001",
+                "type": "revolute" if revolute else "prismatic",
+                "parent": "base",
+                "child": "fin",
+                "axis": [1, 0, 0],
+                "origin": [0, 0, 0],
+                "nominal": 0,
+                "range": [-10, 45] if revolute else [-10, 20],
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize(("revolute", "unit", "pose"), [(True, "deg", 30.5), (False, "mm", 10.5)])
+def test_a_thin_fin_that_meets_a_thin_post_only_between_two_first_step_samples_is_never_a_pass(
+    make_world: Any, revolute: bool, unit: str, pose: float
+) -> None:
+    world = make_world()
+
+    subjects = _sweep(world, _fin_scene(world, revolute))
+
+    high = subjects["j-001/high"]
+    assert (high["status"], high["reason"], high["unit"]) == ("fail", "sweep.collision", unit)
+    assert (high["collision"]["pose"], high["measured"]) == (pose, pose - 0.5)
+    assert (high["collision"]["a"], high["collision"]["b"]) == ("fin", "post")
+    assert subjects["j-001/low"]["status"] == "pass"
+    assert subjects["j-001/low"]["measured"] == 10.0
+
+
+@pytest.fixture(scope="module")
+def lug(make_world: Any) -> dict[str, dict[str, Any]]:
+    world = make_world()
+    return _sweep(world, _fixture_request(world, "hinge-sweep-lug"))
+
+
+def test_in_hinge_sweep_lug_the_lug_outside_the_fit_region_never_passes_on_the_high_side(
+    lug: dict[str, dict[str, Any]],
+) -> None:
+    """The pin and the bushing overlap the whole way, inside IF-001's region. The lug on the moving plate meets the
+    stop on the bushing's plate only between the samples at 30 and 31 deg, outside it, and the halving finds it."""
+    high = lug["j-001/high"]
+
+    assert (high["status"], high["reason"]) == ("fail", "sweep.collision")
+    assert high["collision"]["pose"] == 30.5
+    assert (high["collision"]["a"], high["collision"]["b"]) == ("moving", "fixed")
+    assert high["measured"] == 30.0
+    assert high["left_out"] == [FIT]
+
+
+def test_in_hinge_sweep_lug_the_low_side_passes_because_only_the_fit_region_is_left_out(
+    lug: dict[str, dict[str, Any]],
+) -> None:
+    assert (lug["j-001/low"]["status"], lug["j-001/low"]["measured"]) == ("pass", 45.0)
+
+
+def test_without_a_region_a_fit_leaves_nothing_out_and_its_overlap_is_a_collision_at_nominal(
+    make_world: Any,
+) -> None:
+    world = make_world()
+    request = _fixture_request(world, "hinge-sweep-clear")
+    del request["fits"][0]["a_region"]
+
+    subjects = _sweep(world, request)
+
+    assert {name: (each["status"], each["collision"]["pose"], each["measured"]) for name, each in subjects.items()} == {
+        "j-001/low": ("fail", 0.0, 0.0),
+        "j-001/high": ("fail", 0.0, 0.0),
+    }
+    assert [each["left_out"] for each in subjects.values()] == [[], []]
+
+
+def test_a_region_that_does_not_contain_the_joint_s_origin_leaves_nothing_out(make_world: Any) -> None:
+    world = make_world()
+    request = _fixture_request(world, "hinge-sweep-clear")
+    request["fits"][0]["a_region"] = {"min": [-15.0, 10.0, -4.5], "max": [15.0, 20.0, 4.5]}
+
+    subjects = _sweep(world, request)
+
+    assert {each["status"] for each in subjects.values()} == {"fail"}
+    assert [each["left_out"] for each in subjects.values()] == [[], []]
+
+
+def test_in_slider_sweep_the_low_side_passes_in_mm_and_the_high_side_fails_at_the_end_stop(
+    make_world: Any,
+) -> None:
+    world = make_world()
+
+    subjects = _sweep(world, _fixture_request(world, "slider-sweep"))
+
+    assert (subjects["j-001/low"]["status"], subjects["j-001/low"]["measured"], subjects["j-001/low"]["unit"]) == (
+        "pass",
+        20.0,
+        "mm",
+    )
+    high = subjects["j-001/high"]
+    assert (high["status"], high["unit"], high["measured"]) == ("fail", "mm", 19.0)
+    assert (high["collision"]["pose"], high["collision"]["a"], high["collision"]["b"]) == (21.0, "carriage", "end-stop")
+
+
+def test_a_fixed_joint_is_not_applicable_with_fixed_joint_and_has_no_side(make_world: Any) -> None:
+    world = make_world()
+    request = _fin_scene(world, True)
+    request["joints"].append(
+        {
+            "joint": "j-002",
+            "type": "fixed",
+            "parent": "base",
+            "child": "post",
+            "axis": [1, 0, 0],
+            "origin": [0, 0, 0],
+            "nominal": 0,
+            "range": [0, 0],
+        }
+    )
+
+    values = world.values(request)
+
+    assert [(each["joint"], each.get("side"), each["status"]) for each in values["subjects"]] == [
+        ("j-001", "low", "pass"),
+        ("j-001", "high", "fail"),
+        ("j-002", None, "not_applicable"),
+    ]
+    assert values["subjects"][2] == {"joint": "j-002", "status": "not_applicable", "reason": "fixed_joint"}
+
+
+def test_a_nominal_outside_the_range_is_refused_as_a_malformed_query(make_world: Any) -> None:
+    world = make_world()
+    request = _fin_scene(world, True)
+    request["joints"][0]["nominal"] = 50
+
+    output = world.inspect(request).result["output"]
+
+    assert output["operation"] == "joint_sweep"
+    assert output["invalid"]["code"] == "kernel.query_invalid"
+    assert "j-001" in output["invalid"]["message"]
+
+
+def test_an_interface_that_names_an_occurrence_the_request_lacks_is_refused(make_world: Any) -> None:
+    world = make_world()
+    request = _fin_scene(world, True)
+    request["fits"] = [{"id": "IF-009", "kind": "fit", "a": "fin", "b": "ghost"}]
+
+    output = world.inspect(request).result["output"]
+
+    assert output["invalid"]["code"] == "kernel.query_invalid"
+    assert "ghost" in output["invalid"]["message"]
