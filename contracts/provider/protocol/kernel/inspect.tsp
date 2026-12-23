@@ -1,0 +1,1532 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// kernel/inspect: each operation's `input` and `output`. Part of provider/protocol: protocol.tsp imports it, in order.
+
+import "@typespec/json-schema";
+import "../../../model/diff.tsp";
+
+using TypeSpec.JsonSchema;
+
+namespace Provider.Protocol;
+
+/** What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065) */
+@oneOf
+union KernelInspectInput {
+  KernelMeasureInput,
+  KernelSectionInput,
+  KernelMassPropsInput,
+  KernelInterferenceInput,
+  KernelInspectPartsInput,
+  KernelWallThicknessInput,
+  KernelJointSweepInput,
+  KernelStepQueryInput,
+  KernelDiffInput,
+}
+
+/** The geometry of the version the host resolved (FR-037, FR-065). No inspection names a version: the provider never resolves one */
+alias KernelVersionGeometry = {
+  @minItems(1)
+  @maxItems(5000)
+  geometry: PartGeometry[];
+};
+
+/** At most 5,000 part numbers */
+@extension("x-inline", true)
+@maxItems(5000)
+model KernelPartNumbers is KernelPartNumber[];
+
+/** What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point */
+@oneOf
+union KernelMeasureRef {
+  KernelPartRef,
+  KernelFaceRef,
+  KernelPointRef,
+}
+
+model KernelPartRef {
+  pn: KernelPartNumber;
+}
+
+model KernelFaceRef {
+  pn: KernelPartNumber;
+
+  @minValue(0)
+  face: integer;
+}
+
+/** A point, in mm */
+model KernelPointRef {
+  @minItems(3)
+  @maxItems(3)
+  point: float64[];
+}
+
+model KernelMeasureInput {
+  operation: "measure";
+  ...KernelVersionGeometry;
+  from: KernelMeasureRef;
+  to: KernelMeasureRef;
+}
+
+model KernelSectionInput {
+  operation: "section";
+  ...KernelVersionGeometry;
+  plane: {
+    @minItems(3)
+    @maxItems(3)
+    origin: float64[];
+
+    @minItems(3)
+    @maxItems(3)
+    normal: float64[];
+  };
+  parts?: KernelPartNumbers;
+
+  /** Where the provider writes the section drawing, made by the host under `outDir` before dispatch (FR-069). Without it, no drawing is made */
+  svg?: KernelAbsPath;
+}
+
+model KernelMassPropsInput {
+  operation: "mass_props";
+  ...KernelVersionGeometry;
+  parts?: KernelPartNumbers;
+
+  /** Each part's density from its record's material; a part without one gets no mass */
+  @maxItems(5000)
+  densities?: {
+    pn: KernelPartNumber;
+
+    @minValueExclusive(0)
+    gPerCm3: float64;
+  }[];
+}
+
+/** One placed occurrence to check for interference: an ExportTreeLeaf, whose occurrence is an instance path, as the pairs of the request and of its result name it. A subassembly placed twice gives each of its occurrences its own path, so no two occurrences of a request share a name (design-v8 §2, instance paths) */
+model KernelInterferenceOccurrence {
+  occurrence: KernelInstancePath;
+  pn: KernelPartNumber;
+
+  /** A 4×4 row-major matrix, in mm */
+  @minItems(16)
+  @maxItems(16)
+  placement: float64[];
+}
+
+model KernelInterferenceInput {
+  operation: "interference";
+  ...KernelVersionGeometry;
+
+  /** The placed occurrences to check */
+  @minItems(2)
+  @maxItems(5000)
+  occurrences: KernelInterferenceOccurrence[];
+
+  /** The pairs to check, by occurrence; absent checks every pair */
+  @maxItems(10000)
+  pairs?: {
+    a: KernelInstancePath;
+    b: KernelInstancePath;
+  }[];
+}
+
+model KernelInspectPartsInput {
+  operation: "inspect";
+  ...KernelVersionGeometry;
+  parts?: KernelPartNumbers;
+}
+
+/** The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters */
+model KernelWallThicknessInput {
+  operation: "wall_thickness";
+  ...KernelVersionGeometry;
+  parts?: KernelPartNumbers;
+}
+
+/** The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037) */
+model KernelJointSweepInput {
+  operation: "joint_sweep";
+  ...KernelVersionGeometry;
+
+  /** The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them */
+  @minItems(2)
+  @maxItems(5000)
+  occurrences: KernelInterferenceOccurrence[];
+
+  /** The joint table, by joint id: every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent */
+  @minItems(1)
+  @maxItems(5000)
+  joints: KernelSweepJoint[];
+
+  /** The fit and contact interfaces of the scene, each as the pair of occurrences it names: one entry for each pair of instance paths an interface stands for. An interface's region is a box in the frame of its end's occurrence */
+  @maxItems(10000)
+  fits?: KernelSweepFit[];
+}
+
+/** One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm */
+model KernelSweepJoint {
+  joint: KernelSlug;
+  type: KernelSweepJointType;
+  parent: KernelInstancePath;
+  child: KernelInstancePath;
+
+  @minItems(3)
+  @maxItems(3)
+  axis: float64[];
+
+  @minItems(3)
+  @maxItems(3)
+  origin: float64[];
+
+  nominal: float64;
+
+  @minItems(2)
+  @maxItems(2)
+  range: float64[];
+}
+
+/** A joint's kind: revolute, prismatic or fixed */
+union KernelSweepJointType {
+  "revolute",
+  "prismatic",
+  "fixed",
+}
+
+/** A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out */
+model KernelSweepFit {
+  /** The interface's id, as the record has it */
+  id: KernelLabel;
+
+  kind: KernelSweepFitKind;
+  a: KernelInstancePath;
+  b: KernelInstancePath;
+  a_region?: KernelBounds;
+  b_region?: KernelBounds;
+}
+
+/** An interface's kind that can touch by design: fit or contact */
+union KernelSweepFitKind {
+  "fit",
+  "contact",
+}
+
+/** A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid */
+model KernelStepQueryInput {
+  operation: "step_query";
+  step: KernelFileRef;
+  select: KernelStepSelect;
+}
+
+/** What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints */
+@oneOf
+union KernelStepSelect {
+  KernelStepFaces,
+  KernelStepBounds,
+  KernelStepDistance,
+}
+
+model KernelStepFaces {
+  kind: "faces";
+}
+
+model KernelStepBounds {
+  kind: "bounds";
+}
+
+model KernelStepDistance {
+  kind: "distance";
+  from: KernelStepEndpoint;
+  to: KernelStepEndpoint;
+}
+
+/** A distance's endpoint: a B-rep face of the file by its index, or a point */
+@oneOf
+union KernelStepEndpoint {
+  KernelStepFace,
+  KernelPointRef,
+}
+
+model KernelStepFace {
+  @minValue(0)
+  face: integer;
+}
+
+/** The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13). It names no version and has no top-level geometry: each pair carries its resolved geometry, and the host keeps the version labels */
+model KernelDiffInput {
+  operation: "diff";
+
+  @minValueExclusive(0)
+  @maxValue(480)
+  budget_s: float64;
+
+  @minItems(1)
+  @maxItems(10000)
+  pairs: KernelDiffPair[];
+}
+
+/** One part's two geometries, as the host resolved them: a in version a, b in version b, each absent where that version lacks the part, and at least one present (FR-065) */
+@extension("anyOf", #[#{ required: #["a"] }, #{ required: #["b"] }])
+model KernelDiffPair {
+  pn: KernelPartNumber;
+  a?: PartGeometry;
+  b?: PartGeometry;
+}
+
+/** OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check */
+union KernelStrictBooleanStatus {
+  "pass",
+  "fail",
+  "not_run",
+}
+
+/** What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035) */
+@oneOf
+union KernelInspectOutput {
+  KernelMeasureOutput,
+  KernelSectionOutput,
+  KernelMassPropsOutput,
+  KernelInterferenceOutput,
+  KernelInspectPartsOutput,
+  KernelWallThicknessOutput,
+  KernelJointSweepOutput,
+  KernelStepQueryOutput,
+  KernelDiffOutput,
+  KernelQueryInvalidOutput,
+}
+
+/** Axis-aligned bounds, in mm */
+@extension("x-inline", true)
+model KernelBounds {
+  @minItems(3)
+  @maxItems(3)
+  min: float64[];
+
+  @minItems(3)
+  @maxItems(3)
+  max: float64[];
+}
+
+model KernelMeasureOutput {
+  operation: "measure";
+  kernel: KernelIdentity;
+  values: {
+    @minValue(0)
+    distance_mm: float64;
+
+    method: "exact";
+  };
+}
+
+model KernelSectionOutput {
+  operation: "section";
+  kernel: KernelIdentity;
+  values: {
+    @minValue(0)
+    area_mm2: float64;
+
+    @minValue(0)
+    perimeter_mm: float64;
+
+    /** The section drawing at the request's svg, also listed as an artifact */
+    svg?: KernelAbsPath;
+  };
+}
+
+model KernelMassPropsOutput {
+  operation: "mass_props";
+  kernel: KernelIdentity;
+  values: {
+    @maxItems(5000)
+    parts: {
+      pn: KernelPartNumber;
+
+      @minValue(0)
+      volume_mm3: float64;
+
+      /** Absent when the part has no density */
+      @minValue(0)
+      mass_g?: float64;
+
+      @minItems(3)
+      @maxItems(3)
+      centre_mm: float64[];
+    }[];
+  };
+}
+
+model KernelInterferenceOutput {
+  operation: "interference";
+  kernel: KernelIdentity;
+  values: {
+    /** Each requested pair, or each overlapping pair when the request named none; at most 10,000 */
+    @maxItems(10000)
+    pairs: {
+      a: KernelInstancePath;
+      b: KernelInstancePath;
+
+      /** The volume of every component together */
+      @minValue(0)
+      overlap_mm3: float64;
+
+      /** The pair's overlap, one entry for each disjoint solid of the common part, largest volume first, empty when the pair doesn't overlap; at most 256. A bbox is the component's axis-aligned bounds in world coordinates, in mm (design-v8 §14, M3.3b) */
+      @maxItems(256)
+      components: {
+        @minValue(0)
+        volume_mm3: float64;
+
+        bbox: KernelBounds;
+      }[];
+    }[];
+  };
+}
+
+model KernelInspectPartsOutput {
+  operation: "inspect";
+  kernel: KernelIdentity;
+  values: {
+    @maxItems(5000)
+    parts: {
+      pn: KernelPartNumber;
+      valid: boolean;
+
+      @minValue(0)
+      solids: integer;
+
+      /** OCCT's strict Boolean argument check, a report and never a gate (FR-036) */
+      strict_boolean: {
+        status: KernelStrictBooleanStatus;
+
+        @maxItems(64)
+        failures: KernelText[];
+      };
+
+      @minValue(0)
+      faces: integer;
+
+      bounds_mm: KernelBounds;
+    }[];
+  };
+}
+
+/** Whether a part's sampled thickness is a measurement: sampled when every face of the part belongs to a valid closed solid and has a sample point, and at least 95 % of the rays hit an opposite face; indeterminate otherwise. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14) */
+union KernelWallThicknessStatus {
+  "sampled",
+  "indeterminate",
+}
+
+/** One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it */
+@extension(
+  "if",
+  #{ properties: #{ status: #{ `enum`: #["sampled"] } }, required: #["status"] }
+)
+@extension(
+  "then",
+  #{
+    required: #["sampled_min_mm", "at"],
+    properties: #{ samples: #{ minimum: 1 }, coverage: #{ minimum: 0.95 } },
+  }
+)
+@extension(
+  "dependentRequired",
+  #{ at: #["sampled_min_mm"], sampled_min_mm: #["at"] }
+)
+model KernelWallThicknessPart {
+  pn: KernelPartNumber;
+  status: KernelWallThicknessStatus;
+
+  @minValue(0)
+  sampled_min_mm?: float64;
+
+  @minItems(3)
+  @maxItems(3)
+  at?: float64[];
+
+  @minValue(0)
+  samples: integer;
+
+  @minValue(0)
+  @maxValue(1)
+  coverage: float64;
+}
+
+model KernelWallThicknessOutput {
+  operation: "wall_thickness";
+  kernel: KernelIdentity;
+  values: {
+    @maxItems(5000)
+    parts: KernelWallThicknessPart[];
+  };
+}
+
+/** What a `joint_sweep` result carries in `values`: one subject for each side of each revolute or prismatic joint, `low` before `high`, and one for each fixed joint, in the request's joint order. A subject is a measurement of the joint's travel and never a verdict over the record: the host reads it (design-v8.7 §6 Motion sweeps) */
+model KernelJointSweepOutput {
+  operation: "joint_sweep";
+  kernel: KernelIdentity;
+  values: {
+    @maxItems(10000)
+    subjects: KernelSweepSubject[];
+  };
+}
+
+/** One side of a joint, or a fixed joint: `pass` when every interval from `nominal` to the range's end is certified clear, `fail` with `sweep.collision` at a pose with an unintended overlap, `unknown` with `sweep.fit_boundary` when, with no collision, an overlap at a sample reaches a fit region's face, `unknown` with `sweep.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `not_applicable` with `fixed_joint` for a fixed joint */
+@oneOf
+union KernelSweepSubject {
+  KernelSweepPass,
+  KernelSweepFail,
+  KernelSweepBoundary,
+  KernelSweepUnknown,
+  KernelSweepFixed,
+}
+
+/** What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one */
+model KernelSweepRun {
+  joint: KernelSlug;
+  side: KernelSweepSide;
+  unit: KernelSweepUnit;
+
+  @minValueExclusive(0)
+  deflection_mm: float64;
+
+  /** The poses whose interference the kernel took, the halved ones included */
+  @minValue(1)
+  samples: integer;
+
+  @maxItems(10000)
+  left_out: KernelSweepFit[];
+}
+
+/** The side of `nominal` a sweep covers: `low` toward the range's minimum, `high` toward its maximum */
+union KernelSweepSide {
+  "low",
+  "high",
+}
+
+/** The unit of a travel: degrees for a revolute joint, mm for a prismatic one */
+union KernelSweepUnit {
+  "deg",
+  "mm",
+}
+
+model KernelSweepPass {
+  ...KernelSweepRun;
+  status: "pass";
+
+  /** The authored travel, |end of the range - nominal| */
+  @minValue(0)
+  measured: float64;
+}
+
+model KernelSweepFail {
+  ...KernelSweepRun;
+  status: "fail";
+  reason: "sweep.collision";
+
+  /** The travel of the last first-step sample up to which every interval is certified clear */
+  @minValue(0)
+  measured: float64;
+
+  collision: {
+    /** The travel, from `nominal`, of the pose with an unintended overlap */
+    @minValue(0)
+    pose: float64;
+
+    /** The pair of occurrences that overlap, the moving one first */
+    a: KernelInstancePath;
+
+    b: KernelInstancePath;
+
+    /** The volume of the pair's unintended components together */
+    @minValue(0)
+    overlap_mm3: float64;
+  };
+}
+
+model KernelSweepUnknown {
+  ...KernelSweepRun;
+  status: "unknown";
+  reason: "sweep.clearance_unbounded";
+
+  /** The pairs and travel intervals that no clearance bound covers, nearest `nominal` first, at most 64; no `measured` is set */
+  @minItems(1)
+  @maxItems(64)
+  unbounded: {
+    a: KernelInstancePath;
+    b: KernelInstancePath;
+
+    /** The interval's travel from `nominal` */
+    @minValue(0)
+    from: float64;
+
+    @minValue(0)
+    to: float64;
+  }[];
+}
+
+/** A side with no collision where an overlap at a sample reaches the face of a fit region, or comes within 1e-6 mm of it, the rounding of the kernel's bounds: it can't be told inside the region, so it is neither intended nor a collision, as `no_interference` reads it (design-v8.7 §2, `interference.fit_boundary`). No `measured` is set */
+model KernelSweepBoundary {
+  ...KernelSweepRun;
+  status: "unknown";
+  reason: "sweep.fit_boundary";
+
+  /** The samples with an overlap on a fit region's boundary, nearest `nominal` first, at most 64: each sample's first pair, the pairs nearest first, and the first interface whose region the overlap is on the boundary of */
+  @minItems(1)
+  @maxItems(64)
+  boundary: {
+    /** The travel, from `nominal`, of the sample */
+    @minValue(0)
+    pose: float64;
+
+    /** The pair of occurrences that overlap, the moving one first */
+    a: KernelInstancePath;
+
+    b: KernelInstancePath;
+    `interface`: KernelLabel;
+  }[];
+
+  /** Any intervals that no clearance bound covers as well, as `sweep.clearance_unbounded` lists them */
+  @maxItems(64)
+  unbounded?: {
+    a: KernelInstancePath;
+    b: KernelInstancePath;
+
+    /** The interval's travel from `nominal` */
+    @minValue(0)
+    from: float64;
+
+    @minValue(0)
+    to: float64;
+  }[];
+}
+
+model KernelSweepFixed {
+  joint: KernelSlug;
+  status: "not_applicable";
+  reason: "fixed_joint";
+}
+
+model KernelStepQueryOutput {
+  operation: "step_query";
+  kernel: KernelIdentity;
+  values: KernelStepQueryValues;
+}
+
+/** The answer to the query's select: the face count, the bounds, or the distance */
+@oneOf
+union KernelStepQueryValues {
+  KernelStepFacesValue,
+  KernelStepBoundsValue,
+  KernelStepDistanceValue,
+}
+
+model KernelStepFacesValue {
+  @minValue(0)
+  faces: integer;
+}
+
+model KernelStepBoundsValue {
+  bounds_mm: KernelBounds;
+}
+
+model KernelStepDistanceValue {
+  @minValue(0)
+  distance_mm: float64;
+}
+
+/** The diff's rows, one per pair the host sent, and nothing else. The host builds model.diff's VersionDiffResult: it merges these rows with its fast-path rows in part-number order, and adds the version labels a and b, the budget in force and complete (FR-039 to FR-041) */
+model KernelDiffOutput {
+  operation: "diff";
+  kernel: KernelIdentity;
+
+  @minItems(1)
+  @maxItems(10000)
+  rows: Models.Diff.DiffRow[];
+}
+
+/** The code of an inspection the provider refused */
+union KernelRefusalCode {
+  "kernel.query_invalid",
+  "kernel.input_missing",
+  "kernel.input_unreadable",
+  "kernel.input_too_large",
+  "kernel.geometry_mismatch",
+}
+
+/** An inspection the provider refused: one finding, and no value. kernel.query_invalid for a malformed query (FR-035), and kernel.input_missing, kernel.input_unreadable, kernel.input_too_large or kernel.geometry_mismatch for an input file it couldn't use (FR-070) */
+model KernelQueryInvalidOutput {
+  operation:
+    | "measure"
+    | "section"
+    | "mass_props"
+    | "interference"
+    | "inspect"
+    | "wall_thickness"
+    | "joint_sweep"
+    | "step_query"
+    | "diff";
+  kernel: KernelIdentity;
+  invalid: {
+    code: KernelRefusalCode;
+    message: KernelText;
+  };
+}
+
+@@example(
+  KernelInterferenceOccurrence,
+  #{
+    occurrence: "arm-upper",
+    pn: "LMP-0003",
+    placement: #[
+      0.0,
+      -1.0,
+      0.0,
+      10.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      120.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+  }
+);
+
+@@example(
+  KernelInspectInput,
+  #{
+    operation: "step_query",
+    step: #{
+      path: "/work/study/bracket.step",
+      sha256: "7777777777777777777777777777777777777777777777777777777777777777",
+    },
+    select: #{ kind: "bounds" },
+  }
+);
+
+@@example(
+  KernelInspectInput,
+  #{
+    operation: "diff",
+    budget_s: 25.0,
+    pairs: #[
+      #{
+        pn: "LMP-0003",
+        a: #{
+          pn: "LMP-0003",
+          step: #{
+            path: "/work/lamp/.benchhand/objects/9f/9f86.step",
+            sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          },
+          glb: #{
+            path: "/work/lamp/.benchhand/objects/fd/fd61.glb",
+            sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+          },
+          source: "reused",
+        },
+        b: #{
+          pn: "LMP-0003",
+          step: #{
+            path: "/work/lamp/.benchhand/objects/44/4444.step",
+            sha256: "4444444444444444444444444444444444444444444444444444444444444444",
+          },
+          glb: #{
+            path: "/work/lamp/.benchhand/objects/55/5555.glb",
+            sha256: "5555555555555555555555555555555555555555555555555555555555555555",
+          },
+          source: "reused",
+        },
+      }
+    ],
+  }
+);
+
+@@example(KernelPartRef, #{ pn: "LMP-0003" });
+
+@@example(KernelFaceRef, #{ pn: "LMP-0003", face: 12 });
+
+@@example(KernelPointRef, #{ point: #[0.0, 0.0, 12.5] });
+
+@@example(
+  KernelMeasureInput,
+  #{
+    operation: "measure",
+    geometry: #[
+      #{
+        pn: "LMP-0003",
+        step: #{
+          path: "/work/lamp/.benchhand/objects/9f/9f86.step",
+          sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+        glb: #{
+          path: "/work/lamp/.benchhand/objects/fd/fd61.glb",
+          sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+        },
+        source: "reused",
+      }
+    ],
+    from: #{ pn: "LMP-0003", face: 12 },
+    to: #{ point: #[0.0, 0.0, 12.5] },
+  }
+);
+
+@@example(
+  KernelSectionInput,
+  #{
+    operation: "section",
+    geometry: #[
+      #{
+        pn: "LMP-0003",
+        step: #{
+          path: "/work/lamp/out/verified/LMP-0003.step",
+          sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+        glb: #{
+          path: "/work/lamp/out/verified/LMP-0003.glb",
+          sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+        },
+        source: "built",
+      }
+    ],
+    plane: #{ origin: #[0.0, 0.0, 6.0], normal: #[0.0, 0.0, 1.0] },
+    parts: #["LMP-0003"],
+    svg: "/work/lamp/out/section.svg",
+  }
+);
+
+@@example(
+  KernelMassPropsInput,
+  #{
+    operation: "mass_props",
+    geometry: #[
+      #{
+        pn: "LMP-0003",
+        step: #{
+          path: "/work/lamp/.benchhand/objects/9f/9f86.step",
+          sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+        glb: #{
+          path: "/work/lamp/.benchhand/objects/fd/fd61.glb",
+          sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+        },
+        source: "reused",
+      }
+    ],
+    densities: #[#{ pn: "LMP-0003", gPerCm3: 1.27 }],
+  }
+);
+
+@@example(
+  KernelInterferenceInput,
+  #{
+    operation: "interference",
+    geometry: #[
+      #{
+        pn: "LMP-0003",
+        step: #{
+          path: "/work/lamp/.benchhand/objects/9f/9f86.step",
+          sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+        glb: #{
+          path: "/work/lamp/.benchhand/objects/fd/fd61.glb",
+          sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+        },
+        source: "reused",
+      }
+    ],
+    occurrences: #[
+      #{
+        occurrence: "arm-lower",
+        pn: "LMP-0003",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      },
+      #{
+        occurrence: "arm-upper",
+        pn: "LMP-0003",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          11.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      }
+    ],
+    pairs: #[#{ a: "arm-lower", b: "arm-upper" }],
+  }
+);
+
+@@example(
+  KernelInspectPartsInput,
+  #{
+    operation: "inspect",
+    geometry: #[
+      #{
+        pn: "LMP-0003",
+        step: #{
+          path: "/work/lamp/.benchhand/objects/9f/9f86.step",
+          sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+        glb: #{
+          path: "/work/lamp/.benchhand/objects/fd/fd61.glb",
+          sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+        },
+        source: "reused",
+      }
+    ],
+  }
+);
+
+@@example(
+  KernelWallThicknessInput,
+  #{
+    operation: "wall_thickness",
+    geometry: #[
+      #{
+        pn: "LMP-0003",
+        step: #{
+          path: "/work/lamp/.benchhand/objects/9f/9f86.step",
+          sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+        glb: #{
+          path: "/work/lamp/.benchhand/objects/fd/fd61.glb",
+          sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+        },
+        source: "reused",
+      }
+    ],
+    parts: #["LMP-0003"],
+  }
+);
+
+@@example(
+  KernelJointSweepInput,
+  #{
+    operation: "joint_sweep",
+    geometry: #[
+      #{
+        pn: "HSW-0001",
+        step: #{
+          path: "/work/hinge/.benchhand/objects/3a/3a7b.step",
+          sha256: "3a7bd3e2360a3d29eea436fcfd7e7c35b9d1b8a6c0f1b4a6f1e8b1a1e2f9c001",
+        },
+        glb: #{
+          path: "/work/hinge/.benchhand/objects/c4/c4d2.glb",
+          sha256: "c4d2b9a1f0e8d7c6b5a4938271605f4e3d2c1b0a99887766554433221100aabb",
+        },
+        source: "reused",
+      },
+      #{
+        pn: "HSW-0002",
+        step: #{
+          path: "/work/hinge/.benchhand/objects/5e/5e91.step",
+          sha256: "5e91c0ffee0123456789abcdef0123456789abcdef0123456789abcdef012345",
+        },
+        glb: #{
+          path: "/work/hinge/.benchhand/objects/71/7140.glb",
+          sha256: "7140aabbccddeeff00112233445566778899aabbccddeeff0011223344556677",
+        },
+        source: "built",
+      }
+    ],
+    occurrences: #[
+      #{
+        occurrence: "fixed",
+        pn: "HSW-0001",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      },
+      #{
+        occurrence: "moving",
+        pn: "HSW-0002",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      }
+    ],
+    joints: #[
+      #{
+        joint: "j-001",
+        type: "revolute",
+        parent: "fixed",
+        child: "moving",
+        axis: #[1.0, 0.0, 0.0],
+        origin: #[0.0, 0.0, 0.0],
+        nominal: 0.0,
+        range: #[-45.0, 90.0],
+      }
+    ],
+    fits: #[
+      #{
+        id: "IF-001",
+        kind: "fit",
+        a: "moving",
+        b: "fixed",
+        a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+      }
+    ],
+  }
+);
+
+@@example(
+  KernelStepQueryInput,
+  #{
+    operation: "step_query",
+    step: #{
+      path: "/work/study/bracket.step",
+      sha256: "7777777777777777777777777777777777777777777777777777777777777777",
+    },
+    select: #{
+      kind: "distance",
+      from: #{ face: 3 },
+      to: #{ point: #[0.0, 0.0, 12.5] },
+    },
+  }
+);
+
+@@example(
+  KernelStepQueryInput,
+  #{
+    operation: "step_query",
+    step: #{
+      path: "/work/study/bracket.step",
+      sha256: "7777777777777777777777777777777777777777777777777777777777777777",
+    },
+    select: #{ kind: "faces" },
+  }
+);
+
+@@example(
+  KernelStepDistance,
+  #{ kind: "distance", from: #{ face: 3 }, to: #{ face: 8 } }
+);
+
+@@example(KernelStepFace, #{ face: 3 });
+
+@@example(KernelStepFaces, #{ kind: "faces" });
+
+@@example(KernelStepBounds, #{ kind: "bounds" });
+
+@@example(KernelStepFacesValue, #{ faces: 18 });
+
+@@example(
+  KernelStepBoundsValue,
+  #{ bounds_mm: #{ min: #[0.0, 0.0, 0.0], max: #[40.0, 20.0, 3.0] } }
+);
+
+@@example(KernelStepDistanceValue, #{ distance_mm: 17.0 });
+
+@@example(
+  KernelDiffInput,
+  #{
+    operation: "diff",
+    budget_s: 3.0,
+    pairs: #[
+      #{
+        pn: "LMP-0003",
+        a: #{
+          pn: "LMP-0003",
+          step: #{
+            path: "/work/lamp/.benchhand/objects/9f/9f86.step",
+            sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          },
+          glb: #{
+            path: "/work/lamp/.benchhand/objects/fd/fd61.glb",
+            sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+          },
+          source: "reused",
+        },
+        b: #{
+          pn: "LMP-0003",
+          step: #{
+            path: "/work/lamp/.benchhand/objects/44/4444.step",
+            sha256: "4444444444444444444444444444444444444444444444444444444444444444",
+          },
+          glb: #{
+            path: "/work/lamp/.benchhand/objects/55/5555.glb",
+            sha256: "5555555555555555555555555555555555555555555555555555555555555555",
+          },
+          source: "reused",
+        },
+      },
+      #{
+        pn: "LMP-0010",
+        b: #{
+          pn: "LMP-0010",
+          step: #{
+            path: "/work/lamp/out/verified/LMP-0010.step",
+            sha256: "8888888888888888888888888888888888888888888888888888888888888888",
+          },
+          glb: #{
+            path: "/work/lamp/out/verified/LMP-0010.glb",
+            sha256: "9999999999999999999999999999999999999999999999999999999999999999",
+          },
+          source: "built",
+        },
+      }
+    ],
+  }
+);
+
+@@example(
+  KernelDiffPair,
+  #{
+    pn: "LMP-0003",
+    a: #{
+      pn: "LMP-0003",
+      step: #{
+        path: "/work/lamp/.benchhand/objects/9f/9f86.step",
+        sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      },
+      glb: #{
+        path: "/work/lamp/.benchhand/objects/fd/fd61.glb",
+        sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+      },
+      source: "reused",
+    },
+    b: #{
+      pn: "LMP-0003",
+      step: #{
+        path: "/work/lamp/.benchhand/objects/44/4444.step",
+        sha256: "4444444444444444444444444444444444444444444444444444444444444444",
+      },
+      glb: #{
+        path: "/work/lamp/.benchhand/objects/55/5555.glb",
+        sha256: "5555555555555555555555555555555555555555555555555555555555555555",
+      },
+      source: "reused",
+    },
+  }
+);
+
+@@example(
+  KernelMeasureOutput,
+  #{
+    operation: "measure",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    values: #{ distance_mm: 12.5, method: "exact" },
+  }
+);
+
+@@example(
+  KernelSectionOutput,
+  #{
+    operation: "section",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    values: #{
+      area_mm2: 480.0,
+      perimeter_mm: 104.0,
+      svg: "/work/lamp/out/section.svg",
+    },
+  }
+);
+
+@@example(
+  KernelMassPropsOutput,
+  #{
+    operation: "mass_props",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    values: #{
+      parts: #[
+        #{
+          pn: "LMP-0003",
+          volume_mm3: 43070.75,
+          mass_g: 54.7,
+          centre_mm: #[50.0, 0.0, 6.0],
+        },
+        #{ pn: "LMP-0004", volume_mm3: 1200.0, centre_mm: #[10.0, 5.0, 3.0] }
+      ],
+    },
+  }
+);
+
+@@example(
+  KernelInterferenceOutput,
+  #{
+    operation: "interference",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    values: #{
+      pairs: #[
+        #{
+          a: "arm-lower",
+          b: "arm-upper",
+          overlap_mm3: 3.75,
+          components: #[
+            #{
+              volume_mm3: 3.75,
+              bbox: #{ min: #[9.0, -1.0, 118.0], max: #[11.0, 1.0, 120.0] },
+            }
+          ],
+        }
+      ],
+    },
+  }
+);
+
+@@example(
+  KernelInspectPartsOutput,
+  #{
+    operation: "inspect",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    values: #{
+      parts: #[
+        #{
+          pn: "LMP-0003",
+          valid: true,
+          solids: 1,
+          strict_boolean: #{
+            status: "fail",
+            failures: #["BOPAlgo_AlertSelfInterferingShape on the thread"],
+          },
+          faces: 42,
+          bounds_mm: #{ min: #[-20.0, -6.0, 0.0], max: #[120.0, 6.0, 12.0] },
+        }
+      ],
+    },
+  }
+);
+
+@@example(
+  KernelWallThicknessPart,
+  #{
+    pn: "LMP-0003",
+    status: "sampled",
+    sampled_min_mm: 2.4,
+    at: #[12.5, 0.0, 6.0],
+    samples: 150,
+    coverage: 1.0,
+  }
+);
+
+@@example(
+  KernelWallThicknessPart,
+  #{ pn: "LMP-0004", status: "indeterminate", samples: 0, coverage: 0.0 }
+);
+
+@@example(
+  KernelWallThicknessOutput,
+  #{
+    operation: "wall_thickness",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    values: #{
+      parts: #[
+        #{
+          pn: "LMP-0003",
+          status: "sampled",
+          sampled_min_mm: 2.4,
+          at: #[12.5, 0.0, 6.0],
+          samples: 150,
+          coverage: 1.0,
+        },
+        #{ pn: "LMP-0004", status: "indeterminate", samples: 0, coverage: 0.0 }
+      ],
+    },
+  }
+);
+
+@@example(
+  KernelSweepJoint,
+  #{
+    joint: "j-001",
+    type: "revolute",
+    parent: "fixed",
+    child: "moving",
+    axis: #[1.0, 0.0, 0.0],
+    origin: #[0.0, 0.0, 0.0],
+    nominal: 0.0,
+    range: #[-45.0, 90.0],
+  }
+);
+
+@@example(
+  KernelSweepFit,
+  #{
+    id: "IF-001",
+    kind: "fit",
+    a: "moving",
+    b: "fixed",
+    a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+  }
+);
+
+@@example(
+  KernelSweepRun,
+  #{
+    joint: "j-001",
+    side: "low",
+    unit: "deg",
+    deflection_mm: 0.05,
+    samples: 46,
+    left_out: #[
+      #{
+        id: "IF-001",
+        kind: "fit",
+        a: "moving",
+        b: "fixed",
+        a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+      }
+    ],
+  }
+);
+
+@@example(
+  KernelSweepPass,
+  #{
+    joint: "j-001",
+    side: "low",
+    unit: "deg",
+    deflection_mm: 0.05,
+    samples: 46,
+    left_out: #[
+      #{
+        id: "IF-001",
+        kind: "fit",
+        a: "moving",
+        b: "fixed",
+        a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+      }
+    ],
+    status: "pass",
+    measured: 45.0,
+  }
+);
+
+@@example(
+  KernelSweepFail,
+  #{
+    joint: "j-001",
+    side: "high",
+    unit: "deg",
+    deflection_mm: 0.05,
+    samples: 62,
+    left_out: #[
+      #{
+        id: "IF-001",
+        kind: "fit",
+        a: "moving",
+        b: "fixed",
+        a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+      }
+    ],
+    status: "fail",
+    reason: "sweep.collision",
+    measured: 59.0,
+    collision: #{
+      pose: 61.0,
+      a: "moving",
+      b: "stop-block",
+      overlap_mm3: 2.873294,
+    },
+  }
+);
+
+@@example(
+  KernelSweepUnknown,
+  #{
+    joint: "j-001",
+    side: "high",
+    unit: "deg",
+    deflection_mm: 0.05,
+    samples: 130,
+    left_out: #[
+      #{
+        id: "IF-001",
+        kind: "fit",
+        a: "moving",
+        b: "fixed",
+        a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+      }
+    ],
+    status: "unknown",
+    reason: "sweep.clearance_unbounded",
+    unbounded: #[#{ a: "moving", b: "stop-block", from: 59.984375, to: 60.0 }],
+  }
+);
+
+@@example(
+  KernelSweepBoundary,
+  #{
+    joint: "j-001",
+    side: "low",
+    unit: "mm",
+    deflection_mm: 0.05,
+    samples: 41,
+    left_out: #[
+      #{
+        id: "IF-001",
+        kind: "fit",
+        a: "carriage",
+        b: "rail",
+        a_region: #{ min: #[-10.0, -5.5, -5.5], max: #[10.0, 5.5, 5.5] },
+      }
+    ],
+    status: "unknown",
+    reason: "sweep.fit_boundary",
+    boundary: #[
+      #{ pose: 0.0, a: "carriage", b: "rail", `interface`: "IF-001" },
+      #{ pose: 0.5, a: "carriage", b: "rail", `interface`: "IF-001" },
+      #{ pose: 1.0, a: "carriage", b: "rail", `interface`: "IF-001" }
+    ],
+  }
+);
+
+@@example(
+  KernelSweepFixed,
+  #{ joint: "j-002", status: "not_applicable", reason: "fixed_joint" }
+);
+
+@@example(
+  KernelJointSweepOutput,
+  #{
+    operation: "joint_sweep",
+    kernel: #{ name: "build123d", version: "0.14.0" },
+    values: #{
+      subjects: #[
+        #{
+          joint: "j-001",
+          side: "low",
+          unit: "deg",
+          deflection_mm: 0.05,
+          samples: 46,
+          left_out: #[
+            #{
+              id: "IF-001",
+              kind: "fit",
+              a: "moving",
+              b: "fixed",
+              a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+            }
+          ],
+          status: "pass",
+          measured: 45.0,
+        },
+        #{ joint: "j-002", status: "not_applicable", reason: "fixed_joint" }
+      ],
+    },
+  }
+);
+
+@@example(
+  KernelStepQueryOutput,
+  #{
+    operation: "step_query",
+    kernel: #{ name: "cadquery", version: "2.5.2" },
+    values: #{ bounds_mm: #{ min: #[0.0, 0.0, 0.0], max: #[40.0, 20.0, 3.0] } },
+  }
+);
+
+@@example(
+  KernelStepQueryOutput,
+  #{
+    operation: "step_query",
+    kernel: #{ name: "cadquery", version: "2.5.2" },
+    values: #{ distance_mm: 17.0 },
+  }
+);
+
+@@example(
+  KernelDiffOutput,
+  #{
+    operation: "diff",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    rows: #[
+      #{
+        pn: "LMP-0003",
+        state: "changed",
+        method: "exact",
+        shared_mm3: 41250.5,
+        a_only_mm3: 0.0,
+        b_only_mm3: 1820.25,
+      },
+      #{ pn: "LMP-0010", state: "unknown", method: "unknown", reason: "budget" }
+    ],
+  }
+);
+
+@@example(
+  KernelQueryInvalidOutput,
+  #{
+    operation: "step_query",
+    kernel: #{ name: "cadquery", version: "2.5.2" },
+    invalid: #{
+      code: "kernel.query_invalid",
+      message: "face 40 is not in the file, which has 18 faces",
+    },
+  }
+);
+
+@@example(
+  KernelQueryInvalidOutput,
+  #{
+    operation: "diff",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    invalid: #{
+      code: "kernel.geometry_mismatch",
+      message: "the STEP of LMP-0003 on side A does not hash to its sha256",
+    },
+  }
+);
