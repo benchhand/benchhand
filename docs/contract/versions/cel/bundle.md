@@ -1,3 +1,0 @@
-# `cel/bundle` version history
-
-`cel/bundle.schema.json` 0.3.0 and `rules/compile.schema.json` 0.3.0 read a rule list as TOML (design-v8.7 section 5 and section 14; M2.14; bead `bhn-gp6tx.15`). A list's `file` is a `RuleListPath`, which ends in `.cel.toml` where it ended in `.celpolicy`, so a bundle of a `.celpolicy` list fails validation. A project's list lives under `rules/` with its bundle beside it, so `bundle` drops the `.benchhand/rules/` prefix, and the host keeps no `.celbundle.mac`. The old `Flow.Rules.RuleListFile` stays for the YAML flow that M5.7e deletes. Migration note: recompile each list from its `.cel.toml`; no importer reads a `.celpolicy` file.

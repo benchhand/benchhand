@@ -17,6 +17,17 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/solver/analysis/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `solver/analysis.schema.json` (version `0.1.0`) is provisional and new. Its root, `AnalysisReport`, is the report of one load case of one part (design-v8.7 §6 Static analysis; M3.13, bead `bhn-ni4ib.14`): `part`, `load_case`, the fixed `label` ("homogeneous solid model; infill and orientation not modelled"), `status` (`converged`, `not_converged` or `failed`), `levels` (at most five, each with its mesh size, node count, largest displacement and largest von Mises stress outside the zone), `zone` (`exclude_mm` and the features it surrounds), and optional `convergence`, `loads` (the authored force and the resultant over the nodes, per force), `reaction_n`, `eligibility`, `displacement_mm` and `safety_factor`. The schema holds the joins: a `converged` report has at least two levels and a displacement and no `code`, and any other report has a `code` and neither value, so only a converged solve sets a measured value. A `safety_factor` needs an `eligibility` that is eligible, and an ineligible one names its `reason` (`region_empty`, `region_small` or `peak_at_zone_edge`). Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Solver.Analysis;
 
 /** Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed */

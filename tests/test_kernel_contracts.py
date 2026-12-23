@@ -57,7 +57,7 @@ SETTINGS = f"{CONTRACTS}kernel/settings.schema.json"
 DIFF = f"{CONTRACTS}model/diff.schema.json"
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATORS = ROOT / "ui/shared/contracts"
-HISTORY_PAGES = ROOT / "docs/contract/versions"
+HISTORY_PAGES = ROOT / "docs/contract/generated/versions"
 STANDALONE = ("record/part-build", "kernel/settings", "model/diff")
 
 KERNEL_DEFINITIONS = (

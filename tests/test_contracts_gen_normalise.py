@@ -9,9 +9,11 @@ Each rewrite must accept and reject the same instances as the emitted form, so t
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
+from contracts_gen.history import HistoryEntry
 from contracts_gen.normalise import BASE_URI, NormaliseError, Source, normalise
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
@@ -196,13 +198,13 @@ def test_a_required_order_must_name_the_required_properties() -> None:
 
 
 def test_the_source_reads_keyword_orders_and_refuses_other_namespace_extensions() -> None:
-    namespace = {"baseUri": f"{BASE_URI}demo/widget/", "extensions": {"x-keyword-order": ["required"]}}
-    source = Source.from_json(
-        {
-            "declarations": [{"id": ROOT_ID, "name": "Widget", "file": "demo/widget.tsp"}],
-            "namespaces": [namespace],
-        }
-    )
+    namespace = {
+        "name": "Demo.Widget",
+        "baseUri": f"{BASE_URI}demo/widget/",
+        "extensions": {"x-keyword-order": ["required"]},
+    }
+    root = {"id": ROOT_ID, "name": "Widget", "namespace": "Demo.Widget", "file": "demo/widget.tsp"}
+    source = Source.from_json({"declarations": [root], "namespaces": [namespace]})
     assert source == Source(
         [ROOT_ID], {"demo/widget.schema.json": ["required"]}, {"demo/widget.schema.json": "Widget"}
     )
@@ -221,3 +223,87 @@ def test_the_source_names_each_contract_root_and_refuses_a_root_without_a_name()
     assert source.root_names == {"demo/widget.schema.json": "Widget"}
     with pytest.raises(NormaliseError, match="the root declaration has no TypeSpec name, None"):
         Source.from_json({"declarations": [{"id": ROOT_ID, "file": "demo/widget.tsp"}], "namespaces": []})
+
+
+def _history_namespace(name: str, extensions: dict[str, Any]) -> dict[str, Any]:
+    return {"name": name, "baseUri": f"{BASE_URI}demo/widget/", "extensions": extensions}
+
+
+OWNER_ROOT = {"id": ROOT_ID, "name": "Widget", "namespace": "Owner", "file": "demo/widget.tsp"}
+SIBLING_HELPER = {
+    "id": _def("widget", "Helper"),
+    "name": "Helper",
+    "namespace": "Sibling",
+    "file": "demo/sibling.tsp",
+}
+NEWER = [{"version": "1.1.0", "note": "Adds colour."}]
+
+
+def test_namespace_history_is_taken_from_the_namespace_that_declares_the_root() -> None:
+    # bhn-nmbtp, review of a1c5bb79: a second namespace with the root's @baseUri may hold defs, not its history
+    owner = _history_namespace("Owner", {"x-history": NEWER})
+    sibling = _history_namespace("Sibling", {})
+    source = Source.from_json({"declarations": [OWNER_ROOT, SIBLING_HELPER], "namespaces": [owner, sibling]})
+    assert source.history == {"demo/widget.schema.json": (HistoryEntry("1.1.0", "Adds colour."),)}
+
+
+@pytest.mark.parametrize(
+    ("extensions", "keys"),
+    [({"x-history": NEWER}, "x-history"), ({"x-keyword-order": ["required"]}, "x-keyword-order")],
+    ids=["history", "keyword-order"],
+)
+@pytest.mark.parametrize(
+    "owner_history", [None, [{"version": "1.0.0", "note": "First."}]], ids=["alone", "beside"]
+)
+def test_a_sibling_namespace_with_the_roots_base_uri_is_refused_by_name(
+    extensions: dict[str, Any], keys: str, owner_history: Any
+) -> None:
+    # Whichever namespace the compiler lists last, the sibling's extension neither supplies nor replaces the owner's.
+    owner = _history_namespace("Owner", {} if owner_history is None else {"x-history": owner_history})
+    sibling = _history_namespace("Sibling", extensions)
+    for namespaces in ([owner, sibling], [sibling, owner]):
+        with pytest.raises(
+            NormaliseError,
+            match=re.escape(
+                f"namespace Sibling carries {keys} for demo/widget.schema.json, but namespace Owner declares its root"
+            ),
+        ):
+            Source.from_json({"declarations": [OWNER_ROOT, SIBLING_HELPER], "namespaces": namespaces})
+
+
+def test_namespace_history_for_a_root_outside_every_json_schema_namespace_is_refused() -> None:
+    loose = {**OWNER_ROOT, "namespace": None}
+    with pytest.raises(NormaliseError, match="no @jsonSchema namespace encloses its root"):
+        Source.from_json(
+            {"declarations": [loose], "namespaces": [_history_namespace("Sibling", {"x-history": NEWER})]}
+        )
+
+
+_HISTORY_COLOUR = _decl(_def("widget", "Colour"), type="string", **{"x-history": NEWER})
+
+
+@pytest.mark.parametrize(
+    ("declarations", "pointer"),
+    [
+        ([_decl(ROOT_ID, type="object", **{"x-history": NEWER})], ""),
+        (
+            [_decl(ROOT_ID, type="object", properties={"name": {"type": "string", "x-history": NEWER}})],
+            "/properties/name",
+        ),
+        ([_decl(ROOT_ID, type="object"), _HISTORY_COLOUR], "/$defs/Colour"),
+    ],
+    ids=["root", "property", "def"],
+)
+def test_an_x_history_on_a_schema_instead_of_its_namespace_is_refused_not_published(
+    declarations: list[dict[str, Any]], pointer: str
+) -> None:
+    with pytest.raises(
+        NormaliseError, match=re.escape(f"demo/widget.schema.json#{pointer}: x-history belongs")
+    ):
+        normalise(_bundle(*declarations), Source([d["$id"] for d in declarations]))
+
+
+def test_an_x_history_in_instance_data_is_data_and_is_published() -> None:
+    widget = _decl(ROOT_ID, type="object", examples=[{"x-history": "a value"}])
+    published = normalise(_bundle(widget), Source([ROOT_ID]))["demo/widget.schema.json"]
+    assert published["examples"] == [{"x-history": "a value"}]

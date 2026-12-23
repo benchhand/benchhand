@@ -12,6 +12,17 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/store/location/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `store/location.schema.json` (version `0.1.0`) is provisional and new. Its root, `WorktreeLocation`, is the blob that `<W>/location` names, `refs/benchhand/<project-id>/wt/<wtid>/location` (design-v8.7 §§1, 3; bead `bhn-yxm1r.6`). It holds one field, `project_path`, the project folder's path relative to the worktree root as the host names it, normalised and with `/` separators, so `hw/lamp:rev-b` is kept, or `.` for the root, and refuses any other key. The first open in a worktree creates it, and a later open that is called on another folder gives `project.moved`. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Store.Location;
 
 /** Provisional: where this worktree's project lives, the blob that <W>/location names. project_path is the project folder's path relative to the worktree root, with / separators, and "." for the root itself. The object is closed (design-v8.7 §1, Project location) */

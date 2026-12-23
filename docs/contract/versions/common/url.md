@@ -1,3 +1,0 @@
-# `common/url` version history
-
-`common/url.schema.json` 1.0.0 is new. It holds `https_url`, the one https URL shape: a nonempty host, an optional port, no userinfo, and no backslash, whitespace or control character anywhere. A query and a fragment are allowed. The pattern and the `not` are the ones `Provider.Manifest.HttpsUrl` held in 1.2.0. The shape refuses userinfo only. It does not stop a credential in a query or a path from passing (spec 005, FR-082). `record/common`'s `public_url` and `provider/manifest`'s `HttpsUrl` are bare `$ref`s to it, so a record validates without the provider manifest. A violation now names `common/url.schema.json#/$defs/https_url` as its schema path, where a manifest violation named `HttpsUrl`.

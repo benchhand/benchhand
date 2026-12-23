@@ -9,6 +9,60 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/record/common/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "3.0.0",
+      note: """
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `record/common.schema.json` moves from 2.0.0 to 3.0.0.
+        """,
+    },
+    #{
+      version: "2.0.0",
+      note: """
+        `record/common.schema.json` 2.0.0 widens `file_hash.path` to a `project_path` or the new `sealed_file_path`, a file inside a sealed bundle under `.benchhand/sealed/`, with the `not` that refuses a `.` or `..` segment (bead bhn-10k6m; spec 003, FR-006; the bhn-9rr9 lead ruling, option A). A ledger entry's `artifacts[]` and a finding's `evidence[]` are `file_hash` lists, and a sealed bundle now lies under `.benchhand/sealed/`, so before this change neither could name a file inside one. Every path the schema accepted before it still accepts. The lead ruled the change a major version all the same: a reader that took every `file_hash.path` to lie under `design/` or `hw/` now meets a `.benchhand/sealed/` path. The generated Python model's `FileHash.path` is a union of the two patterns. Migration note: a reader of `file_hash.path` accepts a `.benchhand/sealed/` path, and finds the file there. The evidence reader reads such an artifact as a file of the sealed bundle that holds it (bead bhn-9rr9), so a ledger pass citing a check's file is held to that check's packet.\n
+        The same version adds the scalar `line` (spec 005, FR-025; ledger 005-M14): one line of text with at least one character that isn't whitespace. `text` sets only a minimum length, so `line` adds a pattern. It refuses every line break `str.splitlines` splits on (LF, VT, FF, CR, U+001C to U+001E, NEL, LS and PS) twice, from one TypeSpec constant: the pattern's classes exclude the set, and a `not` pattern matches any character of it. `Records.Decision.title` shares this break set. `record/product`'s identity fields use it. A new definition refuses no record. Migration note: none.
+        """,
+    },
+    #{
+      version: "1.6.0",
+      note: """
+        `record/common.schema.json` 1.6.0 declares `x-dimension` on its five quantity properties (spec 005, FR-053; lead decision 005-Q3). A load's `magnitude` is a `force` or a `torque`, its `duration` a `time`, its `frequency` a `frequency` and its `cycles` a `cycle_count`. The record finding's `measured` takes `any`, because the finding names what it measured (research R4). A property that holds a `Common.load`, or a list of them, takes `any` on the load: the load's own quantities carry the dimension. `x-*` keywords are annotations to the breaking-change check, which reports nothing. This is the one exception of FR-060 to FR-046: the Python validator gives `record.unit_dimension_mismatch` for a listed unit of the wrong dimension, and the generated TypeScript validators accept it (FR-086). The validator keyword lands with bead `bhn-gi0j`. Migration note: none, apart from a quantity whose unit has the wrong dimension for its field.
+        """,
+    },
+    #{
+      version: "1.5.0",
+      note: """
+        `record/common.schema.json` 1.5.0 widens `project_path` from `^hw/` to `^(design|hw)/` (spec 003, FR-001, FR-002 and FR-005). The record folder is now `design/`, and benchhand writes paths under `design/` only. A path under `hw/` is still accepted, but only for a legacy read of a prototype record with the `record-migration` flag on. The `not` that refuses a `.` or `..` segment is unchanged. The change is safe: every path the pattern accepted before, every `hw/` value among them, it still accepts, so the change raises the minor version. The breaking-change check against `main` reports `/$defs/project_path/pattern` as `pattern-changed`, because it reports any changed `pattern`. With no release tag reachable it skips, so the widening is argued here. Migration note: a `file_hash.path` or another `project_path` that names `hw/` stays valid. A record that benchhand writes names `design/`.
+        """,
+    },
+    #{
+      version: "1.4.0",
+      note: """
+        `record/common.schema.json` 1.4.0 adds `public_url`, a bare `$ref` to `common/url`'s `https_url`, an https URL that refuses userinfo (spec 005, FR-082, security review S5). It allows a query, because a datasheet link may carry one. `url` is unchanged, so an existing URL field keeps what it accepts. A new definition is additive, so the minor version goes up. Migration note: none. In `benchhand_contracts.models.record.common_schema`, `PublicUrl` is a `RootModel` that carries the pattern.
+        """,
+    },
+    #{
+      version: "1.3.0",
+      note: """
+        `record/common.schema.json` 1.3.0 adds `nonblank_text`, text with at least one character that isn't whitespace. It has the pattern and description of `flow/flow`'s `NonblankText`, which is now a bare `$ref` to it, and `record/assembly`'s `instructions` refer to it (spec 006, FR-027). A new definition is additive, so the minor version goes up. Migration note: none.
+        """,
+    },
+    #{
+      version: "1.2.0",
+      note: """
+        `record/common.schema.json` 1.2.0 moved `quantity` and `units` to `common/quantity`. Both stay in `$defs` as bare `$ref`s, so every `$ref` to them still resolves, and the alias rule reads the move as unchanged. The descriptions moved with them, so the version goes up by a minor step. The Python API changes, though the wire format doesn't. In `benchhand_contracts.models.record.common_schema`, `Units` was an `Enum` and is now a `RootModel` over `common.quantity_schema.Units`, and `Quantity1` and `Quantity2` give way to `quantity_schema.Quantity` and `Quantity4`. A bare `$ref` definition generates a `RootModel`, and the alias must stay a bare `$ref`. Use `quantity_schema.Units` for the enum. No code in this repository used the old names.
+        """,
+    },
+    #{
+      version: "1.1.0",
+      note: """
+        `record/common.schema.json` 1.1.0 widened the `obligation_id` pattern: a part anchor can now carry an `@occurrence` after its PN and a `:region` after its `#feature`, so two checks of one part at different occurrences or regions get different ids. Every id the pattern accepted before, it still accepts. The breaking-change check reports any changed `pattern` as `pattern-changed`. With no release tag reachable it skips, so the widening is argued here and raises the minor version.
+        """,
+    }
+  ]
+)
 namespace Records.Common;
 
 /** Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references. */

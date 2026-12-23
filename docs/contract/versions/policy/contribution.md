@@ -1,3 +1,0 @@
-# `policy/contribution` version history
-
-`policy/contribution.schema.json` (version `0.2.0`) is provisional. It is what a policy provider adds to the flow ([policy](../../policy.md#provider-contributions)). Phase 2 builds the merge in the flow interpreter, in the composition the owner decided on 2026-11-27 (ADR-0020, "Open items"), and the provider protocol's `policy/evaluate` result doesn't refer to it yet. Version `0.1.1` changes only its example, with no shape change (bead `bhn-eosu`). Its `design_freeze` requirement now reads `record.bom.reconciled`, a field the gate scope declares. It replaces `record.verification`, which `Flow.Activation.RecordFacts` doesn't hold. Migration note: none.

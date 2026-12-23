@@ -11,6 +11,18 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/version/verify/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `version/verify.schema.json` (version `0.2.0`) is provisional. Its root, `VersionVerifyInput`, is the arguments of `version.verify`: an optional `version`, a `record/common` `version`, and no other key (spec 003, FR-009 to FR-011 and FR-020; ADR-0026, cut 7; owner decision 2026-12-14, bead bhn-dl6r7). The root carries the `VersionVerifyTool` descriptor: access `read`, stage-gate class `none`, mode `sync`, no key field, phase 3, no flag, and read-only annotations. Its `$defs` hold the payload, `VersionVerifyPayload`, which requires `bundles`, at least one, and `findings`, and refuses any other key. Each bundle requires `path`, a sealed bundle folder (`.benchhand/sealed/versions/<V>` or `.benchhand/sealed/<kind>/<V>/<S>`) or a prototype one where it lies (`hw/versions/<V>` or `hw/checks/<V>/<S>`), and `verdict`: `pass`, `not_assessed` when the storage choice keeps a listed binary's bytes out of the clone (`version.bytes_absent`) and nothing else is wrong, or `fail`. A version that isn't sealed is the envelope's error with `version.not_sealed`, never a payload. With no `version`, the tool verifies the latest sealed version alone, so the `sync` call stays bounded (spec 011, FR-011); a pass over the whole sealed history needs the job path. The order of `bundles`, how a verdict follows from the findings, and the `version.seal_incomplete` finding that fails a version whose label claim is missing are tool rules, not schema rules. Spec 003 owns it. Migration note: none, because no message of this shape existed before.\n
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `version/verify.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Version.Verify;
 
 const VersionVerifyTool: Tool.Descriptor.ToolDescriptor = #{
@@ -21,12 +33,7 @@ const VersionVerifyTool: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the arguments of version.verify, which re-hashes the sealed bundles of one version, the named one or else the latest sealed one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify, or a version that isn't sealed, is the envelope's error with the finding version.not_sealed, never a payload */

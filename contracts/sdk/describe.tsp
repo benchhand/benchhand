@@ -13,6 +13,18 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/sdk/describe/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `sdk/describe.schema.json` (version `0.2.0`) is provisional. Its root, `SdkDescribeInput`, is the arguments of `sdk.describe`, only an empty object (spec 016, FR-049). It carries the `sdk.describe` descriptor: a read tool, `sync`, with no flag, the baseline tool of `sdk://describe`. Its payload, `SdkDescription`, requires `sdk_version` and `functions`, at most 1,000, each with `module`, `name`, `signature`, `summary` and `kernels`, one or both of `cadquery` and `build123d`. Spec 016 owns it. Migration note: none, because no message of this shape existed before.\n
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `sdk/describe.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Sdk.Describe;
 
 const SdkDescribeTool: Tool.Descriptor.ToolDescriptor = #{
@@ -24,12 +36,7 @@ const SdkDescribeTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 4,
   v8_layout: true,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the arguments of sdk.describe, only an empty object (spec 016, FR-049). The root carries the SdkDescribeTool descriptor, and the payload is SdkDescription */

@@ -1,3 +1,0 @@
-# `flow/gate-state` version history
-
-`flow/gate-state.schema.json` (version `0.2.0`) is provisional. Its root, `GateState`, is the state of one flow gate (spec 001, FR-053; lead decision 001-Q7): `gate`, the gate id, a `record/common` `gate_id`; `state`, one of `open`, `provisional`, `full_passed`, `approved` and `void`; and `version`, the version the state is on when there is one, a `record/common` `version`. `gate` and `state` are required, `version` is optional, and the object is closed. `flow/guide`'s `GuidePayload.open_gates` references it and doesn't redefine it. `flow/transition`'s `TransitionPayload.gates`, not defined yet, will do the same. No tool registers it yet. Spec 001 owns the contract. Migration note: none, because the contract is new.

@@ -1766,6 +1766,8 @@ def test_a_refused_scope_file_stops_generation_before_it_writes_anything(
     contracts_dir = tmp_path / CONTRACTS_DIR
     (contracts_dir / SCOPE_FILE_NAME).parent.mkdir(parents=True)
     scope_file = contracts_dir / SCOPE_FILE_NAME
+    # The root import index, which `generate` rewrites in contracts_dir before the compile (indexes.py).
+    shutil.copy(REPO_ROOT / CONTRACTS_DIR / "main.tsp", contracts_dir / "main.tsp")
     text = (REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME).read_text()
     assert text.count("pointer: /$defs/GateActivation/properties/gate\n") >= 1
     scope_file.write_text(

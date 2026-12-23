@@ -17,6 +17,22 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/validation/tools/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `validation/tools.schema.json` (version `0.2.0`) is provisional. It holds the arguments and payloads of spec 007's three Phase 3 tools and carries their descriptors (spec 007, FR-028 and FR-044; plan.md, Tools; research R15). The names are the catalogue's (lead, 2026-11-28, 007-Q4). Each descriptor is `read`, with stage-gate class `none`, phase 3, no flag and no idempotency key, and the annotations read-only, not destructive, idempotent and closed world:\n
+        - `record.validate` (`recordValidateTool`, `sync`): its input, the `$defs` entry `RecordValidateInput`, is `NoArguments`. The payload is `tool/descriptor`'s `NoPayload`, because the findings are the envelope's.
+        - `evidence.assess` (`evidenceAssessTool`, `sync-or-job`): its input, `EvidenceAssessInput`, holds the optional `version`, a `record/common` `version`. The payload is `record/evidence-assessment`.
+        - `evidence.digest` (`evidenceDigestTool`, `sync`): its input, `EvidenceDigestInput`, holds the optional `version`. The payload is the root, `EvidenceDigest`. It requires `evidence_sha256`, a `record/common` `sha256`, and `inventory`, a map from project path to `sha256`, and refuses any other key.\n
+        Without a `version`, both evidence tools resolve the latest sealed version once. Bead `bhn-f9nh` builds the bodies. Spec 007 owns the contract. Migration note: none, because no message of these shapes existed before.\n
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `validation/tools.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Validation.Tools;
 
 const recordValidateTool: Tool.Descriptor.ToolDescriptor = #{
@@ -27,12 +43,7 @@ const recordValidateTool: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 const evidenceAssessTool: Tool.Descriptor.ToolDescriptor = #{
@@ -43,12 +54,7 @@ const evidenceAssessTool: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync-or-job",
   phase: 3,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 const evidenceDigestTool: Tool.Descriptor.ToolDescriptor = #{
@@ -59,12 +65,7 @@ const evidenceDigestTool: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the payload of evidence.digest (spec 007, FR-028, FR-044; data-model.md, "Phase 3 tool contracts"). It holds the acceptance digest of one sealed version and the inventory of the files hashed into it. evidence_sha256 is the sha256 of {"schema": "cad-acceptance-inventory/1", "files": the sorted [path, sha256] pairs} as canonical JSON, as record/evidence-assessment's formed acceptance has it. A refusal carries no digest, so this payload is only ever whole. The $defs hold the arguments of the three tools, each with its descriptor */

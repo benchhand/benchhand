@@ -10,6 +10,30 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/model/diff/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.3.0",
+      note: """
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `model/diff.schema.json` moves from 0.2.0 to 0.3.0.
+        """,
+    },
+    #{
+      version: "0.2.0",
+      note: """
+        `model/diff.schema.json` 0.2.0 lets `model.diff` compare a staged build as well as a sealed version (spec 016, FR-039, FR-065): `a` and `b` of `DiffInput`, and of the result `VersionDiffResult`, are each a `DiffVersionSelector`, a `oneOf` of a `DiffVersion` label and a `DiffStagedBuildRef`, `{staged: <job id>}`, and refuse any other value. `DiffStagedBuildRef` is `model/export`'s `StagedBuildRef` written out, with `DiffJobId` as `jobs/job`'s `JobId`, because `model/export` and `jobs/job` each reach `model/diff` through `provider/protocol`, and a cycle of contracts breaks the generated models. `tests/test_kernel_contracts.py` checks that the two accept the same values. The branches are disjoint, a string and an object, and every label 0.1.0 accepted is still accepted, so the change widens the schema and raises the minor version. Migration note: none.
+        """,
+    },
+    #{
+      version: "0.1.0",
+      note: """
+        `model/diff.schema.json` (version `0.1.0`) is provisional. Its root, `VersionDiffResult`, is the output of the `kernel/inspect` hook's `diff` operation and the payload of `model.diff`, and list item 30's edit loop reuses it unchanged (spec 016, FR-039 to FR-042). It requires `a` and `b`, version labels of at most 16 characters (`DiffVersion`, a bounded variant of `record/common` `version`), `parts`, at most 10,000, `budget_s`, 0 to 480, and `complete`, and refuses any other key. Each row of `parts` is a `DiffRow`, a `oneOf` of exactly the combinations of the data model's table (FR-041). A `DiffUnchangedRow` is `unchanged` by `hash` or `exact`, with no other field. A `DiffExactRow` is `changed` by `exact`, with `shared_mm3`, `a_only_mm3` and `b_only_mm3`. A `DiffApproximateRow` is `changed` by `approximate` and adds `pitch_mm` to them. A `DiffPresenceRow` is `added` or `removed`, with no method and no field. A `DiffUnknownRow` is `unknown` by `unknown`, with its `reason`, `budget` or `provider_failed`, and no volume. A `DiffErrorRow` is `error` by the method that failed, with its `message` of at most 4,000 characters. An `if` makes `complete` false when a row is approximate, unknown or an error, and true otherwise. The result has no verdict (IR-201). Spec 016 owns it. Migration note: none, because no message of this shape existed before.\n
+        `model/diff.schema.json` 0.1.0 also holds `DiffInput`, the arguments of `model.diff`: `a` and `b`, two `DiffVersion` labels, and no other key (spec 016, FR-039, FR-065). It carries the `model.diff` descriptor, a read tool, `sync-or-job`, behind the flag `kernel-tools`, whose payload is the root `VersionDiffResult`. No release tag holds 0.1.0 yet, so the version stays. Migration note: none.
+        """,
+    }
+  ]
+)
 namespace Models.Diff;
 
 const ModelDiffTool: Tool.Descriptor.ToolDescriptor = #{
@@ -21,12 +45,7 @@ const ModelDiffTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync-or-job",
   phase: 4,
   flag: "kernel-tools",
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the payload of model.diff, which the host builds: the kernel/inspect hook's diff operation returns only the rows of the parts the host's fast path didn't settle, and the host merges them with its fast-path rows and adds the version labels, the budget in force and complete. List item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison, and one the exact partition finds equal is unchanged by exact; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part only one version has is added or removed, with no method. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201) */

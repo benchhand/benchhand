@@ -19,6 +19,21 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/project/profile/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `project/profile.schema.json` (version `0.2.0`) is provisional. It holds the arguments and payloads of spec 005's three Phase 3 profile tools and carries their descriptors (spec 005, FR-077; plan.md, Contracts 3; lead decision 005-Q1). Each descriptor has stage-gate class `none`, execution mode `sync`, phase 3, no flag and no idempotency key, and the annotations not destructive and closed world:\n
+        - `project.questions` (`projectQuestionsTool`, `read`, read-only and idempotent): its input, the `$defs` entry `ProjectQuestionsInput`, is `NoArguments`. The payload, `ProfileQuestions`, lists every project-start question in order. Each `ProfileQuestion` holds its `number`, its `wording`, `applies` and the `fields` its answer fills. Each `ProfileQuestionField` holds its `field`, the key that `flow.profile.asked` uses, its `default` from `record/product`, and `applies`. An `if`, `then` and `else` on both require `reason`, `fdm_not_planned` or `print_in_place_not_offered`, when `applies` is false, and refuse it when it is true.
+        - `project.record_profile` (`projectRecordProfileTool`, `write`, not read-only and not idempotent, since a second call replaces the profile under a new decision): its input is the root, `RecordProfileInput`. It holds `answers`, nested as the product record nests the fields, and the optional `decision`, a `record/common` `decision`. Each answer holds `value`, typed by `$ref` to that field's schema in `record/product`, or `accepted_default`, which can only be `true`. So the input holds no free text (FR-082). The recording, not the contract, refuses a field that holds both or neither, and an answer to a field that doesn't apply. The input model's `x-tool-result` carries an example refusal, which the tool's bundled output schema publishes as its `examples`: an `error` result whose first finding is the skipped option and whose second is the missing answer. The payload, `RecordedProfile`, holds the `decision` written and `asked`, each field written with its `asked` entry, keyed by `ProfileField`.
+        - `project.check_profile` (`projectCheckProfileTool`, `read`, read-only and idempotent): its input, `ProjectCheckProfileInput`, is `NoArguments`, and the project is the call context's. The payload, `ProfileCheck`, holds `verdict` and `findings`, `common/finding`'s `Finding` items in spec 008's order. An `if`, `then` and `else` make the verdict `fail` when a finding has severity `error` and `pass` otherwise. The envelope's verdict is this verdict, on an `ok` result (spec 008, FR-034). The input model's `x-tool-result` holds that rule, so the tool's bundled output schema refuses an `ok` result without an envelope `verdict`, or with an envelope `verdict` that differs from the payload's. An `ok` result cut to the chain's fallback keeps its verdict and leaves the payload out, so the rule needs the payload only to compare. A refused or error result is untouched.\n
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `project/profile.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Project.Profile;
 
 const projectQuestionsTool: Tool.Descriptor.ToolDescriptor = #{
@@ -29,12 +44,7 @@ const projectQuestionsTool: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 const projectRecordProfileTool: Tool.Descriptor.ToolDescriptor = #{
@@ -61,12 +71,7 @@ const projectCheckProfileTool: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the arguments of project.record_profile (spec 005, FR-002 to FR-007, FR-077, FR-082 and FR-087). answers holds, for each field that applies, the value the user gave or accepted_default true; a field the call leaves out is neither. Each value takes its field's own product contract, an enum, a boolean or a number, so the input holds no free text. decision is the new decision's id; without it the transaction takes the next free DR-###. A refusal is an error whose first finding is the skipped option, an answer to a field that doesn't apply (profile.option_skipped, FR-004), then one finding per field neither answered nor accepted (profile.answer_missing) or both (profile.answer_conflict), each at the field's pointer; nothing is written. Its x-tool-result holds an example refusal, which the tool's bundled output schema carries. The payload is RecordedProfile. The $defs hold the payloads of the three profile tools and the arguments of the two that take none */

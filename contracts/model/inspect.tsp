@@ -19,6 +19,18 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/model/inspect/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `model/inspect.schema.json` (version `0.2.0`) is provisional. Its root, `InspectPayload`, is a `oneOf` of the five inspect tools' payloads, told apart by `operation`: `MeasurePayload`, `SectionPayload`, `MassPropsPayload`, `InterferencePayload` and `InspectPartsPayload` (spec 016, FR-034 to FR-038). Each tool's input is a `$defs` entry that carries its descriptor and names its own member as its payload: `MeasureInput` for `model.measure` and `MassPropsInput` for `model.mass_props`, both `sync`, and `SectionInput`, `InterferenceInput` and `InspectInput` for `model.section`, `model.interference` and `model.inspect`, each `sync-or-job`. All five are read tools behind the flag `kernel-tools`. Each takes a `model/export` `VersionSelector`. `InspectInput` takes `version` with optional `parts`, or a project-relative `step` with its `select` (FR-035): a `oneOf` on `version` and `step`, and a `dependentRequired` that makes `step` and `select` need each other and `parts` need `version`, so `{step}` alone is refused. `InspectPartsPayload` holds `parts`, each with `valid`, `solids`, `strict_boolean` as a report, `faces`, `bounds_mm` and, for a part whose declared process has no process checks, `process_checks`, `not_applicable` with the process and the reason (FR-038), or `step`, the answer to the query's select. No payload holds a verdict. Spec 016 owns it. Migration note: none, because no message of this shape existed before.\n
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `model/inspect.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Models.Inspect;
 
 const ModelMeasureTool: Tool.Descriptor.ToolDescriptor = #{
@@ -30,12 +42,7 @@ const ModelMeasureTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 4,
   flag: "kernel-tools",
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 const ModelSectionTool: Tool.Descriptor.ToolDescriptor = #{
@@ -47,12 +54,7 @@ const ModelSectionTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync-or-job",
   phase: 4,
   flag: "kernel-tools",
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 const ModelMassPropsTool: Tool.Descriptor.ToolDescriptor = #{
@@ -64,12 +66,7 @@ const ModelMassPropsTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 4,
   flag: "kernel-tools",
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 const ModelInterferenceTool: Tool.Descriptor.ToolDescriptor = #{
@@ -81,12 +78,7 @@ const ModelInterferenceTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync-or-job",
   phase: 4,
   flag: "kernel-tools",
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 const ModelInspectTool: Tool.Descriptor.ToolDescriptor = #{
@@ -98,12 +90,7 @@ const ModelInspectTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync-or-job",
   phase: 4,
   flag: "kernel-tools",
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the inspect tools' arguments and payloads (spec 016, FR-034 to FR-038). The root is InspectPayload, the payload any of the five tools gives, one member per tool; each tool's input is a $defs entry that carries its descriptor and names its own member as its payload. Each version is a Models.Export VersionSelector, which the host resolves once per call (FR-065) */

@@ -10,10 +10,11 @@ import json
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .history import HistoryEntry, check_history
 from .normalise import LiftedTool, Source, lift_tools, normalise
 
 TSP = Path("node_modules") / ".bin" / "tsp"
@@ -34,6 +35,8 @@ class Emitted:
     """The tools lifted out of the schemas, for the tool registry."""
     root_names: dict[str, str]
     """The TypeSpec name of each contract's root, keyed by its path, which names the root's generated class."""
+    history: dict[str, tuple[HistoryEntry, ...]] = field(default_factory=dict)
+    """Each contract's ``x-history``, keyed by its path, for the generated history pages."""
 
 
 def compile_bundle(contracts_dir: Path, output_dir: Path) -> dict[str, Any]:
@@ -67,9 +70,10 @@ def write_published_schemas(contracts_dir: Path, out_dir: Path) -> Emitted:
         bundle = compile_bundle(contracts_dir, Path(scratch))
     source = read_source(contracts_dir)
     published = normalise(bundle, source)
+    check_history(published, source.history)
     tools = lift_tools(published)
     for rel_path, schema in published.items():
         target = out_dir / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(schema, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return Emitted(tools, source.root_names)
+    return Emitted(tools, source.root_names, source.history)

@@ -16,6 +16,23 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/project/part/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `project/part.schema.json` 0.2.0 adds the optional `load_case` list to `PartFile`, the `[[load_case]]` tables of static analysis (design-v8.7 §6 Static analysis; M3.13, bead `bhn-ni4ib.14`). Each `LoadCase` is closed and holds `id`, `fixed` (at least one feature id whose faces are held in every direction), `forces` (at least one `LoadCaseForce`, a `feature` and `n`, a vector of exactly three numbers in newtons) and an optional `exclude_mm` above 0. A feature id is the lower case name that `drawing_features` gives. That a part has the feature, that ids are unique within a part and that the material has the elastic data are checks of the build and of the save (M2.7, M3.17), not schema rules. The change is minor, because the list is optional. Migration note: none, because a `0.1.0` file holds no `load_case`.
+        """,
+    },
+    #{
+      version: "0.1.0",
+      note: """
+        `project/part.schema.json` (version `0.1.0`) is provisional and new. Its root, `PartFile`, is `parts/<PN>/part.toml` (design-v8.3 §2; bead `bhn-yxm1r.3`): `title` and `supply` (`make`, `buy` or `existing`; it replaces `make_buy`, OA-9) are required, and `material`, `process`, `kernel`, `finish`, `mass_target_g`, `model` or `step` (not both), `density_g_cm3`, `manufacturer`, `mpn`, `supplier` and `designation` are optional. `mpn` is the manufacturer's part number and needs `manufacturer`. `supplier`, who the part is bought from, is independent of both and is omitted while none is selected; a supplier's own order number is out of scope in v1. `process` is required when `supply` is `make`, by any plugin id, a registered one or not, and refused for `buy` and `existing`. `parameters` maps a Python-identifier name to a number, a vector, a string of at most 256 characters, a boolean or the long form `{value, min, max}`. `inputs` maps a model parameter to a `[build.inputs]` name. `hints` holds one table per process: `fdm` is `process/fdm`'s `FdmHints`, and a table for a process without a plugin is kept as it is. The other sourcing rules, such as a bought part's manufacturer and `mpn` or its designation, and the binding and range rules are save checks (M2.7). Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Project.Part;
 
 /** Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */

@@ -14,6 +14,18 @@ using TypeSpec.JsonSchema;
   "x-keyword-order",
   #["properties", "required", "additionalProperties", "items", "minItems"]
 )
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `env/freecad-versions.schema.json` (version `0.2.0`) is provisional and new. Its root, `FreecadVersions`, is the shape of `freecad-versions.toml`, every FreeCAD version benchhand knows (spec 015, FR-001 to FR-004, FR-054 and FR-063; ADR-0005). Each `FreecadVersion` holds a three-part `version`, a `status` of `candidate`, `supported`, `deprecated` or `removed`, an https `release_url`, an https `checksums_url`, where the release publishes each download's sha256, and at least one `FreecadPlatform`. The `checksums_url` is a checksum asset of sha256 and file name lines, or, ending in `/`, the release's download folder, where FreeCAD publishes `<file>-SHA256.txt` beside each download, as it does for 1.1.4. A `candidate` is never offered for the managed download, and the lookup treats it as unlisted. A platform has a `name` of `macos-arm64`, `linux-x86_64` or `linux-aarch64`, a `kind` of `dmg` or `appimage`, an https `url` and a lowercase `sha256`. An `allOf` of `contains` with `maxContains: 1` refuses a platform named twice in one entry, and an `if` makes `macos-arm64` a `dmg` and each Linux platform an `appimage`. Windows, the Intel Mac and the `7z` and `zip` kinds of the prior branch aren't ported. A version named twice in the list is the loader's refusal, because a schema can't see it. Spec 015 owns it. Migration note: none, because the contract is new.\n
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `env/freecad-versions.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Env.FreecadVersions;
 
 /** Provisional: freecad-versions.toml (spec 015, FR-001 to FR-004; ADR-0005), every FreeCAD version benchhand knows, with its status and the download of each platform. Each version appears once in the list; the loader checks that, because a schema can't (data-model.md, Supported-version list) */

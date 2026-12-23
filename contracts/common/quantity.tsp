@@ -8,6 +8,23 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/common/quantity/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "2.0.0",
+      note: """
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `common/quantity.schema.json` moves from 1.0.0 to 2.0.0.
+        """,
+    },
+    #{
+      version: "1.0.0",
+      note: """
+        `common/quantity.schema.json` 1.0.0 is new. It holds the one quantity type, the closed unit list and the 22 dimensions. Its `x-units` table gives each unit its dimension and factor, `deg_C` its offset, and each dimension its canonical unit.
+        """,
+    }
+  ]
+)
 namespace Common.Quantity;
 
 /** The one quantity type of every benchhand contract: a value or a closed interval, in a unit of one closed list. Each unit has one dimension and an exact conversion to its dimension's canonical unit, which the x-units table of units gives. The record service adds the checks a schema cannot state: finite numbers, ordered intervals and unit dimensions */
