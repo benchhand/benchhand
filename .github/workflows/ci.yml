@@ -86,7 +86,7 @@ jobs:
   # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@e8f08c94d8e81f04adef68b00203fc6ef20312a6 # v3.5.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@eb63735ff426eb8373feadb52f2de828c5398242 # v3.5.2
     permissions:
       contents: read
       actions: read
@@ -123,7 +123,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
       - id: tier
-        uses: sjors-agentic/ci-workflows/actions/plan@e8f08c94d8e81f04adef68b00203fc6ef20312a6 # v3.5.0
+        uses: sjors-agentic/ci-workflows/actions/plan@eb63735ff426eb8373feadb52f2de828c5398242 # v3.5.2
         with:
           lanes: '{"lanes": {"heavy": {"tier": "heavy", "class": "hosted"}}}'
           contracts: none
@@ -689,7 +689,7 @@ jobs:
       # After the coverage report, so a failed gate still leaves the report in the summary; a failed report fails the job too.
       - name: The shared ci-gate
         if: ${{ !cancelled() }}
-        uses: sjors-agentic/ci-workflows/actions/ci-gate@e8f08c94d8e81f04adef68b00203fc6ef20312a6 # v3.5.0
+        uses: sjors-agentic/ci-workflows/actions/ci-gate@eb63735ff426eb8373feadb52f2de828c5398242 # v3.5.2
         with:
           needs: ${{ toJSON(needs) }}
           plan: ${{ needs.changes.outputs.plan }}
