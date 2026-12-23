@@ -59,7 +59,7 @@ jobs:
           - platform: linux-aarch64
             runner: ubuntu-24.04-arm
           - platform: macos-arm64
-            runner: macos-14
+            runner: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
