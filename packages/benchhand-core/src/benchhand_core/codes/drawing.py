@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The finding codes of drawing: the part sheets of the kernel provider's draw_sheet (design-v8.7 §10 Part sheets, M4.11).
+"""The finding codes of drawing: the part sheets of the kernel provider's draw_sheet (design-v8.7 §10 Part sheets, M4.11),
+and the core's painter of them (``benchhand_core.drawing``, M4.12a), whose ``sheet.*`` codes the core emits.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 
@@ -33,7 +34,13 @@ CODES: Mapping[str, str] = {
     "overlap.geometry": "a text or frame on a part sheet lies over the view geometry",
     "overlap.line": "a text or frame on a part sheet is crossed by an annotation line",
     "overlap.view": "two views on a part sheet are closer than 5 mm",
+    "sheet.glyph_missing": "a text on a part sheet holds a character that the sheet's font lacks, so the painter refuses the sheet instead of painting a box",
+    "sheet.image_metrics": "Typst sets a part sheet's view image at another size than the painted list's box, or measures another number of images, so the painter refuses the sheet",
+    "sheet.invalid": "a part sheet's painted list isn't a valid DrawingSheet, so the painter refuses it",
     "sheet.outside": "an annotation or a view on a part sheet is outside the drawing frame or on the title block",
+    "sheet.text_metrics": "Typst sets a text on a part sheet at another size than the painted list's box, or measures another number of texts, so the painter refuses the sheet",
+    "sheet.typst_error": "Typst refused to set a part sheet for a cause other than a missing glyph, so the painter refuses the sheet",
+    "sheet.typst_warning": "Typst warned while setting a part sheet, so the painter refuses the sheet",
     "title.overflow": "a title block value on a part sheet doesn't fit its cell",
     "title.placeholder": "a title block value on a part sheet is blank or a placeholder",
     "title.scale": "a part sheet's painted scale isn't n:d, or isn't the scale a view is drawn at",
