@@ -2492,7 +2492,7 @@ export interface DrawingSheet {
   pn: string;
   page: SheetPage;
   /**
-   * The scale every view is drawn at, as n:d
+   * The scale every view but a detail view is drawn at, as n:d
    */
   scale: string;
   projection: "first_angle" | "third_angle";
@@ -2618,6 +2618,119 @@ export interface DrawingSheet {
         SheetView
       ];
   /**
+   * One entry for each detail view in views, in view order; omitted when the sheet has none
+   *
+   * @maxItems 15
+   */
+  details?:
+    | []
+    | [SheetDetail]
+    | [SheetDetail, SheetDetail]
+    | [SheetDetail, SheetDetail, SheetDetail]
+    | [SheetDetail, SheetDetail, SheetDetail, SheetDetail]
+    | [SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail]
+    | [SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail]
+    | [SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail]
+    | [SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ];
+  /**
    * What is painted over the views: annotations first, then the border and the title block
    *
    * @maxItems 20000
@@ -2684,7 +2797,7 @@ export interface SheetView {
    * via the `definition` "SheetSlug".
    */
   id: string;
-  beside: "principal" | "above" | "below" | "left" | "right";
+  beside: "principal" | "above" | "below" | "left" | "right" | "detail";
   direction: SheetVec3;
   up: SheetVec31;
   origin_mm: SheetPoint;
@@ -2707,13 +2820,41 @@ export interface SheetBox {
   y1: number;
 }
 /**
+ * A detail view of the part sheet (design-v8.7 §10 Part sheets, Detail views): the region round `feature` in its `parent` view, drawn again at `scale` and clipped to the circle that the parent view paints with `letter`. The view's label reads `letter (scale)`, such as B (5:1)
+ *
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetDetail".
+ */
+export interface SheetDetail {
+  /**
+   * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+   */
+  view: string;
+  /**
+   * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+   */
+  parent: string;
+  /**
+   * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+   */
+  feature: string;
+  /**
+   * The capital letter that names the detail, never I, O or Q
+   */
+  letter: string;
+  /**
+   * The scale the detail view is drawn at, as n:d
+   */
+  scale: string;
+}
+/**
  * This interface was referenced by `DrawingSheet`'s JSON-Schema
  * via the `definition` "SheetLine".
  */
 export interface SheetLine {
   kind: "line";
   /**
-   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label
    *
    * This interface was referenced by `DrawingSheet`'s JSON-Schema
    * via the `definition` "SheetRole".
@@ -2729,6 +2870,7 @@ export interface SheetLine {
     | "value"
     | "basic"
     | "datum"
+    | "detail"
     | "texture"
     | "note"
     | "furniture"
@@ -2762,7 +2904,7 @@ export interface SheetLine {
 export interface SheetPolygon {
   kind: "polygon";
   /**
-   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label
    *
    * This interface was referenced by `DrawingSheet`'s JSON-Schema
    * via the `definition` "SheetRole".
@@ -2778,6 +2920,7 @@ export interface SheetPolygon {
     | "value"
     | "basic"
     | "datum"
+    | "detail"
     | "texture"
     | "note"
     | "furniture"
@@ -2811,7 +2954,7 @@ export interface SheetPolygon {
 export interface SheetCircle {
   kind: "circle";
   /**
-   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label
    *
    * This interface was referenced by `DrawingSheet`'s JSON-Schema
    * via the `definition` "SheetRole".
@@ -2827,6 +2970,7 @@ export interface SheetCircle {
     | "value"
     | "basic"
     | "datum"
+    | "detail"
     | "texture"
     | "note"
     | "furniture"
@@ -2856,7 +3000,7 @@ export interface SheetCircle {
 export interface SheetRect {
   kind: "rect";
   /**
-   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label
    *
    * This interface was referenced by `DrawingSheet`'s JSON-Schema
    * via the `definition` "SheetRole".
@@ -2872,6 +3016,7 @@ export interface SheetRect {
     | "value"
     | "basic"
     | "datum"
+    | "detail"
     | "texture"
     | "note"
     | "furniture"
@@ -2902,7 +3047,7 @@ export interface SheetRect {
 export interface SheetText {
   kind: "text";
   /**
-   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label
    *
    * This interface was referenced by `DrawingSheet`'s JSON-Schema
    * via the `definition` "SheetRole".
@@ -2918,6 +3063,7 @@ export interface SheetText {
     | "value"
     | "basic"
     | "datum"
+    | "detail"
     | "texture"
     | "note"
     | "furniture"

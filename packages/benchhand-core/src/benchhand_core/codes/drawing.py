@@ -13,13 +13,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
+    "detail.boundary": "a detail view the [drawing] table asks for isn't on the part sheet, or a detail has no circle or no letter on its parent view, a circle that doesn't hold its feature or isn't the feature's circle with the 20 % margin, a parent view that doesn't draw the feature's own rim, or a view that isn't clipped and cropped to that circle",
+    "detail.label": "a detail view on a part sheet has no label reading its letter and scale, one that reads another letter or scale than the view has or isn't painted beside its view, or shares its letter with another detail, or its record states no scale",
     "drawing.characteristic_missing": "a part sheet's painted list leaves out a [drawing] dimension or tolerance, drops its value or tolerance, or paints it on another feature, so the sheet is refused",
     "drawing.feature_unknown": "a [drawing] feature id names no feature of the part's features.json, or no face of the part's STEP holds its witness points, so the sheet is refused",
     "drawing.layout_unplaced": "the part sheet's automatic placer finds no placement for an annotation that passes the overlap lint, so the sheet is refused",
-    "drawing.over_budget": "a part sheet's request or drawing passes one of the sheet's bounds: views, annotations, sampled edge points, painted items, view SVG bytes or scale, so the sheet is refused",
+    "drawing.over_budget": "a part sheet's request or drawing passes one of the sheet's bounds: views, annotations, sampled edge points, painted items, view SVG bytes, the reply's bytes or scale, so the sheet is refused",
     "drawing.sheet_too_small": "none of the part sheet's sheet sizes holds its views and annotations, so the sheet is refused",
     "drawing.tolerance_invalid": "a [drawing] tolerance frame is invalid GD&T: a datum on a form tolerance, none on another, a datum label that datum_features doesn't declare, or a tolerance on a basic dimension",
-    "drawing.unsupported": "a [drawing] table asks for a view, field or feature the part-sheet layer doesn't draw, so the sheet is refused",
+    "drawing.unsupported": "a [drawing] table asks for a view, field or feature the part-sheet layer doesn't draw, or names two views by one id, so the sheet is refused",
     "extension.angle": "an extension line on a part sheet isn't square to its dimension line",
     "extension.detached": "an extension line on a part sheet doesn't start at its feature's edge or axis",
     "extension.gap": "an extension line on a part sheet leaves its feature with a gap other than 1 mm",
@@ -30,9 +32,9 @@ CODES: Mapping[str, str] = {
     "frame.leader": "a tolerance frame on a feature of size has a leader of its own, or one on a surface has none",
     "frame.leader_target": "a tolerance frame's leader doesn't end on its surface's edge, or ends inside a hole",
     "frame.location_undefined": "a position frame's basic dimensions from its datums don't fix its feature's theoretically exact location",
-    "overlap.annotation": "a text or frame on a part sheet overlaps another annotation's text or frame",
-    "overlap.dimension_line": "a dimension line on a part sheet crosses a view",
-    "overlap.geometry": "a text or frame on a part sheet lies over the view geometry",
+    "overlap.annotation": "a text or frame on a part sheet overlaps another annotation's text or frame, or two detail circles cross",
+    "overlap.dimension_line": "a dimension line on a part sheet crosses a view or a detail circle",
+    "overlap.geometry": "a text or frame on a part sheet lies over the view geometry or a detail circle",
     "overlap.line": "a text or frame on a part sheet is crossed by an annotation line",
     "overlap.view": "two views on a part sheet are closer than 5 mm",
     "sheet.field_mismatch": "a part sheet's title block field holds another value or label than the one painted for it, or the sheet's scale is not its Scale field's, so the PDF's date and title or its attachment would disagree with its page, and the painter refuses the sheet",
@@ -54,6 +56,8 @@ CODES: Mapping[str, str] = {
 
 UNEMITTED: frozenset[str] = frozenset(
     {
+        "detail.boundary",
+        "detail.label",
         "drawing.characteristic_missing",
         "drawing.feature_unknown",
         "drawing.layout_unplaced",

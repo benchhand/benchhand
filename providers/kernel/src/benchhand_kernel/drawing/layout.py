@@ -14,7 +14,10 @@ first, then the tiers or positions in a fixed order, and keeps the first placeme
 line along another, and whose own extension lines or leader pass their checks: a leader of a diameter or a radius
 must end where the view draws an edge of the feature's circle, not only on the circle the feature computes. An
 annotation with no such placement is refused with ``drawing.layout_unplaced``. The placer returns its choices, so
-the sheet is laid out again with the same choices once the views are centred on it."""
+the sheet is laid out again with the same choices once the views are centred on it. A dimension of presentation
+detail is placed in its detail view by ``detail_layout``; it still makes its feature one of size, whose centre lines
+every view draws, and the circles of the detail views are strokes the placer keeps texts, frames and dimension lines
+off."""
 
 from __future__ import annotations
 
@@ -478,7 +481,7 @@ def _items(annotations: Annotations, views: dict[str, View], features: dict[str,
     """Every annotation in placing order: diameters with their frames, radii, datums, surface frames, then the
     linear dimensions from the shortest."""
     on_size = _frames_on_size(annotations, features)
-    dimensions = annotations.dimensions
+    dimensions = [d for d in annotations.dimensions if d.detail is None]  # a detail's are in detail_layout
     items = [
         _diameter_item(d, features, views, on_size)
         for operation in LEADER_OPERATIONS
@@ -598,11 +601,18 @@ def _along_another(new: Sequence[Line], old: Sequence[Line]) -> bool:
     )
 
 
-def place(annotations: Annotations, views: dict[str, View], features: dict[str, Feature]) -> list[Place]:
-    """The first placement of each annotation, in placing order, that clashes with nothing placed before it.
-    ``DrawingRefused`` with ``drawing.layout_unplaced`` names the first annotation that has none."""
+def place(
+    annotations: Annotations,
+    views: dict[str, View],
+    features: dict[str, Feature],
+    strokes: Sequence[lint.Stroke] = (),
+) -> list[Place]:
+    """The first placement of each annotation, in placing order, that clashes with nothing placed before it, with
+    ``strokes`` painted beside the views' edges, such as a detail's circle. ``DrawingRefused`` with
+    ``drawing.layout_unplaced`` names the first annotation that has none."""
     centre = _centre_lines(views, features, annotations)
-    board = _Board(views, features, centre, lint.strokes(views.values()), _geometry(views))
+    painted = lint.strokes(views.values()) + list(strokes)
+    board = _Board(views, features, centre, painted, _geometry(views) + [s for s, _ in strokes])
     chosen: list[Place] = []
     for item in _items(annotations, views, features):
         for candidate in item.places():
