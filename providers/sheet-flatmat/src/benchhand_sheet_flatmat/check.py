@@ -4,10 +4,16 @@
 
 """The ``check`` block of a ``cad-app/unfold`` request: flatmat's manufacturability rules and bend-order search.
 
-``flatmat.check`` runs the rules on the flat pattern, and ``sequence`` adds ``plan_bends``. The output carries
-flatmat's findings with their codes and places, what it measured on each bend, and the plan with its order,
-collisions, unchecked bends and node count. A rule that lacks an input, or was switched off, doesn't run, and
-``notRun`` names it with the input it needs: an absent finding is never evidence of a rule that couldn't run.
+``flatmat.check`` runs the rules on the flat pattern, and ``sequence`` adds ``plan_bends`` with the press brake's
+``tooling``. The output carries flatmat's findings with their codes and places, what it measured on each bend, and the
+plan with its order, collisions, unchecked bends and node count. A rule that lacks an input, or was switched off,
+doesn't run, and ``notRun`` names it with the input it needs: an absent finding is never evidence of a rule that
+couldn't run.
+
+The bend-order search runs only with the caller's tooling. flatmat would otherwise fold the part against generic
+tools of its own (``Tooling.default``), and a plan or a collision against tools the machine may not have is no
+evidence about that machine, so without ``tooling`` the search doesn't run and ``notRun`` lists
+``DFM_TOOL_COLLISION`` as needing ``check.tooling`` (design-v8.7 §6, ``bend.tooling_missing``).
 """
 
 from __future__ import annotations
@@ -84,7 +90,7 @@ def checked_spec(spec: dict[str, Any]) -> None:
 
 def run_check(pattern: Any, spec: dict[str, Any]) -> dict[str, Any]:
     """The ``CadAppUnfoldCheckOutput`` of ``pattern`` under ``spec``."""
-    sequence = bool(spec.get("sequence", False))
+    sequence = bool(spec.get("sequence", False)) and "tooling" in spec
     report = flatmat.check(
         pattern,
         material=material_of(spec["material"]),
@@ -114,10 +120,18 @@ def rules_not_run(spec: dict[str, Any], report: DfmReport) -> list[dict[str, str
     if "tooling" not in spec:
         missing.extend((code, "check.tooling") for code in ("DFM_TOOL_ANGLE", "DFM_TOOL_LENGTH"))
     if report.sequence is None:
-        needs = "check.sequence" if not spec.get("sequence") else "a bend line in the flat pattern"
-        missing.append(("DFM_TOOL_COLLISION", needs))
+        missing.append(("DFM_TOOL_COLLISION", _collision_needs(spec)))
     missing.extend((code, "check.disabledRules not naming it") for code in sorted(report.rules.disabled))
     return [{"code": code, "needs": needs} for code, needs in missing]
+
+
+def _collision_needs(spec: dict[str, Any]) -> str:
+    """What the collision rule lacked: the request's ``sequence``, its ``tooling``, or a bend to plan."""
+    if not spec.get("sequence"):
+        return "check.sequence"
+    if "tooling" not in spec:
+        return "check.tooling"
+    return "a bend line in the flat pattern"
 
 
 def _finding(found: flatmat.Diagnostic) -> dict[str, Any]:

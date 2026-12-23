@@ -8,14 +8,21 @@ Provider protocol 1.3.0 keeps the hook's params and result as the open hook-base
 inside them as `CadAppUnfoldInput` and `CadAppUnfoldOutput`, so the wire check leaves `input` and `output` unread.
 These checks read them: the input before the request is sent, the output as the result arrives. The input's
 `dxf` and `flatStep` destinations must be plain paths beneath `outDir`, by the rule `verify_artifacts` holds an
-artifact to. Three rules join `coverage` with `output` and the artifacts, so no schema of `output` can hold them,
-and they are checked here:
+artifact to, and it names exactly one K model (`kFactor`, `kTable` or `kStandard`), which a schema that drops
+unknown properties can't say. The rules below join `coverage` with `output`, the input and the artifacts, so no
+schema of `output` can hold them, and they are checked here:
 
 - a `pass` has an `output`: a pass with no flat pattern isn't one;
 - a `pass` has no warnings: flatmat unfolds some parts it isn't sure of, such as a sharp bend with an assumed
   radius, and such a flat isn't a verified one;
 - a `pass` has a verified artifact at each destination the input names, with its role: `dxf` for the DXF and
-  `flat-step` for the flat STEP.
+  `flat-step` for the flat STEP;
+- a `readback` agrees exactly when it lists no problem, and a `pass` has none that disagrees;
+- an `output` has the `check` its input asked for: a provider that ignored it, such as an older scalar-only one,
+  returns no evidence for the rules it was asked to run.
+
+A `pass` without a `readback` is an older provider's reply, and stays valid, but its DXF is unchecked: it is handed
+over as UNKNOWN with `UNCHECKED_DXF`, never as a pass.
 
 A refused input is `provider.invalid_params`, as the wire check's refusal is; a refused output is
 `infra.provider.output_invalid`, which makes the call's coverage UNKNOWN (`calls.py`).
@@ -47,6 +54,13 @@ DESTINATION_ROLES = (("dxf", "dxf"), ("flatStep", "flat-step"))
 PASS_WITHOUT_OUTPUT = "a cad-app/unfold pass has no output"
 PASS_WITH_WARNINGS = "a cad-app/unfold pass has flatmat warnings"
 PASS_WITHOUT_ARTIFACTS = "a cad-app/unfold pass lacks the artifacts its input names"
+PASS_WITH_DISAGREEING_READBACK = (
+    "a cad-app/unfold pass has a DXF readback that disagrees with the flat pattern"
+)
+CONTRADICTORY_READBACK = "a cad-app/unfold readback's agrees doesn't match its problems"
+CHECK_MISSING = "a cad-app/unfold output lacks the check its input asked for"
+UNCHECKED_DXF = "the cad-app/unfold result has no readback, so its DXF is unchecked"
+K_MODELS = ("kFactor", "kTable", "kStandard")
 
 
 def is_unfold(request: HookRequest) -> bool:
@@ -60,7 +74,7 @@ def input_refusal(request: HookRequest) -> ProviderFailure | None:
         return None
     found = contract.check(INPUT_DEFINITION, request.params.get("input"))
     if not found:
-        return _destination_refusal(request.params)
+        return _k_model_refusal(request.params["input"]) or _destination_refusal(request.params)
     first = found[0]
     return provider_failure(
         "invalid-params",
@@ -68,6 +82,18 @@ def input_refusal(request: HookRequest) -> ProviderFailure | None:
         f"{sinks.cap(first.message, sinks.EXCERPT_BYTES)}",
         schema_path=first.schema_path,
         pointer=f"/input{first.pointer}",
+    )
+
+
+def _k_model_refusal(given: dict[str, Any]) -> ProviderFailure | None:
+    """The refusal of a valid input that names no K model, or more than one, or None."""
+    named = [field for field in K_MODELS if field in given]
+    if len(named) == 1:
+        return None
+    return provider_failure(
+        "invalid-params",
+        f"the cad-app/unfold input must give exactly one of {', '.join(K_MODELS)}; it gives {len(named)}",
+        pointer="/input",
     )
 
 
@@ -102,7 +128,9 @@ def checked_result(
     """`result` with its `output` read as `CadAppUnfoldOutput` reads it (unknown fields dropped), for a
     `cad-app/unfold` call; other hooks' results unchanged. `request` is the one sent, whose input passed
     `input_refusal`, and `artifacts` are the result's, verified. Raises `provider-output-invalid` for an output that
-    breaks the definition, and for a pass without an output, with warnings or without its artifacts."""
+    breaks the definition, for a pass without an output, with warnings or without its artifacts, for a readback
+    that contradicts itself or a pass whose readback disagrees, and for an output without the check its input asked
+    for. A pass without a readback comes back as UNKNOWN with `UNCHECKED_DXF`."""
     if not is_unfold(request):
         return result
     passed = result["coverage"]["status"] == "pass"
@@ -120,21 +148,41 @@ def checked_result(
             schema_path=first.schema_path,
             pointer=f"/output{first.pointer}",
         )
-    if passed:
-        _check_pass(request.params, output, artifacts)
+    _check_evidence(request.params, output)
+    if not passed:
+        return {**result, "output": output}
+    _check_pass(request.params, output, artifacts)
+    if "readback" not in output:
+        return {**result, "coverage": {"status": "unknown", "reason": UNCHECKED_DXF}, "output": output}
     return {**result, "output": output}
+
+
+def _check_evidence(params: dict[str, Any], output: dict[str, Any]) -> None:
+    """Raise `provider-output-invalid` for a readback whose `agrees` doesn't match its problems, and for an output
+    without the `check` its input asked for."""
+    readback = output.get("readback")
+    if readback is not None and readback["agrees"] == bool(readback["problems"]):
+        raise host_failure(
+            PROVIDER_OUTPUT_INVALID,
+            f"{CONTRADICTORY_READBACK}: agrees is {str(readback['agrees']).lower()} with "
+            f"{len(readback['problems'])} problems",
+        )
+    if "check" in params["input"] and "check" not in output:
+        raise host_failure(PROVIDER_OUTPUT_INVALID, CHECK_MISSING)
 
 
 def _check_pass(
     params: dict[str, Any], output: dict[str, Any], artifacts: tuple[VerifiedArtifact, ...]
 ) -> None:
-    """Raise `provider-output-invalid` for a pass with flatmat warnings, or without a verified artifact, with its
-    role, at each destination its input names."""
+    """Raise `provider-output-invalid` for a pass with flatmat warnings, with a readback that disagrees, or without
+    a verified artifact, with its role, at each destination its input names."""
     if output["warnings"]:
         codes = ", ".join(each["code"] for each in output["warnings"])
         raise host_failure(
             PROVIDER_OUTPUT_INVALID, f"{PASS_WITH_WARNINGS}: {sinks.cap(codes, sinks.EXCERPT_BYTES)}"
         )
+    if not output.get("readback", {"agrees": True})["agrees"]:
+        raise host_failure(PROVIDER_OUTPUT_INVALID, PASS_WITH_DISAGREEING_READBACK)
     held = {(artifact.name, artifact.role) for artifact in artifacts}
     missing = []
     for field, role in DESTINATION_ROLES:

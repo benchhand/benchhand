@@ -168,6 +168,22 @@ L_BRACKET_FLAT = {  # the trial's L-bracket at K 0.44, which SheetMetal unfolds 
 }
 
 
+AGREED = {"agrees": True, "problems": []}
+
+
+CHECKED_FLAT = L_BRACKET_FLAT | {"kModel": "K=0.44", "readback": AGREED}  # a reply that read its own DXF back
+
+
+STEEL = {
+    "name": "steel",
+    "rmMpa": 400.0,
+    "airRadiusPct": 0.16,
+    "minROverT": 0.5,
+    "minROverTAlongGrain": 1.0,
+    "hemAllowed": True,
+}
+
+
 SHARP_BEND_WARNING = {"code": "SHARP_BEND_ASSUMED_RADIUS", "message": "a sharp bend was given radius 0.5"}
 
 
@@ -183,7 +199,10 @@ def unfold_config(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def unfold_params(out: Path, **input_fields: Any) -> dict[str, Any]:
-    given = UNFOLD_INPUT | {"dxf": str(out / "LMP-0007.dxf")} | input_fields
+    """The params of an unfold call: the default input with `input_fields` in place, and a field given as None
+    left out."""
+    merged = UNFOLD_INPUT | {"dxf": str(out / "LMP-0007.dxf")} | input_fields
+    given = {key: value for key, value in merged.items() if value is not None}
     return {"projectRoot": str(out.parent), "outDir": str(out), "input": given}
 
 
@@ -199,14 +218,14 @@ def unfold_call(
     return call_hook([each.connection], request).result(timeout=KILLED_SECONDS), each
 
 
-def test_unfold_a_pass_with_its_flat_pattern_is_handed_over(
+def test_unfold_a_pass_with_its_flat_pattern_and_an_agreeing_readback_is_handed_over(
     session: Callable[..., Session], tmp_path: Path
 ) -> None:
-    outcome, _ = unfold_call(session, tmp_path, {"result": {"output": L_BRACKET_FLAT}})
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"output": CHECKED_FLAT}})
     assert outcome.failure is None
     assert outcome.coverage == "pass"
     assert outcome.result is not None
-    assert outcome.result["output"] == L_BRACKET_FLAT
+    assert outcome.result["output"] == CHECKED_FLAT
     assert [(each.name, each.role, each.data) for each in outcome.artifacts] == [
         ("LMP-0007.dxf", "dxf", DXF_TEXT.encode())
     ]
@@ -217,7 +236,7 @@ def test_unfold_a_pass_with_its_dxf_and_requested_flat_step_is_handed_over(
 ) -> None:
     config = {
         "setup": [*DXF_WRITTEN["setup"], write("@out/LMP-0007-flat.step", FLAT_STEP_TEXT)],
-        "result": {"output": L_BRACKET_FLAT, "artifacts": [*DXF_WRITTEN["artifacts"], FLAT_STEP_LISTING]},
+        "result": {"output": CHECKED_FLAT, "artifacts": [*DXF_WRITTEN["artifacts"], FLAT_STEP_LISTING]},
     }
     outcome, _ = unfold_call(session, tmp_path, config, flatStep=str(tmp_path / "out" / "LMP-0007-flat.step"))
     assert outcome.failure is None
@@ -304,6 +323,81 @@ def test_call_a_changed_out_dir_after_the_call_is_sent_changes_nothing_that_is_v
     assert outcome.failure is None
     assert outcome.coverage == "pass"
     assert [(each.name, each.data) for each in outcome.artifacts] == [("a.bin", b"data")]
+
+
+def test_unfold_an_older_providers_pass_without_a_readback_is_handed_over_as_unknown_its_dxf_unchecked(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    """A scalar-only reply from a provider that predates the readback stays valid, but isn't credited."""
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"output": L_BRACKET_FLAT}})
+    assert outcome.failure is None
+    assert (outcome.coverage, outcome.reason) == (
+        "unknown",
+        "the cad-app/unfold result has no readback, so its DXF is unchecked",
+    )
+    assert outcome.result is not None
+    assert outcome.result["output"] == L_BRACKET_FLAT
+
+
+@pytest.mark.parametrize(
+    ("readback", "message"),
+    [
+        (
+            {"agrees": True, "problems": [{"code": "units", "message": "inches"}]},
+            "a cad-app/unfold readback's agrees doesn't match its problems: agrees is true with 1 problems",
+        ),
+        (
+            {"agrees": False, "problems": []},
+            "a cad-app/unfold readback's agrees doesn't match its problems: agrees is false with 0 problems",
+        ),
+        (
+            {"agrees": False, "problems": [{"code": "units", "message": "inches"}]},
+            "a cad-app/unfold pass has a DXF readback that disagrees with the flat pattern",
+        ),
+    ],
+    ids=["agrees-with-problems", "disagrees-without-problems", "pass-that-disagrees"],
+)
+def test_unfold_a_pass_whose_readback_contradicts_itself_or_disagrees_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path, readback: dict[str, Any], message: str
+) -> None:
+    outcome, _ = unfold_call(
+        session, tmp_path, {"result": {"output": L_BRACKET_FLAT | {"readback": readback}}}
+    )
+    assert assert_output_invalid(outcome).message == message
+
+
+@pytest.mark.parametrize("status", ["pass", "unknown"])
+def test_unfold_an_output_without_the_check_its_input_asked_for_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path, status: str
+) -> None:
+    """A provider that ignored `check`, such as an older scalar-only one, has no evidence for the rules asked for."""
+    coverage = {"status": status} | ({"reason": "warned"} if status == "unknown" else {})
+    outcome, _ = unfold_call(
+        session,
+        tmp_path,
+        {"result": {"coverage": coverage, "output": CHECKED_FLAT}},
+        check={"material": STEEL},
+    )
+    assert assert_output_invalid(outcome).message == (
+        "a cad-app/unfold output lacks the check its input asked for"
+    )
+
+
+@pytest.mark.parametrize(
+    ("models", "count"),
+    [({"kFactor": None}, 0), ({"kStandard": "din6935"}, 2)],
+    ids=["none", "two"],
+)
+def test_unfold_an_input_without_exactly_one_k_model_is_refused_before_it_is_sent(
+    session: Callable[..., Session], tmp_path: Path, models: dict[str, Any], count: int
+) -> None:
+    outcome, each = unfold_call(session, tmp_path, {"result": {"output": CHECKED_FLAT}}, **models)
+    assert outcome.failure is not None
+    assert (outcome.failure.code, outcome.failure.pointer) == ("provider.invalid_params", "/input")
+    assert outcome.failure.message == (
+        f"the cad-app/unfold input must give exactly one of kFactor, kTable, kStandard; it gives {count}"
+    )
+    assert "cad-app/unfold" not in each.methods()
 
 
 def test_unfold_a_pass_without_output_is_refused_with_output_invalid(

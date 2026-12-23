@@ -5722,7 +5722,7 @@
       "$ref": "#/$defs/HookResultBase"
     },
     "CadAppUnfoldInput": {
-      "description": "What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold\n(CAD-libraries D-44, amended 2026-12-16), with the K model that develops its bends and an optional block of\nmanufacturability checks. The host checks `input` against this definition before it sends\nthe request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.\n\nExactly one K model is given, as `kFactor`, `kTable` or `kStandard`: a provider refuses a request with none or\nmore than one as `invalid-params`, because the schema can't say \"exactly one\" for a receiver that drops unknown\nproperties. A host that doesn't know the provider takes `kTable`, `kStandard` or `check` sends `kFactor` alone.",
+      "description": "What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold\n(CAD-libraries D-44, amended 2026-12-16), with the K model that develops its bends and an optional block of\nmanufacturability checks. The host checks `input` against this definition before it sends\nthe request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.\n\nExactly one K model is given, as `kFactor`, `kTable` or `kStandard`: the host refuses to send a request with none\nor more than one, and a provider refuses one as `invalid-params`, because the schema can't say \"exactly one\" for\na receiver that drops unknown properties. A host that doesn't know the provider takes `kTable`, `kStandard` or\n`check` sends `kFactor` alone.",
       "type": "object",
       "properties": {
         "step": {
@@ -5944,7 +5944,7 @@
           }
         },
         "sequence": {
-          "description": "Search a collision-free bend order with the tools (flatmat's `plan_bends`); without it `check.notRun` lists the collision rule.",
+          "description": "Search a collision-free bend order with the tools (flatmat's `plan_bends`). It needs `tooling`: a plan against\ntools the press brake may not have is no evidence about it. Without either, `check.notRun` lists the collision\nrule with the field it lacked.",
           "type": "boolean"
         }
       },
@@ -6092,7 +6092,7 @@
       ]
     },
     "CadAppUnfoldOutput": {
-      "description": "What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so\nfloating-point noise doesn't change the record. The host checks `output` against this definition, and holds\nthree rules the schema can't, because they join `coverage` with `output` and the artifacts: a `pass` has an\n`output`, a `pass` has no warnings, and a `pass` lists a verified artifact at the input's `dxf` with role\n`dxf`, and at its `flatStep`, when given, with role `flat-step`. A part flatmat refuses, such as one that\nisn't sheet metal, is a `fail` with no `output`.",
+      "description": "What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so\nfloating-point noise doesn't change the record. The host checks `output` against this definition, and holds\nthe rules the schema can't, because they join `coverage` with `output`, the input and the artifacts: a `pass`\nhas an `output`, a `pass` has no warnings, a `pass` lists a verified artifact at the input's `dxf` with role\n`dxf`, and at its `flatStep`, when given, with role `flat-step`, a `readback` agrees exactly when it has no\nproblems, a `pass` has no `readback` that disagrees, and an `output` has the `check` its input asked for. A\n`pass` without a `readback`, an older provider's, is handed over as `unknown`: its DXF is unchecked. A part\nflatmat refuses, such as one that isn't sheet metal, is a `fail` with no `output`.",
       "type": "object",
       "properties": {
         "thickness": {
@@ -6237,7 +6237,7 @@
       ]
     },
     "CadAppUnfoldReadback": {
-      "description": "The provider's readback of the DXF it wrote: units, closed outline, holes, bend lines and their labels against the flat pattern.",
+      "description": "The provider's readback of the DXF it wrote, against the flat pattern: the units, the layers and the entity types\non them, the drawing plane, one curve per segment of each loop, the closed outline and holes, the outline's box\nand the net area against `flatSize` and `flatArea`, and the bend lines and their labels. A DXF over the\nprovider's read cap, or its entity or point budget, disagrees with one problem, and is not published.",
       "type": "object",
       "properties": {
         "agrees": {

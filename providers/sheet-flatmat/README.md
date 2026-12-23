@@ -12,20 +12,30 @@ The input gives exactly one of `kFactor` (a scalar), `kTable` (rows of `rOverT` 
 
 ## The check block
 
-With `check`, the provider runs `flatmat.check` on the flat pattern, and `plan_bends` when `sequence` is true. `check` gives the material's figures (the provider has no table of its own), and may give the press brake's `tooling` (flatmat's catalogue names), `maxForceKn`, `rollingDirectionDeg`, `ruleOverrides` (flatmat's rule figures, in camelCase) and `disabledRules`. A name or code flatmat doesn't have is refused with `invalid-params`. The output's `check` holds:
+With `check`, the provider runs `flatmat.check` on the flat pattern, and `plan_bends` when `sequence` is true and `tooling` names the press brake's tools. Without `tooling` the bend order isn't searched: flatmat would fold the part against generic tools of its own, and a plan or a collision against tools the machine may not have is no evidence about it. `check` gives the material's figures (the provider has no table of its own), and may give the press brake's `tooling` (flatmat's catalogue names), `maxForceKn`, `rollingDirectionDeg`, `ruleOverrides` (flatmat's rule figures, in camelCase) and `disabledRules`. A name or code flatmat doesn't have is refused with `invalid-params`. The output's `check` holds:
 
 - `findings`: flatmat's findings with their code, severity, message, bend and place;
 - `bends`: for each bend, the die's V, the air-bent radius, the force, the shortest flange asked for and the two flanges measured;
 - `sequence`: the bend plan, with its order and steps, the collisions that block a bend (bend, tool and angle), the bends it left unchecked (hems, joggles and lances) and the node count. At flatmat's limit of 2000 nodes the search was cut short;
-- `notRun`: each rule that lacked an input (`check.maxForceKn` for tonnage, `check.tooling` for the tool angle and length rules, `check.sequence` for collisions) or that `disabledRules` named, with what it needed. A finding list is no evidence for a rule listed here.
+- `notRun`: each rule that lacked an input (`check.maxForceKn` for tonnage, `check.tooling` for the tool angle and length rules, `check.sequence` or `check.tooling` for collisions) or that `disabledRules` named, with what it needed. A finding list is no evidence for a rule listed here.
 
 The check doesn't change the call's coverage: the plugin judges the findings.
 
 ## The DXF readback
 
-The provider reads its own DXF back with ezdxf before it answers, and compares it with the flat pattern: `$INSUNITS` is millimetres, the `OUTER` layer closes into one ring within 0.0005 mm of the pattern's outline, the `INNER` layer holds the pattern's holes and slits, every bend line is on the right layer at the right place, and every bend has its label at the middle of its first line. The result is the output's `readback`, `{agrees, problems}`. Any problem makes the call a `fail`, whatever flatmat said, and the DXF is still listed so a reviewer can open it. The form and engraving layers and the feature text aren't read.
+The provider reads its own DXF back with ezdxf before it answers, and compares it with the flat pattern:
 
-Cancel: flatmat has no cancel point, so the hook watches the request's cancel flag at every Python call of its own thread, and a cancel ends flatmat's work within one call (`cancel.py`).
+- `$INSUNITS` is millimetres;
+- every entity is on one of flatmat's layers, of a type flatmat draws there: a polyline on `OUTER`, or a line on a layer of its own, is a problem;
+- every point lies on the drawing plane, z = 0, with arcs and circles read through their object coordinate system, so a flipped extrusion moves the hole it belongs to;
+- `OUTER` and `INNER` hold one curve per segment of the pattern's loops, so a duplicated cut shows;
+- the `OUTER` layer closes into one ring within 0.0005 mm of the pattern's outline, and the `INNER` layer holds the pattern's holes and slits within the same;
+- the outline's box is the flat size within 0.001 mm, and its area less the holes' is the flat area within 0.01 %;
+- every bend line is on the right layer at the right place, and every bend has its label at the middle of its first line.
+
+The result is the output's `readback`, `{agrees, problems}`. Any problem makes the call a `fail`, whatever flatmat said, and the DXF is still listed so a reviewer can open it. The readback is bounded: a DXF over 64 MiB (`MAX_DXF_BYTES`) isn't read back or published, and one over 50,000 entities or 2,000,000 sampled points, or whose geometry can't be sampled, is one problem. The form and engraving layers and the feature text are checked for their layer and type only.
+
+Cancel: flatmat has no cancel point, so each phase, the unfold and check, the DXF's write and its readback, runs with the request's cancel flag watched at every Python call of its own thread, and a cancel ends the phase within one call (`cancel.py`). The hook looks at the flag again before it publishes the DXF, so a cancelled call writes no artifact.
 
 flatmat's answer sets the coverage:
 
@@ -78,6 +88,6 @@ The task runs `uv run --project providers/sheet-flatmat --locked pytest`. `task 
 ## Not built yet
 
 - The flat STEP, extruded from the pattern's outline and holes.
-- The negotiation of the richer input with a host that doesn't advertise it, and the wheel `benchhand-flatmat` with its release lock (M3.24).
+- The negotiation of the richer input with a host that doesn't advertise it, and the wheel `benchhand-flatmat` with its release lock (M3.24). Until then the built-in manifest is discovered, and `benchhand doctor` lists it, but the host can't build its environment: `requirements.txt` names the provider and its two packages by source paths in the checkout, which the host's lock reader refuses, so a build fails with `a lock line isn't an exact pin or a direct URL`. Its tests start it from its own uv project instead.
 - The golden fixtures for the five trial parts and a vendor STEP, with FreeCAD SheetMetal as the oracle.
 - A probe of formed features.

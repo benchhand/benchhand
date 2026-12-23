@@ -1168,6 +1168,7 @@ UNFOLD_OUTPUT = {
     "flatArea": 1302.203535,
     "bends": [],
     "warnings": [],
+    "readback": {"agrees": True, "problems": []},
 }
 
 

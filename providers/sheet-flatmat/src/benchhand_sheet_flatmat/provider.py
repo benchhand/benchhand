@@ -13,7 +13,11 @@ section in a canonical order (``canonical_dxf``), so the same part gives the sam
   ``output``.
 - A flat pattern flatmat warns about is ``unknown``. It carries its output, its warnings and its DXF, so a reviewer
   can see them, but it isn't a pass.
-- A flat pattern with no warnings is ``pass``.
+- A flat pattern with no warnings, whose DXF reads back as the pattern (``readback.py``), is ``pass``.
+- A DXF whose readback disagrees is ``fail``, and one over ``MAX_DXF_BYTES`` is neither read back nor published.
+
+Each phase, flatmat's unfold and check, the DXF's write and its readback, runs under ``cancellable``, and the cancel
+flag is looked at once more before the DXF is published, so a cancelled call writes no artifact.
 
 The request is refused with ``invalid-params``, before flatmat or OCP sees anything, when:
 
@@ -61,6 +65,8 @@ OUTPUT_DEFINITION = "CadAppUnfoldOutput"
 DXF_MEDIA_TYPE = "image/vnd.dxf"
 MAX_STEP_BYTES = 256 * 1024**2
 """The largest STEP the provider hands to OCP: a fixed read cap (ADR-0026), far above a sheet-metal part's size."""
+MAX_DXF_BYTES = 64 * 1024**2
+"""The largest DXF the provider reads back and publishes: a fixed read cap, far above one flat pattern's."""
 CLASSES_START = "  0\nSECTION\n  2\nCLASSES\n"
 SECTION_END = "  0\nENDSEC\n"
 CLASS_START = "  0\nCLASS\n"
@@ -140,16 +146,36 @@ def check_step(path: str) -> None:
         raise invalid("the input's step can't be read")
 
 
-def rendered_dxf(pattern: Any, out_dir: str) -> bytes:
-    """The flat pattern's DXF, canonical. flatmat writes only to a path, so it writes to a fresh name under
-    ``out_dir``, made with ``O_EXCL``, which is read back and removed."""
+def _write_dxf(pattern: Any, path: str) -> None:
+    flatmat.write_dxf(pattern, path, deterministic=True)
+
+
+def rendered_dxf(pattern: Any, out_dir: str, ctx: Context | None = None) -> bytes | None:
+    """The flat pattern's DXF, canonical, or None when it is over ``MAX_DXF_BYTES``. flatmat writes only to a
+    path, so it writes to a fresh name under ``out_dir``, made with ``O_EXCL``, which is read back, at most one byte
+    over the cap, and removed. With ``ctx``, a cancel stops flatmat's write, and the fresh name is still removed:
+    only the write runs under ``cancellable``, never the removal."""
     handle, scratch = tempfile.mkstemp(prefix=".sheet-flatmat-", suffix=".dxf", dir=out_dir)
     try:
         os.close(handle)
-        flatmat.write_dxf(pattern, scratch, deterministic=True)
-        return canonical_dxf(Path(scratch).read_text(encoding="utf-8")).encode()
+        if ctx is None:
+            _write_dxf(pattern, scratch)
+        else:
+            cancellable(ctx, _write_dxf, pattern, scratch)
+        with Path(scratch).open("rb") as stream:
+            data = stream.read(MAX_DXF_BYTES + 1)
     finally:
         Path(scratch).unlink(missing_ok=True)
+    return None if len(data) > MAX_DXF_BYTES else canonical_dxf(data.decode()).encode()
+
+
+def checked_dxf(body: bytes | None, pattern: Any) -> list[dict[str, str]]:
+    """The readback's problems with the DXF ``body``: one, ``too-large``, for a DXF over the cap."""
+    if body is None:
+        return [
+            {"code": "too-large", "message": f"the DXF is over {MAX_DXF_BYTES} bytes, so it isn't read back"}
+        ]
+    return read_back(body.decode(), pattern)
 
 
 def _maybe_rounded(value: float | None) -> float | None:
@@ -230,33 +256,35 @@ def canonical_dxf(text: str) -> str:
     return text[:start] + "".join(CLASS_START + record for record in sorted(records)) + text[end:]
 
 
-def _flattened(request: dict[str, Any], ctx: Context) -> tuple[Any, dict[str, Any] | None]:
-    """The flat pattern of the request's part and, when asked, its ``check``: flatmat's work, which a cancel stops."""
-    with cancellable(ctx):
-        pattern = flatmat.unfold_step(request["step"], k=k_model(request))
-        return pattern, run_check(pattern, request["check"]) if "check" in request else None
+def _flattened(request: dict[str, Any]) -> tuple[Any, dict[str, Any] | None]:
+    """The flat pattern of the request's part and, when asked, its ``check``: flatmat's work."""
+    pattern = flatmat.unfold_step(request["step"], k=k_model(request))
+    return pattern, run_check(pattern, request["check"]) if "check" in request else None
 
 
 @provider.hook("cad-app", "unfold")
 def unfold(params: HookParamsBase, ctx: Context) -> HookResultBase:
+    """Each phase of flatmat's and the DXF's work runs under ``cancellable``, and a cancel is looked at once more
+    before the DXF is published: a cancelled call writes no artifact."""
     request = checked_input(params)
     dxf = destination(params.out_dir, request["dxf"])
     refuse_links(params.out_dir, dxf)
     check_step(request["step"])
     try:
-        pattern, check = _flattened(request, ctx)
+        pattern, check = cancellable(ctx, _flattened, request)
     except flatmat.FlatmatError as refusal:
         found = refusal.diagnostic
         reason = f"flatmat refused the part: {found.code.value}: {found.message}"
         return HookResultBase(
             coverage=Coverage.model_validate({"status": "fail", "reason": reason}), artifacts=[]
         )
-    body = rendered_dxf(pattern, params.out_dir)
-    problems = read_back(body.decode(), pattern)
+    body = rendered_dxf(pattern, params.out_dir, ctx)
+    problems = cancellable(ctx, checked_dxf, body, pattern)
     output = output_of(pattern) | {"readback": {"agrees": not problems, "problems": problems}}
     if check is not None:
         output["check"] = check
     output = _checked_output(output)
+    ctx.raise_if_cancelled()
     # A new O_EXCL file beside the destination, renamed onto it; described from these bytes, never reopened.
-    artifact = ctx.write_artifact(dxf, body, DXF_MEDIA_TYPE, "dxf")
-    return HookResultBase(coverage=coverage_of(output), artifacts=[artifact], output=output)
+    artifacts = [] if body is None else [ctx.write_artifact(dxf, body, DXF_MEDIA_TYPE, "dxf")]
+    return HookResultBase(coverage=coverage_of(output), artifacts=artifacts, output=output)

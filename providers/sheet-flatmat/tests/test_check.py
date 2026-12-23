@@ -53,8 +53,9 @@ CASES: dict[str, tuple[Part, dict[str, Any]]] = {
         U_CHANNEL,
         {"material": STEEL, "tooling": TOOLING, "maxForceKn": 5.0, "sequence": True},
     ),
-    "spiral": (SPIRAL, {"material": STEEL, "sequence": True}),
-    "hem": (HEM, {"material": STEEL, "sequence": True}),
+    "spiral": (SPIRAL, {"material": STEEL, "tooling": TOOLING, "sequence": True}),
+    "spiral-without-tooling": (SPIRAL, {"material": STEEL, "sequence": True}),
+    "hem": (HEM, {"material": STEEL, "tooling": TOOLING, "sequence": True}),
     "bare": (PLAIN, {"material": STEEL}),
 }
 
@@ -144,6 +145,20 @@ def test_a_blocked_bend_plan_names_each_collisions_bend_tool_and_angle(results) 
     assert [f["code"] for f in results["spiral"]["output"]["check"]["findings"]].count(
         "DFM_TOOL_COLLISION"
     ) == 3
+
+
+def test_a_bend_order_is_not_searched_against_tools_the_request_didnt_name(results) -> None:
+    """Without the press brake's tooling, flatmat would fold the part against generic tools of its own: a plan or a
+    collision found that way is no evidence about the machine, so the collision rule is listed as not run."""
+    check = results["spiral-without-tooling"]["output"]["check"]
+    assert "sequence" not in check
+    assert "DFM_TOOL_COLLISION" not in [f["code"] for f in check["findings"]]
+    assert check["notRun"] == [
+        {"code": "DFM_TONNAGE", "needs": "check.maxForceKn"},
+        {"code": "DFM_TOOL_ANGLE", "needs": "check.tooling"},
+        {"code": "DFM_TOOL_LENGTH", "needs": "check.tooling"},
+        {"code": "DFM_TOOL_COLLISION", "needs": "check.tooling"},
+    ]
 
 
 def test_a_hem_is_listed_as_unchecked_not_as_a_bend_that_was_planned(results) -> None:

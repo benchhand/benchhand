@@ -44,6 +44,7 @@ STEEL = {
     "minROverTAlongGrain": 1.0,
     "hemAllowed": True,
 }
+TOOLING = {"punch": "straight_88", "die": "V12"}
 GRACE = Timers(cancel_grace=5.0, shutdown=5.0, exit=5.0)
 
 
@@ -67,7 +68,7 @@ def inputs_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
             "output": {"thickness": 2.0, "bends": [expected_bend], "readback": {"agrees": True}},
         },
         "outside": _input(steps["sharp"]),
-        "slow": _input(steps["zigzag"], check={"material": STEEL, "sequence": True}),
+        "slow": _input(steps["zigzag"], check={"material": STEEL, "tooling": TOOLING, "sequence": True}),
     }
     path = folder / "conformance-inputs.json"
     path.write_text(json.dumps({METHOD: entry}), encoding="utf-8")

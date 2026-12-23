@@ -23,6 +23,9 @@ ROWS = [{"rOverT": 0.5, "k": 0.30}, {"rOverT": 1.0, "k": 0.40}, {"rOverT": 2.0, 
 R_OVER_T_1 = Part(t=2.0, width=20.0, flats=(31.0, 31.0), bends=((90.0, 2.0),))
 R_OVER_T_1_5 = Part(t=2.0, width=20.0, flats=(31.0, 31.0), bends=((90.0, 3.0),))
 R_OVER_T_0_5 = Part(t=2.0, width=20.0, flats=(31.0, 31.0), bends=((90.0, 1.0),))
+R_OVER_T_2 = Part(t=2.0, width=20.0, flats=(31.0, 31.0), bends=((90.0, 4.0),))
+R_OVER_T_3 = Part(t=2.0, width=20.0, flats=(31.0, 31.0), bends=((90.0, 6.0),))
+R_OVER_T_6 = Part(t=2.0, width=20.0, flats=(31.0, 31.0), bends=((90.0, 12.0),))
 CASES: dict[str, tuple[Part, dict[str, Any]]] = {
     "scalar": (R_OVER_T_1, {"kFactor": 0.44}),
     "at-a-row": (R_OVER_T_1, {"kTable": ROWS}),
@@ -31,12 +34,17 @@ CASES: dict[str, tuple[Part, dict[str, Any]]] = {
     "din-below-standard": (R_OVER_T_0_5, {"kStandard": "din6935"}),
     "below-table": (R_OVER_T_1_5, {"kTable": ROWS[2:]}),
     "at-lowest-row": (R_OVER_T_1, {"kTable": ROWS[1:]}),
+    "above-table": (R_OVER_T_3, {"kTable": ROWS}),
+    "at-highest-row": (R_OVER_T_2, {"kTable": ROWS}),
+    "din-in-range": (R_OVER_T_1_5, {"kStandard": "din6935"}),
+    "din-above-5": (R_OVER_T_6, {"kStandard": "din6935"}),
 }
 
 
 def din_k(r_over_t: float) -> float:
-    """K from DIN 6935's ``k = 0.65 + 0.5 lg(r/t)``, halved: written out here, not taken from flatmat."""
-    return (0.65 + 0.5 * math.log10(r_over_t)) / 2
+    """K from DIN 6935's ``k = 0.65 + 0.5 lg(r/t)``, and ``k = 1`` over r/t of 5, halved: written out here, not
+    taken from flatmat."""
+    return (1.0 if r_over_t > 5 else 0.65 + 0.5 * math.log10(r_over_t)) / 2
 
 
 @pytest.fixture(scope="module")
@@ -122,6 +130,35 @@ def test_a_bend_outside_the_table_warns_k_extrapolated_and_takes_the_nearest_row
 def test_a_bend_exactly_at_the_tables_lowest_row_is_not_extrapolated(results) -> None:
     result = results["at-lowest-row"]
     assert (result["coverage"], result["output"]["warnings"]) == ({"status": "pass"}, [])
+
+
+def test_a_bend_above_the_table_warns_k_extrapolated_and_takes_the_highest_rows_k(results) -> None:
+    result = results["above-table"]
+    assert result["output"]["warnings"] == [
+        {"code": "K_EXTRAPOLATED", "message": "r/t=3 outside the K table"}
+    ]
+    assert result["coverage"]["status"] == "unknown"
+    assert result["output"]["bends"][0]["kFactor"] == 0.45
+
+
+def test_a_bend_exactly_at_the_tables_highest_row_is_not_extrapolated(results) -> None:
+    result = results["at-highest-row"]
+    assert (result["coverage"], result["output"]["warnings"]) == ({"status": "pass"}, [])
+    assert _flat_x(result) == pytest.approx(R_OVER_T_2.flat_length_by(lambda _: 0.45), abs=TOLERANCE)
+    assert result["output"]["bends"][0]["kFactor"] == 0.45
+
+
+def test_din_6935_inside_its_range_follows_the_log_formula(results) -> None:
+    """At r/t = 1.5 the log term is 0.088, so a formula that dropped or misread it shows."""
+    result = results["din-in-range"]
+    assert _flat_x(result) == pytest.approx(R_OVER_T_1_5.flat_length_by(din_k), abs=TOLERANCE)
+    assert (result["coverage"], result["output"]["bends"][0]["kFactor"]) == ({"status": "pass"}, 0.369023)
+
+
+def test_din_6935_over_r_t_of_5_clamps_k_to_one_half(results) -> None:
+    result = results["din-above-5"]
+    assert _flat_x(result) == pytest.approx(R_OVER_T_6.flat_length_by(din_k), abs=TOLERANCE)
+    assert (result["coverage"], result["output"]["bends"][0]["kFactor"]) == ({"status": "pass"}, 0.5)
 
 
 @pytest.mark.parametrize(

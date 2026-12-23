@@ -17,24 +17,40 @@ from typing import Any
 
 import flatmat
 import pytest
+from benchhand_sheet_flatmat import readback
 from benchhand_sheet_flatmat.provider import coverage_of, rendered_dxf
 from benchhand_sheet_flatmat.readback import read_back
 from ezdxf.filemanagement import read
 from ezdxf.math import Matrix44
-from parts import Part, drilled, write_step
+from parts import Part, drilled, folded, write_step
 
 Z_PART = Part(t=2.0, width=20.0, flats=(40.0, 20.0, 30.0), bends=((90.0, 2.0), (-90.0, 2.0)))
 HOLE = (20.0, 10.0, 2.5)
 """``x`` along the first flat, ``z`` across it and the radius."""
+LOW_HOLE = (20.0, 14.0, 2.5)
+"""A hole whose centre lies at y = 6 in the flat: there a circle sampled through 360 degrees ends 1 ulp off its start
+unless it is closed on its first point."""
+STRIP = Part(t=1.0, width=2.0, flats=(20.0, 20.0), bends=((90.0, 1.0),))
+"""A strip 2 mm wide: shrinking it by 0.0004 mm on each side stays within the point tolerance but takes 0.04 % off
+its area."""
+
+
+def _flat_of(folder: Any, shape: Any, name: str) -> tuple[Any, str]:
+    step = write_step(shape, folder / f"{name}.step")
+    pattern = flatmat.unfold_step(str(step), k=0.44)
+    return pattern, rendered_dxf(pattern, str(folder)).decode()
 
 
 @pytest.fixture(scope="module")
 def flat(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, str]:
     """The Z part's flat pattern and the DXF the provider writes for it."""
-    folder = tmp_path_factory.mktemp("z")
-    step = write_step(drilled(Z_PART, *HOLE), folder / "z.step")
-    pattern = flatmat.unfold_step(str(step), k=0.44)
-    return pattern, rendered_dxf(pattern, str(folder)).decode()
+    return _flat_of(tmp_path_factory.mktemp("z"), drilled(Z_PART, *HOLE), "z")
+
+
+@pytest.fixture(scope="module")
+def strip(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, str]:
+    """The narrow strip's flat pattern and its DXF."""
+    return _flat_of(tmp_path_factory.mktemp("strip"), folded(STRIP), "strip")
 
 
 def changed(text: str, change: Callable[[Any], None]) -> str:
@@ -81,7 +97,102 @@ def test_a_dxf_with_an_open_outline_is_refused(flat) -> None:
     def drop_an_edge(doc: Any) -> None:
         doc.modelspace().delete_entity(on_layer(doc, "OUTER")[0])
 
-    assert codes(flat, drop_an_edge) == ["outline-open"]
+    assert codes(flat, drop_an_edge) == ["entity-count", "outline-open"]
+
+
+def test_a_full_circle_hole_closes_wherever_it_lies(tmp_path) -> None:
+    pattern, text = _flat_of(tmp_path, drilled(Z_PART, *LOW_HOLE), "low")
+    assert [segment.center for segment in pattern.holes[0].segments] == [(20.0, 6.0)]
+    assert read_back(text, pattern) == []
+
+
+def _copy_of_the_hole(doc: Any) -> None:
+    hole = on_layer(doc, "INNER")[0]
+    doc.modelspace().add_circle(hole.dxf.center, hole.dxf.radius, dxfattribs={"layer": "INNER"})
+
+
+def _polyline_on_the_outline(doc: Any) -> None:
+    doc.modelspace().add_lwpolyline([(0.0, 0.0), (10.0, 0.0)], dxfattribs={"layer": "OUTER"})
+
+
+def _line_on_a_layer_of_its_own(doc: Any) -> None:
+    doc.modelspace().add_line((0.0, 0.0), (10.0, 0.0), dxfattribs={"layer": "CUT2"})
+
+
+def _hole_extruded_the_other_way(doc: Any) -> None:
+    on_layer(doc, "INNER")[0].dxf.extrusion = (0.0, 0.0, -1.0)
+
+
+def _outline_line_lifted(doc: Any) -> None:
+    line = next(each for each in on_layer(doc, "OUTER") if each.dxftype() == "LINE")
+    line.dxf.start = (line.dxf.start.x, line.dxf.start.y, 1.0)
+
+
+def _hole_of_no_radius(doc: Any) -> None:
+    on_layer(doc, "INNER")[0].dxf.radius = 0.0
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (_copy_of_the_hole, ["entity-count"]),
+        (_polyline_on_the_outline, ["entity-unexpected"]),
+        (_line_on_a_layer_of_its_own, ["layer-unknown"]),
+        (_hole_extruded_the_other_way, ["cuts-differ"]),
+        (_outline_line_lifted, ["not-planar"]),
+        (_hole_of_no_radius, ["malformed"]),
+    ],
+    ids=["duplicate-cut", "lwpolyline", "unknown-layer", "extrusion", "z", "radius-zero"],
+)
+def test_a_dxf_whose_cut_entities_the_coordinates_alone_dont_show_is_refused(
+    flat, change: Callable[[Any], None], expected: list[str]
+) -> None:
+    """A duplicated hole vanishes in a union of the line work, a polyline or a layer the readback didn't sample
+    would go unseen, and a circle's centre is in its object coordinates: flipping its extrusion moves the hole to
+    x = -20 without changing the centre's numbers."""
+    assert codes(flat, change) == expected
+
+
+def test_a_narrow_outline_shrunk_within_the_point_tolerance_is_refused_by_its_area(strip) -> None:
+    pattern, _ = strip
+    assert (round(pattern.size[1], 6), round(pattern.area, 4)) == (2.0, 84.5239)
+    squeeze = (2.0 - 0.0008) / 2.0
+
+    def shrink(doc: Any) -> None:
+        for entity in on_layer(doc, "OUTER"):
+            entity.transform(
+                Matrix44.translate(0.0, -1.0, 0.0)
+                @ Matrix44.scale(1.0, squeeze, 1.0)
+                @ Matrix44.translate(0.0, 1.0, 0.0)
+            )
+
+    assert codes(strip, shrink) == ["area-differs"]
+
+
+class _Reported:
+    """A flat pattern whose reported size differs from its geometry by ``dx`` in x."""
+
+    def __init__(self, pattern: Any, dx: float) -> None:
+        self._pattern = pattern
+        self.size = (pattern.size[0] + dx, pattern.size[1])
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._pattern, name)
+
+
+@pytest.mark.parametrize(("dx", "expected"), [(0.002, ["size-differs"]), (0.0009, [])])
+def test_a_flat_size_the_dxfs_outline_doesnt_measure_is_refused(flat, dx: float, expected: list[str]) -> None:
+    pattern, text = flat
+    assert sorted({p["code"] for p in read_back(text, _Reported(pattern, dx))}) == expected
+
+
+@pytest.mark.parametrize(("bound", "value"), [("MAX_ENTITIES", 5), ("MAX_POINTS", 100)])
+def test_a_dxf_over_the_entity_or_point_budget_is_one_problem(
+    flat, monkeypatch: pytest.MonkeyPatch, bound: str, value: int
+) -> None:
+    pattern, text = flat
+    monkeypatch.setattr(readback, bound, value)
+    assert [p["code"] for p in read_back(text, pattern)] == ["too-complex"]
 
 
 def test_a_dxf_whose_outline_was_scaled_by_1_001_is_refused(flat) -> None:

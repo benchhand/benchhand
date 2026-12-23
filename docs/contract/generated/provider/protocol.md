@@ -4109,9 +4109,10 @@ What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part 
 manufacturability checks. The host checks `input` against this definition before it sends
 the request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.
 
-Exactly one K model is given, as `kFactor`, `kTable` or `kStandard`: a provider refuses a request with none or
-more than one as `invalid-params`, because the schema can't say "exactly one" for a receiver that drops unknown
-properties. A host that doesn't know the provider takes `kTable`, `kStandard` or `check` sends `kFactor` alone.
+Exactly one K model is given, as `kFactor`, `kTable` or `kStandard`: the host refuses to send a request with none
+or more than one, and a provider refuses one as `invalid-params`, because the schema can't say "exactly one" for
+a receiver that drops unknown properties. A host that doesn't know the provider takes `kTable`, `kStandard` or
+`check` sends `kFactor` alone.
 
 Type: object
 
@@ -4250,7 +4251,7 @@ Type: object
 | `rollingDirectionDeg` | number | no | The rolling direction in the flat pattern's frame in degrees (0 is +X); without it every bend is held to the normal minimum radius. |
 | `ruleOverrides` | object | no | Overrides of flatmat's rule figures, by the field's name in camelCase, such as `minFlangeT`. An unknown name is refused. `maxProperties: 32` |
 | `disabledRules` | array of [`CadAppUnfoldDfmCode`](#cadappunfolddfmcode) | no | Rule codes to skip, such as `DFM_U_CHANNEL`. `maxItems: 64` |
-| `sequence` | boolean | no | Search a collision-free bend order with the tools (flatmat's `plan_bends`); without it `check.notRun` lists the collision rule. |
+| `sequence` | boolean | no | Search a collision-free bend order with the tools (flatmat's `plan_bends`). It needs `tooling`: a plan against tools the press brake may not have is no evidence about it. Without either, `check.notRun` lists the collision rule with the field it lacked. |
 
 No other properties are allowed.
 
@@ -4344,10 +4345,12 @@ Example:
 
 What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so
 floating-point noise doesn't change the record. The host checks `output` against this definition, and holds
-three rules the schema can't, because they join `coverage` with `output` and the artifacts: a `pass` has an
-`output`, a `pass` has no warnings, and a `pass` lists a verified artifact at the input's `dxf` with role
-`dxf`, and at its `flatStep`, when given, with role `flat-step`. A part flatmat refuses, such as one that
-isn't sheet metal, is a `fail` with no `output`.
+the rules the schema can't, because they join `coverage` with `output`, the input and the artifacts: a `pass`
+has an `output`, a `pass` has no warnings, a `pass` lists a verified artifact at the input's `dxf` with role
+`dxf`, and at its `flatStep`, when given, with role `flat-step`, a `readback` agrees exactly when it has no
+problems, a `pass` has no `readback` that disagrees, and an `output` has the `check` its input asked for. A
+`pass` without a `readback`, an older provider's, is handed over as `unknown`: its DXF is unchecked. A part
+flatmat refuses, such as one that isn't sheet metal, is a `fail` with no `output`.
 
 Type: object
 
@@ -4460,7 +4463,10 @@ Example:
 
 ### `CadAppUnfoldReadback`
 
-The provider's readback of the DXF it wrote: units, closed outline, holes, bend lines and their labels against the flat pattern.
+The provider's readback of the DXF it wrote, against the flat pattern: the units, the layers and the entity types
+on them, the drawing plane, one curve per segment of each loop, the closed outline and holes, the outline's box
+and the net area against `flatSize` and `flatArea`, and the bend lines and their labels. A DXF over the
+provider's read cap, or its entity or point budget, disagrees with one problem, and is not published.
 
 Type: object
 
