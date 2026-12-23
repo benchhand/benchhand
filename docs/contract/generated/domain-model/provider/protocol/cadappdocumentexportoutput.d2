@@ -1,0 +1,54 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__CadAppDocumentExportOutput": {
+  class: aggregate
+  label: "CadAppDocumentExportOutput"
+  "provider_protocol__CadAppDocumentProperties": {
+    class: owned
+    label: "CadAppDocumentProperties  «type»"
+    shape: sql_table
+    "Visibility": "boolean" { constraint: "req" }
+    "LinkedObject": "CadAppObjectLabel"
+    "Placement": "CadAppMatrix4"
+    "ShapeType": "enum"
+    "Material": "CadAppDocumentMaterial"
+  }
+  "provider_protocol__CadAppDocumentMeta": {
+    class: owned
+    label: "CadAppDocumentMeta  «type»"
+    shape: sql_table
+    "version": "string" { constraint: "req" }
+    "versionCommit": "string" { constraint: "req" }
+    "status": "string" { constraint: "req" }
+    "createdBy": "string" { constraint: "req" }
+    "comment": "string" { constraint: "req" }
+  }
+  "provider_protocol__CadAppDocumentObject": {
+    class: owned
+    label: "CadAppDocumentObject  «type»"
+    shape: sql_table
+    "label": "CadAppObjectLabel" { constraint: "req" }
+    "typeId": "CadAppTypeId" { constraint: "req" }
+    "parent": "CadAppObjectLabel or null" { constraint: "req" }
+    "properties": "CadAppDocumentProperties" { constraint: "req" }
+  }
+  "provider_protocol__CadAppDocumentExportOutput": {
+    class: owned
+    label: "CadAppDocumentExportOutput  «type»"
+    shape: sql_table
+    "label": "CadAppProjectName" { constraint: "req" }
+    "meta": "CadAppDocumentMeta" { constraint: "req" }
+    "objects": "CadAppDocumentObject[0..100000]" { constraint: "req" }
+  }
+}
+"stub__provider_protocol__CadAppDocumentMaterial": {
+  class: stub
+  label: "CadAppDocumentMaterial"
+  link: "./cadappdocumentexportinput.svg"
+}
+
+"aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentProperties"."Material" -> "stub__provider_protocol__CadAppDocumentMaterial": "Material [0..1]" { class: composition }
+"aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentObject"."properties" -> "aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentProperties": "properties [1]" { class: composition }
+"aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentExportOutput"."meta" -> "aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentMeta": "meta [1]" { class: composition }
+"aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentExportOutput"."objects" -> "aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentObject": "objects [0..100000]" { class: composition }

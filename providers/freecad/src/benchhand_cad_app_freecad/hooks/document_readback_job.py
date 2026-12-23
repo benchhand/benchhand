@@ -5,45 +5,88 @@
 """The second FreeCAD job of ``cad-app/document-export``: read the saved document back (design-v8.7 §22, O26).
 
 ``freecadcmd`` runs this script under the job runner, in a process of its own, after the first job saved the
-document. It opens the staged file the hook named and reports its Label and each object's Label, ``TypeId``, the
-Label of the object it sits in (``None`` at the root) and ``Visibility``, sorted by Label, as
-``CadAppDocumentExportOutput``. Every document object has ``Visibility``; one without it ends the job with no
-result, so the hook is ``unknown``. The origin FreeCAD makes with every App::Part, and the axes and planes in it, are
+document. It opens the staged file the hook named and reports its Label, its ``Meta`` stamp, and each object's Label,
+``TypeId``, the Label of the object it sits in (``None`` at the root) and ``Visibility``, sorted by Label, as
+``CadAppDocumentExportOutput``. An App::Link also reports the Label of its ``LinkedObject`` and its ``Placement`` as a
+4×4 row-major matrix, an Assembly and an App::Part their own ``Placement``, a Part::Feature the ``ShapeType`` of the
+shape it holds (``Null`` for none), and a solid with a material its name and density. Every document object has ``Visibility``;
+one without it ends the job with no result, so the hook is ``unknown``. It reads what the document holds, solids
+included, and doesn't compare it with the STEP files or the scene: the core compares it with its expected tree. The origin FreeCAD makes with every App::Part, and the axes and planes in it, are
 FreeCAD's own and left out. A file FreeCAD can't open makes the result ``unknown``.
 """
 
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from typing import Any
 
 from benchhand_contracts.models.provider.freecad_job_schema import JobSpec
 from benchhand_contracts.models.provider.protocol_schema import Coverage, HookResultBase, Status
 
-from benchhand_cad_app_freecad.hooks.document import ORIGIN_TYPE, staged_path, unknown
+from benchhand_cad_app_freecad.hooks.document import (
+    ASSEMBLY_TYPE,
+    DENSITY_UNIT,
+    MATERIAL_DENSITY_PROPERTY,
+    MATERIAL_NAME_PROPERTY,
+    META_COMMIT,
+    META_STATUS,
+    META_VERSION,
+    ORIGIN_TYPE,
+    staged_path,
+    unknown,
+)
 from benchhand_cad_app_freecad.job_main import main
+
+PLACED = frozenset({"App::Link", "App::Part", ASSEMBLY_TYPE})
+"""The kinds whose ``Placement`` the readback reports: where a link, an Assembly or an App::Part sits in its parent."""
+
+
+class NotOpenedError(Exception):
+    """FreeCAD couldn't open the document: the hook's answer is ``unknown``."""
 
 
 def readback(spec: JobSpec) -> HookResultBase:
+    try:
+        output = read_document(staged_path(spec.params.input))
+    except NotOpenedError as error:
+        return unknown(f"FreeCAD couldn't open the saved document: {error}")
+    return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=[], output=output)
+
+
+def read_document(path: Path) -> dict[str, Any]:
+    """The document saved at ``path`` as ``CadAppDocumentExportOutput``; raises ``NotOpenedError`` for a file FreeCAD
+    can't open. The one reader of a saved document: the job calls it, and so does a test that changes a copy first."""
     import FreeCAD  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
 
-    path = staged_path(spec.params.input)
     try:
         document = FreeCAD.openDocument(str(path))
     except Exception as error:  # noqa: BLE001 - FreeCAD raises its own error types for a file it can't open
-        return unknown(f"FreeCAD couldn't open the saved document: {error}")
+        raise NotOpenedError(str(error)) from error
     try:
         objects = [entry(each) for each in document.Objects if not is_origin(each)]
         label = document.Label
+        meta = stamp(document)
     finally:
         FreeCAD.closeDocument(document.Name)
-    output = {"label": label, "objects": sorted(objects, key=lambda each: each["label"])}
-    return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=[], output=output)
+    return {"label": label, "meta": meta, "objects": sorted(objects, key=lambda each: each["label"])}
 
 
 def is_origin(found: Any) -> bool:
     """Whether ``found`` is an App::Part's origin or one of its features."""
     return found.TypeId == ORIGIN_TYPE or any(each.TypeId == ORIGIN_TYPE for each in found.InList)
+
+
+def stamp(document: Any) -> dict[str, str]:
+    """``document``'s provenance as ``CadAppDocumentMeta``; a key that the document lacks reads as empty."""
+    held = dict(document.Meta)
+    return {
+        "version": held.get(META_VERSION, ""),
+        "versionCommit": held.get(META_COMMIT, ""),
+        "status": held.get(META_STATUS, ""),
+        "createdBy": document.CreatedBy,
+        "comment": document.Comment,
+    }
 
 
 def entry(found: Any) -> dict[str, Any]:
@@ -53,8 +96,29 @@ def entry(found: Any) -> dict[str, Any]:
         "label": found.Label,
         "typeId": found.TypeId,
         "parent": None if parent is None else parent.Label,
-        "properties": {"Visibility": bool(found.Visibility)},
+        "properties": {"Visibility": bool(found.Visibility), **kind_properties(found)},
     }
+
+
+def kind_properties(found: Any) -> dict[str, Any]:
+    """The properties of ``found`` that only its kind has: a link's target, the placement of a link, an Assembly or
+    an App::Part, a solid's shape type and, with a material, its material."""
+    found_type = found.TypeId
+    properties: dict[str, Any] = {}
+    if found_type in PLACED:
+        properties["Placement"] = [float(value) for value in found.Placement.toMatrix().A]
+    if found_type == "App::Link":
+        target = found.LinkedObject
+        properties["LinkedObject"] = None if target is None else target.Label
+    if found_type == "Part::Feature":
+        properties["ShapeType"] = "Null" if found.Shape.isNull() else found.Shape.ShapeType
+    if MATERIAL_NAME_PROPERTY in found.PropertiesList:
+        density = getattr(found, MATERIAL_DENSITY_PROPERTY).getValueAs(DENSITY_UNIT)
+        properties["Material"] = {
+            "name": getattr(found, MATERIAL_NAME_PROPERTY),
+            "density_g_cm3": float(density.Value),
+        }
+    return properties
 
 
 if __name__ in {"__main__", "document_readback_job"}:  # freecadcmd runs a script under its file's stem

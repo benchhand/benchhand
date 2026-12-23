@@ -5679,10 +5679,10 @@
       "pattern": "^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$"
     },
     "CadAppObjectLabel": {
-      "description": "An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit",
+      "description": "An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit, and so does a subassembly's id (64), a space and its title (200), which is 265",
       "type": "string",
       "minLength": 1,
-      "maxLength": 256
+      "maxLength": 265
     },
     "CadAppTypeId": {
       "description": "A FreeCAD type id, such as App::Part",
@@ -6083,13 +6083,48 @@
         }
       ]
     },
+    "CadAppMatrix4": {
+      "description": "A 4×4 row-major matrix, in mm, as an `ExportTreeLeaf`'s placement is",
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "maxItems": 16,
+      "minItems": 16
+    },
     "CadAppDocumentProperties": {
-      "description": "The properties of a read-back object that the readback reports",
+      "description": "The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are\nthe object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an\nAssembly and an App::Part have a `Placement`, a Part::Feature has its `ShapeType`, and the solid of a part with a\nmaterial has `Material`.",
       "type": "object",
       "properties": {
         "Visibility": {
           "description": "Whether the object is shown",
           "type": "boolean"
+        },
+        "LinkedObject": {
+          "description": "An App::Link's linked object: its Label",
+          "$ref": "#/$defs/CadAppObjectLabel"
+        },
+        "Placement": {
+          "description": "The Placement of an App::Link, an Assembly or an App::Part, as a matrix in its parent's frame: the document's own, so a shifted Assembly reads as shifted",
+          "$ref": "#/$defs/CadAppMatrix4"
+        },
+        "ShapeType": {
+          "description": "A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape",
+          "enum": [
+            "Null",
+            "Compound",
+            "CompSolid",
+            "Solid",
+            "Shell",
+            "Face",
+            "Wire",
+            "Edge",
+            "Vertex"
+          ]
+        },
+        "Material": {
+          "description": "A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own",
+          "$ref": "#/$defs/CadAppDocumentMaterial"
         }
       },
       "required": [
@@ -6099,6 +6134,49 @@
       "examples": [
         {
           "Visibility": false
+        }
+      ]
+    },
+    "CadAppDocumentMeta": {
+      "description": "What the document says of itself, as the readback reads it: the version name and commit of `Meta`'s\n`benchhand.version` and `benchhand.version_commit`, `benchhand.status` (DRAFT), the document's `CreatedBy` and its\n`Comment`. The values are as read, so a document whose stamp was changed reads as it is.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "versionCommit": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "version",
+        "versionCommit",
+        "status",
+        "createdBy",
+        "comment"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": "0.1.0",
+          "versionCommit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+          "status": "DRAFT",
+          "createdBy": "benchhand",
+          "comment": "DRAFT, NOT APPROVED"
         }
       ]
     },
@@ -6139,18 +6217,22 @@
           "typeId": "Part::Feature",
           "parent": "LMP-0004 Lamp head",
           "properties": {
-            "Visibility": true
+            "Visibility": true,
+            "ShapeType": "Solid"
           }
         }
       ]
     },
     "CadAppDocumentExportOutput": {
-      "description": "What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job\nread it back from the saved file. FreeCAD's own origin features of an App::Part, which it makes with the part,\nare left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role\n`document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the\nprovider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.",
+      "description": "What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job\nread it back from the saved file. FreeCAD's own origin features of an App::Part or an Assembly, which it makes with the object,\nare left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role\n`document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the\nprovider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.",
       "type": "object",
       "properties": {
         "label": {
           "description": "The document's Label",
           "$ref": "#/$defs/CadAppProjectName"
+        },
+        "meta": {
+          "$ref": "#/$defs/CadAppDocumentMeta"
         },
         "objects": {
           "type": "array",
@@ -6162,19 +6244,71 @@
       },
       "required": [
         "label",
+        "meta",
         "objects"
       ],
       "additionalProperties": false,
       "examples": [
         {
           "label": "lamp-fdm",
+          "meta": {
+            "version": "0.1.0",
+            "versionCommit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+            "status": "DRAFT",
+            "createdBy": "benchhand",
+            "comment": "DRAFT, NOT APPROVED"
+          },
           "objects": [
+            {
+              "label": "Assembly",
+              "typeId": "Assembly::AssemblyObject",
+              "parent": null,
+              "properties": {
+                "Visibility": true,
+                "Placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            },
             {
               "label": "LMP-0001 Base plate and pivot boss",
               "typeId": "App::Part",
               "parent": null,
               "properties": {
-                "Visibility": false
+                "Visibility": false,
+                "Placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
               }
             },
             {
@@ -6182,7 +6316,39 @@
               "typeId": "Part::Feature",
               "parent": "LMP-0001 Base plate and pivot boss",
               "properties": {
-                "Visibility": true
+                "Visibility": true,
+                "ShapeType": "Solid",
+                "Material": {
+                  "name": "PETG",
+                  "density_g_cm3": 1.27
+                }
+              }
+            },
+            {
+              "label": "base",
+              "typeId": "App::Link",
+              "parent": "Assembly",
+              "properties": {
+                "Visibility": true,
+                "LinkedObject": "LMP-0001 Base plate and pivot boss",
+                "Placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
               }
             }
           ]

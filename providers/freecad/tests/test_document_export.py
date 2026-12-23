@@ -96,24 +96,20 @@ sha256 = "{sha}"
 """.replace("{sha}", "ab" * 32)
 
 
-def scene(step: Path) -> dict[str, Any]:
-    """A one-part scene whose part's STEP is ``step``."""
+def occurrence(id_: str, **fields: Any) -> dict[str, Any]:
+    return {"id": id_, "at": [0, 0, 0], "rot": {"axis": [0, 0, 1], "deg": 0}, "role": "product"} | fields
+
+
+def scene(step: Path, **fields: Any) -> dict[str, Any]:
+    """A one-part scene whose part's STEP is ``step``; ``fields`` replace the scene's own."""
     return {
         "project": "cube",
         "version": {"name": "0.1.0", "commit": "0" * 40},
         "parts": [{"pn": "CUB-0001", "title": "Cube", "supply": "make", "step": str(step)}],
         "subassemblies": [],
-        "occurrences": [
-            {
-                "id": "cube",
-                "pn": "CUB-0001",
-                "at": [0, 0, 0],
-                "rot": {"axis": [0, 0, 1], "deg": 0},
-                "role": "product",
-            }
-        ],
+        "occurrences": [occurrence("cube", pn="CUB-0001")],
         "joints": [],
-    }
+    } | fields
 
 
 class HungKit:
@@ -139,7 +135,24 @@ class HungKit:
         step = tmp_path / "cube.step"
         step.write_text("ISO-10303-21;\nEND-ISO-10303-21;\n")
         self.inputs = {
-            METHOD: {"slow": scene(step), "outside": scene(tmp_path / "missing.step")},
+            METHOD: {
+                "slow": scene(step),
+                "outside": scene(tmp_path / "missing.step"),
+                "dangling": scene(step, occurrences=[occurrence("ghost", pn="NOT-0001")]),
+                "cyclic": scene(
+                    step,
+                    subassemblies=[{"id": "loop_sub", "title": "Loop"}],
+                    occurrences=[occurrence("loop", sub="loop_sub", parent="loop_sub")],
+                ),
+                "deep": scene(
+                    step,
+                    subassemblies=[
+                        {"id": f"s{level}", "title": "S"} | ({"parent": f"s{level - 1}"} if level else {})
+                        for level in range(257)
+                    ],
+                    occurrences=[occurrence("cube", pn="CUB-0001", parent="s256")],
+                ),
+            },
             "cli/run": {"outside": {"command": "probe", "args": []}},
         }
 
@@ -339,6 +352,28 @@ def test_an_input_outside_the_hooks_coverage_is_unknown_and_starts_no_job(hung: 
     assert statuses(report) == {"coverage": "pass"}
     assert report.results[0].detail == "cad-app/document-export, cli/run"
     assert not hung.note.exists()
+
+
+@pytest.mark.parametrize(
+    ("which", "says"),
+    [
+        ("dangling", "the occurrence ghost is of the part NOT-0001, which the scene doesn't list"),
+        ("cyclic", "the subassemblies loop_sub contain themselves"),
+        (
+            "deep",
+            "the scene nests subassembly instances 257 levels deep, past 256, so no document was written",
+        ),
+    ],
+)
+def test_a_scene_that_cant_be_built_is_unknown_naming_why_and_starts_no_job(
+    hung: HungKit, which: str, says: str
+) -> None:
+    result, destination = call_over(hung, which, None)
+
+    assert result["coverage"] == {"status": "unknown", "reason": says}
+    assert "output" not in result
+    assert not hung.note.exists()
+    assert not destination.parent.exists()
 
 
 def test_the_kits_cancel_case_passes_and_leaves_no_freecad_process(hung: HungKit) -> None:
