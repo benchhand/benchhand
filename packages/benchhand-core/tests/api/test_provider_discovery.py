@@ -73,7 +73,7 @@ from job_support import running, wait_until
 from middleware.conftest import encoded, no_argument_schemas, tool_descriptor
 
 from .host_support import call_lease, call_report
-from .wheel_support import FakeUv, lock_for, sha
+from .wheel_support import FakeUv, lock_for, make_wheel, sha
 
 OPENED: list[str] = []
 
@@ -2604,6 +2604,94 @@ def test_input_files_the_host_and_the_builder_finish_the_call_from_the_opened_by
     assert not Path(copy).is_relative_to(tmp_path / "builtin")
     assert sync["files"][copy] == lock  # the copy held the lock's bytes as the tool opened them
     assert str(lock_path) not in [argument for each in fake_uv.arguments() for argument in each["arguments"]]
+
+
+def test_input_files_a_listed_providers_hashed_pin_of_benchhand_provider_0_0_0_is_built_as_its_lock_says(
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """Only the built-in sheet-flatmat provider's lock gets checkout wheels in place of its placeholder pins. A
+    listed provider that pins a wheel of its own as ``benchhand-provider==0.0.0``, with that wheel's sha256, runs on
+    that wheel, from this checkout too: the builder gets the lock as it is, and no checkout wheel is built."""
+    make_wheel(wheels, "benchhand_provider", "0.0.0")
+    own = sha((wheels / "benchhand_provider-0.0.0-py3-none-any.whl").read_bytes())
+    lock = lock_for(wheels, "1.0") + f"benchhand-provider==0.0.0 \\\n    --hash=sha256:{own}\n"
+    folder = tmp_path / "user" / "beta"
+    command = ("python", str(BUILT_PROVIDER), "benchhand_provider")
+    write_manifest(folder, "beta", environment=locked(lock), command=command)
+    (folder / "locks").mkdir()
+    (folder / LOCK_PATH).write_text(lock)
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = host_of(tmp_path, site, listed("beta/benchhand-provider.toml"), selecting("beta"), builder=builder)
+    host.discover()
+    report = report_of(tmp_path, site)
+    opened = host.open_inputs(report, ["beta"])
+    (tmp_path / "project" / "out").mkdir()
+    params = {
+        "projectRoot": str(tmp_path / "project"),
+        "outDir": str(tmp_path / "project" / "out"),
+        "input": {},
+    }
+    try:
+        with host.lease("beta", report=report, inputs=opened) as lease:
+            outcome = lease.call("solver/solve", params).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert outcome.coverage == "pass", outcome.reason
+    assert outcome.result is not None
+    # The module of the pinned wheel, not the checkout's benchhand_provider.
+    assert outcome.result["output"]["version"] == "0.0.0"
+    (sync,) = [each for each in fake_uv.arguments() if each["arguments"][:2] == ["pip", "sync"]]
+    assert sync["files"][sync["arguments"][-1]] == lock
+    assert "build" not in fake_uv.commands()
+    assert not (tmp_path / "cache" / "workspace-wheels").exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [("beta", Source.SETTINGS), ("solver-calculix", Source.SETTINGS), ("solver-calculix", Source.BUILTIN)],
+    ids=[
+        "listed",
+        "listed-under-a-checkout-providers-name",
+        "built-in-elsewhere-under-a-checkout-providers-name",
+    ],
+)
+def test_input_files_a_placeholder_pin_of_a_provider_the_checkout_doesnt_authorise_gets_no_checkout_wheel(  # noqa: PLR0913 - the fixtures and the case
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv, name: str, source: Source
+) -> None:
+    """Only a built-in provider at the manifest ``CHECKOUT_PROVIDERS`` names for it in this checkout gets checkout
+    wheels in place of its placeholder pins. A listed provider, or a built-in one under another root, that pins
+    ``benchhand-provider`` at the empty file's sha256 gets the lock as it is, even under the name of a provider that
+    the checkout does authorise: no checkout wheel is built, and its own pin fails the build."""
+    lock = lock_for(wheels, "1.0") + f"benchhand-provider==0.0.0 --hash=sha256:{sha(b'')}\n"
+    folder = tmp_path / ("builtin" if source is Source.BUILTIN else "user") / name
+    command = ("python", str(BUILT_PROVIDER), "benchhand_provider")
+    write_manifest(folder, name, environment=locked(lock), command=command)
+    (folder / "locks").mkdir()
+    (folder / LOCK_PATH).write_text(lock)
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    user = selecting(name) if source is Source.BUILTIN else listed(f"{name}/benchhand-provider.toml")
+    host = host_of(tmp_path, site, user, builder=builder)
+    discovered = host.discover()
+    assert [(each.name, each.source) for each in discovered.providers] == [(name, source)]
+    report = report_of(tmp_path, site)
+    opened = host.open_inputs(report, [name])
+    (tmp_path / "project" / "out").mkdir()
+    params = {
+        "projectRoot": str(tmp_path / "project"),
+        "outDir": str(tmp_path / "project" / "out"),
+        "input": {},
+    }
+    try:
+        with host.lease(name, report=report, inputs=opened) as lease:
+            outcome = lease.call("solver/solve", params).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert outcome.failure is not None
+    assert outcome.failure.code == "infra.provider.environment_failed", outcome.failure
+    (sync,) = [each for each in fake_uv.arguments() if each["arguments"][:2] == ["pip", "sync"]]
+    assert sync["files"][sync["arguments"][-1]] == lock
+    assert "build" not in fake_uv.commands()
+    assert not (tmp_path / "cache" / "workspace-wheels").exists()
 
 
 def test_input_files_lock_bytes_that_no_longer_match_the_sha256_fail_the_build_before_uv_and_initialize(

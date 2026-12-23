@@ -188,14 +188,16 @@ SHARP_BEND_WARNING = {"code": "SHARP_BEND_ASSUMED_RADIUS", "message": "a sharp b
 
 
 def unfold_config(config: dict[str, Any]) -> dict[str, Any]:
-    """The synthetic provider's config for an unfold call: it declares the hook, writes the DXF and lists it,
-    with `config`'s `setup` and `result` keys in place of the defaults."""
+    """The synthetic provider's config for an unfold call: it declares the hook and lists `rich-unfold`, writes the
+    DXF and lists it, with `config`'s `setup`, `result` and `reply` keys in place of the defaults."""
     result = {"artifacts": DXF_WRITTEN["artifacts"]} | config.get("result", {})
-    return (
-        {"reply": {"hooks": [{"kind": "cad-app", "id": "unfold"}]}, "setup": DXF_WRITTEN["setup"]}
-        | config
-        | {"result": result}
-    )
+    reply = {"hooks": [{"kind": "cad-app", "id": "unfold"}], "features": RICH} | config.get("reply", {})
+    return {"setup": DXF_WRITTEN["setup"]} | config | {"result": result, "reply": reply}
+
+
+RICH = {"required": [], "optional": ["rich-unfold"]}
+OLDER = {"required": [], "optional": ["progress", "cancel"]}
+"""What a provider that predates the richer input lists: no `rich-unfold`."""
 
 
 def unfold_params(out: Path, **input_fields: Any) -> dict[str, Any]:
@@ -460,6 +462,42 @@ def test_unfold_a_check_with_its_plan_or_the_collision_rule_not_run_is_handed_ov
     assert (outcome.failure, outcome.coverage) == (None, "pass")
     assert outcome.result is not None
     assert outcome.result["output"] == output
+
+
+@pytest.mark.parametrize(
+    ("fields", "needs"),
+    [
+        ({"kFactor": None, "kTable": [{"rOverT": 0.5, "k": 0.3}, {"rOverT": 2.0, "k": 0.4}]}, ["kTable"]),
+        ({"kFactor": None, "kStandard": "din6935"}, ["kStandard"]),
+        ({"check": {"material": STEEL}}, ["check"]),
+        ({"kFactor": None, "kStandard": "din6935", "check": {"material": STEEL}}, ["kStandard", "check"]),
+    ],
+    ids=["k-table", "din-6935", "check", "din-6935-and-check"],
+)
+def test_unfold_the_richer_input_to_a_provider_without_rich_unfold_is_unknown_and_never_sent(
+    session: Callable[..., Session], tmp_path: Path, fields: dict[str, Any], needs: list[str]
+) -> None:
+    """C-24: an older provider would drop what it doesn't know and unfold with a K of its own, so the call is
+    UNKNOWN with `sheet.provider_outdated`, naming each field, and nothing reaches the provider."""
+    config = {"reply": {"features": OLDER}, "result": {"output": CHECKED_FLAT}}
+    outcome, each = unfold_call(session, tmp_path, config, **fields)
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert (outcome.failure.code, outcome.failure.detail) == ("sheet.provider_outdated", {"needs": needs})
+    assert outcome.failure.message == (
+        f"the provider doesn't list rich-unfold, so it can't take the cad-app/unfold input's {', '.join(needs)}; "
+        "the request isn't sent"
+    )
+    assert "cad-app/unfold" not in each.methods()
+
+
+def test_unfold_a_scalar_k_request_to_a_provider_without_rich_unfold_is_sent_and_handed_over(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    config = {"reply": {"features": OLDER}, "result": {"output": CHECKED_FLAT}}
+    outcome, each = unfold_call(session, tmp_path, config)
+    assert (outcome.failure, outcome.coverage) == (None, "pass")
+    assert "cad-app/unfold" in each.methods()
 
 
 @pytest.mark.parametrize(

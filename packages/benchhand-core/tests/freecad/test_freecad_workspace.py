@@ -10,13 +10,17 @@ from __future__ import annotations
 import hashlib
 import shutil
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 
 import benchhand_core
 import pytest
 from benchhand_core.freecad.lock import WORKSPACE_DISTRIBUTIONS, read_lock
 from benchhand_core.freecad.workspace import (
+    CALCULIX_MEMBERS,
+    CHECKOUT_PROVIDERS,
     CORE_PACKAGE,
+    FLATMAT_MEMBERS,
     WHEELS_FOLDER,
     WORKSPACE_MEMBERS,
     checkout_wheels,
@@ -24,7 +28,13 @@ from benchhand_core.freecad.workspace import (
     unpublished_pins,
     uv_lock_with_workspace_wheels,
 )
-from benchhand_core.providers.environments.builder import EnvironmentBuilder, EnvironmentBuildFailure
+from benchhand_core.providers.environments.builder import (
+    DEFAULT_INDEX,
+    EnvironmentBuilder,
+    EnvironmentBuildFailure,
+)
+from benchhand_core.providers.environments.lock import parse_resolved_set
+from benchhand_core.providers.manifests import load_manifest
 
 CORE = Path(benchhand_core.__file__).resolve().parent
 REPO = CORE.parents[3]
@@ -140,17 +150,66 @@ def test_the_shipped_lock_gets_a_wheel_of_each_member_kept_under_its_sha256(tmp_
     assert again == wheels  # the same sources give the same wheels, so the same environment key
 
 
-# A uv provider's lock: its own distributions pinned at the placeholder on lines of their own ----------------------
+# A uv provider's lock: benchhand's own distributions pinned at the placeholder on lines of their own --------------
 
 EMPTY = sha(b"")
 PYPI = "platformdirs==4.3.8 --hash=sha256:" + "b" * 64 + "\n"
 SOLVER_LOCK = PYPI + f"benchhand-solver-calculix==0.1.0 --hash=sha256:{EMPTY}\n"
 
 
+def rewritten(
+    builder: EnvironmentBuilder,
+    lock: str,
+    *,
+    members: Mapping[str, Path] = CALCULIX_MEMBERS,
+    cancel: threading.Event | None = None,
+    checkout: Path | None = REPO,
+) -> str:
+    """``lock`` through the uv rewrite with its own sha256, by default the solver's members and this checkout."""
+    return uv_lock_with_workspace_wheels(
+        builder,
+        lock,
+        sha(lock.encode()),
+        members=members,
+        cancel=cancel or threading.Event(),
+        checkout=checkout,
+    )
+
+
+def shipped_lock(name: str) -> str:
+    """The text of the shipped lock of ``CHECKOUT_PROVIDERS``' entry ``name``."""
+    manifest_path = REPO / CHECKOUT_PROVIDERS[name].manifest
+    lock = getattr(load_manifest(manifest_path).environment, "lock", None)
+    assert lock is not None
+    return (manifest_path.parent / lock.path).read_text(encoding="utf-8")
+
+
 def test_a_uv_lock_with_no_placeholder_pin_goes_to_the_builder_unchanged(tmp_path: Path) -> None:
     builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
-    text = uv_lock_with_workspace_wheels(builder, PYPI, cancel=threading.Event(), checkout=None)
-    assert text == PYPI
+    assert rewritten(builder, PYPI, checkout=None) == PYPI
+    assert not (tmp_path / "cache").exists()
+
+
+def test_a_uv_pin_at_0_0_0_with_a_real_wheels_sha256_stays_and_builds_nothing(tmp_path: Path) -> None:
+    """The uv rewrite takes the empty file's sha256 alone as unpublished: a pin at ``0.0.0`` that names a wheel's
+    bytes is a pin, whatever its version, and no checkout wheel replaces it."""
+    lock = PYPI + "benchhand-provider==0.0.0 --hash=sha256:" + "c" * 64 + "\n"
+    builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
+    assert rewritten(builder, lock, members=FLATMAT_MEMBERS) == lock
+    assert not (tmp_path / "cache").exists()
+
+
+def test_a_uv_lock_that_differs_from_its_manifests_sha256_is_refused_before_any_build(tmp_path: Path) -> None:
+    builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
+    with pytest.raises(EnvironmentBuildFailure, match="nothing was installed"):
+        uv_lock_with_workspace_wheels(
+            builder,
+            SOLVER_LOCK,
+            sha(PYPI.encode()),
+            members=CALCULIX_MEMBERS,
+            cancel=threading.Event(),
+            checkout=REPO,
+        )
     assert not (tmp_path / "cache").exists()
 
 
@@ -159,41 +218,69 @@ def test_a_uv_lock_with_a_placeholder_pin_outside_a_checkout_is_refused_before_a
 ) -> None:
     builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
     with pytest.raises(EnvironmentBuildFailure, match="benchhand-solver-calculix.*source checkout"):
-        uv_lock_with_workspace_wheels(builder, SOLVER_LOCK, cancel=threading.Event(), checkout=None)
+        rewritten(builder, SOLVER_LOCK, checkout=None)
     assert not (tmp_path / "cache").exists()
 
 
-def test_a_placeholder_pin_that_no_member_of_the_checkout_has_is_refused(tmp_path: Path) -> None:
-    root = tmp_path / "checkout"
-    checkout_like(root)
+def test_a_placeholder_pin_of_a_distribution_the_providers_entry_doesnt_list_is_refused_before_any_build(
+    tmp_path: Path,
+) -> None:
+    """The provider's entry, not what the checkout holds, says which pins a checkout wheel may take: the solver's
+    distribution, which this checkout does hold, isn't one of the sheet-flatmat provider's."""
     builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
-    with pytest.raises(EnvironmentBuildFailure, match="no workspace member of that name"):
-        uv_lock_with_workspace_wheels(builder, SOLVER_LOCK, cancel=threading.Event(), checkout=root)
+    with pytest.raises(
+        EnvironmentBuildFailure, match="pins benchhand-solver-calculix .*only benchhand-contracts"
+    ):
+        rewritten(builder, SOLVER_LOCK, members=FLATMAT_MEMBERS)
+    assert not (tmp_path / "cache").exists()
 
 
 def test_a_placeholder_pin_with_a_marker_is_refused_not_left_to_fail_at_the_hash(tmp_path: Path) -> None:
     builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
     text = PYPI + f"benchhand-solver-calculix==0.1.0 ; python_version >= '3.12' --hash=sha256:{EMPTY}\n"
     with pytest.raises(EnvironmentBuildFailure, match="line of its own"):
-        uv_lock_with_workspace_wheels(builder, text, cancel=threading.Event(), checkout=REPO)
+        rewritten(builder, text)
+
+
+def test_a_cancelled_uv_rewrite_stops_before_uv_runs(tmp_path: Path) -> None:
+    cancel = threading.Event()
+    cancel.set()
+    builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        rewritten(builder, SOLVER_LOCK, cancel=cancel)
+    assert raised.value.state == "stopped"
+
+
+@pytest.mark.parametrize("name", sorted(CHECKOUT_PROVIDERS))
+def test_each_checkout_providers_shipped_lock_pins_exactly_its_members_at_the_placeholder(name: str) -> None:
+    """Each entry names a manifest of that provider in this checkout, whose shipped lock pins at the placeholder
+    exactly the distributions the entry lets the checkout build, each from a member of that name."""
+    entry = CHECKOUT_PROVIDERS[name]
+    assert load_manifest(REPO / entry.manifest).name == name
+    resolved = parse_resolved_set(shipped_lock(name), default_index=DEFAULT_INDEX)
+    pinned = {d.name for d in resolved if d.sha256 == (EMPTY,)}
+    assert pinned == set(entry.members)
+    assert source_checkout(members=entry.members) == REPO
 
 
 @pytest.mark.wheel
 @pytest.mark.skipif(UV is None, reason="needs uv")
-def test_the_shipped_solver_lock_gets_a_direct_pin_of_each_wheel_built_from_its_member(
-    tmp_path: Path,
+@pytest.mark.parametrize("name", sorted(CHECKOUT_PROVIDERS))
+def test_each_checkout_providers_shipped_lock_gets_a_direct_pin_of_each_wheel_built_from_its_member(
+    tmp_path: Path, name: str
 ) -> None:
     assert UV is not None
-    lock = (REPO / "providers/solver-calculix/locks/requirements.txt").read_text(encoding="utf-8")
+    entry = CHECKOUT_PROVIDERS[name]
+    lock = shipped_lock(name)
     builder = EnvironmentBuilder(UV, tmp_path / "cache")
-    text = uv_lock_with_workspace_wheels(builder, lock, cancel=threading.Event(), checkout=REPO)
+    text = rewritten(builder, lock, members=entry.members)
     assert EMPTY not in text
-    pins = [line for line in text.splitlines() if line.startswith("benchhand-")]
-    assert [line.split(" @ ")[0] for line in pins] == [
-        "benchhand-contracts",
-        "benchhand-provider",
-        "benchhand-solver-calculix",
-    ]
+    pins = [line for line in text.splitlines() if " @ file:" in line]
+    assert [line.split(" @ ")[0] for line in pins] == sorted(entry.members)
     for line in pins:
         url, digest = line.split(" @ ")[1].split(" --hash=sha256:")
         assert sha(Path(url.removeprefix("file://")).read_bytes()) == digest
+    # Every other line of the lock stays as it was.
+    assert [line for line in text.splitlines() if line not in pins] == [
+        line for line in lock.splitlines() if EMPTY not in line
+    ]

@@ -263,6 +263,11 @@ class EnvironmentBuilder:
     download_timeout_s: float = DOWNLOAD_TIMEOUT_SECONDS
     download_max_bytes: int = DOWNLOAD_MAX_BYTES
     tail_bytes: int = TAIL_BYTES
+    wheelhouse: Path | None = None
+    """A folder of wheels the sync may take a pinned wheel from, ``BENCHHAND_WHEELHOUSE``: a release candidate's
+    downloaded wheels, whose own distributions are on no index. It is passed as ``--find-links`` to ``uv pip sync
+    --require-hashes`` only, so it can't change what is installed: each pin's sha256 names its bytes, wherever they
+    come from, and the key is the lock's. A resolution without a lock never reads it."""
     _last_keys: dict[tuple[str, str, tuple[str, ...]], EnvironmentKey] = field(
         default_factory=dict, repr=False
     )
@@ -523,6 +528,8 @@ class EnvironmentBuilder:
             pinned = Path(scratch, "requirements.txt")
             pinned.write_text(plan.text, encoding="utf-8")
             command = [self.uv, "pip", "sync", "--python", str(partial / "bin" / "python")]
+            if self.wheelhouse is not None:
+                command += ["--find-links", str(self.wheelhouse)]
             self._run([*command, "--require-hashes", str(pinned)], call, envs, show=True)
 
     def _download(self, plan: ResolvedBuild, partial: Path, call: _Call) -> None:

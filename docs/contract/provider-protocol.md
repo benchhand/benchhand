@@ -73,6 +73,7 @@ A provider that crashes fails its pending requests with `provider-exited`. The h
   | `artifacts` | Results may carry `artifacts` (section 6). |
   | `project-root` | `initialize` carries `projectRoot`. |
   | `cancel` | The host sends `$/cancelRequest`. |
+  | `rich-unfold` | The host may send `cad-app/unfold` a `kTable`, `kStandard` or `check`, and reads the output's bend ids, `check` and `readback`. A provider lists it to take that input. The host sends a provider that doesn't list it only scalar-K requests without a check. It doesn't send any other unfold request, which is UNKNOWN with `sheet.provider_outdated` (design-v8.7 §6 Sheet metal, C-24). |
 - **Manifest agreement.** The `initialize` reply must agree with the manifest: the same kinds, no hooks the manifest doesn't list, and the same external needs. A mismatch is `provider-declaration-mismatch`, and the provider isn't used.
 
 ## 4. Hooks

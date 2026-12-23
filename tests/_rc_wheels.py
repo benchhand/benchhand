@@ -8,6 +8,8 @@ wheel, and the subprocess helpers that drive it from outside this checkout.
 With BENCHHAND_RC_DIST set to a directory of release wheels, `install_wheels` installs those: the candidate workflow
 runs the acceptance tests against the wheels it is about to publish. Without it the wheels are built from this
 checkout. Either way every workspace wheel is installed by path, so no package of that name can come from an index.
+A release's ``benchhand-flatmat`` wheel, the sheet-flatmat provider, isn't a workspace wheel and isn't installed: the
+host builds that provider's own environment from its lock, so flatmat and OCP stay out of the host's.
 """
 
 from __future__ import annotations
@@ -73,10 +75,16 @@ def install_wheels(root: Path) -> Path:
     dist = Path(given) if given else root / "dist"
     if not given:
         ok(root, UV, "build", "--all-packages", "--wheel", "--quiet", "--out-dir", dist, ROOT)
-    wheels = sorted(dist.glob("*.whl"))
-    missing = workspace_distributions() - {wheel.name.split("-")[0] for wheel in wheels}
+    host = host_wheels(dist)
+    missing = workspace_distributions() - {wheel.name.split("-")[0] for wheel in host}
     assert not missing, f"{dist} has no wheel for workspace distribution(s) {sorted(missing)}"
     venv = root / "venv"
     ok(root, UV, "venv", "--quiet", "--python", sys.executable, venv)
-    ok(root, UV, "pip", "install", "--quiet", "--python", venv / "bin" / "python", *wheels)
+    ok(root, UV, "pip", "install", "--quiet", "--python", venv / "bin" / "python", *host)
     return venv
+
+
+def host_wheels(dist: Path) -> list[Path]:
+    """The wheels of ``dist`` the host installs: one of each workspace distribution, and no provider's own."""
+    names = workspace_distributions()
+    return [wheel for wheel in sorted(dist.glob("*.whl")) if wheel.name.split("-")[0] in names]
