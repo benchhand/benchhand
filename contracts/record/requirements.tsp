@@ -8,6 +8,39 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/record/requirements/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "2.0.0",
+      note: """
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `record/requirements.schema.json` moves from 1.2.0 to 2.0.0.
+        """,
+    },
+    #{
+      version: "1.2.0",
+      note: """
+        `record/requirements.schema.json` 1.2.0 declares `x-dimension` on its one quantity property, an assumption's `bounds`, which takes `any`: the assumption is free text (spec 005, FR-053; lead decision 005-Q3). This is the one exception of FR-060 to FR-046: the Python validator gives `record.unit_dimension_mismatch` for a listed unit of the wrong dimension, and the generated TypeScript validators accept it (FR-086). The validator keyword lands with bead `bhn-gi0j`. Migration note: none, apart from a quantity whose unit has the wrong dimension for its field.
+        
+        The compatibility boundary of the dimension rule (spec 005, FR-060 and FR-086). A record that validated before `x-dimension` still validates, except a quantity whose listed unit has the wrong dimension for its field, which gives exactly one `record.unit_dimension_mismatch` from the Python validator. That is the one exception to FR-046 and the reason every contract that gains `x-dimension` takes a minor bump and not a patch. The breaking-change check can't see the keyword, so it reports nothing for it. The generated TypeScript validators treat `x-dimension` as an annotation and accept such a quantity, so the Python validator is the authority for the rule. `tests/test_record_model_compatibility.py` holds the whole-change check against the last main commit before spec 005: every pre-change fixture and record document validates, and a wrong-dimension unit gives the one finding.
+        
+        `tests/test_quantity_contract.py` holds the sweep: every quantity property of these ten contracts declares `x-dimension`, the keyword sits nowhere else, each value is a listed dimension, a list of them or `any`, and the 34 unit-suffixed field names of the record contracts keep their shape and take none (SC-013, FR-058).
+        """,
+    },
+    #{
+      version: "1.1.1",
+      note: """
+        The record folder rename from `hw/` to `design/` (spec 003, FR-001) changed the descriptions, summaries and `@@example` values that named `hw/`, in every other contract that did. Each of these files raised its patch version once: `common/finding`, `env/setup`, `envelope/envelope`, `flow/activation`, `flow/migration`, `flow/view`, `provider/protocol`, `tool/audit`, `tool/provenance`, and under `record/` the `assembly`, `bom-row`, `bundle-manifest`, `decision`, `drawing`, `evidence-assessment`, `interfaces`, `manufacturing-capabilities`, `manufacturing-check-result`, `manufacturing-evidence`, `manufacturing-findings`, `manufacturing-guideline`, `manufacturing-materials`, `manufacturing-selection`, `part`, `policy`, `product`, `requirements`, `trial` and `verification-row` contracts. No accepted instance changed. The generated Python models take their class names from the summaries, so `BenchhandProductRecordHwProductYaml` is now `BenchhandProductRecordDesignProductYaml`, and the same holds for every record document model. An example that shows a prototype value keeps `hw/`. These are a sealed bundle or a producer bundle in a prototype project (`decision`, `evidence-assessment` and `manufacturing-findings`), and the descriptions that name a legacy `hw/` path (`bundle-manifest`, `manufacturing-findings` and `trial`). A sealed path in a description moved to `.benchhand/sealed/` (`evidence-assessment`, `manufacturing-check-result` and `envelope`). Migration note: none for instances. Code that imports a generated record model by its class name takes the new name.
+        """,
+    },
+    #{
+      version: "1.1.0",
+      note: """
+        `record/requirements.schema.json` 1.1.0 adds `verification.trial` to a requirement (spec 001, FR-073; [the flow contract delta](../../../flow-hybrid-delta.md)). It is optional, and it names the commitment that a passing trial of the requirement must come before. The new union `trial_due` is `freeze` or `issue`. An absent `trial` means that no trial is due, and method `T` alone doesn't make one due. The engine reads which trials are due from a version's sealed requirements, never from the live file. The breaking-change check against `main` reports nothing, because the new property is optional. The change is additive, so it raises the minor version. Migration note: none. A requirements record without the field keeps its bytes and validates.
+        """,
+    }
+  ]
+)
 namespace Records.Requirements;
 
 /** Requirements, preferences, assumptions and open questions, kept apart: a mandatory requirement is never downgraded into a preference or an assumption to pass, and an unknown with a filled-in reason is still unknown. Record version 2 carries all four lists; preferences, assumptions and open_questions may be empty. */

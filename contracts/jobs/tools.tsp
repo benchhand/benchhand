@@ -18,6 +18,26 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/jobs/tools/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `jobs/tools.schema.json` (version `0.2.0`) is provisional. It holds the inputs and payloads of the four `jobs.*` tools, and their descriptors (spec 004, FR-046 and FR-047). Each tool has its own input model, which carries its own `x-tool` and `x-tool-payload` (analyze T4):
+        
+        - The root, `JobIdInput`, holds `job_id`, the `JobId` of `jobs/job`. `JobStatusInput`, `JobResultInput` and `JobCancelInput` spread it.
+        - `JobStartInput` holds `kind`, a `JobKind`, and `arguments`, a JSON object. Its optional `idempotency_key` is an `IdempotencyKey`, so the schema refuses a key outside that pattern (FR-026).
+        - `JobResult` is the payload of `jobs.result`. It holds the `job`, a `JobHandle`, and the kept, finalised `result`.
+        - `jobs.status` and `jobs.cancel` name `JobHandle` as their payload. `jobs.start` names `NoPayload`, because its handle travels in the envelope's `job` field.
+        
+        The descriptors take the values of [spec 004's data model](../../../../../specs/004-jobs/data-model.md#tool-descriptors). `jobs.start` is phase 4, with the first registered job kind, and sits behind the `jobs-start` feature flag, off by default (spec 014, FR-035). The other three tools are phase 3 and carry no flag (critique C10, lead decision LD2). Spec 004 declares the descriptors, and spec 011 owns their model. Spec 24 registers the tools, and until then each body is a stub. Migration note: none, because the contract is new.
+        
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `jobs/tools.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Jobs.Tools;
 
 const jobsStartTool: Tool.Descriptor.ToolDescriptor = #{

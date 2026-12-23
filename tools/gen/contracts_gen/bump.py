@@ -5,8 +5,8 @@
 """Version-bump gate: each published contract against its version at the base branch (bhn-3muc.3).
 
 It fails when a contract's content changed but its ``x-version`` did not, when the bump is lower than the
-change needs, when a bump has no history sentence in docs/contract/versioning.md or a page under
-docs/contract/versions/ (a contract's page, or a note of its own), and when the version went down. The change is classified by :mod:`contracts_gen.breaking`, which holds the one classifier:
+change needs, when a bump has no entry in the ``x-history`` of the contract's namespace (``versions``), and when
+the version went down. The change is classified by :mod:`contracts_gen.breaking`, which holds the one classifier:
 
 - a change that the classifier proves equivalent (a description, the order of a ``required`` list, an
   equivalent ``$ref`` alias) needs a patch bump;
@@ -14,7 +14,7 @@ docs/contract/versions/ (a contract's page, or a note of its own), and when the 
 - a breaking change needs a major bump from 1.0, and a minor bump while the contract is at 0.x
   (semver §4; ADR-0026, cut 13).
 
-A contract that is not on the base is new, and needs a history sentence only. A contract that is on the base
+A contract that is not on the base is new, and needs a history entry only. A contract that is on the base
 and gone from the working tree is a removal: it fails when its version is released, so renaming a released
 contract fails too (a removal plus an addition). A contract edited in place at
 a version that no release tag contains is allowed: that version is still unreleased (``ReleasedVersions``).
@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Mapping, Sequence
 from enum import IntEnum
 from pathlib import Path
 from typing import Any
@@ -41,8 +42,6 @@ from .sources import SCHEMA_SUFFIX, SCHEMAS_OUT, ContractSourceError, load_contr
 
 RELEASE_TAG_GLOBS = ("v*", "rc/v*")
 """The tags whose contracts count as released: releases and release candidates."""
-VERSIONING_DOC = "docs/contract/versioning.md"
-VERSIONS_DIR = "docs/contract/versions"
 DEFAULT_BASE_BRANCH = "main"
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
@@ -115,19 +114,13 @@ class ReleasedVersions:
         return json.loads(text).get("x-version") if text else None
 
 
-def has_history(doc: str, rel_path: str, version: str) -> bool:
-    """Whether a paragraph of the versioning doc names the contract and the version. The contract is its
-    path with or without ``.schema.json``, so ``config/benchhand`` counts."""
-    stem = re.compile(rf"(?<![\w/.-]){re.escape(rel_path.removesuffix(SCHEMA_SUFFIX))}(?![\w-])")
-    number = re.compile(rf"(?<![\d.]){re.escape(version)}(?!\.?\d)")
-    return any(stem.search(p) and number.search(p) for p in re.split(r"\n\s*\n", doc))
+History = Mapping[str, Sequence[str]]
+"""The versions of each contract's ``x-history``, keyed by its path (``normalise.Source.history``)."""
 
 
-def history_text(repo_root: Path) -> str:
-    """The versioning doc and every page under docs/contract/versions/, as one text of paragraphs."""
-    versions = repo_root / VERSIONS_DIR
-    pages = [repo_root / VERSIONING_DOC, *(sorted(versions.rglob("*.md")) if versions.is_dir() else [])]
-    return "\n\n".join(page.read_text(encoding="utf-8") for page in pages)
+def has_history(history: History, rel_path: str, version: str) -> bool:
+    """Whether the contract's ``x-history`` has an entry for ``version``."""
+    return version in history.get(rel_path, ())
 
 
 def default_base(repo_root: Path) -> str:
@@ -140,10 +133,10 @@ def default_base(repo_root: Path) -> str:
     return base
 
 
-def check_bumps(repo_root: Path, base: str) -> list[str]:
-    """The problems of the published contracts in the working tree against ``base``, one line each. The
-    comparison point is the merge base of ``base`` and HEAD, so a branch that is behind isn't blamed for
-    what the base gained."""
+def check_bumps(repo_root: Path, base: str, history: History) -> list[str]:
+    """The problems of the published contracts in the working tree against ``base``, one line each, with the
+    contracts' ``history``. The comparison point is the merge base of ``base`` and HEAD, so a branch that is
+    behind isn't blamed for what the base gained."""
     point = git_output(repo_root, "merge-base", base, "HEAD").strip()
     old = contracts_at(repo_root, point)
     try:
@@ -151,7 +144,6 @@ def check_bumps(repo_root: Path, base: str) -> list[str]:
     except ContractSourceError as error:
         raise BumpGateError(f"can't read the contracts to compare with {base}: {error}") from error
     reports = {report.rel_path: report for report in compare_contracts(old, new)}
-    doc = history_text(repo_root)
     released = ReleasedVersions(repo_root)
     problems = [
         problem
@@ -160,10 +152,10 @@ def check_bumps(repo_root: Path, base: str) -> list[str]:
     ]
     for rel_path, schema in sorted(new.items()):
         if rel_path not in old:
-            problems += _history_problem(doc, rel_path, schema.get("x-version"))
+            problems += _history_problem(history, rel_path, schema.get("x-version"))
         else:
             problems += _bump_problems(
-                rel_path, old[rel_path], schema, reports[rel_path], (doc, released, base)
+                rel_path, old[rel_path], schema, reports[rel_path], (history, released, base)
             )
     return problems
 
@@ -183,9 +175,9 @@ def _bump_problems(
     old: dict[str, Any],
     new: dict[str, Any],
     report: ContractReport,
-    context: tuple[str, ReleasedVersions, str],
+    context: tuple[History, ReleasedVersions, str],
 ) -> list[str]:
-    doc, released, base = context
+    history, released, base = context
     changed = not same_json({**old, "x-version": None}, {**new, "x-version": None})
     old_text, new_text = str(old.get("x-version")), str(new.get("x-version"))
     old_version, new_version = parse_version(old_text), parse_version(new_text)
@@ -210,7 +202,7 @@ def _bump_problems(
             f"{_describe(report)} change needs at least a {required.name.lower()} bump, "
             f"to {lowest_version(old_version, required)}"
         )
-    return problems + _history_problem(doc, rel_path, new_text)
+    return problems + _history_problem(history, rel_path, new_text)
 
 
 def _describe(report: ContractReport) -> str:
@@ -219,11 +211,10 @@ def _describe(report: ContractReport) -> str:
     return "equivalent" if report.equivalent else "additive"
 
 
-def _history_problem(doc: str, rel_path: str, version: str | None) -> list[str]:
-    if version and has_history(doc, rel_path, version):
+def _history_problem(history: History, rel_path: str, version: str | None) -> list[str]:
+    if version and has_history(history, rel_path, version):
         return []
     return [
-        f"{rel_path}: x-version {version} has no history sentence in {VERSIONING_DOC} or {VERSIONS_DIR}/; add a "
-        f"note, {VERSIONS_DIR}/{rel_path.removesuffix(SCHEMA_SUFFIX)}/<slug>.md, that names "
-        f"`{rel_path.removesuffix(SCHEMA_SUFFIX)}` and `{version}`"
+        f'{rel_path}: x-version {version} has no x-history entry; add #{{ version: "{version}", note: ... }} '
+        f"first in the x-history of the namespace in contracts/{rel_path.removesuffix(SCHEMA_SUFFIX)}.tsp"
     ]

@@ -741,7 +741,7 @@ tasks:
 
   # Fail on unformatted TypeSpec, a schema that fails meta-validation or lint, generated files that differ
   # from a fresh run, a breaking change without a major bump, and a changed contract without the x-version
-  # bump and history sentence that it needs (`contracts_gen bump`, against the base branch).
+  # bump and x-history entry that it needs (`contracts_gen bump`, against the base branch).
   contracts-check:
     desc: Fail on any contract error, generated drift, breaking change or missing version bump.
     cmds:

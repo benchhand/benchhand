@@ -19,6 +19,37 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/flow/guide/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.4.0",
+      note: """
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `flow/guide.schema.json` moves from 0.3.1 to 0.4.0.
+        """,
+    },
+    #{
+      version: "0.3.1",
+      note: """
+        `flow/guide.schema.json` 0.3.1 changes descriptions only (bead `bhn-tu5g8`, fix round 1), with no shape change. The `flowGuideTool` description and the payload's `stage` and `tools` now say what each means for live guidance and for reference guidance: `stage` is the project's current stage, or the stage asked for when `reference` is true, and `tools` are those relevant now, or those the stage's fragment lists. `unit`, on the request and the payload, is validated against the record and echoed; for reference guidance it narrows nothing, because the steps and tools depend only on the stage and the role. No accepted instance changed, so only the patch version goes up. Migration note: none.
+        """,
+    },
+    #{
+      version: "0.3.0",
+      note: """
+        `flow/guide.schema.json` 0.3.0 adds an optional `stage` to `GuideRequest` and an optional `reference` to `GuideProjectPayload` (spec 008, FR-014; bead `bhn-tu5g8`, the producer of spec 014 T015's `guide://stage/<stage>`). `stage` is a `record/common` `stage`. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the goal, the role's steps and the tools its fragment lists, with `reference` set to `true`, an empty `open_gates` and no next actions. The current stage gets the live guide, and `reference` is absent. Both additions are optional, so the minor version goes up. Migration note: none, because a call without `stage` gets the same result as before.
+        """,
+    },
+    #{
+      version: "0.2.0",
+      note: """
+        `flow/guide.schema.json` (version `0.2.0`) is provisional. Its root, `GuideRequest`, holds the arguments of `flow.guide` (spec 008, FR-015 and FR-016; lead decision 001-Q2 / 008-Q1). `role` is an agent profile such as `cad-part-designer`, and `unit` is one item of the record, such as a part number. Both are optional and non-empty, and the object is closed. `role` holds no pattern, because the flow's role names are data in `flow.yaml`, and a copy of the `FlowGuides` key pattern would be a second source. The service refuses a role that the flow doesn't name and a unit that the record doesn't hold. `GuideTool` is one tool of the guide payload: `tool`, `tool/descriptor`'s `ToolName`, and `note`, the non-empty note from `guides/tools.md` (FR-032). `GuidePayload`, the payload of `flow.guide`, is a `oneOf` of two closed objects (lead decision bhn-c1dt). `GuideProjectPayload` is the guide with a project open. It holds `stage`, `goal`, `role`, `fragment`, `steps`, `tools`, `open_gates` and an optional `unit`. `stage` is a `record/common` `stage`. `fragment` is `flow/flow`'s `FlowGuideFragment`. `open_gates` is a list of `flow/gate-state`'s `GateState`. `goal`, `role`, `steps` and `unit` are non-empty. `GuideNoProjectPayload` is the guide with no open project (FR-020). It holds `goal`, `role`, `fragment`, `steps` and `tools`. It has no `stage`, `unit` or `open_gates`. Both variants refer to `FlowGuideFragment` by `$ref`. `GuideProjectPayload` refers to `GateState` the same way. Neither variant redefines them. 0.1.0 changed in place, because no release holds it. Spec 008 owns the contract. Migration note: none, because the contract is new.
+        
+        `flow/guide.schema.json` 0.2.0 adds the `flowGuideTool` descriptor on its root, as the `x-tool` extension, with `x-tool-payload` naming `GuidePayload` (spec 008, B7; data-model.md, "The two tool descriptors"; spec 011, research R2). The values are spec 001 FR-052's: access `read`, stage-gate class `none`, mode `sync`, no key field, phase 3, no flag, and read-only, not destructive, idempotent, closed-world annotations. The description drops "Needs a valid record", because the guide answers without an open project (FR-020; lead decision 001-Q2 / 008-Q1). The generator lifts both extensions into `registry.json`, so the published schema changes only in its version, and the breaking-change check finds no breaking change: `x-*` keywords are annotations. The registry gains the tool, an additive change, so the minor version goes up. A placeholder body satisfies the registry's body check (spec 011, FR-070) but is never listed or dispatched: no surface offers `flow.guide`, and a call to it is refused as an unknown tool until its body binding (bead `bhn-itwi`) lands. Migration note: none, because the shape didn't change.
+        """,
+    }
+  ]
+)
 namespace Flow.Guide;
 
 const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{

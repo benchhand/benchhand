@@ -24,6 +24,23 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/tool/descriptor/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.4.0",
+      note: """
+        `tool/descriptor.schema.json` (version `0.4.0`) is provisional. It is what each benchhand tool declares about itself: name, access, stage-gate class, execution mode and MCP annotations. The spec that owns a tool writes its descriptor as a TypeSpec `const` on the tool's input model, as the `x-tool` extension, beside `x-tool-payload`, which names the payload contract (spec 011, research R2). `NoArguments` and `NoPayload` are the closed empty objects for a tool without arguments or without a payload of its own. Version `0.2.0` adds the optional `cli_command`, the command line of an admin tool whose form isn't `benchhand` followed by the words of its name (bead `bhn-mol-rk7c.11`). It must start with `benchhand` and a space, followed by a word. A word in angle brackets is one that the user fills in. `provider/cli`'s `providerCliAdmin` sets it to `benchhand <provider> <admin-cmd>`, the mount's form for an admin entry (spec 010, FR-051), so `registry.json` carries it. The chain's admin refusal on `mcp` and `debug` names that command. For an admin tool without `cli_command`, it names `benchhand` followed by the words of the tool's name (spec 011, FR-064). The change is minor, because the field is optional. Migration note: none, because a `0.1.0` descriptor is still valid. Version `0.4.0` adds the optional `v8_layout`, true on a tool whose body works on the v8 project layout (design-v8.7 §§1, 14, M1.7; bead `bhn-yxm1r.7`). `benchhand mcp` binds only a v8 project, so it lists and dispatches only those tools, and a call to any other non-admin tool there is `chain.dispatch.unknown_tool`. `project.open`, `flow.guide`, `record.read`, `env.doctor`, `sdk.describe` and `result.retrieve` set it. The change is minor, because the field is optional. Migration note: none; a descriptor without it is a tool the server hides.
+        """,
+    },
+    #{
+      version: "0.3.0",
+      note: """
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `tool/descriptor.schema.json` moves from 0.2.0 to 0.3.0.
+        """,
+    }
+  ]
+)
 namespace Tool.Descriptor;
 
 /** Provisional: what a benchhand tool declares about itself. Every MCP tool and every admin command has exactly one. The descriptor sits on the tool's input model as the x-tool extension, beside x-tool-payload, which names the payload contract; the generator lifts both into the tool registry. annotations are the MCP hints, and must agree with access: a read tool is read-only, not destructive and idempotent, and a write tool is not read-only */

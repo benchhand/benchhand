@@ -18,6 +18,19 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/envelope/retrieve/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `envelope/retrieve.schema.json` (version `0.2.0`) is provisional. Its root, `RetrieveRequest`, holds the arguments of `result.retrieve`: `handle`, `envelope/envelope`'s `RetrieveHandle`, in a closed object (spec 008, FR-039). The root carries the `resultRetrieveTool` descriptor: `read`, stage-gate class `none`, `sync`, phase 3, read-only, not destructive, idempotent and closed world, with the values of spec 011's FR-058 and the title, description and annotations of spec 008. Its payload is `RetrievedPart`, the next part of a saved result. It holds `tool`, a `tool/descriptor` `ToolName`, `whole_status`, the envelope's `EnvelopeStatus`, the optional `whole_verdict`, the envelope's `Verdict`, and `part`, an integer of at least 2, since the part the original call showed is 1. A conditional keeps `whole_verdict` to a whole result whose status is `ok`, as the envelope does for `verdict`. A second conditional keeps `reason` to a whole result whose status is `refused` (data-model.md, "Retrieve request and retrieved part"). A `not` refuses a part that carries both `payload` and `metadata_continues`, because the payload slices start only in the part that ends the metadata (FR-054). The optional `payload` is the next slice of the saved payload, which validates against the original tool's payload contract. The optional `lossy` and `metadata_continues` can only be `true` (FR-049, FR-054). The optional `guidance`, `reason`, `next_actions`, `artifacts` and `stamp` are the saved whole's metadata in the leading parts after a fallback (FR-053, FR-054). `next_actions` holds the envelope's `EnvelopeNextAction` items, `artifacts` holds `provider/protocol`'s `Artifact` items, and `stamp` is `tool/provenance`'s `ProvenanceStamp`. None is redefined. No body is bound to the tool yet. The wiring binds a placeholder, so the registry neither lists nor runs `result.retrieve` until spec 008 binds its body. Spec 008 owns the contract. Migration note: none, because the contract is new.
+        
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `envelope/retrieve.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Envelope.Retrieve;
 
 const resultRetrieveTool: Tool.Descriptor.ToolDescriptor = #{

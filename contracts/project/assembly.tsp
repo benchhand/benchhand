@@ -14,6 +14,17 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/project/assembly/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `project/assembly.schema.json` (version `0.1.0`) is provisional and new. Its root, `AssemblyFile`, is `assembly.toml` or `assembly/<sub>.toml` (design-v8.3 §2; bead `bhn-yxm1r.3`): keyed tables `subassembly` (`title`, `parent`, `role`), `occurrence` (`pn` or `sub`, never both, `parent`, `at`, `rot`, `role` of `product`, `kit`, `context` or `tooling`), `joint` (`type`, `parent`, `child`, `axis`, `origin`, `nominal` and `range`, each required) and `kit` (`pn`, `qty`, `note`). A duplicate id and a cycle are the loader's refusals (M1.4). ADR-0021's `[[operation]]` arrives in M4.8, so this version refuses it. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Project.Assembly;
 
 /** Provisional: one assembly file, assembly.toml or assembly/<sub>.toml. Every table is keyed by its entity's id, so an edit touches one table. The object is closed (design-v8.3 §2) */

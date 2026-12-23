@@ -14,6 +14,17 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/process/check-result/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `process/check-result.schema.json` (version `0.1.0`) is provisional and new. Its root, `CheckResult`, is one check's result on one subject, the shape every check returns, a process plugin's included (design-v8.3 §§2 Check results and 6; bead `bhn-yxm1r.3`): `milestone` (`save`, `build` or `release`), `check`, `subject`, `status` (`pass`, `fail`, `warn`, `unknown` or `not_applicable`) and `message` are required, and `basis` (`machine`, `calibrated` or `generic`), `reason` (a finding code), `measured` (`{quantity, value, unit}`) and `report` are optional. `not_applicable` needs a `reason`. Matching results against the expected pairs is the build's (M3.2). Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Process.CheckResult;
 
 /** Provisional: one check's result on one subject. not_applicable needs a reason. The object is closed (design-v8.3 §2 Check results) */

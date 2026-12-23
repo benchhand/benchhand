@@ -13,10 +13,13 @@ from pathlib import Path
 
 from .breaking import GitError, check_against, last_release_tag
 from .bump import BumpGateError, check_bumps, default_base
+from .emit import TypeSpecError, read_source
 from .fixture_scopes import write_fixture_scopes
 from .generate import drift, generate
+from .history import HistoryError
 from .lint import unexpected
-from .sources import REPO_ROOT
+from .normalise import NormaliseError
+from .sources import CONTRACTS_DIR, REPO_ROOT
 
 
 def _generate(_args: argparse.Namespace) -> int:
@@ -60,16 +63,18 @@ def _breaking(args: argparse.Namespace) -> int:
 def _bump(args: argparse.Namespace) -> int:
     try:
         base = args.base or default_base(REPO_ROOT)
-        problems = check_bumps(REPO_ROOT, base)
-    except (BumpGateError, GitError) as error:
+        source = read_source(REPO_ROOT / CONTRACTS_DIR)
+        history = {
+            rel_path: [entry.version for entry in entries] for rel_path, entries in source.history.items()
+        }
+        problems = check_bumps(REPO_ROOT, base, history)
+    except (BumpGateError, GitError, TypeSpecError, NormaliseError, HistoryError) as error:
         print(f"contracts: version-bump gate can't run: {error}", file=sys.stderr)
         return 1
     for problem in problems:
         print(f"contracts: {problem}", file=sys.stderr)
     if not problems:
-        print(
-            f"contracts: every changed contract has the version bump and history sentence it needs ({base})"
-        )
+        print(f"contracts: every changed contract has the version bump and x-history entry it needs ({base})")
     return 1 if problems else 0
 
 
@@ -106,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     breaking.add_argument("--base", help="git revision to compare with (default: the last v* tag)")
     breaking.set_defaults(run=_breaking)
     bump = commands.add_parser(
-        "bump", help="fail on a changed contract without the x-version bump and history sentence it needs"
+        "bump", help="fail on a changed contract without the x-version bump and x-history entry it needs"
     )
     bump.add_argument(
         "--base", help="git revision to compare with (default: origin/$GITHUB_BASE_REF or origin/main)"

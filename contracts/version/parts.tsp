@@ -10,6 +10,31 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/version/parts/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.3.0",
+      note: """
+        `version/parts.schema.json` (version `0.3.0`) is provisional. Its root, `VersionPartsInput`, is the arguments of `version.parts`: an optional `version` and an optional `pn`, and no other key (spec 003, FR-054). Its `$defs` hold the payload, `VersionPartsPayload`, which requires `version`, `path`, `manifest_sha256` and `parts`, with `build_digest` and `assembly_outputs` optional. `path` is a sealed version folder, `.benchhand/sealed/versions/<V>`, or a prototype version's `hw/versions/<V>`, which `version.parts` reads where it lies with the `record-migration` flag on (FR-005, FR-050). An `if` requires `build_digest` for a sealed folder and refuses it for a prototype one, whose manifest names none. Each part requires `pn` and `outputs`, with `rev` and `source_sha256` optional. Each output, in a part's `outputs` or in `assembly_outputs`, requires three fields:
+        
+        - `path`, under `build/` within the version folder, with no `..` and no NUL
+        - `sha256`, the output's sha256 in the version's `manifest.json`
+        - `present`, false when the storage choice keeps the bytes out of the clone
+        
+        That `assembly_outputs` is absent exactly when the call gave a `pn`, and that a prototype version's parts have empty `outputs`, are tool rules, not schema rules. The contract goes to `1.0.0` when spec 24 registers the tool in phase 3. Spec 003 owns it. Migration note: none, because no message of this shape existed before.
+        
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `version/parts.schema.json` moves from 0.2.0 to 0.3.0.
+        """,
+    },
+    #{
+      version: "0.2.0",
+      note: """
+        `version/parts.schema.json` 0.2.0 adds the `VersionPartsTool` descriptor on its root, as the `x-tool` extension, with `x-tool-payload` naming `VersionPartsPayload` (spec 003, FR-050 and B10; spec 011, research R2). The values are data-model.md's: access `read`, stage-gate class `none`, mode `sync`, no key field, phase 3, no flag, and read-only annotations. The generator lifts both extensions into `registry.json`, so the published schema changes only in its description, and the breaking-change check finds no breaking change: `x-*` keywords are annotations. The registry gains the tool, an additive change, so the minor version goes up. The validation step now checks each `version.parts` payload against the bundled output schema, which holds the published `if`, `then`, `else` and `not` rules that the generated Python model drops. A payload the schema refuses is withheld: the result is an error with a `chain.validation.result_invalid` finding. The descriptor is in the generated registry, and a placeholder body satisfies the registry's body check (spec 011, FR-070) but is never listed or dispatched: no surface offers `version.parts`, and a call to it is refused as an unknown tool. The contract's `1.0.0` comes with the tool's public registration once the tool is implemented, not with this generated registry entry. Migration note: none, because the shape didn't change.
+        """,
+    }
+  ]
+)
 namespace Version.Parts;
 
 const VersionPartsTool: Tool.Descriptor.ToolDescriptor = #{

@@ -29,7 +29,9 @@ from contracts_gen.docs import type_expr, write_docs
 from contracts_gen.emit import TSP, TypeSpecError, read_source, write_published_schemas
 from contracts_gen.examples import ExampleError, contract_registry, write_examples
 from contracts_gen.generate import compare, drift, generate, generate_from_schemas, publish
+from contracts_gen.history import HistoryEntry, HistoryError, check_history
 from contracts_gen.indexes import IndexSourceError, write_indexes
+from contracts_gen.normalise import Source
 from contracts_gen.python_models import PythonGenerationError, write_python
 from contracts_gen.sources import (
     CONTRACTS_DIR,
@@ -45,7 +47,7 @@ from contracts_gen.sources import (
     write_class_named,
 )
 from contracts_gen.typescript import write_typescript
-from contracts_gen.versions import render_versions_index
+from contracts_gen.versions import render_history_page, render_versions_index
 from pydantic import RootModel
 
 NODE_READY = (
@@ -97,6 +99,7 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/{SYNTHETIC_DIR}/widget/")
+@extension("x-history", #[#{{ version: "1.0.0", note: "The first version." }}])
 namespace GeneratorTest.Widget;
 
 /** A widget. */
@@ -159,32 +162,111 @@ def test_load_contracts_discovers_every_schema_file(schemas_dir: Path) -> None:
     } <= set(rel_paths)
 
 
-def test_the_versions_index_lists_each_contract_with_its_page_and_notes(
+def test_the_versions_index_lists_each_contract_with_its_history_page_and_each_removed_contract(
     schemas_dir: Path, tmp_path: Path
 ) -> None:
-    # bhn-3y56y: the history is a page per contract plus a note per change; the index is generated from both
-    versions = tmp_path / "versions"
-    (versions / SYNTHETIC_DIR / "widget").mkdir(parents=True)
-    (versions / SYNTHETIC_DIR / "widget.md").write_text("# `generator-test/widget` version history\n")
-    (versions / SYNTHETIC_DIR / "widget" / "colour.md").write_text(
-        "# `generator-test/widget` 0.1.0: colour\n"
-    )
-    (versions / "config").mkdir()
-    (versions / "config" / "trust.md").write_text("# `config/trust` version history\n")
+    # bhn-nmbtp: the history is the contract's x-history; a removed contract keeps its hand-written page
+    removed = tmp_path / "versions"
+    (removed / "config").mkdir(parents=True)
+    (removed / "config" / "trust.md").write_text("# `config/trust` version history\n")
+    history = {f"{SYNTHETIC_DIR}/widget.schema.json": (HistoryEntry("1.0.0", "The first version."),)}
     rows = {
         line.split(" | ")[0].removeprefix("| "): line
-        for line in render_versions_index(load_contracts(schemas_dir), versions).splitlines()
+        for line in render_versions_index(load_contracts(schemas_dir), history, removed).splitlines()
         if line.startswith("| `")
     }
     assert rows[f"`{SYNTHETIC_DIR}/widget`"] == (
-        f"| `{SYNTHETIC_DIR}/widget` | `1.0.0` | [{SYNTHETIC_DIR}/widget](../versions/{SYNTHETIC_DIR}/widget.md)"
-        f" | [colour](../versions/{SYNTHETIC_DIR}/widget/colour.md) |"
+        f"| `{SYNTHETIC_DIR}/widget` | `1.0.0` | [{SYNTHETIC_DIR}/widget](versions/{SYNTHETIC_DIR}/widget.md) |"
     )
     assert (
         rows["`config/trust`"]
-        == "| `config/trust` | not published | [config/trust](../versions/config/trust.md) | none |"
+        == "| `config/trust` | not published | [config/trust](../versions/config/trust.md) |"
     )
-    assert rows["`cel/bundle`"].endswith("| none | none |")
+    assert rows["`cel/bundle`"] == f"| `cel/bundle` | `{_published_version('cel/bundle')}` | none |"
+
+
+def _published_version(name: str) -> str:
+    return json.loads((REPO_ROOT / SCHEMAS_OUT / f"{name}.schema.json").read_text())["x-version"]
+
+
+def test_a_history_page_lists_the_entries_newest_first_under_their_versions() -> None:
+    page = render_history_page(
+        "record/widget",
+        (HistoryEntry("1.1.0", "Adds `colour`.\n\nMigration note: none."), HistoryEntry("1.0.0", "First.")),
+    )
+    assert page.split("\n")[4:] == [
+        "## 1.1.0",
+        "",
+        "Adds `colour`.",
+        "",
+        "Migration note: none.",
+        "",
+        "## 1.0.0",
+        "",
+        "First.",
+        "",
+    ]
+
+
+def _namespace(history: Any) -> dict[str, Any]:
+    return {"baseUri": "https://benchhand.dev/contracts/demo/widget/", "extensions": {"x-history": history}}
+
+
+def test_the_source_takes_x_history_off_the_namespace_keyed_by_the_contract() -> None:
+    source = Source.from_json(
+        {
+            "declarations": [],
+            "namespaces": [
+                _namespace([{"version": "1.1.0", "note": "B"}, {"version": "1.0.0", "note": "A"}])
+            ],
+        }
+    )
+    assert source.history == {
+        "demo/widget.schema.json": (HistoryEntry("1.1.0", "B"), HistoryEntry("1.0.0", "A"))
+    }
+
+
+@pytest.mark.parametrize(
+    ("history", "message"),
+    [
+        ([], "must list at least one entry"),
+        ([{"version": "1.0", "note": "A"}], "'1.0' is not MAJOR.MINOR.PATCH"),
+        ([{"version": "01.0.0", "note": "A"}], "is not MAJOR.MINOR.PATCH"),
+        ([{"version": "1.0.0", "note": " "}], "a nonempty note"),
+        ([{"version": "1.0.0", "note": "A", "bead": "x"}], "an entry is #{ version, note }"),
+        ([{"version": "1.0.0", "note": "A"}, {"version": "1.0.0", "note": "B"}], "1.0.0 follows a version"),
+        ([{"version": "1.0.0", "note": "A"}, {"version": "1.1.0", "note": "B"}], "newest first"),
+    ],
+    ids=["empty", "short", "leading-zero", "blank-note", "extra-key", "twice", "oldest-first"],
+)
+def test_an_x_history_that_is_not_versioned_notes_newest_first_is_refused(history: Any, message: str) -> None:
+    with pytest.raises(HistoryError, match=re.escape(message)):
+        Source.from_json({"declarations": [], "namespaces": [_namespace(history)]})
+
+
+@pytest.mark.parametrize(
+    ("history", "message"),
+    [
+        ({}, "demo/widget.schema.json: no x-history on its namespace; add an entry for 1.1.0"),
+        (
+            {"demo/widget.schema.json": (HistoryEntry("1.0.0", "A"),)},
+            "demo/widget.schema.json: the newest x-history entry is 1.0.0, but x-version is 1.1.0",
+        ),
+        (
+            {
+                "demo/widget.schema.json": (HistoryEntry("1.1.0", "A"),),
+                "demo/gone.schema.json": (HistoryEntry("1.0.0", "A"),),
+            },
+            "demo/gone.schema.json: x-history on a namespace that publishes no contract",
+        ),
+    ],
+    ids=["missing", "behind-x-version", "no-contract"],
+)
+def test_a_contract_whose_newest_history_entry_is_not_its_x_version_is_refused(
+    history: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(HistoryError, match=re.escape(message)):
+        check_history({"demo/widget.schema.json": {"x-version": "1.1.0"}}, history)
 
 
 def _write_files(schemas_dir: Path, bodies: dict[str, dict[str, Any]]) -> None:
@@ -455,6 +537,7 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/{SYNTHETIC_DIR}/widget/")
+@extension("x-history", #[#{{ version: "0.1.0", note: "The first version." }}])
 namespace GeneratorTest.Widget;
 
 /** Provisional: a gadget. */

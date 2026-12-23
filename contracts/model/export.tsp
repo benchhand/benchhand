@@ -15,6 +15,19 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/model/export/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `model/export.schema.json` (version `0.2.0`) is provisional. Its root, `ExportInput`, is the arguments of `model.export` (spec 016, FR-030 to FR-033, FR-065): `version`, a `VersionSelector`, the optional `parts` and `formats`, `stl`, `3mf` or both. `VersionSelector` is a `oneOf` of a sealed version label and a `StagedBuildRef`, `{staged: <job id>}`, and `model/inspect` reuses it. It carries the `model.export` descriptor: a write tool, `sync-or-job`, behind the flag `kernel-tools`. Its payload, `ExportPayload`, holds `files`, each with `pn`, `format`, a `path` under `.benchhand/exports/<version>/`, `sha256` and `bytes`, and `checks`, each with `closed`, `outward` and an optional `crack`. Spec 016 owns it. Migration note: none, because no message of this shape existed before.
+        
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `model/export.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Models.Export;
 
 const ModelExportTool: Tool.Descriptor.ToolDescriptor = #{

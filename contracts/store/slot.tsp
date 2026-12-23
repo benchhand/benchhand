@@ -13,6 +13,17 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/store/slot/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `store/slot.schema.json` (version `0.1.0`) is provisional and new. Its root, `SlotRecord`, is the record `.benchhand/recovered/<plan-ulid>/<attempt-ulid>.json` that a write writes before it renames a path into that slot: the path, the plan's kind and direction, the start sha256 and mode, the commit that holds start or `none`, and the time, under the format `benchhand.slot/1` (design-v8.7 §5, Write plans step 2; bead `bhn-gp6tx.3`). Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Store.Slot;
 
 /** Provisional: the record of one slot, written before the rename that fills it. path is the displaced file's path relative to the project folder; plan_kind and direction name the plan and the way it ran; start is the sha256 the plan expected at the path, and start_mode the permission bits the start file had; start_held_by is the commit that holds start at the path, or none when no commit does, as for a one-path write; at is when the record was written, in UTC to the second. A record with no slot folder names only benchhand's own file, from a kill before the rename. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §5, Write plans) */

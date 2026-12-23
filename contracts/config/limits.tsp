@@ -13,6 +13,23 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/config/limits/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.4.0",
+      note: """
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `config/limits.schema.json` moves from 0.3.1 to 0.4.0.
+        """,
+    },
+    #{
+      version: "0.1.0",
+      note: """
+        `config/limits.schema.json` (version `0.1.0`) is provisional. Its root, `LimitList`, is the payload of `config.list`, `config.get` and `config.set`, the admin tools that `benchhand config list|get|set` runs (spec 009, FR-071 to FR-075; ADR-0024). `limits` holds one `LimitReport` per limit, sorted by name, and `get` and `set` give the one they name. A report holds the limit's `name`, `owner`, `value`, `default`, `minimum`, `ceiling`, `unit` and `source`. The units and the sources are the values of the limit registry in `benchhand_core.config.limits`. An `allOf` of conditionals asks a `user` or `project` source for its `file` and refuses a `file` on a `default` or `cli` source. The order `minimum`, `default`, `ceiling` is the registry's rule, not the schema's. The three inputs are `$defs`: `LimitListInput` has no field, `LimitGetInput` has the `name`, and `LimitSetInput` has the `name`, the `value` and the `target`, `user` or `project`. The body checks a value against the entry's range, not this contract. Each input carries its descriptor, `configListTool`, `configGetTool` or `configSetTool`. Migration note: none, because the contract is new. Version `0.3.0` removes `project_may_raise` from `LimitReport`, and `config.set` no longer refuses a project value above the layers below it: precedence is plain (ADR-0026, which replaces ADR-0024 decision 5). The change refuses a report that `0.2.0` required, a breaking change that a 0.x contract announces with a minor version. Migration note: a consumer stops reading `project_may_raise`. Version `0.3.1` changes only the examples, so they name limits that are still settings, in place of the nine that security cut S24 retired: six became fixed constants and the three `rules.*` keys have no replacement. The shape is unchanged. Migration note: none.
+        """,
+    }
+  ]
+)
 namespace Config.Limits;
 
 const configListTool: Tool.Descriptor.ToolDescriptor = #{

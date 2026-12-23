@@ -40,13 +40,28 @@ def _git(repo: Path, *args: str) -> str:
     return result.stdout
 
 
+HISTORY = "history.json"
+"""The test's record of each contract's x-history versions, which the CLI reads from the TypeSpec source."""
+
+
+def _add_history(repo: Path, rel_path: str, version: str) -> None:
+    path = repo / HISTORY
+    history = json.loads(path.read_text()) if path.exists() else {}
+    history.setdefault(rel_path, []).insert(0, version)
+    path.write_text(json.dumps(history))
+
+
+def _check(repo: Path, base: str = "main") -> list[str]:
+    path = repo / HISTORY
+    return check_bumps(repo, base, json.loads(path.read_text()) if path.exists() else {})
+
+
 def _write(repo: Path, schema: dict[str, Any], version: str, history: str = "") -> None:
     path = repo / SCHEMAS_OUT / WIDGET
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"$id": WIDGET_ID, "x-version": version, **schema}))
-    doc = repo / "docs" / "contract" / "versioning.md"
-    doc.parent.mkdir(parents=True, exist_ok=True)
-    doc.write_text(doc.read_text() + history if doc.exists() else "# Versioning\n" + history)
+    if history:
+        _add_history(repo, WIDGET, history)
 
 
 def _commit(repo: Path, message: str) -> None:
@@ -55,7 +70,8 @@ def _commit(repo: Path, message: str) -> None:
 
 
 def _history(version: str) -> str:
-    return f"\n`record/widget.schema.json` {version} changed the widget.\n"
+    """An x-history entry of the widget for ``version``."""
+    return version
 
 
 @pytest.fixture
@@ -71,7 +87,7 @@ def repo(tmp_path: Path) -> Path:
 
 def _problems(repo: Path, schema: dict[str, Any], version: str, history: str = "") -> list[str]:
     _write(repo, schema, version, history)
-    return check_bumps(repo, "main")
+    return _check(repo)
 
 
 def test_a_change_with_an_unchanged_released_version_names_the_contract_and_the_bump(repo: Path) -> None:
@@ -120,39 +136,28 @@ def test_a_bump_that_meets_the_change_passes(repo: Path, schema: dict[str, Any],
     assert _problems(repo, schema, version, _history(version)) == []
 
 
-def test_a_bump_without_a_history_sentence_fails(repo: Path) -> None:
+def test_a_bump_without_an_x_history_entry_fails(repo: Path) -> None:
     [problem] = _problems(repo, ADDITIVE, "1.1.0")
-    assert WIDGET in problem
-    assert "no history sentence" in problem
-    assert "`record/widget` and `1.1.0`" in problem
+    assert problem == (
+        f'{WIDGET}: x-version 1.1.0 has no x-history entry; add #{{ version: "1.1.0", note: ... }} first in the '
+        "x-history of the namespace in contracts/record/widget.tsp"
+    )
 
 
-def test_a_history_sentence_for_another_version_does_not_count(repo: Path) -> None:
+def test_an_x_history_entry_for_another_version_does_not_count(repo: Path) -> None:
     [problem] = _problems(repo, ADDITIVE, "1.1.0", _history("1.2.0"))
-    assert "no history sentence" in problem
+    assert "x-version 1.1.0 has no x-history entry" in problem
 
 
 def test_a_new_contract_needs_only_a_history_sentence(repo: Path) -> None:
     _write(repo, OBJECT, "1.0.0")
     other = repo / SCHEMAS_OUT / "record" / "gadget.schema.json"
     other.write_text(json.dumps({"$id": "https://example.invalid/gadget.schema.json", "x-version": "0.1.0"}))
-    [problem] = check_bumps(repo, "main")
-    assert "record/gadget.schema.json: x-version 0.1.0 has no history sentence" in problem
+    [problem] = _check(repo)
+    assert "record/gadget.schema.json: x-version 0.1.0 has no x-history entry" in problem
 
-    (repo / "docs/contract/versioning.md").write_text("`record/gadget` (version `0.1.0`) is provisional.")
-    assert check_bumps(repo, "main") == []
-
-
-def test_a_note_of_its_own_under_versions_is_the_history_sentence(repo: Path) -> None:
-    # bhn-3y56y: a change adds its history as a file of its own, so two changes to one contract share no line
-    [problem] = _problems(repo, ADDITIVE, "1.1.0")
-    assert "docs/contract/versions/record/widget/<slug>.md" in problem
-    note = repo / "docs/contract/versions/record/widget/color.md"
-    note.parent.mkdir(parents=True)
-    note.write_text("# `record/widget` 1.1.0: color\n\n`record/widget` 1.1.0 adds the optional `color`.\n")
-    assert check_bumps(repo, "main") == []
-    note.write_text("# `record/gadget` 1.1.0: color\n\n`record/gadget` 1.1.0 adds the optional `color`.\n")
-    assert len(check_bumps(repo, "main")) == 1
+    _add_history(repo, "record/gadget.schema.json", "0.1.0")
+    assert _check(repo) == []
 
 
 @pytest.fixture
@@ -200,24 +205,23 @@ def _release(tmp_path: Path, schema: dict[str, Any], version: str, tag: str = "r
 
 
 def _drop_widget(repo: Path, keep: str = "record/gadget.schema.json") -> None:
-    """Remove the widget and leave one other contract, which carries a history sentence."""
+    """Remove the widget and leave one other contract, which carries an x-history entry."""
     (repo / SCHEMAS_OUT / WIDGET).unlink()
     other = repo / SCHEMAS_OUT / keep
     other.write_text(json.dumps({"$id": "https://example.invalid/other.schema.json", "x-version": "0.1.0"}))
-    with (repo / "docs/contract/versioning.md").open("a") as doc:
-        doc.write(f"\n`{keep.removesuffix('.schema.json')}` 0.1.0 is provisional.\n")
+    _add_history(repo, keep, "0.1.0")
 
 
 def test_deleting_a_contract_that_an_rc_tag_released_fails_and_names_it(repo: Path) -> None:
     _drop_widget(repo)
-    [problem] = check_bumps(repo, "main")
+    [problem] = _check(repo)
     assert problem.startswith(f"{WIDGET}: removed since main")
     assert "x-version 1.0.0 is in a release tag" in problem
 
 
 def test_renaming_a_released_contract_fails_as_a_removal(repo: Path) -> None:
     _drop_widget(repo, keep="record/gizmo.schema.json")
-    [problem] = check_bumps(repo, "main")
+    [problem] = _check(repo)
     assert problem.startswith(f"{WIDGET}: removed since main")
 
 
@@ -228,7 +232,7 @@ def test_deleting_a_contract_whose_version_is_unreleased_passes(repo: Path) -> N
     _commit(repo, "unreleased 1.1.0")
     _git(repo, "switch", "-q", "-c", "delete")
     _drop_widget(repo)
-    assert check_bumps(repo, "main") == []
+    assert _check(repo) == []
 
 
 def test_deleting_the_last_contract_is_reported_not_raised_as_a_source_error(repo: Path) -> None:
@@ -236,7 +240,7 @@ def test_deleting_the_last_contract_is_reported_not_raised_as_a_source_error(rep
     with pytest.raises(
         BumpGateError, match=r"can't read the contracts to compare with main: no \*\.schema\.json"
     ):
-        check_bumps(repo, "main")
+        _check(repo)
 
 
 def test_a_json_type_change_that_python_calls_equal_is_a_change(tmp_path: Path) -> None:
@@ -283,8 +287,7 @@ def _write_gadget(repo: Path, schema: dict[str, Any], version: str) -> None:
     path.write_text(
         json.dumps({"$id": "https://example.invalid/gadget.schema.json", "x-version": version, **schema})
     )
-    doc = repo / "docs" / "contract" / "versioning.md"
-    doc.write_text(doc.read_text() + f"\n`record/gadget.schema.json` {version} changed the gadget.\n")
+    _add_history(repo, "record/gadget.schema.json", version)
 
 
 def test_an_alias_to_a_target_in_another_contract_that_also_changed_needs_a_minor_bump(
@@ -381,7 +384,7 @@ def test_an_edit_at_an_unchanged_version_needs_a_visible_release_tag(tmp_path: P
     _git(tmp_path, "switch", "-q", "-c", "feature")
     _write(tmp_path, DESCRIBED, "1.0.0")
     with pytest.raises(BumpGateError, match=r"git fetch --tags"):
-        check_bumps(tmp_path, "main")
+        _check(tmp_path)
 
 
 def test_a_branch_behind_its_base_is_not_blamed_for_what_the_base_gained(repo: Path) -> None:
@@ -389,7 +392,7 @@ def test_a_branch_behind_its_base_is_not_blamed_for_what_the_base_gained(repo: P
     _write(repo, ADDITIVE, "1.1.0", _history("1.1.0"))
     _commit(repo, "main moves on")
     _git(repo, "switch", "-q", "feature")
-    assert check_bumps(repo, "main") == []
+    assert _check(repo) == []
 
 
 def test_the_base_is_the_pull_request_base_in_ci_and_origin_main_otherwise(
@@ -411,24 +414,12 @@ def test_the_base_is_the_pull_request_base_in_ci_and_origin_main_otherwise(
 
 def test_a_base_that_is_not_a_revision_is_a_git_error(repo: Path) -> None:
     with pytest.raises(GitError):
-        check_bumps(repo, "origin/nowhere")
+        _check(repo, "origin/nowhere")
 
 
-@pytest.mark.parametrize(
-    ("doc", "expected"),
-    [
-        ("`record/widget.schema.json` 1.1.0 added a field.", True),
-        ("`record/widget` (version `1.1.0`) is provisional.", True),
-        ("Version 1.1.0 of `record/widget`.\n\nOther.", True),
-        ("`record/widget` 1.1.1 added a field.", False),
-        ("`record/widget` 11.1.0 added a field.", False),
-        ("`record/widget` 1.1.0.1 added a field.", False),
-        ("`common/record/widget` 1.1.0 added a field.", False),
-        ("`record/widget-extra` 1.1.0 added a field.", False),
-        ("`record/widget` 1.0.0.\n\nVersion 1.1.0 of another contract.", False),
-    ],
-)
-def test_a_history_sentence_names_the_contract_and_the_version_in_one_paragraph(
-    doc: str, expected: bool
-) -> None:
-    assert has_history(doc, WIDGET, "1.1.0") is expected
+def test_an_x_history_entry_counts_for_its_contract_and_version_only() -> None:
+    history = {WIDGET: ["1.1.0", "1.0.0"], "record/gadget.schema.json": ["2.0.0"]}
+    assert has_history(history, WIDGET, "1.1.0") is True
+    assert has_history(history, WIDGET, "1.0.0") is True
+    assert has_history(history, WIDGET, "2.0.0") is False
+    assert has_history(history, "record/other.schema.json", "1.1.0") is False

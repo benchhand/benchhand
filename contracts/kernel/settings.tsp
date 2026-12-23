@@ -8,6 +8,19 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/kernel/settings/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `kernel/settings.schema.json` (version `0.2.0`) is provisional. Its root, `KernelSettings`, is the kernel table of `benchhand.toml`, which spec 009 composes into its settings contract (spec 016, FR-051; research R11). Its three optional integers each have a minimum of 1: `build_workers`, default 4, `diff_time_budget_s`, default 30, and `diff_reply_headroom_s`, default 5. The limit registry holds their ceilings, 64, 480 and 80. Spec 016 owns it. Migration note: none, because no table of this shape existed before.
+        
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `kernel/settings.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Kernel.Settings;
 
 /** Provisional: the kernel table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract (spec 016, FR-018, FR-040, FR-051; research R11). Every field is an entry of the limit registry, which holds its ceiling; the schema holds only its default and its minimum. The ceilings are 64 for build_workers, 480 for diff_time_budget_s and 80 for diff_reply_headroom_s, 16 times each default. Precedence is plain within the ceiling (ADR-0024, amendment). Every default is an estimate */

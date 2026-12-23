@@ -10,6 +10,19 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/env/freecad-probe/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `env/freecad-probe.schema.json` (version `0.2.0`) is provisional and new. Its root, `FreecadProbeReport`, is the report of `benchhand freecad probe` (spec 015, FR-036 to FR-038). Its `verdict` is `supported`, `deprecated`, `unsupported` or `unknown`: an absent or refused FreeCAD gets no report, and the lookup's refusal is the answer (ruling D3). It holds the `executable` and `found_via`, one of `environment`, `managed`, `path`, `macos-app` and `appimage`, the `version` read, its `version_status` in the list, or `unlisted`, and `modules`, one boolean per module. `facts` are `env/doctor`'s `DoctorFact` and `fix` is doctor's fix text, so doctor and the probe say the same thing. An `allOf` of conditionals asks a `supported` or `deprecated` verdict for a `version`, a `version_status` of the same value and `modules` that hold each of the three required modules, `Part`, `TechDraw` and `Assembly`, with every module `true`, and asks `deprecated`, `unsupported` and `unknown` for a `fix`. A `version_status` of `unlisted` allows only the verdict `unknown`. `version_status` has no `removed`: the lookup refuses a removed version, so it gets no report, and a `candidate` is reported as `unlisted` (FR-054). Spec 015 owns it. Migration note: none, because the contract is new.
+        
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `env/freecad-probe.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Env.FreecadProbe;
 
 /** Provisional: the FreeCAD probe's report (spec 015, FR-036 to FR-039, FR-057; ADR-0005) on the FreeCAD the lookup selected, run headless. An absent or refused FreeCAD, a removed version among them, gets no report: the lookup's refusal is the answer (ruling D3). verdict says whether this FreeCAD can be used: supported and deprecated need a listed version of that status, a clean exit and the modules Part, TechDraw and Assembly reported and imported, with no other module failed. An unlisted selection is always unknown (FR-009, FR-057). version_status says only what the list holds for the version. facts and fix are env/doctor's, so doctor and the probe say the same thing */

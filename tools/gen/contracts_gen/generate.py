@@ -25,6 +25,7 @@ from .docs import write_docs
 from .emit import write_published_schemas
 from .examples import write_examples
 from .go_types import write_go_scope_slots, write_go_types
+from .history import HistoryEntry
 from .indexes import index_drift, write_indexes
 from .normalise import LiftedTool
 from .python_models import write_python
@@ -46,7 +47,7 @@ from .sources import (
 )
 from .tools import write_tool_registry
 from .typescript import write_typescript
-from .versions import write_versions_index
+from .versions import write_versions
 
 
 def generate(out_root: Path, contracts_dir: Path = REPO_ROOT / CONTRACTS_DIR) -> None:
@@ -86,7 +87,7 @@ def _generate_into(out_root: Path, contracts_dir: Path) -> None:
     schemas_dir = out_root / SCHEMAS_OUT
     emitted = write_published_schemas(contracts_dir, schemas_dir)
     scope_file = load_scope_file(contracts_dir / SCOPE_FILE_NAME, load_contracts(schemas_dir))
-    generate_from_schemas(schemas_dir, out_root, emitted.tools, emitted.root_names)
+    generate_from_schemas(schemas_dir, out_root, emitted.tools, emitted.root_names, emitted.history)
     write_go_types(load_contracts(schemas_dir), out_root / GO_OUT)
     write_go_scope_slots(scope_file.declarations, out_root / GO_OUT)
     write_descriptor_sets(scope_file.scopes, out_root / CEL_OUT)
@@ -100,11 +101,12 @@ def generate_from_schemas(
     out_root: Path,
     tools: Sequence[LiftedTool] = (),
     root_names: Mapping[str, str] | None = None,
+    history: Mapping[str, Sequence[HistoryEntry]] | None = None,
 ) -> None:
     """Write the models, the tool registry of ``tools``, and the fixtures, TypeScript and docs of the published
     schemas in ``schemas_dir``. Each root's Python and TypeScript class takes its name from ``root_names``, and
     else from its title. The registry follows the models, since the descriptor checks read the models
-    generated in the same run."""
+    generated in the same run. Each contract of ``history`` gets its history page (``versions``)."""
     contracts = load_contracts(schemas_dir)
     with tempfile.TemporaryDirectory(prefix="contracts-named-") as scratch:
         named_dir = Path(scratch)
@@ -121,7 +123,7 @@ def generate_from_schemas(
         write_examples(contracts, out_root / EXAMPLES_OUT)
         write_typescript(contracts, schemas_dir, out_root / TYPESCRIPT_OUT, named_dir, names)
     write_docs(contracts, out_root / DOCS_OUT)
-    write_versions_index(contracts, out_root / DOCS_OUT)
+    write_versions(contracts, history or {}, out_root / DOCS_OUT)
 
 
 def drift(tree_root: Path = REPO_ROOT, contracts_dir: Path = REPO_ROOT / CONTRACTS_DIR) -> list[str]:

@@ -10,6 +10,19 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/record/part-build/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `record/part-build.schema.json` (version `0.2.0`) is provisional. Its root, `PartBuildRecord`, is one part's build record, `parts/<PN>.build.json` in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). It requires `pn`, `kernel` (`name` and `version`), `outputs`, `metrics`, `readback`, `glb` and `warnings`, takes the optional `part_key` and `report`, and refuses any other key. It holds at most 8 outputs and 64 warnings of at most 4,000 characters, and the kernel version is at most 64 characters. Each `PartBuildOutput` names its path relative to `build/`, at most 1,024 characters (`PartBuildOutputPath`, a bounded variant of `bundle-manifest` `build_output_path`), and its sha256: a `.step` output requires its `step_data_sha256`, and any other refuses one. `readback.agreement` is `agree` or `unknown`, because a part whose GLB disagrees fails and stages no record (FR-024). `glb`, a `PartBuildGlbLayout`, is exactly `{faces, edges_node}`: the face count and the edge layer's node index, which the viewer reads (CAD D-21, FR-023). `report` is an open map with a byte bound: at most 102,400 bytes, counted as the UTF-8 bytes of its canonical JSON (RFC 8785, JCS), stated in its description and as `x-max-bytes`. JSON Schema can't count encoded bytes, so the record's writer refuses a report past the bound. The schema bounds its shape: at most 64 keys of at most 64 characters, each value a number, a boolean, a string of at most 1,000 characters or a list of at most 64 numbers. Spec 016 owns it. Migration note: none, because no file of this shape existed before.
+        
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `record/part-build.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Records.PartBuild;
 
 /** Provisional: one part's build record, parts/<PN>.build.json in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). The kernel provider writes it under the request's outDir, and model.build copies it into the staged build as an ordinary output that build.json lists with its sha256. It holds the kernel and its version, the part key, each output with its sha256 and, for a STEP file, its data-section sha256, the metrics, the build-time read-back, the GLB layout the viewer reads (its face count and edge-layer node), the SDK report hook's values and the kernel warnings. A staged record only exists for a part that passed, so its read-back agreement is agree or unknown: a GLB that disagrees with its STEP fails the part, and no record is staged for it. part_key is absent when the environment key doesn't cover the provider's code, and such a record never stands in for a build. report is an open map of at most 102,400 UTF-8 bytes of canonical JSON, with a bounded shape */

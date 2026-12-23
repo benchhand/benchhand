@@ -48,6 +48,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from .history import HISTORY_KEY, HistoryEntry, parse_history
+
 BASE_URI = "https://benchhand.dev/contracts/"
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 SCHEMA_SUFFIX = ".schema.json"
@@ -124,22 +126,29 @@ class Source:
     root_names: dict[str, str] = field(default_factory=dict)
     """The TypeSpec name of each contract's root declaration, keyed by the contract's path. It names the root's
     generated Python and TypeScript class (``sources.class_named``), so the name stays when the title changes."""
+    history: dict[str, tuple[HistoryEntry, ...]] = field(default_factory=dict)
+    """The ``x-history`` of each contract's namespace, keyed by the contract's path (``versions``)."""
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Source:
         orders: dict[str, list[str]] = {}
+        history: dict[str, tuple[HistoryEntry, ...]] = {}
         for namespace in data["namespaces"]:
             extensions = dict(namespace["extensions"])
             order = extensions.pop(KEYWORD_ORDER_KEY, None)
+            entries = extensions.pop(HISTORY_KEY, None)
             if extensions:
                 raise NormaliseError(
                     f"{namespace['baseUri']}: the emitter writes no @extension of a namespace, only of a "
                     f"declaration; {', '.join(sorted(extensions))} would be lost"
                 )
+            rel_path = _locate(f"{namespace['baseUri']}namespace.json")[0]
             if order is not None:
-                orders[_locate(f"{namespace['baseUri']}namespace.json")[0]] = _keyword_order(order)
+                orders[rel_path] = _keyword_order(order)
+            if entries is not None:
+                history[rel_path] = parse_history(entries, rel_path)
         ids = [declaration["id"] for declaration in data["declarations"]]
-        return cls(ids, orders, _root_names(data["declarations"]))
+        return cls(ids, orders, _root_names(data["declarations"]), history)
 
 
 def _root_names(declarations: list[dict[str, Any]]) -> dict[str, str]:

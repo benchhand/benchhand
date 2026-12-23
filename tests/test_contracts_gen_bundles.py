@@ -512,6 +512,7 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("{BASE}/{TOOL_DIR}/widget/")
+@extension("x-history", #[#{{ version: "0.3.0", note: "The first version." }}])
 namespace GeneratorBundleTest.Widget;
 
 const widgetGet: Tool.Descriptor.ToolDescriptor = #{{

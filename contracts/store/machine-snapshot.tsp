@@ -14,6 +14,17 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/store/machine-snapshot/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `store/machine-snapshot.schema.json` (version `0.1.0`) is provisional and new. Its root, `MachineSnapshot`, is a version's `.benchhand/version/machines/<process>.json`, format `benchhand.machine.fdm/1`: the machine id, the merged `FdmMachine` and the source of each field, `library` or `project`, keyed by the field's name or `calibrated.<field>` (design-v8.7 §§3, 7; bead `bhn-gp6tx.6`). The manifest's `machines` table holds the sha256 of its RFC 8785 bytes. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Store.MachineSnapshot;
 
 /** Provisional: the resolved FDM machine of one version, benchhand.machine.fdm/1. id is the machine's id in the library and in machines.toml. machine holds the merged field values, a complete FdmMachine. provenance names where each field's value came from: the library entry or the project's machines.toml override. A key is a field's name, or for a field of the calibrated table calibrated.<field>, and a field the machine omits has no key. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §7) */

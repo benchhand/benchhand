@@ -1,3 +1,0 @@
-# `record/manufacturing-evidence` version history
-
-`record/manufacturing-evidence.schema.json` 2.0.0 lets a ledger entry's `bundle.path` name a sealed bundle under `.benchhand/sealed/` as well as a `design/` or `hw/` path (spec 003, FR-012; bead `bhn-9rr9`). The path was a `Common.project_path`; it is now that or a `record/bundle-manifest` `sealed_bundle_path`. The change is a pure widening: every 1.x ledger still validates. The breaking-change check counts the wrapped `anyOf` as an exact change, the removed `$ref`, and asks for a major version, as it did for `record/bundle-manifest` 2.0.0. Nothing is released, so the major costs nothing. Migration note: none.
