@@ -332,18 +332,6 @@ bead = "M5.7g"
 reason = "the presence lint of CelHost.check stays; it reads the shared tests/fixtures/cel/presence/cases.yaml with PyYAML (:106), so M5.7g chooses the reader"
 
 [[module]]
-path = "packages/benchhand-core/tests/cel/test_rule_lists.py"
-disposition = "port"
-bead = "M2.14"
-reason = "its project-list cases test the YAML rule-list loader that M2.13 moved to gateflow/project_lists.py; M2.14 ports them to the [rules.<name>] tables of flow.toml and moves the loader back"
-
-[[module]]
-path = "packages/benchhand-core/tests/cel/test_shipped_rule_lists.py"
-disposition = "port"
-bead = "M2.14"
-reason = "the four shipped rule lists stay with the flow graph (O3 (c)); they read the shipped .celpolicy lists and a prototype fixture with PyYAML (:72, :315, :591), which the flow.toml port replaces before M5.7g"
-
-[[module]]
 path = "packages/benchhand-core/tests/env/test_doctor.py"
 disposition = "port"
 bead = "M5.7d"
@@ -494,12 +482,6 @@ bead = "M2.13"
 reason = "the flow loader reads flow.toml instead of flow.yaml; its load, refusal and merge cases port"
 
 [[module]]
-path = "packages/benchhand-core/tests/flow/test_merge.py"
-disposition = "port"
-bead = "M2.14"
-reason = "the merge of CEL rule lists stays with the flow.toml loader (O3 (c))"
-
-[[module]]
 path = "packages/benchhand-core/tests/flow/test_migrated_confirmation.py"
 disposition = "retire"
 slice = "M5.7b"
@@ -549,12 +531,6 @@ reason = "a policy change is a design decision that records the sha256 of the po
 path = "packages/benchhand-core/tests/flow/test_profile_settings.py"
 disposition = "retire"
 reason = "the answers of the profile check credited from decisions; the profile check writes the old design/ record and retires with it"
-
-[[module]]
-path = "packages/benchhand-core/tests/flow/test_project_lists.py"
-disposition = "port"
-bead = "M2.14"
-reason = "project rule lists for the flow loader stay under O3 (c)"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_prototype_expressions.py"
@@ -1835,12 +1811,6 @@ disposition = "keep"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
-path = "tests/test_celcheck_findings.py"
-disposition = "port"
-bead = "M2.14"
-reason = "`tools/celcheck` reads `<name>.cel.toml`, so each finding of a bad rule list names its TOML line (O3, M2.14)"
-
-[[module]]
 path = "tests/test_chain_run.py"
 disposition = "port"
 bead = "M5.7a"
@@ -2370,3 +2340,25 @@ reason = "verification.csv row schema; verification.csv is removed (§2)"
 path = "tests/test_warm_state_contract.py"
 disposition = "keep"
 reason = "provider warm state; providers kept"
+
+[[module]]
+path = "packages/benchhand-core/tests/cel/test_shipped_rule_lists.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "M2.14 ported it to the one shipped TOML list, fidelity; it reads Taskfile.yml and the CI workflow with PyYAML, so M5.7g chooses the reader"
+
+[[module]]
+path = "packages/benchhand-core/tests/flow/test_merge.py"
+disposition = "port"
+bead = "M5.7e"
+reason = "M2.14 ported its fidelity merge cases and retired those of the three retired lists; its gate-step cases read the YAML loader and the policy contributions of the gate machinery, which M5.7e retires"
+
+[[module]]
+path = "packages/benchhand-core/tests/flow/test_project_lists.py"
+disposition = "keep"
+reason = "new in M2.14 on flow.toml's [rules.<name>] tables; it names .benchhand only to assert that a project's bundle goes beside its list under rules/ and nothing under it"
+
+[[module]]
+path = "tests/test_celcheck_findings.py"
+disposition = "keep"
+reason = "M2.14 ported it to <name>.cel.toml: each finding of a bad rule list names its TOML line, and an excluded field is refused before the policy compiler runs"

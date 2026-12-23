@@ -261,7 +261,7 @@ The Phase 2 conformance suite must cover both explanation requirements. The Phas
 
 Owner-decided, 2026-12-22 (design v8.3, O1 (a) and O3); [ADR-0032](0032-git-store-and-project-format.md) records the design.
 
-- A rule list is `<name>.cel.toml` in the restricted cel-policy profile, with its `<name>.celbundle.json` beside it, replacing the `.celpolicy` YAML file. `tools/celcheck` turns the TOML document into the node tree cel-go's policy parser reads and keeps each node's TOML line; that it can is untested until M2.14.
-- The shipped lists sit in `packages/benchhand-core/src/benchhand_core/flow/data/`, and a project's own in its `rules/` folder. `fidelity` is kept with a new bundle. `rigor`, `dispatch` and `checks-by-iteration` retire.
+- A rule list is `<name>.cel.toml` in the restricted cel-policy profile, with its `<name>.celbundle.json` beside it, replacing the `.celpolicy` YAML file. `tools/celcheck` turns the TOML document into the node tree cel-go's policy parser reads and keeps each node's TOML line. M2.14 shipped it: the tool reads the TOML with a parser that gives positions, checks the restricted profile on the TOML tree before the policy compiler runs, and maps the compiler's own positions back to the list's TOML lines and columns. A project's list sits in `rules/` with its bundle beside it.
+- The shipped lists sit in `packages/benchhand-core/src/benchhand_core/flow/data/`, and a project's own in its `rules/` folder. `fidelity` is kept with a new bundle (`fidelity.cel.toml`). `rigor`, `dispatch` and `checks-by-iteration` retire from the package data in M2.14; their kinds stay in the engine and the contracts until M5.7e deletes the gate machinery that reads them.
 - The flow's standalone conditions move to `flow.toml`, and every gate is advisory ([ADR-0014](0014-flow-rules-cel.md) amendment).
 - The engine, the bundles, the profile manifests, the supported-profile gate and the engine roles stand.
