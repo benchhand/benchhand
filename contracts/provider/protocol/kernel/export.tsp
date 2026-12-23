@@ -5,6 +5,7 @@
 // kernel/export: what a request carries in `input` and a result in `output`. Part of provider/protocol: protocol.tsp imports it, in order.
 
 import "@typespec/json-schema";
+import "../../../project/shared.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -34,6 +35,9 @@ model KernelExportInput {
     @minLength(1)
     @maxLength(128)
     material?: string;
+
+    /** The part's print orientation, its `[hints.fdm]` orientation (design-v8.7 §6 FDM, M3.20a): the STL's corners are turned by it about the origin, and the 3MF keeps the part's mesh as modelled with the rotation as its one build item's transform. Absent, the part is exported as modelled. A rotation about an axis of no length is refused with `kernel.export_failed` */
+    rotation?: Project.Shared.ProjectRotation;
   }[];
 
   @minItems(1)
@@ -51,7 +55,73 @@ model KernelExportInput {
   }[];
 }
 
-/** What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, and each mesh check (FR-033) */
+/** A field of a print file that `fdm.print_readback` found wrong */
+union KernelReadbackField {
+  /** The 3MF doesn't open, or isn't a mesh lib3mf reads */
+  "3mf.read",
+
+  /** The 3MF's unit isn't the millimetre */
+  "3mf.unit",
+
+  /** The 3MF has other than one build item */
+  "3mf.build_items",
+
+  /** The build item's transform isn't the part's rotation */
+  "3mf.transform",
+
+  /** The 3MF's volume differs from the STEP's by more than the tolerance */
+  "3mf.volume",
+
+  /** The STL doesn't open, or isn't a mesh trimesh reads */
+  "stl.read",
+
+  /** The STL is open */
+  "stl.closed",
+
+  /** The STL's faces aren't wound consistently */
+  "stl.winding",
+
+  /** The STL has a face of no area */
+  "stl.degenerate",
+
+  /** The STL's bounding box is more than 0.001 mm from the placed 3MF's */
+  "stl.bounds",
+
+  /** The STL and the placed 3MF don't hold the same triangles */
+  "stl.triangles",
+
+  /** The STL's signed volume isn't positive */
+  "stl.volume",
+}
+
+/** What a print-file readback found */
+union KernelReadbackStatus {
+  "pass",
+  "fail",
+  "unknown",
+}
+
+/** One field of a print file found wrong, and what was found */
+model KernelReadbackFailure {
+  field: KernelReadbackField;
+
+  @minLength(1)
+  @maxLength(500)
+  message: string;
+}
+
+/** One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL. `pass` with no failure, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64) */
+model KernelPrintReadback {
+  pn: KernelPartNumber;
+  status: KernelReadbackStatus;
+
+  @maxItems(12)
+  failures: KernelReadbackFailure[];
+
+  reason?: KernelCode;
+}
+
+/** What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, each mesh check (FR-033), and each part's print-file readback */
 model KernelExportOutput {
   kernel: KernelIdentity;
 
@@ -78,6 +148,10 @@ model KernelExportOutput {
     @maxLength(500)
     crack?: string;
   }[];
+
+  /** One per exported part, when the provider reads its print files back; a provider before 2.3.0 sends none */
+  @maxItems(5000)
+  readback?: KernelPrintReadback[];
 }
 
 @@example(
@@ -97,7 +171,14 @@ model KernelExportOutput {
         source: "reused",
       }
     ],
-    parts: #[#{ pn: "LMP-0003", colour: "#FF8000", material: "PETG" }],
+    parts: #[
+      #{
+        pn: "LMP-0003",
+        colour: "#FF8000",
+        material: "PETG",
+        rotation: #{ axis: #[1, 0, 0], deg: 90 },
+      }
+    ],
     formats: #["stl", "3mf"],
     outputs: #[
       #{
@@ -142,6 +223,15 @@ model KernelExportOutput {
         closed: false,
         outward: true,
         crack: "edge (12, 13) has one triangle",
+      }
+    ],
+    readback: #[
+      #{
+        pn: "LMP-0003",
+        status: "fail",
+        failures: #[
+          #{ field: "stl.closed", message: "trimesh finds the STL open" }
+        ],
       }
     ],
   }

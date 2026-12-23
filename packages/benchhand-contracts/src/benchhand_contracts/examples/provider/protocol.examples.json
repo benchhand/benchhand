@@ -4179,7 +4179,15 @@
             {
               "pn": "LMP-0003",
               "colour": "#FF8000",
-              "material": "PETG"
+              "material": "PETG",
+              "rotation": {
+                "axis": [
+                  1,
+                  0,
+                  0
+                ],
+                "deg": 90
+              }
             }
           ],
           "formats": [
@@ -4210,7 +4218,15 @@
               {
                 "pn": "LMP-0003",
                 "colour": "#FF8000",
-                "material": "PETG"
+                "material": "PETG",
+                "rotation": {
+                  "axis": [
+                    1,
+                    0,
+                    0
+                  ],
+                  "deg": 90
+                }
               }
             ],
             "formats": [
@@ -4254,7 +4270,15 @@
               {
                 "pn": "LMP-0003",
                 "colour": "#FF8000",
-                "material": "PETG"
+                "material": "PETG",
+                "rotation": {
+                  "axis": [
+                    1,
+                    0,
+                    0
+                  ],
+                  "deg": 90
+                }
               }
             ],
             "formats": [
@@ -4288,7 +4312,15 @@
               {
                 "pn": "LMP-0003",
                 "colour": "#FF8000",
-                "material": "PETG"
+                "material": "PETG",
+                "rotation": {
+                  "axis": [
+                    1,
+                    0,
+                    0
+                  ],
+                  "deg": 90
+                }
               }
             ],
             "formats": [
@@ -4349,6 +4381,18 @@
               "outward": true,
               "crack": "edge (12, 13) has one triangle"
             }
+          ],
+          "readback": [
+            {
+              "pn": "LMP-0003",
+              "status": "fail",
+              "failures": [
+                {
+                  "field": "stl.closed",
+                  "message": "trimesh finds the STL open"
+                }
+              ]
+            }
           ]
         }
       ],
@@ -4387,6 +4431,18 @@
                 "closed": false,
                 "outward": true,
                 "crack": "edge (12, 13) has one triangle"
+              }
+            ],
+            "readback": [
+              {
+                "pn": "LMP-0003",
+                "status": "fail",
+                "failures": [
+                  {
+                    "field": "stl.closed",
+                    "message": "trimesh finds the STL open"
+                  }
+                ]
               }
             ]
           }
@@ -4431,6 +4487,18 @@
                 "crack": "edge (12, 13) has one triangle"
               }
             ],
+            "readback": [
+              {
+                "pn": "LMP-0003",
+                "status": "fail",
+                "failures": [
+                  {
+                    "field": "stl.closed",
+                    "message": "trimesh finds the STL open"
+                  }
+                ]
+              }
+            ],
             "x-conformance-unknown": true
           }
         },
@@ -4471,6 +4539,18 @@
                 "closed": false,
                 "outward": true,
                 "crack": "edge (12, 13) has one triangle"
+              }
+            ],
+            "readback": [
+              {
+                "pn": "LMP-0003",
+                "status": "fail",
+                "failures": [
+                  {
+                    "field": "stl.closed",
+                    "message": "trimesh finds the STL open"
+                  }
+                ]
               }
             ]
           }

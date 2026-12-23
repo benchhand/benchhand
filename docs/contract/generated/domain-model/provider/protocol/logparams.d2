@@ -1,29 +1,6 @@
 ...@../../classes
 direction: right
 
-"provider_protocol__HookParamsBase": {
-  class: owned
-  label: "HookParamsBase  «type»"
-  shape: sql_table
-  "projectRoot": "AbsPath" { constraint: "req" }
-  "outDir": "AbsPath" { constraint: "req" }
-  "input": "object" { constraint: "req" }
-}
-"provider_protocol__CancelParams": {
-  class: owned
-  label: "CancelParams  «type»"
-  shape: sql_table
-  "id": "RequestId" { constraint: "req" }
-}
-"provider_protocol__ProgressParams": {
-  class: owned
-  label: "ProgressParams  «type»"
-  shape: sql_table
-  "id": "RequestId" { constraint: "req" }
-  "fraction": "number"
-  "message": "string"
-  "stage": "string"
-}
 "provider_protocol__LogParams": {
   class: owned
   label: "LogParams  «type»"
@@ -87,7 +64,7 @@ direction: right
 "stub__provider_protocol__KernelSweepFit": {
   class: stub
   label: "KernelSweepFit"
-  link: "./kernelinterferenceinput.svg"
+  link: "./kernelmasspropsoutput.svg"
 }
 
 "provider_protocol__KernelSweepRun"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }

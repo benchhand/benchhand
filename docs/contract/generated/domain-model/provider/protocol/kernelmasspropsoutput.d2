@@ -1,34 +1,6 @@
 ...@../../classes
 direction: right
 
-"aggregate__provider_protocol__KernelInterferenceInput": {
-  class: aggregate
-  label: "KernelInterferenceInput"
-  "provider_protocol__KernelInterferenceInput": {
-    class: owned
-    label: "KernelInterferenceInput  «type»"
-    shape: sql_table
-    "operation": "const interference" { constraint: "req" }
-    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
-    "occurrences": "KernelInterferenceOccurrence[2..5000]" { constraint: "req" }
-    "pairs": "object[0..10000]"
-  }
-  "provider_protocol__KernelInterferenceOccurrence": {
-    class: owned
-    label: "KernelInterferenceOccurrence  «type»"
-    shape: sql_table
-    "occurrence": "KernelInstancePath" { constraint: "req" }
-    "pn": "KernelPartNumber" { constraint: "req" }
-    "placement": "number[16]" { constraint: "req" }
-  }
-  "provider_protocol__KernelInterferenceInput__pairs": {
-    class: owned
-    label: "KernelInterferenceInput.pairs  «type»"
-    shape: sql_table
-    "a": "KernelInstancePath" { constraint: "req" }
-    "b": "KernelInstancePath" { constraint: "req" }
-  }
-}
 "aggregate__provider_protocol__KernelMassPropsOutput": {
   class: aggregate
   label: "KernelMassPropsOutput"
@@ -111,32 +83,50 @@ direction: right
     "max": "number[3]" { constraint: "req" }
   }
 }
+"aggregate__provider_protocol__KernelPartDiagnostics": {
+  class: aggregate
+  label: "KernelPartDiagnostics"
+  "provider_protocol__KernelPartDiagnostics": {
+    class: owned
+    label: "KernelPartDiagnostics  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "status": "KernelPartStatus = pass|fail" { constraint: "req" }
+    "seconds": "number"
+    "error": "object"
+    "warnings": "KernelText[0..64]" { constraint: "req" }
+  }
+  "provider_protocol__KernelPartDiagnostics__error": {
+    class: owned
+    label: "KernelPartDiagnostics.error  «type»"
+    shape: sql_table
+    "code": "KernelCode" { constraint: "req" }
+    "message": "KernelText" { constraint: "req" }
+    "file": "string"
+    "line": "integer"
+  }
+}
+"provider_protocol__HookParamsBase": {
+  class: owned
+  label: "HookParamsBase  «type»"
+  shape: sql_table
+  "projectRoot": "AbsPath" { constraint: "req" }
+  "outDir": "AbsPath" { constraint: "req" }
+  "input": "object" { constraint: "req" }
+}
 "stub__provider_protocol__KernelIdentity": {
   class: stub
   label: "KernelIdentity"
   link: "./kernelinspectoutput.svg"
-}
-"stub__provider_protocol__KernelInspectInput": {
-  class: stub
-  label: "KernelInspectInput"
-  link: "./kernelinspectinput.svg"
 }
 "stub__provider_protocol__KernelInspectOutput": {
   class: stub
   label: "KernelInspectOutput"
   link: "./kernelinspectoutput.svg"
 }
-"stub__provider_protocol__PartGeometry": {
-  class: stub
-  label: "PartGeometry"
-  link: "./kernelinspectinput.svg"
-}
 
-"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
-"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
-"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."occurrences" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceOccurrence": "occurrences [2..5000]" { class: composition }
-"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."pairs" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput__pairs": "pairs [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics"."error" -> "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics__error": "error [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."a_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__a_region": "a_region [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."b_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__b_region": "b_region [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
