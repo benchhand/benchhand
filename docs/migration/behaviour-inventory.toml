@@ -1501,9 +1501,29 @@ disposition = "retire"
 reason = "an edit during a build; a v8 build reads the saved tree, so the edit cannot matter (M3.1)"
 
 [[module]]
-path = "packages/benchhand-core/tests/storage/test_seal.py"
+path = "packages/benchhand-core/tests/storage/seal/test_carry.py"
 disposition = "retire"
-reason = "the seal service is replaced by the named save (M2.8); its kill cases are WB10 to WB12"
+reason = "the seal service is replaced by the named save (M2.8); its kill cases are WB10 to WB12; split from storage/test_seal.py (bhn-xdd73)"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/seal/test_cleanup.py"
+disposition = "retire"
+reason = "the seal service is replaced by the named save (M2.8); its kill cases are WB10 to WB12; split from storage/test_seal.py (bhn-xdd73)"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/seal/test_contention.py"
+disposition = "retire"
+reason = "the seal service is replaced by the named save (M2.8); its kill cases are WB10 to WB12; split from storage/test_seal.py (bhn-xdd73)"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/seal/test_git_rules.py"
+disposition = "retire"
+reason = "the seal service is replaced by the named save (M2.8); its kill cases are WB10 to WB12; split from storage/test_seal.py (bhn-xdd73)"
+
+[[module]]
+path = "packages/benchhand-core/tests/storage/seal/test_publish.py"
+disposition = "retire"
+reason = "the seal service is replaced by the named save (M2.8); its kill cases are WB10 to WB12; split from storage/test_seal.py (bhn-xdd73)"
 
 [[module]]
 path = "packages/benchhand-core/tests/storage/test_setup.py"

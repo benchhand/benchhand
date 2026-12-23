@@ -62,8 +62,8 @@ from middleware.test_policy_step import STAND_IN_CODE, ShippedFlowStandIn
 from recheck_support import FLAGS_FILE
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
+from storage.seal.support import PART, _build, _check, _product
 from storage.test_parts import PROTOTYPE_PROJECT, seal_version
-from storage.test_seal import PART, _build, _check, _product
 from storage.test_version_verify_tool import _RunInputs, write_product
 
 from api.chain_jobs import completion_entry, start_job
