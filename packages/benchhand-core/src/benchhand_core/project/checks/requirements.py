@@ -12,10 +12,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectJointType
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.project.requirements_schema import ProjectRequirement, RequirementsFile
 from benchhand_contracts.quantity import unit_entry
 
+from benchhand_core.checks.expected import SWEEP_SIDES
 from benchhand_core.checks.mass import mass_is_upper_bound
 from benchhand_core.project.checks.status import FAIL, UNKNOWN, WARN, Issue, issue
 from benchhand_core.project.load import REQUIREMENTS_FILE
@@ -40,16 +42,21 @@ SCALAR_DIMENSIONS = {
     "safety_factor": {"ratio"},
     "displacement": {"length"},
 }
+# The dimension of a swept joint's travel: degrees of a revolute joint, mm of a prismatic one (design-v8.7 §6).
+TRAVEL_DIMENSIONS = {ProjectJointType.revolute: "plane_angle", ProjectJointType.prismatic: "length"}
 # A check whose scalar is an upper bound for a part that models infill below 100 %: the nominal solid mass.
 UPPER_BOUND_CHECKS = frozenset({"mass_target"})
 
 
-def requirement_issues(requirements: RequirementsFile, parts: Mapping[str, PartFile]) -> list[Issue]:
-    """What the bindings of each requirement get wrong."""
+def requirement_issues(
+    requirements: RequirementsFile, parts: Mapping[str, PartFile], assembly: AssemblyFile | None = None
+) -> list[Issue]:
+    """What the bindings of each requirement get wrong. ``assembly`` gives the joints that a ``travel`` limit's unit
+    is judged against; without it, such a unit is judged against both kinds of travel."""
     found: list[Issue] = []
     for req_id, requirement in requirements.root.items():
         found.extend(_pair_issues(req_id, requirement))
-        found.extend(_limit_issues(req_id, requirement, parts))
+        found.extend(_limit_issues(req_id, requirement, parts, assembly))
     return found
 
 
@@ -74,12 +81,33 @@ def _pair_issues(req_id: str, requirement: ProjectRequirement) -> list[Issue]:
     return found
 
 
-def _limit_issues(req_id: str, requirement: ProjectRequirement, parts: Mapping[str, PartFile]) -> list[Issue]:
+def _swept_dimensions(requirement: ProjectRequirement, assembly: AssemblyFile | None) -> set[str] | None:
+    """The dimensions a ``travel`` limit may have for the joints that ``requirement`` binds ``joint_sweep`` on, from
+    their types. Only a subject of the exact form ``<joint>/<low|high>`` of a joint the record holds judges anything:
+    a joint's bare id, a misspelt side or a longer path is no side of it, and the references check names it. With
+    none judged, None."""
+    joints = (assembly.joint or {}) if assembly is not None else {}
+    allowed: set[str] | None = None
+    for pair in requirement.verified_by or []:
+        joint_id, _, side = pair.subject.partition("/")
+        joint = joints.get(joint_id) if pair.check == "joint_sweep" and side in SWEEP_SIDES else None
+        if joint is not None and joint.type in TRAVEL_DIMENSIONS:
+            dimension = {TRAVEL_DIMENSIONS[joint.type]}
+            allowed = dimension if allowed is None else allowed & dimension
+    return allowed
+
+
+def _limit_issues(
+    req_id: str, requirement: ProjectRequirement, parts: Mapping[str, PartFile], assembly: AssemblyFile | None
+) -> list[Issue]:
     """A scalar quantity needs a limit whose unit has its dimension, and a lower limit on a bound that is only an
-    upper one is one-sided."""
+    upper one is one-sided. A ``travel`` limit has the dimension of the joints it is verified on."""
     allowed = SCALAR_DIMENSIONS.get(requirement.quantity or "")
     if allowed is None:
         return []
+    if requirement.quantity == "travel":
+        swept = _swept_dimensions(requirement, assembly)
+        allowed = allowed if swept is None else swept
     limit = requirement.limit
     if limit is None:
         message = (

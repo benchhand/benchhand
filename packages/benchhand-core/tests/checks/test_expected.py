@@ -18,6 +18,13 @@ from benchhand_core.project.load import PART, judge
 from checks_support import EXAMPLE_BUILD, build_list, fdm_registry, flow, lamp_flow, lamp_record
 from pydantic import ConfigDict
 
+SWEEP = [
+    ("joint_sweep", "j-003/low"),
+    ("joint_sweep", "j-003/high"),
+    ("joint_sweep", "j-007"),
+    ("joint_sweep", "j-008"),
+    ("joint_sweep", "j-009"),
+]
 APPLICABLE = [
     ("readback", "LMP-0001"),
     ("readback", "LMP-0004"),
@@ -28,8 +35,9 @@ APPLICABLE = [
     ("fdm.min_feature", "LMP-0001"),
     ("fdm.enclosure", "LMP-0004"),
     ("fdm.min_feature", "LMP-0004"),
-    # Deferred checks the lamp's assembly makes applicable: the revolute J-003, and six placed parts (§2).
-    ("joint_sweep", "project"),
+    # Deferred checks the lamp's assembly makes applicable: the revolute j-003 and its fixed neighbours, and six placed
+    # parts (§2).
+    *SWEEP,
     ("no_interference", "project"),
     # Deferred checks the design declares applicable to every build (§§2, 22).
     ("cad.document", "project"),
@@ -77,7 +85,7 @@ def test_the_example_list_less_its_process_check_excludes_each_process_pair_only
             ("fdm.enclosure", "LMP-0004"),
             ("fdm.min_feature", "LMP-0001"),
             ("fdm.min_feature", "LMP-0004"),
-            ("joint_sweep", "project"),
+            *SWEEP,
             *DEFERRED_ALWAYS,
             *RELEASE_DEFERRED,
         ]
@@ -88,7 +96,7 @@ def test_a_family_entry_names_every_check_of_the_family_and_the_whole_example_ex
     None
 ):
     expected = expected_set(fdm_registry(), lamp_record(), build_list(*EXAMPLE_BUILD))
-    assert excluded(expected) == sorted([("joint_sweep", "project"), *DEFERRED_ALWAYS, *RELEASE_DEFERRED])
+    assert excluded(expected) == sorted([*SWEEP, *DEFERRED_ALWAYS, *RELEASE_DEFERRED])
 
 
 def test_outputs_present_is_excluded_when_the_release_list_leaves_it_out() -> None:
@@ -109,33 +117,58 @@ def test_an_entry_that_names_no_registry_check_adds_no_pair() -> None:
     assert keys(expected) == sorted(APPLICABLE)
 
 
-def test_lamp_fdm_s_flow_expects_each_deferred_check_it_lists_as_not_built_on_the_project() -> None:
+def test_lamp_fdm_s_flow_expects_each_deferred_check_it_lists_as_not_built_and_each_sweep_side() -> None:
     expected = expected_set(fdm_registry(), lamp_record(), lamp_flow())
     deferred = sorted(pair.key for pair in expected.pairs if pair.gap == "not_built")
-    assert deferred == sorted(
-        (check, "project")
-        for check in (
-            "features_present",
-            "no_interference",
-            "joint_sweep",
-            "drawing.sheet",
-            "fea.strength",
-            "fea.stiffness",
-            "cad.document",
-            "save_checks",
-            "build_checks",
-            "requirements_met",
-            "drift_accepted",
-            "machine_resolved",
-        )
+    on_project = (
+        "features_present",
+        "no_interference",
+        "drawing.sheet",
+        "fea.strength",
+        "fea.stiffness",
+        "cad.document",
+        "save_checks",
+        "build_checks",
+        "requirements_met",
+        "drift_accepted",
+        "machine_resolved",
     )
+    assert deferred == sorted([*SWEEP[:2], *((check, "project") for check in on_project)])
     assert excluded(expected) == []
 
 
-def test_lamp_fdm_s_flow_without_joint_sweep_still_expects_the_sweep_of_its_revolute_joint() -> None:
+def test_each_side_of_a_revolute_joint_is_expected_and_each_fixed_joint_is_declared_inapplicable() -> None:
+    expected = expected_set(fdm_registry(), lamp_record(), lamp_flow())
+    sweep = [
+        (pair.key, pair.gap, pair.inapplicable) for pair in expected.pairs if pair.check == "joint_sweep"
+    ]
+    assert sweep == [
+        (("joint_sweep", "j-003/low"), "not_built", None),
+        (("joint_sweep", "j-003/high"), "not_built", None),
+        (("joint_sweep", "j-007"), None, "joint.fixed"),
+        (("joint_sweep", "j-008"), None, "joint.fixed"),
+        (("joint_sweep", "j-009"), None, "joint.fixed"),
+    ]
+
+
+def test_lamp_fdm_s_flow_without_joint_sweep_still_expects_both_sides_of_its_revolute_joint_left_out() -> (
+    None
+):
     expected = expected_set(fdm_registry(), lamp_record(), lamp_flow(leave="joint_sweep"))
     sweep = [(pair.key, pair.gap, pair.excluded) for pair in expected.pairs if pair.check == "joint_sweep"]
-    assert sweep == [(("joint_sweep", "project"), "not_built", True)]
+    assert sweep == [
+        (("joint_sweep", "j-003/low"), "not_built", True),
+        (("joint_sweep", "j-003/high"), "not_built", True),
+        (("joint_sweep", "j-007"), None, True),
+        (("joint_sweep", "j-008"), None, True),
+        (("joint_sweep", "j-009"), None, True),
+    ]
+
+
+def test_a_list_naming_joint_sweep_for_a_record_with_no_joint_expects_the_one_pair_on_the_project() -> None:
+    expected = expected_set(fdm_registry(), Record(lamp_record().parts, None), build_list("joint_sweep"))
+    sweep = [(pair.key, pair.gap, pair.excluded) for pair in expected.pairs if pair.check == "joint_sweep"]
+    assert sweep == [(("joint_sweep", "project"), "not_built", False)]
 
 
 def test_an_assembly_with_only_fixed_joints_and_one_placed_part_makes_neither_sweep_nor_interference_applicable() -> (
@@ -155,6 +188,31 @@ def test_an_assembly_with_only_fixed_joints_and_one_placed_part_makes_neither_sw
     no_assembly = keys(expected_set(fdm_registry(), Record(lamp.parts, None), build_list()))
     assert ("joint_sweep", "project") not in no_assembly
     assert ("no_interference", "project") not in no_assembly
+
+
+def fixed_only_record() -> Record:
+    lamp = lamp_record()
+    assert lamp.assembly is not None
+    joints = {
+        key: joint.model_copy(update={"type": ProjectJointType.fixed})
+        for key, joint in (lamp.assembly.joint or {}).items()
+    }
+    return Record(lamp.parts, lamp.assembly.model_copy(update={"joint": joints}))
+
+
+def test_an_assembly_with_only_fixed_joints_still_expects_each_one_declared_inapplicable() -> None:
+    """Every joint of the record is expected, so a fixed-only assembly's kernel results are not unexpected and its
+    report lists each fixed joint as not applicable (design-v8.7 §2, §6)."""
+    expected = expected_set(fdm_registry(), fixed_only_record(), build_list("joint_sweep"))
+    sweep = [
+        (pair.key, pair.gap, pair.inapplicable) for pair in expected.pairs if pair.check == "joint_sweep"
+    ]
+    assert sweep == [
+        (("joint_sweep", "j-003"), None, "joint.fixed"),
+        (("joint_sweep", "j-007"), None, "joint.fixed"),
+        (("joint_sweep", "j-008"), None, "joint.fixed"),
+        (("joint_sweep", "j-009"), None, "joint.fixed"),
+    ]
 
 
 class LaterPart(PartFile):
