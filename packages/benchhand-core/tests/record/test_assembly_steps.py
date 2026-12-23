@@ -30,6 +30,16 @@ from benchhand_core.record.rules import assembly_steps as ops
 from benchhand_core.record.rules import step_fields
 from benchhand_core.record.rules.assembly import TOO_LARGE, Inventory, inventory
 from benchhand_core.record.rules.pose import net_pose
+from benchhand_core.record.rules.steps import (
+    access,
+    build_rules,
+    model,
+    normalize,
+    placement,
+    sequence,
+    step_rules,
+)
+from benchhand_core.record.rules.steps import order as order_module
 from benchhand_core.record.store import read_record
 from benchhand_core.record.units import Unknown
 from benchhand_core.record.validate import validate
@@ -766,7 +776,7 @@ def test_validate_gives_each_order_rule_fixed_text_with_the_step_in_its_subject(
 def counting_claim_visits(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """Count each visit to an entry of the sequence's claims map."""
     visits = [0]
-    real = vars(ops)["_claims"]
+    real: Any = sequence._claims
 
     class Counted(Mapping[str, Any]):
         def __init__(self, data: Mapping[str, Any]) -> None:
@@ -783,7 +793,7 @@ def counting_claim_visits(monkeypatch: pytest.MonkeyPatch) -> list[int]:
                 visits[0] += 1
                 yield key
 
-    monkeypatch.setattr(ops, "_claims", lambda *args: Counted(real(*args)))
+    monkeypatch.setattr(sequence, "_claims", lambda *args: Counted(real(*args)))
     return visits
 
 
@@ -802,7 +812,7 @@ def counting_step_visits(monkeypatch: pytest.MonkeyPatch) -> list[int]:
             value = super().__getattribute__(name)
             return Steps(value) if name == "steps" else value
 
-    monkeypatch.setattr(ops, "Build", Counted)
+    monkeypatch.setattr(sequence, "Build", Counted)
     return visits
 
 
@@ -874,7 +884,7 @@ def counting_owner_comparisons(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """Count each comparison of two build keys while the claims map is made: the sub-build keys of the steps and
     the subassembly groups become keys that count their `==`."""
     comparisons, active = [0], [False]
-    real = vars(ops)["_claims"]
+    real: Any = sequence._claims
 
     class Key(str):
         __hash__ = str.__hash__
@@ -896,7 +906,7 @@ def counting_owner_comparisons(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         finally:
             active[0] = False
 
-    monkeypatch.setattr(ops, "_claims", counted)
+    monkeypatch.setattr(sequence, "_claims", counted)
     return comparisons
 
 
@@ -1519,8 +1529,8 @@ def counting_moves(monkeypatch: pytest.MonkeyPatch) -> list[int]:
             value = super().__getattribute__(name)
             return Moved(value) if name == "moved" else value
 
-    monkeypatch.setattr(ops, "_Run", Run)
-    monkeypatch.setattr(ops, "Build", Counted)
+    monkeypatch.setattr(sequence, "_Run", Run)
+    monkeypatch.setattr(sequence, "Build", Counted)
     return visits
 
 
@@ -1555,8 +1565,19 @@ def counting_existing_copies(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
         return make
 
-    monkeypatch.setattr(ops, "frozenset", counted(frozenset), raising=False)
-    monkeypatch.setattr(ops, "set", counted(set), raising=False)
+    for module in (
+        access,
+        build_rules,
+        model,
+        normalize,
+        order_module,
+        placement,
+        sequence,
+        step_rules,
+        validate,
+    ):
+        monkeypatch.setattr(module, "frozenset", counted(frozenset), raising=False)
+        monkeypatch.setattr(module, "set", counted(set), raising=False)
     return copies
 
 
@@ -1945,7 +1966,7 @@ def test_each_hold_compares_its_duration_with_its_cure_time_once(monkeypatch: py
             seen.append(op.id)
         return real(op)
 
-    monkeypatch.setattr(ops, "_cure_order", counting)
+    monkeypatch.setattr(order_module, "_cure_order", counting)
     short = {**CURE, "duration": sourced(1, "h")}
     report = order(cure_steps(short))
     assert codes(report) == [ops.HOLD_SHORT]
@@ -2123,7 +2144,9 @@ def test_no_hold_short_when_compare_gives_no_ordering_the_hold_is_unknown(
     """`compare` gives UNKNOWN after both times converted (no real input reaches it: the units are listed and the
     figures positive, so it is patched): the step is unknown with no `assembly.hold_short`, never a pass, and the
     finding and the outcome read the same comparison."""
-    monkeypatch.setattr(ops, "compare", lambda held, needed: Unknown("record.unit_overflow", "no ordering"))
+    monkeypatch.setattr(
+        step_rules, "compare", lambda held, needed: Unknown("record.unit_overflow", "no ordering")
+    )
     report = order(cure_steps({**CURE, "duration": sourced(90, "min"), "cure": {"time": sourced(1, "d")}}))
     row = report.outcome("assembly.order@op:cure-hanger")
     assert report.findings == ()
