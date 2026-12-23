@@ -48,20 +48,34 @@ run under the folder lock alone, which every open of the folder holds. Under the
 ``benchhand.toml`` again, so it acts on what a write that finished meanwhile left: a project id that changed is
 ``project.changed``. Every ``benchhand.toml`` edit of an open is a one-path write, and its warnings are the open's.
 
+**A displaced ``benchhand.toml`` of a write plan** [C-14]. A restore whose plan replaces ``benchhand.toml`` and that a
+kill stopped between the file's displacement and its install leaves the folder with no file, and the plan's slot,
+not a one-path write, holds it. When the location ref names the folder and this worktree's ``<W>/intent`` of that
+project names the folder too, the open goes on as that project's, under its lock, and reports the intent as
+``write.interrupted``, so ``--resume`` or ``--abort`` can put a ``benchhand.toml`` back; :func:`inspect_project`
+gives the same project. Nothing is replayed without the caller's choice.
+
 **A copy or a move** (design-v8.7 §1, Project location; bead bhn-gp6tx.11) [V7-15]. ``new_id`` gives a folder that
 holds a copy of a project its own fresh id, through the one-path write, and records it in this worktree as a new
-project; the original's state, an interrupted restore included, is left alone. In the folder this worktree records
-the project in, it is ``project.pending_work`` while ``<W>/intent`` or ``<W>/pending-save`` exists, so no pending
-work loses its project. ``relocate`` moves ``<W>/location`` to the folder by matching update, under the project's
-lock: it is ``project.pending_work`` while ``<W>/intent`` or ``<W>/pending-save`` exists, before any ref changes,
-and ``project.moved`` while the recorded folder still holds a ``benchhand.toml`` with this id, a copy and not a
-move."""
+project; the original's state, an interrupted restore included, is left alone. It takes the original project's lock
+first and then the new id's, always in that order, and under them it is ``project.pending_work`` while
+``<W>/intent`` or ``<W>/pending-save`` of the original exists and this worktree records the original in this folder
+or nowhere, and ``project.not_a_copy`` in the folder this worktree records the original in: only a copy gets a new
+id, so no folder is ever recorded under two ids. The bytes the one-path write starts from must name the id the open
+read, else ``project.changed``. ``relocate`` moves ``<W>/location`` to the folder by matching update, under the
+project's lock: it is ``project.pending_work`` while ``<W>/intent`` or ``<W>/pending-save`` exists, before any ref
+changes, and ``project.moved`` while the recorded folder still holds a ``benchhand.toml`` with this id, a copy and
+not a move, or while it can't be told: a ``benchhand.toml`` there that can't be read as TOML, or a one-path write
+of that folder still pending. The move is published last, once the folder's own ``benchhand.toml`` has been read
+again under the lock and every other check has passed."""
 
 from __future__ import annotations
 
+import contextlib
 import os
-from collections.abc import Mapping
-from dataclasses import dataclass
+import tomllib
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +112,7 @@ __all__ = [
     "FOLDER_MISSING",
     "LOCATION_AMBIGUOUS",
     "MOVED",
+    "NOT_A_COPY",
     "NOT_FOUND",
     "NOT_OPENED",
     "OLD_LAYOUT",
@@ -119,6 +134,7 @@ CHANGED = "project.changed"
 MOVED = "project.moved"
 PENDING_RECOVERY = "project.pending_recovery"
 PENDING_WORK = "project.pending_work"
+NOT_A_COPY = "project.not_a_copy"
 NOT_FOUND = "project.not_found"
 NOT_OPENED = "project.not_opened"
 FOLDER_MISSING = "project.folder_missing"
@@ -163,7 +179,9 @@ class Refused:
 @dataclass(frozen=True)
 class _Examined:
     """What the checks before any write found: the store, or None with no repository; the project id, or None for
-    an init that makes one; the folder's path in the worktree; and whether ``benchhand.toml`` is there."""
+    an init that makes one; the folder's path in the worktree; and whether ``benchhand.toml`` is there.
+    ``recovering`` says the id came from the location ref and an interrupted plan that names the folder, with
+    ``benchhand.toml`` absent."""
 
     folder: Path
     store: Store | None
@@ -171,6 +189,7 @@ class _Examined:
     project_path: str
     settings_present: bool
     stage: str | None
+    recovering: bool = False
 
 
 def _finding(code: str, message: str, *, path: str | None = None, subject: str = "project") -> Finding:
@@ -473,11 +492,29 @@ def _recover_owned(examined: _Examined, owner: str) -> tuple[_Examined, tuple[Fi
         if isinstance(recovered, Finding):
             return Refused(recovered)
         again = _examine(examined.folder)
+        if not isinstance(again, Refused):
+            again = _recovering(store, owner, again)
     if isinstance(again, Refused):
         return again
     if again.project_id not in (None, owner) or (again.project_id is None and not again.settings_present):
         return _pending_recovery(owner)
     return again, tuple(recovered)
+
+
+def _recovering(store: Store, owner: str, examined: _Examined) -> _Examined:
+    """``examined`` as project ``owner``'s while ``benchhand.toml`` is absent and this worktree's ``<W>/intent`` of
+    ``owner`` names the folder: a plan a kill stopped can hold the file in its slot, and its replay puts one back.
+    ``examined`` as it is otherwise."""
+    if examined.project_id is not None or examined.settings_present:
+        return examined
+    worktree_id = stores.read_worktree_id(store)
+    if not isinstance(worktree_id, str):
+        return examined
+    site = PlanSite(store, WorktreeState(owner, worktree_id), examined.folder, examined.project_path)
+    found = read_intent(site)
+    if found is None or isinstance(found, Finding) or found[1].project_path != examined.project_path:
+        return examined
+    return replace(examined, project_id=owner, recovering=True)
 
 
 def _owned_unreadable(examined: _Examined, store: Store, owner: str) -> Refused | None:
@@ -494,7 +531,7 @@ def _owned_unreadable(examined: _Examined, store: Store, owner: str) -> Refused 
 def _checked(examined: _Examined, asked: _Asked) -> str | Refused | None:
     """The folder this worktree's location ref of the project records, None when there is none yet, or the
     refusal that comes before any write: a pending recovery, no project, or a copy. With ``new_id`` the folder is
-    recorded as a new project, so None, unless it is the recorded folder and work is pending there."""
+    recorded as a new project, so None, unless it is the folder recorded, which the lock's check refuses."""
     if examined.project_id is None:
         displaced = _displaced(examined, init=asked.init)
         if isinstance(displaced, Refused):
@@ -510,29 +547,11 @@ def _checked(examined: _Examined, asked: _Asked) -> str | Refused | None:
     if isinstance(seen, Refused):
         return seen
     if asked.new_id:
-        return _renamed(examined, seen)
+        # a new project here, unless the folder is the original, which _copy_refusal refuses under its lock
+        return seen.location if seen.location == examined.project_path else None
     if seen.location is not None and seen.location != examined.project_path and not asked.relocate:
         return _moved(examined.store, seen.location, examined.folder)
     return seen.location
-
-
-def _renamed(examined: _Examined, seen: _Recorded) -> Refused | None:
-    """``new_id``'s check: ``project.pending_work`` in the folder this worktree records the project in while an
-    intent or a pending save of it exists, since its work would lose its project; None otherwise."""
-    store = examined.store
-    if store is None or examined.project_id is None or seen.worktree_id is None:
-        return None
-    if seen.location != examined.project_path:
-        return None
-    state = WorktreeState(examined.project_id, seen.worktree_id)
-    if not _pending_work(PlanSite(store, state, examined.folder, examined.project_path)):
-        return None
-    message = (
-        f"this folder holds project {examined.project_id}, and an interrupted restore or named save of it is "
-        "still pending here, so it isn't given a new id and nothing was written; finish it with --resume or "
-        "--abort first"
-    )
-    return Refused(_finding(PENDING_WORK, message))
 
 
 def _pending_work(site: PlanSite) -> bool:
@@ -598,6 +617,15 @@ def _pending_recovery(project_id: str) -> Refused:
     return Refused(_finding(PENDING_RECOVERY, message))
 
 
+@dataclass(frozen=True)
+class _Opening:
+    """What an open writes under: the store, created when there was none, and the id the open locks and records."""
+
+    store: Store
+    project_id: str
+    created_repo: bool
+
+
 def _open(examined: _Examined, asked: _Asked, *, findings: tuple[Finding, ...] = ()) -> Opened | Refused:
     store = examined.store
     created_repo = store is None
@@ -606,41 +634,92 @@ def _open(examined: _Examined, asked: _Asked, *, findings: tuple[Finding, ...] =
     renamed = asked.new_id and examined.project_id is not None
     project_id = stores.new_ulid() if renamed else (examined.project_id or stores.new_ulid())
     fault_point("open.locking")
-    with hold_store_lock(store.common_dir, project_id):
-        worktree_id = stores.ensure_worktree_id(store)
-        if isinstance(worktree_id, Finding):
-            return Refused(worktree_id)
-        ref = stores.location_ref(project_id, worktree_id)
-        recorded = _location(store, WorktreeState(project_id, worktree_id), examined, asked)
-        if isinstance(recorded, Refused):
-            return recorded
-        site = PlanSite(store, WorktreeState(project_id, worktree_id), examined.folder, examined.project_path)
-        pending = interrupted(site)
-        unreadable = _unreadable(site, pending)
-        if unreadable is not None:
-            return unreadable
-        locked = _locked_settings(examined)
-        if isinstance(locked, Refused):
-            return locked
-        current, recovered = locked
-        settled = settle_pending(site)
-        if isinstance(settled, Finding):
-            return Refused(settled)
-        recovered = (*recovered, *settled)
-        edited = _write_settings(
-            current, project_id if project_id != examined.project_id else None, created_repo
+    with _original_held(store, examined if renamed else None) as refused:
+        if refused is not None:
+            return refused
+        with hold_store_lock(store.common_dir, project_id):
+            return _open_locked(_Opening(store, project_id, created_repo), examined, asked, findings)
+
+
+@contextlib.contextmanager
+def _original_held(store: Store, examined: _Examined | None) -> Iterator[Refused | None]:
+    """For ``new_id``, ``examined`` given: the lock of the project the folder holds now, the original, taken before
+    the new id's, and the refusal of :func:`_copy_refusal` under it. With no lock file, no write of the original ever
+    ran in this repository, so none is pending. Nothing is taken for another open."""
+    if examined is None or examined.project_id is None:
+        yield None
+        return
+    with hold_existing_store_lock(store.common_dir, examined.project_id) as held:
+        yield None if held is None else _copy_refusal(store, examined)
+
+
+def _copy_refusal(store: Store, examined: _Examined) -> Refused | None:
+    """Under the original's lock, ``new_id``'s check: ``project.pending_work`` while an intent or a pending save of
+    the original exists and this worktree records the original in this folder or nowhere, since that work would lose
+    its project, and ``project.not_a_copy`` in the folder this worktree records the original in; None for a copy."""
+    assert examined.project_id is not None  # new_id renames a folder that names a project
+    seen = _recorded(store, examined.project_id)
+    if isinstance(seen, Refused):
+        return seen
+    if seen.worktree_id is None or seen.location not in (None, examined.project_path):
+        return None
+    site = PlanSite(
+        store, WorktreeState(examined.project_id, seen.worktree_id), examined.folder, examined.project_path
+    )
+    if _pending_work(site):
+        message = (
+            f"this folder holds project {examined.project_id}, and an interrupted restore or named save of it is "
+            "still pending, so it isn't given a new id and nothing was written; finish it with --resume or "
+            "--abort first"
         )
-        if isinstance(edited, Finding):
-            return Refused(edited)
-        if recorded is None:
-            stores.create_location(store, ref, examined.project_path)
+        return Refused(_finding(PENDING_WORK, message))
+    if seen.location is None:
+        return None
+    message = (
+        f"this worktree records project {examined.project_id} in this folder, so it is the project, not a copy of "
+        "it, and it isn't given a new id; nothing was written. Give a copy of the folder its own id instead"
+    )
+    return Refused(_finding(NOT_A_COPY, message))
+
+
+def _open_locked(
+    opening: _Opening, examined: _Examined, asked: _Asked, findings: tuple[Finding, ...]
+) -> Opened | Refused:
+    """Open step 4 under the store lock of the id the open records."""
+    store, project_id = opening.store, opening.project_id
+    worktree_id = stores.ensure_worktree_id(store)
+    if isinstance(worktree_id, Finding):
+        return Refused(worktree_id)
+    state = WorktreeState(project_id, worktree_id)
+    where = _location(store, state, examined, asked)
+    if isinstance(where, Refused):
+        return where
+    site = PlanSite(store, state, examined.folder, examined.project_path)
+    pending = interrupted(site)
+    unreadable = _unreadable(site, pending)
+    if unreadable is not None:
+        return unreadable
+    locked = _locked_settings(examined, site)
+    if isinstance(locked, Refused):
+        return locked
+    current, recovered = locked
+    settled = settle_pending(site)
+    if isinstance(settled, Finding):
+        return Refused(settled)
+    recovered = (*recovered, *settled)
+    edited = _write_settings(
+        current, project_id if project_id != examined.project_id else None, opening.created_repo
+    )
+    if isinstance(edited, Finding):
+        return Refused(edited)
+    _record_location(store, state, examined.project_path, where)
     return Opened(
         examined.folder,
         project_id,
         worktree_id,
         examined.project_path,
         current.stage,
-        created_repo=created_repo,
+        created_repo=opening.created_repo,
         initialised=project_id != examined.project_id,
         findings=(*findings, *(() if pending is None else (pending,)), *recovered, *edited),
     )
@@ -655,11 +734,12 @@ def _unreadable(site: PlanSite, pending: Finding | None) -> Refused | None:
     return Refused(record) if isinstance(record, Finding) else None
 
 
-def _locked_settings(examined: _Examined) -> tuple[_Examined, tuple[Finding, ...]] | Refused:
+def _locked_settings(examined: _Examined, site: PlanSite) -> tuple[_Examined, tuple[Finding, ...]] | Refused:
     """Under the store lock: a named project's recovery, then ``benchhand.toml`` read again, since a write of the
     project that finished while this open waited for the lock can have changed it. A folder with no id was
     recovered under the right lock before (:func:`_recover_unnamed`). A project id other than the one locked is
-    ``project.changed``."""
+    ``project.changed``; a folder whose id came from an interrupted plan (:func:`_recovering`) keeps it while the
+    file is still absent and the plan still names the folder."""
     recovered: list[Finding] = []
     if examined.project_id is not None:
         found = recover_one_path_writes(examined.folder)
@@ -669,6 +749,8 @@ def _locked_settings(examined: _Examined) -> tuple[_Examined, tuple[Finding, ...
     current = _examine(examined.folder)
     if isinstance(current, Refused):
         return current
+    if examined.recovering and examined.project_id is not None:
+        current = _recovering(site.store, examined.project_id, current)
     if current.project_id != examined.project_id:
         message = (
             "benchhand.toml's [project] id changed while this open waited for the project's lock, so nothing more "
@@ -678,25 +760,43 @@ def _locked_settings(examined: _Examined) -> tuple[_Examined, tuple[Finding, ...
     return current, tuple(recovered)
 
 
-def _location(store: Store, state: WorktreeState, examined: _Examined, asked: _Asked) -> str | Refused | None:
-    """Under the project's lock: the folder ``<W>/location`` records, None when there is none yet, or the refusal
-    of a copy; a ``relocate`` that moved it gives this folder."""
+@dataclass(frozen=True)
+class _Where:
+    """The folder ``<W>/location`` records, None when there is none yet, and whether a ``relocate`` moves it here
+    once every other check has passed."""
+
+    recorded: str | None
+    move: bool = False
+
+
+def _location(store: Store, state: WorktreeState, examined: _Examined, asked: _Asked) -> _Where | Refused:
+    """Under the project's lock: the folder ``<W>/location`` records, or the refusal of a copy; a ``relocate`` that
+    may move it here says so, and moves nothing yet."""
     recorded = stores.read_location(store, stores.location_ref(state.project_id, state.worktree_id))
     if isinstance(recorded, Finding):
         return Refused(recorded)
     if recorded is None or recorded == examined.project_path:
-        return recorded
-    relocated = _relocate(store, state, recorded, examined, asked)
-    return examined.project_path if relocated is None else relocated
+        return _Where(recorded)
+    refused = _relocate(store, state, recorded, examined, asked)
+    return _Where(recorded, move=True) if refused is None else refused
+
+
+def _record_location(store: Store, state: WorktreeState, project_path: str, where: _Where) -> None:
+    """The last write of an open: the location created on the first open, or moved here by ``relocate``."""
+    ref = stores.location_ref(state.project_id, state.worktree_id)
+    if where.move:
+        stores.move_location(store, ref, project_path)
+    elif where.recorded is None:
+        stores.create_location(store, ref, project_path)
 
 
 def _relocate(
     store: Store, state: WorktreeState, recorded: str, examined: _Examined, asked: _Asked
 ) -> Refused | None:
     """Under the project's lock, with ``<W>/location`` naming the folder ``recorded``, not this one: a plain open
-    is ``project.moved``. ``relocate`` is ``project.pending_work`` while an intent or a pending save exists, before
-    any ref changes, and ``project.moved`` while the recorded folder still holds this project's
-    ``benchhand.toml``; otherwise the location moves here, by matching update, and None."""
+    is ``project.moved``. ``relocate`` is ``project.pending_work`` while an intent or a pending save exists, and
+    ``project.moved`` while the recorded folder still holds this project's ``benchhand.toml``, or can't be read to
+    tell; None when the location may move here."""
     if not asked.relocate:
         return _moved(store, recorded, examined.folder)
     original = store.workdir if recorded == ROOT_PATH else store.workdir / recorded
@@ -707,14 +807,44 @@ def _relocate(
             "--abort, then move it again"
         )
         return Refused(_finding(PENDING_WORK, message))
-    held = load_project_settings(original) if original.is_dir() else None
-    model = None if held is None else held.model
-    if model is not None and model.project is not None and model.project.id == state.project_id:
-        return _moved(store, recorded, examined.folder)
-    stores.move_location(
-        store, stores.location_ref(state.project_id, state.worktree_id), examined.project_path
-    )
-    return None
+    held = _origin_holds(original, state.project_id)
+    if held is None:
+        message = (
+            f"{original}, where this worktree records the project, can't be read well enough to tell whether it "
+            f"still holds it: its benchhand.toml isn't readable TOML, or a write there is pending; the project "
+            f"wasn't relocated to {examined.folder}, and no ref changed. Open {original} first"
+        )
+        return Refused(_finding(MOVED, message))
+    return _moved(store, recorded, examined.folder) if held else None
+
+
+def _origin_holds(original: Path, project_id: str) -> bool | None:
+    """Whether the folder ``original`` still holds project ``project_id``'s ``benchhand.toml``: False when the
+    folder or its file is gone, or the file names no id or another; None when that can't be told, from a file that
+    can't be read as TOML or a one-path write of the folder still pending, which may hold the file in its slot."""
+    if not original.is_dir():
+        return False
+    if pending_paths(original):
+        return None
+    if not os.path.lexists(original / CONFIG_FILE):
+        return False
+    text = read_text(original, CONFIG_FILE)
+    if isinstance(text, Finding):
+        return None
+    readable, named = _named_id(text)
+    return named == project_id if readable else None
+
+
+def _named_id(text: str) -> tuple[bool, str | None]:
+    """Whether the ``benchhand.toml`` text ``text`` is TOML, and the ``[project] id`` it names, read from the text
+    on its own, None when it names none."""
+    try:
+        document = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return False, None
+    project = document.get("project")
+    named = project.get("id") if isinstance(project, dict) else None
+    return True, named if isinstance(named, str) else None
 
 
 def _moved(store: Store, recorded: str, folder: Path) -> Refused:
@@ -729,9 +859,11 @@ def _moved(store: Store, recorded: str, folder: Path) -> Refused:
 def _write_settings(
     examined: _Examined, new_id: str | None, created_repo: bool
 ) -> tuple[Finding, ...] | Finding:
-    """Write ``[project] id`` for an init and ``[git] branch = "always"`` in a repository this open created, each
-    an edit that leaves every other byte of ``benchhand.toml`` as it was. Returns the write's warnings, such as the
-    ``write.recovered`` of an editor's bytes it kept, or its refusal."""
+    """Write ``[project] id`` for an init or a ``new_id`` and ``[git] branch = "always"`` in a repository this open
+    created, each an edit that leaves every other byte of ``benchhand.toml`` as it was. The bytes the edit starts
+    from must name the id ``examined`` read, so a file another project's replaced it with since is
+    ``project.changed``. Returns the write's warnings, such as the ``write.recovered`` of an editor's bytes it kept,
+    or its refusal."""
     edits: list[tuple[list[str | int], str]] = []
     if new_id is not None:
         edits.append((["project", "id"], new_id))
@@ -742,6 +874,12 @@ def _write_settings(
     text = read_text(examined.folder, CONFIG_FILE) if examined.settings_present else ""
     if isinstance(text, Finding):
         return text
+    if examined.settings_present and _named_id(text) != (True, examined.project_id):
+        message = (
+            "benchhand.toml's [project] id changed after this open read it, so nothing more was written; open the "
+            "folder again"
+        )
+        return _finding(CHANGED, message, path=CONFIG_FILE)
     start = sha256_of(text.encode()) if examined.settings_present else None
     for keys, value in edits:
         edited = set_key(CONFIG_FILE, text, keys, value)
@@ -755,6 +893,7 @@ def _write_settings(
 def inspect_project(folder: Path) -> Opened | Refused:
     """What :func:`open_project` would open in ``folder``, written by an earlier open, with nothing written: a
     folder no open has recorded in this worktree yet is ``project.not_opened``, with the open call that records it.
+    A folder whose ``benchhand.toml`` an interrupted plan displaced is its project's, with ``write.interrupted``.
     """
     folder = _resolved(folder)
     examined = _examine(folder)
@@ -762,10 +901,10 @@ def inspect_project(folder: Path) -> Opened | Refused:
         return examined
     store = examined.store
     if examined.project_id is None:
-        displaced = _displaced(examined, init=False)
-        if isinstance(displaced, str):
-            return _pending_recovery_unlocked(displaced)
-        return displaced or _not_found(folder, settings_present=examined.settings_present)
+        examined = _inspected_unnamed(examined)
+        if isinstance(examined, Refused):
+            return examined
+    assert examined.project_id is not None  # _inspected_unnamed names one or refuses
     seen = _Recorded(None, None) if store is None else _recorded(store, examined.project_id)
     if isinstance(seen, Refused):
         return seen
@@ -776,7 +915,31 @@ def inspect_project(folder: Path) -> Opened | Refused:
         return Refused(_finding(NOT_OPENED, message), {"folder": str(folder)})
     if seen.location != examined.project_path:
         return _moved(store, seen.location, folder)
-    return Opened(folder, examined.project_id, seen.worktree_id, examined.project_path, examined.stage)
+    findings: tuple[Finding, ...] = ()
+    if examined.recovering:
+        state = WorktreeState(examined.project_id, seen.worktree_id)
+        pending = interrupted(PlanSite(store, state, folder, examined.project_path))
+        findings = () if pending is None else (pending,)
+    return Opened(
+        folder,
+        examined.project_id,
+        seen.worktree_id,
+        examined.project_path,
+        examined.stage,
+        findings=findings,
+    )
+
+
+def _inspected_unnamed(examined: _Examined) -> _Examined | Refused:
+    """For :func:`inspect_project`, a folder whose ``benchhand.toml`` names no id: the project of an interrupted
+    plan that displaced the file (:func:`_recovering`), else the refusal."""
+    displaced = _displaced(examined, init=False)
+    if isinstance(displaced, str) and examined.store is not None:
+        recovering = _recovering(examined.store, displaced, examined)
+        return recovering if recovering.recovering else _pending_recovery_unlocked(displaced)
+    if isinstance(displaced, str):
+        return _pending_recovery_unlocked(displaced)
+    return displaced or _not_found(examined.folder, settings_present=examined.settings_present)
 
 
 def _pending_recovery_unlocked(project_id: str) -> Refused:

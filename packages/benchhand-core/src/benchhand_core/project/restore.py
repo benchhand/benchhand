@@ -7,24 +7,37 @@
 
 :func:`restore_version`, under the project's store lock:
 
-1. **The op_id first [FI-8].** The folder must still be where this worktree records the project (a copy is
-   ``project.moved``). A stored result of the ``op_id`` is returned as it was stored, and nothing is touched: a
-   retry after a lost reply, or after a ``--resume`` or ``--abort`` finished the restore, gets that outcome. A stored
-   result of another kind of call under the ``op_id`` is ``write.record_invalid``. Then every mutator's admission:
-   an interrupted plan, this ``op_id``'s included, is ``write.interrupted``, and a named save a crash interrupted is
-   settled. An ``op_id`` whose ULID time is more than :data:`RESULT_MAX_AGE_DAYS` old, when results are pruned, is
-   ``op.expired``: it can only be a retry whose result is gone, so no second restore starts.
+1. **The op_id first [FI-8].** The folder must still hold the worktree it was opened in, found again under the lock
+   (``project.stale_open``), and be where this worktree records the project (a copy is ``project.moved``). A stored
+   result of the ``op_id`` is returned as it was stored, and nothing is touched: a retry after a lost reply, or
+   after a ``--resume`` or ``--abort`` finished the restore, gets that outcome. A stored result of another kind of
+   call under the ``op_id``, a named save's included, is ``write.record_invalid``. An interrupted plan, this
+   ``op_id``'s included, is ``write.interrupted``. An ``op_id`` whose ULID time is more than
+   :data:`RESULT_MAX_AGE_DAYS` old, when results are pruned, is ``op.expired``: it can only be a retry whose result
+   is gone, so no second restore starts, and nothing is settled. Only then is a named save a crash interrupted
+   settled, and the ``op_id``'s result read again, since that settlement can store a save's reply under it.
 2. **Draft D over the union [RI-1].** The version is the saved version of this project with that name, else
-   ``restore.version_unknown``. Its commit T joins the capture's history, so the path set is the union of the source
+   ``restore.version_unknown``. T's own files are those its manifest lists as captured (``source``), never another
+   entry of its tree, which a named save carries over from the commit it built on. Those paths are captured as named
+   paths, and T's commit joins the capture's history, so the path set is the union of T's files and the source
    paths under the current ``benchhand.toml``, under ``<W>/head``'s and under T's: a file only T's config makes
-   source, such as a ``jig.step`` its ``[build.inputs]`` adds, is captured, and D holds its bytes before the plan
-   moves them. The capture is drafted after ``<W>/head`` as any draft is.
+   source, such as a ``jig.step`` its ``[build.inputs]`` adds, or one T captured under an earlier config, is
+   captured, and D holds its bytes before the plan moves them. The folder is found again before D is published, and
+   the capture is drafted after ``<W>/head`` as any draft is.
 3. **The plan.** Each path of the capture whose blob differs from T's: ``expect`` is D's file, ``target`` is T's, or
-   absent. A side whose path had a captured file installs that file's mode as captured; an addition installs 0644,
-   or 0755 when T's tree entry is executable, less the process umask. A link on either side is
-   ``restore.link_unsupported`` before the intent, since a plan installs regular files only. The plan runs through
-   the write-plan engine (:func:`~benchhand_core.project.plan.run_plan`): ``<W>/intent`` with D and T as parents,
-   each path, the result under the ``op_id``, ``<W>/head`` from D to T, and the intent deleted.
+   absent where T's tree holds no file. A path T's tree holds that its manifest doesn't list is no file of T's, so
+   the restore leaves it alone. A blob of T whose sha256 isn't the one the manifest names is
+   ``write.record_invalid``. A side whose path had a captured file installs that file's mode as captured; an
+   addition installs 0644, or 0755 when T's tree entry is executable, less the process umask. A link on either side
+   is ``restore.link_unsupported``, and a path a write plan can't record, such as one with a control character,
+   ``restore.path_unsupported``, each before D is published, since a plan installs regular files at recordable
+   paths only. The plan runs through the write-plan engine (:func:`~benchhand_core.project.plan.run_plan`):
+   ``<W>/intent`` with D and T as parents, each path, the result under the ``op_id``, ``<W>/head`` from D to T, and
+   the intent deleted. A plan with no path, the folder already at T, moves ``<W>/head`` and stores the result with
+   no intent.
+
+The reply's ``findings`` are the plan's, as a retry of the ``op_id`` gives them again; the settlement's and the
+capture's warnings are the call's own ``notes``.
 
 Git's ``HEAD``, the branch and the index are never touched, and no git lock is taken. Each step boundary pauses
 (:func:`~benchhand_core.project.pause.pause`) for the kill tests; ``restore.intent_deleted`` is the last, after the
@@ -32,33 +45,46 @@ intent is gone and before the reply."""
 
 from __future__ import annotations
 
+import hashlib
 import os
 import time
-from dataclasses import replace
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 
+import pydantic
 import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
-from benchhand_contracts.models.store.intent_schema import PlanKind
+from benchhand_contracts.models.store.intent_schema import PlanKind, PlanPath
 from benchhand_contracts.models.store.result_schema import Kind
+from benchhand_contracts.models.store.save_result_schema import SaveResultRecord
 from pygit2.enums import FileMode
 
 from benchhand_core.project.admission import admit
 from benchhand_core.project.capture import Captured, CapturedFile, Widened, capture
-from benchhand_core.project.drafts import captured_project_id, draft_captured
+from benchhand_core.project.drafts import captured_project_id, draft_captured, found_again
 from benchhand_core.project.open import STALE_OPEN, Opened, handle_site, recheck_site
 from benchhand_core.project.pause import pause
-from benchhand_core.project.plan import Plan, PlanStep, Replayed, run_plan, stored_reply
+from benchhand_core.project.pending_save import read_save_result
+from benchhand_core.project.plan import Plan, PlanStep, Replayed, interrupted, run_plan, stored_reply
 from benchhand_core.project.plan_records import RECORD_INVALID, PlanSite, read_result, result_ref
 from benchhand_core.project.ulid import is_ulid, ulid_ms
-from benchhand_core.project.versions import saved_versions, tree_prefix
+from benchhand_core.project.versions import read_manifest, saved_versions, tree_prefix
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
-__all__ = ["EXPIRED", "LINK_UNSUPPORTED", "RESULT_MAX_AGE_DAYS", "VERSION_UNKNOWN", "restore_version"]
+__all__ = [
+    "EXPIRED",
+    "LINK_UNSUPPORTED",
+    "PATH_UNSUPPORTED",
+    "RESULT_MAX_AGE_DAYS",
+    "VERSION_UNKNOWN",
+    "restore_version",
+]
 
 EXPIRED = "op.expired"
 VERSION_UNKNOWN = "restore.version_unknown"
 LINK_UNSUPPORTED = "restore.link_unsupported"
+PATH_UNSUPPORTED = "restore.path_unsupported"
 RESULT_MAX_AGE_DAYS = 30
 """Days a call's stored result is kept (design-v8.7 §9): an older ``op_id`` with no result is ``op.expired``."""
 _DAY_MS = 86_400_000
@@ -73,6 +99,16 @@ def _finding(code: str, message: str, *, path: str | None = None) -> Finding:
     if path is None:
         return Finding(code=code, severity=Severity.error, subject="project", message=message)
     return Finding(code=code, severity=Severity.error, subject="project", message=message, path=path)
+
+
+@dataclass(frozen=True)
+class _Target:
+    """The version restored: its commit T, the prefix of the project folder in T's tree, and T's own files, the
+    sha256 of each by its project-relative path, as its manifest lists them."""
+
+    commit: pygit2.Commit
+    prefix: str
+    owned: Mapping[str, str]
 
 
 def restore_version(
@@ -97,21 +133,9 @@ def restore_version(
 def _restore(
     site: PlanSite, opened: Opened, version: str, op_id: str, now_ms: int | None
 ) -> Replayed | Finding:
-    changed = recheck_site(site.store, opened)
-    if changed is not None:
-        return changed
-    retried = _retried(site, op_id)
-    if retried is not None:
-        return retried
-    admitted = admit(site)
-    if isinstance(admitted, Finding):
+    admitted = _admitted(site, opened, op_id, now_ms)
+    if isinstance(admitted, Replayed | Finding):
         return admitted
-    if _expired(op_id, now_ms):
-        message = (
-            f"the op_id {op_id} was made more than {RESULT_MAX_AGE_DAYS} days ago and no reply of it is kept, so "
-            "this is a retry whose reply is gone; nothing was restored, and a new restore takes a new op_id"
-        )
-        return _finding(EXPIRED, message)
     target = _target(site, version)
     if isinstance(target, Finding):
         return target
@@ -124,22 +148,60 @@ def _restore(
         return outcome
     if outcome.finished:
         pause("restore.intent_deleted")
-    return replace(outcome, findings=(*admitted, *findings, *outcome.findings))
+    return replace(outcome, notes=(*admitted, *findings, *outcome.notes))
+
+
+def _admitted(
+    site: PlanSite, opened: Opened, op_id: str, now_ms: int | None
+) -> tuple[Finding, ...] | Replayed | Finding:
+    """Step 1 under the lock: the settlement's findings once the restore may start, or the reply or refusal that
+    ends it. Nothing is settled before a stored result, an interrupted plan and ``op.expired`` have had their say."""
+    changed = recheck_site(site.store, opened)
+    if changed is not None:
+        return changed
+    held = found_again(opened, site.store)
+    if isinstance(held, Finding):
+        return held
+    retried = _retried(site, op_id)
+    if retried is not None:
+        return retried
+    pending = interrupted(site)
+    if pending is not None:
+        return pending.model_copy(update={"severity": Severity.error})
+    if _expired(op_id, now_ms):
+        message = (
+            f"the op_id {op_id} was made more than {RESULT_MAX_AGE_DAYS} days ago and no reply of it is kept, so "
+            "this is a retry whose reply is gone; nothing was restored, and a new restore takes a new op_id"
+        )
+        return _finding(EXPIRED, message)
+    admitted = admit(site)
+    if isinstance(admitted, Finding):
+        return admitted
+    again = _retried(site, op_id)  # the settlement can have stored a named save's reply under the op_id
+    return admitted if again is None else again
 
 
 def _retried(site: PlanSite, op_id: str) -> Replayed | Finding | None:
-    """The stored reply of ``op_id``, or None when none is stored. A result another kind of call stored under it
-    is ``write.record_invalid``."""
+    """The stored reply of ``op_id``, or None when none is stored. A result another kind of call stored under it,
+    a named save's included, is ``write.record_invalid``."""
     stored = read_result(site, op_id)
-    if stored is None or isinstance(stored, Finding):
-        return stored
+    if stored is None:
+        return None
+    if isinstance(stored, Finding):
+        saved = read_save_result(site, op_id)
+        return _not_a_restore(site, op_id, "named save") if isinstance(saved, SaveResultRecord) else stored
     if stored.kind != Kind.restore:
-        name = result_ref(site, op_id)
-        message = (
-            f"{name} is the reply of a {stored.kind.value} call, not of a restore, so nothing was changed"
-        )
-        return Finding(code=RECORD_INVALID, severity=Severity.error, subject=name, message=message)
+        return _not_a_restore(site, op_id, f"{stored.kind.value} call")
     return stored_reply(site, stored)
+
+
+def _not_a_restore(site: PlanSite, op_id: str, what: str) -> Finding:
+    name = result_ref(site, op_id)
+    message = (
+        f"{name} is the reply of a {what}, not of a restore, so nothing was changed; a new restore takes a new "
+        "op_id"
+    )
+    return Finding(code=RECORD_INVALID, severity=Severity.error, subject=name, message=message)
 
 
 def _expired(op_id: str, now_ms: int | None) -> bool:
@@ -147,19 +209,23 @@ def _expired(op_id: str, now_ms: int | None) -> bool:
     return ulid_ms(op_id) < now - RESULT_MAX_AGE_DAYS * _DAY_MS
 
 
-def _target(site: PlanSite, version: str) -> pygit2.Commit | Finding:
-    """The commit of this project's saved version ``version``."""
+def _target(site: PlanSite, version: str) -> _Target | Finding:
+    """The commit of this project's saved version ``version``, with the files its manifest lists."""
     repo = site.store.repo
     saved = saved_versions(repo, site.project_id, site.project_path)
     tag = next((tag for tag in saved.tags if tag.version == version and tag.commit is not None), None)
-    if tag is None or tag.commit is None:
+    manifest = (
+        None if tag is None or tag.commit is None else read_manifest(repo, tag.commit, site.project_path)
+    )
+    if tag is None or tag.commit is None or manifest is None:
         message = f"this project has no saved version {version}, so nothing was restored"
         return _finding(VERSION_UNKNOWN, message)
-    return repo[tag.commit].peel(pygit2.Commit)
+    commit = repo[tag.commit].peel(pygit2.Commit)
+    return _Target(commit, tree_prefix(site.project_path), dict(manifest.source))
 
 
 def _planned(
-    site: PlanSite, opened: Opened, op_id: str, target: pygit2.Commit
+    site: PlanSite, opened: Opened, op_id: str, target: _Target
 ) -> tuple[Plan, tuple[Finding, ...]] | Finding:
     """Capture over the union, draft D, and the plan from D to T, with the capture's warnings."""
     repo = site.store.repo
@@ -170,7 +236,7 @@ def _planned(
         site.folder,
         site.project_path,
         None if head is None else head.tree,
-        Widened(history=(target.tree,)),
+        Widened(also=tuple(sorted(target.owned)), history=(target.commit.tree,)),
     )
     if isinstance(captured, Finding):
         return captured
@@ -179,34 +245,91 @@ def _planned(
             f"the folder {site.folder} now holds another project, so nothing was restored; open it again"
         )
         return _finding(STALE_OPEN, message)
-    steps = _steps(captured, target.tree, tree_prefix(site.project_path))
+    steps = _steps(captured, target)
     if isinstance(steps, Finding):
         return steps
+    held = found_again(opened, site.store)  # right before D is published, as a draft checks
+    if isinstance(held, Finding):
+        return held
     drafted = draft_captured(site.store, site.state, head, captured)
-    return Plan(PlanKind.restore, op_id, drafted.head, target.id, steps), drafted.findings
+    return Plan(PlanKind.restore, op_id, drafted.head, target.commit.id, steps), drafted.findings
 
 
-def _steps(captured: Captured, tree: pygit2.Tree, prefix: str) -> list[PlanStep] | Finding:
+def _steps(captured: Captured, target: _Target) -> list[PlanStep] | Finding:
     """A step for each captured path whose blob differs from the version's, in path order, with paths relative to
-    the project folder."""
+    the project folder. A path of T's tree that T's manifest doesn't list is left alone."""
     umask = _umask()
     steps: list[PlanStep] = []
     for path, file in captured.files.items():
-        entry = _blob_entry(tree, path)
-        expect = None if file is None else file.oid
-        target = None if entry is None else entry.id
-        if expect == target:
-            continue
-        relative = path.removeprefix(prefix)
-        if _is_link(file) or (entry is not None and entry.filemode == FileMode.LINK):
-            message = (
-                f"{relative} is a symbolic link here or in the version, and a restore writes regular files only, "
-                "so nothing was restored"
-            )
-            return _finding(LINK_UNSUPPORTED, message, path=relative)
-        expect_mode = None if file is None else file.permissions
-        steps.append(PlanStep(relative, expect, target, expect_mode, _target_mode(file, entry, umask)))
+        step = _step(path.removeprefix(target.prefix), file, target, umask)
+        if isinstance(step, Finding):
+            return step
+        if step is not None:
+            steps.append(step)
     return steps
+
+
+def _step(relative: str, file: CapturedFile | None, target: _Target, umask: int) -> PlanStep | Finding | None:
+    """The step of the captured path ``relative``, None when it is at T's side already or no file of T's, or the
+    refusal of a path the plan can't take."""
+    entry = _blob_entry(target.commit.tree, f"{target.prefix}{relative}")
+    owned = relative in target.owned
+    if entry is not None and not owned:
+        return None  # carried over from the commit T's save built on: no file of T's
+    expect = None if file is None else file.oid
+    goal = None if entry is None else entry.id
+    if expect == goal and not (owned and entry is None):
+        return None
+    refused = _unsupported(relative, file, entry) or _damaged(target, relative, entry)
+    if refused is not None:
+        return refused
+    expect_mode = None if file is None else file.permissions
+    return PlanStep(relative, expect, goal, expect_mode, _target_mode(file, entry, umask))
+
+
+def _damaged(target: _Target, relative: str, entry: pygit2.Object | None) -> Finding | None:
+    """``write.record_invalid`` when T's manifest lists ``relative`` and T's tree holds no blob of that sha256
+    there; None when the two agree, or the manifest doesn't list the path."""
+    digest = target.owned.get(relative)
+    if digest is None:
+        return None
+    if isinstance(entry, pygit2.Blob) and hashlib.sha256(entry.data).hexdigest() == digest:
+        return None
+    message = (
+        f"the version's manifest lists {relative} with bytes its commit {target.commit.id} doesn't hold there, so "
+        "the version is damaged and nothing was restored"
+    )
+    return Finding(
+        code=RECORD_INVALID, severity=Severity.error, subject="project", message=message, path=relative
+    )
+
+
+def _unsupported(relative: str, file: CapturedFile | None, entry: pygit2.Object | None) -> Finding | None:
+    """``restore.link_unsupported`` for a link on either side, and ``restore.path_unsupported`` for a path the
+    plan's contract can't record; None for a regular file at a recordable path."""
+    if _is_link(file) or (entry is not None and entry.filemode == FileMode.LINK):
+        message = (
+            f"{relative} is a symbolic link here or in the version, and a restore writes regular files only, "
+            "so nothing was restored"
+        )
+        return _finding(LINK_UNSUPPORTED, message, path=relative)
+    try:
+        PlanPath.model_validate(
+            {
+                "path": relative,
+                "expect": "absent",
+                "target": "absent",
+                "expect_mode": None,
+                "target_mode": None,
+            }
+        )
+    except pydantic.ValidationError:
+        message = (
+            f"{relative!r} holds a character a write plan can't record, such as a control character, so nothing "
+            "was restored; rename the file"
+        )
+        return _finding(PATH_UNSUPPORTED, message)
+    return None
 
 
 def _is_link(file: CapturedFile | None) -> bool:

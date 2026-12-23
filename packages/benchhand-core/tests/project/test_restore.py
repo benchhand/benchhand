@@ -7,7 +7,9 @@
 A restore drafts D over the union of the current, head's and the target's source paths, so a file only the target's
 config makes source keeps the user's bytes in D and in a slot. Git's ``HEAD``, the branch and the index stay as they
 were. A retry of an ``op_id`` returns its stored reply and touches nothing, and an ``op_id`` past result retention
-with no result is ``op.expired``."""
+with no result is ``op.expired``, before a named save a kill left is settled. A settlement that stores a save's reply
+under the restore's ``op_id`` refuses the restore. A restore with nothing to change stores its result with no intent,
+and a path a plan can't record refuses it before any draft."""
 
 from __future__ import annotations
 
@@ -15,10 +17,11 @@ import time
 from pathlib import Path
 
 import pygit2
+from benchhand_core.project.pending_save import read_save_result
 from benchhand_core.project.plan import Replayed
 from benchhand_core.project.restore import RESULT_MAX_AGE_DAYS, restore_version
 from benchhand_core.project.ulid import new_ulid
-from git_support import snapshot
+from git_support import refs, snapshot
 
 from .plan_support import codes, head, intent_exists, site_at, slots
 from .restore_support import (
@@ -32,12 +35,15 @@ from .restore_support import (
     build,
     checkout,
     files,
+    inodes,
     killed_at,
     project,
     restore_slots,
     template,
     ulid_at,
 )
+from .save_support import killed_at as save_killed_at
+from .save_support import tokens
 
 __all__ = ["project", "template"]  # the fixtures
 
@@ -157,3 +163,68 @@ def test_a_restore_while_another_plan_is_interrupted_is_refused_and_moves_nothin
     assert codes(refused) == [("write.interrupted", None)]
     assert snapshot(project.world.root) == before
     assert files(project.folder) == {A: EA, B: EB}
+
+
+def test_an_expired_op_id_settles_no_save_a_kill_left(project: Restorable, tmp_path: Path) -> None:
+    opened = project.open()
+    save_killed_at(tmp_path, lambda: project.world.save(), "published")
+    old = ulid_at(time.time_ns() // 1_000_000 - (RESULT_MAX_AGE_DAYS + 1) * _DAY_MS)
+    before = (refs(project.world.root), tokens(project.world.root))
+    assert before[1] == ["HEAD.lock"]
+
+    refused = restore_version(opened, project.version, old)
+
+    assert codes(refused) == [("op.expired", None)]
+    assert (refs(project.world.root), tokens(project.world.root)) == before
+
+
+def test_restore_cannot_reserve_the_op_id_of_a_save_it_settles(project: Restorable, tmp_path: Path) -> None:
+    opened = project.open()
+    op_id = new_ulid()
+    save_killed_at(tmp_path, lambda: project.world.save(op_id=op_id), "published")
+
+    refused = restore_version(opened, project.version, op_id)
+
+    assert codes(refused) == [("write.record_invalid", None)]
+    assert read_save_result(site_at(project.folder), op_id) is not None  # the save settled
+    assert (intent_exists(project.folder), restore_slots(project.folder)) == (False, [])
+    assert files(project.folder) == {A: EA, B: EB}
+    _finished(restore_version(opened, project.version, new_ulid()))
+    assert files(project.folder) == {A: TA, B: TB}
+
+
+def test_a_restore_with_nothing_to_change_stores_its_result_with_no_intent(project: Restorable) -> None:
+    (project.folder / A).write_bytes(TA)
+    (project.folder / B).write_bytes(TB)
+    before = inodes(project.folder)
+    op_id = new_ulid()
+
+    first = _finished(project.restore(op_id))
+    again = _finished(project.restore(op_id))
+
+    assert (first.to, again.to, head(project.folder)) == (project.t, project.t, project.t)
+    assert (intent_exists(project.folder), restore_slots(project.folder)) == (False, [])
+    assert (files(project.folder), inodes(project.folder)) == ({A: TA, B: TB}, before)
+
+
+def test_a_path_a_plan_cant_record_is_path_unsupported_before_any_draft(project: Restorable) -> None:
+    (project.folder / "lib").mkdir()
+    (project.folder / "lib" / "helper\x01.py").write_bytes(b"# a helper\n")
+    before = refs(project.world.root)
+
+    refused = project.restore()
+
+    assert codes(refused) == [("restore.path_unsupported", None)]
+    assert refs(project.world.root) == before
+    assert files(project.folder) == {A: EA, B: EB}
+
+
+def test_a_retry_gives_the_first_reply_findings_and_none_of_the_call_own_notes(project: Restorable) -> None:
+    (project.folder / ".gitignore").write_text("spec.md\n")
+    op_id = new_ulid()
+
+    first = _finished(project.restore(op_id))
+    again = _finished(project.restore(op_id))
+
+    assert first.findings == again.findings
+    assert ("save.source_ignored", B) in [(note.code, note.path) for note in first.notes]

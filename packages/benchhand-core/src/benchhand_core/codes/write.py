@@ -16,6 +16,7 @@ CODES: Mapping[str, str] = {
     "recovered.target_missing": "recovered clear names neither one plan nor --all, or both, so nothing is deleted",
     "recovered.write_pending": "recovered clear targets the slots of a one-path write a kill interrupted, which the next open rolls back from them, so nothing is deleted",
     "restore.link_unsupported": "a path the restore would change holds a symbolic link now or in the version, and a restore writes only regular files, so nothing was changed",
+    "restore.path_unsupported": "a path the restore would change has a name a write plan can't record, such as one with a control character, so nothing was changed",
     "restore.version_unknown": "no saved version of this project has the name the restore asks for, so nothing was changed",
     "write.checkout_changed": "git's HEAD names another ref or commit than when the plan started, so --resume moves nothing; --abort still runs",
     "write.conflict": "a path a write replaces holds bytes that are neither its start nor its goal, so they stay in place and nothing moves there",

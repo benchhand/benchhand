@@ -7,12 +7,17 @@ Restore and What ``<W>/head`` claims; bead bhn-gp6tx.11) [K-2, C-18, FI-4, FI-8]
 
 M2.2a's engine tests own the full kill table; these run the public restore through a real process killed with
 ``SIGKILL``: after its first path, after its result, after ``<W>/head`` moved and after its intent was deleted, with
-an editor or git acting between the kill and the replay (WB5a, WB6a, WB24)."""
+an editor or git acting between the kill and the replay (WB5a, WB6a, WB24). A kill while the plan holds
+``benchhand.toml`` in its slot leaves the folder with no config, and an ordinary open still finds the project and
+reports the intent, so either replay puts a config back [C-14]."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pygit2
 import pytest
+from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
 from benchhand_core.project.ulid import new_ulid
 from git_support import git, snapshot
@@ -27,6 +32,7 @@ from .restore_support import (
     A,
     B,
     Restorable,
+    build,
     checkout,
     copy_of,
     files,
@@ -233,3 +239,46 @@ def test_wb6a_a_switch_after_head_moved_is_checkout_changed_and_abort_is_result_
     assert codes(resume) == [("write.checkout_changed", None)]
     assert snapshot(project.world.root) == before
     assert codes(abort) == [("write.result_recorded", None)]
+
+
+_JIG = "jig.step"
+_TJ = b"ISO-10303-21; the jig as saved\n"
+_UJ = b"ISO-10303-21; the user's own jig\n"
+_BINDING = f'\n[build.inputs]\njig = "{_JIG}"\n'
+
+
+def test_killed_at_config_displacement_can_reopen_and_replay(tmp_path: Path) -> None:
+    def add_jig(folder: Path) -> None:
+        config = folder / "benchhand.toml"
+        config.write_text(config.read_text() + _BINDING)
+        (folder / _JIG).write_bytes(_TJ)
+
+    project = build(tmp_path, add_jig)
+    config = project.folder / "benchhand.toml"
+    t_config = config.read_bytes()
+    d_config = t_config.replace(_BINDING.encode(), b"")
+    config.write_bytes(d_config)
+    (project.folder / _JIG).write_bytes(_UJ)
+    killed_at(project, "displaced(benchhand.toml)")
+    assert not config.exists()
+    aborted = copy_of(project, "aborted")
+
+    opened = open_project(project.folder)
+
+    assert isinstance(opened, Opened), opened
+    assert ("write.interrupted", None) in [(finding.code, finding.path) for finding in opened.findings]
+    assert not config.exists()
+    _finished(replay(site_at(project.folder), RESUME))
+    _finished(replay(site_at(aborted.folder), ABORT), ABORT)
+    assert files(project.folder, ("benchhand.toml", _JIG, A, B)) == {
+        "benchhand.toml": t_config,
+        _JIG: _TJ,
+        A: TA,
+        B: TB,
+    }
+    assert files(aborted.folder, ("benchhand.toml", _JIG, A, B)) == {
+        "benchhand.toml": d_config,
+        _JIG: _UJ,
+        A: EA,
+        B: EB,
+    }
