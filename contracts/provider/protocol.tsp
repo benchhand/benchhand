@@ -5,6 +5,9 @@
 import "@typespec/json-schema";
 import "../common/runtime.tsp";
 import "../model/diff.tsp";
+import "../drawing/annotations.tsp";
+import "../drawing/sheet.tsp";
+import "../project/drawing.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -27,7 +30,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.1.0")
+@extension("x-version", "2.2.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
@@ -686,6 +689,7 @@ union KernelInspectInput {
   KernelWallThicknessInput,
   KernelStepQueryInput,
   KernelDiffInput,
+  KernelDrawSheetInput,
 }
 
 /** The geometry of the version the host resolved (FR-037, FR-065). No inspection names a version: the provider never resolves one */
@@ -861,6 +865,46 @@ model KernelDiffInput {
   pairs: KernelDiffPair[];
 }
 
+/** The draw_sheet operation, which kernel-build123d serves: one part's sheet from its STEP, built or reused, so the sheet shows the geometry the zip ships (design-v8.7 §10 Part sheets, M4.11). It resolves each [drawing] feature id to the faces of the STEP that hold that id's witness points in features.json, measures every value on the STEP, draws the views with build123d's drawing_view, lays out the annotations, composes the smallest of the product's sheet sizes that holds them and runs the sheet's checks. A file the provider can't use gives one KernelQueryInvalidOutput finding, as step_query's does */
+model KernelDrawSheetInput {
+  operation: "draw_sheet";
+  pn: KernelPartNumber;
+
+  /** The part's STEP file, with its sha256 */
+  step: KernelFileRef;
+
+  /** A features.json (store/features FeaturesDocument) that holds the part's entry, with its sha256 */
+  features: KernelFileRef;
+
+  /** The part's [drawing] table */
+  drawing: Project.Drawing.ProjectPartDrawing;
+
+  /** benchhand.toml's [drawing] defaults */
+  defaults: Project.Drawing.ProjectProductDrawing;
+
+  title_block: KernelSheetTitle;
+}
+
+/** The title block fields that come from the version and the part (design-v8.7 §10, Title block). The sheet reads DRAFT and NOT APPROVED, creator benchhand and a blank legal owner whatever the request says, so the request carries none of them */
+model KernelSheetTitle {
+  title: KernelLabel;
+
+  /** The material's name */
+  material: KernelLabel;
+
+  /** The part's finish; omitted, the field is blank and the sheet is refused with title.placeholder */
+  finish?: KernelLabel;
+
+  /** The version name, <prefix><semver> */
+  @minLength(1)
+  @maxLength(32)
+  revision: string;
+
+  /** The version commit's committer date in UTC */
+  @pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+  date: string;
+}
+
 /** One part's two geometries, as the host resolved them: a in version a, b in version b, each absent where that version lacks the part, and at least one present (FR-065) */
 @extension("anyOf", #[#{ required: #["a"] }, #{ required: #["b"] }])
 model KernelDiffPair {
@@ -887,6 +931,7 @@ union KernelInspectOutput {
   KernelWallThicknessOutput,
   KernelStepQueryOutput,
   KernelDiffOutput,
+  KernelDrawSheetOutput,
   KernelQueryInvalidOutput,
 }
 
@@ -1092,6 +1137,30 @@ model KernelDiffOutput {
   rows: Models.Diff.DiffRow[];
 }
 
+/** A drawn sheet: the painted list and its annotation model; or a refused one: the findings that refused it, at least one. A refused sheet is never painted (design-v8.7 §10 Part sheets) */
+model KernelDrawSheetOutput {
+  operation: "draw_sheet";
+  kernel: KernelIdentity;
+  values: KernelDrawSheetValues;
+}
+
+@oneOf
+union KernelDrawSheetValues {
+  KernelSheetDrawn,
+  KernelSheetRefused,
+}
+
+model KernelSheetDrawn {
+  sheet: Drawing.Sheet.DrawingSheet;
+  annotations: Drawing.Annotations.DrawingAnnotations;
+}
+
+model KernelSheetRefused {
+  @minItems(1)
+  @maxItems(1000)
+  findings: Drawing.Sheet.SheetFinding[];
+}
+
 /** The code of an inspection the provider refused */
 union KernelRefusalCode {
   "kernel.query_invalid",
@@ -1111,7 +1180,8 @@ model KernelQueryInvalidOutput {
     | "inspect"
     | "wall_thickness"
     | "step_query"
-    | "diff";
+    | "diff"
+    | "draw_sheet";
   kernel: KernelIdentity;
   invalid: {
     code: KernelRefusalCode;

@@ -126,7 +126,8 @@ export type KernelInspectInput =
   | KernelInspectPartsInput
   | KernelWallThicknessInput
   | KernelStepQueryInput
-  | KernelDiffInput;
+  | KernelDiffInput
+  | KernelDrawSheetInput;
 /**
  * What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
  */
@@ -150,6 +151,84 @@ export type KernelDiffPair = KernelDiffPair1 & {
 export type KernelDiffPair1 = {
   [k: string]: unknown;
 };
+export type View = {
+  id: string;
+  kind: "orthographic" | "auxiliary" | "section" | "detail";
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  normal_to?: string;
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  along_axis?: string;
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  parallel_to?: string;
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  perpendicular_to?: string;
+  opposite?: string;
+  through?: string | [string, ...string[]];
+  /**
+   * section: the cutting plane is normal to this frame axis and passes through the centre of the one through reference
+   */
+  normal_axis?: "x" | "y" | "z";
+  /**
+   * the sheet the view is drawn on; the principal view is on sheet 1
+   */
+  sheet?: number;
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  toward?: string;
+  feature?: string;
+  scale?: "auto" | string;
+} & {
+  id: string;
+  kind: "orthographic" | "auxiliary" | "section" | "detail";
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  normal_to?: string;
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  along_axis?: string;
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  parallel_to?: string;
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  perpendicular_to?: string;
+  opposite?: string;
+  through?: string | [string, ...string[]];
+  /**
+   * section: the cutting plane is normal to this frame axis and passes through the centre of the one through reference
+   */
+  normal_axis?: "x" | "y" | "z";
+  /**
+   * the sheet the view is drawn on; the principal view is on sheet 1
+   */
+  sheet?: number;
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  toward?: string;
+  feature?: string;
+  scale?: "auto" | string;
+};
+/**
+ * ISO 13715:2017 edge size limits [lower, upper] in mm: + permits excess material (burr, passing), - requires removal (edge break, undercut); a single limit pairs with 0
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+export type EdgeLimits = [number, number];
 /**
  * OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check
  */
@@ -166,6 +245,7 @@ export type KernelInspectOutput =
   | KernelWallThicknessOutput
   | KernelStepQueryOutput
   | KernelDiffOutput
+  | KernelDrawSheetOutput
   | KernelQueryInvalidOutput;
 /**
  * Whether a part's sampled thickness is a measurement: sampled when every face of the part belongs to a valid closed solid and has a sample point, and at least 95 % of the rays hit an opposite face; indeterminate otherwise. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14)
@@ -175,6 +255,31 @@ export type KernelWallThicknessStatus = "sampled" | "indeterminate";
  * The answer to the query's select: the face count, the bounds, or the distance
  */
 export type KernelStepQueryValues = KernelStepFacesValue | KernelStepBoundsValue | KernelStepDistanceValue;
+export type KernelDrawSheetValues = KernelSheetDrawn | KernelSheetRefused;
+/**
+ * From the part toward the viewer, a unit vector in the coordinates of the part's STEP
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type SheetVec3 = [number, number, number];
+/**
+ * The model direction that points up the sheet, a unit vector
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type SheetVec31 = [number, number, number];
+/**
+ * A point [x, y] on the sheet, in mm
+ *
+ * @minItems 2
+ * @maxItems 2
+ *
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetPoint".
+ */
+export type SheetPoint = [number, number];
 /**
  * The code of an inspection the provider refused
  */
@@ -1053,6 +1158,388 @@ export interface KernelDiffInput {
    */
   pairs: [KernelDiffPair, ...KernelDiffPair[]];
 }
+/**
+ * The draw_sheet operation, which kernel-build123d serves: one part's sheet from its STEP, built or reused, so the sheet shows the geometry the zip ships (design-v8.7 §10 Part sheets, M4.11). It resolves each [drawing] feature id to the faces of the STEP that hold that id's witness points in features.json, measures every value on the STEP, draws the views with build123d's drawing_view, lays out the annotations, composes the smallest of the product's sheet sizes that holds them and runs the sheet's checks. A file the provider can't use gives one KernelQueryInvalidOutput finding, as step_query's does
+ */
+export interface KernelDrawSheetInput {
+  operation: "draw_sheet";
+  pn: KernelPartNumber;
+  step: KernelFileRef2;
+  features: KernelFileRef3;
+  drawing: ProjectPartDrawing;
+  defaults: ProjectProductDrawing;
+  title_block: KernelSheetTitle;
+}
+/**
+ * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
+ */
+export interface KernelFileRef2 {
+  path: KernelAbsPath;
+  sha256: Sha256;
+}
+/**
+ * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
+ */
+export interface KernelFileRef3 {
+  path: KernelAbsPath;
+  sha256: Sha256;
+}
+/**
+ * The part's [drawing] table
+ */
+export interface ProjectPartDrawing {
+  type: "detail" | "vendor_specification" | "source_control";
+  tolerance_policy?: string;
+  datum_features?: {
+    [k: string]: {
+      feature: string;
+      role: "plane" | "axis" | "point" | "center_plane" | "clocking_feature";
+    };
+  };
+  coordinate_frame?: {
+    [k: string]: unknown;
+  } & {
+    origin:
+      | {
+          /**
+           * @minItems 2
+           * @maxItems 3
+           *
+           * Items: A datum label declared in datum_features, or a semantic feature, anchor or view id
+           */
+          intersection: [string, string] | [string, string, string];
+        }
+      | {
+          /**
+           * A datum label declared in datum_features, or a semantic feature, anchor or view id
+           */
+          at: string;
+        };
+    x?: Direction;
+    y?: Direction;
+    z?: Direction;
+  };
+  /**
+   * @minItems 1
+   */
+  views?: [View, ...View[]];
+  features?: {
+    [k: string]: FeatureIntent;
+  };
+  /**
+   * @minItems 1
+   */
+  dimensions?: [DimensionRequest, ...DimensionRequest[]];
+  /**
+   * @minItems 1
+   */
+  geometric_tolerances?: [GeometricTolerance, ...GeometricTolerance[]];
+  /**
+   * the general surface texture of the surfaces with no texture of their own (ISO 21920-1 §9.1.2), or open with the reason no value has a basis yet; a detail drawing needs it
+   */
+  surface_texture?:
+    | TextureRequirement
+    | {
+        open: string;
+      };
+  /**
+   * @minItems 1
+   */
+  notes?: [
+    {
+      kind: "process" | "finish" | "material" | "inspection" | "general";
+      text: string;
+      reference?: string;
+    },
+    ...{
+      kind: "process" | "finish" | "material" | "inspection" | "general";
+      text: string;
+      reference?: string;
+    }[]
+  ];
+  sheet?: Sheet;
+  /**
+   * The general indication of the edges of undefined shape (ISO 13715:2017 §4.5.4), as the record's
+   */
+  edges?: Edges & {
+    [k: string]: unknown;
+  };
+}
+/**
+ * An axis built from resolved datums or features: normal_to or parallel_to fixes the line, toward or toward_axis its sense
+ */
+export interface Direction {
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  normal_to?: string;
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  parallel_to?: string;
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  toward?: string;
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  toward_axis?: string;
+}
+export interface FeatureIntent {
+  size?: "general" | "interface";
+  location?: "datum_coordinates";
+  profile?: "controlled_model";
+  profile_tolerance_mm?: number;
+  /**
+   * general_note: a round's or chamfer's size goes in the sheet's general note of undimensioned edge fillets and edge breaks
+   */
+  presentation?: "auto" | "visible" | "section" | "detail" | "general_note";
+  /**
+   * A datum label declared in datum_features, or a semantic feature, anchor or view id
+   */
+  axial_location_from?: string;
+  tolerance_policy?: string;
+  thread?: Thread;
+  surface_texture?: TextureRequirement;
+  edges?: Edges;
+}
+/**
+ * A thread on a bore or shaft feature, drawn conventionally (ISO 6410-1, ASME Y14.6); the full-thread depth is the measured distance from the feature's entry to its locator anchor
+ */
+export interface Thread {
+  designation: string;
+  standard: string;
+  operation: "tap" | "thread_form" | "roll" | "cut" | "vendor";
+  full_depth_anchor?: string;
+}
+/**
+ * An ISO 21920-1 (ASME Y14.36) surface texture requirement: the parameter's upper limit in micrometres and whether material shall be removed
+ */
+export interface TextureRequirement {
+  parameter: "Ra" | "Rz";
+  limit_um: number;
+  process: "any" | "removal_required" | "removal_prohibited";
+}
+/**
+ * Edges of undefined shape: the external and internal edge size limits; on a feature, exceptions to the drawing's general indication
+ */
+export interface Edges {
+  external?: EdgeLimits;
+  internal?: EdgeLimits;
+}
+/**
+ * An additional measured dimension; its value always comes from the model, so there is no value field
+ */
+export interface DimensionRequest {
+  id: string;
+  operation:
+    | "diameter"
+    | "radius"
+    | "distance"
+    | "plane_separation"
+    | "axis_distance"
+    | "location"
+    | "axis_location"
+    | "angle"
+    | "depth"
+    | "width"
+    | "length"
+    | "thickness"
+    | "chamfer";
+  /**
+   * @minItems 1
+   */
+  features: [string, ...string[]];
+  /**
+   * A plane feature a width, thickness or separation is stated at: between two planes that are not parallel (a drafted wall, inclined flanks), the distance between the lines where they meet this plane
+   */
+  at?: string;
+  /**
+   * A distance from a plane_face to a bore's or shaft's centres: which of their distances from that plane it states, 1 the nearest; centres at one distance share the dimension. Required when the centres lie at several distances
+   */
+  instance?: number;
+  /**
+   * @minItems 1
+   * @maxItems 3
+   */
+  datum_frame?: [string] | [string, string] | [string, string, string];
+  tolerance?:
+    | {
+        policy: string;
+      }
+    | {
+        /**
+         * @minItems 2
+         * @maxItems 2
+         */
+        deviation_mm: [number, number];
+      };
+  presentation?: "auto" | "visible" | "section" | "detail";
+  reference?: boolean;
+}
+/**
+ * A geometrical tolerance of ISO 1101 or ASME Y14.5 on resolved features; the zone is design intent, never a measured value
+ */
+export interface GeometricTolerance {
+  id: string;
+  characteristic:
+    | "position"
+    | "coaxiality"
+    | "perpendicularity"
+    | "parallelism"
+    | "flatness"
+    | "cylindricity"
+    | "circular_runout"
+    | "total_runout"
+    | "profile_surface";
+  /**
+   * @minItems 1
+   */
+  features: [string, ...string[]];
+  zone_mm: number;
+  diameter_zone?: boolean;
+  /**
+   * @minItems 1
+   * @maxItems 3
+   */
+  datum_frame?: [string] | [string, string] | [string, string, string];
+}
+export interface Sheet {
+  /**
+   * @minItems 1
+   */
+  sizes?: [
+    "A4" | "A3" | "A2" | "A1" | "A0" | "ANSI A" | "ANSI B" | "ANSI C" | "ANSI D" | "ANSI E",
+    ...("A4" | "A3" | "A2" | "A1" | "A0" | "ANSI A" | "ANSI B" | "ANSI C" | "ANSI D" | "ANSI E")[]
+  ];
+  orientation?: "landscape" | "portrait";
+  scale?: "auto" | string;
+  multi_sheet?: boolean;
+}
+/**
+ * benchhand.toml's [drawing] defaults
+ */
+export interface ProjectProductDrawing {
+  definition: "model_and_drawing";
+  projection: "first_angle" | "third_angle";
+  standards: {
+    [k: string]: string;
+  };
+  tolerance_policies: {
+    [k: string]:
+      | {
+          kind: "standard";
+          standard: "ISO 2768-1:1989";
+          class: "f" | "m" | "c" | "v";
+          /**
+           * @minItems 1
+           *
+           * Items: The scalar label of a part's primary process, used by BOM, drawings, outputs and release. The part's intent.route is the authority for its operations; other names a primary process Benchhand has no output or check contract for, which makes manufacturing coverage unknown
+           */
+          applies_to: [
+            (
+              | "fdm"
+              | "resin"
+              | "cnc"
+              | "laser"
+              | "waterjet"
+              | "plasma"
+              | "sheet_forming"
+              | "casting"
+              | "moulding"
+              | "extrusion"
+              | "purchased"
+              | "other"
+            ),
+            ...(
+              | "fdm"
+              | "resin"
+              | "cnc"
+              | "laser"
+              | "waterjet"
+              | "plasma"
+              | "sheet_forming"
+              | "casting"
+              | "moulding"
+              | "extrusion"
+              | "purchased"
+              | "other"
+            )[]
+          ];
+        }
+      | {
+          kind: "limits";
+          linear_mm: number;
+          angular_deg?: number;
+          /**
+           * @minItems 1
+           *
+           * Items: The scalar label of a part's primary process, used by BOM, drawings, outputs and release. The part's intent.route is the authority for its operations; other names a primary process Benchhand has no output or check contract for, which makes manufacturing coverage unknown
+           */
+          applies_to: [
+            (
+              | "fdm"
+              | "resin"
+              | "cnc"
+              | "laser"
+              | "waterjet"
+              | "plasma"
+              | "sheet_forming"
+              | "casting"
+              | "moulding"
+              | "extrusion"
+              | "purchased"
+              | "other"
+            ),
+            ...(
+              | "fdm"
+              | "resin"
+              | "cnc"
+              | "laser"
+              | "waterjet"
+              | "plasma"
+              | "sheet_forming"
+              | "casting"
+              | "moulding"
+              | "extrusion"
+              | "purchased"
+              | "other"
+            )[]
+          ];
+          reference: string;
+        };
+  };
+  general_tolerance_policy: string;
+  /**
+   * The sheet sizes, orientation and scale a part's [drawing] takes when its own sheet table leaves them out
+   */
+  default_sheet: Sheet & {
+    [k: string]: unknown;
+  };
+}
+/**
+ * The title block fields that come from the version and the part (design-v8.7 §10, Title block). The sheet reads DRAFT and NOT APPROVED, creator benchhand and a blank legal owner whatever the request says, so the request carries none of them
+ */
+export interface KernelSheetTitle {
+  title: KernelLabel;
+  /**
+   * A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+   */
+  material: string;
+  /**
+   * A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+   */
+  finish?: string;
+  /**
+   * The version name, <prefix><semver>
+   */
+  revision: string;
+  /**
+   * The version commit's committer date in UTC
+   */
+  date: string;
+}
 export interface KernelMeasureOutput {
   operation: "measure";
   kernel: KernelIdentity;
@@ -1358,11 +1845,627 @@ export interface DiffErrorRow {
   message: string;
 }
 /**
+ * A drawn sheet: the painted list and its annotation model; or a refused one: the findings that refused it, at least one. A refused sheet is never painted (design-v8.7 §10 Part sheets)
+ */
+export interface KernelDrawSheetOutput {
+  operation: "draw_sheet";
+  kernel: KernelIdentity;
+  values: KernelDrawSheetValues;
+}
+export interface KernelSheetDrawn {
+  sheet: DrawingSheet;
+  annotations: DrawingAnnotations;
+}
+/**
+ * Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets)
+ */
+export interface DrawingSheet {
+  format: "benchhand.sheet/1";
+  /**
+   * A part number, as the kernel build names it
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetPartNumber".
+   */
+  pn: string;
+  page: SheetPage;
+  /**
+   * The scale every view is drawn at, as n:d
+   */
+  scale: string;
+  projection: "first_angle" | "third_angle";
+  /**
+   * The font every text is set in. Each glyph advances 1233/2048 em and a line is 1 em tall, so the layout knows every text box
+   */
+  font: "DejaVu Sans Mono";
+  /**
+   * The ISO 7200 title block fields, in the order they are painted
+   *
+   * @minItems 1
+   * @maxItems 32
+   */
+  fields: [SheetField, ...SheetField[]];
+  /**
+   * The views, the principal view first
+   *
+   * @minItems 1
+   * @maxItems 16
+   */
+  views:
+    | [SheetView]
+    | [SheetView, SheetView]
+    | [SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView]
+    | [
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView
+      ]
+    | [
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView
+      ]
+    | [
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView
+      ]
+    | [
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView
+      ]
+    | [
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView
+      ]
+    | [
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView
+      ];
+  /**
+   * What is painted over the views: annotations first, then the border and the title block
+   *
+   * @maxItems 20000
+   *
+   * Items: One painted item
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetItem".
+   */
+  items: (SheetLine | SheetPolygon | SheetCircle | SheetRect | SheetText)[];
+}
+/**
+ * An ISO 216 sheet in landscape
+ *
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetPage".
+ */
+export interface SheetPage {
+  size: "A4" | "A3" | "A2" | "A1" | "A0";
+  width_mm: number;
+  height_mm: number;
+}
+/**
+ * One title block field: its key, the label painted above it and its value, which may be blank only for the legal owner
+ *
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetField".
+ */
+export interface SheetField {
+  /**
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetFieldKey".
+   */
+  key:
+    | "legal_owner"
+    | "creator"
+    | "approval_person"
+    | "document_type"
+    | "document_status"
+    | "date_of_issue"
+    | "title"
+    | "identification_number"
+    | "revision"
+    | "material"
+    | "finish"
+    | "general_tolerances"
+    | "language"
+    | "sheet"
+    | "scale";
+  label: string;
+  value: string;
+}
+/**
+ * One orthographic view: its id, where it sits beside the principal view, the model directions it looks along and up, the sheet position of the model origin, and the SVG of its visible and hidden edges with the sheet box that image fills
+ *
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetView".
+ */
+export interface SheetView {
+  /**
+   * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetSlug".
+   */
+  id: string;
+  beside: "principal" | "above" | "below" | "left" | "right";
+  direction: SheetVec3;
+  up: SheetVec31;
+  origin_mm: SheetPoint;
+  box: SheetBox;
+  /**
+   * ExportSVG's drawing of the view: visible edges 0.5 mm wide, hidden edges 0.25 mm and dashed
+   */
+  svg: string;
+}
+/**
+ * A box on the sheet, in mm: x0 <= x1 and y0 <= y1
+ *
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetBox".
+ */
+export interface SheetBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+/**
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetLine".
+ */
+export interface SheetLine {
+  kind: "line";
+  /**
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetRole".
+   */
+  role:
+    | "dimension"
+    | "extension"
+    | "leader"
+    | "centre"
+    | "arrow"
+    | "frame"
+    | "symbol"
+    | "value"
+    | "basic"
+    | "datum"
+    | "texture"
+    | "note"
+    | "furniture"
+    | "cell"
+    | "label";
+  /**
+   * The annotation or furniture an item belongs to, such as a dimension id, datum_A or title_block
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetOwner".
+   */
+  owner: string;
+  a: SheetPoint;
+  b: SheetPoint;
+  /**
+   * A stroke width in mm
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetStroke".
+   */
+  width_mm: number;
+  /**
+   * ISO 128-2: dashed or chain; omitted, continuous
+   */
+  dash?: "dashed" | "chain";
+}
+/**
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetPolygon".
+ */
+export interface SheetPolygon {
+  kind: "polygon";
+  /**
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetRole".
+   */
+  role:
+    | "dimension"
+    | "extension"
+    | "leader"
+    | "centre"
+    | "arrow"
+    | "frame"
+    | "symbol"
+    | "value"
+    | "basic"
+    | "datum"
+    | "texture"
+    | "note"
+    | "furniture"
+    | "cell"
+    | "label";
+  /**
+   * The annotation or furniture an item belongs to, such as a dimension id, datum_A or title_block
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetOwner".
+   */
+  owner: string;
+  /**
+   * @minItems 3
+   * @maxItems 64
+   */
+  points: [SheetPoint, SheetPoint, SheetPoint, ...SheetPoint[]];
+  filled: boolean;
+  /**
+   * A stroke width in mm
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetStroke".
+   */
+  width_mm: number;
+}
+/**
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetCircle".
+ */
+export interface SheetCircle {
+  kind: "circle";
+  /**
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetRole".
+   */
+  role:
+    | "dimension"
+    | "extension"
+    | "leader"
+    | "centre"
+    | "arrow"
+    | "frame"
+    | "symbol"
+    | "value"
+    | "basic"
+    | "datum"
+    | "texture"
+    | "note"
+    | "furniture"
+    | "cell"
+    | "label";
+  /**
+   * The annotation or furniture an item belongs to, such as a dimension id, datum_A or title_block
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetOwner".
+   */
+  owner: string;
+  centre: SheetPoint;
+  radius_mm: number;
+  /**
+   * A stroke width in mm
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetStroke".
+   */
+  width_mm: number;
+}
+/**
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetRect".
+ */
+export interface SheetRect {
+  kind: "rect";
+  /**
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetRole".
+   */
+  role:
+    | "dimension"
+    | "extension"
+    | "leader"
+    | "centre"
+    | "arrow"
+    | "frame"
+    | "symbol"
+    | "value"
+    | "basic"
+    | "datum"
+    | "texture"
+    | "note"
+    | "furniture"
+    | "cell"
+    | "label";
+  /**
+   * The annotation or furniture an item belongs to, such as a dimension id, datum_A or title_block
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetOwner".
+   */
+  owner: string;
+  box: SheetBox;
+  /**
+   * A stroke width in mm
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetStroke".
+   */
+  width_mm: number;
+}
+/**
+ * A text whose box has its top-left corner where it is placed; a rotated text reads from the right
+ *
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetText".
+ */
+export interface SheetText {
+  kind: "text";
+  /**
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetRole".
+   */
+  role:
+    | "dimension"
+    | "extension"
+    | "leader"
+    | "centre"
+    | "arrow"
+    | "frame"
+    | "symbol"
+    | "value"
+    | "basic"
+    | "datum"
+    | "texture"
+    | "note"
+    | "furniture"
+    | "cell"
+    | "label";
+  /**
+   * The annotation or furniture an item belongs to, such as a dimension id, datum_A or title_block
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetOwner".
+   */
+  owner: string;
+  text: string;
+  size_mm: number;
+  box: SheetBox;
+  rotated: boolean;
+}
+/**
+ * A finding that refused a sheet: its stable code, such as drawing.feature_unknown or extension.gap, and a message that names the annotation
+ *
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetFinding".
+ */
+export interface SheetFinding {
+  code: string;
+  message: string;
+}
+/**
+ * Provisional: the annotations of one part sheet. Each dimension's value is measured on the part's STEP, never stated by the record; a basic dimension locates a position-toleranced feature from a datum of its frame and is drawn boxed. The object is closed (design-v8.7 §10 Part sheets)
+ */
+export interface DrawingAnnotations {
+  format: "benchhand.annotations/1";
+  /**
+   * @maxItems 1000
+   */
+  dimensions: AnnotationDimension[];
+  /**
+   * @maxItems 1000
+   */
+  frames: AnnotationFrame[];
+  /**
+   * @maxItems 26
+   */
+  datums: AnnotationDatum[];
+  texture?: AnnotationTexture;
+  /**
+   * The record's notes, in order; the sheet numbers them after "Dimensions in mm."
+   *
+   * @maxItems 100
+   *
+   * Items: This interface was referenced by `DrawingAnnotations`'s JSON-Schema
+   * via the `definition` "AnnotationNote".
+   */
+  notes: string[];
+}
+/**
+ * This interface was referenced by `DrawingAnnotations`'s JSON-Schema
+ * via the `definition` "AnnotationDimension".
+ */
+export interface AnnotationDimension {
+  /**
+   * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetSlug".
+   */
+  id: string;
+  operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter";
+  /**
+   * @minItems 1
+   * @maxItems 2
+   *
+   * Items: An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetSlug".
+   */
+  features: [string] | [string, string];
+  /**
+   * The value measured on the part's STEP, in mm
+   */
+  value_mm: number;
+  basic: boolean;
+  /**
+   * The value as painted, such as 40 or ⌀6
+   */
+  text: string;
+}
+/**
+ * This interface was referenced by `DrawingAnnotations`'s JSON-Schema
+ * via the `definition` "AnnotationFrame".
+ */
+export interface AnnotationFrame {
+  /**
+   * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetSlug".
+   */
+  id: string;
+  characteristic: "position" | "flatness";
+  /**
+   * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetSlug".
+   */
+  feature: string;
+  zone_mm: number;
+  /**
+   * The zone as painted, with ⌀ for a cylindrical zone
+   */
+  zone: string;
+  /**
+   * The datum reference frame, in order; none on a form tolerance
+   *
+   * @maxItems 3
+   *
+   * Items: This interface was referenced by `DrawingAnnotations`'s JSON-Schema
+   * via the `definition` "AnnotationDatumLabel".
+   */
+  datums: [] | [string] | [string, string] | [string, string, string];
+}
+/**
+ * This interface was referenced by `DrawingAnnotations`'s JSON-Schema
+ * via the `definition` "AnnotationDatum".
+ */
+export interface AnnotationDatum {
+  /**
+   * This interface was referenced by `DrawingAnnotations`'s JSON-Schema
+   * via the `definition` "AnnotationDatumLabel".
+   */
+  label: string;
+  /**
+   * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+   *
+   * This interface was referenced by `DrawingSheet`'s JSON-Schema
+   * via the `definition` "SheetSlug".
+   */
+  feature: string;
+}
+/**
+ * The general surface texture, when the record states one
+ */
+export interface AnnotationTexture {
+  parameter: "Ra" | "Rz";
+  limit_um: number;
+  process: "any" | "removal_required" | "removal_prohibited";
+}
+export interface KernelSheetRefused {
+  /**
+   * @minItems 1
+   * @maxItems 1000
+   */
+  findings: [SheetFinding, ...SheetFinding[]];
+}
+/**
  * An inspection the provider refused: one finding, and no value. kernel.query_invalid for a malformed query (FR-035), and kernel.input_missing, kernel.input_unreadable, kernel.input_too_large or kernel.geometry_mismatch for an input file it couldn't use (FR-070)
  */
 export interface KernelQueryInvalidOutput {
   operation:
-    "measure" | "section" | "mass_props" | "interference" | "inspect" | "wall_thickness" | "step_query" | "diff";
+    | "measure"
+    | "section"
+    | "mass_props"
+    | "interference"
+    | "inspect"
+    | "wall_thickness"
+    | "step_query"
+    | "diff"
+    | "draw_sheet";
   kernel: KernelIdentity;
   invalid: {
     code: KernelRefusalCode;

@@ -1,0 +1,67 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelDrawSheetOutput": {
+  class: aggregate
+  label: "KernelDrawSheetOutput"
+  "provider_protocol__KernelDrawSheetOutput": {
+    class: owned
+    label: "KernelDrawSheetOutput  «type»"
+    shape: sql_table
+    "operation": "const draw_sheet" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "KernelDrawSheetValues" { constraint: "req" }
+  }
+  "provider_protocol__KernelDrawSheetValues": {
+    class: union
+    label: "KernelDrawSheetValues  «union»"
+    shape: sql_table
+  }
+  "provider_protocol__KernelSheetDrawn": {
+    class: owned
+    label: "KernelSheetDrawn  «type»"
+    shape: sql_table
+    "sheet": "sheet" { constraint: "req" }
+    "annotations": "annotations" { constraint: "req" }
+  }
+  "provider_protocol__KernelSheetRefused": {
+    class: owned
+    label: "KernelSheetRefused  «type»"
+    shape: sql_table
+    "findings": "SheetFinding[1..1000]" { constraint: "req" }
+  }
+}
+"stub__drawing_annotations": {
+  class: stub
+  label: "annotations\n(drawing/annotations)"
+  link: "../../drawing/annotations/annotations.svg"
+}
+"stub__drawing_sheet": {
+  class: stub
+  label: "sheet\n(drawing/sheet)"
+  link: "../../drawing/sheet/sheet.svg"
+}
+"stub__drawing_sheet__SheetFinding": {
+  class: stub
+  label: "SheetFinding\n(drawing/sheet)"
+  link: "../../drawing/sheet/sheetfinding.svg"
+}
+"stub__provider_protocol__KernelIdentity": {
+  class: stub
+  label: "KernelIdentity"
+  link: "./kernelinspectoutput.svg"
+}
+"stub__provider_protocol__KernelInspectOutput": {
+  class: stub
+  label: "KernelInspectOutput"
+  link: "./kernelinspectoutput.svg"
+}
+
+"aggregate__provider_protocol__KernelDrawSheetOutput"."provider_protocol__KernelSheetDrawn" -> "aggregate__provider_protocol__KernelDrawSheetOutput"."provider_protocol__KernelDrawSheetValues": { class: inheritance }
+"aggregate__provider_protocol__KernelDrawSheetOutput"."provider_protocol__KernelSheetRefused" -> "aggregate__provider_protocol__KernelDrawSheetOutput"."provider_protocol__KernelDrawSheetValues": { class: inheritance }
+"aggregate__provider_protocol__KernelDrawSheetOutput"."provider_protocol__KernelDrawSheetOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelDrawSheetOutput"."provider_protocol__KernelDrawSheetOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelDrawSheetOutput"."provider_protocol__KernelSheetDrawn"."sheet" -> "stub__drawing_sheet": "sheet [1]" { class: association }
+"aggregate__provider_protocol__KernelDrawSheetOutput"."provider_protocol__KernelSheetDrawn"."annotations" -> "stub__drawing_annotations": "annotations [1]" { class: association }
+"aggregate__provider_protocol__KernelDrawSheetOutput"."provider_protocol__KernelSheetRefused"."findings" -> "stub__drawing_sheet__SheetFinding": "findings [1..1000]" { class: association }
+"aggregate__provider_protocol__KernelDrawSheetOutput"."provider_protocol__KernelDrawSheetOutput"."values" -> "aggregate__provider_protocol__KernelDrawSheetOutput"."provider_protocol__KernelDrawSheetValues": "values [1]" { class: composition }

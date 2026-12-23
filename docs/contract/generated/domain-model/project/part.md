@@ -17,13 +17,14 @@ Relationships in diagram 1:
 | part | composition via `sourcing` | PartSourcing | 0..1 |
 | PartFurnished | composition via `ranges` | PartFurnishedRange | 0..* |
 | part | composition via `furnished` | PartFurnished | 0..1 |
+| part | association via `drawing` | ProjectPartDrawing (project/drawing) | 0..1 |
 | part | composition via `parameters` | PartParameterRange | 0..* |
 | PartHints | association via `fdm` | FdmHints (process/fdm) | 0..1 |
 | part | composition via `hints` | PartHints | 0..1 |
 | LoadCase | composition via `forces` | LoadCaseForce | 1..64 |
 | part | composition via `load_case` | LoadCase | 0..* |
 
-Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md).
+Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md), [`project/drawing`](drawing.md).
 
 ## Types
 
@@ -47,7 +48,7 @@ Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md).
 | `designation` | `string` | no | A commodity designation, such as DIN 471 5x0.6 |
 | `sourcing` | `PartSourcing` | no | Why a bought part has no supplier, mpn or eligible designation yet, or that it is ordered against its own drawing (design-v8.7 §2, C-10) |
 | `furnished` | `PartFurnished` | no | The customer-furnished ranges of an existing part: authored, never checked (design-v8.7 §2, Q3 (c)) |
-| `drawing` | `PartDrawing` | no | The part's drawing table, typed by M4.11. The save checks read only whether it is there, as a to_drawing part needs it |
+| `drawing` | `ProjectPartDrawing` | no | The part's drawing table, from which the build draws its part sheet (design-v8.7 §10 Part sheets). The save checks also read whether it is there, as a to_drawing part needs it |
 | `parameters` | `PartParameter by key` | no | The build parameters, by the name the model reads; TOML is authoritative (design-v8.3 §2) |
 | `inputs` | `PartInputName by key` | no | The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml |
 | `hints` | `PartHints` | no |  |

@@ -25,6 +25,7 @@ direction: right
     "source": "SourceSettings"
     "build": "BuildSettings"
     "git": "GitSettings"
+    "drawing": "ProjectProductDrawing"
   }
   "config_benchhand__FlowSettings": {
     class: owned
@@ -129,6 +130,11 @@ direction: right
   label: "settings\n(kernel/settings)"
   link: "../../kernel/settings/settings.svg"
 }
+"stub__project_drawing__ProjectProductDrawing": {
+  class: stub
+  label: "ProjectProductDrawing\n(project/drawing)"
+  link: "../../project/drawing/projectproductdrawing.svg"
+}
 "stub__provider_settings": {
   class: stub
   label: "settings\n(provider/settings)"
@@ -156,3 +162,4 @@ direction: right
 "aggregate__config_benchhand"."config_benchhand"."source" -> "aggregate__config_benchhand"."config_benchhand__SourceSettings": "source [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."build" -> "aggregate__config_benchhand"."config_benchhand__BuildSettings": "build [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."git" -> "aggregate__config_benchhand"."config_benchhand__GitSettings": "git [0..1]" { class: composition }
+"aggregate__config_benchhand"."config_benchhand"."drawing" -> "stub__project_drawing__ProjectProductDrawing": "drawing [0..1]" { class: association }

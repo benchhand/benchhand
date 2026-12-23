@@ -9,6 +9,7 @@ import "@typespec/json-schema";
 import "../envelope/envelope.tsp";
 import "../jobs/job.tsp";
 import "../kernel/settings.tsp";
+import "../project/drawing.tsp";
 import "../provider/settings.tsp";
 import "../tool/audit.tsp";
 
@@ -21,7 +22,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.dev/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.23.0")
+@extension("x-version", "0.24.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -75,6 +76,9 @@ model BenchhandConfig {
 
   /** The git table: whether a named save moves the branch, and the prefix of version tags (design-v8.3 §§1, 4, 12) */
   git?: GitSettings;
+
+  /** The drawing table: the product's part-sheet defaults, its projection, standards, default sheet sizes and tolerance policies (design-v8.7 §10 Part sheets) */
+  drawing?: Project.Drawing.ProjectProductDrawing;
 }
 
 /** A machine id of the machine library or the project's machines.toml */

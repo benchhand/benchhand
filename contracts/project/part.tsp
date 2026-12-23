@@ -10,6 +10,7 @@
 import "@typespec/json-schema";
 import "../common/quantity.tsp";
 import "../process/fdm.tsp";
+import "./drawing.tsp";
 import "./shared.tsp";
 
 using TypeSpec.JsonSchema;
@@ -21,7 +22,7 @@ namespace Project.Part;
 /** Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
 @summary("PartFile")
 @id("https://benchhand.dev/contracts/project/part.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("not", #{ required: #["model", "step"] })
 @extension("if", #{ properties: #{ supply: #{ `const`: "make" } } })
@@ -83,8 +84,8 @@ model PartFile {
   /** The customer-furnished ranges of an existing part: authored, never checked (design-v8.7 §2, Q3 (c)) */
   furnished?: PartFurnished;
 
-  /** The part's drawing table, typed by M4.11. The save checks read only whether it is there, as a to_drawing part needs it */
-  drawing?: PartDrawing;
+  /** The part's drawing table, from which the build draws its part sheet (design-v8.7 §10 Part sheets). The save checks also read whether it is there, as a to_drawing part needs it */
+  drawing?: Project.Drawing.ProjectPartDrawing;
 
   /** The build parameters, by the name the model reads; TOML is authoritative (design-v8.3 §2) */
   @extension("propertyNames", PartParameterName)
@@ -150,9 +151,6 @@ model PartFurnishedRange {
   @minLength(1)
   basis: string;
 }
-
-/** The part's drawing table. Its fields are M4.11's: until then the table is kept as it is */
-model PartDrawing is Record<unknown>;
 
 /** A file in the part's folder or below it, with / separators: not absolute, and no . or .. segment */
 @pattern("^[^/\\\\\\u0000][^\\\\\\u0000]*$")
