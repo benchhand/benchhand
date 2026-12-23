@@ -950,8 +950,11 @@ def test_a_record_that_passes_its_cap_until_step_8_adds_its_disposition_is_refus
 def test_a_tag_object_past_its_readers_cap_with_its_tagger_line_is_refused_before_the_tag(
     bracket: World,
 ) -> None:
-    """A long configured identity makes a tag object the tag reader ignores; the writer refuses it."""
+    """A long configured identity makes a tag object the tag reader ignores; the writer refuses it. The repository
+    names an email too: libgit2 reads an identity only when it holds both, and otherwise the save signs as
+    ``benchhand``, so a test that set only the name passed on a host whose global config held an email."""
     bracket.git("config", "user.name", "n" * (70 * 1024))
+    bracket.git("config", "user.email", "long@example.invalid")
     refused = stopped(bracket.save())
     assert (refused.finding.code, refused.finding.subject, refused.published) == (
         "save.too_large",
