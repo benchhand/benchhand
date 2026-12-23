@@ -406,6 +406,10 @@ class Outputs(ContractModel):
     """
     The part's PartBuildRecord
     """
+    features: Annotated[str | None, Field(max_length=4096, min_length=2, pattern="^/")] = None
+    """
+    The part's features document (store/features FeaturesDocument), holding this part alone. When it is given, the worker calls the model's drawing_features(params, shape) on the built shape, writes the document, with no feature when the model defines no such hook, and lists it under the role features. A result that breaks store/features' DrawingFeaturesResult fails the part with kernel.features_invalid (design-v8.7 §2 Features)
+    """
 
 
 class Tolerance(ContractModel):

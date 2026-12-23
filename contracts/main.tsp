@@ -133,6 +133,7 @@ import "./server/contracts-describe.tsp";
 import "./server/project-open.tsp";
 import "./solver/analysis.tsp";
 import "./store/entities.tsp";
+import "./store/features.tsp";
 import "./store/location.tsp";
 import "./store/manifest.tsp";
 import "./store/one-path-plan.tsp";

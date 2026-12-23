@@ -62,19 +62,21 @@ def call(
     hook: str = "build",
     overrides: Mapping[str, Any] | None = None,
     runner: Mapping[str, Any] | None = None,
+    args: tuple[Any, ...] = (),
 ) -> Any:
     """What the function ``hook`` of ``module`` returns for its ``PARAMS`` with ``overrides`` applied and the
-    ``runner``'s values added. ``ModelError`` when the module has no callable of that name. Every hook of a model,
-    ``build`` and a manufacturing state's ``build_manufacture`` alike, takes the same parameters, the pinned font
-    among them.
+    ``runner``'s values added, followed by ``args``, such as the shape ``drawing_features(params, shape)`` takes.
+    ``ModelError`` when the module has no callable of that name. Every hook of a model, ``build``, a manufacturing
+    state's ``build_manufacture`` and ``drawing_features`` alike, takes the same parameters, the pinned font among
+    them.
 
     A kernel worker builds one part after another in one process, so every thread a model's ``build`` starts must
     finish before ``build`` returns: a helper that outlives its part can print into the next part's log, or add an
     OCCT message to the next part's warnings."""
-    function: Callable[[dict[str, Any]], Any] | None = getattr(module, hook, None)
+    function: Callable[..., Any] | None = getattr(module, hook, None)
     if not callable(function):
         raise ModelError(f"{module.__file__}: it has no {hook}(params) function")
-    return function(_params(module, overrides, runner))
+    return function(_params(module, overrides, runner), *args)
 
 
 def build_result(path: Path, overrides: Mapping[str, Any] | None = None) -> Any:

@@ -280,6 +280,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | Contract |
 |---|
 | [`store/entities`](store/entities.md) |
+| [`store/features`](store/features.md) |
 | [`store/location`](store/location.md) |
 | [`store/manifest`](store/manifest.md) |
 | [`store/one-path-plan`](store/one-path-plan.md) |

@@ -12,6 +12,7 @@ This page states the rules of the build kernel interface that a schema can't hol
 |---|---|---|
 | `provider/protocol` | [protocol](generated/provider/protocol.md) | The params and results of `kernel/build`, `kernel/export` and `kernel/inspect` |
 | `record/part-build` | [part-build](generated/record/part-build.md) | `PartBuildRecord`, one part's build record |
+| `store/features` | [features](generated/store/features.md) | `FeaturesDocument`, a part's `features.json` from its `drawing_features` hook, and the hook's result |
 | `kernel/settings` | [settings](generated/kernel/settings.md) | `KernelSettings`, the `kernel` table of `benchhand.toml` |
 | `model/build` | [build](generated/model/build.md) | The `model.build` tool |
 | `model/export` | [export](generated/model/export.md) | The `model.export` tool |
