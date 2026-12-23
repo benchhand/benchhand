@@ -170,3 +170,13 @@ def sha256(path: Path) -> str:
 def unchanged(folder: Path) -> dict[str, str]:
     """:func:`~git_support.snapshot` of ``folder`` less the audit log, which every call appends to."""
     return {path: entry for path, entry in snapshot(folder).items() if not path.startswith(".benchhand/logs")}
+
+
+def files_of(folder: Path) -> dict[str, str]:
+    """:func:`unchanged` of ``folder`` less its git dir too: the project's files, which a refusal after a draft
+    leaves as they were, though the draft's refs moved."""
+    return {
+        path: entry
+        for path, entry in unchanged(folder).items()
+        if path != ".git" and not path.startswith(".git/")
+    }

@@ -16,10 +16,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_core.project import decision_rename
+from benchhand_core.project.decisions import decision_digest
+from benchhand_core.project.load import parse_decision
 from benchhand_core.project.ulid import new_ulid
 from git_support import plain_git
 
-from .decision_support import Inputs, Project, codes, open_project, server, unchanged
+from .decision_support import Inputs, Project, codes, files_of, open_project, server, sha256, unchanged
 
 pytestmark = pytest.mark.usefixtures(plain_git.__name__)
 
@@ -307,12 +310,69 @@ def test_a_retitle_to_the_same_slug_renames_nothing(project: Project) -> None:
 
 
 def test_a_decision_citing_its_own_file_name_cites_the_new_one(project: Project) -> None:
+    """The reply names the bytes the retitle installed, its own link rewritten: the first reply, record.read and a
+    retry give one digest, and an approval with it is taken."""
     created = project.create("Pins", body="This one: [me](DR-001-pins.md).\n")
+    op_id = new_ulid()
+    arguments = {"decision_id": "DR-001", "sha256": created["sha256"], "title": "Shoulder pins"}
 
-    project.write(decision_id="DR-001", sha256=created["sha256"], title="Shoulder pins")
+    first = project.write(op_id, **arguments)
+    again = project.write(op_id, **arguments)
 
-    text = (project.folder / "decisions/DR-001-shoulder-pins.md").read_text(encoding="utf-8")
+    path = "decisions/DR-001-shoulder-pins.md"
+    text = (project.folder / path).read_text(encoding="utf-8")
     assert text.endswith("This one: [me](DR-001-shoulder-pins.md).\n")
+    read = project.read(path)
+    assert (
+        first["payload"]["decision_sha256"] == read["decision_sha256"] == again["payload"]["decision_sha256"]
+    )
+    assert first["payload"]["sha256"] == read["sha256"] == again["payload"]["sha256"]
+    approved = project.approve("DR-001", first["payload"]["decision_sha256"])
+    assert approved["status"] == "ok", approved
+
+
+def test_a_retitle_rewrites_only_the_body_of_a_citing_decision_and_keeps_its_front_matter(
+    project: Project,
+) -> None:
+    """Two affects values that name the old and the new file stay two distinct values: the front matter isn't
+    Markdown, and only the body's link changes."""
+    created = project.create("Pins")
+    affects = ["[a](DR-001-pins.md)", "[a](DR-001-shoulder-pins.md)"]
+    project.create("Hinge", affects=affects, body="See [the pins](DR-001-pins.md).\n")
+    hinge = project.folder / "decisions/DR-002-hinge.md"
+    before = hinge.read_text(encoding="utf-8")
+
+    retitled = project.write(decision_id="DR-001", sha256=created["sha256"], title="Shoulder pins")
+
+    assert retitled["status"] == "ok", retitled
+    assert project.front("decisions/DR-002-hinge.md")["affects"] == affects
+    after = hinge.read_text(encoding="utf-8")
+    assert after == before.replace(
+        "See [the pins](DR-001-pins.md)", "See [the pins](DR-001-shoulder-pins.md)"
+    )
+
+
+def test_a_retitle_rewrites_a_note_beside_the_decisions_and_an_encoded_link_and_keeps_a_nested_fence(
+    project: Project,
+) -> None:
+    """``decisions/notes.md`` is a ``decisions/*.md`` that isn't source, a percent-encoded link resolves to the old
+    file, and a fence four spaces in, in a list two levels deep, is code."""
+    created = project.create("Pins")
+    notes = project.folder / "decisions/notes.md"
+    notes.write_text("Read [the pins](DR-001-pins.md) first.\n", encoding="utf-8")
+    fenced = "- one\n    - two\n\n        ```\n        [x](decisions/DR-001-pins.md)\n        ```\n"
+    spec = project.folder / "spec.md"
+    spec.write_text(f"# Lamp\n\nThe [pins](decisions/DR-001-%70ins.md).\n\n{fenced}", encoding="utf-8")
+
+    retitled = project.write(decision_id="DR-001", sha256=created["sha256"], title="Shoulder pins")
+
+    assert retitled["status"] == "ok", retitled
+    assert retitled["payload"]["rewritten"] == ["decisions/notes.md", "spec.md"]
+    assert notes.read_text(encoding="utf-8") == "Read [the pins](DR-001-shoulder-pins.md) first.\n"
+    text = spec.read_text(encoding="utf-8")
+    assert "The [pins](decisions/DR-001-shoulder-pins.md)." in text
+    assert text.endswith(fenced)
+    assert (project.folder / "decisions/DR-001-shoulder-pins.md").is_file()
 
 
 def test_a_second_file_with_the_decisions_number_is_a_duplicate_and_nothing_is_written(
@@ -358,3 +418,108 @@ def test_an_update_of_an_accepted_decision_writes_it_back_as_proposed_without_it
     assert updated["payload"]["status"] == "proposed"
     front = project.front(created["path"])
     assert (front["status"], "approval" in front) == ("proposed", False)
+
+
+# --- bounds [ADR-0026] ------------------------------------------------------------------------------------------
+
+CAP = 4 * 1024 * 1024
+FRONT = 'id = "{id}"\ntitle = "{title}"\nstatus = "proposed"\ndate = "2026-12-22"\n'
+
+
+def _near_the_cap(project: Project, name: str, identifier: str, title: str, link: str = "") -> Path:
+    """A valid decision written by hand, 16 bytes under the cap every reader of a decision reads."""
+    front = FRONT.format(id=identifier, title=title)
+    head = f"+++\n{front}+++\n{link}"
+    return _hand_written(project, name, front, link + "x" * (CAP - 16 - len(head.encode())) + "\n")
+
+
+def test_an_approval_that_takes_a_decision_past_the_cap_is_refused_and_writes_nothing(
+    project: Project,
+) -> None:
+    file = _near_the_cap(project, "DR-001-pins.md", "DR-001", "Pins")
+    loaded = parse_decision("decisions/DR-001-pins.md", file.read_text(encoding="utf-8"))
+    assert loaded.document is not None  # record.read's reply of a file this large is cut, so it is taken here
+    digest = decision_digest(loaded.document, loaded.body or "")
+    before = unchanged(project.folder)
+
+    refused = project.approve("DR-001", digest)
+
+    assert (refused["status"], codes(refused)) == ("refused", ["record.too_large"])
+    assert unchanged(project.folder) == before
+
+
+def test_a_retitle_that_takes_the_decision_past_the_cap_is_refused_and_changes_no_file(
+    project: Project,
+) -> None:
+    file = _near_the_cap(project, "DR-001-pins.md", "DR-001", "Pins")
+    before = files_of(project.folder)
+
+    refused = project.write(
+        decision_id="DR-001", sha256=sha256(file), title="Pins with a shoulder, pressed in at both ends"
+    )
+
+    assert (refused["status"], codes(refused)) == ("refused", ["record.too_large"])
+    assert files_of(project.folder) == before
+
+
+def test_a_retitle_whose_longer_link_takes_a_citing_decision_past_the_cap_is_refused_and_changes_no_file(
+    project: Project,
+) -> None:
+    created = project.create("Pins")
+    _near_the_cap(project, "DR-002-hinge.md", "DR-002", "Hinge", "See [the pins](DR-001-pins.md).\n")
+    before = files_of(project.folder)
+
+    refused = project.write(decision_id="DR-001", sha256=created["sha256"], title="Pins with a long shoulder")
+
+    assert (refused["status"], codes(refused)) == ("refused", ["record.too_large"])
+    assert refused["findings"][0]["path"] == "decisions/DR-002-hinge.md"
+    assert files_of(project.folder) == before
+
+
+def test_an_update_of_a_decision_with_a_65536_byte_title_refuses_or_stores_a_reply_it_replays(
+    project: Project,
+) -> None:
+    file = _hand_written(project, "DR-001-pins.md", FRONT.format(id="DR-001", title="x" * 65_536))
+    before = unchanged(project.folder)
+    op_id = new_ulid()
+
+    first = project.write(op_id, decision_id="DR-001", sha256=sha256(file), body="Changed.\n")
+
+    if first["status"] != "ok":
+        assert unchanged(project.folder) == before
+        return
+    again = project.write(op_id, decision_id="DR-001", sha256=sha256(file), body="Changed.\n")
+    assert again["status"] == "ok" and again["payload"] == first["payload"]
+
+
+def test_a_by_or_quote_past_its_bound_is_refused_by_the_contract(project: Project) -> None:
+    created = project.create("Pins")
+
+    long_by = project.approve("DR-001", created["decision_sha256"], by="x" * 201)
+    long_quote = project.approve("DR-001", created["decision_sha256"], quote="x" * 4001)
+
+    assert codes(long_by) == codes(long_quote) == ["chain.validation.argument_invalid"]
+    assert (
+        long_by["findings"][0]["argument"]["pointer"],
+        long_quote["findings"][0]["argument"]["pointer"],
+    ) == (
+        "/by",
+        "/quote",
+    )
+
+
+def test_a_retitle_whose_documents_are_past_the_link_read_budget_is_refused(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = project.create("Pins")
+    (project.folder / "spec.md").write_text(
+        "See [the pins](decisions/DR-001-pins.md).\n" * 10, encoding="utf-8"
+    )
+    monkeypatch.setattr(decision_rename, "MAX_LINKED_BYTES", 100, raising=False)  # the old writer had none
+    before = files_of(project.folder)
+
+    refused = project.write(decision_id="DR-001", sha256=created["sha256"], title="Shoulder pins")
+
+    assert (refused["status"], codes(refused)) == ("refused", ["record.too_large"])
+    assert refused["findings"][0]["subject"] == "record.link_bytes"
+    assert files_of(project.folder) == before

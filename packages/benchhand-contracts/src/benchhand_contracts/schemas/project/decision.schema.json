@@ -18,7 +18,8 @@
       "$ref": "#/$defs/ProjectDecisionId"
     },
     "title": {
-      "description": "One line, the title the slug comes from",
+      "description": "One line, the title the slug comes from, at most 500 characters",
+      "maxLength": 500,
       "$ref": "#/$defs/ProjectNonblankText",
       "not": {
         "pattern": "[\\n\\r]"
@@ -34,16 +35,18 @@
       "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
     },
     "supersedes": {
-      "description": "The decisions it supersedes",
+      "description": "The decisions it supersedes, at most 100",
       "type": "array",
+      "maxItems": 100,
       "uniqueItems": true,
       "items": {
         "$ref": "#/$defs/ProjectDecisionId"
       }
     },
     "affects": {
-      "description": "What it affects: part numbers, requirement ids, or flow for a loop back",
+      "description": "What it affects: part numbers, requirement ids, or flow for a loop back, at most 100",
       "type": "array",
+      "maxItems": 100,
       "uniqueItems": true,
       "items": {
         "$ref": "#/$defs/ProjectDecisionAffects"
@@ -71,9 +74,10 @@
       "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
     },
     "ProjectDecisionAffects": {
-      "description": "A part number, a requirement id, or flow",
+      "description": "A part number, a requirement id, or flow: 1 to 200 characters",
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 200
     },
     "ProjectDecisionId": {
       "description": "A decision id, DR- and three digits",
@@ -94,13 +98,13 @@
       ],
       "properties": {
         "by": {
-          "$ref": "#/$defs/ProjectNonblankText"
+          "$ref": "#/$defs/ProjectApprovalBy"
         },
         "channel": {
           "$ref": "#/$defs/ProjectApprovalChannel"
         },
         "quote": {
-          "$ref": "#/$defs/ProjectNonblankText"
+          "$ref": "#/$defs/ProjectApprovalQuote"
         },
         "at": {
           "description": "The time in UTC, to the second",
@@ -117,6 +121,18 @@
           "pattern": "^[0-9a-f]{64}$"
         }
       }
+    },
+    "ProjectApprovalBy": {
+      "description": "Who gave an approval: nonblank text of at most 200 characters",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+    },
+    "ProjectApprovalQuote": {
+      "description": "The user's own words of an approval: nonblank text of at most 4000 characters",
+      "type": "string",
+      "maxLength": 4000,
+      "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
     },
     "ProjectDecisionStatus": {
       "description": "A decision's status: proposed, accepted or rejected",

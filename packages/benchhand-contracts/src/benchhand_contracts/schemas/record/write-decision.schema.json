@@ -164,6 +164,7 @@
           "$ref": "../store/result.schema.json#/$defs/ResultFilePath"
         },
         "title": {
+          "maxLength": 500,
           "$ref": "../project/decision.schema.json#/$defs/ProjectNonblankText"
         },
         "status": {

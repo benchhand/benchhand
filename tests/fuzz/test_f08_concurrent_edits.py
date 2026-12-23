@@ -65,9 +65,10 @@ WRITE_TOOLS = sorted(name for name, entry in ENTRIES.items() if entry["descripto
 SNAPSHOT_MOVED = "recheck.snapshot_moved"
 _DECISIONS = (
     "it writes decisions/ of a v8 project, and the F8 seed holds design/, the prototype's layout, where the call ends "
-    "in decision.no_project before any write; its editor-save orderings, a save before the read, during the write "
-    "and after it, run on a v8 project in packages/benchhand-core/tests/project/test_decision_write.py and "
-    "test_decision_kills.py (bead bhn-gp6tx.13)"
+    "in decision.no_project before any write; its editor-save orderings run on a v8 project in "
+    "packages/benchhand-core/tests/project/: a save before the read in test_decision_write.py, a save or a move "
+    "during the write, at plan.synced, classified and displaced, in test_decision_races.py, and a save after the "
+    "install and during the next open's recovery in test_decision_kills.py (bead bhn-gp6tx.13)"
 )
 UNSEEDED = {
     "machine.edit": (

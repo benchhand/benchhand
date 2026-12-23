@@ -85,7 +85,6 @@ class ScanWork:
         0  # entries of the sorted run indexes that those looks read: a binary search reads few
     )
     escape_checks: int = 0  # checks of whether a run's first backtick follows a backslash
-    quote_markers: int = 0  # attempts to match a block-quote marker
 
 
 class _Probed(list[int]):
@@ -110,7 +109,7 @@ class _Probed(list[int]):
 @pytest.fixture
 def scan_work(monkeypatch: pytest.MonkeyPatch) -> ScanWork:
     work = ScanWork()
-    backticks, markers = decision_links._BACKTICK_RUN, decision_links._QUOTE_MARKER  # noqa: SLF001
+    backticks = decision_links._BACKTICK_RUN  # noqa: SLF001
     escaped, next_run = decision_links._escaped, decision_links._next_run  # noqa: SLF001
 
     class Runs:
@@ -119,12 +118,6 @@ def scan_work(monkeypatch: pytest.MonkeyPatch) -> ScanWork:
             for run in backticks.finditer(line):
                 work.runs_read += 1
                 yield run
-
-    class Markers:
-        @staticmethod
-        def match(line: str, position: int) -> re.Match[str] | None:
-            work.quote_markers += 1
-            return markers.match(line, position)
 
     def counted_escape(line: str, at: int) -> bool:
         work.escape_checks += 1
@@ -138,7 +131,6 @@ def scan_work(monkeypatch: pytest.MonkeyPatch) -> ScanWork:
         return next_run(watched, after)
 
     monkeypatch.setattr(decision_links, "_BACKTICK_RUN", Runs)
-    monkeypatch.setattr(decision_links, "_QUOTE_MARKER", Markers)
     monkeypatch.setattr(decision_links, "_escaped", counted_escape)
     monkeypatch.setattr(decision_links, "_next_run", counted_lookup)
     return work
@@ -176,27 +168,21 @@ def test_rewrite_links_scans_many_distinct_runs_without_closers_with_one_lookup_
     [
         pytest.param(
             "a " + "` " * 10_000,
-            (10_000, 5_000, 5_000, 5, 71_809),
+            (10_000, 5_000, 5_000, 71_809),
             id="ten-thousand-alternating-backticks-pair-up-into-5000-spans",
         ),
         pytest.param(
             "a " + "\\" * 10_000 + "`" * 100,
-            (1, 1, 1, 5, 1),
+            (1, 1, 1, 1),
             id="a-long-backslash-run-before-backticks-is-checked-once",
-        ),
-        pytest.param(
-            ">" * 20_000,
-            (0, 0, 0, 2 * 20_000 + 5, 0),
-            id="twenty-thousand-quote-markers-are-each-matched-once-per-reading",
         ),
     ],
 )
 def test_rewrite_links_scans_a_dense_line_in_work_that_grows_with_its_length(
-    scan_work: ScanWork, line: str, expected_work: tuple[int, int, int, int, int]
+    scan_work: ScanWork, line: str, expected_work: tuple[int, int, int, int]
 ) -> None:
-    """The line is a code fence's content, which only the quote markers of the fence check read, then a paragraph
-    line that is read for code spans. The expected counts are literal: the quote markers are read once for each
-    reading of the line, and the runs, the lookups and the escape checks once for each run. The 10,000 alternating
+    """The line is a code fence's content, which the span scan never reads, then a paragraph line that is read for
+    code spans. The expected counts are literal: the runs, the lookups and the escape checks once for each run. The 10,000 alternating
     backticks are one list of 10,000 run indexes, so each of the 5,000 look-ups is a binary search of about 14
     entries (71,809 in all), where a scan from the start of the list would read millions."""
     text = "```\n" + line + "\n```\n" + line + "\n[a](DR-003-old.md)\n"
@@ -208,7 +194,6 @@ def test_rewrite_links_scans_a_dense_line_in_work_that_grows_with_its_length(
         scan_work.runs_read,
         scan_work.closer_lookups,
         scan_work.escape_checks,
-        scan_work.quote_markers,
         scan_work.index_probes,
     )
     assert work == expected_work

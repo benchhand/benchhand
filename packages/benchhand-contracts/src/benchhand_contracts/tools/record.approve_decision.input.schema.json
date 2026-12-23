@@ -39,16 +39,16 @@
       "$ref": "#/$defs/project.decision.ProjectApprovedStatus"
     },
     "by": {
-      "description": "Who approved it",
-      "$ref": "#/$defs/project.decision.ProjectNonblankText"
+      "description": "Who approved it, at most 200 characters",
+      "$ref": "#/$defs/project.decision.ProjectApprovalBy"
     },
     "channel": {
       "description": "Where they approved it: chat or app",
       "$ref": "#/$defs/project.decision.ProjectApprovalChannel"
     },
     "quote": {
-      "description": "The user's own words",
-      "$ref": "#/$defs/project.decision.ProjectNonblankText"
+      "description": "The user's own words, at most 4000 characters",
+      "$ref": "#/$defs/project.decision.ProjectApprovalQuote"
     }
   },
   "examples": [
@@ -63,12 +63,24 @@
     }
   ],
   "$defs": {
+    "project.decision.ProjectApprovalBy": {
+      "description": "Who gave an approval: nonblank text of at most 200 characters",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+    },
     "project.decision.ProjectApprovalChannel": {
       "description": "Where the user gave an approval: chat or app; never auto",
       "enum": [
         "chat",
         "app"
       ]
+    },
+    "project.decision.ProjectApprovalQuote": {
+      "description": "The user's own words of an approval: nonblank text of at most 4000 characters",
+      "type": "string",
+      "maxLength": 4000,
+      "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
     },
     "project.decision.ProjectApprovedStatus": {
       "description": "A status only the user's approval sets: accepted or rejected",
@@ -81,11 +93,6 @@
       "description": "A decision id, DR- and three digits",
       "type": "string",
       "pattern": "^DR-[0-9]{3}$"
-    },
-    "project.decision.ProjectNonblankText": {
-      "description": "Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike",
-      "type": "string",
-      "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
     },
     "store.one-path-plan.OpUlid": {
       "description": "A ULID as benchhand makes one: 26 characters of Crockford's base32, the first at most 7",

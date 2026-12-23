@@ -7,6 +7,7 @@
 // reads it to finish or roll back a write that a kill interrupted.
 
 import "@typespec/json-schema";
+import "./result.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -15,6 +16,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.2.0",
+      note: """
+        `store/one-path-plan.schema.json` 0.2.0 adds the optional `reply`, a `Store.Result.DecisionReply`: a decision write puts the reply it gives in its `plan.json` before the install, and the recovery after a kill stores that reply as the call's result once the install happened, judged by the goal file that the install moved out of `.benchhand/tmp/write-<ulid>/`, never by the bytes at the path, which an editor may have changed since (design-v8.7 §5 Decisions, step 5; bead `bhn-gp6tx.13`) [C-17]. Migration note: none; every 0.1.0 plan reads as before.
+        """,
+    },
     #{
       version: "0.1.0",
       note: """
@@ -25,10 +32,10 @@ using TypeSpec.JsonSchema;
 )
 namespace Store.OnePathPlan;
 
-/** Provisional: a one-path write's plan, plan.json in .benchhand/tmp/write-<ulid>/, beside the goal's bytes in goal. path is the file the write replaces, relative to the project folder. start is the sha256 of the bytes the caller read there, or absent for a file the write creates; goal is the sha256 of the bytes it installs. op_id is the call's id, and allocated an id the write allocated, such as a new decision's number, when it allocated one [C-17]. A reader goes by format first, and refuses any other with store.format_unknown before it reads anything else [C-40]. The object is closed (design-v8.7 §5, One-path writes) */
+/** Provisional: a one-path write's plan, plan.json in .benchhand/tmp/write-<ulid>/, beside the goal's bytes in goal. path is the file the write replaces, relative to the project folder. start is the sha256 of the bytes the caller read there, or absent for a file the write creates; goal is the sha256 of the bytes it installs. op_id is the call's id, and allocated an id the write allocated, such as a new decision's number, when it allocated one, and reply the reply a decision write gives [C-17]. A reader goes by format first, and refuses any other with store.format_unknown before it reads anything else [C-40]. The object is closed (design-v8.7 §5, One-path writes) */
 @summary("OnePathPlan")
 @id("https://benchhand.dev/contracts/store/one-path-plan.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model OnePathPlan {
   format: "benchhand.plan/1";
@@ -38,6 +45,9 @@ model OnePathPlan {
   goal: FileSha256;
   op_id: OpUlid;
   allocated?: string;
+
+  /** A decision write's reply, written before the install, which the recovery after a kill stores as the call's result once the install happened [C-17] */
+  reply?: Store.Result.DecisionReply;
 }
 
 /** A file's path relative to the project folder, with / separators: not absolute, normalised (no empty, . or .. segment, and no trailing /), and no control character (U+0000 to U+001F, U+007F) */

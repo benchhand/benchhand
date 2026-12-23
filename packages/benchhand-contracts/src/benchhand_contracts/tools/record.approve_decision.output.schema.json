@@ -1185,6 +1185,7 @@
           "$ref": "#/$defs/store.result.ResultFilePath"
         },
         "title": {
+          "maxLength": 500,
           "$ref": "#/$defs/project.decision.ProjectNonblankText"
         },
         "status": {

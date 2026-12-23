@@ -174,3 +174,40 @@ def test_record_read_gives_no_decision_digest_for_a_file_that_is_no_decision(pro
     read = project.read("benchhand.toml")
 
     assert "decision_sha256" not in read and len(read["sha256"]) == 64
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        pytest.param('by = "Sjors"\n', "", id="no-by"),
+        pytest.param('quote = "Yes, go with it"\n', "", id="no-quote"),
+        pytest.param('channel = "chat"', 'channel = "auto"', id="the-channel-auto"),
+    ],
+)
+def test_an_approval_its_contract_refuses_earns_no_credit_though_its_digest_and_status_bind(
+    project: Project, old: str, new: str
+) -> None:
+    """A hand edit of the [approval] table alone leaves the content digest and the status as approved: the
+    approval breaks its contract, so the decision reads as proposed with references: warn."""
+    _approved(project)
+
+    _edit(project, old, new)
+
+    assert _references(project) == ("warn", ["decision.approval_missing"])
+    assert _derived_status(project) == "proposed"
+
+
+def test_a_status_that_is_no_string_reads_as_invalid_input_without_raising(project: Project) -> None:
+    _edit(project, 'status = "proposed"', "status = []")
+    capture = {
+        path.relative_to(project.folder).as_posix(): path.read_bytes()
+        for path in [project.folder / "benchhand.toml", *(project.folder / "decisions").iterdir()]
+    }
+
+    derived = derive_entities(capture)
+    checked = {found.check: found for found in check_project(project.folder)}
+
+    findings = derived.findings
+    assert any(finding.code == "record.schema" and finding.path == PATH for finding in findings), findings
+    assert checked["schema"].status.value == "fail"
+    assert _references(project) == ("pass", [])

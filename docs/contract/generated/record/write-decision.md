@@ -128,7 +128,7 @@ Type: object
 |---|---|---|---|
 | `decision` | [`ProjectDecisionId`](../project/decision.md#projectdecisionid) | yes |  |
 | `path` | [`ResultFilePath`](../store/result.md#resultfilepath) | yes |  |
-| `title` | [`ProjectNonblankText`](../project/decision.md#projectnonblanktext) | yes |  |
+| `title` | [`ProjectNonblankText`](../project/decision.md#projectnonblanktext) | yes | `maxLength: 500` |
 | `status` | [`ProjectDecisionStatus`](../project/decision.md#projectdecisionstatus) | yes |  |
 | `created` | boolean | yes |  |
 | `rewritten` | array of [`ResultFilePath`](../store/result.md#resultfilepath) | yes |  |

@@ -8,6 +8,8 @@ export declare const validateProjectNonblankText: ValidateFunction;
 export declare const validateProjectDecisionAffects: ValidateFunction;
 export declare const validateProjectDecisionId: ValidateFunction;
 export declare const validateProjectDecisionApproval: ValidateFunction;
+export declare const validateProjectApprovalBy: ValidateFunction;
+export declare const validateProjectApprovalQuote: ValidateFunction;
 export declare const validateProjectDecisionStatus: ValidateFunction;
 export declare const validateProjectApprovedStatus: ValidateFunction;
 export declare const validateProjectApprovalChannel: ValidateFunction;

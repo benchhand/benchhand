@@ -7,7 +7,8 @@ Decisions, step 4; bead bhn-gp6tx.13) [INV-1].
 
 ``slug_words`` takes a title's ASCII letters and digits in lower case, as words joined by ``-``. ``rewrite_links``
 points each relative Markdown link that resolves to the old file at the new one, and leaves a link with a scheme or
-a host, an absolute link, a link to a same-named file elsewhere, and a link in a code span or a fenced block. Both
+a host, an absolute link, a link to a same-named file elsewhere, and a link in a code span, a fenced block or an
+indented code block, which markdown-it-py finds as CommonMark does. Both
 read and write no file. They moved here from ``flow/decisions.py``, which keeps using them until it goes."""
 
 from __future__ import annotations
@@ -17,6 +18,9 @@ import posixpath
 import re
 from collections.abc import Callable
 from pathlib import PurePosixPath
+from urllib.parse import unquote
+
+from markdown_it import MarkdownIt
 
 __all__ = ["MAX_SLUG", "rewrite_links", "slug_words"]
 
@@ -32,29 +36,29 @@ def slug_words(title: str) -> str:
     return slug
 
 
-_QUOTE_MARKER = re.compile(r" {0,3}>[ \t]?")
-_FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})")
-_FENCE_CLOSE = re.compile(r" {0,3}(`+|~+)[ \t]*\r?\n?")
+_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+\Z")
 _BACKTICK_RUN = re.compile(r"`+")
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 _INLINE_LINK = re.compile(r"(?P<lead>\]\(\s*<?)(?P<path>[^()\s<>#?]*)(?=[#?)>\s])")
 _LINK_DEFINITION = re.compile(
     r"^(?P<lead> {0,3}\[[^\]\n]+\]:\s*<?)(?P<path>[^\s<>#?]*)(?=[#?>\s]|$)", re.MULTILINE
 )
+_CODE_BLOCKS = frozenset({"fence", "code_block"})
+_PARSER = MarkdownIt("commonmark")
 
 
 def rewrite_links(text: str, citing_path: str, old_path: str, new_path: str) -> str:
     """`text`, the content of the project file `citing_path`, with each Markdown link to the file `old_path`
     pointing at `new_path`, which is in the same folder: an inline link `[x](path/old.md)` and a reference
-    definition `[x]: path/old.md`. Its folder form and its `#fragment` are kept. Only a relative link that resolves
-    from the folder of `citing_path` to `old_path` changes; a link with a scheme or a host, an absolute link, and
-    one to a file of another folder with the same name stay. Text in a code span or a fenced block is left alone.
-    A fenced block ends at a line of the opening fence's character, at least as long as the opening one; the
-    fence lines of a block quote are read after their `>` markers. A code span may cross a line break but not a
-    blank line, and the destination of a reference definition may follow its label on the next line; a block
-    quote's `>` markers are not read there, so a definition split across quoted lines stays as it is."""
+    definition `[x]: path/old.md`. Its folder form, its percent-encoding up to the file name, and its `#fragment`
+    are kept. Only a relative link that resolves, percent-decoded, from the folder of `citing_path` to `old_path`
+    changes; a link with a scheme or a host, an absolute link, and one to a file of another folder with the same
+    name stay. Text in a code span, a fenced block or an indented code block is left alone, byte for byte: the
+    blocks are CommonMark's, as markdown-it-py finds them, inside a list or a block quote too. A code span may
+    cross a line break but not a blank line, and the destination of a reference definition may follow its label on
+    the next line."""
     rewrite = _link_rewriter(citing_path, old_path, PurePosixPath(new_path).name)
-    fence: tuple[str, int] | None = None  # the open fence and the block-quote depth it opened at
+    code = _code_lines(text)
     lines: list[str] = []
     paragraph: list[
         str
@@ -65,42 +69,25 @@ def rewrite_links(text: str, citing_path: str, old_path: str, new_path: str) -> 
             lines.append(_outside_code_spans("".join(paragraph), rewrite))
             paragraph.clear()
 
-    for line in text.splitlines(keepends=True):
-        depth, inner = _unquoted(line)
-        if fence is not None and depth < fence[1]:
-            fence = None  # the block quote the fence opened in has ended, and the fence with it
-        if fence is not None:
-            if _closes(fence[0], _unquoted(line, fence[1])[1]):
-                fence = None
+    for number, line in enumerate(_LINE.findall(text)):
+        if number in code or not line.strip():
+            flush()  # a code block or a blank line ends a paragraph, and a code span with it
             lines.append(line)
-        elif opening := _FENCE_OPEN.match(inner):
-            flush()
-            fence = (opening[1], depth)
-            lines.append(line)
-        elif inner.strip():
-            paragraph.append(line)
         else:
-            flush()  # a blank line ends a paragraph, and a code span with it
-            lines.append(line)
+            paragraph.append(line)
     flush()
     return "".join(lines)
 
 
-def _unquoted(line: str, most: int | None = None) -> tuple[int, str]:
-    """The block-quote depth of `line`, counting at most `most` markers, and the line after them."""
-    depth = position = 0
-    while most is None or depth < most:
-        marker = _QUOTE_MARKER.match(line, position)
-        if marker is None:
-            break
-        position = marker.end()
-        depth += 1
-    return depth, line[position:]
-
-
-def _closes(fence: str, line: str) -> bool:
-    closing = _FENCE_CLOSE.fullmatch(line)
-    return closing is not None and closing[1][0] == fence[0] and len(closing[1]) >= len(fence)
+def _code_lines(text: str) -> set[int]:
+    """The numbers of the lines of `text`, from 0, that a fenced or an indented code block holds, its fences
+    included."""
+    return {
+        number
+        for token in _PARSER.parse(text)
+        if token.type in _CODE_BLOCKS and token.map is not None
+        for number in range(*token.map)
+    }
 
 
 def _link_rewriter(citing_path: str, old_path: str, new_name: str) -> Callable[[str], str]:
@@ -109,10 +96,11 @@ def _link_rewriter(citing_path: str, old_path: str, new_name: str) -> Callable[[
 
     def swap(found: re.Match[str]) -> str:
         target = found["path"]
-        local = not (target.startswith("/") or _SCHEME.match(target))
-        named = target.rpartition("/")[2] == old_name  # `old.md/` names a folder, not the file
-        if local and named and posixpath.normpath(posixpath.join(folder, target)) == old_path:
-            return found["lead"] + target[: -len(old_name)] + new_name
+        decoded = unquote(target)
+        local = not (decoded.startswith("/") or _SCHEME.match(decoded))
+        named = decoded.rpartition("/")[2] == old_name  # `old.md/` names a folder, not the file
+        if local and named and posixpath.normpath(posixpath.join(folder, decoded)) == old_path:
+            return found["lead"] + target[: len(target) - len(target.rpartition("/")[2])] + new_name
         return found[0]
 
     return lambda piece: _LINK_DEFINITION.sub(swap, _INLINE_LINK.sub(swap, piece))

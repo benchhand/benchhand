@@ -22,9 +22,9 @@ Diagram 1 has no relationships.
 | `id` | `ProjectDecisionId` | yes | The decision approved |
 | `decision_sha256` | `string` | yes | The digest of the decision's content that the user approved, as record.read returned it |
 | `status` | `ProjectApprovedStatus = accepted\|rejected` | yes | The status the user chose |
-| `by` | `ProjectNonblankText` | yes | Who approved it |
+| `by` | `ProjectApprovalBy` | yes | Who approved it, at most 200 characters |
 | `channel` | `ProjectApprovalChannel = chat\|app` | yes | Where they approved it: chat or app |
-| `quote` | `ProjectNonblankText` | yes | The user's own words |
+| `quote` | `ProjectApprovalQuote` | yes | The user's own words, at most 4000 characters |
 
 ### `RecordApproveDecisionPayload`
 

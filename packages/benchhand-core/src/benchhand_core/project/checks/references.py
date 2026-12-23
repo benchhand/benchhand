@@ -49,9 +49,11 @@ def references_issues(project: LoadedProject) -> list[Issue]:
 
 def _decision_issues(project: LoadedProject) -> Iterator[Issue]:
     """A decision that says ``accepted`` or ``rejected`` without the user's approval of its content and status
-    reads as ``proposed``: ``warn``, with ``decision.approval_missing`` or ``decision.approval_stale`` (O18)."""
+    reads as ``proposed``: ``warn``, with ``decision.approval_missing`` or ``decision.approval_stale`` (O18). A
+    file that breaks its contract is judged too, from the front matter it holds, so an approval its contract
+    refuses never passes."""
     for loaded in project.decisions:
-        if loaded.model is None or loaded.document is None:
+        if loaded.document is None:
             continue
         finding = status_finding(loaded.path, loaded.document, loaded.body or "")
         if finding is not None:

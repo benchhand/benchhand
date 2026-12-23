@@ -14,11 +14,11 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `id` | [`ProjectDecisionId`](#projectdecisionid) | yes |  |
-| `title` | [`ProjectNonblankText`](#projectnonblanktext) | yes | One line, the title the slug comes from `not: {"pattern": "[\\n\\r]"}` |
+| `title` | [`ProjectNonblankText`](#projectnonblanktext) | yes | One line, the title the slug comes from, at most 500 characters `maxLength: 500`, `not: {"pattern": "[\\n\\r]"}` |
 | `status` | [`ProjectDecisionStatus`](#projectdecisionstatus) | yes | The agent writes only proposed; accepted and rejected need the user's approval (O18) |
 | `date` | string | yes | The date it was written, YYYY-MM-DD `pattern: "^[0-9]{4}-(0[1-9]\|1[0-2])-(0[1-9]\|[12][0-9]\|3[01])$"` |
-| `supersedes` | array of [`ProjectDecisionId`](#projectdecisionid) | no | The decisions it supersedes `uniqueItems: true` |
-| `affects` | array of [`ProjectDecisionAffects`](#projectdecisionaffects) | no | What it affects: part numbers, requirement ids, or flow for a loop back `uniqueItems: true` |
+| `supersedes` | array of [`ProjectDecisionId`](#projectdecisionid) | no | The decisions it supersedes, at most 100 `maxItems: 100`, `uniqueItems: true` |
+| `affects` | array of [`ProjectDecisionAffects`](#projectdecisionaffects) | no | What it affects: part numbers, requirement ids, or flow for a loop back, at most 100 `maxItems: 100`, `uniqueItems: true` |
 | `approval` | [`ProjectDecisionApproval`](#projectdecisionapproval) | no |  |
 
 No other properties are allowed.
@@ -49,11 +49,11 @@ Constraints: `pattern: "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u
 
 ### `ProjectDecisionAffects`
 
-A part number, a requirement id, or flow
+A part number, a requirement id, or flow: 1 to 200 characters
 
 Type: string
 
-Constraints: `minLength: 1`
+Constraints: `minLength: 1`, `maxLength: 200`
 
 ### `ProjectDecisionId`
 
@@ -71,14 +71,30 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `by` | [`ProjectNonblankText`](#projectnonblanktext) | yes |  |
+| `by` | [`ProjectApprovalBy`](#projectapprovalby) | yes |  |
 | `channel` | [`ProjectApprovalChannel`](#projectapprovalchannel) | yes |  |
-| `quote` | [`ProjectNonblankText`](#projectnonblanktext) | yes |  |
+| `quote` | [`ProjectApprovalQuote`](#projectapprovalquote) | yes |  |
 | `at` | string | yes | The time in UTC, to the second `pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"` |
 | `status` | [`ProjectApprovedStatus`](#projectapprovedstatus) | yes | The status the user chose, which must equal the file's for the approval to count [C-13] |
 | `decision_sha256` | string | yes | The sha256 of the RFC 8785 bytes of the decision's entity without status and approval `pattern: "^[0-9a-f]{64}$"` |
 
 No other properties are allowed.
+
+### `ProjectApprovalBy`
+
+Who gave an approval: nonblank text of at most 200 characters
+
+Type: string
+
+Constraints: `maxLength: 200`, `pattern: "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"`
+
+### `ProjectApprovalQuote`
+
+The user's own words of an approval: nonblank text of at most 4000 characters
+
+Type: string
+
+Constraints: `maxLength: 4000`, `pattern: "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"`
 
 ### `ProjectDecisionStatus`
 

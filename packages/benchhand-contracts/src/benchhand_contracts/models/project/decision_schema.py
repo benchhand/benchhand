@@ -4,9 +4,21 @@
 from __future__ import annotations
 
 from typing import Annotated
-from pydantic import ConfigDict, Field, StringConstraints
+from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
+
+
+class ProjectNonblankText(RootModel[str]):
+    root: Annotated[
+        str,
+        Field(
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+        ),
+    ]
+    """
+    Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike
+    """
 
 
 class ProjectDecisionStatus(Enum):
@@ -49,21 +61,23 @@ class ProjectDecisionApproval(ContractModel):
     by: Annotated[
         str,
         Field(
-            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+            max_length=200,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
         ),
     ]
     """
-    Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike
+    Who gave an approval: nonblank text of at most 200 characters
     """
     channel: ProjectApprovalChannel
     quote: Annotated[
         str,
         Field(
-            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+            max_length=4000,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
         ),
     ]
     """
-    Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike
+    The user's own words of an approval: nonblank text of at most 4000 characters
     """
     at: Annotated[str, Field(pattern="^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")]
     """
@@ -96,11 +110,12 @@ class DecisionFile(ContractModel):
     title: Annotated[
         str,
         Field(
-            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+            max_length=500,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
         ),
     ]
     """
-    One line, the title the slug comes from
+    One line, the title the slug comes from, at most 500 characters
     """
     status: ProjectDecisionStatus
     """
@@ -110,12 +125,16 @@ class DecisionFile(ContractModel):
     """
     The date it was written, YYYY-MM-DD
     """
-    supersedes: list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None = None
+    supersedes: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None, Field(max_length=100)
+    ] = None
     """
-    The decisions it supersedes
+    The decisions it supersedes, at most 100
     """
-    affects: list[Annotated[str, StringConstraints(min_length=1)]] | None = None
+    affects: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1, max_length=200)]] | None, Field(max_length=100)
+    ] = None
     """
-    What it affects: part numbers, requirement ids, or flow for a loop back
+    What it affects: part numbers, requirement ids, or flow for a loop back, at most 100
     """
     approval: ProjectDecisionApproval | None = None

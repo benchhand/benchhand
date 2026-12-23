@@ -56,7 +56,7 @@ class RecordWriteDecisionArguments(ContractModel):
     The decisions it supersedes
     """
     affects: Annotated[
-        list[Annotated[str, StringConstraints(min_length=1)]] | None, Field(max_length=100)
+        list[Annotated[str, StringConstraints(min_length=1, max_length=200)]] | None, Field(max_length=100)
     ] = None
     """
     What it affects: part numbers, requirement ids, or flow
@@ -87,7 +87,8 @@ class RecordWriteDecisionPayload(ContractModel):
     title: Annotated[
         str,
         Field(
-            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+            max_length=500,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
         ),
     ]
     """

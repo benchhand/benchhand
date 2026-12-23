@@ -42,7 +42,7 @@ export interface RecordWriteDecisionArguments {
    *
    * @maxItems 100
    *
-   * Items: A part number, a requirement id, or flow
+   * Items: A part number, a requirement id, or flow: 1 to 200 characters
    */
   affects?: string[];
   /**

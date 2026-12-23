@@ -12,17 +12,17 @@ direction: right
     "title": "ProjectNonblankText" { constraint: "req" }
     "status": "ProjectDecisionStatus = proposed|accepted|rejected" { constraint: "req" }
     "date": "string" { constraint: "req" }
-    "supersedes": "ProjectDecisionId[]"
-    "affects": "ProjectDecisionAffects[]"
+    "supersedes": "ProjectDecisionId[0..100]"
+    "affects": "ProjectDecisionAffects[0..100]"
     "approval": "ProjectDecisionApproval"
   }
   "project_decision__ProjectDecisionApproval": {
     class: owned
     label: "ProjectDecisionApproval  «type»"
     shape: sql_table
-    "by": "ProjectNonblankText" { constraint: "req" }
+    "by": "ProjectApprovalBy" { constraint: "req" }
     "channel": "ProjectApprovalChannel = chat|app" { constraint: "req" }
-    "quote": "ProjectNonblankText" { constraint: "req" }
+    "quote": "ProjectApprovalQuote" { constraint: "req" }
     "at": "string" { constraint: "req" }
     "status": "ProjectApprovedStatus = accepted|rejected" { constraint: "req" }
     "decision_sha256": "string" { constraint: "req" }

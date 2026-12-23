@@ -4,6 +4,19 @@ direction: right
 "aggregate__store_result": {
   class: aggregate
   label: "result"
+  "store_result__DecisionReply": {
+    class: owned
+    label: "DecisionReply  «type»"
+    shape: sql_table
+    "decision": "ProjectDecisionId" { constraint: "req" }
+    "path": "ResultFilePath" { constraint: "req" }
+    "title": "ProjectNonblankText" { constraint: "req" }
+    "status": "ProjectDecisionStatus = proposed|accepted|rejected" { constraint: "req" }
+    "created": "boolean" { constraint: "req" }
+    "rewritten": "ResultFilePath[]" { constraint: "req" }
+    "sha256": "string" { constraint: "req" }
+    "decision_sha256": "string" { constraint: "req" }
+  }
   "store_result": {
     class: document
     label: "result  «document»"
@@ -28,6 +41,7 @@ direction: right
     "to": "string" { constraint: "req" }
     "recovered": "RecoveredSlot[]" { constraint: "req" }
     "recovered_omitted": "integer" { constraint: "req" }
+    "decision": "DecisionReply"
   }
   "store_result__RecoveredSlot": {
     class: owned
@@ -36,22 +50,10 @@ direction: right
     "path": "ResultFilePath" { constraint: "req" }
     "slot": "ResultFilePath" { constraint: "req" }
   }
-  "store_result__DecisionReply": {
-    class: owned
-    label: "DecisionReply  «type»"
-    shape: sql_table
-    "decision": "ProjectDecisionId" { constraint: "req" }
-    "path": "ResultFilePath" { constraint: "req" }
-    "title": "ProjectNonblankText" { constraint: "req" }
-    "status": "ProjectDecisionStatus = proposed|accepted|rejected" { constraint: "req" }
-    "created": "boolean" { constraint: "req" }
-    "rewritten": "ResultFilePath[]" { constraint: "req" }
-    "sha256": "string" { constraint: "req" }
-    "decision_sha256": "string" { constraint: "req" }
-  }
 }
 
 "aggregate__store_result"."store_result__PlanReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__DecisionReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__PlanReply"."recovered" -> "aggregate__store_result"."store_result__RecoveredSlot": "recovered [0..*]" { class: composition }
+"aggregate__store_result"."store_result__PlanReply"."decision" -> "aggregate__store_result"."store_result__DecisionReply": "decision [0..1]" { class: composition }
 "aggregate__store_result"."store_result"."reply" -> "aggregate__store_result"."store_result__reply": "reply [1]" { class: composition }

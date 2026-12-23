@@ -189,10 +189,12 @@ def _relative(path: str) -> bool:
 
 @dataclass(frozen=True)
 class CapturedFile:
-    """One captured file: its blob and its git file mode."""
+    """One captured file: its blob and its git file mode, and for a regular file the permission bits it had on
+    disk, which a write plan that rewrites it installs again: git's mode keeps only the executable bit."""
 
     oid: pygit2.Oid
     mode: FileMode
+    permissions: int | None = None
 
 
 @dataclass(frozen=True)
@@ -357,7 +359,8 @@ class _Capture:
         if entry.kind != "file":
             return _Staged(None, entry.stamp)
         mode = FileMode.BLOB_EXECUTABLE if entry.mode & stat.S_IXUSR else FileMode.BLOB
-        return _Staged(CapturedFile(self.repo.create_blob(entry.data), mode), entry.stamp)
+        captured = CapturedFile(self.repo.create_blob(entry.data), mode, stat.S_IMODE(entry.mode))
+        return _Staged(captured, entry.stamp)
 
     def _recheck(
         self, rules: tuple[SourceRules, ...], source: _Source, staged: Mapping[str, _Staged], started: int

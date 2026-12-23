@@ -12,11 +12,13 @@ by ``--resume`` in one copy and by ``--abort`` in another (:func:`~benchhand_cor
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import signal
+import stat
 import time
 import traceback
 from pathlib import Path
@@ -28,7 +30,7 @@ from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
 from benchhand_core.project.ulid import new_ulid
-from git_support import plain_git
+from git_support import plain_git, snapshot
 
 from .decision_support import Inputs, Project, codes, server
 from .decision_support import open_project as open_through_chain
@@ -210,3 +212,222 @@ def test_a_retitle_killed_after_each_path_ends_with_one_file_and_every_link_reso
     assert (resumed / SHOULDER).is_file() and (aborted / PINS).is_file()
     for folder in (resumed, aborted):
         _one_file_and_every_link_resolving(folder)
+
+
+# --- the reply a kill leaves to the next open [C-17] -------------------------------------------------------------
+
+HINGE = "decisions/DR-004-hinge-pin.md"
+EDITED = "\nAn editor's line.\n"
+
+
+def _killed_create(project: Project) -> tuple[str, str]:
+    """A create of DR-004 killed between its install and its result: its op_id and the sha256 it installed."""
+    _three(project)
+    op_id = new_ulid()
+    child = Child(project.folder, {"op_id": op_id, "title": "Hinge pin"}, "decision.installed")
+    child.wait()
+    child.kill()
+    installed = (project.folder / HINGE).read_bytes()
+    return op_id, hashlib.sha256(installed).hexdigest()
+
+
+def _save(folder: Path) -> bytes:
+    """An editor's save of DR-004 with valid edited bytes, by replacing the file; the bytes it saved."""
+    file = folder / HINGE
+    edited = file.read_bytes() + EDITED.encode()
+    replacement = file.with_name("DR-004-hinge-pin.md.swp")
+    replacement.write_bytes(edited)
+    replacement.replace(file)
+    return edited
+
+
+def test_a_create_killed_after_its_install_and_saved_over_by_an_editor_keeps_its_number_and_first_reply(
+    run: tuple[Inputs, Any], project: Project
+) -> None:
+    op_id, installed = _killed_create(project)
+    edited = _save(project.folder)
+    inputs, chain = run
+
+    again = open_through_chain_again(inputs, chain, project.folder).write(op_id, title="Hinge pin")
+
+    assert again["status"] == "ok", again
+    payload = again["payload"]
+    assert (payload["decision"], payload["path"], payload["created"]) == ("DR-004", HINGE, True)
+    assert payload["sha256"] == installed
+    assert (project.folder / HINGE).read_bytes() == edited
+    assert [name for name in project.decisions() if name.startswith(("DR-004", "DR-005"))] == [
+        "DR-004-hinge-pin.md"
+    ]
+
+
+def test_an_editor_save_while_the_next_open_recovers_the_create_leaves_the_first_reply(
+    project: Project,
+) -> None:
+    op_id, installed = _killed_create(project)
+    child = Child(project.folder, {"op_id": op_id, "title": "Hinge pin"}, "decision.recovering")
+    child.wait()
+    edited = _save(project.folder)
+
+    again = child.finish()
+
+    assert again["status"] == "ok", again
+    assert (again["payload"]["decision"], again["payload"]["sha256"]) == ("DR-004", installed)
+    assert (project.folder / HINGE).read_bytes() == edited
+    assert not [name for name in project.decisions() if name.startswith("DR-005")]
+
+
+def test_a_retitle_of_an_approval_a_hand_edit_made_stale_aborted_and_retried_never_says_accepted(
+    run: tuple[Inputs, Any], project: Project
+) -> None:
+    created = _three(project)
+    approved = project.approve("DR-003", created["decision_sha256"])
+    assert approved["status"] == "ok", approved
+    file = project.folder / PINS
+    file.write_text(file.read_text(encoding="utf-8") + EDITED, encoding="utf-8")
+    arguments = {
+        "op_id": new_ulid(),
+        "decision_id": "DR-003",
+        "sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
+        "title": "Pins with a shoulder",
+    }
+    child = Child(project.folder, arguments, f"installed({SHOULDER})")
+    child.wait()
+    child.kill()
+    aborted = copy(project.folder, "abort")
+    abort = replay(site_at(aborted), ABORT)
+    assert isinstance(abort, Replayed) and abort.finished, abort
+    inputs, chain = run
+
+    again = open_through_chain_again(inputs, chain, aborted).write(**arguments)
+
+    assert again["status"] == "ok", again
+    assert (again["payload"]["path"], again["payload"]["status"]) == (PINS, "proposed")
+
+
+# --- a decision moved, or a folder linked away, at a pause --------------------------------------------------------
+
+SHOP = "decisions/DR-003-shop-pins.md"
+
+
+def test_a_decision_moved_to_another_slug_before_its_retitle_begins_is_a_conflict_and_nothing_is_installed(
+    project: Project,
+) -> None:
+    created = _three(project)
+    arguments = {
+        "op_id": new_ulid(),
+        "decision_id": "DR-003",
+        "sha256": created["sha256"],
+        "title": "Pins with a shoulder",
+    }
+    child = Child(project.folder, arguments, "plan.begin")
+    child.wait()
+    moved = project.folder / SHOP
+    (project.folder / PINS).rename(moved)
+    moved.write_text(moved.read_text(encoding="utf-8") + EDITED, encoding="utf-8")
+
+    reply = child.finish()
+
+    assert (reply["status"], codes(reply)) == ("refused", ["write.conflict"]), reply
+    assert moved.read_text(encoding="utf-8").endswith(EDITED)
+    assert [name for name in project.decisions() if name.startswith("DR-003")] == ["DR-003-shop-pins.md"]
+
+
+def _link_decisions_away(folder: Path) -> tuple[Path, dict[str, str]]:
+    """``decisions/`` moved aside and a link to an empty sibling folder put in its place."""
+    sibling = folder.parent / "sibling"
+    sibling.mkdir()
+    (folder / "decisions").rename(folder / "decisions-aside")
+    (folder / "decisions").symlink_to(sibling, target_is_directory=True)
+    return sibling, snapshot(sibling)
+
+
+def test_a_decisions_folder_linked_away_at_decision_numbered_is_path_outside_and_nothing_goes_there(
+    project: Project,
+) -> None:
+    _three(project)
+    child = Child(project.folder, {"op_id": new_ulid(), "title": "Hinge pin"}, "decision.numbered")
+    child.wait()
+    sibling, before = _link_decisions_away(project.folder)
+
+    reply = child.finish()
+
+    assert (reply["status"], codes(reply)) == ("refused", ["write.path_outside"]), reply
+    assert snapshot(sibling) == before
+
+
+def test_the_recovery_of_a_killed_update_through_a_decisions_folder_linked_away_is_path_outside(
+    run: tuple[Inputs, Any], project: Project
+) -> None:
+    created = _three(project)
+    arguments = {
+        "op_id": new_ulid(),
+        "decision_id": "DR-003",
+        "sha256": created["sha256"],
+        "body": "Changed.\n",
+    }
+    child = Child(project.folder, arguments, "decision.installed")
+    child.wait()
+    child.kill()
+    sibling, before = _link_decisions_away(project.folder)
+    inputs, chain = run
+    inputs.session.current = ServerSession()
+
+    opened = Project(chain, inputs.session, project.folder).call(
+        "project.open", {"folder": str(project.folder)}
+    )
+
+    assert "write.path_outside" in codes(opened), opened
+    assert snapshot(sibling) == before
+
+
+# --- permission bits ----------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def umask_022() -> Any:
+    old = os.umask(0o022)
+    yield
+    os.umask(old)
+
+
+def _private(project: Project) -> dict[str, Any]:
+    created = _cited(project)
+    for path in (PINS, SPEC):
+        (project.folder / path).chmod(0o600)
+    return created
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.mark.usefixtures(umask_022.__name__)
+def test_a_retitle_keeps_a_private_decision_and_spec_private(project: Project) -> None:
+    created = _private(project)
+
+    retitled = project.write(decision_id="DR-003", sha256=created["sha256"], title="Pins with a shoulder")
+
+    assert retitled["status"] == "ok", retitled
+    assert (_mode(project.folder / SHOULDER), _mode(project.folder / SPEC)) == (0o600, 0o600)
+
+
+@pytest.mark.usefixtures(umask_022.__name__)
+def test_a_retitle_killed_after_spec_and_aborted_keeps_them_private(project: Project) -> None:
+    created = _private(project)
+    arguments = {
+        "op_id": new_ulid(),
+        "decision_id": "DR-003",
+        "sha256": created["sha256"],
+        "title": "Pins with a shoulder",
+    }
+    child = Child(project.folder, arguments, f"installed({SPEC})")
+    child.wait()
+    child.kill()
+    assert _mode(project.folder / SPEC) == 0o600  # the install gave the new bytes the captured bits
+    aborted = copy(project.folder, "abort")
+
+    abort = replay(site_at(aborted), ABORT)
+
+    assert isinstance(abort, Replayed) and abort.finished, abort
+    assert (_mode(aborted / PINS), _mode(aborted / SPEC)) == (0o600, 0o600)
+    assert not (aborted / SHOULDER).exists()

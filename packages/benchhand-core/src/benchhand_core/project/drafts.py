@@ -68,12 +68,14 @@ _SIGNATURE = ("benchhand", "benchhand@localhost")  # when the repository's confi
 class Drafted:
     """A draft taken, or skipped: ``draft`` is the new commit, or None when the source was H's; ``head`` is what
     ``<W>/head`` names now; ``findings`` are the capture's warnings and retention's ``gc.root_unreadable``;
-    ``pruned`` names the draft refs retention deleted."""
+    ``pruned`` names the draft refs retention deleted; ``captured`` is the capture it was taken from, with each
+    file's permission bits."""
 
     draft: pygit2.Oid | None
     head: pygit2.Oid
     findings: tuple[Finding, ...] = ()
     pruned: tuple[str, ...] = ()
+    captured: Captured | None = None
 
 
 def take_draft(opened: Opened) -> Drafted | Finding:
@@ -176,7 +178,7 @@ def _draft(store: Store, state: WorktreeState, opened: Opened) -> Drafted | Find
         return _stale(opened, "now holds another project")
     tree = _tree(store.repo, captured)
     if head is not None and _unchanged(captured, tree, head):
-        return Drafted(None, head.id, captured.findings)
+        return Drafted(None, head.id, captured.findings, captured=captured)
     draft, written = _commit(store.repo, captured, tree)
     moved = _found_again(opened, store)
     if isinstance(moved, Finding):
@@ -187,7 +189,7 @@ def _draft(store: Store, state: WorktreeState, opened: Opened) -> Drafted | Find
         create_ref(store, head_ref, draft)
     else:
         update_ref(store, head_ref, head.id, draft)
-    return Drafted(draft, draft, captured.findings)
+    return Drafted(draft, draft, captured.findings, captured=captured)
 
 
 def _unchanged(captured: Captured, tree: pygit2.Oid, head: pygit2.Commit) -> bool:

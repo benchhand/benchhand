@@ -17,9 +17,9 @@ Type: object
 | `id` | [`ProjectDecisionId`](../project/decision.md#projectdecisionid) | yes | The decision approved |
 | `decision_sha256` | string | yes | The digest of the decision's content that the user approved, as record.read returned it `pattern: "^[0-9a-f]{64}$"` |
 | `status` | [`ProjectApprovedStatus`](../project/decision.md#projectapprovedstatus) | yes | The status the user chose |
-| `by` | [`ProjectNonblankText`](../project/decision.md#projectnonblanktext) | yes | Who approved it |
+| `by` | [`ProjectApprovalBy`](../project/decision.md#projectapprovalby) | yes | Who approved it, at most 200 characters |
 | `channel` | [`ProjectApprovalChannel`](../project/decision.md#projectapprovalchannel) | yes | Where they approved it: chat or app |
-| `quote` | [`ProjectNonblankText`](../project/decision.md#projectnonblanktext) | yes | The user's own words |
+| `quote` | [`ProjectApprovalQuote`](../project/decision.md#projectapprovalquote) | yes | The user's own words, at most 4000 characters |
 
 No other properties are allowed.
 
@@ -49,7 +49,7 @@ Type: object
 |---|---|---|---|
 | `decision` | [`ProjectDecisionId`](../project/decision.md#projectdecisionid) | yes |  |
 | `path` | [`ResultFilePath`](../store/result.md#resultfilepath) | yes |  |
-| `title` | [`ProjectNonblankText`](../project/decision.md#projectnonblanktext) | yes |  |
+| `title` | [`ProjectNonblankText`](../project/decision.md#projectnonblanktext) | yes | `maxLength: 500` |
 | `status` | [`ProjectDecisionStatus`](../project/decision.md#projectdecisionstatus) | yes |  |
 | `created` | boolean | yes |  |
 | `rewritten` | array of [`ResultFilePath`](../store/result.md#resultfilepath) | yes |  |

@@ -20,7 +20,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.2.0",
       note: """
-        `project/decision.schema.json` 0.2.0 adds the required `status` to `approval`: the status the user chose, `accepted` or `rejected`, which must equal the file's for the approval to count, so a rejected decision edited to `accepted` reads as `proposed` (design-v8.7 §5 Decisions; bead `bhn-gp6tx.13`) [C-13]. Migration note: an `[approval]` table written before 0.2.0 has no `status`; add the status the user approved, or approve the decision again with `record.approve_decision`.
+        `project/decision.schema.json` 0.2.0 adds the required `status` to `approval`: the status the user chose, `accepted` or `rejected`, which must equal the file's for the approval to count, so a rejected decision edited to `accepted` reads as `proposed` (design-v8.7 §5 Decisions; bead `bhn-gp6tx.13`) [C-13]. It also bounds what a hand edit can make a file hold: `title` is at most 500 characters, `supersedes` and `affects` at most 100 items, each `affects` item at most 200 characters, and `approval`'s `by` and `quote` at most 200 and 4000 characters (`ProjectApprovalBy`, `ProjectApprovalQuote`). Migration note: a file past one of these bounds breaks its contract and earns no approval credit; shorten it. Also: an `[approval]` table written before 0.2.0 has no `status`; add the status the user approved, or approve the decision again with `record.approve_decision`.
         """,
     },
     #{
@@ -41,8 +41,9 @@ namespace Project.Decision;
 model DecisionFile {
   id: ProjectDecisionId;
 
-  /** One line, the title the slug comes from */
+  /** One line, the title the slug comes from, at most 500 characters */
   @extension("not", #{ pattern: "[\\n\\r]" })
+  @maxLength(500)
   title: ProjectNonblankText;
 
   /** The agent writes only proposed; accepted and rejected need the user's approval (O18) */
@@ -52,12 +53,14 @@ model DecisionFile {
   @pattern("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")
   date: string;
 
-  /** The decisions it supersedes */
+  /** The decisions it supersedes, at most 100 */
   @uniqueItems
+  @maxItems(100)
   supersedes?: ProjectDecisionId[];
 
-  /** What it affects: part numbers, requirement ids, or flow for a loop back */
+  /** What it affects: part numbers, requirement ids, or flow for a loop back, at most 100 */
   @uniqueItems
+  @maxItems(100)
   affects?: ProjectDecisionAffects[];
 
   approval?: ProjectDecisionApproval;
@@ -67,8 +70,9 @@ model DecisionFile {
 @pattern("[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]")
 scalar ProjectNonblankText extends string;
 
-/** A part number, a requirement id, or flow */
+/** A part number, a requirement id, or flow: 1 to 200 characters */
 @minLength(1)
+@maxLength(200)
 scalar ProjectDecisionAffects extends string;
 
 /** A decision id, DR- and three digits */
@@ -77,9 +81,9 @@ scalar ProjectDecisionId extends string;
 
 /** The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, the status they chose, and the digest of the content they approved (design-v8.7 §5 Decisions). A status or digest other than the file's makes the decision read as proposed [C-13] */
 model ProjectDecisionApproval {
-  by: ProjectNonblankText;
+  by: ProjectApprovalBy;
   channel: ProjectApprovalChannel;
-  quote: ProjectNonblankText;
+  quote: ProjectApprovalQuote;
 
   /** The time in UTC, to the second */
   @pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
@@ -92,6 +96,14 @@ model ProjectDecisionApproval {
   @pattern("^[0-9a-f]{64}$")
   decision_sha256: string;
 }
+
+/** Who gave an approval: nonblank text of at most 200 characters */
+@maxLength(200)
+scalar ProjectApprovalBy extends ProjectNonblankText;
+
+/** The user's own words of an approval: nonblank text of at most 4000 characters */
+@maxLength(4000)
+scalar ProjectApprovalQuote extends ProjectNonblankText;
 
 /** A decision's status: proposed, accepted or rejected */
 union ProjectDecisionStatus {

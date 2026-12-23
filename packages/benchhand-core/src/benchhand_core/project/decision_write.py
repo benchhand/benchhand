@@ -22,10 +22,15 @@ Every write runs under the project's store lock, in this order:
    decision_sha256}``, when ``decision_sha256`` is the digest of the decision as it reads now; otherwise
    ``decision.stale``. It is a one-path write whose start is the sha256 of the bytes it hashed.
 5. Each ends by creating the result ``<P>/results/<wt>/<op_id>`` with the reply, after the pause point
-   ``decision.installed``. A kill between the install and the result leaves a ``plan.json``; the next open runs
-   :func:`decision_recovery` on it, which writes the result from the plan, so a retry returns the first number.
+   ``decision.installed``. The reply goes into the write's ``plan.json`` before the install. A kill between the
+   install and the result leaves that ``plan.json``; the next open runs :func:`decision_recovery` on it, which
+   stores the reply the plan holds once the goal file is gone from the plan's folder, whatever an editor saved at
+   the path since, so a retry returns the first number and reply.
 
-Refusals change nothing. Only ``record.approve_decision`` sets ``accepted`` or ``rejected``."""
+Every rendered file stays within the cap its readers read (``record.too_large``), and every reply within its
+result's read cap (``write.plan_too_large``), checked before anything is written. The folder and every file are
+reached with no link followed: a ``decisions/`` that is a link is ``write.path_outside``. Refusals change nothing.
+Only ``record.approve_decision`` sets ``accepted`` or ``rejected``."""
 
 from __future__ import annotations
 
@@ -43,30 +48,34 @@ from benchhand_contracts.models.store.result_schema import DecisionReply, Kind, 
 
 from benchhand_core.project.decision_links import slug_words
 from benchhand_core.project.decisions import (
+    ID_CHANGED,
     MAX_NUMBER,
     PROPOSED,
+    Current,
     decision_digest,
     decision_file,
     decision_id,
     decision_names,
     named,
     next_number,
+    parsed,
     render,
+    reply_of,
     slug_of_name,
 )
-from benchhand_core.project.load import DECISIONS_DIR, parse_decision
-from benchhand_core.project.onepath import (
-    ABSENT,
-    Installed,
-    OnePathWrite,
-    conflict,
-    sha256_of,
-    write_one_path,
-)
+from benchhand_core.project.load import DECISIONS_DIR
+from benchhand_core.project.onepath import Installed, OnePathWrite, conflict, sha256_of, write_one_path
 from benchhand_core.project.pause import pause
 from benchhand_core.project.plan import interrupted
-from benchhand_core.project.plan_records import PlanSite, read_result, utc_now, write_result
-from benchhand_core.project.read import TOML_CAP_BYTES, decode, read_bytes, too_large_finding
+from benchhand_core.project.plan_records import (
+    PlanSite,
+    read_result,
+    result_too_large,
+    utc_now,
+    write_result,
+)
+from benchhand_core.project.read import TOML_CAP_BYTES, read_bytes, too_large_finding
+from benchhand_core.project.slots import PathOutsideError, path_outside
 from benchhand_core.record.finding import error
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
@@ -99,7 +108,6 @@ __all__ = [
 
 NUMBERS_EXHAUSTED = "decision.numbers_exhausted"
 ID_TAKEN = "decision.id_taken"
-ID_CHANGED = "decision.id_changed"
 STALE = "decision.stale"
 REFERENCE = "decision.reference"
 DUPLICATE = "decision.duplicate"
@@ -163,17 +171,6 @@ class Approval:
     quote: str
 
 
-@dataclass(frozen=True)
-class Current:
-    """A decision as its file reads now: its path, slug, bytes, front matter and body."""
-
-    path: str
-    slug: str
-    data: bytes
-    document: dict[str, Any]
-    body: str
-
-
 @contextmanager
 def locked(call: DecisionSite) -> Iterator[None]:
     """Hold the project's store lock; a lock held past its wait raises ``StorageBusyError``."""
@@ -185,31 +182,19 @@ def _finding(code: str, path: str, message: str) -> Written:
     return Written(None, (error(code, path, message),))
 
 
-def _busy(run: Callable[[], Written]) -> Written:
+def guarded(run: Callable[[], Written]) -> Written:
+    """``run``, with a store lock held past its wait as ``storage.busy`` and a ``decisions/`` folder, or a folder
+    above a decision, that is a link or not a folder as ``write.path_outside``: nothing is written either way."""
     try:
         return run()
     except StorageBusyError as busy:
         return Written(None, (busy.finding(),))
+    except PathOutsideError as outside:
+        return Written(None, (path_outside(outside.path),))
 
 
-def reply_of(current: Current, *, created: bool, rewritten: Sequence[str] = ()) -> DecisionReply:
-    """The reply of a write that left ``current`` on disk."""
-    document = current.document
-    return DecisionReply(
-        decision=document["id"],
-        path=current.path,
-        title=document["title"],
-        status=document["status"],
-        created=created,
-        rewritten=sorted(rewritten),
-        sha256=sha256_of(current.data),
-        decision_sha256=decision_digest(document, current.body),
-    )
-
-
-def store_reply(site: PlanSite, op_id: str, plan_id: str, reply: DecisionReply) -> Finding | None:
-    """Create the result of ``op_id`` with ``reply``; the refusal of a record that can't be read back, or None."""
-    result = ResultRecord(
+def _result(op_id: str, plan_id: str, reply: DecisionReply) -> ResultRecord:
+    return ResultRecord(
         format="benchhand.result/1",
         op_id=op_id,
         kind=Kind.decision,
@@ -217,7 +202,16 @@ def store_reply(site: PlanSite, op_id: str, plan_id: str, reply: DecisionReply) 
         at=utc_now(),
         reply=reply,
     )
-    stored = write_result(site, result)
+
+
+def reply_too_large(op_id: str, reply: DecisionReply) -> Finding | None:
+    """``write.plan_too_large`` for a reply whose result couldn't be read back, checked before anything is written."""
+    return result_too_large(_result(op_id, op_id, reply))
+
+
+def store_reply(site: PlanSite, op_id: str, plan_id: str, reply: DecisionReply) -> Finding | None:
+    """Create the result of ``op_id`` with ``reply``; the refusal of a record that can't be read back, or None."""
+    stored = write_result(site, _result(op_id, plan_id, reply))
     return stored if isinstance(stored, Finding) else None
 
 
@@ -266,19 +260,6 @@ def read_current(folder: Path, identifier: str, start: str | None = None) -> Cur
     return parsed(path, slug, data, identifier)
 
 
-def parsed(path: str, slug: str, data: bytes, identifier: str) -> Current | Finding:
-    text = decode(path, data)
-    if isinstance(text, Finding):
-        return text
-    loaded = parse_decision(path, text)
-    if loaded.model is None or loaded.document is None:
-        return loaded.findings[0]
-    if loaded.document.get("id") != identifier:
-        message = f"{path}'s front matter names another id than {identifier}; a decision's id never changes"
-        return error(ID_CHANGED, path, message, pointer="/id")
-    return Current(path, slug, data, loaded.document, loaded.body or "")
-
-
 def unknown_supersedes(folder: Path, supersedes: Sequence[str], own: str | None) -> Finding | None:
     """``decision.reference`` for a decision ``supersedes`` names that is the decision itself or no file holds."""
     names = decision_names(folder)
@@ -291,7 +272,9 @@ def unknown_supersedes(folder: Path, supersedes: Sequence[str], own: str | None)
     return None
 
 
-def _bounded(path: str, data: bytes) -> Finding | None:
+def bounded(path: str, data: bytes) -> Finding | None:
+    """``record.too_large`` for bytes past the cap every reader of a decision reads, checked before they are
+    written, so no write leaves a file that ``record.read`` and the loaders refuse."""
     return too_large_finding(path) if len(data) > TOML_CAP_BYTES else None
 
 
@@ -305,7 +288,7 @@ def create_decision(call: DecisionSite, new: NewDecision) -> Written:
         with locked(call):
             return stored_reply(call.site, new.op_id) or _create(call, new)
 
-    return _busy(run)
+    return guarded(run)
 
 
 def _create(call: DecisionSite, new: NewDecision) -> Written:
@@ -325,11 +308,17 @@ def _create(call: DecisionSite, new: NewDecision) -> Written:
     document: dict[str, Any] = {"id": identifier, "title": new.title, "status": PROPOSED}
     document |= {"date": new.today.isoformat()} | _lists(new.supersedes, new.affects)
     data = render(document, new.body)
-    if (large := _bounded(path, data)) is not None:
+    if (large := bounded(path, data)) is not None:
         return Written(None, (large,))
     pause("decision.numbered")
     write = OnePathWrite(
-        path, None, data, op_id=new.op_id, allocated=identifier, recheck=lambda: _taken(folder, identifier)
+        path,
+        None,
+        data,
+        op_id=new.op_id,
+        allocated=identifier,
+        limit=TOML_CAP_BYTES,
+        recheck=lambda: _taken(folder, identifier),
     )
     return _installed(call, write, Current(path, slug, data, document, new.body), created=True)
 
@@ -352,14 +341,17 @@ def _taken(folder: Path, identifier: str) -> Finding | None:
 
 
 def _installed(call: DecisionSite, write: OnePathWrite, goal: Current, *, created: bool) -> Written:
-    """Run the one-path write, and store its reply under ``op_id`` before its ``plan.json`` goes [C-17]."""
+    """Run the one-path write, with its reply in its ``plan.json``, and store the reply under ``op_id`` before the
+    ``plan.json`` goes [C-17]. A reply whose result couldn't be read back refuses the write before it starts."""
     reply = reply_of(goal, created=created)
+    if (large := reply_too_large(write.op_id or "", reply)) is not None:
+        return Written(None, (large,))
 
     def finish(plan_id: str) -> Finding | None:
         pause("decision.installed")
         return store_reply(call.site, write.op_id or "", plan_id, reply)
 
-    result = write_one_path(call.folder, replace(write, finish=finish))
+    result = write_one_path(call.folder, replace(write, finish=finish, reply=reply))
     if not result.written:
         return Written(None, result.findings)
     return Written(reply, result.findings)
@@ -396,9 +388,9 @@ def update_in_place(call: DecisionSite, current: Current, change: DecisionChange
     document = updated_document(current, change)
     body = current.body if change.body is None else change.body
     data = render(document, body)
-    if (large := _bounded(current.path, data)) is not None:
+    if (large := bounded(current.path, data)) is not None:
         return Written(None, (large,))
-    write = OnePathWrite(current.path, change.sha256, data, op_id=change.op_id)
+    write = OnePathWrite(current.path, change.sha256, data, op_id=change.op_id, limit=TOML_CAP_BYTES)
     return _installed(call, write, Current(current.path, current.slug, data, document, body), created=False)
 
 
@@ -412,7 +404,7 @@ def approve_decision(call: DecisionSite, approval: Approval) -> Written:
         with locked(call):
             return stored_reply(call.site, approval.op_id) or _approve(call, approval)
 
-    return _busy(run)
+    return guarded(run)
 
 
 def _approve(call: DecisionSite, approval: Approval) -> Written:
@@ -436,7 +428,11 @@ def _approve(call: DecisionSite, approval: Approval) -> Written:
         "decision_sha256": approval.decision_sha256,
     }
     data = render(document, current.body)
-    write = OnePathWrite(current.path, sha256_of(current.data), data, op_id=approval.op_id)
+    if (large := bounded(current.path, data)) is not None:
+        return Written(None, (large,))
+    write = OnePathWrite(
+        current.path, sha256_of(current.data), data, op_id=approval.op_id, limit=TOML_CAP_BYTES
+    )
     goal = Current(current.path, current.slug, data, document, current.body)
     return _installed(call, write, goal, created=False)
 
@@ -445,20 +441,15 @@ def _approve(call: DecisionSite, approval: Approval) -> Written:
 
 
 def decision_recovery(site: PlanSite) -> Installed:
-    """What the open's one-path recovery runs for a decision write whose install a kill left with no result: it
-    writes the result from the plan, its ``op_id`` and the file it installed, so a retry returns that reply."""
+    """What the open's one-path recovery runs for a decision write whose install happened and that a kill left with
+    no result: it stores the reply the write put in its ``plan.json`` before the install, never one rebuilt from the
+    bytes at the path, which an editor may have saved since. A retry then returns the first reply, and a create's
+    number is never given again. A plan with no reply is no decision write's."""
 
     def installed(plan_id: str, plan: OnePathPlan) -> Finding | None:
-        if not plan.path.startswith(f"{DECISIONS_DIR}/") or read_result(site, plan.op_id) is not None:
+        if plan.reply is None or read_result(site, plan.op_id) is not None:
             return None
-        name = plan.path.removeprefix(f"{DECISIONS_DIR}/")
-        slug = slug_of_name(name)
-        data = read_bytes(site.folder, plan.path)
-        if slug is None or not isinstance(data, bytes):
-            return None
-        current = parsed(plan.path, slug, data, plan.allocated or name[:6])
-        if isinstance(current, Finding):
-            return None
-        return store_reply(site, plan.op_id, plan_id, reply_of(current, created=plan.start == ABSENT))
+        pause("decision.recovering")
+        return store_reply(site, plan.op_id, plan_id, plan.reply)
 
     return installed

@@ -21,7 +21,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.2.0",
       note: """
-        `store/result.schema.json` 0.2.0 lets `reply` be a `DecisionReply` besides a `PlanReply`: the reply of a decision that `record.write_decision` created or updated, or `record.approve_decision` approved, through the one-path write, with `decision`, `path`, `title`, `status`, `created`, `rewritten`, `sha256` and `decision_sha256`. Its `plan_id` is then the one-path write's `.benchhand/tmp/write-<plan_id>/`, and `kind` is `decision` (design-v8.7 §5 Decisions, step 5; bead `bhn-gp6tx.13`) [C-17]. Migration note: none; every 0.1.0 record reads as before.
+        `store/result.schema.json` 0.2.0 lets `reply` be a `DecisionReply` besides a `PlanReply`: the reply of a decision that `record.write_decision` created or updated, or `record.approve_decision` approved, through the one-path write, with `decision`, `path`, `title`, `status`, `created`, `rewritten`, `sha256` and `decision_sha256`. Its `plan_id` is then the one-path write's `.benchhand/tmp/write-<plan_id>/`, and `kind` is `decision` (design-v8.7 §5 Decisions, step 5; bead `bhn-gp6tx.13`) [C-17]. A `DecisionReply`'s `title` is at most 500 characters. `PlanReply` gains the optional `decision`, the `DecisionReply` of a decision retitle in the direction its plan finished, so a retry returns it without reading a commit that a later draft left unreachable. Migration note: none; every 0.1.0 record reads as before.
         """,
     },
     #{
@@ -54,7 +54,7 @@ model ResultRecord {
   reply: PlanReply | DecisionReply;
 }
 
-/** The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot */
+/** The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot. decision is a decision retitle's reply */
 model PlanReply {
   direction: "resume" | "abort";
 
@@ -65,13 +65,19 @@ model PlanReply {
 
   @minValue(0)
   recovered_omitted: int32;
+
+  /** A decision retitle's reply in the direction the plan finished: the decision as the plan left it, so a retry returns it without reading the commits */
+  decision?: DecisionReply;
 }
 
 /** The reply of record.write_decision or record.approve_decision, as the tool returned it (design-v8.7 §5 Decisions): the decision's id, its file, its title and status as written, created for a new decision, rewritten, the other project files whose links to the decision's old file name changed, sorted, sha256, the sha256 of the file's bytes, the start of the next write, and decision_sha256, the digest of its content that an approval binds: the sha256 of the RFC 8785 bytes of its entity without status and approval */
 model DecisionReply {
   decision: Project.Decision.ProjectDecisionId;
   path: ResultFilePath;
+
+  @maxLength(500)
   title: Project.Decision.ProjectNonblankText;
+
   status: Project.Decision.ProjectDecisionStatus;
   created: boolean;
   rewritten: ResultFilePath[];

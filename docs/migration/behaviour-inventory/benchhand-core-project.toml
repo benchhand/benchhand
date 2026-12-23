@@ -19,3 +19,9 @@ path = "packages/benchhand-core/tests/project/test_decision_kills.py"
 disposition = "keep"
 bead = "M2.12"
 reason = "decision writes stopped at their pause points in a real process: id_taken, the result written from plan.json on the next open, and a retitle finished by resume and abort (C-17)"
+
+[[module]]
+path = "packages/benchhand-core/tests/project/test_decision_races.py"
+disposition = "keep"
+bead = "M2.12"
+reason = "decision writes racing an editor at the one-path write's fault points, a decisions/ linked outside the project, a retitle's B1 before its intent, and its retry after another draft and git gc (INV-1, C-17, ADR-0026)"

@@ -19,16 +19,17 @@ export interface ResultRecord {
   kind: "restore" | "decision" | "flow";
   plan_id: string;
   at: ResultTimestamp;
-  reply: PlanReply | DecisionReply;
+  reply: PlanReply | DecisionReply1;
 }
 /**
- * The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot
+ * The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot. decision is a decision retitle's reply
  */
 export interface PlanReply {
   direction: "resume" | "abort";
   to: string;
   recovered: RecoveredSlot[];
   recovered_omitted: number;
+  decision?: DecisionReply;
 }
 /**
  * A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder
@@ -38,9 +39,31 @@ export interface RecoveredSlot {
   slot: ResultFilePath;
 }
 /**
- * The reply of record.write_decision or record.approve_decision, as the tool returned it (design-v8.7 §5 Decisions): the decision's id, its file, its title and status as written, created for a new decision, rewritten, the other project files whose links to the decision's old file name changed, sorted, sha256, the sha256 of the file's bytes, the start of the next write, and decision_sha256, the digest of its content that an approval binds: the sha256 of the RFC 8785 bytes of its entity without status and approval
+ * A decision retitle's reply in the direction the plan finished: the decision as the plan left it, so a retry returns it without reading the commits
  */
 export interface DecisionReply {
+  /**
+   * A decision id, DR- and three digits
+   */
+  decision: string;
+  path: ResultFilePath;
+  /**
+   * Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike
+   */
+  title: string;
+  /**
+   * A decision's status: proposed, accepted or rejected
+   */
+  status: "proposed" | "accepted" | "rejected";
+  created: boolean;
+  rewritten: ResultFilePath[];
+  sha256: string;
+  decision_sha256: string;
+}
+/**
+ * The reply of record.write_decision or record.approve_decision, as the tool returned it (design-v8.7 §5 Decisions): the decision's id, its file, its title and status as written, created for a new decision, rewritten, the other project files whose links to the decision's old file name changed, sorted, sha256, the sha256 of the file's bytes, the start of the next write, and decision_sha256, the digest of its content that an approval binds: the sha256 of the RFC 8785 bytes of its entity without status and approval
+ */
+export interface DecisionReply1 {
   /**
    * A decision id, DR- and three digits
    */

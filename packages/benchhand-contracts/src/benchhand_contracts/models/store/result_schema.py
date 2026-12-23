@@ -41,7 +41,8 @@ class DecisionReply(ContractModel):
     title: Annotated[
         str,
         Field(
-            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+            max_length=500,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
         ),
     ]
     """
@@ -77,7 +78,7 @@ class RecoveredSlot(ContractModel):
 
 class PlanReply(ContractModel):
     """
-    The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot
+    The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot. decision is a decision retitle's reply
     """
 
     model_config = ConfigDict(
@@ -88,6 +89,10 @@ class PlanReply(ContractModel):
     to: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
     recovered: list[RecoveredSlot]
     recovered_omitted: Annotated[int, Field(ge=0, le=2147483647)]
+    decision: DecisionReply | None = None
+    """
+    A decision retitle's reply in the direction the plan finished: the decision as the plan left it, so a retry returns it without reading the commits
+    """
 
 
 class ResultRecord(ContractModel):

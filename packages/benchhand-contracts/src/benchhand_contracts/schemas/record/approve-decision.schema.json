@@ -35,16 +35,16 @@
       "$ref": "../project/decision.schema.json#/$defs/ProjectApprovedStatus"
     },
     "by": {
-      "description": "Who approved it",
-      "$ref": "../project/decision.schema.json#/$defs/ProjectNonblankText"
+      "description": "Who approved it, at most 200 characters",
+      "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalBy"
     },
     "channel": {
       "description": "Where they approved it: chat or app",
       "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalChannel"
     },
     "quote": {
-      "description": "The user's own words",
-      "$ref": "../project/decision.schema.json#/$defs/ProjectNonblankText"
+      "description": "The user's own words, at most 4000 characters",
+      "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalQuote"
     }
   },
   "examples": [
@@ -81,6 +81,7 @@
           "$ref": "../store/result.schema.json#/$defs/ResultFilePath"
         },
         "title": {
+          "maxLength": 500,
           "$ref": "../project/decision.schema.json#/$defs/ProjectNonblankText"
         },
         "status": {

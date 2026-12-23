@@ -38,11 +38,12 @@ class RecordApproveDecisionArguments(ContractModel):
     by: Annotated[
         str,
         Field(
-            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+            max_length=200,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
         ),
     ]
     """
-    Who approved it
+    Who approved it, at most 200 characters
     """
     channel: decision_schema.ProjectApprovalChannel
     """
@@ -51,11 +52,12 @@ class RecordApproveDecisionArguments(ContractModel):
     quote: Annotated[
         str,
         Field(
-            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+            max_length=4000,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
         ),
     ]
     """
-    The user's own words
+    The user's own words, at most 4000 characters
     """
 
 
@@ -79,7 +81,8 @@ class RecordApproveDecisionPayload(ContractModel):
     title: Annotated[
         str,
         Field(
-            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+            max_length=500,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
         ),
     ]
     """

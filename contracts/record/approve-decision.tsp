@@ -21,7 +21,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `record/approve-decision.schema.json` (version `0.1.0`) is provisional and new. It holds the arguments of `record.approve_decision` and carries its write tool (`sync`, stage-gate class `none`, phase 3, `v8_layout`): `op_id`, `id`, `decision_sha256`, `status` (`accepted` or `rejected`), `by` and `quote` (nonblank) and `channel` (`chat` or `app`). The payload is `Store.Result.DecisionReply` (design-v8.7 §5 Decisions, step 6; O18; bead `bhn-gp6tx.13`) [C-13]. Migration note: none, because the contract is new.
+        `record/approve-decision.schema.json` (version `0.1.0`) is provisional and new. It holds the arguments of `record.approve_decision` and carries its write tool (`sync`, stage-gate class `none`, phase 3, `v8_layout`): `op_id`, `id`, `decision_sha256`, `status` (`accepted` or `rejected`), `by` and `quote` (nonblank, at most 200 and 4000 characters) and `channel` (`chat` or `app`). The payload is `Store.Result.DecisionReply` (design-v8.7 §5 Decisions, step 6; O18; bead `bhn-gp6tx.13`) [C-13]. Migration note: none, because the contract is new.
         """,
     }
   ]
@@ -66,14 +66,14 @@ model RecordApproveDecisionArguments {
   /** The status the user chose */
   status: Project.Decision.ProjectApprovedStatus;
 
-  /** Who approved it */
-  by: Project.Decision.ProjectNonblankText;
+  /** Who approved it, at most 200 characters */
+  by: Project.Decision.ProjectApprovalBy;
 
   /** Where they approved it: chat or app */
   channel: Project.Decision.ProjectApprovalChannel;
 
-  /** The user's own words */
-  quote: Project.Decision.ProjectNonblankText;
+  /** The user's own words, at most 4000 characters */
+  quote: Project.Decision.ProjectApprovalQuote;
 }
 
 /** What record.approve_decision returns: the decision as it wrote it (Store.Result.DecisionReply) */

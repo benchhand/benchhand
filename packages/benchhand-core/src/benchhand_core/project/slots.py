@@ -98,6 +98,7 @@ __all__ = [
     "is_regular",
     "observe",
     "observe_at",
+    "observe_below",
     "path_outside",
     "plan_ids",
     "put_back_other",
@@ -195,9 +196,18 @@ def observe(path: Path, limit: int | None = None) -> Observed:
     return _observed(lambda: os.open(path, _READ), limit)
 
 
-def observe_at(folder_fd: int, name: str) -> Observed:
+def observe_at(folder_fd: int, name: str, limit: int | None = None) -> Observed:
     """:func:`observe` of ``name`` in the open folder ``folder_fd``."""
-    return _observed(lambda: os.open(name, _READ, dir_fd=folder_fd))
+    return _observed(lambda: os.open(name, _READ, dir_fd=folder_fd), limit)
+
+
+def observe_below(folder: Path, path: str, limit: int | None = None) -> Observed:
+    """:func:`observe` of the project path ``path`` below ``folder``, through its folder's descriptor, each folder
+    opened with no link followed: nothing when a folder above it is missing, and ``PathOutsideError`` when one is a
+    link or not a folder."""
+    parts = PurePosixPath(path).parts
+    with contained(folder, parts[:-1], path) as fd:
+        return Observed(None) if fd is None else observe_at(fd, parts[-1], limit)
 
 
 def _observed(opener: Callable[[], int], limit: int | None = None) -> Observed:

@@ -6,17 +6,25 @@
  */
 export type ProjectDecisionId = string;
 /**
- * A part number, a requirement id, or flow
+ * A part number, a requirement id, or flow: 1 to 200 characters
  */
 export type ProjectDecisionAffects = string;
 /**
- * Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike
+ * Who gave an approval: nonblank text of at most 200 characters
  */
-export type ProjectNonblankText = string;
+export type ProjectApprovalBy = string;
 /**
  * Where the user gave an approval: chat or app; never auto
  */
 export type ProjectApprovalChannel = "chat" | "app";
+/**
+ * The user's own words of an approval: nonblank text of at most 4000 characters
+ */
+export type ProjectApprovalQuote = string;
+/**
+ * Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike
+ */
+export type ProjectNonblankText = string;
 /**
  * A decision's status: proposed, accepted or rejected
  */
@@ -32,7 +40,7 @@ export type ProjectApprovedStatus = "accepted" | "rejected";
 export interface DecisionFile {
   id: ProjectDecisionId;
   /**
-   * One line, the title the slug comes from
+   * One line, the title the slug comes from, at most 500 characters
    */
   title: string;
   /**
@@ -44,11 +52,15 @@ export interface DecisionFile {
    */
   date: string;
   /**
-   * The decisions it supersedes
+   * The decisions it supersedes, at most 100
+   *
+   * @maxItems 100
    */
   supersedes?: ProjectDecisionId[];
   /**
-   * What it affects: part numbers, requirement ids, or flow for a loop back
+   * What it affects: part numbers, requirement ids, or flow for a loop back, at most 100
+   *
+   * @maxItems 100
    */
   affects?: ProjectDecisionAffects[];
   approval?: ProjectDecisionApproval;
@@ -57,9 +69,9 @@ export interface DecisionFile {
  * The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, the status they chose, and the digest of the content they approved (design-v8.7 §5 Decisions). A status or digest other than the file's makes the decision read as proposed [C-13]
  */
 export interface ProjectDecisionApproval {
-  by: ProjectNonblankText;
+  by: ProjectApprovalBy;
   channel: ProjectApprovalChannel;
-  quote: ProjectNonblankText;
+  quote: ProjectApprovalQuote;
   /**
    * The time in UTC, to the second
    */

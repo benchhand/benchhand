@@ -66,7 +66,7 @@ Example:
 
 ### `PlanReply`
 
-The reply of a write plan that finished: the direction it finished in, to, the commit that \<W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot
+The reply of a write plan that finished: the direction it finished in, to, the commit that \<W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot. decision is a decision retitle's reply
 
 Type: object
 
@@ -76,6 +76,7 @@ Type: object
 | `to` | string | yes | `pattern: "^[0-9a-f]{40}$"` |
 | `recovered` | array of [`RecoveredSlot`](#recoveredslot) | yes |  |
 | `recovered_omitted` | integer | yes | `minimum: 0`, `maximum: 2147483647` |
+| `decision` | [`DecisionReply`](#decisionreply) | no | A decision retitle's reply in the direction the plan finished: the decision as the plan left it, so a retry returns it without reading the commits |
 
 No other properties are allowed.
 
@@ -89,7 +90,7 @@ Type: object
 |---|---|---|---|
 | `decision` | [`ProjectDecisionId`](../project/decision.md#projectdecisionid) | yes |  |
 | `path` | [`ResultFilePath`](#resultfilepath) | yes |  |
-| `title` | [`ProjectNonblankText`](../project/decision.md#projectnonblanktext) | yes |  |
+| `title` | [`ProjectNonblankText`](../project/decision.md#projectnonblanktext) | yes | `maxLength: 500` |
 | `status` | [`ProjectDecisionStatus`](../project/decision.md#projectdecisionstatus) | yes |  |
 | `created` | boolean | yes |  |
 | `rewritten` | array of [`ResultFilePath`](#resultfilepath) | yes |  |

@@ -9,9 +9,9 @@ direction: right
   "id": "ProjectDecisionId" { constraint: "req" }
   "decision_sha256": "string" { constraint: "req" }
   "status": "ProjectApprovedStatus = accepted|rejected" { constraint: "req" }
-  "by": "ProjectNonblankText" { constraint: "req" }
+  "by": "ProjectApprovalBy" { constraint: "req" }
   "channel": "ProjectApprovalChannel = chat|app" { constraint: "req" }
-  "quote": "ProjectNonblankText" { constraint: "req" }
+  "quote": "ProjectApprovalQuote" { constraint: "req" }
 }
 "record_approve_decision__RecordApproveDecisionPayload": {
   class: owned

@@ -9,73 +9,106 @@ An update whose slug stays is :func:`~benchhand_core.project.decision_write.upda
 file and rewrites every relative Markdown link to the old name in ``spec.md`` and ``decisions/*.md``
 (:func:`~benchhand_core.project.decision_links.rewrite_links`). Under the one store lock, as a restore runs:
 
-- take draft D (:func:`~benchhand_core.project.drafts.take_draft_held`) and read every document from D's tree, so
-  the plan's ``expect`` is the bytes the rewrite read; a decision whose bytes in D aren't the caller's start is
-  ``write.conflict``;
+- take draft D (:func:`~benchhand_core.project.drafts.take_draft_held`) and read every source document from D's
+  tree, so the plan's ``expect`` is the bytes the rewrite read; a decision whose bytes in D aren't the caller's
+  start is ``write.conflict``. A ``decisions/*.md`` that isn't source, such as ``decisions/notes.md``, is read from
+  disk, contained and bounded, and its blobs are kept by the plan's intent, since neither D nor T holds them;
+- rewrite only the Markdown body of a decision file: its front matter keeps its bytes, a ``spec.md`` or another
+  file without front matter is rewritten whole. Each rendered file stays within the cap every reader of a decision
+  reads, the reads within :data:`MAX_LINKED_BYTES` and :data:`MAX_LINKED_FILES`, and the reply within its result's
+  read cap, or the retitle is refused with nothing written;
 - make T, a draft of D's tree with the plan applied, whose parent is D: the new file added first, then each linking
-  document replaced, then the old file deleted, so no link points at a missing file while it runs;
-- begin the plan (:func:`~benchhand_core.project.plan.begin_held`): its intent, ``decision.rename``, the paths, the
-  result, ``<W>/head`` moved from D to T, and the intent deleted. ``--resume`` and ``--abort`` finish a killed one.
+  document replaced, then the old file deleted, so no link points at a missing file while it runs. Each path's
+  install takes the permission bits the capture read, not git's mode, so a file at ``0600`` stays ``0600``;
+- begin the plan (:func:`~benchhand_core.project.plan.begin_held`): right before its intent, the decision is checked
+  again, still the one file of its id and still the caller's bytes, and the new name still free, so a file an
+  editor moved to another slug meanwhile is ``write.conflict`` with nothing written; B1 covers T and every object
+  made for it. Then the intent, ``decision.rename``, the paths, the result, ``<W>/head`` moved from D to T, and the
+  intent deleted. ``--resume`` and ``--abort`` finish a killed one.
 
-A retry finds the plan's result: :func:`plan_reply` reads the decision from the commit the result names, and on
-resume the documents T changed against D, so it returns the first reply."""
+The plan's result holds the decision's reply in the direction it finished, read from the blob it installed
+(:mod:`~benchhand_core.project.plan`), so the first reply, a retry and ``record.read`` give the same digest, and a
+retry after another draft needs no commit that git may prune."""
 
 from __future__ import annotations
 
+import os
+import stat
 from collections.abc import Iterator
-from pathlib import PurePosixPath
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
 
 import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.store.intent_schema import PlanKind
-from benchhand_contracts.models.store.result_schema import Direction, PlanReply, ResultRecord
+from benchhand_contracts.models.store.result_schema import (
+    DecisionReply,
+    Direction,
+    Kind,
+    PlanReply,
+    ResultRecord,
+)
 
+from benchhand_core.project.capture import Captured
 from benchhand_core.project.decision_links import rewrite_links
 from benchhand_core.project.decision_write import (
-    Current,
     DecisionChange,
     DecisionSite,
     Written,
+    bounded,
+    guarded,
     locked,
     new_slug,
-    parsed,
     read_current,
-    reply_of,
     stored_reply,
     unknown_supersedes,
     update_in_place,
     updated_document,
 )
-from benchhand_core.project.decisions import decision_file, named, render, slug_of_name
+from benchhand_core.project.decisions import (
+    Current,
+    decision_file,
+    decision_names,
+    named,
+    render,
+    reply_of,
+)
 from benchhand_core.project.drafts import DRAFT_MESSAGE, take_draft_held
-from benchhand_core.project.load import DECISIONS_DIR
+from benchhand_core.project.load import DECISIONS_DIR, FRONT_MATTER
 from benchhand_core.project.onepath import conflict, sha256_of
 from benchhand_core.project.plan import Plan, PlanStep, begin_held
-from benchhand_core.project.plan_records import read_result
+from benchhand_core.project.plan_records import RECORD_INVALID, read_result, result_too_large, utc_now
+from benchhand_core.project.read import TOML_CAP_BYTES, too_large_finding
+from benchhand_core.project.slots import observe_below
 from benchhand_core.record.finding import error
-from benchhand_core.storage.lock import StorageBusyError
+from benchhand_core.storage.inside import FileOverCapError, NotRegularFileError, read_regular_below
 
-__all__ = ["SPEC", "plan_reply", "update_decision"]
+__all__ = ["MAX_LINKED_BYTES", "MAX_LINKED_FILES", "SPEC", "plan_reply", "update_decision"]
 
 SPEC = "spec.md"
+MAX_LINKED_FILES = 2000
+"""The most documents one retitle reads for links to rewrite."""
+MAX_LINKED_BYTES = 64 * 1024 * 1024
+"""The most bytes of documents one retitle reads for links to rewrite, in all."""
 _EXECUTABLE = pygit2.enums.FileMode.BLOB_EXECUTABLE
 _SIGNATURE = ("benchhand", "benchhand@localhost")
 
 
 def update_decision(call: DecisionSite, change: DecisionChange) -> Written:
     """Update the decision ``change`` names: in place, or by a retitle when its slug changes."""
-    try:
+
+    def run() -> Written:
         with locked(call):
             return _stored(call, change) or _update(call, change)
-    except StorageBusyError as busy:
-        return Written(None, (busy.finding(),))
+
+    return guarded(run)
 
 
 def _stored(call: DecisionSite, change: DecisionChange) -> Written | None:
     """A stored reply of ``op_id``, a retitle's plan reply included, or the refusal of an interrupted plan."""
     stored = read_result(call.site, change.op_id)
     if isinstance(stored, ResultRecord) and isinstance(stored.reply, PlanReply):
-        return plan_reply(call, stored.reply, change.decision_id)
+        return plan_reply(stored.reply, change.decision_id)
     return stored_reply(call.site, change.op_id)
 
 
@@ -93,40 +126,180 @@ def _update(call: DecisionSite, change: DecisionChange) -> Written:
     return _retitle(call, current, change, slug)
 
 
+def plan_reply(reply: PlanReply, identifier: str) -> Written:
+    """The first reply of a retitle whose plan finished, as its result holds it; ``write.record_invalid`` for a
+    result of another plan, such as a restore's."""
+    if reply.decision is None or reply.decision.decision != identifier:
+        message = f"the stored reply of this op_id is no retitle of {identifier}; name a new op_id"
+        return Written(None, (error(RECORD_INVALID, DECISIONS_DIR, message),))
+    return Written(reply.decision)
+
+
 # --- the retitle -----------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Document:
+    """A document the retitle rewrites: its path, the blob it reads as, its new bytes, and its permission bits.
+    ``kept`` marks one read from disk, which D's tree doesn't hold."""
+
+    path: str
+    expect: pygit2.Oid
+    data: bytes
+    mode: int
+    kept: bool = False
+
+
+@dataclass
+class _Budget:
+    """The reads of one retitle's link scan, against :data:`MAX_LINKED_FILES` and :data:`MAX_LINKED_BYTES`."""
+
+    files: int = 0
+    size: int = 0
+
+    def take(self, path: str, data: bytes) -> Finding | None:
+        self.files += 1
+        self.size += len(data)
+        if self.files > MAX_LINKED_FILES:
+            return _past(path, MAX_LINKED_FILES, "files", "record.link_files")
+        if self.size > MAX_LINKED_BYTES:
+            return _past(path, MAX_LINKED_BYTES, "bytes", "record.link_bytes")
+        return None
+
+
+def _past(path: str, limit: int, counted: str, name: str) -> Finding:
+    message = f"the documents a retitle reads for links are past the limit of {limit:,} {counted} ({name})"
+    return error("record.too_large", path, message, subject=name)
+
+
+@dataclass(frozen=True)
+class _Retitle:
+    """One retitle's inputs: the call, the decision as it reads now, the change, its new slug and path, and D."""
+
+    call: DecisionSite
+    current: Current
+    change: DecisionChange
+    slug: str
+    new_path: str
+    d: pygit2.Commit
+    captured: Captured | None = None
+    read: _Budget = field(default_factory=_Budget)
+
+    @property
+    def repo(self) -> pygit2.Repository:
+        return self.call.site.store.repo
+
+    @property
+    def project_path(self) -> str:
+        return self.call.site.project_path
+
+    def mode(self, path: str, entry: pygit2.Object) -> int:
+        """The permission bits the capture read at ``path``, else the ones git's mode ``entry`` implies."""
+        file = None if self.captured is None else self.captured.files.get(_prefixed(self.project_path, path))
+        if file is not None and file.permissions is not None:
+            return file.permissions
+        return 0o755 if entry.filemode == _EXECUTABLE else 0o644
 
 
 def _retitle(call: DecisionSite, current: Current, change: DecisionChange, slug: str) -> Written:
     new_path = decision_file(change.decision_id, slug)
-    if (call.folder / new_path).exists() or (call.folder / new_path).is_symlink():
+    if observe_below(call.folder, new_path).sha256 is not None:
         return Written(None, (conflict(new_path, ()),))
     drafted = take_draft_held(call.site.store, call.opened)
     if isinstance(drafted, Finding):
         return Written(None, (drafted,))
-    repo = call.site.store.repo
-    d = repo[drafted.head].peel(pygit2.Commit)
-    held = _entry(d.tree, call.site.project_path, current.path)
-    if held is None or sha256_of(repo[held.id].peel(pygit2.Blob).data) != change.sha256:
+    d = call.site.store.repo[drafted.head].peel(pygit2.Commit)
+    retitle = _Retitle(call, current, change, slug, new_path, d, drafted.captured)
+    held = _entry(d.tree, retitle.project_path, current.path)
+    if held is None or sha256_of(retitle.repo[held.id].peel(pygit2.Blob).data) != change.sha256:
         return Written(None, (conflict(current.path, ()),))
+    return _planned(retitle, held)
+
+
+def _planned(retitle: _Retitle, held: pygit2.Object) -> Written:
+    """Render the decision and its linking documents, check every bound, then begin the plan."""
+    current, change, new_path = retitle.current, retitle.change, retitle.new_path
     document = updated_document(current, change)
-    body = current.body if change.body is None else change.body
-    text = rewrite_links(render(document, body).decode(), new_path, current.path, new_path)
-    data = text.encode()
-    steps = [PlanStep(new_path, None, repo.create_blob(data), None, _mode(held.filemode))]
-    rewritten: list[str] = []
-    for path, entry, rewrite in _linking(repo, d.tree, call.site.project_path, current.path, new_path):
-        mode = _mode(entry.filemode)
-        steps.append(PlanStep(path, entry.id, repo.create_blob(rewrite), mode, mode))
-        rewritten.append(path)
-    steps.append(PlanStep(current.path, held.id, None, _mode(held.filemode), None))
-    t = _commit(repo, d, call.site.project_path, steps)
-    replayed = begin_held(call.site, Plan(PlanKind.decision_rename, change.op_id, d.id, t, steps))
+    body = rewrite_links(
+        current.body if change.body is None else change.body, new_path, current.path, new_path
+    )
+    data = render(document, body)
+    documents = _linking(retitle)
+    if isinstance(documents, Finding):
+        return Written(None, (documents,))
+    goal = Current(new_path, retitle.slug, data, document, body)
+    refused = bounded(new_path, data) or next(
+        (found for doc in documents if (found := bounded(doc.path, doc.data)) is not None), None
+    )
+    reply = reply_of(goal, created=False, rewritten=[doc.path for doc in documents])
+    refused = refused or _reply_too_large(change.op_id, reply)
+    if refused is not None:
+        return Written(None, (refused,))
+    repo = retitle.repo
+    mode = retitle.mode(current.path, held)
+    blobs = [repo.create_blob(data)]
+    steps = [PlanStep(new_path, None, blobs[0], None, mode)]
+    for doc in documents:
+        blobs.append(repo.create_blob(doc.data))
+        steps.append(PlanStep(doc.path, doc.expect, blobs[-1], doc.mode, doc.mode))
+    steps.append(PlanStep(current.path, held.id, None, mode, None))
+    kept = [doc.expect for doc in documents if doc.kept]
+    return _begin(retitle, steps, [*blobs, *kept], kept)
+
+
+def _begin(
+    retitle: _Retitle, steps: list[PlanStep], blobs: list[pygit2.Oid], kept: list[pygit2.Oid]
+) -> Written:
+    t, trees = _commit(retitle.repo, retitle.d, retitle.project_path, steps)
+    plan = Plan(
+        PlanKind.decision_rename,
+        retitle.change.op_id,
+        retitle.d.id,
+        t,
+        steps,
+        written=[t, *trees, *blobs],
+        kept=kept,
+        recheck=lambda: _moved(retitle),
+    )
+    replayed = begin_held(retitle.call.site, plan)
     if isinstance(replayed, Finding):
         return Written(None, (replayed,))
     if not replayed.finished:
         return Written(None, replayed.findings)
-    goal = Current(new_path, slug, data, document, body)
-    return Written(reply_of(goal, created=False, rewritten=rewritten), replayed.findings)
+    if replayed.decision is None:  # the plan's result holds no reply of this decision: benchhand's own record
+        message = f"the retitle's result names no reply of {retitle.change.decision_id}; name a new op_id"
+        return Written(None, (error(RECORD_INVALID, DECISIONS_DIR, message), *replayed.findings))
+    return Written(replayed.decision, replayed.findings)
+
+
+def _moved(retitle: _Retitle) -> Finding | None:
+    """The check right before the plan's intent: ``write.conflict`` when the decision is no longer the one file
+    of its id holding the caller's bytes, as when an editor moved it to another slug, or the new name is taken."""
+    folder, current = retitle.call.folder, retitle.current
+    names = named(decision_names(folder), retitle.change.decision_id)
+    if names != [PurePosixPath(current.path).name]:
+        return conflict(current.path, ())
+    if observe_below(folder, current.path).sha256 != retitle.change.sha256:
+        return conflict(current.path, ())
+    if observe_below(folder, retitle.new_path).sha256 is not None:
+        return conflict(retitle.new_path, ())
+    return None
+
+
+def _reply_too_large(op_id: str, reply: DecisionReply) -> Finding | None:
+    """The result the plan would store, measured before anything is written."""
+    plan_reply_ = PlanReply(
+        direction=Direction.resume, to="0" * 40, recovered=[], recovered_omitted=0, decision=reply
+    )
+    result = ResultRecord(
+        format="benchhand.result/1",
+        op_id=op_id,
+        kind=Kind.decision,
+        plan_id=op_id,
+        at=utc_now(),
+        reply=plan_reply_,
+    )
+    return result_too_large(result)
 
 
 def _prefixed(project_path: str, path: str) -> str:
@@ -142,11 +315,6 @@ def _entry(tree: pygit2.Tree, project_path: str, path: str) -> pygit2.Object | N
     return entry if entry.filemode in (pygit2.enums.FileMode.BLOB, _EXECUTABLE) else None
 
 
-def _mode(filemode: int) -> int:
-    """The permission bits an install gives a file that git keeps with ``filemode``."""
-    return 0o755 if filemode == _EXECUTABLE else 0o644
-
-
 def _documents(tree: pygit2.Tree, project_path: str) -> Iterator[str]:
     """The project path of ``spec.md`` and of each ``decisions/*.md`` in ``tree``."""
     yield SPEC
@@ -158,86 +326,107 @@ def _documents(tree: pygit2.Tree, project_path: str) -> Iterator[str]:
         yield from (f"{DECISIONS_DIR}/{entry.name}" for entry in folder if (entry.name or "").endswith(".md"))
 
 
-def _linking(
-    repo: pygit2.Repository, tree: pygit2.Tree, project_path: str, old_path: str, new_path: str
-) -> Iterator[tuple[str, pygit2.Object, bytes]]:
-    """Each document of D other than the decision whose links to ``old_path`` a rewrite changes, with its entry and
-    its new bytes. A document that isn't UTF-8 text holds no link benchhand reads."""
-    for path in _documents(tree, project_path):
-        entry = _entry(tree, project_path, path)
-        if path == old_path or entry is None:
+def _linking(retitle: _Retitle) -> list[_Document] | Finding:
+    """Each document other than the decision whose links to the old file a rewrite changes: those D holds, read
+    from its tree, then each ``decisions/*.md`` on disk that D doesn't hold, read through descriptors. The reads
+    are bounded in all; a document that isn't UTF-8 text holds no link benchhand reads."""
+    found: list[_Document] = []
+    in_tree: set[str] = set()
+    for path in _documents(retitle.d.tree, retitle.project_path):
+        entry = _entry(retitle.d.tree, retitle.project_path, path)
+        in_tree.add(path)
+        if path == retitle.current.path or entry is None:
             continue
-        try:
-            text = repo[entry.id].peel(pygit2.Blob).data.decode("utf-8")
-        except UnicodeDecodeError:
+        data = retitle.repo[entry.id].peel(pygit2.Blob).data
+        if (past := retitle.read.take(path, data)) is not None:
+            return past
+        rewritten = _rewritten(path, data, retitle)
+        if rewritten is not None:
+            found.append(_Document(path, entry.id, rewritten, retitle.mode(path, entry)))
+    others = _on_disk(retitle, in_tree)
+    return others if isinstance(others, Finding) else [*found, *others]
+
+
+def _on_disk(retitle: _Retitle, in_tree: set[str]) -> list[_Document] | Finding:
+    """The ``decisions/*.md`` files on disk that D's tree doesn't hold, whose links a rewrite changes."""
+    found: list[_Document] = []
+    for name in decision_names(retitle.call.folder):
+        path = f"{DECISIONS_DIR}/{name}"
+        if not name.endswith(".md") or path in in_tree or path == retitle.current.path:
             continue
-        rewritten = rewrite_links(text, path, old_path, new_path)
-        if rewritten != text:
-            yield path, entry, rewritten.encode()
+        read = _read_disk(retitle.call.folder, name, path)
+        if read is None:
+            continue
+        if isinstance(read, Finding):
+            return read
+        data, mode = read
+        if (past := retitle.read.take(path, data)) is not None:
+            return past
+        rewritten = _rewritten(path, data, retitle)
+        if rewritten is not None:
+            found.append(_Document(path, retitle.repo.create_blob(data), rewritten, mode, kept=True))
+    return found
+
+
+def _read_disk(folder: Path, name: str, path: str) -> tuple[bytes, int] | Finding | None:
+    """The bytes and permission bits of ``decisions/<name>``, read with no link followed and within the cap of a
+    decision; None for a link, a folder or a file gone since the listing, which hold no document."""
+    try:
+        info = os.stat(folder / DECISIONS_DIR / name, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        data = read_regular_below(folder, (DECISIONS_DIR, name), TOML_CAP_BYTES)
+    except (FileNotFoundError, NotRegularFileError):
+        return None
+    except FileOverCapError:
+        return too_large_finding(path)
+    return data, stat.S_IMODE(info.st_mode)
+
+
+def _rewritten(path: str, data: bytes, retitle: _Retitle) -> bytes | None:
+    """``data`` with its links to the old file pointing at the new one, or None when none changes. A decision's
+    front matter keeps its bytes: only the Markdown body after it is read."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    front = ""
+    if path.startswith(f"{DECISIONS_DIR}/") and (matched := FRONT_MATTER.match(text)) is not None:
+        front, text = text[: matched.start("body")], matched["body"]
+    rewritten = rewrite_links(text, path, retitle.current.path, retitle.new_path)
+    return None if rewritten == text else (front + rewritten).encode()
 
 
 def _commit(
     repo: pygit2.Repository, d: pygit2.Commit, project_path: str, steps: list[PlanStep]
-) -> pygit2.Oid:
-    """T: a draft of D's tree with ``steps`` applied, whose parent is D."""
+) -> tuple[pygit2.Oid, list[pygit2.Oid]]:
+    """T: a draft of D's tree with ``steps`` applied, whose parent is D; and the trees on the way to each step's
+    path in T, which B1 covers with T. A step that D's tree doesn't hold, a document that isn't source, is no
+    part of T."""
     index = pygit2.Index()
     index.read_tree(d.tree)
     for step in steps:
         path = _prefixed(project_path, step.path)
         if step.target is None:
             index.remove(path)
-        else:
-            mode = _EXECUTABLE if step.target_mode == 0o755 else pygit2.enums.FileMode.BLOB
+        elif step.expect is None or path in index:
+            mode = _EXECUTABLE if (step.target_mode or 0) & stat.S_IXUSR else pygit2.enums.FileMode.BLOB
             index.add(pygit2.IndexEntry(path, step.target, mode))
+    tree = index.write_tree(repo)
     signature = pygit2.Signature(*_SIGNATURE)
-    return repo.create_commit(None, signature, signature, DRAFT_MESSAGE, index.write_tree(repo), [d.id])
+    t = repo.create_commit(None, signature, signature, DRAFT_MESSAGE, tree, [d.id])
+    return t, _trees_to(repo, tree, [_prefixed(project_path, step.path) for step in steps])
 
 
-# --- a retry ---------------------------------------------------------------------------------------------------
-
-
-def plan_reply(call: DecisionSite, reply: PlanReply, identifier: str) -> Written:
-    """The first reply of a retitle whose plan finished: the decision as the commit the result names holds it, and
-    on resume the documents that commit changed against its parent, D."""
-    repo = call.site.store.repo
-    commit = repo[pygit2.Oid(hex=reply.to)].peel(pygit2.Commit)
-    found = _held_decision(repo, commit.tree, call.site.project_path, identifier)
-    if found is None:
-        message = f"the stored reply of this op_id names a commit that holds no file of {identifier}"
-        return Written(None, (error("write.record_invalid", DECISIONS_DIR, message),))
-    rewritten: list[str] = []
-    if reply.direction is Direction.resume and commit.parents:
-        changed = _changed(repo, commit.parents[0].tree, commit.tree, call.site.project_path)
-        rewritten = [path for path in changed if not named([PurePosixPath(path).name], identifier)]
-    return Written(reply_of(found, created=False, rewritten=rewritten))
-
-
-def _held_decision(
-    repo: pygit2.Repository, tree: pygit2.Tree, project_path: str, identifier: str
-) -> Current | None:
-    for path in _documents(tree, project_path):
-        name = PurePosixPath(path).name
-        slug = slug_of_name(name)
-        entry = _entry(tree, project_path, path)
-        if slug is None or entry is None or not named([name], identifier):
-            continue
-        data = repo[entry.id].peel(pygit2.Blob).data
-        current = parsed(path, slug, data, identifier)
-        return None if isinstance(current, Finding) else current
-    return None
-
-
-def _changed(
-    repo: pygit2.Repository, before: pygit2.Tree, after: pygit2.Tree, project_path: str
-) -> list[str]:
-    """The project paths of the documents whose bytes differ between ``before`` and ``after``."""
-    return [
-        path
-        for path in sorted({*_documents(before, project_path), *_documents(after, project_path)})
-        if _blob_id(before, project_path, path) != _blob_id(after, project_path, path)
-    ]
-
-
-def _blob_id(tree: pygit2.Tree, project_path: str, path: str) -> pygit2.Oid | None:
-    entry = _entry(tree, project_path, path)
-    return None if entry is None else entry.id
+def _trees_to(repo: pygit2.Repository, root: pygit2.Oid, paths: list[str]) -> list[pygit2.Oid]:
+    """The root tree and every tree on the way to each of ``paths`` in it."""
+    found = [root]
+    for path in paths:
+        tree = repo[root].peel(pygit2.Tree)
+        for part in PurePosixPath(path).parts[:-1]:
+            try:
+                tree = repo[tree[part].id].peel(pygit2.Tree)
+            except (KeyError, ValueError):
+                break
+            found.append(tree.id)
+    return list(dict.fromkeys(found))

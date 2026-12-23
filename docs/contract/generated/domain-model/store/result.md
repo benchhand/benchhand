@@ -15,11 +15,27 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | PlanReply | composition via `recovered` | RecoveredSlot | 0..* |
+| PlanReply | composition via `decision` | DecisionReply | 0..1 |
 | result.reply | inheritance (the source is the parent) | PlanReply | — |
 | result.reply | inheritance (the source is the parent) | DecisionReply | — |
 | result | composition via `reply` | result.reply | 1 |
 
 ## Types
+
+### `DecisionReply`
+
+The reply of record.write_decision or record.approve_decision, as the tool returned it (design-v8.7 §5 Decisions): the decision's id, its file, its title and status as written, created for a new decision, rewritten, the other project files whose links to the decision's old file name changed, sorted, sha256, the sha256 of the file's bytes, the start of the next write, and decision_sha256, the digest of its content that an approval binds: the sha256 of the RFC 8785 bytes of its entity without status and approval
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `decision` | `ProjectDecisionId` | yes |  |
+| `path` | `ResultFilePath` | yes |  |
+| `title` | `ProjectNonblankText` | yes |  |
+| `status` | `ProjectDecisionStatus = proposed\|accepted\|rejected` | yes |  |
+| `created` | `boolean` | yes |  |
+| `rewritten` | `ResultFilePath[]` | yes |  |
+| `sha256` | `string` | yes |  |
+| `decision_sha256` | `string` | yes |  |
 
 ### `result`
 
@@ -38,7 +54,7 @@ No fields of its own.
 
 ### `PlanReply`
 
-The reply of a write plan that finished: the direction it finished in, to, the commit that \<W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot
+The reply of a write plan that finished: the direction it finished in, to, the commit that \<W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot. decision is a decision retitle's reply
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -46,6 +62,7 @@ The reply of a write plan that finished: the direction it finished in, to, the c
 | `to` | `string` | yes |  |
 | `recovered` | `RecoveredSlot[]` | yes |  |
 | `recovered_omitted` | `integer` | yes |  |
+| `decision` | `DecisionReply` | no | A decision retitle's reply in the direction the plan finished: the decision as the plan left it, so a retry returns it without reading the commits |
 
 ### `RecoveredSlot`
 
@@ -55,18 +72,3 @@ A slot the reply names as write.recovered: the project path it was displaced fro
 |---|---|---|---|
 | `path` | `ResultFilePath` | yes |  |
 | `slot` | `ResultFilePath` | yes |  |
-
-### `DecisionReply`
-
-The reply of record.write_decision or record.approve_decision, as the tool returned it (design-v8.7 §5 Decisions): the decision's id, its file, its title and status as written, created for a new decision, rewritten, the other project files whose links to the decision's old file name changed, sorted, sha256, the sha256 of the file's bytes, the start of the next write, and decision_sha256, the digest of its content that an approval binds: the sha256 of the RFC 8785 bytes of its entity without status and approval
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `decision` | `ProjectDecisionId` | yes |  |
-| `path` | `ResultFilePath` | yes |  |
-| `title` | `ProjectNonblankText` | yes |  |
-| `status` | `ProjectDecisionStatus = proposed\|accepted\|rejected` | yes |  |
-| `created` | `boolean` | yes |  |
-| `rewritten` | `ResultFilePath[]` | yes |  |
-| `sha256` | `string` | yes |  |
-| `decision_sha256` | `string` | yes |  |

@@ -117,7 +117,7 @@ def _killed_before_the_link(folder: Path, path: str, start: bytes) -> None:
         real = os.link
 
         def link(source: object, target: object, *args: object, **kwargs: object) -> None:
-            if Path(str(target)) == folder / path:
+            if "dst_dir_fd" in kwargs and str(target) == Path(path).name:  # the install, by its folder's fd
                 os.kill(os.getpid(), signal.SIGKILL)
             real(source, target, *args, **kwargs)  # type: ignore[arg-type]
 

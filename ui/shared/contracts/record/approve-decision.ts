@@ -22,7 +22,7 @@ export interface RecordApproveDecisionArguments {
    */
   status: "accepted" | "rejected";
   /**
-   * Who approved it
+   * Who approved it, at most 200 characters
    */
   by: string;
   /**
@@ -30,7 +30,7 @@ export interface RecordApproveDecisionArguments {
    */
   channel: "chat" | "app";
   /**
-   * The user's own words
+   * The user's own words, at most 4000 characters
    */
   quote: string;
 }

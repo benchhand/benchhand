@@ -147,9 +147,10 @@
   ],
   "$defs": {
     "project.decision.ProjectDecisionAffects": {
-      "description": "A part number, a requirement id, or flow",
+      "description": "A part number, a requirement id, or flow: 1 to 200 characters",
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 200
     },
     "project.decision.ProjectDecisionId": {
       "description": "A decision id, DR- and three digits",
