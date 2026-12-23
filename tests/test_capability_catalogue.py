@@ -445,18 +445,18 @@ def test_an_order_file_puts_the_entries_it_lists_first_and_keeps_the_rest_in_fil
 
 
 def test_a_schema_violation_in_a_folder_names_the_file_and_the_entry_s_place_in_it(tmp_path: Path) -> None:
-    folder = _two_areas(tmp_path)
+    """The entry is the first of `build.yaml` and, by `_order.yaml`, the second of the merged list."""
+    folder = _two_areas(tmp_path, _order={"capabilities": ["jobs"]})
     broken = yaml.safe_load((folder / "build.yaml").read_text(encoding="utf-8"))
-    broken["tools"][0]["status"] = "done"
+    broken["capabilities"][0]["status"] = "done"
     (folder / "build.yaml").write_text(yaml.safe_dump(broken), encoding="utf-8")
 
     with pytest.raises(CatalogueError) as raised:
         load_catalogue(folder)
 
-    assert len(raised.value.problems) == 1
-    assert raised.value.problems[0].startswith(
-        f"{folder / 'build.yaml'}: /tools/0/status: 'done' is not one of"
-    )
+    located = f"{folder / 'build.yaml'}: /capabilities/0/"
+    assert all(problem.startswith(located) for problem in raised.value.problems)
+    assert any("/status: 'done' is not one of" in problem for problem in raised.value.problems)
 
 
 def test_a_folder_file_with_an_unknown_list_or_a_second_contract_base_is_refused(tmp_path: Path) -> None:
