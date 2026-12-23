@@ -233,7 +233,7 @@ jobs:
   smoke:
     needs: [validate, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -275,6 +275,10 @@ jobs:
         env:
           GATE_TAG: ${{ needs.validate.outputs.tag }}
         run: BENCHHAND_RC_DIST="${GITHUB_WORKSPACE}/dist" task release-gate-ci -- "${GATE_TAG}"
+      # Each built-in provider built from a folder of its own, started by the host installed from these wheels outside
+      # the checkout, with only these wheels as its wheelhouse: the test stamps and builds nothing of its own.
+      - name: The installed wheels start sheet-flatmat, solver-calculix and topopt-scikit
+        run: BENCHHAND_RC_DIST="${GITHUB_WORKSPACE}/dist" uv run --locked pytest tests/test_release_providers.py -m wheel --timeout=0 -p no:cacheprovider
 
   release:
     needs: [validate, smoke]

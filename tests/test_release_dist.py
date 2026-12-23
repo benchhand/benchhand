@@ -19,7 +19,9 @@ from pathlib import Path
 import pytest
 from benchhand_core.freecad.lock import WORKSPACE_DISTRIBUTIONS
 from contracts_gen.breaking import last_release_tag
+from release_gate.cli import main as release_gate
 from release_gate.dist import (
+    BUILTIN_PACKAGE,
     CORE_SOURCE,
     FLATMAT,
     FREECAD_BUILTIN,
@@ -255,6 +257,32 @@ def test_stamping_refuses_a_sheet_flatmat_lock_that_no_longer_hashes_to_its_mani
     with pytest.raises(ValueError, match="the sheet-flatmat lock has sha256 .*; nothing was stamped"):
         stamp(tmp_path, "0.3.0rc1", wheel_sha256=_fake_sha256)
     assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+
+@pytest.mark.parametrize("provider", OWN_PROVIDERS, ids=lambda provider: provider.name)
+def test_stamping_refuses_a_lock_edited_while_its_wheels_build_and_keeps_the_edit(
+    tmp_path: Path, provider: OwnProvider
+) -> None:
+    """The stamp reads the lock, builds the wheels, then writes: an edit made in between is refused, not
+    overwritten."""
+    _copy_workspace(tmp_path)
+    lock = tmp_path / CORE_SOURCE / provider.builtin / "requirements.txt"
+    edited = lock.read_bytes() + b"# an edit made while the wheels build\n"
+
+    def building(root: Path, name: str) -> str:
+        if name == provider.project:
+            lock.write_bytes(edited)
+        return _fake_sha256(root, name)
+
+    with pytest.raises(
+        ValueError, match=f"the {provider.name} requirements.txt changed while the stamp built"
+    ):
+        stamp(tmp_path, "0.3.0rc1", wheel_sha256=building)
+    assert lock.read_bytes() == edited
+    manifest = tomllib.loads((lock.parent / "benchhand-provider.toml").read_text(encoding="utf-8"))
+    assert manifest == tomllib.loads(
+        (ROOT / CORE_SOURCE / provider.builtin / "benchhand-provider.toml").read_text(encoding="utf-8")
+    )
 
 
 def test_stamping_refuses_a_freecad_manifest_that_is_not_at_the_placeholder(tmp_path: Path) -> None:
@@ -497,6 +525,47 @@ def test_benchhand_flatmat_passes_the_dist_check_at_its_own_version_and_fails_at
 def test_a_release_without_benchhand_flatmat_fails_the_dist_check(dist: Path) -> None:
     assert check_dist(dist, "0.3.0rc1", PACKAGES, {"benchhand-flatmat": "1.1.0"}) == [
         "benchhand-flatmat: expected one wheel and one sdist, found []"
+    ]
+
+
+@pytest.mark.parametrize("provider", OWN_PROVIDERS, ids=lambda provider: provider.name)
+def test_check_dist_refuses_an_own_project_without_its_builtin_manifest(
+    tmp_path: Path, provider: OwnProvider, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The provider's project is on the tree and its wheel and sdist are in the dist, but its built-in manifest and
+    lock are in neither the source nor the built benchhand-core wheel: an installed host couldn't discover it, so
+    check-dist names what is missing. The other providers' projects have no package on this tree, and are left
+    out as #1082 leaves such a project."""
+    root, dist = tmp_path / "root", tmp_path / "dist"
+    dist.mkdir()
+    root.mkdir()
+    shutil.copy(ROOT / "pyproject.toml", root / "pyproject.toml")
+    folders = [path.parent.relative_to(ROOT) for path in workspace_packages(ROOT).values()] + [
+        provider.folder
+    ]
+    for folder in folders:
+        (root / folder).mkdir(parents=True)
+        shutil.copy(ROOT / folder / "pyproject.toml", root / folder / "pyproject.toml")
+    package = (
+        root / CORE_SOURCE / BUILTIN_PACKAGE
+    )  # the built-in providers' package, without this one's folder
+    package.mkdir(parents=True)
+    shutil.copy(ROOT / CORE_SOURCE / BUILTIN_PACKAGE / "__init__.py", package / "__init__.py")
+    versions = dict.fromkeys(workspace_packages(ROOT), "0.3.0rc1") | {
+        provider.project: _own_version(provider)
+    }
+    for name, version in versions.items():
+        _wheel(dist, name, version, [])
+        _sdist(dist, name, version)
+
+    assert release_gate(["check-dist", str(dist), "0.3.0rc1", "--root", str(root)]) == 1
+    builtin = CORE_SOURCE / provider.builtin
+    assert capsys.readouterr().err.splitlines() == [
+        f"release-gate: {builtin / 'benchhand-provider.toml'}: missing, but the {provider.project} project is on "
+        "the tree",
+        f"release-gate: {builtin / 'requirements.txt'}: missing, but the {provider.project} project is on the tree",
+        f"release-gate: the {provider.name} manifest or lock is unreadable (benchhand_core-0.3.0rc1-py3-none-any.whl: "
+        f"no {provider.builtin}/benchhand-provider.toml of at most 1048576 bytes)",
     ]
 
 

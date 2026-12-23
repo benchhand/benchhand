@@ -24,9 +24,11 @@ manifest and lock of each against the built wheels, and ``check_dist`` takes eac
 its own version, as it takes each PyPI project built from a folder of its own.
 
 Before it writes anything, ``stamp`` refuses a lock whose bytes don't hash to the sha256 the manifest's
-``[environment.lock]`` declares, so a changed lock is never blessed with a new digest. ``check_freecad_dist`` reads
-the lock with the runtime's own parser (``benchhand_core.freecad.lock.read_lock``), so it needs ``benchhand-core``
-importable; ``python -m release_gate check-dist`` runs itself under ``uv run`` in the workspace when it isn't.
+``[environment.lock]`` declares, so a changed lock is never blessed with a new digest. It writes each stamped lock
+and its manifest only while both still hold the text it read before it built the wheels, so an edit made in between
+is refused, not overwritten. ``check_freecad_dist`` reads the lock with the runtime's own parser
+(``benchhand_core.freecad.lock.read_lock``), so it needs ``benchhand-core`` importable; ``python -m release_gate
+check-dist`` runs itself under ``uv run`` in the workspace when it isn't.
 """
 
 from __future__ import annotations
@@ -50,7 +52,9 @@ if TYPE_CHECKING:  # the runtime's types; benchhand_core imports only in the wor
 
 PLACEHOLDER = "0.0.0"
 FREECAD_PROJECT = "benchhand-freecad"
-FREECAD_BUILTIN = "benchhand_core/providers/builtin/freecad"
+BUILTIN_PACKAGE = "benchhand_core/providers/builtin"
+"""The built-in providers' package, inside ``benchhand-core`` and its wheel: one folder of each provider."""
+FREECAD_BUILTIN = f"{BUILTIN_PACKAGE}/freecad"
 """The FreeCAD provider's built-in folder, inside the ``benchhand-core`` package and its wheel."""
 CORE_SOURCE = Path("packages/benchhand-core/src")
 MANIFEST_FILE = "benchhand-provider.toml"
@@ -74,7 +78,7 @@ class OwnProvider:
     @property
     def builtin(self) -> str:
         """The provider's built-in folder, inside the ``benchhand-core`` package and its wheel."""
-        return f"benchhand_core/providers/builtin/{self.name}"
+        return f"{BUILTIN_PACKAGE}/{self.name}"
 
     @property
     def pins(self) -> tuple[str, ...]:
@@ -231,19 +235,18 @@ def lock_pins(text: str, internal: set[str]) -> list[str]:
 def stamp_freecad_lock(root: Path, builtin: Path, version: str, wheel_sha256: WheelSha256) -> None:
     """Pin each workspace package of the FreeCAD lock at `version` and its wheel's sha256, and set the manifest's
     lock sha256 to the stamped lock's."""
-    lock = builtin / LOCK_FILE
+    lock, manifest = builtin / LOCK_FILE, builtin / MANIFEST_FILE
     old = declared_lock_sha256(builtin)
-    text = _read(lock)
+    text, before = _read(lock), _read(manifest)
+    read = text
     internal = {_normalise(name) for name in workspace_packages(root)}
     for name in lock_pins(text, internal):
         line = re.compile(
             rf"^{re.escape(name)}=={re.escape(PLACEHOLDER)} --hash=sha256:[0-9a-f]{{64}}$", re.M
         )
         text = line.sub(f"{name}=={version} --hash=sha256:{wheel_sha256(root, name)}", text, count=1)
-    manifest = builtin / MANIFEST_FILE
-    stamped = set_lock_sha256(_read(manifest), old, hashlib.sha256(text.encode()).hexdigest())
-    lock.write_text(text, encoding="utf-8")
-    manifest.write_text(stamped, encoding="utf-8")
+    stamped = set_lock_sha256(before, old, hashlib.sha256(text.encode()).hexdigest())
+    _write_unchanged({lock: (read, text), manifest: (before, stamped)}, "FreeCAD")
 
 
 def own_version(root: Path, provider: OwnProvider) -> str:
@@ -277,9 +280,10 @@ def stamp_own_lock(
     """Pin benchhand-contracts and benchhand-provider of the ``provider``'s lock in `builtin` at `version`, its own
     distribution at its own version, each at its wheel's sha256, and set the manifest's lock sha256 to the stamped
     lock's."""
-    lock = builtin / OWN_LOCK_FILE
+    lock, manifest = builtin / OWN_LOCK_FILE, builtin / MANIFEST_FILE
     old = declared_lock_sha256(builtin, OWN_LOCK_FILE, provider.name)
-    text = _read(lock)
+    text, before = _read(lock), _read(manifest)
+    read = text
     own = own_version(root, provider)
     for name, pin in sorted(
         own_lock_lines(text, provider, own, PLACEHOLDER).items(), key=lambda item: -item[1].start()
@@ -287,10 +291,20 @@ def stamp_own_lock(
         after = own if name == provider.project else version
         line = f"{name}=={after} --hash=sha256:{wheel_sha256(root, name)}"
         text = text[: pin.start()] + line + text[pin.end() :]
-    manifest = builtin / MANIFEST_FILE
-    stamped = set_lock_sha256(_read(manifest), old, hashlib.sha256(text.encode()).hexdigest())
-    lock.write_text(text, encoding="utf-8")
-    manifest.write_text(stamped, encoding="utf-8")
+    stamped = set_lock_sha256(before, old, hashlib.sha256(text.encode()).hexdigest())
+    _write_unchanged({lock: (read, text), manifest: (before, stamped)}, provider.name)
+
+
+def _write_unchanged(files: dict[Path, tuple[str, str]], what: str) -> None:
+    """Write each of ``files`` its stamped text, once each still holds the text the stamp read from it: an edit
+    made while the stamp built the wheels is refused, never overwritten."""
+    changed = [path.name for path, (read, _) in files.items() if _read(path) != read]
+    if changed:
+        raise ValueError(
+            f"the {what} {' and '.join(changed)} changed while the stamp built its wheels; it was left as it is"
+        )
+    for path, (_, stamped) in files.items():
+        path.write_text(stamped, encoding="utf-8")
 
 
 def built_wheel_sha256(root: Path, name: str) -> str:
