@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import tomllib
 import types
 from pathlib import Path
 from typing import Any
@@ -152,8 +153,13 @@ INITIALIZE = {
         "limits": {},
     },
 }
-SHIPPED_ENTRY = "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main()"
-"""The code the shipped manifest's command gives ``freecadcmd -c``."""
+SHIPPED_MANIFEST = (
+    Path(__file__).resolve().parents[3]
+    / "packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml"
+)
+SHIPPED_ENTRY = tomllib.loads(SHIPPED_MANIFEST.read_text())["command"][2]
+"""The code the shipped manifest's command gives ``freecadcmd -c``. With no ``BENCHHAND_FREECAD_ENVIRONMENT`` it
+starts the provider under no environment."""
 
 
 class Session:

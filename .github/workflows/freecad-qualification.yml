@@ -1,0 +1,81 @@
+# yamllint disable rule:line-length
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Each action is pinned to a full SHA with its version as a comment, which zizmor and Renovate read; those lines
+# exceed 80 columns.
+name: freecad-qualification
+# The qualification run of a candidate FreeCAD (spec 015, FR-049, FR-054; design-v8.7 §22, O26; bead bhn-hdcaj.25).
+# It installs the candidate's pinned archive through the download step's own path (tools/ci/install_freecad.py) and runs
+# the FreeCAD tests on that FreeCAD: `cad-app/document-export` through the shipped manifest's command, from a
+# `freecad` environment the real build made. The legs are Linux x86_64, Linux aarch64 and macOS on Apple silicon, the
+# platforms of freecad-versions.toml (FR-004).
+#
+# It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. One
+# matrix job holds the three legs, which keeps the repository within its job cap, and a run downloads FreeCAD, so it
+# would break the pull request's ~3 minute target (docs/testing.md, "Test tiers"). It runs on a dispatch and on a
+# release-candidate tag. A green run on all three legs is the evidence that promotes 1.1.4 from `candidate` to
+# `supported`, in a change of its own (FR-054); until then every result under a candidate stays UNKNOWN.
+on:
+  push:
+    tags: ["rc/v[0-9]*"]
+  workflow_dispatch:
+
+concurrency:
+  group: freecad-qualification-${{ github.event_name }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FREECAD_VERSION: "1.1.4"
+
+jobs:
+  qualify:
+    name: qualify (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - platform: macos-arm64
+            runner: macos-14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+      - run: uv sync --all-packages --locked
+      # The pinned archive is checked against the sha256 of its freecad-versions.toml entry before anything is unpacked.
+      - name: Install FreeCAD ${{ env.FREECAD_VERSION }} from its pinned archive
+        run: |
+          freecadcmd="$(uv run python tools/ci/install_freecad.py "$FREECAD_VERSION")"
+          echo "FREECADCMD=$freecadcmd" >> "$GITHUB_ENV"
+          "$freecadcmd" --version
+      # The FreeCAD tests skip without a FreeCAD 1.1.4 `freecadcmd`, so a run that skipped them is no evidence: the
+      # step fails unless they ran and passed.
+      - name: FreeCAD tests
+        shell: bash # with pipefail, so that tee doesn't hide a failing pytest
+        run: >-
+          uv run pytest -m wheel -p no:cacheprovider -rs
+          providers/freecad/tests/test_document_export_freecad.py
+          | tee freecad-tests.log
+      - name: Require that no FreeCAD test was skipped
+        run: "! grep -E 'SKIPPED|skipped' freecad-tests.log"
+      - name: Report the qualified platform
+        if: always()
+        run: |
+          {
+            echo "### FreeCAD $FREECAD_VERSION on ${MATRIX_PLATFORM}"
+            echo "- runner: ${RUNNER_OS} ${RUNNER_ARCH}"
+            echo "- freecadcmd: ${FREECADCMD:-not installed}"
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          MATRIX_PLATFORM: ${{ matrix.platform }}

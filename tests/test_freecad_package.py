@@ -171,7 +171,9 @@ def test_the_one_manifest_is_built_in_package_data_with_the_probe_entry_the_docu
     assert manifest.command == [
         "freecadcmd",
         "-c",
-        "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main()",
+        "import os, sys; e = os.environ.get('BENCHHAND_FREECAD_ENVIRONMENT') or None; "
+        "e and sys.path.insert(0, os.path.join(e, 'site')); "
+        "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main(e)",
     ]
 
 

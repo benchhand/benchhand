@@ -35,7 +35,10 @@ first gets its files-only environment from the builder, which downloads each fil
 match, and checks them again before every launch: a failure, a cache folder the builder can't use among them, is
 ``provider-environment-failed`` naming the manifest and starts nothing. The launch check runs before the FreeCAD
 search and the download (FR-074), and the host's close cancels a download under way: the start then spawns
-nothing. The addons and the lock are installed into that folder by spec 015's build.
+nothing. A manifest that names a lock gets spec 015's build instead, from the lock's bytes of the lease that starts
+it, as for a ``uv`` provider: ``site/``, the addons and the pinned files. The host hands the built folder to the
+provider in ``BENCHHAND_FREECAD_ENVIRONMENT``, beside the environment key in ``BENCHHAND_ENV_KEY``, and starts
+nothing when the build fails or the FreeCAD found has no version to key it by.
 
 A ``uv`` provider runs its command's program from its built environment's ``bin`` folder. The start builds the
 environment with the builder, from the manifest's lock when it names one, and the launch check runs first. The lock's
@@ -90,6 +93,7 @@ from benchhand_core.providers.environments.builder import (
     EnvironmentBuildFailure,
 )
 from benchhand_core.providers.environments.freecad import (
+    FREECAD_ENVIRONMENT_VARIABLE,
     FREECAD_VARIABLE,
     FreeCADInterpreter,
     FreeCADNotFound,
@@ -126,6 +130,9 @@ from benchhand_core.providers.residency import (
     hand_off_close,
 )
 from benchhand_core.providers.uses import UseLedger
+
+ADDON_FETCH_TIMEOUT_LIMIT = "freecad.addon_fetch_timeout_s"
+"""The limit of a ``freecad`` environment build's addon fetches, which the host resolves once from its settings."""
 
 if TYPE_CHECKING:
     from benchhand_core.middleware.provenance import RegisteredProvider
@@ -190,9 +197,9 @@ class ProviderHost:
         self._warmer = warmer
         self._builtin_root = builtin_root
         self._roots = roots
-        self._policy = DeadlinePolicy.from_config(
-            loaded.layers, resolve_limits(loaded.layers), loaded.unusable
-        )
+        limits = resolve_limits(loaded.layers)
+        self._policy = DeadlinePolicy.from_config(loaded.layers, limits, loaded.unusable)
+        self._addon_fetch_timeout_s = float(limits.values[ADDON_FETCH_TIMEOUT_LIMIT].value)
         self._lock = threading.Lock()
         self._discovery: Discovery | None = None
         self._managed: dict[str, ManagedProvider] = {}
@@ -281,7 +288,9 @@ class ProviderHost:
                 return ProviderLease(None, None, closed_failure(name))
             managed = self._managed.get(name)
             closing = threading.Event() if managed is None else managed.closing
-            preparation = _Preparation(self._freecad, self._builder, closing, inputs)
+            preparation = _Preparation(
+                self._freecad, self._builder, closing, inputs, self._addon_fetch_timeout_s
+            )
             start = _starter(provider, self._project_root, preparation)
             if managed is None:
                 managed = ManagedProvider(provider.manifest, start, closing=closing, policy=self._policy)
@@ -315,7 +324,7 @@ class ProviderHost:
     def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
         """The files the host read, each under its project path or named root with the sha256 of the bytes it
         read (FR-066): every ``benchhand.toml`` the loader read and every manifest discovery read, runnable,
-        unselected, refused by a collision or invalid. With names, it adds the lock of each ``uv`` provider among
+        unselected, refused by a collision or invalid. With names, it adds the lock of each ``uv`` or ``freecad`` provider among
         them that names one, which this call's start reads if its lease is the one that starts the process; a lock
         that resolves outside its provider's package is left out, since it is never opened. A name that isn't
         runnable adds nothing. The list holds what the host read so far, whatever a call does next, so a call that
@@ -435,12 +444,14 @@ def _distinct_files(files: Sequence[InputFile], *, by_owner: bool = False) -> tu
 class _Preparation:
     """What a start needs before its spawn: the locator of a ``freecad`` provider, the builder of its environment,
     the event the provider's close sets, which cancels a build under way and any spawn after it, and the bytes the
-    call of the lease opened, which hold the lock of a ``uv`` provider as it was chosen when opened."""
+    call of the lease opened, which hold the lock of a ``uv`` or ``freecad`` provider as it was chosen when opened.
+    ``addon_fetch_timeout_s`` is the resolved ``freecad.addon_fetch_timeout_s`` of a ``freecad`` build."""
 
     freecad: FreeCADPython
     builder: EnvironmentBuilder | None
     closing: threading.Event
     inputs: OpenedInputs
+    addon_fetch_timeout_s: float
 
 
 def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Preparation) -> Starter:
@@ -495,13 +506,76 @@ def _freecad_launch(
         return provider_failure(EXTERNAL_MISSING, found.reason, detail={"fix": found.fix})
     interpreter = str(found.path)
     variables = {FREECAD_VARIABLE: interpreter}
-    if pinned_files(provider.manifest):
-        built = _files_environment(provider, preparation)
-        if isinstance(built, ProviderFailure):
-            return built
+    built = _freecad_built(provider, preparation, found)
+    if isinstance(built, ProviderFailure):
+        return built
+    if built is not None:
         variables[ENV_KEY_VARIABLE] = built.key.digest
         variables.update(provider_files_variables(built.path, pinned_files(provider.manifest)))
+        if getattr(provider.manifest.environment, "lock", None) is not None:
+            variables[FREECAD_ENVIRONMENT_VARIABLE] = str(built.path)
     return [interpreter, *provider.manifest.command[1:]], variables, found
+
+
+def _freecad_built(
+    provider: DiscoveredProvider, preparation: _Preparation, found: FreeCADInterpreter
+) -> BuiltEnvironment | None | ProviderFailure:
+    """The finished environment of a ``freecad`` provider: spec 015's build when its manifest names a lock, the
+    files-only one when it lists only pinned files, or None when it has neither."""
+    if getattr(provider.manifest.environment, "lock", None) is not None:
+        return _freecad_environment(provider, preparation, found)
+    if pinned_files(provider.manifest):
+        return _files_environment(provider, preparation)
+    return None
+
+
+def _freecad_environment(
+    provider: DiscoveredProvider, preparation: _Preparation, found: FreeCADInterpreter
+) -> BuiltEnvironment | ProviderFailure:
+    """The finished ``freecad`` environment of ``provider``, built from its lock's bytes of the call under the FreeCAD
+    ``found``, or the failure. A FreeCAD whose version couldn't be read has no key to build under, so nothing is built.
+    The provider's close cancels the build."""
+    builder = preparation.builder
+    if builder is None:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"{provider.name} names a lock and this host has no environment builder, so it isn't started",
+        )
+    if found.version is None:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"the version of the FreeCAD at {found.path} couldn't be read, so the environment of "
+            f"{provider.name} can't be keyed and isn't built",
+        )
+    lock = _lock_bytes(provider, preparation.inputs)
+    if isinstance(lock, ProviderFailure):
+        return lock
+    from benchhand_core.freecad.environment import (  # noqa: PLC0415 - it imports this package
+        FreecadEnvironment,
+        build_freecad_environment,
+    )
+
+    environment = provider.manifest.environment
+    request = FreecadEnvironment(
+        provider.name,
+        found.path,
+        found.version,
+        lock,
+        hashlib.sha256(lock).hexdigest(),  # _lock_bytes checked it against the manifest's lock sha256
+        tuple(getattr(environment, "addons", None) or ()),
+        tuple(getattr(environment, "files", None) or ()),
+        preparation.addon_fetch_timeout_s,
+    )
+    try:
+        return build_freecad_environment(builder, request, cancel=preparation.closing)
+    except EnvironmentBuildFailure as failure:
+        return failure
+    except OSError as error:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"the environment of the manifest {provider.name} can't be built, so it isn't started: "
+            f"{error.strerror or error}",
+        )
 
 
 def _files_environment(
@@ -599,11 +673,25 @@ def _lock_text(provider: DiscoveredProvider, inputs: OpenedInputs) -> str | None
     """The text of the lock's bytes the call opened (``inputs``), or None for a provider with no lock, or the failure
     of a lock that wasn't opened, is over the cap, doesn't match the manifest's sha256 over all its bytes or isn't
     text. The file is never read or resolved here (FR-066)."""
-    lock = getattr(provider.manifest.environment, "lock", None)
-    if lock is None:
+    if getattr(provider.manifest.environment, "lock", None) is None:
         return None
+    data = _lock_bytes(provider, inputs)
+    if isinstance(data, ProviderFailure):
+        return data
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED, f"the lock of the manifest {provider.name} isn't UTF-8 text"
+        )
+
+
+def _lock_bytes(provider: DiscoveredProvider, inputs: OpenedInputs) -> bytes | ProviderFailure:
+    """The bytes of the lock the call opened (``inputs``) for ``provider``, whose manifest names one, or the failure
+    of a lock that wasn't opened, is over the cap or doesn't match the manifest's sha256 over all its bytes."""
+    lock = getattr(provider.manifest.environment, "lock", None)
     opened = inputs.lock_of(provider.name)
-    if opened is None:
+    if lock is None or opened is None:
         return host_failure(
             PROVIDER_ENVIRONMENT_FAILED,
             f"the lock of {provider.name} wasn't opened through the step interface for this call, so it isn't started",
@@ -616,12 +704,7 @@ def _lock_text(provider: DiscoveredProvider, inputs: OpenedInputs) -> str | None
             PROVIDER_ENVIRONMENT_FAILED,
             f"the lock of the manifest {provider.name} doesn't hash to its sha256, so nothing is built",
         )
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        return host_failure(
-            PROVIDER_ENVIRONMENT_FAILED, f"the lock of the manifest {provider.name} isn't UTF-8 text"
-        )
+    return data
 
 
 def _environment_command(

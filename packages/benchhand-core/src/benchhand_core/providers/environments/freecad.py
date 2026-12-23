@@ -25,6 +25,11 @@ from typing import Protocol
 FREECAD_VARIABLE = "FREECADCMD"
 """The variable the host sets for a ``freecad`` provider: the path of the interpreter it runs under (FR-002)."""
 
+FREECAD_ENVIRONMENT_VARIABLE = "BENCHHAND_FREECAD_ENVIRONMENT"
+"""The variable the host sets for a ``freecad`` provider whose manifest names a lock: the folder of its built
+environment. The provider's command reads it: it puts the folder's ``site/`` on its Python path, because FreeCAD 1.1.4
+starts its Python without reading ``PYTHONPATH``, and passes the folder to ``main``, which runs its jobs in it."""
+
 LISTED_STATUSES = frozenset({"supported", "deprecated"})
 
 

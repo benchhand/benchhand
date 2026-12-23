@@ -31,7 +31,8 @@ in a scratch folder (FR-067). A found folder is reused only when it still holds 
 each addon's folder, and an ``addons.json`` with exactly the bytes this build writes for its key and addons: a
 missing record (a folder built before the record existed) or a stale one makes it rebuilt. Equal keys share the folder, so each job gets its own user, data and
 temp folders made by ``job_folders`` in the call's scratch folder, with ``Mod`` in the data folder linked to the
-environment's ``Mod/`` (FR-069). The host calls these from its ``freecad`` branch (spec 010, ``bhn-5lyd``); the
+environment's ``Mod/`` (FR-069). The host calls these from its ``freecad`` branch (``providers/host.py``, for a manifest that names a lock) and hands
+the built folder to the provider in ``BENCHHAND_FREECAD_ENVIRONMENT``; the
 build runs when the environment is warmed or first needed, never as a ``setup`` step (FR-041).
 """
 

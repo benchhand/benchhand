@@ -8,8 +8,9 @@ A host without FreeCAD 1.1.4 skips it, as CI's runners do: it needs the ``freeca
 ``PATH`` finds, such as the managed install. It builds the provider's ``freecad`` environment with spec 015's real
 build, from wheels of the workspace, and runs the conformance kit's ``initialize`` and ``call`` cases against the
 shipped manifest's provider under that FreeCAD: a one-part scene, a 10 mm cube STEP that FreeCAD itself writes. The
-provider learns its environment through ``main(environment)`` and imports from its ``site/``, because the host's
-hand-off of the environment isn't built yet. It is marked ``wheel``, as the other tests that build wheels are.
+provider starts with the shipped manifest's command as it is, and the host's hand-off of the environment, the variable
+``BENCHHAND_FREECAD_ENVIRONMENT``, which that command reads to import from the environment's ``site/`` and to pass the
+folder to ``main``. It is marked ``wheel``, as the other tests that build wheels are.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ import pytest
 from benchhand_core.freecad.environment import FreecadEnvironment, build_freecad_environment
 from benchhand_core.freecad.lock import WorkspaceWheel
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.environments.freecad import FREECAD_ENVIRONMENT_VARIABLE
 from benchhand_provider.conformance import load_manifest, run_conformance
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
@@ -102,20 +104,22 @@ def scene(step: Path) -> dict[str, Any]:
     }
 
 
-def command(environment: Path) -> list[str]:
-    """The shipped manifest's command under the real FreeCAD, with the environment's ``site/`` on the path."""
-    site = str(environment / "site")
-    code = (
-        f"import sys; sys.path.insert(0, {site!r}); import benchhand_cad_app_freecad; "
-        f"benchhand_cad_app_freecad.main({str(environment)!r})"
-    )
-    return [str(FREECADCMD), "-c", code]
+@pytest.fixture(autouse=True)
+def handed_over(built: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """What the host sets for the provider: the built environment's folder in ``BENCHHAND_FREECAD_ENVIRONMENT``,
+    which ``provider_environment`` passes on."""
+    monkeypatch.setenv(FREECAD_ENVIRONMENT_VARIABLE, str(built[0]))
+
+
+def command() -> list[str]:
+    """The shipped manifest's command under the real FreeCAD, as the host starts it."""
+    return [str(FREECADCMD), *tomllib.loads(SHIPPED.read_text())["command"][1:]]
 
 
 def test_the_kit_passes_against_the_shipped_manifest_under_freecad_1_1_4(built: tuple[Path, Path]) -> None:
     """``call`` puts the one-part scene twice: each reply is a result whose output matches
     ``CadAppDocumentExportOutput`` and what ``expect`` says, and that lists only what the hook wrote."""
-    environment, step = built
+    _, step = built
     expected = {
         "coverage": "pass",
         "artifacts": [
@@ -125,7 +129,11 @@ def test_the_kit_passes_against_the_shipped_manifest_under_freecad_1_1_4(built: 
     }
     inputs = {METHOD: {"call": scene(step), "expect": expected}}
     report = run_conformance(
-        command(environment), manifest=load_manifest(SHIPPED), inputs=inputs, only=["initialize", "call"]
+        command(),
+        manifest=load_manifest(SHIPPED),
+        inputs=inputs,
+        pass_env=[FREECAD_ENVIRONMENT_VARIABLE],
+        only=["initialize", "call"],
     )
 
     assert {result.name: result.status for result in report.results} == {"initialize": "pass", "call": "pass"}
@@ -134,11 +142,11 @@ def test_the_kit_passes_against_the_shipped_manifest_under_freecad_1_1_4(built: 
 def test_a_one_part_scene_gives_a_document_and_a_read_back_tree_with_one_app_part(
     built: tuple[Path, Path], tmp_path: Path
 ) -> None:
-    environment, step = built
+    _, step = built
     kit = Kit(
-        command=command(environment),
+        command=command(),
         scratch=(tmp_path / "kit").resolve(),
-        env=provider_environment([]),
+        env=provider_environment([FREECAD_ENVIRONMENT_VARIABLE]),
         manifest=load_manifest(SHIPPED),
         inputs={METHOD: {"call": scene(step)}},
     )
@@ -177,11 +185,11 @@ def test_a_project_named_with_a_colon_keeps_its_name_as_the_label_and_the_file_s
     built: tuple[Path, Path], tmp_path: Path
 ) -> None:
     """``lamp:rev-b`` is a valid project basename (``store/location``): design §22 uses it verbatim for both."""
-    environment, step = built
+    _, step = built
     kit = Kit(
-        command=command(environment),
+        command=command(),
         scratch=(tmp_path / "kit").resolve(),
-        env=provider_environment([]),
+        env=provider_environment([FREECAD_ENVIRONMENT_VARIABLE]),
         manifest=load_manifest(SHIPPED),
         inputs={METHOD: {"call": scene(step) | {"project": "lamp:rev-b"}}},
     )

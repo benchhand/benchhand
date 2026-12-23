@@ -7,6 +7,8 @@
 # providers/freecad, whose version this file's `version` is (tests/test_freecad_package.py checks that). It declares
 # the kind `cli` with its `probe` entry, and the kind `cad-app` with the hook `document-export`, the build's FreeCAD
 # document (design-v8.7 §22, O26, C-63). Not resident (FR-043).
+# The host builds the environment from that lock and sets BENCHHAND_FREECAD_ENVIRONMENT to its folder (FreeCAD 1.1.4
+# ignores PYTHONPATH, so the command puts the folder's site/ on its path itself and hands the folder to main).
 # requirements.lock, beside this file, is the provider's lock for FreeCAD 1.1.4's CPython 3.11, with benchhand-freecad,
 # benchhand-provider and benchhand-contracts pinned at this version; `task freecad-lock` writes it and sets the sha256
 # below. A release stamps this version, the pins and the sha256 (tools/release/release_gate/dist.py).
@@ -14,7 +16,11 @@ name = "freecad"
 version = "0.0.0"
 summary = "Runs FreeCAD headless under its own Python and reports what the FreeCAD in use can do."
 kinds = ["cli", "cad-app"]
-command = ["freecadcmd", "-c", "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main()"]
+command = [
+  "freecadcmd",
+  "-c",
+  "import os, sys; e = os.environ.get('BENCHHAND_FREECAD_ENVIRONMENT') or None; e and sys.path.insert(0, os.path.join(e, 'site')); import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main(e)",
+]
 resident = false
 
 [protocol]
