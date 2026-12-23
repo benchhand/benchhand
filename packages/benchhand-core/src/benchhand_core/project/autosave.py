@@ -10,7 +10,10 @@ pass is :func:`~benchhand_core.project.drafts.take_draft`, under the project loc
 changed since ``<W>/head``, skips it otherwise, and prunes the worktree's drafts (§9). While ``<W>/intent`` exists a
 pass gives ``write.interrupted`` and writes nothing, and the autosaver waits for the next pass, so it starts drafting
 again once the plan is replayed. A pass that finds the project lock busy gives ``storage.busy`` and waits the same
-way. Any other failure ends the thread, and :meth:`Autosaver.stop` raises it.
+way. A pass that finds the folder no longer holds what was opened, another worktree or project after a
+``git worktree move`` for one, gives ``project.stale_open`` and ends the passes: the project is opened again, and
+a new autosaver started. Any other failure, ``on_pass`` raising included, ends the thread, and
+:meth:`Autosaver.stop` raises it.
 
 The interval is design-v4 §5's 30 s. That design drafts after 30 s *idle*; no producer reports activity yet, so a
 pass runs every 30 s, and one with nothing new costs a capture and writes nothing."""
@@ -22,13 +25,15 @@ from collections.abc import Callable
 
 from benchhand_contracts import Finding
 
-from benchhand_core.project.drafts import Drafted, take_draft
+from benchhand_core.project.drafts import STALE_OPEN, Drafted, take_draft
 from benchhand_core.project.open import Opened
-from benchhand_core.storage.lock import StorageBusyError
+from benchhand_core.storage.lock import LOCK_WAIT_SECONDS, StorageBusyError
 
-__all__ = ["INTERVAL_SECONDS", "Autosaver"]
+__all__ = ["INTERVAL_SECONDS", "STOP_WAIT_SECONDS", "Autosaver"]
 
 INTERVAL_SECONDS = 30.0
+STOP_WAIT_SECONDS = LOCK_WAIT_SECONDS + 30.0
+"""How long :meth:`Autosaver.stop` waits for the pass that runs: its wait for the lock, then its capture."""
 
 
 class Autosaver:
@@ -53,21 +58,37 @@ class Autosaver:
         """Start the passes; the first runs one interval from now."""
         self._thread.start()
 
-    def stop(self) -> None:
-        """Stop after the pass that runs now, if one does, and raise the failure that ended the thread, if one did."""
+    @property
+    def running(self) -> bool:
+        """Whether the passes go on: false once :meth:`stop` ran, a pass gave ``project.stale_open``, or one
+        failed."""
+        return self._thread.is_alive()
+
+    def stop(self, timeout: float = STOP_WAIT_SECONDS) -> None:
+        """Stop after the pass that runs now, if one does, and raise the failure that ended the thread, if one did,
+        ``on_pass`` raising included. A pass still running after ``timeout`` seconds raises ``TimeoutError``; the
+        thread is a daemon, so it never holds up the process's exit."""
         self._stopping.set()
-        self._thread.join()
+        self._thread.join(timeout)
+        if self._thread.is_alive():
+            raise TimeoutError(f"the autosaver's pass ran on for more than {timeout:g} s after stop")
         if self._failed is not None:
             raise self._failed
 
     def _run(self) -> None:
-        while not self._stopping.wait(self._interval):
-            try:
-                outcome = take_draft(self._opened)
-            except StorageBusyError as busy:
-                outcome = busy.finding()
-            except BaseException as failed:  # noqa: BLE001 - kept for stop() to raise on the caller's thread
-                self._failed = failed
-                return
-            if self._on_pass is not None:
-                self._on_pass(outcome)
+        try:
+            while not self._stopping.wait(self._interval):
+                if not self._pass():
+                    return
+        except BaseException as failed:  # noqa: BLE001 - kept for stop() to raise on the caller's thread
+            self._failed = failed
+
+    def _pass(self) -> bool:
+        """Run one pass and report it; whether the passes go on."""
+        try:
+            outcome = take_draft(self._opened)
+        except StorageBusyError as busy:
+            outcome = busy.finding()
+        if self._on_pass is not None:
+            self._on_pass(outcome)
+        return not (isinstance(outcome, Finding) and outcome.code == STALE_OPEN)

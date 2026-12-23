@@ -2,80 +2,67 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Explicit drafts: the project's source as a commit under ``<P>/drafts/<wt>/`` (design-v8.7 §§3, 5 Draft; bead
-bhn-gp6tx.4).
+"""Drafts: the project's source as a commit under ``<P>/drafts/<wtid>/`` (design-v8.7 §§3, 5 Draft; beads
+bhn-gp6tx.4, bhn-dvcjf.1).
 
 :func:`take_draft`, under the project lock: capture against ``<W>/head`` H (:mod:`~benchhand_core.project.capture`),
 and stop with H when the captured tree is H's: equal to H's whole tree when H is a draft, whose tree is source
 only, and for every captured path as H holds it when H is a named save, whose tree holds the repository's other
 files too. Otherwise commit that tree of the captured source only,
 whose parent is the commit ``HEAD`` names, the base the next named save builds on, or none in an unborn
-repository (RI-5). Then B1, create ``<P>/drafts/<wt>/<ulid>``, move ``<W>/head`` from H to the draft by matching
-update (create-only when H is absent), and B2; the ref helpers run both barriers. ``<wt>`` is the worktree's name:
-``main`` for the main worktree, and its folder under ``.git/worktrees/`` for a linked one. Nothing is parsed, so a
-file that isn't valid TOML is drafted as it is.
+repository (RI-5). Then B1, create ``<P>/drafts/<wtid>/<ulid>``, move ``<W>/head`` from H to the draft by matching
+update (create-only when H is absent), and B2; the ref helpers run both barriers. ``<wtid>`` is the worktree's id
+(:mod:`~benchhand_core.project.retention`). Nothing is parsed, so a file that isn't valid TOML is drafted as it is.
+
+Before anything else, under the lock, :func:`take_draft` checks that the folder still holds what was opened: the
+same worktree, by its id, the same project path in it, which ``<W>/location`` still records, and no other project's
+``benchhand.toml``. A folder that moved, or that now holds another worktree or project, gives
+``project.stale_open`` and nothing is written, so an :class:`~benchhand_core.project.open.Opened` kept across a
+``git worktree move`` never drafts another worktree's files into its own head. A ``benchhand.toml`` that can't be
+read, or that names no project id, is no other project, and is drafted as it is.
 
 While ``<W>/intent`` exists, :func:`take_draft` refuses with the plan's ``write.interrupted`` and writes nothing
 (design-v8.7 §5 Write plans: every mutator, the autosaver included, refuses while an intent exists).
 
-**Retention** (design-v8.7 §9; bead bhn-dvcjf.1). Each :func:`take_draft` that reaches the capture, whether it
-drafts or skips, then runs :func:`prune_drafts` under the same lock: of this worktree's drafts, newest first by
-ULID, one past the newest :data:`DRAFT_LIMIT` or older than :data:`DRAFT_MAX_AGE_DAYS` is deleted by matching
-delete, unless it names a commit that a ``<W>/head`` of the project names, or that a ``<W>/intent`` names as its
-plan's ``from`` or ``to`` (the intent commit's parents). A ``<W>`` ref that can't be read as one of those stops the
-prune, and nothing is deleted.
+Each :func:`take_draft` that reaches the capture, whether it drafts or skips, then runs
+:func:`~benchhand_core.project.retention.prune_drafts` over its own worktree's bucket under the same lock; a root
+it can't read adds its ``gc.root_unreadable`` to the findings, and nothing is pruned.
 
 The pending-save recovery every mutator runs first arrives with M2.8."""
 
 from __future__ import annotations
 
-import time
+import os
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 import pygit2
 from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.project.capture import Captured, capture
-from benchhand_core.project.open import Opened
+from benchhand_core.project.open import ROOT_PATH, Opened
 from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import PlanSite
-from benchhand_core.project.refs import (
-    REF_ROOT,
-    RefMovedError,
-    WorktreeState,
-    create_ref,
-    delete_ref,
-    update_ref,
-    worktree_states,
-)
-from benchhand_core.project.store import Store, find_store
-from benchhand_core.project.ulid import is_ulid, new_ulid, ulid_ms
+from benchhand_core.project.refs import WorktreeState, create_ref, update_ref
+from benchhand_core.project.retention import draft_refs, prune_drafts
+from benchhand_core.project.settings import load_project_settings
+from benchhand_core.project.store import Store, find_store, location_ref, read_location, read_worktree_id
+from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage.lock import hold_store_lock
 
-__all__ = [
-    "DRAFT_LIMIT",
-    "DRAFT_MAX_AGE_DAYS",
-    "DRAFT_MESSAGE",
-    "Drafted",
-    "draft_refs",
-    "prune_drafts",
-    "take_draft",
-    "worktree_name",
-]
+__all__ = ["DRAFT_MESSAGE", "STALE_OPEN", "Drafted", "take_draft"]
 
 DRAFT_MESSAGE = "benchhand: draft\n"
-DRAFT_LIMIT = 200
-DRAFT_MAX_AGE_DAYS = 14
-MAIN_WORKTREE = "main"
-_DAY_MS = 86_400_000
+STALE_OPEN = "project.stale_open"
 _SIGNATURE = ("benchhand", "benchhand@localhost")  # when the repository's config names no user
 
 
 @dataclass(frozen=True)
 class Drafted:
     """A draft taken, or skipped: ``draft`` is the new commit, or None when the source was H's; ``head`` is what
-    ``<W>/head`` names now; ``findings`` are the capture's warnings; ``pruned`` names the draft refs retention
-    deleted."""
+    ``<W>/head`` names now; ``findings`` are the capture's warnings and retention's ``gc.root_unreadable``;
+    ``pruned`` names the draft refs retention deleted."""
 
     draft: pygit2.Oid | None
     head: pygit2.Oid
@@ -83,34 +70,60 @@ class Drafted:
     pruned: tuple[str, ...] = ()
 
 
-def draft_refs(project_id: str, worktree: str) -> str:
-    """``<P>/drafts/<wt>/``: the folder of refs that holds the worktree ``worktree``'s drafts of ``project_id``."""
-    return f"{REF_ROOT}{project_id}/drafts/{worktree}/"
-
-
-def worktree_name(store: Store) -> str:
-    """``<wt>``: ``main`` for the main worktree, and a linked worktree's name, its folder under ``.git/worktrees/``."""
-    return MAIN_WORKTREE if store.git_dir == store.common_dir else store.git_dir.name
-
-
 def take_draft(opened: Opened) -> Drafted | Finding:
-    """Take a draft of the project ``opened``, then prune this worktree's drafts. A capture that refuses (source
-    that changes on every attempt, a linked folder, a file past its cap, a folder that can't be read) gives its
-    finding, and so does an existing ``<W>/intent``; no ref is written then. A store lock held past its wait raises
-    ``StorageBusyError``."""
+    """Take a draft of the project ``opened``, then prune this worktree's drafts. A folder that no longer holds
+    what was opened gives ``project.stale_open``; a capture that refuses (source that changes on every attempt, a
+    linked folder, a file past its cap, a folder that can't be read) gives its finding, and so does an existing
+    ``<W>/intent``; no ref is written then. A store lock held past its wait raises ``StorageBusyError``."""
     store = find_store(opened.folder)
     if not isinstance(store, Store):
-        raise RuntimeError(f"{opened.folder} is no longer in the repository it was opened in")
+        return _stale(opened, "is no longer in a git repository")
     state = WorktreeState(opened.project_id, opened.worktree_id)
     with hold_store_lock(store.common_dir, opened.project_id):
-        waiting = interrupted(PlanSite(store, state, opened.folder, opened.project_path))
-        if waiting is not None:
-            return waiting
+        refused = _changed(store, opened) or interrupted(
+            PlanSite(store, state, opened.folder, opened.project_path)
+        )
+        if refused is not None:
+            return refused
         drafted = _draft(store, state, opened)
         if isinstance(drafted, Finding):
             return drafted
-        pruned = prune_drafts(store, opened.project_id, worktree_name(store))
+        pruned = prune_drafts(store, opened.project_id, opened.worktree_id)
+    if isinstance(pruned, Finding):
+        return replace(drafted, findings=(*drafted.findings, pruned))
     return replace(drafted, pruned=pruned)
+
+
+def _stale(opened: Opened, what: str) -> Finding:
+    message = (
+        f"the folder {opened.folder} {what}, so it no longer holds the project as it was opened, and nothing was "
+        "written; open the project again"
+    )
+    return Finding(code=STALE_OPEN, severity=Severity.error, subject="project", message=message)
+
+
+def _changed(store: Store, opened: Opened) -> Finding | None:
+    """``project.stale_open`` when the folder no longer holds what ``opened`` opened: another worktree, another
+    path in it, a location ``<W>/location`` no longer records, or another project's ``benchhand.toml``."""
+    if read_worktree_id(store) != opened.worktree_id:
+        return _stale(opened, "now holds another worktree")
+    if _path_in(store, opened.folder) != opened.project_path:
+        return _stale(opened, "is at another place in its worktree")
+    if read_location(store, location_ref(opened.project_id, opened.worktree_id)) != opened.project_path:
+        return _stale(opened, "is no longer where this worktree records the project")
+    model = load_project_settings(opened.folder).model
+    named = None if model is None or model.project is None else model.project.id
+    if named not in (None, opened.project_id):
+        return _stale(opened, "now holds another project")
+    return None
+
+
+def _path_in(store: Store, folder: Path) -> str | None:
+    try:
+        relative = Path(os.path.realpath(folder)).relative_to(store.workdir)
+    except ValueError:
+        return None
+    return relative.as_posix() if relative.parts else ROOT_PATH
 
 
 def _draft(store: Store, state: WorktreeState, opened: Opened) -> Drafted | Finding:
@@ -124,76 +137,13 @@ def _draft(store: Store, state: WorktreeState, opened: Opened) -> Drafted | Find
     if head is not None and _unchanged(captured, tree, head):
         return Drafted(None, head.id, captured.findings)
     draft, written = _commit(store.repo, captured, tree)
-    ref = f"{draft_refs(opened.project_id, worktree_name(store))}{new_ulid()}"
+    ref = f"{draft_refs(opened.project_id, opened.worktree_id)}{new_ulid()}"
     create_ref(store, ref, draft, written=written)
     if head is None:
         create_ref(store, head_ref, draft)
     else:
         update_ref(store, head_ref, head.id, draft)
     return Drafted(draft, draft, captured.findings)
-
-
-def prune_drafts(
-    store: Store, project_id: str, worktree: str, *, now_ms: int | None = None
-) -> tuple[str, ...]:
-    """Delete the drafts of ``worktree`` that retention reclaims (the module's Retention), and give their ref
-    names, oldest first. The caller holds the project lock. ``now_ms`` is the time the age is measured at, by
-    default now. A draft ref whose name ends in no ULID, or that names no commit directly, is kept."""
-    kept = _named_by_state(store, project_id)
-    if kept is None:
-        return ()
-    prefix = draft_refs(project_id, worktree)
-    drafts = sorted(
-        (
-            (reference.name, reference.target)
-            for reference in store.repo.references.iterator()
-            if reference.name.startswith(prefix) and is_ulid(reference.name[len(prefix) :])
-        ),
-        reverse=True,
-    )
-    oldest = (time.time_ns() // 1_000_000 if now_ms is None else now_ms) - DRAFT_MAX_AGE_DAYS * _DAY_MS
-    pruned: list[str] = []
-    for rank, (name, target) in enumerate(drafts):
-        reclaimed = rank >= DRAFT_LIMIT or ulid_ms(name[len(prefix) :]) < oldest
-        if (
-            reclaimed
-            and isinstance(target, pygit2.Oid)
-            and target not in kept
-            and _deleted(store, name, target)
-        ):
-            pruned.append(name)
-    return tuple(reversed(pruned))
-
-
-def _deleted(store: Store, name: str, target: pygit2.Oid) -> bool:
-    """Delete the draft ref ``name`` while it names ``target``; one that moved is left as it is."""
-    try:
-        delete_ref(store, name, target)
-    except RefMovedError:
-        return False
-    return True
-
-
-def _named_by_state(store: Store, project_id: str) -> set[pygit2.Oid] | None:
-    """Every commit that a ``<W>/head`` of the project names, and each ``from`` and ``to`` that a ``<W>/intent``
-    names, or None when one of those refs can't be read so."""
-    named: set[pygit2.Oid] = set()
-    prefix = worktree_states(project_id)
-    for reference in store.repo.references.iterator():
-        found = WorktreeState.of(reference.name, project_id) if reference.name.startswith(prefix) else None
-        if found is None or found[1] not in ("head", "intent"):
-            continue
-        target = reference.target
-        if not isinstance(target, pygit2.Oid):
-            return None
-        if found[1] == "head":
-            named.add(target)
-            continue
-        intent = store.repo.get(target)
-        if not isinstance(intent, pygit2.Commit):
-            return None
-        named.update(intent.parent_ids)
-    return named
 
 
 def _unchanged(captured: Captured, tree: pygit2.Oid, head: pygit2.Commit) -> bool:

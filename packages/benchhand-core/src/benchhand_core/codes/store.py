@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
-    "gc.root_unreadable": "a root of the store, the worktree list, a live worktree's id file or a ref, can't be read, so the sweep deleted nothing",
+    "gc.root_unreadable": "a root of the store, the worktree list, a live worktree's id file, a ref or a worktree's HEAD, can't be read, so the sweep or draft retention deleted nothing",
     "store.format_unknown": "a record declares a format version this benchhand doesn't read, so nothing was changed",
     "worktree.gone_cleared": "git no longer has a worktree, so benchhand cleared that worktree's state refs",
 }

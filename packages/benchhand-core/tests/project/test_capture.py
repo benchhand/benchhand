@@ -6,7 +6,7 @@
 
 Each case copies M1.5's lamp project into a fresh repository, opens it, and takes a draft through
 :func:`~benchhand_core.project.drafts.take_draft`. The draft is read back from git: its ref under
-``<P>/drafts/<wt>/``, its parents and its tree."""
+``<P>/drafts/<wtid>/``, its parents and its tree."""
 
 from __future__ import annotations
 
@@ -88,7 +88,7 @@ def _draft_refs(folder: Path, opened: Opened) -> list[str]:
     return [line for line in refs(folder) if line.startswith(prefix)]
 
 
-def test_a_draft_holds_the_source_under_its_worktree_s_name_and_moves_head_to_it(tmp_path: Path) -> None:
+def test_a_draft_holds_the_source_under_its_worktree_s_id_and_moves_head_to_it(tmp_path: Path) -> None:
     folder = _born(tmp_path)
     (folder / "lib").mkdir()
     (folder / "lib" / "helper.py").write_text("y = 2\n")
@@ -107,7 +107,7 @@ def test_a_draft_holds_the_source_under_its_worktree_s_name_and_moves_head_to_it
         "spec.md",
     ]
     assert [line.split()[0].rsplit("/", 1)[0] for line in _draft_refs(folder, opened)] == [
-        f"refs/benchhand/{opened.project_id}/drafts/main"
+        f"refs/benchhand/{opened.project_id}/drafts/{opened.worktree_id}"
     ]
     head = f"refs/benchhand/{opened.project_id}/wt/{opened.worktree_id}/head"
     assert git(folder, "rev-parse", head) == str(draft.id)
@@ -267,7 +267,7 @@ def test_a_project_in_a_subfolder_is_drafted_at_its_path_in_the_worktree(tmp_pat
     ]
 
 
-def test_a_linked_worktree_s_drafts_are_under_its_own_name(tmp_path: Path) -> None:
+def test_a_linked_worktree_s_drafts_are_under_its_own_id(tmp_path: Path) -> None:
     main = _born(tmp_path)
     git(main, "add", "-A")
     git(main, "commit", "-q", "-m", "lamp")
@@ -278,7 +278,7 @@ def test_a_linked_worktree_s_drafts_are_under_its_own_name(tmp_path: Path) -> No
     _drafted(opened)
 
     assert [line.split()[0].rsplit("/", 1)[0] for line in _draft_refs(main, opened)] == [
-        f"refs/benchhand/{opened.project_id}/drafts/side"
+        f"refs/benchhand/{opened.project_id}/drafts/{opened.worktree_id}"
     ]
 
 
