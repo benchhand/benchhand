@@ -16,7 +16,8 @@ features are, and the painted list decides whether it is there and attached.
 - **The title block**: no placeholder, no claim of approval, a scale every view is drawn at, every value in its cell.
 - **Reconciliation [C-21]**: each ``[drawing]`` dimension painted on its own features with its value, its
   dimension line and its two arrows on its extension lines, its basic box when it is basic, and for a diameter or
-  radius a leader that ends with its arrow where the view draws the feature's circle and a shoulder under its value;
+  radius a leader that ends with its arrow where a view draws the feature's circle and sees the feature's own rim at
+  that tip (not another feature's rim on the same circle) and a shoulder under its value;
   each tolerance frame with its characteristic's symbol, its zone and its datums, every compartment stroke for
   stroke, on its feature; each datum indicator on its plane, with its stem to its frame; the centre lines of each
   feature of size; the general texture, its symbol stroke for stroke, the notes, the edges' indication, and the title
@@ -49,7 +50,9 @@ from benchhand_kernel.drawing.layout import (
     along_view,
     centre_lines,
     edge_on,
+    on_own_rim,
     plane_edge,
+    sees_rim,
     symbol,
     tolerance_frame,
 )
@@ -252,16 +255,20 @@ def _leaves(start: Point, view: View, feature: Feature) -> bool:
 
 
 def _leader_reaches(sheet: Sheet, owner: str, feature: Feature) -> bool:
-    """Whether the owner's painted leader ends, under its arrow, where a view along the axis draws the circle."""
+    """Whether the owner's painted leader ends, under its arrow, where a view along the axis draws the feature's own
+    rim at that tip: another feature's rim on the same circle, where the view doesn't see the feature's own, is not
+    it, though the view sees the feature's rim elsewhere on the circle."""
     if not isinstance(feature, AxisFeature):
         return False
     arrows = _owned(sheet.annotations, owner, Polygon, "arrow")
     for view in sheet.views.values():
-        if not along_view(view, feature):
+        if not sees_rim(view, feature):
             continue
         centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
         tip = leader_tip(sheet.annotations, owner, centre, radius, view)
-        if tip is not None and any((arrow.points[0] - tip).length() <= ON_GEOMETRY_MM for arrow in arrows):
+        if tip is None or not on_own_rim(view, feature, tip):
+            continue
+        if any((arrow.points[0] - tip).length() <= ON_GEOMETRY_MM for arrow in arrows):
             return True
     return False
 
