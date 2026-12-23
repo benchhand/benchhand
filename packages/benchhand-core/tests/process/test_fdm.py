@@ -44,7 +44,6 @@ MACHINE_FIELDS: dict[str, Any] = {
 }
 BOX = {"bounds_mm": {"min": [0, 0, 0], "max": [100, 50, 30]}}
 SAMPLED_BOX_WALL = {"status": "sampled", "sampled_min_mm": 2.4, "samples": 500, "coverage": 0.99}
-BASE_ID = "fdm.stub"
 
 
 def machine(**fields: Any) -> FdmMachine:
