@@ -1,0 +1,22 @@
+...@../../classes
+direction: right
+
+"record_staged_build": {
+  class: document
+  label: "staged-build  «document»"
+  shape: sql_table
+  "job_id": "JobId" { constraint: "req" }
+  "completed_at": "Timestamp" { constraint: "req" }
+  "inputs": "sha256 by key" { constraint: "req" }
+  "outputs": "sha256 by key" { constraint: "req" }
+  "binaries": "build_output_path[]" { constraint: "req" }
+  "parts": "version_part by key" { constraint: "req" }
+  "output_bytes": "integer"
+}
+"stub__record_bundle_manifest__version_part": {
+  class: stub
+  label: "version_part\n(record/bundle-manifest)"
+  link: "../bundle-manifest/bundle-manifest.svg"
+}
+
+"record_staged_build"."parts" -> "stub__record_bundle_manifest__version_part": "parts [0..*]" { class: association }

@@ -6,11 +6,9 @@ Provisional: the arguments of sdk.describe, only an empty object (spec 016, FR-0
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `SdkDescription`
 
-![Diagram 1 of sdk/describe, SdkDescription: the table below lists its relationships](describe/01-sdkdescription.svg)
+![Diagram 1 of sdk/describe, SdkDescription: the table below lists its relationships](describe/sdkdescription.svg)
 
 Relationships in diagram 1:
 

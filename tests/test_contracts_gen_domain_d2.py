@@ -254,7 +254,7 @@ def test_a_stub_of_a_class_in_another_diagram_of_the_same_contract_names_only_th
     source = render_diagram(model, plan, diagram)
     for stub in stubs:
         assert plan.home[stub] is not diagram
-        assert f'label: "{model.classes[stub].label}"\n  link: "./{plan.home[stub].number:02d}-' in source
+        assert f'label: "{model.classes[stub].label}"\n  link: "./{plan.home[stub].key}.svg"' in source
 
 
 def test_the_overview_has_documents_and_libraries_and_counts_refs_without_fields() -> None:
@@ -360,7 +360,7 @@ def test_a_caption_names_the_diagram_and_spells_out_its_arrows() -> None:
     model = _model(PERSON, SHOP)
     plan = plan_diagrams(model)
     caption = diagram_caption(model, plan.home["record_shop"])
-    assert caption.title == "record/shop, diagram 1: shop"
+    assert caption.title == "record/shop: shop"
     assert "Types: shop, shelf, item, door" in caption.description
     assert "shop to shelf: composition via stock, 1..*" in caption.description
     contracts = [PERSON, SHOP]

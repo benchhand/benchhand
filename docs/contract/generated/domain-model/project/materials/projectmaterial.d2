@@ -1,0 +1,19 @@
+...@../../classes
+direction: right
+
+"project_materials__ProjectMaterial": {
+  class: owned
+  label: "ProjectMaterial  «type»"
+  shape: sql_table
+  "name": "string" { constraint: "req" }
+  "density_g_cm3": "number" { constraint: "req" }
+  "fdm": "FdmMaterial"
+  "[key]": "object"
+}
+"stub__process_fdm__FdmMaterial": {
+  class: stub
+  label: "FdmMaterial\n(process/fdm)"
+  link: "../../process/fdm/fdmmachine.svg"
+}
+
+"project_materials__ProjectMaterial"."fdm" -> "stub__process_fdm__FdmMaterial": "fdm [0..1]" { class: association }

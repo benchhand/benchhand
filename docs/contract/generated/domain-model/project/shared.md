@@ -6,11 +6,9 @@ Provisional: the definitions the project files share. A definitions-only contrac
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `ProjectRotation`
 
-![Diagram 1 of project/shared, ProjectRotation: the table below lists its relationships](shared/01-projectrotation.svg)
+![Diagram 1 of project/shared, ProjectRotation: the table below lists its relationships](shared/projectrotation.svg)
 
 Diagram 1 has no relationships.
 

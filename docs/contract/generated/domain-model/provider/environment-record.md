@@ -6,11 +6,9 @@ Provisional: the addons record, addons.json, at the root of a built freecad envi
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `environment-record`
 
-![Diagram 1 of provider/environment-record, environment-record: the table below lists its relationships](environment-record/01-environment-record.svg)
+![Diagram 1 of provider/environment-record, environment-record: the table below lists its relationships](environment-record/environment-record.svg)
 
 Relationships in diagram 1:
 

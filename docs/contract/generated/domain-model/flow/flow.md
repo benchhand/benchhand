@@ -6,11 +6,9 @@ Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph
 
 ## Diagrams
 
-31 types in 5 diagrams.
-
 ### 1. `flow`
 
-![Diagram 1 of flow/flow, flow: the table below lists its relationships](flow/01-flow.svg)
+![Diagram 1 of flow/flow, flow: the table below lists its relationships](flow/flow.svg)
 
 Relationships in diagram 1:
 
@@ -42,7 +40,7 @@ Relationships in diagram 1:
 
 ### 2. `GateView`
 
-![Diagram 2 of flow/flow, GateView: the table below lists its relationships](flow/02-gateview.svg)
+![Diagram 2 of flow/flow, GateView: the table below lists its relationships](flow/gateview.svg)
 
 Relationships in diagram 2:
 
@@ -58,7 +56,7 @@ Relationships in diagram 2:
 
 ### 3. `FlowGate`
 
-![Diagram 3 of flow/flow, FlowGate: the table below lists its relationships](flow/03-flowgate.svg)
+![Diagram 3 of flow/flow, FlowGate: the table below lists its relationships](flow/flowgate.svg)
 
 Relationships in diagram 3:
 
@@ -71,7 +69,7 @@ Relationships in diagram 3:
 
 ### 4. `FlowCommitments`
 
-![Diagram 4 of flow/flow, FlowCommitments: the table below lists its relationships](flow/04-flowcommitments.svg)
+![Diagram 4 of flow/flow, FlowCommitments: the table below lists its relationships](flow/flowcommitments.svg)
 
 Relationships in diagram 4:
 
@@ -84,7 +82,7 @@ Relationships in diagram 4:
 
 ### 5. `TransitionRequest`
 
-![Diagram 5 of flow/flow, TransitionRequest: the table below lists its relationships](flow/05-transitionrequest.svg)
+![Diagram 5 of flow/flow, TransitionRequest: the table below lists its relationships](flow/transitionrequest.svg)
 
 Relationships in diagram 5:
 

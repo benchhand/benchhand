@@ -1,0 +1,42 @@
+...@../../classes
+direction: right
+
+"aggregate__common_finding": {
+  class: aggregate
+  label: "finding"
+  "common_finding": {
+    class: document
+    label: "finding  «document»"
+    shape: sql_table
+    "code": "FindingCode" { constraint: "req" }
+    "severity": "enum error|warning|info" { constraint: "req" }
+    "path": "ProjectPath"
+    "argument": "FindingArgument"
+    "pointer": "string"
+    "line": "integer"
+    "column": "integer"
+    "host_path": "string"
+    "message": "string" { constraint: "req" }
+    "action": "string"
+    "subject": "string"
+    "measured": "quantity"
+    "limit": "quantity"
+    "synthetic": "const true"
+    "after_cut": "const true"
+  }
+  "common_finding__FindingArgument": {
+    class: owned
+    label: "FindingArgument  «type»"
+    shape: sql_table
+    "pointer": "string" { constraint: "req" }
+    "schema_path": "string" { constraint: "req" }
+  }
+}
+"stub__common_quantity__quantity": {
+  class: stub
+  label: "quantity\n(common/quantity)"
+  link: "../quantity/quantity.svg"
+}
+
+"aggregate__common_finding"."common_finding"."argument" -> "aggregate__common_finding"."common_finding__FindingArgument": "argument [0..1]" { class: composition }
+"aggregate__common_finding"."common_finding" -> "stub__common_quantity__quantity": "measured, limit [0..1]" { class: association }

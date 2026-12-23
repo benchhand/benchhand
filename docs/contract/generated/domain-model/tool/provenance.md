@@ -6,11 +6,9 @@ Provisional: what a result was made from. A known tool is named by tool, with it
 
 ## Diagrams
 
-4 types in 1 diagrams.
-
 ### 1. `provenance`
 
-![Diagram 1 of tool/provenance, provenance: the table below lists its relationships](provenance/01-provenance.svg)
+![Diagram 1 of tool/provenance, provenance: the table below lists its relationships](provenance/provenance.svg)
 
 Relationships in diagram 1:
 

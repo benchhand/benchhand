@@ -6,11 +6,9 @@ Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the pay
 
 ## Diagrams
 
-10 types in 2 diagrams.
-
 ### 1. `diff`
 
-![Diagram 1 of model/diff, diff: the table below lists its relationships](diff/01-diff.svg)
+![Diagram 1 of model/diff, diff: the table below lists its relationships](diff/diff.svg)
 
 Relationships in diagram 1:
 
@@ -28,7 +26,7 @@ Relationships in diagram 1:
 
 ### 2. `DiffInput`
 
-![Diagram 2 of model/diff, DiffInput: the table below lists its relationships](diff/02-diffinput.svg)
+![Diagram 2 of model/diff, DiffInput: the table below lists its relationships](diff/diffinput.svg)
 
 Relationships in diagram 2:
 

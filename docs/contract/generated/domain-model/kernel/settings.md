@@ -6,11 +6,9 @@ Provisional: the kernel table of the user's and the project's benchhand.toml, wh
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `settings`
 
-![Diagram 1 of kernel/settings, settings: the table below lists its relationships](settings/01-settings.svg)
+![Diagram 1 of kernel/settings, settings: the table below lists its relationships](settings/settings.svg)
 
 Diagram 1 has no relationships.
 

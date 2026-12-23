@@ -29,6 +29,7 @@ from contracts_gen.domain_docs import (
     MODEL_DIR,
     README_PATH,
     STUB_FILE,
+    diagram_captions,
     diagram_sources,
     domain_model_files,
     write_domain_model,
@@ -267,7 +268,7 @@ def test_a_description_already_shown_is_not_repeated_under_the_type() -> None:
 def test_writing_lays_every_diagram_out_beside_its_source(tmp_path: Path) -> None:
     write_domain_model([SHOP, LIBRARY], tmp_path)
     sources = list((tmp_path / MODEL_DIR).rglob("*.d2"))
-    assert {path.name for path in sources} >= {"classes.d2", CLASSES_DARK_FILE, "overview.d2", "01-shop.d2"}
+    assert {path.name for path in sources} >= {"classes.d2", CLASSES_DARK_FILE, "overview.d2", "shop.d2"}
     for source in sources:
         if source.name not in {"classes.d2", CLASSES_DARK_FILE}:
             assert b"<svg" in source.with_suffix(".svg").read_bytes()
@@ -316,3 +317,74 @@ def test_every_rendered_svg_keeps_the_links_of_its_source_and_each_resolves(
             linked += len(hrefs)
     assert linked > 100
     assert 'href="./' in (root / MODEL_DIR / "overview.svg").read_text(encoding="utf-8")
+
+
+def _four_types(name: str) -> dict[str, Any]:
+    """A definition that owns three inline objects, so it fills its own diagram: four types."""
+    inline = {"type": "object", "properties": {"v": {"type": "string"}}}
+    return {"type": "object", "properties": {"a": inline, "b": inline, "c": inline}, "description": name}
+
+
+def _protocol(*names: str) -> list[Contract]:
+    """A contract whose ``$defs`` hold one four-type aggregate for each of ``names``, in that order."""
+    return [_contract("provider/protocol", {"type": "object", "$defs": {n: _four_types(n) for n in names}})]
+
+
+def _written(contracts: list[Contract]) -> dict[str, Any]:
+    """Everything the generator writes that D2 does not lay out: the pages, the sources, and each SVG's caption."""
+    model = build_model(contracts)
+    captions = diagram_captions(model, plan_diagrams(model), contracts)
+    return {
+        **domain_model_files(contracts),
+        **{f"{path.removesuffix('.d2')}.svg": c for path, c in captions.items()},
+    }
+
+
+def _changed(before: dict[str, Any], after: dict[str, Any]) -> set[str]:
+    return {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+
+
+def test_two_branches_that_each_add_a_type_change_disjoint_files_apart_from_the_types_they_add() -> None:
+    """Parallel contract PRs stop conflicting on the generated tree (bhn-b07kc): each changes its own type's files."""
+    base = _written(_protocol("gamma", "omega"))
+    # Both are defined before gamma, so a position number would shift every later diagram.
+    adds_alpha = _changed(base, _written(_protocol("alpha", "gamma", "omega")))
+    adds_beta = _changed(base, _written(_protocol("beta", "gamma", "omega")))
+    assert adds_alpha == {
+        "domain-model/provider/protocol.md",
+        "domain-model/provider/protocol/alpha.d2",
+        "domain-model/provider/protocol/alpha.svg",
+    }
+    assert adds_beta == {
+        "domain-model/provider/protocol.md",
+        "domain-model/provider/protocol/beta.d2",
+        "domain-model/provider/protocol/beta.svg",
+    }
+    assert adds_alpha & adds_beta == {"domain-model/provider/protocol.md"}
+
+
+def test_a_diagram_file_is_named_by_its_first_type_and_not_its_position() -> None:
+    files = domain_model_files(_protocol("alpha", "gamma", "omega"))
+    assert {path for path in diagram_sources(files) if "/provider/protocol/" in path} == {
+        "domain-model/provider/protocol/alpha.d2",
+        "domain-model/provider/protocol/gamma.d2",
+        "domain-model/provider/protocol/omega.d2",
+    }
+
+
+def test_diagrams_that_share_a_first_type_slug_get_distinct_file_names() -> None:
+    files = domain_model_files(_protocol("Dup", "dup"))
+    names = {path for path in diagram_sources(files) if "/provider/protocol/" in path}
+    assert len(names) == 2
+    assert (
+        sum(1 for name in names if re.fullmatch(r"domain-model/provider/protocol/dup-[0-9a-f]{6}\.d2", name))
+        == 2
+    )
+
+
+def test_the_readme_has_no_running_totals_and_is_the_same_whatever_the_types_are() -> None:
+    readme = domain_model_files(_protocol("gamma"))[README_PATH]
+    assert readme == domain_model_files(_protocol("alpha", "gamma", "omega"))[README_PATH]
+    assert "| Contract |\n|---|\n| [`provider/protocol`](provider/protocol.md) |" in readme
+    assert " types of " not in readme
+    assert "| Types |" not in readme

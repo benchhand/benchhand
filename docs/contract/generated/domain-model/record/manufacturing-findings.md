@@ -6,11 +6,9 @@ The lead's dispositions of immutable producer findings. Each names the exact pro
 
 ## Diagrams
 
-3 types in 1 diagrams.
-
 ### 1. `manufacturing-findings`
 
-![Diagram 1 of record/manufacturing-findings, manufacturing-findings: the table below lists its relationships](manufacturing-findings/01-manufacturing-findings.svg)
+![Diagram 1 of record/manufacturing-findings, manufacturing-findings: the table below lists its relationships](manufacturing-findings/manufacturing-findings.svg)
 
 Relationships in diagram 1:
 

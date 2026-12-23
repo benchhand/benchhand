@@ -1,0 +1,53 @@
+...@../../classes
+direction: right
+
+"env_doctor": {
+  class: document
+  label: "doctor  «document»"
+  shape: sql_table
+  "allow_unsupported": "boolean"
+}
+"aggregate__env_doctor__DoctorReport": {
+  class: aggregate
+  label: "DoctorReport"
+  "env_doctor__DoctorReport": {
+    class: owned
+    label: "DoctorReport  «type»"
+    shape: sql_table
+    "status": "DoctorStatus = pass|fail|unknown" { constraint: "req" }
+    "checks": "DoctorCheck[]" { constraint: "req" }
+    "results_unknown": "boolean" { constraint: "req" }
+    "benchhand_version": "string" { constraint: "req" }
+    "elapsed_ms": "integer" { constraint: "req" }
+  }
+  "env_doctor__DoctorCheck": {
+    class: owned
+    label: "DoctorCheck  «type»"
+    shape: sql_table
+    "id": "string" { constraint: "req" }
+    "title": "string" { constraint: "req" }
+    "owner": "string" { constraint: "req" }
+    "required": "boolean" { constraint: "req" }
+    "status": "CheckStatus = pass|warn|fail|skip|unknown" { constraint: "req" }
+    "reason": "string"
+    "fix": "string"
+    "facts": "DoctorFact[]"
+    "warm": "warm-state"
+  }
+  "env_doctor__DoctorFact": {
+    class: owned
+    label: "DoctorFact  «type»"
+    shape: sql_table
+    "name": "string" { constraint: "req" }
+    "value": "string" { constraint: "req" }
+  }
+}
+"stub__provider_warm_state": {
+  class: stub
+  label: "warm-state\n(provider/warm-state)"
+  link: "../../provider/warm-state/warm-state.svg"
+}
+
+"aggregate__env_doctor__DoctorReport"."env_doctor__DoctorCheck"."facts" -> "aggregate__env_doctor__DoctorReport"."env_doctor__DoctorFact": "facts [0..*]" { class: composition }
+"aggregate__env_doctor__DoctorReport"."env_doctor__DoctorCheck"."warm" -> "stub__provider_warm_state": "warm [0..1]" { class: association }
+"aggregate__env_doctor__DoctorReport"."env_doctor__DoctorReport"."checks" -> "aggregate__env_doctor__DoctorReport"."env_doctor__DoctorCheck": "checks [0..*]" { class: composition }

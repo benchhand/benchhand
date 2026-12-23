@@ -6,11 +6,9 @@ Record version 3 contracts. A fact is known (with sources and a basis), unknown 
 
 ## Diagrams
 
-34 types in 3 diagrams.
-
 ### 1. `finding`
 
-![Diagram 1 of record/common, finding: the table below lists its relationships](common/01-finding.svg)
+![Diagram 1 of record/common, finding: the table below lists its relationships](common/finding.svg)
 
 Relationships in diagram 1:
 
@@ -44,7 +42,7 @@ Relationships in diagram 1:
 
 ### 2. `fact`
 
-![Diagram 2 of record/common, fact: the table below lists its relationships](common/02-fact.svg)
+![Diagram 2 of record/common, fact: the table below lists its relationships](common/fact.svg)
 
 Relationships in diagram 2:
 
@@ -86,7 +84,7 @@ Relationships in diagram 2:
 
 ### 3. `obligation_outcome`
 
-![Diagram 3 of record/common, obligation_outcome: the table below lists its relationships](common/03-obligation-outcome.svg)
+![Diagram 3 of record/common, obligation_outcome: the table below lists its relationships](common/obligation-outcome.svg)
 
 Relationships in diagram 3:
 

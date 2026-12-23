@@ -6,11 +6,9 @@ Provisional: what one policy provider adds to the flow (ADR-0014): rule-list fil
 
 ## Diagrams
 
-3 types in 1 diagrams.
-
 ### 1. `contribution`
 
-![Diagram 1 of policy/contribution, contribution: the table below lists its relationships](contribution/01-contribution.svg)
+![Diagram 1 of policy/contribution, contribution: the table below lists its relationships](contribution/contribution.svg)
 
 Relationships in diagram 1:
 

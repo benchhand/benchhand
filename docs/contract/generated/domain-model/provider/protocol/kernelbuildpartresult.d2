@@ -1,0 +1,37 @@
+...@../../classes
+direction: right
+
+"provider_protocol__KernelBuildPartResult": {
+  class: owned
+  label: "KernelBuildPartResult  «type»"
+  shape: sql_table
+  "pn": "string" { constraint: "req" }
+  "status": "enum pass|fail" { constraint: "req" }
+  "error": "string"
+  "seconds": "number"
+}
+"provider_protocol__CadAppUnfoldInput": {
+  class: owned
+  label: "CadAppUnfoldInput  «type»"
+  shape: sql_table
+  "step": "AbsPath" { constraint: "req" }
+  "kFactor": "number" { constraint: "req" }
+  "dxf": "AbsPath" { constraint: "req" }
+  "flatStep": "AbsPath"
+}
+"provider_protocol__PartGeometry": {
+  class: owned
+  label: "PartGeometry  «type»"
+  shape: sql_table
+  "pn": "KernelPartNumber" { constraint: "req" }
+  "step": "KernelFileRef" { constraint: "req" }
+  "glb": "KernelFileRef" { constraint: "req" }
+  "source": "enum built|reused" { constraint: "req" }
+}
+"stub__provider_protocol__KernelFileRef": {
+  class: stub
+  label: "KernelFileRef"
+  link: "./kernelbuildoutput.svg"
+}
+
+"provider_protocol__PartGeometry" -> "stub__provider_protocol__KernelFileRef": "step, glb [1]" { class: composition }

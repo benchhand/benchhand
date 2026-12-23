@@ -6,11 +6,9 @@ Material identity and properties with their conditions. A family profile (PLA+, 
 
 ## Diagrams
 
-5 types in 1 diagrams.
-
 ### 1. `manufacturing-materials`
 
-![Diagram 1 of record/manufacturing-materials, manufacturing-materials: the table below lists its relationships](manufacturing-materials/01-manufacturing-materials.svg)
+![Diagram 1 of record/manufacturing-materials, manufacturing-materials: the table below lists its relationships](manufacturing-materials/manufacturing-materials.svg)
 
 Relationships in diagram 1:
 

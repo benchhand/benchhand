@@ -1,0 +1,91 @@
+...@../../classes
+direction: right
+
+"aggregate__record_product__flow": {
+  class: aggregate
+  label: "product.flow"
+  "record_product__frozen": {
+    class: owned
+    label: "frozen  «type»"
+    shape: sql_table
+    "version": "version" { constraint: "req" }
+    "manifest_sha256": "sha256" { constraint: "req" }
+    "decision": "decision" { constraint: "req" }
+    "evidence_sha256": "sha256"
+  }
+  "record_product__commitment": {
+    class: owned
+    label: "commitment  «type»"
+    shape: sql_table
+    "kind": "commitment_kind = brief|approach|freeze|issue" { constraint: "req" }
+    "version": "version" { constraint: "req" }
+    "decision": "decision" { constraint: "req" }
+    "basis": "basis_item[1..*]" { constraint: "req" }
+    "migrated_from": "decision"
+    "invalidations": "invalidation[1..*]"
+  }
+  "record_product__basis_item": {
+    class: owned
+    label: "basis_item  «type»"
+    shape: sql_table
+    "item": "basis_item_name" { constraint: "req" }
+    "sha256": "sha256" { constraint: "req" }
+  }
+  "record_product__invalidation": {
+    class: owned
+    label: "invalidation  «type»"
+    shape: sql_table
+    "observed_on": "version" { constraint: "req" }
+    "changed": "basis_item_name[1..*]" { constraint: "req" }
+  }
+  "record_product__flow": {
+    class: owned
+    label: "product.flow  «type»"
+    shape: sql_table
+    "stage": "stage" { constraint: "req" }
+    "recheck_from": "stage" { constraint: "req" }
+    "frozen": "frozen"
+    "change": "change"
+    "profile": "profile"
+    "definition": "flow_definition"
+    "commitments": "commitment[1..*]"
+    "make_and_test": "boolean"
+    "release_purpose": "release_purpose"
+  }
+  "record_product__change": {
+    class: owned
+    label: "change  «type»"
+    shape: sql_table
+    "decision": "decision" { constraint: "req" }
+    "baseline_version": "version" { constraint: "req" }
+    "affected_parts": "pn[1..*]" { constraint: "req" }
+  }
+  "record_product__flow_definition": {
+    class: owned
+    label: "flow_definition  «type»"
+    shape: sql_table
+    "id": "flow_profile_id" { constraint: "req" }
+    "revision": "integer" { constraint: "req" }
+  }
+  "record_product__release_purpose": {
+    class: owned
+    label: "release_purpose  «type»"
+    shape: sql_table
+    "revision": "revision" { constraint: "req" }
+    "claims_trial_evidence": "boolean" { constraint: "req" }
+  }
+}
+"stub__record_product__profile": {
+  class: stub
+  label: "profile"
+  link: "./profile.svg"
+}
+
+"aggregate__record_product__flow"."record_product__commitment"."basis" -> "aggregate__record_product__flow"."record_product__basis_item": "basis [1..*]" { class: composition }
+"aggregate__record_product__flow"."record_product__commitment"."invalidations" -> "aggregate__record_product__flow"."record_product__invalidation": "invalidations [0..*]" { class: composition }
+"aggregate__record_product__flow"."record_product__flow"."frozen" -> "aggregate__record_product__flow"."record_product__frozen": "frozen [0..1]" { class: composition }
+"aggregate__record_product__flow"."record_product__flow"."change" -> "aggregate__record_product__flow"."record_product__change": "change [0..1]" { class: composition }
+"aggregate__record_product__flow"."record_product__flow"."profile" -> "stub__record_product__profile": "profile [0..1]" { class: composition }
+"aggregate__record_product__flow"."record_product__flow"."definition" -> "aggregate__record_product__flow"."record_product__flow_definition": "definition [0..1]" { class: composition }
+"aggregate__record_product__flow"."record_product__flow"."commitments" -> "aggregate__record_product__flow"."record_product__commitment": "commitments [0..*]" { class: composition }
+"aggregate__record_product__flow"."record_product__flow"."release_purpose" -> "aggregate__record_product__flow"."record_product__release_purpose": "release_purpose [0..1]" { class: composition }

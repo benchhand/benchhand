@@ -6,11 +6,9 @@ Provisional: the arguments of model.export (spec 016, FR-030 to FR-033, FR-065).
 
 ## Diagrams
 
-5 types in 1 diagrams.
-
 ### 1. `export`
 
-![Diagram 1 of model/export, export: the table below lists its relationships](export/01-export.svg)
+![Diagram 1 of model/export, export: the table below lists its relationships](export/export.svg)
 
 Relationships in diagram 1:
 

@@ -6,11 +6,9 @@ Provisional: a seal intent, .benchhand/staging/\<job-id>/seal.json. A seal write
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `seal-intent`
 
-![Diagram 1 of record/seal-intent, seal-intent: the table below lists its relationships](seal-intent/01-seal-intent.svg)
+![Diagram 1 of record/seal-intent, seal-intent: the table below lists its relationships](seal-intent/seal-intent.svg)
 
 Relationships in diagram 1:
 

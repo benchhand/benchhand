@@ -1,0 +1,23 @@
+...@../../classes
+direction: right
+
+"env_freecad_probe": {
+  class: document
+  label: "freecad-probe  «document»"
+  shape: sql_table
+  "verdict": "FreecadProbeVerdict = supported|deprecated|unsupported|unkn…" { constraint: "req" }
+  "executable": "string" { constraint: "req" }
+  "found_via": "FreecadLookupSource = environment|managed|path|macos-app|ap…" { constraint: "req" }
+  "version": "FreecadVersionNumber"
+  "version_status": "FreecadListedStatus = supported|deprecated|unlisted" { constraint: "req" }
+  "modules": "boolean by key"
+  "facts": "DoctorFact[]" { constraint: "req" }
+  "fix": "string"
+}
+"stub__env_doctor__DoctorFact": {
+  class: stub
+  label: "DoctorFact\n(env/doctor)"
+  link: "../doctor/doctor.svg"
+}
+
+"env_freecad_probe"."facts" -> "stub__env_doctor__DoctorFact": "facts [0..*]" { class: association }

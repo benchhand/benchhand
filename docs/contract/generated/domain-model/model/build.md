@@ -6,11 +6,9 @@ Provisional: the arguments of model.build, which builds the record into a staged
 
 ## Diagrams
 
-4 types in 1 diagrams.
-
 ### 1. `build`
 
-![Diagram 1 of model/build, build: the table below lists its relationships](build/01-build.svg)
+![Diagram 1 of model/build, build: the table below lists its relationships](build/build.svg)
 
 Relationships in diagram 1:
 

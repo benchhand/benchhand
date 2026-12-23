@@ -6,11 +6,9 @@ Provisional: the rules bundle of one rule list, compiled by the pinned cel-go to
 
 ## Diagrams
 
-5 types in 2 diagrams.
-
 ### 1. `bundle`
 
-![Diagram 1 of cel/bundle, bundle: the table below lists its relationships](bundle/01-bundle.svg)
+![Diagram 1 of cel/bundle, bundle: the table below lists its relationships](bundle/bundle.svg)
 
 Relationships in diagram 1:
 
@@ -23,7 +21,7 @@ Relationships in diagram 1:
 
 ### 2. `RuleListCompile`
 
-![Diagram 2 of cel/bundle, RuleListCompile: the table below lists its relationships](bundle/02-rulelistcompile.svg)
+![Diagram 2 of cel/bundle, RuleListCompile: the table below lists its relationships](bundle/rulelistcompile.svg)
 
 Diagram 2 has no relationships.
 

@@ -6,11 +6,9 @@ Provisional: the arguments of record.write_decision (spec 012, FR-005, FR-013 an
 
 ## Diagrams
 
-3 types in 1 diagrams.
-
 ### 1. `write-decision`
 
-![Diagram 1 of record/write-decision, write-decision: the table below lists its relationships](write-decision/01-write-decision.svg)
+![Diagram 1 of record/write-decision, write-decision: the table below lists its relationships](write-decision/write-decision.svg)
 
 Relationships in diagram 1:
 

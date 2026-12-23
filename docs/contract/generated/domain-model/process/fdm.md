@@ -6,11 +6,9 @@ Provisional: the FDM process plugin's machine, material sub-table and part hints
 
 ## Diagrams
 
-6 types in 1 diagrams.
-
 ### 1. `FdmMachine`
 
-![Diagram 1 of process/fdm, FdmMachine: the table below lists its relationships](fdm/01-fdmmachine.svg)
+![Diagram 1 of process/fdm, FdmMachine: the table below lists its relationships](fdm/fdmmachine.svg)
 
 Relationships in diagram 1:
 

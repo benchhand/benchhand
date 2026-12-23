@@ -6,11 +6,9 @@ Provisional: the arguments of project.open, which opens the session's project an
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `project-open`
 
-![Diagram 1 of server/project-open, project-open: the table below lists its relationships](project-open/01-project-open.svg)
+![Diagram 1 of server/project-open, project-open: the table below lists its relationships](project-open/project-open.svg)
 
 Diagram 1 has no relationships.
 

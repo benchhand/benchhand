@@ -6,11 +6,9 @@ Provisional: one rule-list file, flow/\<name>.celpolicy, in the restricted cel-p
 
 ## Diagrams
 
-5 types in 1 diagrams.
-
 ### 1. `rules`
 
-![Diagram 1 of flow/rules, rules: the table below lists its relationships](rules/01-rules.svg)
+![Diagram 1 of flow/rules, rules: the table below lists its relationships](rules/rules.svg)
 
 Relationships in diagram 1:
 
