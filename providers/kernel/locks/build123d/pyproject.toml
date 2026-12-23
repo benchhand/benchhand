@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The resolution of kernel-build123d's environment: CPython 3.12, build123d on OCP 8.0 with bd_warehouse and
-# bd_materials (CAD D-10, FR-009), and benchhand-kernel with the workspace packages it needs. `task kernel-lock`
+# bd_materials (CAD D-10, FR-009), python-fcl and pin (design-v8.7 §6 Motion sweeps, M3.19), and benchhand-kernel with the workspace packages it needs. `task kernel-lock`
 # exports it to ../../manifests/locks/kernel-build123d.txt, the manifest's lock, without the workspace packages, which
 # `task kernel-env` adds as wheels built from this checkout (README.md, Locks).
 [project]
@@ -12,10 +12,12 @@ version = "0.0.0"
 requires-python = "==3.12.*"
 dependencies = [
   "benchhand-kernel",
-  "build123d==0.13.0",
+  "build123d==0.14.0",
   "cadquery-ocp-novtk==8.0.1.1.0",
   "bd_warehouse==0.4.0",
   "bd_materials==0.2.6",
+  "python-fcl==0.7.0.11",
+  "pin==4.1.0",
 ]
 
 [dependency-groups]
@@ -24,6 +26,9 @@ test = ["pytest==9.2.0", "benchhand-core"]
 
 [tool.uv]
 package = false
+# bd_warehouse 0.4.0, its latest release, caps build123d below 0.14, and its main branch already allows 0.14. The
+# override lets the lock take build123d 0.14 [C-26]; the kernel suite's bd_warehouse test guards that it still loads.
+override-dependencies = ["build123d==0.14.0"]
 
 [tool.uv.sources]
 benchhand-kernel = { path = "../..", editable = false }

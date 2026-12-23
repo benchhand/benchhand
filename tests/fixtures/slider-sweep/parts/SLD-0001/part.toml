@@ -1,0 +1,5 @@
+title = "Rail"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"

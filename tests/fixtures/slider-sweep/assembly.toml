@@ -1,0 +1,22 @@
+# slider-sweep (design-v8.7 §14, M3.19 [C-57]): a carriage on a prismatic joint along a rail, and an end stop
+# that the carriage meets after 20.0 mm of travel. The slide is placed whole by each occurrence's `at`.
+[occurrence.rail]
+pn = "SLD-0001"
+at = [10, -20, 5]
+
+[occurrence.carriage]
+pn = "SLD-0002"
+at = [10, -20, 5]
+
+[occurrence.end-stop]
+pn = "SLD-0003"
+at = [10, -20, 5]
+
+[joint.j-001]
+type = "prismatic"
+parent = "rail"
+child = "carriage"
+axis = [1, 0, 0]
+origin = [0, 0, 0]
+nominal = 0
+range = [-20, 30]

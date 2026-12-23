@@ -68,7 +68,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import measure, step
+from benchhand_kernel import collision, measure, step
 
 MAX_INPUT_BYTES = 1 << 30
 """The most a provider reads of one input file, 1 GiB (FR-070)."""
@@ -328,32 +328,53 @@ def _row(one: str, other: str, components: Sequence[measure.Component]) -> dict[
     }
 
 
-def op_interference(request: KernelInterferenceInput, work: Path) -> Outcome:
-    parts = Parts(request.geometry, work)
-    leaves = {each.occurrence: each for each in request.occurrences}
-    if len(leaves) != len(request.occurrences):
-        raise Refusal(QUERY_INVALID, "the occurrences name an occurrence twice")
-    shapes: dict[str, Any] = {}
+class _Scene:
+    """The occurrences of an interference request, each placed once, and the collision model that orders their pairs
+    nearest first (design-v8.7 §6, C-02). The order never decides a result: every pair gets the exact Boolean, unless
+    its bounds are apart (``measure.overlap_components``)."""
 
-    def where(name: str) -> Any:
-        if name not in shapes:
-            leaf = leaves[name]
+    def __init__(self, request: KernelInterferenceInput, work: Path) -> None:
+        self.parts = Parts(request.geometry, work)
+        self.leaves = {each.occurrence: each for each in request.occurrences}
+        if len(self.leaves) != len(request.occurrences):
+            raise Refusal(QUERY_INVALID, "the occurrences name an occurrence twice")
+        self._shapes: dict[str, Any] = {}
+        self._model = collision.CollisionModel(self.parts.shape)
+
+    def shape(self, name: str) -> Any:
+        if name not in self._shapes:
+            leaf = self.leaves[name]
             try:
-                shapes[name] = measure.placed(parts.shape(leaf.pn), leaf.placement)
+                self._shapes[name] = measure.placed(self.parts.shape(leaf.pn), leaf.placement)
             except ValueError as failure:
                 raise Refusal(QUERY_INVALID, f"the placement of {name}: {failure}") from None
-        return shapes[name]
+        return self._shapes[name]
 
-    rows = []
-    for one, other in _pairs(request, list(leaves)):
-        components = measure.overlap_components(where(one), where(other))
+    def apart(self, pair: tuple[str, str]) -> float:
+        """The mesh distance of the pair, which orders it and clears nothing."""
+        for name in pair:
+            self.shape(name)  # a placement OCCT refuses is refused here first, by name
+        one, other = (self.leaves[name] for name in pair)
+        return self._model.mesh_distance((one.pn, one.placement), (other.pn, other.placement))
+
+    def components(self, pair: tuple[str, str]) -> list[measure.Component]:
+        one, other = pair
+        components = measure.overlap_components(self.shape(one), self.shape(other))
         if len(components) > MAX_COMPONENTS:
             raise Refusal(
                 QUERY_INVALID,
                 f"{one} and {other} overlap in {len(components)} components, more than the {MAX_COMPONENTS} a pair lists",
             )
-        if components or request.pairs is not None:
-            rows.append(_row(one, other, components))
+        return components
+
+
+def op_interference(request: KernelInterferenceInput, work: Path) -> Outcome:
+    """Each pair's overlap components, checked nearest first by the collision model and listed in the request's
+    order, so the result is the same with FCL as without it."""
+    scene = _Scene(request, work)
+    pairs = _pairs(request, list(scene.leaves))
+    found = {pair: scene.components(pair) for pair in collision.nearest_first(pairs, scene.apart)}
+    rows = [_row(*pair, found[pair]) for pair in pairs if found[pair] or request.pairs is not None]
     if len(rows) > MAX_PAIRS:
         raise Refusal(QUERY_INVALID, f"{len(rows)} pairs overlap, more than the {MAX_PAIRS} a result lists")
     return Outcome({"pairs": rows})

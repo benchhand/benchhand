@@ -1,0 +1,6 @@
+[project]
+title = "Slider sweep"
+units = "mm"
+
+[build]
+kernel = "build123d"

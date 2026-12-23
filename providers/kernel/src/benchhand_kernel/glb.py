@@ -248,9 +248,16 @@ def _to_gltf(point: Any) -> tuple[float, float, float]:
     return (point.X() / 1000.0 + 0.0, point.Z() / 1000.0 + 0.0, -point.Y() / 1000.0 + 0.0)
 
 
-def face_triangles(face: Any) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int]]]:
-    """The vertices of ``face``'s triangulation in glTF space, and its triangles wound outward. ``MeshError`` for a
-    face with none."""
+def _to_mm(point: Any) -> tuple[float, float, float]:
+    """A point in mm, in the part's own frame."""
+    return (point.X(), point.Y(), point.Z())
+
+
+def face_triangles(
+    face: Any, *, in_mm: bool = False
+) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int]]]:
+    """The vertices of ``face``'s triangulation in glTF space, or in mm in the part's frame with ``in_mm``, and its
+    triangles wound outward. ``MeshError`` for a face with none."""
     from OCP.BRep import BRep_Tool  # noqa: PLC0415
     from OCP.TopAbs import TopAbs_REVERSED  # noqa: PLC0415
     from OCP.TopLoc import TopLoc_Location  # noqa: PLC0415
@@ -260,9 +267,8 @@ def face_triangles(face: Any) -> tuple[list[tuple[float, float, float]], list[tu
     if triangulation is None or triangulation.NbTriangles() < 1:
         raise MeshError("a face has no triangle")
     trsf = location.Transformation()
-    points = [
-        _to_gltf(triangulation.Node(i).Transformed(trsf)) for i in range(1, triangulation.NbNodes() + 1)
-    ]
+    convert = _to_mm if in_mm else _to_gltf
+    points = [convert(triangulation.Node(i).Transformed(trsf)) for i in range(1, triangulation.NbNodes() + 1)]
     reversed_face = face.Orientation() == TopAbs_REVERSED
     triangles = []
     for number in range(1, triangulation.NbTriangles() + 1):

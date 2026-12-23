@@ -154,6 +154,8 @@ exclude = [
   "packages/benchhand-contracts/src/benchhand_contracts/models",
   # The lamp fixtures' geometry scripts import the kernel's cadquery (see [tool.ruff] extend-exclude).
   "tests/fixtures/lamp-*/parts/*/model.py",
+  # The sweep fixtures' geometry scripts import build123d, which only the kernel's environment holds.
+  "tests/fixtures/*-sweep*/parts/*/model.py",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/anchors, tools/catalogue, tools/specs, tools/replay,
 # tools/release, tools/chain_run, tools/storage_run, tools/jobs_smoke, tools/cel_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins and tools/kernel_env are imported by their tests through pytest's pythonpath, not installed.
