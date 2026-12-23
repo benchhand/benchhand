@@ -52,6 +52,8 @@ I_JSON_RULE = "i-json"
 QUOTE_MAX_CHARS: int = RecordSettings.model_fields["quote_max_chars"].default
 """The most characters of a violation's ``quote``: the contract default of ``record.quote_max_chars``, since this
 package reads no settings."""
+UNEXPECTED_MAX_KEYS = 3
+"""The most keys a violation's ``unexpected`` names."""
 
 
 class ContractViolation(ValueError):
@@ -76,6 +78,9 @@ class ContractViolation(ValueError):
         self.quote: str | None = None
         """The rejected value, by :func:`quoted`: a scalar as JSON text cut to ``QUOTE_MAX_CHARS``; None for an
         object, an array, or a value no schema keyword judged. ``violations`` sets it."""
+        self.unexpected: tuple[str, ...] = ()
+        """For an ``additionalProperties`` violation, the keys the object holds and the schema doesn't declare, each
+        as JSON text cut by :func:`quoted`, at most ``UNEXPECTED_MAX_KEYS`` of them. ``violations`` sets it."""
 
 
 class UnknownSchemaError(LookupError):
@@ -766,6 +771,7 @@ def _violation(schema_id: str, error: ValidationError, catalog: _Catalog) -> Con
         message=error.message,
         missing=_missing_property(error),
     )
+    violation.unexpected = _unexpected_keys(error)
     # A key is named by the pointer, so it isn't quoted as well.
     if not names_a_key:
         violation.quote = quoted(error.instance)
@@ -807,6 +813,42 @@ def _judges_a_key(error: ValidationError) -> bool:
         else:
             names_next = element in _USER_NAMED
     return False
+
+
+def _matches(pattern: str, key: str) -> bool:
+    try:
+        return re.search(pattern, key) is not None
+    except re.error:
+        return False
+
+
+def _unexpected_keys(error: ValidationError) -> tuple[str, ...]:
+    """The keys of the object that ``error``'s ``additionalProperties`` refuses, by the schema's own
+    ``properties`` and ``patternProperties``, each quoted and the count bounded. A key that isn't I-JSON is left
+    out, as the pointer leaves it out."""
+    schema, instance = error.schema, error.instance
+    if (
+        error.validator != "additionalProperties"
+        or not isinstance(schema, dict)
+        or not isinstance(instance, dict)
+    ):
+        return ()
+    declared = schema.get("properties")
+    patterns = schema.get("patternProperties")
+    names: list[str] = []
+    for key in instance:
+        if type(key) is not str or _SURROGATE.search(key):
+            continue
+        if isinstance(declared, dict) and key in declared:
+            continue
+        if isinstance(patterns, dict) and any(_matches(pattern, key) for pattern in patterns):
+            continue
+        text = quoted(key)
+        if text is not None:
+            names.append(text)
+        if len(names) == UNEXPECTED_MAX_KEYS:
+            break
+    return tuple(names)
 
 
 def _missing_property(error: ValidationError) -> str | None:

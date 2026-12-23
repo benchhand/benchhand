@@ -4139,6 +4139,17 @@ REFUSED_NOT_SENT = {  # the definitions the host never receives, with how many i
     "CadAppDocumentProperties": 3,
     "CadAppDocumentObject": 3,
     "CadAppDocumentExportOutput": 3,
+    "SolverMeshInput": 3,
+    "SolverGroupRequest": 3,
+    "SolverMeshOutput": 3,
+    "SolverGroupCount": 3,
+    "SolverGroupMap": 3,
+    "SolverGroup": 3,
+    "SolverDensityInput": 3,
+    "SolverElasticMaterial": 3,
+    "SolverDensityCase": 3,
+    "SolverDensityLoad": 3,
+    "SolverDensityOutput": 6,
 }
 
 
