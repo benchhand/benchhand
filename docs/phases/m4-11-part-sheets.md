@@ -26,7 +26,10 @@ Bead bhn-hdcaj.11. Design-v8.7 §10 (Part sheets) and §14 (M4.11). ADR-0029, as
   - `serve`: the operation.
 - **The provider** serves `draw_sheet` on kernel-build123d only. kernel-cadquery answers it `unknown`, as for any operation it doesn't serve.
 - **`tests/fixtures/bracket-sheet`**: the spike's study L-bracket as a project. BRK-0001 is modelled in build123d and BRK-0002 in CadQuery. Each part has a `drawing_features` hook, the spike's `drawing` block in TOML and `process = "fdm"`. `benchhand.toml [drawing]` holds the spike's `product.yaml` blocks. BRK-0002's CadQuery build is committed as `providers/kernel/tests/fixtures/bracket-sheet-cq/` (STEP and `features.json`), because no environment holds both kernels.
-- **The title block** reads DRAFT, NOT APPROVED, creator `benchhand` and a blank legal owner. The revision and date come from the request: the version name and the version commit's date. Any other status, approver, date or legal owner gives `title.unbacked`, and so does an approval word in another field. "NOT APPROVED" never counts as such a word [C-59].
+- **The title block**:
+  - fixed fields: status DRAFT, approval person NOT APPROVED, creator `benchhand`, legal owner blank;
+  - from the request: the revision (the version name) and the date (the version commit's date);
+  - `title.unbacked` for any other status, approver, date or legal owner, and for an approval word in another field. The approval-word rule skips the phrase "NOT APPROVED" [C-59].
 - **Codes**: 26 new finding codes, registered in `benchhand_core.codes` as kernel codes that the core doesn't emit.
 
 ## Verification
