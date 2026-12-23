@@ -9,9 +9,9 @@ that breaks its contract gives a ``record.schema`` finding at the load case. The
 ``contracts/solver/`` and the two hook methods of the topology handoff in ``contracts/provider/`` are judged
 against their published schemas, each rule that joins fields with one refusal.
 
-Not here: the expansion of ``fea.*`` to expected pairs, ``requirement.unit_mismatch`` and the patch bump of a
-load case change. Their producers (M3.2 and M3.5's check registry and expected set, M2.7's requirement
-bindings, M2.6's suggester) aren't built yet."""
+Not here: the expansion of ``fea.*`` to expected pairs (``checks/test_expected.py``), ``requirement.unit_mismatch``
+and the unique load-case ids (``project/checks/test_save_checks.py``) and the patch bump of a load case change
+(``project/test_suggest.py``), which are the tests of the checks that produce them."""
 
 from __future__ import annotations
 

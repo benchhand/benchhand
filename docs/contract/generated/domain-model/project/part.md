@@ -21,7 +21,7 @@ Relationships in diagram 1:
 | PartHints | association via `fdm` | FdmHints (process/fdm) | 0..1 |
 | part | composition via `hints` | PartHints | 0..1 |
 | LoadCase | composition via `forces` | LoadCaseForce | 1..64 |
-| part | composition via `load_case` | LoadCase | 0..* |
+| part | composition via `load_case` | LoadCase | 0..64 |
 
 Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md).
 
@@ -51,7 +51,7 @@ Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md).
 | `parameters` | `PartParameter by key` | no | The build parameters, by the name the model reads; TOML is authoritative (design-v8.3 §2) |
 | `inputs` | `PartInputName by key` | no | The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml |
 | `hints` | `PartHints` | no |  |
-| `load_case` | `LoadCase[]` | no | The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis) |
+| `load_case` | `LoadCase[0..64]` | no | The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis). At most 64: each is a solve, and each gives two expected pairs |
 
 ### `PartSourcing`
 

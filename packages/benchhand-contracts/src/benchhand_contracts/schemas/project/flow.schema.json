@@ -103,7 +103,7 @@
       "pattern": "^[a-z][a-z0-9_]*$"
     },
     "FlowFileMilestone": {
-      "description": "A milestone's checks",
+      "description": "A milestone's checks. At most 256 entries: the expected set reads the list for every check it plans",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -112,6 +112,7 @@
       "properties": {
         "checks": {
           "type": "array",
+          "maxItems": 256,
           "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/FlowCheckId"

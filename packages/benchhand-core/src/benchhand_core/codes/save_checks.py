@@ -21,6 +21,7 @@ CODES: Mapping[str, str] = {
     "parameters.unrepresentable": "a parameter's value, min or max is a number that no float holds, so its range isn't checked",
     "part.designation_ineligible": "a bought part's designation names no commodity item: no part standard, a feature standard alone, a size that doesn't fit, or no length",
     "part.input_unknown": "a part binds a model parameter to an input that benchhand.toml's [build.inputs] doesn't hold",
+    "part.load_case_duplicate": "a part holds two [[load_case]] tables with the same id, so the subject <PN>/<id> of their checks is ambiguous",
     "part.material_unknown": "a part names a material that materials.toml doesn't hold",
     "part.sourcing_missing": "a bought part has no manufacturer with an mpn and no eligible designation, and states no sourcing",
     "part.sourcing_unresolved": "a bought part states that it isn't orderable yet, or is ordered to a drawing that it lacks",

@@ -9,9 +9,12 @@ check expected when its list is empty, absent or short."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from benchhand_contracts.models.project.assembly_schema import ProjectJointType
-from benchhand_contracts.models.project.part_schema import PartFile
+from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, names
+from benchhand_core.project.load import PART, judge
 from checks_support import EXAMPLE_BUILD, build_list, fdm_registry, flow, lamp_flow, lamp_record
 from pydantic import ConfigDict
 
@@ -160,19 +163,81 @@ class LaterPart(PartFile):
     model_config = ConfigDict(extra="allow")
 
 
-# One load case in the part contract's form, as tests/fixtures/fea-beam has it.
-TILT = {"id": "tilt", "fixed": ["base"], "forces": [{"feature": "head", "n": [0.0, 0.0, -10.0]}]}
+BEAM_ROOT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "fea-beam"
+SIDE = '\n[[load_case]]\nid = "side"\nfixed = ["fixed_end"]\nforces = [{ feature = "load_end", n = [0.0, 5.0, 0.0] }]\n'
 
 
-def test_a_made_part_with_load_cases_or_a_drawing_table_makes_fea_and_drawing_sheet_applicable() -> None:
+def beam_record(extra: str = "", supply: PartSupply = PartSupply.make) -> Record:
+    """fea-beam's one part through the production loader, with ``extra`` TOML added to its ``part.toml``, supplied as
+    ``supply`` (set after loading: a bought part needs fields the beam doesn't have)."""
+    text = (BEAM_ROOT / "parts/BEAM-0001/part.toml").read_text(encoding="utf-8") + extra
+    loaded = judge("parts/BEAM-0001/part.toml", text, PART)
+    assert loaded.model is not None, loaded.findings
+    return Record({"BEAM-0001": loaded.model.model_copy(update={"supply": supply})}, None)
+
+
+def fea(expected: ExpectedSet) -> list[tuple[str, str]]:
+    return [pair.key for pair in expected.pairs if pair.check.startswith("fea.")]
+
+
+def test_the_fea_beam_fixture_s_load_case_makes_strength_and_stiffness_expected_on_it() -> None:
+    """The record's field name is read with getattr, so a rename in the contract would silently drop these pairs."""
+    record = beam_record()
+    assert [each.id for each in record.parts["BEAM-0001"].load_case or []] == ["tip"]
+
+    expected = expected_set(CheckRegistry(), record, build_list())
+
+    assert fea(expected) == [("fea.strength", "BEAM-0001/tip"), ("fea.stiffness", "BEAM-0001/tip")]
+    assert [(pair.gap, pair.excluded) for pair in expected.pairs if pair.check.startswith("fea.")] == [
+        ("not_built", True),
+        ("not_built", True),
+    ]
+
+
+def test_a_part_with_two_load_cases_expands_to_four_expected_pairs() -> None:
+    expected = expected_set(CheckRegistry(), beam_record(SIDE), build_list("fea.*"))
+
+    assert fea(expected) == [
+        ("fea.strength", "BEAM-0001/tip"),
+        ("fea.strength", "BEAM-0001/side"),
+        ("fea.stiffness", "BEAM-0001/tip"),
+        ("fea.stiffness", "BEAM-0001/side"),
+    ]
+    assert not any(pair.excluded for pair in expected.pairs if pair.check.startswith("fea."))
+
+
+def test_a_load_case_id_a_part_repeats_is_one_ambiguous_pair_per_check_beside_the_distinct_case() -> None:
+    """``tip`` twice and ``side`` once: the shared ``BEAM-0001/tip`` can't be told apart, so it takes no result."""
+    twice = SIDE.replace('"side"', '"tip"').replace("5.0", "-7.0")
+    expected = expected_set(CheckRegistry(), beam_record(SIDE + twice), build_list("fea.*"))
+
+    assert [(pair.key, pair.gap) for pair in expected.pairs if pair.check.startswith("fea.")] == [
+        (("fea.strength", "BEAM-0001/tip"), "ambiguous"),
+        (("fea.strength", "BEAM-0001/side"), "not_built"),
+        (("fea.stiffness", "BEAM-0001/tip"), "ambiguous"),
+        (("fea.stiffness", "BEAM-0001/side"), "not_built"),
+    ]
+
+
+def test_a_part_the_build_doesn_t_make_expects_no_fea_pair_for_its_load_case() -> None:
+    expected = expected_set(CheckRegistry(), beam_record(supply=PartSupply.buy), build_list())
+
+    assert fea(expected) == []
+
+
+def test_a_list_naming_fea_on_a_record_with_no_load_case_expects_each_once_on_the_project() -> None:
     lamp = lamp_record()
-    head = LaterPart.model_validate(
-        {**lamp.parts["LMP-0004"].model_dump(by_alias=True, exclude_none=True), "load_case": [TILT]}
-    )
-    loaded = Record({**lamp.parts, "LMP-0004": head}, lamp.assembly)
-    found = keys(expected_set(fdm_registry(), loaded, build_list()))
-    assert {("fea.strength", "project"), ("fea.stiffness", "project")} <= set(found)
-    assert ("drawing.sheet", "project") not in found
+
+    expected = expected_set(fdm_registry(), lamp, build_list("fea.*"))
+
+    assert [(pair.key, pair.gap) for pair in expected.pairs if pair.check.startswith("fea.")] == [
+        (("fea.strength", "project"), "not_built"),
+        (("fea.stiffness", "project"), "not_built"),
+    ]
+
+
+def test_a_made_part_with_a_drawing_table_makes_drawing_sheet_applicable_and_no_fea_pair() -> None:
+    lamp = lamp_record()
     drawn = LaterPart.model_validate(
         {**lamp.parts["LMP-0001"].model_dump(by_alias=True, exclude_none=True), "drawing": {"type": "part"}}
     )
@@ -180,7 +245,7 @@ def test_a_made_part_with_load_cases_or_a_drawing_table_makes_fea_and_drawing_sh
         expected_set(fdm_registry(), Record({**lamp.parts, "LMP-0001": drawn}, lamp.assembly), build_list())
     )
     assert ("drawing.sheet", "project") in found
-    assert ("fea.strength", "project") not in found
+    assert [key for key in found if key[0].startswith("fea.")] == []
 
 
 def test_a_family_wildcard_names_its_process_checks_and_never_a_bare_id() -> None:

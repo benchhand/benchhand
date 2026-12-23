@@ -28,7 +28,7 @@ direction: right
     "parameters": "PartParameter by key"
     "inputs": "PartInputName by key"
     "hints": "PartHints"
-    "load_case": "LoadCase[]"
+    "load_case": "LoadCase[0..64]"
   }
   "project_part__PartSourcing": {
     class: owned
@@ -100,4 +100,4 @@ direction: right
 "aggregate__project_part"."project_part__PartHints"."fdm" -> "stub__process_fdm__FdmHints": "fdm [0..1]" { class: association }
 "aggregate__project_part"."project_part"."hints" -> "aggregate__project_part"."project_part__PartHints": "hints [0..1]" { class: composition }
 "aggregate__project_part"."project_part__LoadCase"."forces" -> "aggregate__project_part"."project_part__LoadCaseForce": "forces [1..64]" { class: composition }
-"aggregate__project_part"."project_part"."load_case" -> "aggregate__project_part"."project_part__LoadCase": "load_case [0..*]" { class: composition }
+"aggregate__project_part"."project_part"."load_case" -> "aggregate__project_part"."project_part__LoadCase": "load_case [0..64]" { class: composition }

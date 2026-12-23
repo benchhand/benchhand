@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The ``schema`` save check: every project file against its contract, and the rules of a file's own values that a
-contract can't state (design-v8.7 §2, Range check [INV-2]; ``mount`` [O28]).
+contract can't state (design-v8.7 §2, Range check [INV-2]; ``mount`` [O28]; a part's load-case ids, §6).
 
 A file that breaks its contract is ``fail`` with the loader's finding. A file the loader couldn't read at all is
 ``fail`` too. The rules below read the parsed document, which the loader keeps whenever the file parsed, so a
@@ -26,6 +26,7 @@ def schema_issues(project: LoadedProject) -> list[Issue]:
     found = [Issue(FAIL, each) for loaded in project.files() for each in loaded.findings]
     for pn, part in project.parts.items():
         found.extend(_parameter_issues(pn, part))
+        found.extend(_load_case_issues(pn, part))
     found.extend(_mount_issues(project.assembly))
     return found
 
@@ -40,6 +41,22 @@ def _parameter_issues(pn: str, part: Loaded[Any]) -> Iterator[Issue]:
             found = _range_issue(pn, str(name), entry)
             if found is not None:
                 yield found
+
+
+def _load_case_issues(pn: str, part: Loaded[Any]) -> Iterator[Issue]:
+    """A load case's id names it in ``<PN>/<id>``, the subject of its two checks, so a part holds each id once. Each
+    repeat is a ``fail`` at its own entry; the first of an id is the one the repeats are measured against."""
+    table = (part.document or {}).get("load_case")
+    seen: set[str] = set()
+    for index, entry in enumerate(table if isinstance(table, list) else ()):
+        case = entry.get("id") if isinstance(entry, Mapping) else None
+        if not isinstance(case, str):
+            continue
+        if case in seen:
+            message = f"{pn} has more than one load case {case}, so its results can't be told apart"
+            at = pointer("load_case", index, "id")
+            yield issue(FAIL, "part.load_case_duplicate", part_file(pn), message, pointer=at, subject=pn)
+        seen.add(case)
 
 
 def _number(entry: Mapping[str, Any], key: str) -> float | None:

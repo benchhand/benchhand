@@ -14,9 +14,10 @@ equipment, placed or not.
 
 Each load case of a made part is expected (§2 Expected set), so each one gets an entry: its solver report when one
 exists, and the matched result of ``fea.strength`` and ``fea.stiffness`` on it. A case with no solver report is still
-listed, and its solve reads "not assessed". While those checks are deferred, their one pair on the project stands for
-every case. Any part the roll-up names without a revision, an expected FEA pair with no matched result, a solver
-report of no expected case or two of one, or any file that doesn't load, refuses the report."""
+listed, and its solve reads "not assessed". Each case has its own pair on ``<PN>/<case>``, and no other subject's
+result is read for it. Any part the roll-up names without a revision, a load-case id a part holds twice, an expected
+FEA pair with no matched result, a solver report of no expected case or two of one, or any file that doesn't load,
+refuses the report."""
 
 from __future__ import annotations
 
@@ -39,7 +40,7 @@ from benchhand_contracts.models.report.report_schema import (
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.manifest_schema import PartRevision
 
-from benchhand_core.checks.expected import PROJECT, load_case_subject, made_parts
+from benchhand_core.checks.expected import load_case_subject, made_parts
 from benchhand_core.kernel.scene import BomLine, Built
 from benchhand_core.project.checks.designation import designation_problem
 from benchhand_core.project.identity import Identity, Known, read_identity
@@ -83,8 +84,8 @@ def build_report(
 ) -> BuildReport:
     """The report of ``outcome``, a build of ``version`` whose source tree is ``root``. ``revisions`` is the
     manifest's parts, every part of the version. ``ReportRefusedError`` when a part or ``benchhand.toml`` doesn't
-    load, a part of the roll-up has no revision, an expected FEA pair has no result, or a solver report names no
-    expected case or repeats one."""
+    load, a part of the roll-up has no revision, a part repeats a load-case id, an expected FEA pair has no result,
+    or a solver report names no expected case or repeats one."""
     built = outcome.built
     pns = sorted(set(revisions) | {each.pn for each in built.instances} | {line.pn for line in built.bom})
     parts = _parts(root, pns)
@@ -106,7 +107,7 @@ def build_report(
 def _analyses(
     parts: Mapping[str, PartFile], checks: Iterable[CheckResult], analyses: Iterable[AnalysisReport]
 ) -> list[ReportAnalysisCase]:
-    cases = [(pn, case.id) for pn, part in made_parts(parts) for case in part.load_case or []]
+    cases = _cases(parts)
     solves: dict[tuple[str, str], AnalysisReport] = {}
     for each in analyses:
         key = (each.part, each.load_case)
@@ -130,9 +131,26 @@ def _analyses(
     ]
 
 
+def _cases(parts: Mapping[str, PartFile]) -> list[tuple[str, str]]:
+    """Each load case of each made part as (part number, id). A part that holds an id twice refuses the report: the
+    one solve and the one pair of ``<PN>/<id>`` can't be told to be of either case, so neither row may carry them."""
+    cases: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for pn, part in made_parts(parts):
+        for case in part.load_case or []:
+            if (pn, case.id) in seen:
+                raise ReportRefusedError(
+                    f"{load_case_subject(pn, case.id)} is ambiguous: {pn} holds more than one load case {case.id}"
+                )
+            seen.add((pn, case.id))
+            cases.append((pn, case.id))
+    return cases
+
+
 def _matched(results: Mapping[tuple[str, str], CheckResult], check: str, subject: str) -> CheckResult:
-    """The matched result of ``check`` on the case ``subject``, else of its one deferred pair on the project."""
-    found = results.get((check, subject)) or results.get((check, PROJECT))
+    """The matched result of ``check`` on the case ``subject``: each case has its own pair, so another subject's
+    result is never read for it."""
+    found = results.get((check, subject))
     if found is None:
         raise ReportRefusedError(f"{check} on {subject} is expected and has no matched result")
     return found

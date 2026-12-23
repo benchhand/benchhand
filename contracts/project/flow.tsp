@@ -56,9 +56,10 @@ scalar FlowCheckId extends string;
 @pattern("^[a-z][a-z0-9_]*$")
 scalar FlowName extends string;
 
-/** A milestone's checks */
+/** A milestone's checks. At most 256 entries: the expected set reads the list for every check it plans */
 model FlowFileMilestone {
   @uniqueItems
+  @maxItems(256)
   checks: FlowCheckId[];
 }
 

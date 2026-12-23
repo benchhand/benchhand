@@ -10,14 +10,17 @@ from benchhand_contracts.base import ContractModel
 
 class FlowFileMilestone(ContractModel):
     """
-    A milestone's checks
+    A milestone's checks. At most 256 entries: the expected set reads the list for every check it plans
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    checks: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.([a-z][a-z0-9_]*|\*))?$")]]
+    checks: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.([a-z][a-z0-9_]*|\*))?$")]],
+        Field(max_length=256),
+    ]
 
 
 class FlowFileStage(ContractModel):

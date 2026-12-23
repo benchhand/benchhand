@@ -15,10 +15,13 @@ matching in :mod:`benchhand_core.checks.matching` turns any other ``not_applicab
 A check whose implementation is deferred to a later bead is still expected, so it can't drop out of the aggregate in
 silence. Each one in :data:`DEFERRED` gives one pair on :data:`PROJECT` when the loaded record makes it applicable, as
 §2 Expected set derives it, whatever the lists say: ``joint_sweep`` for a revolute or prismatic joint,
-``no_interference`` for two or more placed solids, ``fea.*`` for a made part with load cases, ``drawing.sheet`` for
-one with a ``[drawing]`` table, and ``cad.document`` and the release's own checks for every build. A list may still
-add one the record doesn't make applicable. With no result the pair is ``unknown`` with ``check.not_built``, or with
-``check.excluded`` when its list leaves it out. A made part whose process has no registered plugin gives one pair named
+``no_interference`` for two or more placed solids, ``fea.strength`` and ``fea.stiffness`` for each load case of a made
+part (two pairs per case, on ``<PN>/<case>``), ``drawing.sheet`` for one with a ``[drawing]`` table, and
+``cad.document`` and the release's own checks for every build. A list may still add one the record doesn't make
+applicable, and then it stands on :data:`PROJECT`. With no result the pair is ``unknown`` with ``check.not_built``, or with
+``check.excluded`` when its list leaves it out. A subject the record names twice, such as two load cases of one part
+with one id, is ambiguous: it gives one pair per check with the gap ``ambiguous``, which takes no result and is
+``fail`` with ``check.subject_ambiguous``, so one case's result can't credit the other. A made part whose process has no registered plugin gives one pair named
 after the process, such as ``fdm`` on the part, which an entry of that process's family, such as ``fdm.*``, names;
 with no result it is ``unknown`` with ``process.unsupported`` (§2).
 
@@ -27,7 +30,8 @@ register process plugins in ``processes``; the expected set needs no other chang
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
@@ -73,8 +77,9 @@ class Record:
 # What a process plugin expects of one made part, by its part number, before dispatch: its check ids (design-v8.7
 # §6, ``expected``), each with the reason the registry declares it inapplicable to the part, else None (C-09).
 ProcessChecks = Callable[[str, PartFile], Mapping[str, str | None]]
-# Why a pair can't get a result from this build: its check isn't built yet, or its part's process has no plugin.
-Gap = Literal["not_built", "unsupported"]
+# Why a pair can't get a result from this build: its check isn't built yet, its part's process has no plugin, or the
+# record names its subject twice, so no result can be told to be of one of them.
+Gap = Literal["not_built", "unsupported", "ambiguous"]
 
 
 @dataclass(frozen=True)
@@ -82,7 +87,8 @@ class ExpectedPair:
     """One (check, subject) the build expects exactly one result for. ``inapplicable`` is the reason the registry
     declares the check inapplicable to the subject, else None; ``excluded`` is true when the list of its ``milestone``
     leaves it out. A check belongs to the milestone whose list names it: ``outputs_present`` to ``release``, though a
-    build computes it. ``gap`` says why no result can come yet: a deferred check, or a process with no plugin."""
+    build computes it. ``gap`` says why no result can come yet: a deferred check, a process with no plugin, or a
+    subject the record names twice."""
 
     check: str
     subject: str
@@ -163,9 +169,9 @@ def _placed_solids(record: Record) -> bool:
 
 
 def _made_part_with(table: str) -> Applies:
-    """Whether a made part holds ``table``. The part contract is closed and holds neither ``[drawing]`` nor
-    ``[[load_case]]`` yet, so no record makes these checks applicable today. When their beads add the table to
-    ``contracts/project/part.tsp``, the generated field answers here with no change."""
+    """Whether a made part holds ``table``. The part contract is closed and holds no ``[drawing]`` yet, so no record
+    makes ``drawing.sheet`` applicable today. When its bead adds the table to ``contracts/project/part.tsp``, the
+    generated field answers here with no change."""
 
     def applies(record: Record) -> bool:
         return any(getattr(part, table, None) for _, part in made_parts(record.parts))
@@ -173,19 +179,35 @@ def _made_part_with(table: str) -> Applies:
     return applies
 
 
+# The subjects a deferred check expands to for the loaded record, one pair each.
+Subjects = Callable[[Record], Sequence[str]]
+
+
+def _load_case_subjects(record: Record) -> list[str]:
+    """``<PN>/<case>`` for each load case of each made part, in part-number order and the order the part lists them.
+    A part that repeats an id gives its subject twice, which the expected set marks ambiguous."""
+    return [
+        load_case_subject(pn, case.id)
+        for pn, part in made_parts(record.parts)
+        for case in part.load_case or []
+    ]
+
+
 @dataclass(frozen=True)
 class Deferred:
     """A check the design declares and a later bead builds. ``applies`` says whether the loaded record makes it
     applicable, so it is expected whatever the lists say; None when the record can't, and then it is expected only
-    when its ``milestone``'s list names it."""
+    when its ``milestone``'s list names it. ``subjects`` expands the check to one pair per subject of the record, and
+    a record with any makes it applicable; with none, the check stands once on :data:`PROJECT`. A subject it gives
+    more than once is one pair with the gap ``ambiguous``."""
 
     check: str
     milestone: CheckResultMilestone = CheckResultMilestone.build
     applies: Applies | None = None
+    subjects: Subjects | None = None
 
 
 _RELEASE = CheckResultMilestone.release
-_LOAD_CASES = _made_part_with("load_case")
 
 # The checks of design-v8.7 §§2, 5, 6, 10 and 22 that no bead has built yet. Each stands for all its subjects, on
 # PROJECT, until its bead expands it per subject and takes it out of this table.
@@ -196,8 +218,8 @@ DEFERRED: tuple[Deferred, ...] = (
     Deferred("mount"),
     Deferred("drawing.sheet", applies=_made_part_with("drawing")),
     Deferred("drawing.limit_source"),
-    Deferred("fea.strength", applies=_LOAD_CASES),
-    Deferred("fea.stiffness", applies=_LOAD_CASES),
+    Deferred("fea.strength", subjects=_load_case_subjects),
+    Deferred("fea.stiffness", subjects=_load_case_subjects),
     Deferred("cad.document", applies=_every_build),
     Deferred("save_checks", _RELEASE, _every_build),
     Deferred("build_checks", _RELEASE, _every_build),
@@ -259,17 +281,45 @@ def _entries(flow: FlowFile | None, milestone: CheckResultMilestone) -> list[str
     return list(table.checks) if table is not None else []
 
 
-def _listed(flow: FlowFile | None, pair: ExpectedPair) -> bool:
-    return any(_names_pair(entry, pair) for entry in _entries(flow, pair.milestone))
+class _Lists:
+    """Whether the lists of ``flow`` name a pair. The answer turns only on the pair's milestone, its check and
+    whether it stands for a process with no plugin, so each is scanned once, however many subjects the check has."""
+
+    def __init__(self, flow: FlowFile | None) -> None:
+        self._flow = flow
+        self._known: dict[tuple[CheckResultMilestone, str, bool], bool] = {}
+
+    def name(self, pair: ExpectedPair) -> bool:
+        key = (pair.milestone, pair.check, pair.gap == "unsupported")
+        found = self._known.get(key)
+        if found is None:
+            found = any(_names_pair(entry, pair) for entry in _entries(self._flow, pair.milestone))
+            self._known[key] = found
+        return found
 
 
-def _deferred(registry: CheckRegistry, record: Record, flow: FlowFile | None) -> list[ExpectedPair]:
-    """One pair on PROJECT for each deferred check that the record makes applicable or that its list names."""
+def _expand(pair: ExpectedPair, subjects: Sequence[str]) -> list[ExpectedPair]:
+    """``pair`` on each of ``subjects`` in order, or on PROJECT when there are none. A subject given more than once
+    is one pair, with the gap ``ambiguous``."""
+    if not subjects:
+        return [pair]
+    counts = Counter(subjects)
+    return [
+        replace(pair, subject=subject, gap="ambiguous" if counts[subject] > 1 else pair.gap)
+        for subject in counts
+    ]
+
+
+def _deferred(registry: CheckRegistry, record: Record, lists: _Lists) -> list[ExpectedPair]:
+    """The pairs of each deferred check that the record makes applicable or that its list names: one per subject of
+    a check that expands, else one on PROJECT."""
     found: list[ExpectedPair] = []
     for each in registry.deferred:
+        subjects = list(each.subjects(record)) if each.subjects is not None else []
+        applies = bool(subjects) or (each.applies is not None and each.applies(record))
         pair = ExpectedPair(each.check, PROJECT, milestone=each.milestone, gap="not_built")
-        if (each.applies is not None and each.applies(record)) or _listed(flow, pair):
-            found.append(pair)
+        if applies or lists.name(pair):
+            found.extend(_expand(pair, subjects))
     return found
 
 
@@ -279,5 +329,6 @@ def expected_set(registry: CheckRegistry, record: Record, flow: FlowFile | None)
 
     A pair no entry of its milestone's list in ``flow`` names is marked excluded. An entry that names no registry
     check adds nothing here: the flow loader reports it as ``check.unknown_id``."""
-    found = _unique([*registry.pairs(record.parts), *_deferred(registry, record, flow)])
-    return ExpectedSet(tuple(replace(pair, excluded=not _listed(flow, pair)) for pair in found))
+    lists = _Lists(flow)
+    found = _unique([*registry.pairs(record.parts), *_deferred(registry, record, lists)])
+    return ExpectedSet(tuple(replace(pair, excluded=not lists.name(pair)) for pair in found))

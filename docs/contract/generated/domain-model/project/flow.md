@@ -38,11 +38,11 @@ Relationships in diagram 1:
 
 ### `FlowFileMilestone`
 
-A milestone's checks
+A milestone's checks. At most 256 entries: the expected set reads the list for every check it plans
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `checks` | `FlowCheckId[]` | yes |  |
+| `checks` | `FlowCheckId[0..256]` | yes |  |
 
 ### `FlowFileStage`
 

@@ -46,18 +46,27 @@ export interface FlowFile {
  * The checks a named save records
  */
 export interface FlowFileMilestone {
+  /**
+   * @maxItems 256
+   */
   checks: FlowCheckId[];
 }
 /**
  * The checks a build records
  */
 export interface FlowFileMilestone1 {
+  /**
+   * @maxItems 256
+   */
   checks: FlowCheckId[];
 }
 /**
  * The checks release.approve reviews
  */
 export interface FlowFileMilestone2 {
+  /**
+   * @maxItems 256
+   */
   checks: FlowCheckId[];
 }
 /**
@@ -106,8 +115,11 @@ export interface FlowFileRuleList {
   path: string;
 }
 /**
- * A milestone's checks
+ * A milestone's checks. At most 256 entries: the expected set reads the list for every check it plans
  */
 export interface FlowFileMilestone3 {
+  /**
+   * @maxItems 256
+   */
   checks: FlowCheckId[];
 }

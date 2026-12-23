@@ -8,6 +8,7 @@ lamp-fdm fixture and runs the checks through ``check_project``, the path a save 
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from benchhand_core.project.load import load_part
@@ -338,3 +339,127 @@ def test_a_mount_with_a_point_on_a_fixed_joint_passes(tmp_path: Path) -> None:
         'child = "base-bushing"\nmount = { point = [0, 0, 40] }\n',
     )
     assert save_checks(root)["schema"].status.value == "pass"
+
+
+# --- the analysis record: fea-beam (design-v8.7 §6 Static analysis, §14 M3.13) ---------------------------
+
+
+BEAM = Path(__file__).resolve().parents[5] / "tests" / "fixtures" / "fea-beam"
+BEAM_PART = "parts/BEAM-0001/part.toml"
+STRENGTH = (
+    '\n[REQ-002]\ntext = "The beam holds with a margin of 2."\npriority = "must"\nquantity = "safety_factor"\n'
+    'verified_by = [{ check = "fea.strength", subject = "BEAM-0001/tip" }]\n'
+)
+
+
+def beam(tmp_path: Path) -> Path:
+    root = tmp_path / "beam"
+    shutil.copytree(BEAM, root)
+    return root
+
+
+def test_fea_beam_passes_all_three_checks_with_its_displacement_requirement_bound_to_fea_stiffness(
+    tmp_path: Path,
+) -> None:
+    results = save_checks(beam(tmp_path))
+
+    assert {name: (each.status.value, each.reason) for name, each in results.items()} == {
+        "schema": ("pass", None),
+        "references": ("pass", None),
+        "assembly_lint": ("pass", None),
+    }
+
+
+def test_a_safety_factor_requirement_bound_to_fea_strength_with_a_dimensionless_limit_passes(
+    tmp_path: Path,
+) -> None:
+    root = beam(tmp_path)
+    append(root, REQUIREMENTS, STRENGTH + 'limit = { min = 2, unit = "dimensionless" }\n')
+
+    assert save_checks(root)["references"].status.value == "pass"
+
+
+def test_a_safety_factor_limit_in_millimetres_is_references_fail_unit_mismatch(tmp_path: Path) -> None:
+    root = beam(tmp_path)
+    append(root, REQUIREMENTS, STRENGTH + 'limit = { min = 2, unit = "mm" }\n')
+
+    result = save_checks(root)["references"]
+
+    assert (result.status.value, result.reason) == ("fail", "requirement.unit_mismatch")
+    assert findings(result) == [("fail", "requirement.unit_mismatch", "REQ-002")]
+
+
+def test_a_displacement_limit_in_grams_is_references_fail_unit_mismatch(tmp_path: Path) -> None:
+    root = beam(tmp_path)
+    edit(root, REQUIREMENTS, 'limit = { max = 5, unit = "mm" }', 'limit = { max = 5, unit = "g" }')
+
+    result = save_checks(root)["references"]
+
+    assert (result.status.value, result.reason) == ("fail", "requirement.unit_mismatch")
+    assert findings(result) == [("fail", "requirement.unit_mismatch", "REQ-001")]
+
+
+def test_a_safety_factor_bound_to_fea_stiffness_is_a_check_mismatch(tmp_path: Path) -> None:
+    root = beam(tmp_path)
+    stiffness = STRENGTH.replace("fea.strength", "fea.stiffness")
+    append(root, REQUIREMENTS, stiffness + 'limit = { min = 2, unit = "dimensionless" }\n')
+
+    result = save_checks(root)["references"]
+
+    assert (result.status.value, result.reason) == ("fail", "requirement.check_mismatch")
+    assert findings(result) == [("fail", "requirement.check_mismatch", "REQ-002")]
+
+
+SIDE = '\n[[load_case]]\nid = "{}"\nfixed = ["fixed_end"]\nforces = [{{ feature = "load_end", n = [0.0, 5.0, 0.0] }}]\n'
+
+
+def test_two_load_cases_of_one_part_with_different_ids_pass_the_schema_check(tmp_path: Path) -> None:
+    root = beam(tmp_path)
+    append(root, BEAM_PART, SIDE.format("side"))
+
+    assert save_checks(root)["schema"].status.value == "pass"
+
+
+def test_a_load_case_id_a_part_holds_twice_is_schema_fail_at_the_repeat(tmp_path: Path) -> None:
+    root = beam(tmp_path)
+    append(root, BEAM_PART, SIDE.format("side") + SIDE.format("tip") + SIDE.format("side"))
+
+    result = save_checks(root)["schema"]
+
+    assert (result.status.value, result.reason) == ("fail", "part.load_case_duplicate")
+    assert result.report is not None
+    assert [
+        (each["code"], each["path"], each["pointer"], each["subject"]) for each in result.report["findings"]
+    ] == [
+        ("part.load_case_duplicate", BEAM_PART, "/load_case/2/id", "BEAM-0001"),
+        ("part.load_case_duplicate", BEAM_PART, "/load_case/3/id", "BEAM-0001"),
+    ]
+
+
+def test_a_part_with_more_than_64_load_cases_is_schema_fail_at_its_load_case_array(tmp_path: Path) -> None:
+    """Each load case is a solve and two expected pairs, so the part contract bounds them."""
+    root = beam(tmp_path)
+    append(root, BEAM_PART, "".join(SIDE.format(f"case{index}") for index in range(64)))
+
+    result = save_checks(root)["schema"]
+
+    assert (result.status.value, result.reason) == ("fail", "record.schema")
+    assert result.report is not None
+    assert [(each["path"], each["pointer"]) for each in result.report["findings"]] == [
+        (BEAM_PART, "/load_case")
+    ]
+
+
+def test_a_milestone_list_of_more_than_256_checks_is_schema_fail_at_the_list(tmp_path: Path) -> None:
+    """The expected set reads a milestone's list for every check it plans, so the flow contract bounds it."""
+    root = beam(tmp_path)
+    listed = ", ".join(f'"fdm.check{index}"' for index in range(257))
+    edit(root, "flow.toml", 'checks = ["schema", "references", "assembly_lint"]', f"checks = [{listed}]")
+
+    result = save_checks(root)["schema"]
+
+    assert (result.status.value, result.reason) == ("fail", "record.schema")
+    assert result.report is not None
+    assert [(each["path"], each["pointer"]) for each in result.report["findings"]] == [
+        ("flow.toml", "/save/checks")
+    ]

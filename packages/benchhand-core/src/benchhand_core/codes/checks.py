@@ -14,6 +14,7 @@ CODES: Mapping[str, str] = {
     "check.not_applicable_undeclared": "a check reported not_applicable where the check registry declares no such exemption, so its result is unknown",
     "check.not_built": "an applicable check, or one flow.toml lists, isn't built in this benchhand yet, so its result is unknown",
     "check.not_run": "an expected check gave no result for a subject, so its result is unknown",
+    "check.subject_ambiguous": "the record names one subject of a check twice, such as two load cases of one part with one id, so no result can be told to be of one of them and the pair fails",
     "enclosure.not_required": "a made part's resolved material needs no enclosure, so the check registry declares fdm.enclosure not applicable to it",
     "hint.missing": "a part states none of the hints a process check judges, so the check has nothing to assess and its result is unknown",
     "interference.fit_boundary": "an overlap of two parts reaches the face of a fit region within the rounding of the kernel's bounds, so it can't be told inside the region and the result is unknown",
