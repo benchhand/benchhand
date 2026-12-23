@@ -24,7 +24,7 @@ from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
 from git_support import git
 
-from .save_support import World, saved, stopped, tags, world
+from .save_support import BRACKET, World, saved, stopped, tags, world
 
 
 @pytest.fixture
@@ -159,3 +159,145 @@ def test_a_tag_whose_recorded_folder_holds_no_manifest_starts_no_new_line(
         False,
     )
     assert tags(bracket.root) == ["v0.1.0"]
+
+
+# --- review fixes of #1089 ---------------------------------------------------------------------------------------
+
+_SIGNATURE = pygit2.Signature("benchhand", "benchhand@localhost")
+
+
+def _recreated(bracket: World) -> tuple[Opened, Opened, Saved]:
+    """A's folder moved from ``hw/a`` to ``hw/b`` on the branch ``renamed`` in a linked worktree, and a distinct
+    project B made at ``hw/a`` there with ``[git] tag_prefix = "q"`` and saved: A opened at ``hw/b`` with its
+    ``spec.md`` edited, B as opened, and B's version."""
+    linked = bracket.root.parent / "linked"
+    bracket.git("worktree", "add", "-q", "-b", "renamed", str(linked))
+    git(linked, "mv", "hw/a", "hw/b")
+    for path, text in BRACKET.items():
+        (linked / "hw" / "a" / path).parent.mkdir(parents=True, exist_ok=True)
+        (linked / "hw" / "a" / path).write_text(text)
+    assert isinstance(open_project(linked / "hw" / "a", init=True, adopt_repository=True), Opened)
+    config = linked / "hw" / "a" / "benchhand.toml"
+    config.write_text(config.read_text() + '\n[git]\ntag_prefix = "q"\n')
+    git(linked, "add", "-A")
+    git(linked, "commit", "-qm", "rename A and make B in its old folder")
+    other = open_project(linked / "hw" / "a", adopt_repository=True)
+    assert isinstance(other, Opened), other
+    version = _save(other, bracket)
+    moved = open_project(linked / "hw" / "b", adopt_repository=True)
+    assert isinstance(moved, Opened), moved
+    assert moved.project_id != other.project_id
+    (moved.folder / "spec.md").write_text("A bracket, renamed.\n")
+    return moved, other, version
+
+
+def _raw_message(bracket: World, tag: str) -> str:
+    repo = pygit2.Repository(str(bracket.root))
+    return repo.references[f"refs/tags/{tag}"].peel(pygit2.Tag).message
+
+
+def test_a_tag_whose_message_names_another_project_is_no_version_of_this_one(bracket: World) -> None:
+    """A tag carrying B's message, on a commit that inherits A's manifest in the folder the message records, is
+    never A's baseline: under A's prefix it is ``git.tag_prefix_conflict``, naming both projects."""
+    first = _save(bracket.open(), bracket)
+    repo = pygit2.Repository(str(bracket.root))
+    tree = repo[first.version_commit].peel(pygit2.Commit).tree_id
+    ordinary = repo.create_commit(
+        None, _SIGNATURE, _SIGNATURE, "an ordinary commit\n", tree, [first.version_commit]
+    )
+    moved, other, version = _recreated(bracket)
+    message = _raw_message(bracket, version.tag)
+    repo.create_tag("v0.2.0", ordinary, pygit2.enums.ObjectType.COMMIT, _SIGNATURE, message)
+    request = SaveRequest("a save", new_ulid(), version="0.3.0", library=bracket.library)
+    refused = stopped(save_version(moved, request))
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "git.tag_prefix_conflict",
+        "v0.2.0",
+        False,
+    )
+    assert (moved.project_id in refused.finding.message, other.project_id in refused.finding.message) == (
+        True,
+        True,
+    )
+    assert tags(bracket.root) == ["q0.1.0", "v0.1.0", "v0.2.0"]
+
+
+def test_a_tag_of_this_project_on_another_projects_version_starts_no_new_line(bracket: World) -> None:
+    """A's tag, its message intact, moved onto B's version, which holds B's manifest in the folder the message
+    records: an edit of A's prefix doesn't let the save start a new line beside it; it is ``save.saved_elsewhere``,
+    naming both projects."""
+    _save(bracket.open(), bracket)
+    moved, other, version = _recreated(bracket)
+    repo = pygit2.Repository(str(bracket.root))
+    message = _raw_message(bracket, "v0.1.0")
+    repo.references.delete("refs/tags/v0.1.0")
+    repo.create_tag("v0.1.0", version.version_commit, pygit2.enums.ObjectType.COMMIT, _SIGNATURE, message)
+    config = moved.folder / "benchhand.toml"
+    config.write_text(config.read_text() + '\n[git]\ntag_prefix = "r"\n')
+    refused = stopped(save_version(moved, SaveRequest("a save", new_ulid(), library=bracket.library)))
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.saved_elsewhere",
+        "v0.1.0",
+        False,
+    )
+    assert (moved.project_id in refused.finding.message, other.project_id in refused.finding.message) == (
+        True,
+        True,
+    )
+    assert tags(bracket.root) == ["q0.1.0", "v0.1.0"]
+
+
+def test_a_staged_case_only_rename_of_the_folder_makes_no_version(bracket: World) -> None:
+    """``hw/a`` renamed to ``hw/A`` in the index but not committed: the version tree keeps the commit's ``hw/a``
+    beside the captured ``hw/A``, which a case-insensitive volume can't hold, so the save is
+    ``save.path_not_portable`` and publishes nothing."""
+    _save(bracket.open(), bracket)
+    linked = bracket.root.parent / "linked"
+    bracket.git("worktree", "add", "-q", "-b", "cased", str(linked))
+    git(linked, "mv", "hw/a", "hw/temp")
+    git(linked, "mv", "hw/temp", "hw/A")
+    (linked / "hw" / "A" / "spec.md").write_text("A bracket, cased.\n")
+    opened = open_project(linked / "hw" / "A", adopt_repository=True)
+    assert isinstance(opened, Opened), opened
+    refused = stopped(save_version(opened, SaveRequest("a save", new_ulid(), library=bracket.library)))
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.path_not_portable",
+        "hw/A",
+        False,
+    )
+    assert tags(bracket.root) == ["v0.1.0"]
+
+
+def test_another_name_of_a_version_under_the_prefix_is_never_followed(bracket: World) -> None:
+    """``git tag v0.2.0 v0.1.0`` names the version 0.1.0 under a higher version's name: the save never takes it as
+    the 0.2.0 it follows, so it is ``save.previous_damaged``."""
+    _save(bracket.open(), bracket)
+    bracket.git("tag", "v0.2.0", "v0.1.0")
+    (bracket.folder / "spec.md").write_text("A bracket, changed.\n")
+    refused = stopped(bracket.save())
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.previous_damaged",
+        "v0.2.0",
+        False,
+    )
+    assert tags(bracket.root) == ["v0.1.0", "v0.2.0"]
+
+
+def test_two_captured_folders_that_differ_only_in_case_make_no_version(bracket: World) -> None:
+    """``lib/A/one.py`` and ``lib/a/two.py`` differ in their folder's case, not as whole paths: the save is
+    ``save.path_not_portable`` all the same."""
+    probe = bracket.folder / "Case-Probe"
+    probe.mkdir()
+    if (bracket.folder / "case-probe").exists():
+        pytest.skip("this volume folds case, so it can't hold both folders")
+    probe.rmdir()
+    for folder, name in (("A", "one.py"), ("a", "two.py")):
+        (bracket.folder / "lib" / folder).mkdir(parents=True)
+        (bracket.folder / "lib" / folder / name).write_text("x = 1\n")
+    refused = stopped(bracket.save())
+    assert (refused.finding.code, refused.finding.path, refused.published) == (
+        "save.path_not_portable",
+        "lib/A",
+        False,
+    )
+    assert tags(bracket.root) == []

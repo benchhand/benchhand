@@ -8,8 +8,10 @@
   tag_prefix`` whose rest is a semver. Any other tag, ``release/<pfx><semver>`` included, is no version.
 - **Own or foreign.** A tag under the prefix is this project's when the commit it peels to holds a manifest at
   ``<project>/.benchhand/version/manifest.json`` whose ``project_id`` is this project's. Any other one is foreign:
-  its target has no manifest, or the manifest names another project. A foreign tag stops a save before its commit
-  point with ``git.tag_prefix_conflict``, so a second project in the repository must take a prefix of its own.
+  its message names another project, whatever its tree holds, or its target has no manifest, or the manifest names
+  another project. A foreign tag stops a save before its commit point with ``git.tag_prefix_conflict``, so a second
+  project in the repository must take a prefix of its own. An own tag is one a save wrote only when its manifest is
+  of the version its name ends in and of the folder it was read in; any other is damaged.
 - **Overlapping prefixes** (:func:`overlapping`). Tags are one namespace for every project of the repository, so a
   new tag also conflicts with another project's tag that shares any version prefix with it: ``v10.1.0`` under
   ``v1`` is ``10.1.0`` under ``v``. The save checks it when it names the tag, and again under the repository's tag
@@ -19,7 +21,9 @@
   follows the version saved in the old folder (design-v8.7 §1: renaming the folder keeps its history). A message
   that records no folder, as a 0.1.0 writer wrote it, is read in the project's folder now. A tag whose message names
   this project and whose version holds no manifest in the folder read was saved from a folder no record names
-  (:class:`ElsewhereTag`), and a save refuses rather than start a new version line beside it.
+  (:class:`ElsewhereTag`), and a save refuses rather than start a new version line beside it. So does one whose
+  version holds another project's manifest there, or one that isn't what a save writes: such a tag is never this
+  project's version, and it never lets a save start a new line either.
 - **The op_id and the fixed prefix** (:func:`saved_versions`). The annotated tag object's message is the
   ``store/tag-message`` JSON, whose ``op_id`` answers a retried save (§5 Named save, step 1). Every tag of the
   repository is read for it, whatever the prefix is now: a tag whose message names this project and whose commit
@@ -108,8 +112,9 @@ class VersionTag:
     """One tag under the prefix, as lightweight facts: its name and version, the object its ref names (a tag
     object, or a commit for a lightweight tag), the commit it peels to, its tag message when it is one a save
     writes, whether its manifest is one a save writes for this project (``owned``), whether it names this project
-    and isn't what a save writes (``damaged``), and the project folder its manifest was read in (``folder``). No
-    manifest is kept: :func:`baseline_of` reads the one of the version a save follows."""
+    and isn't what a save writes (``damaged``), the project folder its manifest was read in (``folder``), and the
+    other project a foreign tag names, by its message or else its manifest (``other``). No manifest is kept:
+    :func:`baseline_of` reads the one of the version a save follows."""
 
     name: str
     version: str
@@ -119,6 +124,7 @@ class VersionTag:
     owned: bool
     damaged: bool = False
     folder: str = "."
+    other: str | None = None
 
 
 @dataclass(frozen=True)
@@ -149,13 +155,17 @@ def project_versions(
 
 @dataclass(frozen=True)
 class ElsewhereTag:
-    """A tag whose message names this project and whose version holds no manifest in the folder read, the one its
-    message records or, when it records none, the project's folder now: a version saved from a folder no record
-    names, whose line a save can't follow."""
+    """A tag whose message names this project and whose version holds no manifest of this project in the folder
+    read, the one its message records or, when it records none, the project's folder now (``folder``): a version
+    saved from a folder no record names, whose line a save can't follow. ``damaged`` when the folder holds a
+    manifest, and ``other`` the project it names when that is another one."""
 
     name: str
     target: pygit2.Oid
     op_id: str
+    folder: str = "."
+    other: str | None = None
+    damaged: bool = False
 
 
 @dataclass(frozen=True)
@@ -181,8 +191,9 @@ def saved_versions(repo: pygit2.Repository, project_id: str, project_path: str) 
     names the project, peeling to a commit that holds the project's manifest of the version the tag's name ends in,
     in the folder the message records (:func:`_folder`). The prefix doesn't matter, so neither does an edit of it,
     and the folder doesn't either, so neither does a rename of it. A tag whose message names the project and whose
-    commit holds no manifest in that folder is an :class:`ElsewhereTag`. Each manifest is read, judged and dropped
-    in turn."""
+    commit holds no manifest of the project, of that folder, there is an :class:`ElsewhereTag`; one that holds it
+    under another name, such as ``git tag stable v0.1.0`` makes, is neither. Each manifest is read, judged and
+    dropped in turn."""
     found: list[VersionTag] = []
     elsewhere: list[ElsewhereTag] = []
     for ref in repo.references.iterator(pygit2.enums.ReferenceFilter.TAGS):
@@ -192,17 +203,32 @@ def saved_versions(repo: pygit2.Repository, project_id: str, project_path: str) 
         message = None if "/" in name else _tag_message(repo, target)
         if message is None or message.project_id != project_id:
             continue
-        commit = _peeled(repo, target)
-        folder = _folder(message, project_path)
-        document = None if commit is None else _manifest_document(repo, commit, folder)
-        if document is _MISSING:
-            elsewhere.append(ElsewhereTag(name, target, message.op_id))
-            continue
-        manifest = _valid_manifest(document)
-        if manifest is None or manifest.project_id != project_id or not name.endswith(manifest.version):
-            continue
-        found.append(VersionTag(name, manifest.version, target, commit, message, owned=True, folder=folder))
+        tag = _saved_tag(repo, name, target, message, project_path)
+        if isinstance(tag, VersionTag):
+            found.append(tag)
+        elif tag is not None:
+            elsewhere.append(tag)
     return SavedVersions(tuple(found), tuple(elsewhere))
+
+
+def _saved_tag(
+    repo: pygit2.Repository, name: str, target: pygit2.Oid, message: VersionTagMessage, project_path: str
+) -> VersionTag | ElsewhereTag | None:
+    """The tag ``name``, whose message names its project, judged by the manifest in the folder it records: a version
+    that project's save wrote, an :class:`ElsewhereTag`, or None for another name of one of its versions."""
+    commit = _peeled(repo, target)
+    folder = _folder(message, project_path)
+    document = None if commit is None else _manifest_document(repo, commit, folder)
+    if document is _MISSING:
+        return ElsewhereTag(name, target, message.op_id, folder)
+    manifest = _valid_manifest(document)
+    if manifest is not None and manifest.project_id != message.project_id:
+        return ElsewhereTag(name, target, message.op_id, folder, manifest.project_id, damaged=True)
+    if manifest is None or manifest.project != folder:
+        return ElsewhereTag(name, target, message.op_id, folder, damaged=True)
+    if not name.endswith(manifest.version):
+        return None
+    return VersionTag(name, manifest.version, target, commit, message, owned=True, folder=folder)
 
 
 def overlapping(repo: pygit2.Repository, tag: str, own: Collection[str]) -> str | None:
@@ -234,9 +260,23 @@ def _read_tag(
     message = _tag_message(repo, target)
     commit = _peeled(repo, target)
     folder = _folder(message, project_path)
+    version = name[len(prefix) :]
+    if message is not None and message.project_id != project_id:  # another project's, whatever its tree holds
+        return VersionTag(name, version, target, commit, message, False, False, folder, message.project_id)
     document = None if commit is None else _manifest_document(repo, commit, folder)
-    owned, damaged = _judged(document, project_id)
-    return VersionTag(name, name[len(prefix) :], target, commit, message, owned, damaged, folder)
+    owned, damaged = _judged(document, project_id, version, folder)
+    other = document.get("project_id") if isinstance(document, dict) and not (owned or damaged) else None
+    return VersionTag(
+        name,
+        version,
+        target,
+        commit,
+        message,
+        owned,
+        damaged,
+        folder,
+        other if isinstance(other, str) else None,
+    )
 
 
 def _folder(message: VersionTagMessage | None, project_path: str) -> str:
@@ -309,9 +349,10 @@ def _valid_manifest(document: Any) -> VersionManifest | None:
     return VersionManifest.model_validate(document)
 
 
-def _judged(document: Any, project_id: str) -> tuple[bool, bool]:
-    """Whether ``document`` is a manifest a save wrote for ``project_id``, and whether it names this project and is
-    damaged."""
+def _judged(document: Any, project_id: str, version: str, folder: str) -> tuple[bool, bool]:
+    """Whether ``document`` is a manifest a save wrote for ``project_id`` of ``version``, read in ``folder``, and
+    whether it names this project and is damaged: past its cap, not what a save writes, or of another version or
+    folder."""
     if not isinstance(document, dict):
         return False, False
     if document.get("oversized") is True:
@@ -319,6 +360,8 @@ def _judged(document: Any, project_id: str) -> tuple[bool, bool]:
     if document.get("project_id") != project_id:
         return False, False
     if violations(_MANIFEST_SCHEMA, document):
+        return False, True
+    if document.get("version") != version or document.get("project") != folder:
         return False, True
     return True, False
 
