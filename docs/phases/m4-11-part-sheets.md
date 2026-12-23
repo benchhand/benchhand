@@ -43,8 +43,8 @@ Bead bhn-hdcaj.11. Design-v8.7 §10 (Part sheets) and §14 (M4.11). ADR-0029, as
 
 All of it ran against `bracket-sheet`, the record this bead adds, built by the real providers.
 
-- `task kernel-test -- build123d`: 305 passed, 4 skipped, twice. `test_drawing.py` holds 62 of them. Each test added after review fails on the reviewed head.
-- `task kernel-test -- cadquery`: 225 passed, 24 skipped. BRK-0002 builds to the committed bytes with the fixture rewrite off, and kernel-cadquery answers `unknown`.
+- `task kernel-test -- build123d`: 348 passed, 5 skipped, twice, on the branch rebuilt onto the contract split. `test_drawing.py` holds 82 of them. Each test added after a review fails on the reviewed head.
+- `task kernel-test -- cadquery`: 226 passed, 47 skipped. BRK-0002 builds to the committed bytes with the fixture rewrite off, and kernel-cadquery answers `unknown`.
 - BRK-0001's sheet comes out on A3 at 2:1, in first angle, with front, top and right views. It places the diameter on the same leader as the spike (60°, 19.5 mm), the radii R2 and R4 on the front view's bend, and the dimensions on the spike's tiers. A3 is used because A4, the smaller listed size, can't hold it. Every extension line measures 1.000 mm gap and 2.000 mm overshoot. BRK-0001 built with a 3 mm bend paints R3 and R5. Two fresh replies for the same files are equal byte for byte.
 - BRK-0002's views lie within 0.005 mm of BRK-0001's both ways, and its dimension values match.
 - `task check`, `task hooks` and `pnpm --dir site build` pass. `rg -n 'import build123d' packages/benchhand-core/src/benchhand_core/` finds nothing.
