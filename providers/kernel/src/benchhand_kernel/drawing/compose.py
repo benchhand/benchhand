@@ -11,19 +11,26 @@ smallest of the sheet sizes that holds the views, the annotations and the notes:
 sizes, or ``benchhand.toml``'s default ones, in order of area whatever order they are listed in. None holding them
 is ``drawing.sheet_too_small``. The sheet then runs every check, and any finding refuses it.
 
+Each ``section`` view (M4.13) is drawn after the others, with the cutting-plane marks on its parent view kept clear of the
+annotations, and placed in a row to the right of everything else, centred on the principal view. Its fill is made once,
+on the centred sheet, within the items the rest of the sheet leaves. A view id the drawing names twice, of whatever
+kind, is refused with ``drawing.unsupported`` before any view is drawn, so a section's view and parent each name one
+view.
+
 The title block names the part's own tolerance policy, or the product's general one when the part names none, with
 the angular limit of a limits policy, each limit as the policy states it. A view's own scale must be the sheet's. The
 work is bounded before it is done: at most 16 views, the annotation model's own bounds on dimensions, frames, datums
 and notes, and scales from 1:100 to 100:1, before any view is drawn; each view's sampled points and SVG as it is
-drawn (``views``); every view's SVG together, as the reply carries them, once the views and the detail views are
-drawn and before any annotation is placed; and at most 20,000 painted items, as ``drawing/sheet`` bounds them, once
-the annotations are laid out and before any sheet size is tried, and again with the furniture. Past any of them the
-sheet is refused with ``drawing.over_budget``; ``serve`` holds the whole reply to the message budget."""
+drawn (``views``), and every view's SVG together at most 8 MiB, checked as each is drawn; every view's SVG together,
+as the reply carries them, once the views, the detail views and the sections are drawn and before any annotation is
+placed; and at most 20,000 painted items, as ``drawing/sheet`` bounds them, once the annotations are laid out and
+before any sheet size is tried, and again with the furniture. Past any of them the sheet is refused with
+``drawing.over_budget``; ``serve`` holds the whole reply to the message budget."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
 import build123d as bd
@@ -37,6 +44,7 @@ from benchhand_kernel.drawing.annotations import (
     named_features,
 )
 from benchhand_kernel.drawing.checks import check_sheet
+from benchhand_kernel.drawing.detail import DetailView
 from benchhand_kernel.drawing.findings import (
     OVER_BUDGET,
     POLICY,
@@ -47,7 +55,15 @@ from benchhand_kernel.drawing.findings import (
 )
 from benchhand_kernel.drawing.geometry import Box, Point
 from benchhand_kernel.drawing.intent import refuse_unhonoured
-from benchhand_kernel.drawing.layout import FRAME_LINE_MM, NARROW_MM, TEXT_MM, lay_out, leader_targets, place
+from benchhand_kernel.drawing.layout import (
+    FRAME_LINE_MM,
+    NARROW_MM,
+    TEXT_MM,
+    Place,
+    lay_out,
+    leader_targets,
+    place,
+)
 from benchhand_kernel.drawing.marks import AREA_MARGIN, texture_corner, texture_symbol
 from benchhand_kernel.drawing.plan import View, ViewPlan, plan_views
 from benchhand_kernel.drawing.primitives import (
@@ -60,6 +76,15 @@ from benchhand_kernel.drawing.primitives import (
     text_at,
 )
 from benchhand_kernel.drawing.resolve import resolve_features
+from benchhand_kernel.drawing.resolved import Feature
+from benchhand_kernel.drawing.section import build_section, cutting_plane
+from benchhand_kernel.drawing.sectionview import (
+    SectionView,
+    plane_marks,
+    section_fills,
+    section_marks,
+)
+from benchhand_kernel.drawing.sectionview import extent as section_extent
 from benchhand_kernel.drawing.sheet import Cell, Sheet
 from benchhand_kernel.drawing.titleblock import Field, Title, title_block_fields
 from benchhand_kernel.drawing.views import draw_view
@@ -103,6 +128,8 @@ MAX_VIEWS, MAX_ITEMS = 16, 20000  # drawing/sheet's bounds; views.MAX_SVG_BYTES 
 MAX_SVG_JSON_BYTES = 10 * 1024 * 1024
 """Every view's SVG together, JSON-escaped as the reply carries them. A reply is at most 16 MiB (the provider
 protocol's default maxMessageBytes), and this leaves 6 MiB for the painted items and the annotation model."""
+MAX_SHEET_SVG_BYTES = 8 * 1024 * 1024
+"""Every view's SVG together: well inside the reply that ``serve.MAX_REPLY_BYTES`` bounds."""
 MAX_COUNTS = {"dimensions": 1000, "geometric_tolerances": 1000, "datum_features": 26, "notes": 100}
 """drawing/annotations' bounds on what the annotation model holds."""
 MAX_SCALE = 100  # neither side of n:d past 100:1 or 1:100
@@ -195,8 +222,20 @@ def general_tolerance(drawing: ProjectPartDrawing, defaults: ProjectProductDrawi
     return _limits(policy)
 
 
+def svg_budget(views: Iterable[View]) -> None:
+    """``drawing.over_budget`` once the views drawn so far hold more SVG than one sheet's reply carries."""
+    size = sum(len(view.svg.encode()) for view in views)
+    if size > MAX_SHEET_SVG_BYTES:
+        raise refused(
+            OVER_BUDGET, f"the views' SVG passes {MAX_SHEET_SVG_BYTES} bytes, which one sheet carries"
+        )
+
+
 def _placed_views(shape: bd.Shape, plans: list[ViewPlan], scale: float) -> dict[str, View]:
-    drawn = {plan.id: draw_view(shape, plan, scale) for plan in plans}
+    drawn: dict[str, View] = {}
+    for plan in plans:
+        drawn[plan.id] = draw_view(shape, plan, scale)
+        svg_budget(drawn.values())
     principal = drawn[plans[0].id]
     placed = {principal.plan.id: principal}
     for plan in plans[1:]:
@@ -213,13 +252,81 @@ def _placed_views(shape: bd.Shape, plans: list[ViewPlan], scale: float) -> dict[
     return placed
 
 
-def _extent(views: dict[str, View], primitives: list[Primitive]) -> Box:
-    box = next(iter(views.values())).box
-    for view in views.values():
-        box = box.union(view.box)
+def _extent(views: Iterable[View], primitives: list[Primitive]) -> Box:
+    boxes = [view.box for view in views]
+    box = boxes[0]
+    for other in boxes[1:]:
+        box = box.union(other)
     for p in primitives:
         box = box.union(p.box)
     return box
+
+
+SECTION_GAP_MM = 15.0  # between the drawing so far and a section view, and between section views
+
+
+def _is_section(view: Any) -> bool:
+    return _text(view.kind) == "section"
+
+
+def _sections(
+    shape: bd.Shape,
+    drawing: ProjectPartDrawing,
+    features: Mapping[str, Any],
+    placed: Mapping[str, View],
+    scale: float,
+) -> Iterator[SectionView]:
+    """Each section view of the record, drawn at the origin, each yielded as it is drawn, with its letter in the
+    sheet's one sequence of detail and section letters."""
+    plans = [view.plan for view in placed.values()]
+    lettered = detail.letters(drawing)
+    datums = drawing.datum_features or {}
+    for record in drawing.views or ():
+        if _is_section(record):
+            plane = cutting_plane(record, features, datums, plans)
+            yield build_section(shape, record, lettered[record.id], plane, scale)
+
+
+def _drawn(
+    shape: bd.Shape,
+    drawing: ProjectPartDrawing,
+    features: dict[str, Feature],
+    local: Mapping[str, View],
+    scale: float,
+) -> tuple[list[DetailView], list[SectionView]]:
+    """The detail views and the section views, drawn after the ``local`` orthographic views, the principal first,
+    with the SVG of every view drawn so far, of all three kinds, within one sheet's as each is drawn."""
+    details: list[DetailView] = []
+    for view in detail_draw.draw_details(shape, drawing, dict(local), features, _scale):
+        details.append(view)
+        svg_budget([*local.values(), *details])
+    sections: list[SectionView] = []
+    for section in _sections(shape, drawing, features, local, scale):
+        sections.append(section)
+        svg_budget([*local.values(), *details, *(s.view for s in sections)])
+    return details, sections
+
+
+def _marks(sections: Sequence[SectionView], views: dict[str, View]) -> list[Primitive]:
+    """The cutting-plane marks on the parent views, which the placer keeps the annotations clear of."""
+    return [mark for section in sections for mark in plane_marks(views[section.parent], section)]
+
+
+def _arranged(
+    sections: Sequence[SectionView], views: dict[str, View], painted: list[Primitive]
+) -> list[SectionView]:
+    """The section views in a row to the right of everything drawn so far, centred on the principal view."""
+    if not sections:
+        return []
+    principal = next(iter(views.values())).box
+    x, y = _extent(views.values(), painted).x1 + SECTION_GAP_MM, (principal.y0 + principal.y1) / 2
+    placed = []
+    for section in sections:
+        box = section.view.box
+        moved = section.moved(Point(x - box.x0, y - (box.y0 + box.y1) / 2))
+        placed.append(moved)
+        x = moved.view.box.x1 + SECTION_GAP_MM
+    return placed
 
 
 def _border(width: float, height: float) -> tuple[Box, list[Primitive]]:
@@ -336,6 +443,31 @@ def _sheet_budget(sheet: Sheet) -> Sheet:
     return sheet
 
 
+def _laid_out(
+    annotations: Annotations,
+    features: dict[str, Feature],
+    local: dict[str, View],
+    drawn: list[DetailView],
+    sections: list[SectionView],
+) -> tuple[dict[str, View], detail_layout.Details, list[SectionView], list[Place], list[Primitive]]:
+    """The annotations laid out on the ``local`` views at the origin, with the ``drawn`` detail views and the
+    ``sections`` placed: every view but the sections, the placed details, the arranged sections, the placer's choices
+    and what is painted. The placer keeps the annotations clear of the detail circles and of the sections'
+    cutting-plane marks, the detail views are placed clear of both, and the sections go to the right of everything
+    else."""
+    circles = detail.circle_strokes(detail.callouts(drawn, local))
+    marks = _marks(sections, local)
+    chosen = place(annotations, local, features, circles, marks)
+    laid_out = lay_out(annotations, local, features, chosen).primitives
+    details = detail_layout.place_details(drawn, local, annotations, features, [*laid_out, *marks])
+    every = {**local, **details.views}
+    laid_out = laid_out + details.lay_out(every, annotations, features).primitives
+    placed = _arranged(sections, every, laid_out + marks)
+    painted = laid_out + section_marks(placed, every)  # the fills lie on the section views
+    _item_budget(len(painted))  # before any sheet size is tried
+    return every, details, placed, chosen, painted
+
+
 def compose(
     shape: bd.Shape,
     features_entry: Mapping[str, Any],
@@ -357,20 +489,18 @@ def compose(
     annotations = annotations_from_record(drawing, features)
     tolerance = general_tolerance(drawing, defaults)
     projection = _text(defaults.projection)
-    placed = _placed_views(shape, plan_views(detail.ordinary_records(drawing), features, projection), scale)
+    ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]
+    placed = _placed_views(shape, plan_views(ordinary, features, projection), scale)
     targets = leader_targets(annotations)
     detail_draw.rim_budget(drawing, placed, features, targets)  # before the part is probed
-    drawn = detail_draw.draw_details(shape, drawing, placed, features, _scale)
-    _svg_budget([*placed.values(), *drawn])  # before any annotation is placed
+    drawn, sections = _drawn(shape, drawing, features, placed, scale)
+    _svg_budget(
+        [*placed.values(), *drawn, *(section.view for section in sections)]
+    )  # before any annotation is placed
     local = detail_draw.with_rims(shape, placed, features, targets)
-    circles = detail.circle_strokes(detail.callouts(drawn, local))
-    chosen = place(annotations, local, features, circles)
-    laid_out = lay_out(annotations, local, features, chosen).primitives
-    details = detail_layout.place_details(drawn, local, annotations, features, laid_out)
-    every = {**local, **details.views}
-    laid_out = laid_out + details.lay_out(every, annotations, features).primitives
-    _item_budget(len(laid_out))  # before any sheet size is tried
-    extent = _extent(every, laid_out)
+    every, details, arranged, chosen, painted = _laid_out(annotations, features, local, drawn, sections)
+    extent = _extent(every.values(), painted)
+    extent = extent.union(section_extent(arranged, ())) if arranged else extent
     fields = title_block_fields(title, _text(drawing.type), tolerance, scale_text)
     for size in sizes:
         (width, height, frame, area, block, cells), furniture, extra = _furniture(
@@ -383,12 +513,15 @@ def compose(
             round((area.y0 + area.y1 - extent.y0 - extent.y1) / 2, 3),
         )
         views = {k: v.moved(shift) for k, v in every.items()}
+        sections = [section.moved(shift) for section in arranged]
         laid = lay_out(annotations, detail.ordinary(views), features, chosen)
         laid.extend(details.lay_out(views, annotations, features))
+        marks = section_marks(sections, views)
+        left = MAX_ITEMS - len(laid.primitives) - len(marks) - len(extra) - len(furniture)
         return _sheet_budget(Sheet(
             title.pn, size, width, height, scale_text, projection, frame, area, block, views,
-            laid.primitives + extra, furniture, laid.dimensions, laid.frames, fields, cells, title.date,
-            features, drawing, annotations,
+            laid.primitives + marks + section_fills(sections, left) + extra, furniture, laid.dimensions,
+            laid.frames, fields, cells, title.date, features, drawing, annotations, sections,
         ))  # fmt: skip
     message = f"no sheet of {', '.join(sizes)} holds the views and annotations ({extent.width:.0f} x {extent.height:.0f} mm)"
     raise refused(SHEET_TOO_SMALL, message)

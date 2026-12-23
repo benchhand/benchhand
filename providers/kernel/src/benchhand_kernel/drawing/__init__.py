@@ -10,6 +10,9 @@ It runs stages 1 to 7 of the spike's pipeline on the part's STEP: resolve each `
 ``drawing_view`` (``views``), place the annotations with the automatic placer (``layout``), compose the smallest sheet
 that holds them (``compose``), and run the sheet's checks on the painted list (``checks``). A refusal at any stage
 gives the findings that refused it and no sheet. Detail views (M4.14) are ``detail``, ``detail_draw``,
-``detail_layout`` and ``detail_checks``. ``geometry``, ``primitives``, ``annotations``, ``layout``, ``titleblock``,
-``detail``, ``detail_layout``, ``detail_checks`` and ``checks`` import no kernel; ``resolve``, ``views``,
-``detail_draw`` and ``compose`` need build123d."""
+``detail_layout`` and ``detail_checks``. A ``section`` view (M4.13) is drawn by ``section`` (the cutting plane, the
+split and the cut faces, on build123d), lined and marked by ``sectionview`` and ``hatch``, and held to
+``sectioncheck`` and ``hatchcheck``. ``geometry``, ``primitives``, ``annotations``, ``layout``, ``titleblock``,
+``detail``, ``detail_layout``, ``detail_checks``, ``checks``, ``hatch``, ``hatchcheck``, ``sectionview`` and
+``sectioncheck`` import no kernel; ``resolve``, ``views``, ``detail_draw``, ``section`` and ``compose`` need
+build123d."""

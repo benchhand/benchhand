@@ -17,7 +17,7 @@ carries.
   is not the circle's box;
 - ``detail.label``: a detail view without its letter and scale, a label that reads another letter than the circle's
   or another scale than the view is drawn at, a label not painted centred just above or below its own view, or a
-  letter that two details share.
+  letter that a detail shares with another detail or with a section view: one sequence letters both kinds.
 
 A detail's dimension across its circle is read by the reconciliation (``checks``), through ``diameter_reaches``; a
 frame beneath it by the frame attachment, through ``frame_stack_top`` and ``under_dimension_line``."""
@@ -277,9 +277,13 @@ def check_details(sheet: Sheet) -> list[Finding]:
         name = f"detail {view.plan.id}"
         findings += _circle_findings(sheet, view, name) + _letter_findings(sheet, view, name)
         findings += _clip_findings(sheet, view, name) + _label_findings(sheet, view, name)
-    letters = [v.letter for v in details]
-    if len(set(letters)) != len(letters):
-        findings.append(Finding(DETAIL_LABEL, "two detail views share a letter"))
+    letters = {v.letter for v in details}
+    for letter in sheet.shared_letters():
+        if letter in letters:
+            message = (
+                f"letter {letter}: a detail view shares it with another detail or section view of the sheet"
+            )
+            findings.append(Finding(DETAIL_LABEL, message))
     return findings
 
 

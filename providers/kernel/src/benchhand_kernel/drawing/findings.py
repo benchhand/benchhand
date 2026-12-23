@@ -20,6 +20,10 @@ LOCATION_UNDEFINED = "frame.location_undefined"
 OVER_BUDGET = "drawing.over_budget"
 DETAIL_BOUNDARY = "detail.boundary"
 DETAIL_LABEL = "detail.label"
+SECTION_UNDEFINED = "drawing.section_undefined"
+NO_MATERIAL = "section.no_material"
+SECTION_HATCH = "section.hatch"
+PLANE_MARKED = "section.plane_marked"
 
 
 @dataclass(frozen=True)

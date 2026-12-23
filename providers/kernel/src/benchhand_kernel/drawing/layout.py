@@ -603,6 +603,7 @@ class _Board:
         found += [f for solid in new_solids for f in lint.geometry_findings(solid, self.strokes)]
         found += [f for solid in new_solids for f in lint.crossed_findings(solid, old_lines)]
         found += lint.pair_findings(new_solids, old_solids)
+        found += [f for solid in new_solids for f in lint.filled_findings(solid, lint.fills(self.primitives))]
         found += [f for solid in old_solids for f in lint.crossed_findings(solid, new_lines)]
         found += lint.dimension_line_findings(new_lines, self.geometry)
         return bool(found) or _along_another(new_lines, old_lines) or bool(self._own_findings(part))
@@ -650,11 +651,13 @@ def place(
     views: dict[str, View],
     features: dict[str, Feature],
     strokes: Sequence[lint.Stroke] = (),
+    fixed: Sequence[Primitive] = (),
 ) -> list[Place]:
     """The first placement of each annotation, in placing order, that clashes with nothing placed before it, with
-    ``strokes`` painted beside the views' edges, such as a detail's circle. ``DrawingRefused`` with
+    ``strokes`` painted beside the views' edges, such as a detail's circle, nor with the ``fixed`` primitives, which
+    are already painted, such as a section's cutting-plane marks. ``DrawingRefused`` with
     ``drawing.layout_unplaced`` names the first annotation that has none."""
-    centre = _centre_lines(views, features, annotations)
+    centre = [*_centre_lines(views, features, annotations), *fixed]
     painted = lint.strokes(views.values()) + list(strokes)
     board = _Board(views, features, centre, painted, _geometry(views) + [s for s, _ in strokes])
     chosen: list[Place] = []
