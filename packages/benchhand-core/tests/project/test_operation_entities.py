@@ -205,8 +205,9 @@ def _stored_checks(lamp: World, version_commit: str) -> dict[str, dict[str, Any]
 
 def test_named_save_records_schema_failure_for_a_place_with_an_invalid_parent(tmp_path: Path) -> None:
     """ADR-0032 §9: a representable schema failure still saves. The head's parent is a list, which no lookup may
-    take as a key, and place_head names no retainer, so its role isn't known: the version is published with
-    ``schema: fail`` and ``assembly_operations`` unknown, never a pass."""
+    take as a key, so how often the head is placed isn't known, and place_head names no retainer, so its role isn't
+    known either: the version is published with ``schema: fail`` and ``assembly_operations`` unknown, never a
+    pass."""
     lamp = world(tmp_path, source=STEPS)
     edit(lamp.folder, "assembly.toml", HELD, "")
     edit(
@@ -221,7 +222,7 @@ def test_named_save_records_schema_failure_for_a_place_with_an_invalid_parent(tm
     assert stored["schema"]["status"] == "fail"
     assert (stored["assembly_operations"]["status"], stored["assembly_operations"]["reason"]) == (
         "unknown",
-        "operation.role_unknown",
+        "operation.placements_unknown",
     )
 
 

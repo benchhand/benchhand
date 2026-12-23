@@ -10,7 +10,7 @@ import math
 import re
 import types
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any, TypeGuard
 
 from benchhand_contracts.quantity import unit_entry
@@ -268,9 +268,8 @@ def _quantity_fact(value: Any, dimension: str, where: str) -> Mapping[str, Any]:
     hold's `positive_time` leaves it unknown."""
     if not isinstance(value, Mapping):
         raise OperationsError(f"{where} must be a fact")
+    _ordered(value, where)
     status = value.get("status")
-    if status == "known" and (refused := _reversed(value.get("value"), where)) is not None:
-        raise OperationsError(refused.message, refused.code)
     if status not in OPEN_STATUS and (status != "known" or _least(value.get("value"), dimension) is None):
         raise OperationsError(
             f"{where} must be an open fact or a known {dimension} quantity in a listed unit"
@@ -333,6 +332,39 @@ def cure_sourced(fact: Any) -> bool:
     )
 
 
+def _quantity_facts(raw: Mapping[str, Any]) -> Iterator[tuple[str, Any]]:
+    """Every quantity fact a step carries, by its path below the step: its engagement, torque and hold duration, its
+    edge distance's distance, its cure's time and temperature, and each tool's reach. A holder that isn't a mapping
+    or a list holds none; the schema refuses it."""
+    for key in ("engagement", "torque", "duration"):
+        if key in raw:
+            yield key, raw[key]
+    for outer, inner in (("edge_distance", "distance"), ("cure", "time"), ("cure", "temperature")):
+        held = raw.get(outer)
+        if isinstance(held, Mapping) and inner in held:
+            yield f"{outer}/{inner}", held[inner]
+    access = raw.get("tool_access")
+    for number, entry in enumerate(access if isinstance(access, list) else ()):
+        if isinstance(entry, Mapping) and "reach" in entry:
+            yield f"tool_access/{number}/reach", entry["reach"]
+
+
+def _ordered(fact: Any, where: str) -> None:
+    """OperationsError, the shared reader's `intent.schema`, for a known fact whose value is a reversed interval:
+    quantity.tsp states `lower <= upper`, which its JSON Schema can't."""
+    if isinstance(fact, Mapping) and fact.get("status") == "known":
+        refused = _reversed(fact.get("value"), where)
+        if refused is not None:
+            raise OperationsError(refused.message, refused.code)
+
+
+def _intervals(raw: Mapping[str, Any], where: str) -> None:
+    """OperationsError naming the first quantity fact of the step, in `_quantity_facts`' order, whose interval is
+    reversed."""
+    for path, fact in _quantity_facts(raw):
+        _ordered(fact, f"{where}/{path}")
+
+
 def _reversed(value: Any, where: str) -> Unknown | None:
     """The shared reader's refusal (`units.reversed_interval`, `intent.schema`) when a quantity is an interval whose
     lower bound is above its upper, which is never a known figure. A non-numeric bound is not reversed: `_least`
@@ -372,11 +404,15 @@ def positive_time(fact: Any) -> bool:
     return least is not None and least > 0.0
 
 
-def normalize_step(entry: Any, index: int, where: str, rules: StepRules = STEP_RULES) -> AssemblyOperation:
+def normalize_step(
+    entry: Any, index: int, where: str, rules: StepRules = STEP_RULES, *, intervals: bool = False
+) -> AssemblyOperation:
     """One step (assembly_operations.py:288), judged by ``rules``: record/assembly's by default, or another contract's
     that states the same per-kind rules, project/assembly's ``ProjectOperation`` (M4.8). OperationsError, naming the
-    first fault, for a step that breaks them. `raw` is a shallow copy of `entry` behind a read-only proxy, as at the
-    pin (:334), so any Mapping is read as it is. The fields are read in the prototype's order, so a step with several
+    first fault, for a step that breaks them. With ``intervals``, every quantity fact of the step is held to
+    `lower <= upper` (`_intervals`), as the project's ``assembly_operations`` asks; a record's step holds its hold
+    figures to it, and its joint readers leave a reversed joint fact unknown (`evidence/joints.py`). `raw` is a
+    shallow copy of `entry` behind a read-only proxy, as at the pin (:334), so any Mapping is read as it is. The fields are read in the prototype's order, so a step with several
     faults names the same one first; the fields 1.2.0 added are read after the pin's."""
     kind = _kind(entry, where, rules)
     raw: dict[str, Any] = dict(entry)
@@ -385,6 +421,8 @@ def normalize_step(entry: Any, index: int, where: str, rules: StepRules = STEP_R
     if "edge_distance" in raw and kind not in JOINING:
         raise OperationsError(f"{where}/edge_distance: a {kind} operation makes no joint")
     sub_build = _kind_fields(raw, kind, where, rules)
+    if intervals:
+        _intervals(raw, where)
     direction = None if raw.get("direction") is None else _vector(raw["direction"], f"{where}/direction")
     return AssemblyOperation(
         id=_text(raw.get("id"), f"{where}/id"),

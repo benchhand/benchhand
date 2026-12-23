@@ -562,3 +562,152 @@ def test_the_bench_steps_are_valid_against_the_project_schema() -> None:
     bare = {key: value for key, value in BENCH.items() if key != "sub_build"}
     assert violations(OPERATION, bare) != [], "a bench names its sub-build"
     assert violations(OPERATION, {**bond("mag-a"), "fixture": "bench jig"}) != []
+
+
+# --------------------------------------------------------------------------- expanded placements and intervals
+
+REPEATED = {
+    **{f"o-{pn[-4:]}": {"pn": pn} for pn in PNS},
+    "o-0009": {"pn": "LMP-0009", "parent": "arm_sub"},
+    "arm_left": {"sub": "arm_sub"},
+    "arm_right": {"sub": "arm_sub", "at": [100, 0, 0]},
+}
+"""Each lamp part authored once, with LMP-0009's one row in arm_sub, which arm_left and arm_right each place."""
+
+
+def test_top_level_operation_rejects_pn_in_a_repeated_subassembly(tmp_path: Path) -> None:
+    """LMP-0009 has one occurrence row, but arm_left and arm_right each place arm_sub, so the part number names two
+    instances. Both are o-0009, so no @ reference is offered as naming one of them."""
+    root = steps_project(tmp_path, [step("inspect")], tables={"occurrence": REPEATED})
+    results = save_checks(root)
+
+    assert results["schema"].status.value == "pass"
+    assert findings(results["assembly_operations"]) == [("fail", "operation.reference_ambiguous", "step")]
+    [message] = messages(root, "operation.reference_ambiguous")
+    assert message.endswith("no occurrence id names one of them alone")
+
+
+def test_an_ambiguous_pn_offers_only_the_occurrences_placed_once(tmp_path: Path) -> None:
+    """With LMP-0009 at the top as well, @o-0009b names one instance and @o-0009 still names two. The count reads
+    the files as parsed, so a part record that doesn't load leaves it as it is."""
+    occurrences = REPEATED | {"o-0009b": {"pn": "LMP-0009"}}
+    root = steps_project(tmp_path, [step("inspect")], tables={"occurrence": occurrences})
+    (root / "parts" / "LMP-0010" / "part.toml").write_text('title = "LMP-0010"\n', encoding="utf-8")
+
+    assert operations(root) == [("fail", "operation.reference_ambiguous", "step")]
+    assert messages(root, "operation.reference_ambiguous")[0].endswith(": name one of @o-0009b")
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [
+        pytest.param(
+            {"occurrence": {**REPEATED, "o-0009": {"pn": "LMP-0009", "parent": "nowhere"}}}, id="no sub"
+        ),
+        pytest.param(
+            {
+                "occurrence": {
+                    **REPEATED,
+                    "arm_left": {"sub": "arm_sub", "pn": "LMP-0003"},
+                    "arm_right": {"pn": "LMP-0003"},
+                }
+            },
+            id="placed by an occurrence that names a part too",
+        ),
+        pytest.param(
+            {
+                "subassembly": {
+                    "arm_sub": {"title": "Arm"},
+                    "hand_sub": {"title": "Hand", "parent": ["arm_sub"]},
+                },
+                "occurrence": {
+                    **REPEATED,
+                    "arm_left": {"sub": "arm_sub", "parent": ["hand_sub"]},
+                    "o-0009": {"pn": "LMP-0009", "parent": "hand_sub"},
+                },
+            },
+            id="a container that isn't a string",
+        ),
+    ],
+)
+def test_a_pn_whose_placements_cant_be_counted_is_unknown(tmp_path: Path, tables: dict[str, Any]) -> None:
+    """A part number in a subassembly whose instances can't be counted is never a pass; one at the top still
+    resolves."""
+    inside = steps_project(tmp_path / "inside", [step("inspect")], tables=tables)
+    top = steps_project(tmp_path / "top", [step("inspect", part="LMP-0004")], tables=tables)
+
+    result = save_checks(inside)["assembly_operations"]
+    assert (result.status.value, findings(result)) == (
+        "unknown",
+        [("unknown", "operation.placements_unknown", "step")],
+    )
+    assert operations(top) == []
+
+
+def test_operation_does_not_credit_occurrence_with_both_pn_and_sub(tmp_path: Path) -> None:
+    """An occurrence that names a part and a subassembly places no one part, so neither its id nor its part number
+    resolves; the steps on other parts are still judged."""
+    malformed = {f"o-{pn[-4:]}": {"pn": pn} for pn in PNS}
+    malformed["o-0009"] = {"pn": "LMP-0009", "sub": "arm_sub"}
+    items = [
+        step("inspect", ident="by_id", part="@o-0009"),
+        step("inspect", ident="by_pn"),
+        step("join", ident="other", part="LMP-0003"),
+    ]
+    root = steps_project(tmp_path, items, tables={"occurrence": malformed})
+    results = save_checks(root)
+
+    assert results["schema"].status.value == "fail"
+    assert findings(results["assembly_operations"]) == [
+        ("fail", "operation.reference_unknown", "by_id"),
+        ("fail", "operation.reference_unknown", "by_pn"),
+        ("fail", "existing.installed", "other"),
+    ]
+    assert "both a part and a subassembly" in messages(root, "operation.reference_unknown")[0]
+
+
+def reversed_of(units: str) -> dict[str, Any]:
+    """A known quantity fact with a datasheet source whose interval's lower bound is above its upper."""
+    return {**sourced(0, units), "value": {"lower": 2, "upper": 1, "units": units}}
+
+
+CRITERION = {"property": "edge_distance", "operator": ">=", "value": 2.4, "units": "mm", "source": DATASHEET}
+HOLD = {"duration": sourced(1, "h"), "fixture": "bench jig", "orientation": [0, 0, 1]}
+
+
+@pytest.mark.parametrize(
+    ("item", "field"),
+    [
+        pytest.param(step("fasten", torque=reversed_of("N_m")), "step/torque", id="torque"),
+        pytest.param(step("fasten", engagement=reversed_of("mm")), "step/engagement", id="engagement"),
+        pytest.param(
+            step("fasten", tool_access=[{"tool": "driver", "reach": reversed_of("mm")}]),
+            "step/tool_access/0/reach",
+            id="reach",
+        ),
+        pytest.param(
+            step("fasten", edge_distance={"criterion": CRITERION, "distance": reversed_of("mm")}),
+            "step/edge_distance/distance",
+            id="distance",
+        ),
+        pytest.param(step("hold", **{**HOLD, "duration": reversed_of("h")}), "step/duration", id="duration"),
+        pytest.param(step("hold", **HOLD, cure={"time": reversed_of("h")}), "step/cure/time", id="cure time"),
+        pytest.param(
+            step("hold", **HOLD, cure={"time": sourced(1, "h"), "temperature": reversed_of("deg_C")}),
+            "step/cure/temperature",
+            id="cure temperature",
+        ),
+    ],
+)
+def test_assembly_operations_refuses_reversed_interval(
+    tmp_path: Path, item: dict[str, Any], field: str
+) -> None:
+    """quantity.tsp's lower <= upper, which the JSON Schema can't state: a reversed interval on any quantity fact of
+    a step fails it, naming the field, though the schema passes the step."""
+    root = steps_project(tmp_path, [item])
+
+    assert violations(OPERATION, item) == []
+    assert findings(save_checks(root)["assembly_operations"]) == [("fail", "operation.fields", "step")]
+    assert messages(root, "operation.fields") == [
+        f"{field} must not be a reversed interval: its lower bound is above its upper"
+    ]
