@@ -1,0 +1,143 @@
+capabilities:
+  - id: contracts-pipeline
+    title: Contracts and code generation
+    purpose: Every owned shape has one TypeSpec source under contracts/,
+      emitted to JSON Schema 2020-12 and split into one published
+      schema per contract. The Pydantic models, TypeScript types,
+      conformance fixtures and reference docs are generated from the
+      published schemas, and CI fails on drift, a TypeSpec warning,
+      a lint finding or a breaking change without a major bump. Later
+      phases add the MCP tool schemas, the CEL environment and the
+      preview-host API.
+    layer: contracts
+    container: containers.md:published
+    phase: 1
+    status: built
+    scope: baseline
+    evidence:
+      - Taskfile.yml#contracts
+      - tools/gen/contracts_gen/__main__.py#_generate
+      - docs/contract/versioning.md
+    owner:
+      - contracts
+      - tools/gen
+    contracts_planned:
+      - MCP tool inputs and outputs (plan section 6a)
+      - benchhand.toml
+      - the preview-host HTTP API and the App postMessage payloads
+    prototype:
+      - skills/cad-record/schemas/
+    adrs:
+      - 17
+    no_tool_reason: Build-time tooling; nothing runs it through MCP.
+  - id: contract-validation
+    title: Runtime contract validation
+    purpose: Validate any instance against a published schema by its
+      $id and report every violation with its schema path, never a
+      silent coercion. The record service uses it on every read and
+      write; the MCP server, the provider host and the preview host
+      are to use it at their boundaries in both directions.
+    layer: contracts
+    container: containers.md:validator
+    phase: 1
+    status: built
+    scope: baseline
+    evidence:
+      - packages/benchhand-contracts/src/benchhand_contracts/validation.py#violations
+    owner:
+      - packages/benchhand-contracts
+    contracts:
+      - record/product.schema.json
+    prototype:
+      - skills/cad-record/scripts/schema_registry.py
+    depends_on:
+      - contracts-pipeline
+    adrs:
+      - 17
+    no_tool_reason: A library that every boundary calls.
+  - id: provider-protocol-contract
+    title: Provider protocol contract
+    purpose: 'The JSON-RPC 2.0 protocol between the host and each
+      provider process: LSP framing, initialize with version and capability
+      negotiation, the hook params and results of every provider kind,
+      progress, log and artifact messages, cancellation and error
+      codes, plus the pre-spawn manifest. The prose and the TypeSpec
+      contract (schema 1.2.0, wire protocol 1) are on main; the runtime
+      that speaks it is Phase 4.'
+    layer: contracts
+    container: containers.md:published
+    phase: 0
+    status: built
+    scope: baseline
+    evidence:
+      - contracts/provider/protocol.tsp
+      - contracts/provider/manifest.tsp
+      - docs/contract/provider-protocol.md
+    owner:
+      - contracts
+    contracts:
+      - provider/protocol.schema.json
+      - provider/manifest.schema.json
+    depends_on:
+      - contracts-pipeline
+    adrs:
+      - 6
+      - 13
+      - 17
+    no_tool_reason: A contract; the provider runtime and host implement
+      it.
+  - id: client-capability-probe
+    title: Client capability probe (dev only)
+    purpose: 'A throwaway stdio MCP server that a developer registers
+      by hand in each host. It records what the host advertises and
+      tries each interaction: forms, images, progress, long calls,
+      resources, prompts and Apps. Its results in docs/client-support.md
+      set the ADR-0018 baseline. It isn''t shipped and isn''t run
+      in CI.'
+    layer: dev-tooling
+    container: layers.md:support
+    phase: 0
+    status: partial
+    scope: baseline
+    evidence:
+      - tools/probe/probe.py
+      - docs/client-support.md
+    note: The Codex / ChatGPT desktop app was never run, and Kiro
+      lists the probe tools without passing them to the model
+      (docs/phases/phase-0-1.md).
+    owner:
+      - tools/probe
+    adrs:
+      - 16
+      - 18
+    no_tool_reason: Its MCP tools are the probe's own, not benchhand's.
+  - id: golden-parity
+    title: Golden end-to-end parity
+    purpose: examples/lamp-arm goes from GROUND to RELEASE through
+      MCP tools only, driven by a scripted MCP client, once per capability
+      profile (chat only is the release gate), and its STEP, drawings,
+      EBOM and verification match the prototype's baseline; then the
+      repos swap.
+    layer: dev-tooling
+    container: layers.md:support
+    phase: 7
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - tools/golden
+    prototype:
+      - examples/lamp-arm/
+    depends_on:
+      - mcp-server
+      - model-build
+      - drawings
+      - bom
+      - release-packaging
+      - interaction-chat-fallbacks
+    adrs:
+      - 15
+      - 18
+    no_tool_reason: A test that drives the other tools.

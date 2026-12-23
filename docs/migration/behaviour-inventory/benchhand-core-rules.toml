@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "packages/benchhand-core/tests/rules/test_rules_compile.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the rules.compile body stays with cel/ (O3 (c)); its registry fixture reads flags.yaml (:678), which becomes flags.json"

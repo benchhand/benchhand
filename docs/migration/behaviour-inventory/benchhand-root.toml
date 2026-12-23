@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "packages/benchhand/tests/test_cli_audit_settings.py"
+disposition = "port"
+bead = "M5.7f"
+reason = "audit retention and rotation from benchhand.toml stay; the fixture builds a project through the record store and state database"
+
+[[module]]
+path = "packages/benchhand/tests/test_cli_doctor.py"
+disposition = "port"
+bead = "M5.7d"
+reason = "benchhand doctor over env.doctor stays; its record migrate probe goes"
+
+[[module]]
+path = "packages/benchhand/tests/test_cli_project.py"
+disposition = "port"
+bead = "M5.7f"
+reason = "the edge's project discovery and flag decisions stay; the fixture opens a project through the record store and state database"
+
+[[module]]
+path = "packages/benchhand/tests/test_cli_readonly.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the read-only subcommands stay; the shipped flags file is copied with kernel-tools turned on (:76-80), which becomes flags.json"
+
+[[module]]
+path = "packages/benchhand/tests/test_flags.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the flag provider cases stay over flags.json: the shipped file defining each flag with its default variant and deciding every flag off, a flag the file turns on that FLAGS lacks never enabled, an enabled flag serving on or off, each way the file cannot serve a flag giving the caller's default with an error code (missing, malformed, disabled, no state, unknown variant, non-boolean), and another type giving a type mismatch; the PyYAML reads and the flags.yaml text edits change to JSON"

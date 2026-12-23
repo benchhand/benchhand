@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_build.py"
+disposition = "port"
+bead = "M3.7"
+reason = "the checks of model.build before dispatch (assembly too large, completeness, a placed part with no BOM row) move to the v8 build job"
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_coordinator.py"
+disposition = "port"
+bead = "M3.7"
+reason = "build job kinds through the real job service and chain stay; the module reaches flow.migration_surface through middleware/test_build.py"
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_keys.py"
+disposition = "port"
+bead = "M3.7"
+reason = "part and assembly reuse keys stay as the receipt recipe (§13 kernel); the stand-in key accessor imports record.evidence.fingerprints"
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_staging.py"
+disposition = "retire"
+reason = "the staged build writer is replaced by the job directory (M3.1)"

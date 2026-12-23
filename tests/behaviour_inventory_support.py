@@ -4,7 +4,7 @@
 
 """Static facts for the M1.2 behaviour inventory: which test modules are in scope, and what each one imports.
 
-The inventory table (`docs/migration/behaviour-inventory.toml`) gives every test module of the v8 migration one of
+The inventory table (`docs/migration/behaviour-inventory/`) gives every test module of the v8 migration one of
 three dispositions. `tests/test_behaviour_inventory.py` checks the table against what this module finds in the tree.
 Nothing here imports a test module or the code it tests; it reads source text with `ast` and walks the files.
 `docs/migration/v8-beads.toml` lists the beads a `port` row may name, apart from the table, so a row can't name a bead
@@ -463,7 +463,8 @@ class DeletionIndex:
 
 # --- the table and its check ----------------------------------------------------------------------------------------
 
-TABLE_PATH = REPO_ROOT / "docs" / "migration" / "behaviour-inventory.toml"
+TABLE_PATH = REPO_ROOT / "docs" / "migration" / "behaviour-inventory"
+"""The table: a folder of `*.toml` files, `load_table` merges them."""
 BEADS_PATH = REPO_ROOT / "docs" / "migration" / "v8-beads.toml"
 DISPOSITIONS = ("port", "retire", "keep")
 ROW_KEYS = frozenset({"path", "disposition", "bead", "reason", "slice"})
@@ -484,8 +485,21 @@ class Problem:
 
 
 def load_table(path: Path = TABLE_PATH) -> dict[str, Any]:
-    with path.open("rb") as handle:
-        return tomllib.load(handle)
+    """The table at `path`: one TOML file, or a folder whose `*.toml` files each hold some `[[deleted]]` entries and
+    `[[module]]` rows, merged in file-name order. Any other top-level key is refused, so a misplaced table is not
+    dropped."""
+    if not path.is_dir():
+        with path.open("rb") as handle:
+            return tomllib.load(handle)
+    merged: dict[str, list[Any]] = {"deleted": [], "module": []}
+    for file in sorted(path.glob("*.toml")):
+        with file.open("rb") as handle:
+            part = tomllib.load(handle)
+        for key, entries in part.items():
+            if key not in merged:
+                raise ValueError(f"{file.name}: `{key}` is not a [[deleted]] or [[module]] table")
+            merged[key].extend(entries)
+    return merged
 
 
 def load_beads(path: Path = BEADS_PATH) -> dict[str, Any]:

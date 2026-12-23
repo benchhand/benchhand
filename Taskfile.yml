@@ -974,11 +974,11 @@ tasks:
     cmds:
       - PYTHONPATH=tools/issues:tools/map uv run python -m issue_register sync {{.CLI_ARGS}}
 
-  # Check docs/architecture/capabilities.yaml against its JSON Schema and its cross references, and with `-- --write`
-  # regenerate docs/architecture/capabilities.md from it. Offline and fast. Its prototype commands are checked against
+  # Check docs/architecture/capabilities/ (one YAML file per area) against its JSON Schema and its cross references,
+  # and with `-- --write` regenerate docs/architecture/capabilities.md from it. Offline and fast. Its prototype commands are checked against
   # the committed prototype-inventory.json, which `inventory` keeps current, so no copy of the prototype is needed.
   capabilities:
-    desc: Check docs/architecture/capabilities.yaml; `-- --write` regenerates capabilities.md.
+    desc: Check docs/architecture/capabilities/; `-- --write` regenerates capabilities.md.
     cmds:
       - PYTHONPATH=tools/anchors:tools/catalogue:tools/inventory:tools/map uv run python -m capability_catalogue {{.CLI_ARGS}}
 
@@ -987,7 +987,7 @@ tasks:
   specs:
     desc: Check the capability specs (docs/specs/*.md); `-- --write` regenerates phase-2.md.
     cmds:
-      - PYTHONPATH=tools/anchors:tools/specs uv run python -m capability_specs {{.CLI_ARGS}}
+      - PYTHONPATH=tools/anchors:tools/catalogue:tools/specs uv run python -m capability_specs {{.CLI_ARGS}}
 
   # Run the agent suite (spec 017 US4) on a round:
   # `fnox exec -- task eval-agents -- .git/agent-scratch/eval/rcN/manifest.json`. Each task of tools/eval/agent/tasks/

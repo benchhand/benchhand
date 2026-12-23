@@ -334,7 +334,7 @@ def test_profile_and_policy_suppress_checks() -> None:
 
 
 def test_no_project() -> None:
-    # project.open has no input contract yet (docs/architecture/capabilities.yaml: "input: not yet defined"), and
+    # project.open has no input contract yet (docs/architecture/capabilities/: "input: not yet defined"), and
     # open-project.md calls it with no arguments; a future input contract may add some.
     open_call = action("project.open", {}, needs_user=False)
     result = call(NoProject(next_actions=[open_call]))

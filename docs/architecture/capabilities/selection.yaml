@@ -1,0 +1,550 @@
+capabilities:
+  - id: project-profile
+    title: Project-start profile
+    purpose: The project-start questions, the record of their answers
+      in product.yaml flow.profile (such as whether generated results
+      are stored in git), and the check on that record.
+    layer: core
+    container: containers.md:flowEngine
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: architecture
+      ref: docs/architecture/reference-map.yaml#skills/cad-flow/scripts/flow_profile.py
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - record/product.schema.json
+    prototype:
+      - skills/cad-flow/scripts/flow_profile.py
+      - skills/cad-record/scripts/flow_profile_gate.py
+    depends_on:
+      - record-store
+      - flow-engine
+    adrs:
+      - 3
+  - id: selection-assessment
+    title: Use case and candidate selection
+    purpose: Assess a record's use case and compare its material,
+      process and architecture candidates; the selection gate reads
+      the result.
+    layer: core
+    container: containers.md:record
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: architecture
+      ref: docs/architecture/reference-map.yaml#skills/cad-record/scripts/selection.py
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - record/manufacturing-selection.schema.json
+      - record/manufacturing-materials.schema.json
+    prototype:
+      - skills/cad-record/scripts/selection.py
+    depends_on:
+      - evidence-assessment
+    adrs:
+      - 17
+  - id: change-impact
+    title: Change impact
+    purpose: Work out what a change affects over the manufacturing-intent
+      dependency domains of the record, so the right evidence goes
+      stale and the right approvals reopen.
+    layer: core
+    container: containers.md:flowEngine
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: architecture
+      ref: docs/architecture/reference-map.yaml#skills/cad-record/scripts/impact.py
+    owner:
+      - packages/benchhand-core
+    prototype:
+      - skills/cad-record/scripts/impact.py
+    depends_on:
+      - evidence-assessment
+      - scoped-reapproval
+    adrs:
+      - 19
+  - id: existing-equipment
+    title: Existing equipment and occurrence roles
+    purpose: 'The record side, which Phase 2 adds: make_buy `existing`
+      for customer equipment, with a dimension range and its basis,
+      the occurrence role (product, context or tooling), and obligation
+      generation that marks parts nobody orders not_applicable with
+      a reason. Its Phase 4 consumers are model-build, which exports
+      product and scene files by role, and release-packaging, which
+      refuses a product export with a context or tooling part.'
+    layer: core
+    container: containers.md:record
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - contracts
+      - packages/benchhand-core
+    contracts:
+      - record/part.schema.json
+      - record/assembly.schema.json
+    depends_on:
+      - record-store
+    adrs:
+      - 17
+    no_tool_reason: Record fields that the build, BOM, drawing and
+      release tools read.
+  - id: assembly-steps-and-coupons
+    title: Assembly steps and joint evidence
+    purpose: 'The 13 assembly operation kinds of ADR-0021: the pin''s
+      10, plus `place`, `bench` and `hold`. `place` installs a part
+      or a bench unit without making a joint, and #334''s `install`
+      becomes `place`. Its `retained_by` is a list of later joining
+      steps in the same build, or an open fact with a reason; the
+      record validator requires it only when the placed part is
+      delivered (`role: product`). `bench` opens a sub-build and names
+      its base, and `hold` is a dwell with duration, fixture and orientation.
+      Existing equipment may be the `part` of `place` and `disassemble`
+      only. Joint evidence that needs a physical test comes from test
+      coupons proposed from the verification rows, whose results record
+      method, instrument, values, uncertainty and test conditions;
+      a result passes only the conditions it was tested under.'
+    layer: core
+    container: containers.md:record
+    phase: 2
+    status: planned
+    scope: baseline
+    note: ADR-0021 supersedes plan section 12b, which requires `retained_by`
+      naming one step on every `place` and never lets existing equipment
+      be a step's `part` (docs/design-plan.md#12b-assembly-steps-and-joint-evidence).
+    source:
+      kind: adr
+      ref: docs/adr/0021-assembly-operation-kinds.md#decision
+    owner:
+      - contracts
+      - packages/benchhand-core
+    contracts:
+      - record/assembly.schema.json
+      - record/verification-row.schema.json
+      - record/manufacturing-evidence.schema.json
+    prototype:
+      - skills/cad-record/scripts/assembly_operations.py
+    depends_on:
+      - record-store
+      - evidence-assessment
+    adrs:
+      - 17
+      - 21
+  - id: machine-profile
+    title: Machine capability profile
+    purpose: 'Guided machine setup: check a capability profile built
+      from published specs, and write it into the record, kept apart
+      from the design requirements.'
+    layer: core
+    container: containers.md:record
+    phase: 3
+    status: planned
+    scope: baseline
+    source:
+      kind: architecture
+      ref: docs/architecture/reference-map.yaml#skills/cad-record/scripts/machine_profile.py
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - record/manufacturing-capabilities.schema.json
+    prototype:
+      - skills/cad-record/scripts/machine_profile.py
+    depends_on:
+      - record-store
+    adrs:
+      - 17
+  - id: purchased-part-fidelity
+    title: Bought-part fidelity levels
+    purpose: 'The F3 levels of a bought part. F3-envelope records its
+      dimension source (datasheet, measurement or customer) and gives
+      a gate warning, never a block. F3-as-bought needs a supplier STEP
+      or a generated STEP the maker verified. At release, the BOM and
+      the release notes list every envelope-only part.'
+    layer: contracts
+    container: containers.md:record
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
+    owner:
+      - contracts
+      - packages/benchhand-core
+    contracts:
+      - record/part.schema.json
+    contracts_planned:
+      - the F3 levels and the dimension source (record part)
+    depends_on:
+      - record-validate
+      - rule-lists
+    adrs:
+      - 17
+  - id: supplier-calibration
+    title: Supplier data as calibration
+    purpose: 'A supplier''s published specification counts as calibration,
+      as source.kind: supplier. It can turn UNKNOWN into pass or fail,
+      and the record shows that the figure is supplier data.'
+    layer: contracts
+    container: containers.md:record
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
+    owner:
+      - contracts
+      - packages/benchhand-core
+    contracts_planned:
+      - the supplier calibration source kind (record)
+    depends_on:
+      - evidence-assessment
+      - machine-profile
+    adrs:
+      - 17
+  - id: hazards-risk-assessment
+    title: Hazards and risk assessment
+    purpose: A record contract for hazards and their risk assessment,
+      which fills the safety sections of the product documents. A release
+      blocks on a safety UNKNOWN only where the service class is
+      safety_critical.
+    layer: contracts
+    container: containers.md:record
+    phase: null
+    status: planned
+    scope: deferred
+    source:
+      kind: adr
+      ref: docs/adr/0022-hazards-risk-assessment.md#decision
+    owner:
+      - contracts
+      - packages/benchhand-core
+    contracts_planned:
+      - the hazards and risk-assessment contract (ADR-0022)
+    depends_on:
+      - product-docs
+      - release-packaging
+    open_questions:
+      - hazards-phase
+    adrs:
+      - 22
+  - id: standards-parts-data
+    title: Standards and parts data
+    purpose: A pinned data package whose rows carry their provenance,
+      searched through tools; a cited row is frozen into
+      design/manufacturing/sources/,
+      which the acceptance inventory already hashes.
+    layer: core
+    container: containers.md:domain
+    phase: 4
+    status: proposed
+    scope: deferred
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 6, item 7
+    owner:
+      - packages/benchhand-core
+    depends_on:
+      - record-store
+      - evidence-assessment
+    open_questions:
+      - read-only-cli
+    note: Its FTS5 index for standards.search and parts.search is the
+      search table of the state database
+      (docs/adr/0023-storage-layout.md).
+      The owner put its sourcing order and parts.search in Phase 4, with
+      the part-source providers, on 2026-11-28 (docs/design-plan.md,
+      docs/migration/issue-register.yaml).
+    adrs:
+      - 17
+      - 23
+
+tools:
+  - name: flow.impact
+    capability: change-impact
+    access: read
+    input: flow/impact.schema.json
+    output: record/change-impact.schema.json
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/flow/impact.tsp#flowImpactTool
+    replaces:
+      - impact.py
+  - name: machine.new
+    capability: machine-profile
+    access: write
+    input: server/machine-tools.schema.json
+    output: server/machine-tools.schema.json#/$defs/MachineNewPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/server/machine-tools.tsp#machineNewTool
+    note: Adds a machine to the users library through the one-path write under the library lock; with a required field missing it returns the missing fields and writes nothing (design-v8.7 §7).
+  - name: machine.edit
+    capability: machine-profile
+    access: write
+    input: server/machine-tools.schema.json#/$defs/MachineEditInput
+    output: server/machine-tools.schema.json#/$defs/MachineEditPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/server/machine-tools.tsp#machineEditTool
+    note: Sets fields of a library machine with tomlkit through the one-path write; an editors save meanwhile is write.conflict (design-v8.7 §7).
+  - name: machine.list
+    capability: machine-profile
+    access: read
+    input: server/machine-tools.schema.json#/$defs/MachineListInput
+    output: server/machine-tools.schema.json#/$defs/MachineListPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/server/machine-tools.tsp#machineListTool
+    note: The library, the projects entries, the machine each process uses and the uncalibrated ones; machine.missing with the next action machine.new when a project has none (design-v8.7 §7).
+  - name: machine.show
+    capability: machine-profile
+    access: read
+    input: server/machine-tools.schema.json#/$defs/MachineShowInput
+    output: server/machine-tools.schema.json#/$defs/MachineShowPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/server/machine-tools.tsp#machineShowTool
+    note: A machine as the project resolves it, with the source of each field (design-v8.7 §7).
+  - name: project.questions
+    capability: project-profile
+    access: read
+    input: project/profile.schema.json#/$defs/ProjectQuestionsInput
+    output: project/profile.schema.json#/$defs/ProfileQuestions
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/project/profile.tsp#projectQuestionsTool
+    replaces:
+      - flow_profile.py questions
+  - name: project.record_profile
+    capability: project-profile
+    access: write
+    input: project/profile.schema.json
+    output: project/profile.schema.json#/$defs/RecordedProfile
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/project/profile.tsp#projectRecordProfileTool
+    replaces:
+      - flow_profile.py record
+  - name: project.check_profile
+    capability: project-profile
+    access: read
+    input: project/profile.schema.json#/$defs/ProjectCheckProfileInput
+    output: project/profile.schema.json#/$defs/ProfileCheck
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/project/profile.tsp#projectCheckProfileTool
+    replaces:
+      - flow_profile.py check
+  - name: record.check_machine_profile
+    capability: machine-profile
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: proposed
+    source:
+      kind: catalogue
+      ref: machine_profile.py
+    replaces:
+      - machine_profile.py check
+  - name: record.set_machine_profile
+    capability: machine-profile
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: proposed
+    source:
+      kind: catalogue
+      ref: machine_profile.py
+    replaces:
+      - machine_profile.py write
+  - name: record.propose_coupons
+    capability: assembly-steps-and-coupons
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: proposed
+    source:
+      kind: catalogue
+      ref: plan section 12b, coupons from the requirement
+    implied_by:
+      - docs/design-plan.md#12b-assembly-steps-and-joint-evidence
+    note: The plan says a tool proposes the coupons and adds them
+      to the calibration print job, and names none.
+  - name: selection.assess
+    capability: selection-assessment
+    access: read
+    input: selection/assess.schema.json
+    output: record/selection-assessment.schema.json
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/selection/assess.tsp#selectionAssessTool
+    replaces:
+      - selection.py
+  - name: standards.search
+    capability: standards-parts-data
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 6, item 7
+  - name: standards.show
+    capability: standards-parts-data
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 6, item 7
+  - name: parts.search
+    capability: standards-parts-data
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 6, item 7
+  - name: parts.show
+    capability: standards-parts-data
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 6, item 7
+  - name: record.cite_source
+    capability: standards-parts-data
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 6, item 7
+
+cli:
+  - name: standards search
+    capability: standards-parts-data
+    status: proposed
+    phase: 3
+    mcp:
+      - standards.search
+    access: read
+    role: read-only-adapter
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 3
+    open_questions:
+      - read-only-cli
+  - name: standards show
+    capability: standards-parts-data
+    status: proposed
+    phase: 3
+    mcp:
+      - standards.show
+    access: read
+    role: read-only-adapter
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 3
+    open_questions:
+      - read-only-cli
+
+prototype_commands:
+  - command: flow_profile.py questions
+    path: skills/cad-flow/scripts/flow_profile.py
+    capability: project-profile
+  - command: flow_profile.py record
+    path: skills/cad-flow/scripts/flow_profile.py
+    capability: project-profile
+  - command: flow_profile.py check
+    path: skills/cad-flow/scripts/flow_profile.py
+    capability: project-profile
+  - command: impact.py
+    path: skills/cad-record/scripts/impact.py
+    capability: change-impact
+  - command: machine_profile.py check
+    path: skills/cad-record/scripts/machine_profile.py
+    capability: machine-profile
+  - command: machine_profile.py write
+    path: skills/cad-record/scripts/machine_profile.py
+    capability: machine-profile
+  - command: selection.py
+    path: skills/cad-record/scripts/selection.py
+    capability: selection-assessment

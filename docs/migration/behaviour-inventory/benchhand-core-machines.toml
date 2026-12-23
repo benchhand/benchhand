@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "packages/benchhand-core/tests/machines/test_machines.py"
+disposition = "keep"
+bead = "M2.5"
+reason = "new v8 test module: the machine resolver and snapshot, and the machine tools over the library's one-path write, through the shipped chain"

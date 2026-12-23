@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "packages/benchhand-core/tests/middleware/test_allowlists.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "output allowlists and the seeded-secret test stay; the provenance allowlist goes with the stamp"
+
+[[module]]
+path = "packages/benchhand-core/tests/middleware/test_body_cut.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "a body result that carries the cut's marks is withheld; the chain fixture drops the provenance step"
+
+[[module]]
+path = "packages/benchhand-core/tests/middleware/test_build.py"
+disposition = "port"
+bead = "M5.7b"
+slice = "M5.7b"
+reason = "build_chain binding of the wiring's body factories stays; its flow.migrate factory case goes with the tool"
+
+[[module]]
+path = "packages/benchhand-core/tests/middleware/test_chain.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "chain core order and refusal handling stay; the provenance step and the cache answer go (§13)"
+
+[[module]]
+path = "packages/benchhand-core/tests/middleware/test_cut_seam.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "the seam between the chain and the cut stays; its provenance step and stamp assertions go"
+
+[[module]]
+path = "packages/benchhand-core/tests/middleware/test_descriptors.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the descriptor checks stay; defined_flags reads the keys of flags.yaml (:160-161, :254), which become flags.json"
+
+[[module]]
+path = "packages/benchhand-core/tests/middleware/test_final_bound.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "the bound on the envelope that leaves the chain stays; its provenance step goes"
+
+[[module]]
+path = "packages/benchhand-core/tests/middleware/test_ports.py"
+disposition = "port"
+bead = "M5.7b"
+slice = "M5.7b"
+reason = "tool ports carried on RunInputs stay; the module reaches flow.migration_surface through middleware/test_build.py"
+
+[[module]]
+path = "packages/benchhand-core/tests/middleware/test_provenance_step.py"
+disposition = "retire"
+reason = "the provenance step and its stamp are dropped after M5 (§13, M5.7a)"
+
+[[module]]
+path = "packages/benchhand-core/tests/middleware/test_registry.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the runtime registry stays; the registry is checked against the flags file (:32), which becomes flags.json"
+
+[[module]]
+path = "packages/benchhand-core/tests/middleware/test_validation_step.py"
+disposition = "port"
+bead = "M5.7h"
+reason = "the validation step through the chain stays; its seal contract fixtures go with the dead contracts"

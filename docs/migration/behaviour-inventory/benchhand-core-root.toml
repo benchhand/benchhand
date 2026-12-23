@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "packages/benchhand-core/tests/test_core_wheel.py"
+disposition = "port"
+bead = "M5.7e"
+reason = "the installed core wheel running a job and loading the shipped tables stays; its evidence-service case goes (the cel and flow profile cases stay under O3 (c))"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_import_boundary.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "the runtime half of the import boundary stays; its provenance step fixture goes"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_checkpoints.py"
+disposition = "keep"
+reason = "jobs/ is kept (§13): checkpoints resume units by digest; the module never reads the journal path"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_finalise.py"
+disposition = "keep"
+reason = "jobs/ is kept (§13): the finaliser seam; the module never reads the journal path"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_interrupted.py"
+disposition = "port"
+bead = "M3.7"
+reason = "reads .benchhand/state.sqlite through the journal; M3.7 re-points it to jobs.sqlite, and the case stays"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_journal.py"
+disposition = "port"
+bead = "M3.7"
+reason = "the journal moves onto .benchhand/jobs.sqlite; M3.7 names restart and interrupted only"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_keys.py"
+disposition = "port"
+bead = "M3.7"
+reason = "reads .benchhand/state.sqlite through the journal; M3.7 re-points it to jobs.sqlite, and the case stays"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_kinds.py"
+disposition = "keep"
+bead = "M3.7"
+reason = "jobs/ is kept (§13); the journal path in job_support.py moves to jobs.sqlite in M3.7, so the module runs unchanged after that edit"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_limits.py"
+disposition = "port"
+bead = "M3.7"
+reason = "reads .benchhand/state.sqlite through the journal; M3.7 re-points it to jobs.sqlite, and the case stays"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_process.py"
+disposition = "keep"
+bead = "M3.7"
+reason = "process groups and child cleanup are kept (§13); job_support.py moves its journal path in M3.7"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_reap_finalise.py"
+disposition = "port"
+bead = "M3.7"
+reason = "reads .benchhand/state.sqlite through the journal; M3.7 re-points it to jobs.sqlite, and the case stays"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_recovery.py"
+disposition = "port"
+bead = "M3.7"
+reason = "reads .benchhand/state.sqlite through the journal; M3.7 re-points it to jobs.sqlite, and the case stays"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_service.py"
+disposition = "port"
+bead = "M3.7"
+reason = "reads .benchhand/state.sqlite through the journal; M3.7 re-points it to jobs.sqlite, and the case stays"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_service_fallback.py"
+disposition = "port"
+bead = "M3.7"
+reason = "reads .benchhand/state.sqlite through the journal; M3.7 re-points it to jobs.sqlite, and the case stays"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_staging.py"
+disposition = "port"
+bead = "M5.2"
+reason = "stale staging removal becomes owner-based reclaim of tmp/job-<ulid>/ (§9); INV-11: the project-lock wait for a stale job directory is M3.7 test_a_stale_job_directory_waits_for_the_project_lock"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_start_transaction.py"
+disposition = "port"
+bead = "M3.7"
+reason = "reads .benchhand/state.sqlite through the journal; M3.7 re-points it to jobs.sqlite, and the case stays"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_storage_limits.py"
+disposition = "port"
+bead = "M3.7"
+reason = "reads .benchhand/state.sqlite through the journal; M3.7 re-points it to jobs.sqlite, and the case stays"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_work.py"
+disposition = "keep"
+bead = "M3.7"
+reason = "the JobWork seam is kept (§13); job_support.py moves its journal path in M3.7"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_process_support.py"
+disposition = "keep"
+reason = "helper of the process tests"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_supervisor_modes.py"
+disposition = "keep"
+bead = "M3.7"
+reason = "child cleanup and supervisor modes are kept (§13); job_support.py moves its journal path in M3.7"
