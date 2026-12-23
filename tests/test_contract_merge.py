@@ -102,9 +102,7 @@ def _add_operation(text: str, op: Operation) -> str:
         for i in range(len(lines) - 1)
         if lines[i] == "@@example(" and lines[i + 1] == f"  Kernel{op.beside_model}Output,"
     ]
-    example = (
-        f'@@example({model_out}, #{{ operation: "{op.name}", kernel: #{{ name: "build123d", version: "0.9.1" }} }});'
-    )
+    example = f'@@example({model_out}, #{{ operation: "{op.name}", kernel: #{{ name: "build123d", version: "0.9.1" }} }});'
     lines = _insert(lines, _end(lines, examples[-1]) + 1, f"\n{example}")
     return "\n".join(lines)
 
