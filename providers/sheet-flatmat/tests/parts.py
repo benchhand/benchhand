@@ -13,19 +13,21 @@ so the flat length is ``sum(flats) + sum(|angle| * (r + k * t))``, as in flatmat
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
 from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeBox,
+    BRepPrimAPI_MakeCylinder,
     BRepPrimAPI_MakePrism,
     BRepPrimAPI_MakeSphere,
     BRepPrimAPI_MakeWedge,
 )
 from OCP.GC import GC_MakeArcOfCircle, GC_MakeSegment
-from OCP.gp import gp_Pnt, gp_Vec
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Vec
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
@@ -45,6 +47,12 @@ class Part:
 
     def flat_length(self, k: float) -> float:
         return sum(self.flats) + sum(math.radians(abs(a)) * (r + k * self.t) for a, r in self.bends)
+
+    def flat_length_by(self, k_of: Callable[[float], float]) -> float:
+        """The flat length when each bend's K is ``k_of(r / t)``, as a K table or DIN 6935 gives it."""
+        return sum(self.flats) + sum(
+            math.radians(abs(a)) * (r + k_of(r / self.t) * self.t) for a, r in self.bends
+        )
 
 
 def _normal(heading: float) -> Point:
@@ -115,6 +123,13 @@ def folded(part: Part) -> TopoDS_Shape:
     wire.Add(_edge("line", (right[0][1][0], left[0][1][0])))
     face = BRepBuilderAPI_MakeFace(wire.Wire()).Face()
     return BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, part.width)).Shape()
+
+
+def drilled(part: Part, x: float, z: float, radius: float) -> TopoDS_Shape:
+    """The folded part with a round hole through its first flat, centred ``x`` along it and ``z`` across it."""
+    axis = gp_Ax2(gp_Pnt(x, -part.t, z), gp_Dir(0.0, 1.0, 0.0))
+    hole = BRepPrimAPI_MakeCylinder(axis, radius, 3 * part.t).Shape()
+    return BRepAlgoAPI_Cut(folded(part), hole).Shape()
 
 
 def box(x: float, y: float, z: float) -> TopoDS_Shape:
