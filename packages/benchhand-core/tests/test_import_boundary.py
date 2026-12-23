@@ -87,8 +87,9 @@ benchhand-kernel, is a workspace member, so the workspace environment has it: th
 
 
 def command_modules(command: list[str]) -> set[str]:
-    """The top-level module a command starts with ``-m``, and each one a ``-c`` program imports: a FreeCAD provider
-    starts as ``freecadcmd -c "import benchhand_cad_app_freecad; ..."``."""
+    """The top-level module a command starts with ``-m``, and each one a ``-c`` program imports, other than the
+    standard library's: a FreeCAD provider starts as ``freecadcmd -c "import os, sys; ...; import
+    benchhand_cad_app_freecad; ..."``."""
     modules: set[str] = set()
     if "-m" in command[:-1]:
         modules.add(command[command.index("-m") + 1].partition(".")[0])
@@ -98,7 +99,7 @@ def command_modules(command: list[str]) -> set[str]:
                 modules.update(alias.name.partition(".")[0] for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 modules.add(node.module.partition(".")[0])
-    return modules
+    return modules - sys.stdlib_module_names
 
 
 def manifest_modules(manifests: Iterable[Path]) -> set[str]:

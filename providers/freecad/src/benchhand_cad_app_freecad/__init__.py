@@ -5,8 +5,10 @@
 """benchhand-freecad: the FreeCAD provider (spec 015, FR-026, FR-060).
 
 ``main()`` serves the provider on standard input and output, as the manifest's command starts it:
-``freecadcmd -c "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main()"``. Importing this package
-imports neither FreeCAD nor the provider runtime: both load when ``main()`` runs.
+``freecadcmd -c "<code>"``, whose code puts the ``site/`` of the folder in ``BENCHHAND_FREECAD_ENVIRONMENT`` on the
+Python path (FreeCAD 1.1.4 ignores ``PYTHONPATH``), imports this package and calls ``main()`` with that folder, the
+environment the host built. Importing this package imports neither FreeCAD nor the provider runtime: both load when
+``main()`` runs.
 
 ``main(environment)`` builds the process's runtime report once, before it serves: FreeCAD's version and the addons the
 selected ``freecad`` environment holds, read from that environment's own record (FR-033). With no ``environment``

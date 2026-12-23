@@ -143,13 +143,13 @@ def read_file(read: ManifestRead, roots: InputRoots) -> InputFile:
 
 
 def lock_file(provider: DiscoveredProvider, roots: InputRoots) -> InputFile | None:
-    """The lock of a ``uv`` provider's manifest, relative to the manifest's folder, with the digest the manifest
-    declares for it, or None for a provider that names none. A lock whose resolved path leaves the provider's
+    """The lock of a ``uv`` or ``freecad`` provider's manifest, relative to the manifest's folder, with the digest
+    the manifest declares for it, or None for a provider that names none. A lock whose resolved path leaves the provider's
     package, the manifest's folder, through a link into another root or anywhere else, carries its refusal and is
     never opened (data-model.md, FR-076)."""
     environment = provider.manifest.environment
     lock = getattr(environment, "lock", None)
-    if environment.kind != "uv" or lock is None:
+    if environment.kind not in ("uv", "freecad") or lock is None:
         return None
     subject = f"the lock of {provider.name}"
     package = provider.path.parent

@@ -6,8 +6,8 @@
 
 The conformance kit runs the shipped manifest's provider under a stand-in ``freecadcmd`` (``freecad_stand_in.py``)
 whose ``FreeCAD`` module hangs in ``Part.read``, as a FreeCAD stuck on a STEP would, and notes the job's pid first.
-The provider gets a built-looking environment through ``main(environment)``, because the host's hand-off of the
-selected environment isn't built yet. Spec 010's host then runs the shipped manifest with no FreeCAD and with a
+The provider gets a built-looking environment through ``main(environment)``; ``test_host_hand_off.py`` covers the
+host's hand-off. Spec 010's host then runs the shipped manifest with no FreeCAD and with a
 FreeCAD 1.1.4 that the version list names as a candidate. ``test_document_export_freecad.py`` runs the hook under the
 real FreeCAD.
 """
@@ -61,8 +61,9 @@ HUNG_PART = """\
 import os, time
 
 def read(path):
-    with open({note!r}, "w") as handle:
+    with open({note!r} + ".partial", "w") as handle:
         handle.write(str(os.getpid()))
+    os.replace({note!r} + ".partial", {note!r})  # whole: the test reads the pid once the note exists
     while True:
         time.sleep(0.1)
 """

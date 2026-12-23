@@ -11,7 +11,8 @@ script with the arguments after it, with any ``-P <folder>``, which adds a folde
 The ``cad_app`` folder of these tests is on that path too, as the FreeCAD environment's ``site/`` would be.
 
 The test-only providers learn the selected ``freecad`` environment from ``ENVIRONMENT_VARIABLE``, which the test sets
-before the provider starts: the host's own hand-off of the environment is spec 010's ``bhn-5lyd``, not built here.
+before the provider starts. The host's own hand-off of the environment, ``BENCHHAND_FREECAD_ENVIRONMENT``, is tested in
+``test_host_hand_off.py``.
 ``make_environment`` makes a built-looking one for the runner: ``site/``, ``user/``, ``Mod/``, a marker and an addon
 record that lists no addons, since it installs none. A test of the addons the provider reports builds a real one
 with ``build_environment``: spec 010's builder runs spec 015's steps, which fetch each addon's archive from the
@@ -33,6 +34,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import tomllib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -109,8 +111,10 @@ class StandIn:
         return [int(line) for line in self.reads.read_text().split()]
 
 
-def make_stand_in(folder: Path, version: str = "1.1.4", extra: Iterable[Path] = ()) -> StandIn:
-    """A stand-in FreeCAD ``version`` in ``folder``."""
+def make_stand_in(
+    folder: Path, version: str = "1.1.4", extra: Iterable[Path] = (), python: str = sys.executable
+) -> StandIn:
+    """A stand-in FreeCAD ``version`` in ``folder``, run by the interpreter ``python`` (this test's by default)."""
     lib, bin_folder = folder / "lib", folder / "bin"
     lib.mkdir(parents=True)
     bin_folder.mkdir()
@@ -119,21 +123,25 @@ def make_stand_in(folder: Path, version: str = "1.1.4", extra: Iterable[Path] = 
     (lib / "FreeCAD.py").write_text(FREECAD_MODULE.format(log=str(reads), parts=parts))
     program = bin_folder / "freecadcmd"
     path = [str(lib), str(CAD_APP), *(str(each) for each in extra)]
-    program.write_text(STAND_IN.format(python=sys.executable, path=path))
+    program.write_text(STAND_IN.format(python=python, path=path))
     program.chmod(0o755)
     return StandIn(program, reads)
 
 
 class FoundFreeCAD:
     """The test locator: it finds the stand-in, as a FreeCAD of selection ``status`` (``supported`` unless the test
-    says otherwise, and None for a selection with no status)."""
+    says otherwise, and None for a selection with no status) and ``version`` (the stand-in's, and None for a
+    selection whose version couldn't be read)."""
 
-    def __init__(self, program: Path, status: str | None = "supported") -> None:
+    def __init__(
+        self, program: Path, status: str | None = "supported", version: str | None = "1.1.4"
+    ) -> None:
         self.program = program
         self.status = status
+        self.version = version
 
     def find(self) -> FreeCADInterpreter | FreeCADNotFound:
-        return FreeCADInterpreter(self.program, status=self.status)
+        return FreeCADInterpreter(self.program, status=self.status, version=self.version)
 
 
 @dataclass
@@ -188,16 +196,21 @@ def host_over(  # noqa: PLR0913 - the manifest, the stand-in and the settings li
     builtin: Path | None = None,
     status: str | None = "supported",
     freecad: FreeCADPython | None = None,
+    builder: EnvironmentBuilder | None = None,
 ) -> World:
     """Spec 010's host over a copy of ``manifest`` listed by the user's ``benchhand.toml``, as ``name``, with the
     deadline overrides ``timeouts`` (``<hook>`` to seconds) and the stand-in found as a FreeCAD whose selection has
-    ``status``, or by the locator ``freecad`` when the test gives one."""
+    ``status``, or by the locator ``freecad`` when the test gives one. A lock the manifest names is copied beside it,
+    and ``builder`` builds the environments of the providers that need one."""
     user, project = root / "user", root / "project"
     (user / name).mkdir(parents=True)
     project.mkdir()
     builtin_root = builtin or root / "builtin"
     builtin_root.mkdir(exist_ok=True)
     shutil.copyfile(manifest, user / name / "benchhand-provider.toml")
+    lock = tomllib.loads(manifest.read_text())["environment"].get("lock")
+    if lock is not None:
+        shutil.copyfile(manifest.parent / lock["path"], user / name / lock["path"])
     lines = ["[providers]", f"manifests = {json.dumps([f'{name}/benchhand-provider.toml'])}", ""]
     if timeouts:
         lines += [
@@ -216,6 +229,7 @@ def host_over(  # noqa: PLR0913 - the manifest, the stand-in and the settings li
         builtin_root=builtin_root,
         roots=[],
         freecad=freecad or FoundFreeCAD(stand_in.freecadcmd, status),
+        builder=builder,
         input_roots=InputRoots(project=project, user_config=user, package=(builtin_root,)),
     )
     return World(root, host)
