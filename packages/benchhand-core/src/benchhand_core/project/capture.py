@@ -20,7 +20,12 @@ bead bhn-gp6tx.4).
   runs.
 - **The spelling on disk.** A path of H that the walk didn't find is absent when the walk lists its folder, so a
   case-only rename on a case-insensitive volume leaves the listed spelling alone, not a copy under each. Only a path
-  below a folder the walk didn't enter is read, and a link there is ``record.path_refused``.
+  below a folder the walk didn't enter is read, and a link there is ``record.path_refused``. The config is the
+  entry the project folder lists as ``benchhand.toml``; a spelling a case-insensitive volume would open as it is
+  only a file of the walk, so the config is never drafted under two names.
+- **Links are leaves.** The walk lists a link as a file whatever it points to (a file, a folder, nothing, or
+  nothing until a folder appears), never enters it, and the capture keeps its target text as mode 120000. The walk
+  and every read go through one descriptor of the project folder.
 - **Contained, bounded reads** (:mod:`~benchhand_core.project.source_read`). Each read opens the path folder by
   folder from the project folder with no link followed, and reads at most ``TOML_CAP_BYTES`` of a project file a
   loader reads and ``SOURCE_CAP_BYTES`` of other source; a file past its cap is ``record.too_large``. Only a
@@ -39,6 +44,7 @@ on with the named paths and the other config's."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import stat
 import time
@@ -63,6 +69,7 @@ from benchhand_core.project.source_read import (
     Stamp,
     TooLarge,
     Unreadable,
+    entries,
     load,
     probe,
     project_root,
@@ -113,6 +120,7 @@ _TEXT_GLOBS = ("decisions/DR-*.md", "assembly/*.toml", "parts/*/part.toml", "rul
 _SOURCE_GLOBS = ("lib/**", "assets/**")
 _NOT_SOURCE = frozenset({".benchhand", "exports"})  # first segments: local state and release zips (§1)
 _GIT = ".git"
+_SEARCH = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 @dataclass(frozen=True)
@@ -254,7 +262,7 @@ def capture(
     prefix = "" if project_path == "." else f"{project_path}/"
     try:
         with project_root(folder) as root:
-            run = _Capture(repo, folder, root, prefix, head)
+            run = _Capture(repo, root, prefix, head)
             moved = ""
             for _ in range(1 + RESTAGES):
                 try:
@@ -273,31 +281,35 @@ def capture(
 class _Capture:
     """One capture's attempts, each a whole snapshot: an attempt that sees anything move raises :class:`Moved`."""
 
-    def __init__(
-        self, repo: pygit2.Repository, folder: Path, root: int, prefix: str, head: pygit2.Tree | None
-    ) -> None:
+    def __init__(self, repo: pygit2.Repository, root: int, prefix: str, head: pygit2.Tree | None) -> None:
         self.repo = repo
-        self.folder = folder
         self.root = root
         self.prefix = prefix
         self.head_paths = _in_head(head, prefix)
         self.head_rules = _head_rules(head, prefix)
 
     def attempt(self) -> Captured:
-        """Read ``benchhand.toml`` once and take the rules from the bytes it stages; walk; stage each path of the
+        """Read ``benchhand.toml``, if the project folder lists that exact name, once and take the rules from the
+        bytes it stages: a name that only a case-insensitive volume would open as it is a file of its own to the
+        walk, never a second entry for the config. Walk; stage each path of the
         set; then walk again and stat every staged path, and hash again each one a coarse clock could hide a
         write to. Anything that moved raises :class:`Moved`, so the capture holds files that coexisted."""
         started = time.time_ns()
-        config = _read_source(self.root, CONFIG_FILE)
-        staged = {CONFIG_FILE: self._staged(CONFIG_FILE, config)}
+        config = _read_source(self.root, CONFIG_FILE) if CONFIG_FILE in entries(self.root) else None
+        staged = {CONFIG_FILE: self._staged(CONFIG_FILE, config)} if config is not None else {}
         own = source_rules(config.data if config is not None and config.kind == "file" else None)
         rules = (own, self.head_rules)
         source, listing = self._source(rules)
         to_read, absent = self._historical(source, listing, rules)
-        for path in sorted((source.paths() | to_read) - {CONFIG_FILE}):
+        if (
+            CONFIG_FILE in source.paths() and CONFIG_FILE not in staged
+        ):  # it appeared since the rules were taken
+            raise Moved(CONFIG_FILE)
+        for path in sorted((source.paths() | to_read) - set(staged)):
             staged[path] = self._staged(path, _read_source(self.root, path))
         self._recheck(rules, source, staged, started)
-        files = {self.prefix + path: kept.file for path, kept in staged.items()}
+        files: dict[str, CapturedFile | None] = {self.prefix + CONFIG_FILE: None}  # absent unless staged
+        files.update((self.prefix + path, kept.file) for path, kept in staged.items())
         files.update((self.prefix + path, None) for path in absent)
         ignored = [
             path
@@ -307,7 +319,7 @@ class _Capture:
         return Captured(dict(sorted(files.items())), tuple(_ignored(path) for path in ignored))
 
     def _source(self, rules: tuple[SourceRules, ...]) -> tuple[_Source, _Listing]:
-        listing = _walk(self.repo, self.folder, self.prefix, rules)
+        listing = _walk(self.repo, self.root, self.prefix, rules)
         named: set[str] = set()
         matched: set[str] = set()
         for path in listing.files:
@@ -414,42 +426,84 @@ def _tree_paths(tree: pygit2.Tree, base: str) -> Iterator[str]:
             yield path
 
 
-def _walk(repo: pygit2.Repository, folder: Path, prefix: str, rules: tuple[SourceRules, ...]) -> _Listing:
-    """Walk below ``folder``. A walk enters no linked folder, nested repository, folder that can hold no source,
-    folder that is never source, or ignored folder that can hold no named path. A folder it can't list stops the
-    capture with :class:`Unreadable`, so its files are never taken for deleted."""
+def _walk(repo: pygit2.Repository, root: int, prefix: str, rules: tuple[SourceRules, ...]) -> _Listing:
+    """Walk below the project folder ``root``, through the descriptor every read uses, so the walk and the reads
+    see one folder. A walk enters no linked folder, nested repository, folder that can hold no source, folder that is
+    never source, or ignored folder that can hold no named path. A link is listed as a file whatever it points
+    to, and never entered. A folder it can't list stops the capture with :class:`Unreadable`, so its files are
+    never taken for deleted."""
+    walker = _Walker(repo, prefix, rules)
+    top = _open_folder(root, ".", ".")
+    try:
+        walker.scan(top, "")
+    finally:
+        os.close(top)
+    return walker.listing
 
-    def refuse(error: OSError) -> None:
-        place = Path(error.filename or folder)
-        relative = place.relative_to(folder).as_posix() if place.is_relative_to(folder) else "."
-        raise Unreadable(relative, error)
 
-    listing = _Listing()
-    for current, folders, names in os.walk(folder, onerror=refuse):
-        base = Path(current).relative_to(folder).as_posix()
-        listing.entered.add("" if base == "." else base)
-        base = "" if base == "." else f"{base}/"
-        listing.folders.update(f"{base}{name}" for name in folders)
-        linked = {name for name in folders if os.path.islink(os.path.join(current, name))}
-        entered = [
-            name
-            for name in folders
-            if name not in linked and _enters(repo, folder, prefix, f"{base}{name}", rules)
-        ]
-        listing.pruned.update(
-            f"{base}{name}" for name in folders if name not in linked and name not in entered
+def _open_folder(parent: int, name: str, path: str) -> int:
+    try:
+        return os.open(name, _SEARCH, dir_fd=parent)
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.ENOTDIR, errno.ENOENT):  # replaced since it was listed
+            raise Moved(path) from error
+        raise Unreadable(path, error) from error
+
+
+class _Walker:
+    """One walk: the listing it builds, under the repository's ignore rules and the source rules."""
+
+    def __init__(self, repo: pygit2.Repository, prefix: str, rules: tuple[SourceRules, ...]) -> None:
+        self.repo = repo
+        self.prefix = prefix
+        self.rules = rules
+        self.listing = _Listing()
+
+    def scan(self, fd: int, base: str) -> None:
+        """List the folder ``base`` (``""`` or ending in ``/``) held by ``fd``, and enter each folder worth it."""
+        self.listing.entered.add(base.rstrip("/"))
+        try:
+            with os.scandir(fd) as found:
+                children = list(found)
+        except OSError as error:
+            raise Unreadable(base.rstrip("/") or ".", error) from error
+        for child in children:
+            path = f"{base}{child.name}"
+            if child.is_symlink():
+                self.listing.files.append(path)  # a link is a leaf, whatever it points to
+                if child.is_dir():
+                    self.listing.folders.add(path)
+            elif child.is_dir(follow_symlinks=False):
+                self.listing.folders.add(path)
+                if self._enters(fd, child.name, path):
+                    self._enter(fd, child.name, path)
+                else:
+                    self.listing.pruned.add(path)
+            else:
+                self.listing.files.append(path)
+
+    def _enter(self, parent: int, name: str, path: str) -> None:
+        fd = _open_folder(parent, name, path)
+        try:
+            self.scan(fd, f"{path}/")
+        finally:
+            os.close(fd)
+
+    def _enters(self, parent: int, name: str, path: str) -> bool:
+        rules = self.rules
+        if _excluded(path) or not any(r.may_hold(path) for r in rules) or _nested_repository(parent, name):
+            return False
+        return not self.repo.path_is_ignored(f"{self.prefix}{path}/") or any(
+            r.may_hold_named(path) for r in rules
         )
-        folders[:] = entered
-        listing.files.extend(f"{base}{name}" for name in names)
-    return listing
 
 
-def _enters(
-    repo: pygit2.Repository, folder: Path, prefix: str, path: str, rules: tuple[SourceRules, ...]
-) -> bool:
-    if _excluded(path) or not any(r.may_hold(path) for r in rules) or os.path.lexists(folder / path / _GIT):
+def _nested_repository(parent: int, name: str) -> bool:
+    try:
+        os.stat(f"{name}/{_GIT}", dir_fd=parent, follow_symlinks=False)
+    except OSError:
         return False
-    return not repo.path_is_ignored(f"{prefix}{path}/") or any(r.may_hold_named(path) for r in rules)
+    return True
 
 
 def _excluded(path: str) -> bool:

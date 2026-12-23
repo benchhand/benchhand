@@ -32,6 +32,7 @@ __all__ = [
     "Stamp",
     "TooLarge",
     "Unreadable",
+    "entries",
     "load",
     "probe",
     "project_root",
@@ -109,6 +110,21 @@ def project_root(folder: Path) -> Iterator[int]:
         raise Unreadable(".", error) from error
     try:
         yield fd
+    finally:
+        os.close(fd)
+
+
+def entries(root: int) -> frozenset[str]:
+    """The names the project folder lists, each as the volume spells it: the exact directory entries, so a name that a
+    case- or normalisation-insensitive volume would open as another is not among them."""
+    try:
+        fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=root)
+    except OSError as error:
+        raise Unreadable(".", error) from error
+    try:
+        return frozenset(os.listdir(fd))
+    except OSError as error:
+        raise Unreadable(".", error) from error
     finally:
         os.close(fd)
 

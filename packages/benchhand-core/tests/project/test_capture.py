@@ -425,6 +425,61 @@ def test_a_case_only_rename_keeps_the_spelling_on_disk(
     }
 
 
+def test_a_config_spelt_in_capitals_is_drafted_once_under_the_spelling_on_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``benchhand.toml`` renamed to ``BENCHHAND.toml`` on a case-insensitive volume, with ``*.toml`` a source glob: the
+    lookup of the lowercase name that succeeds is no second entry beside the one the folder lists."""
+    folder = _born(tmp_path)
+    opened = _opened(folder)
+    config = folder / "benchhand.toml"
+    config.write_text(f'{config.read_text()}\n[source]\nextra = ["*.toml"]\n')
+    _drafted(opened)  # H holds the config, and with it the glob
+    config.rename(folder / "BENCHHAND.toml")
+    if (folder / "benchhand.toml").exists():  # a case-insensitive volume: the lookup is the volume's own
+        assert "benchhand.toml" not in os.listdir(folder)
+    else:  # a case-sensitive volume: simulate the other kind
+        _case_insensitive(monkeypatch, folder)
+
+    files = _files(_commit(folder, _drafted(opened).draft))
+
+    assert sorted(path for path in files if path.casefold() == "benchhand.toml") == ["BENCHHAND.toml"]
+
+
+def test_a_link_is_drafted_as_its_text_whatever_it_points_to(tmp_path: Path) -> None:
+    """A link to a file, to a folder and to nothing is mode 120000 with its text, and a dangling link stays one when
+    its target becomes a folder, without the link changing."""
+    folder = _born(tmp_path)
+    (folder / "lib").mkdir()
+    (folder / "lib" / "real.py").write_text("y = 2\n")
+    (folder / "shared").mkdir()
+    (folder / "lib" / "to_file").symlink_to("real.py")
+    (folder / "lib" / "to_folder").symlink_to("../shared")
+    (folder / "lib" / "dangling").symlink_to("../later")
+    opened = _opened(folder)
+
+    first = _commit(folder, _drafted(opened).draft)
+    (folder / "later").mkdir()  # the dangling link's target appears, the link untouched
+    (folder / "later" / "x.py").write_text("z = 1\n")
+    (folder / "spec.md").write_text("# A wider bracket\n")  # so the second draft isn't skipped
+    second = _commit(folder, _drafted(opened).draft)
+
+    for draft in (first, second):
+        links = {
+            name: (entry.filemode, entry.data)
+            for name, entry in (
+                (name, draft.tree[f"lib/{name}"]) for name in ("to_file", "to_folder", "dangling")
+            )
+            if isinstance(entry, pygit2.Blob)
+        }
+        assert links == {
+            "to_file": (pygit2.enums.FileMode.LINK, b"real.py"),
+            "to_folder": (pygit2.enums.FileMode.LINK, b"../shared"),
+            "dangling": (pygit2.enums.FileMode.LINK, b"../later"),
+        }
+    assert not any(path.startswith(("shared/", "later/", "lib/to_folder/")) for path in _files(second))
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root searches a folder whatever its mode")
 def test_a_folder_that_can_t_be_read_stops_the_capture_instead_of_dropping_its_files(tmp_path: Path) -> None:
     folder = _born(tmp_path)
