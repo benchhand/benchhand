@@ -89,8 +89,7 @@ def read_resolved(file: Path, relative: str, *, cap: int = TOML_CAP_BYTES) -> by
     except FileNotFoundError:
         return Refused(error("record.missing", relative, f"{relative} doesn't exist"))
     except FileOverCapError as refusal:
-        message = f"{relative} is past the limit of {cap:,} bytes for a project file"
-        return Refused(error("record.too_large", relative, message), refusal.size)
+        return Refused(too_large_finding(relative, cap), refusal.size)
     except NotRegularFileError:
         message = f"{relative} isn't a regular file: a folder or another special file has its name"
         return Refused(error("record.path_refused", relative, message))
@@ -110,6 +109,12 @@ def _unreadable(relative: str, refusal: OSError) -> Refused:
 def empty_finding(relative: str) -> Finding:
     """``record.empty`` for the project file ``relative``: it has no bytes."""
     return error("record.empty", relative, f"{relative} has no content: it was emptied or never written")
+
+
+def too_large_finding(relative: str, cap: int = TOML_CAP_BYTES) -> Finding:
+    """``record.too_large`` for the project file ``relative``: it is past ``cap`` bytes."""
+    message = f"{relative} is past the limit of {cap:,} bytes for a project file"
+    return error("record.too_large", relative, message)
 
 
 def decode(relative: str, data: bytes) -> str | Finding:

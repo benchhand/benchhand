@@ -1,0 +1,346 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/manifest.schema.json",
+  "title": "VersionManifest",
+  "description": "Provisional: the manifest of one version, benchhand.version/2. It binds the version to its project and its line, records how the save named it and who saved it, names the TOML parser that read the source, and gives the sha256 of every source file, every [build.inputs] file, every machine snapshot and the entity documents, so verify and the zip never rely on git's SHA-1. bump is there exactly when previous is: a line's first version has nothing to compare with. merged needs previous. The object is closed (design-v8.7 §3; design-v4 §3)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "line",
+    "message",
+    "author",
+    "created_at",
+    "project",
+    "project_id",
+    "parser",
+    "source",
+    "inputs",
+    "parts",
+    "machines",
+    "entities_sha256"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.version/2"
+    },
+    "version": {
+      "description": "The version's semver, without the tag prefix",
+      "$ref": "#/$defs/ManifestSemver"
+    },
+    "line": {
+      "description": "The line the version is on: main for the mainline, else the variant's name, one semver identifier that isn't all digits",
+      "type": "string",
+      "pattern": "^[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*$"
+    },
+    "previous": {
+      "description": "The version this one follows on its line; absent on the line's first version",
+      "$ref": "#/$defs/LineEdge"
+    },
+    "merged": {
+      "description": "The version a merge version joins into its line; absent on any other version",
+      "$ref": "#/$defs/LineEdge"
+    },
+    "bump": {
+      "$ref": "#/$defs/ManifestBump"
+    },
+    "message": {
+      "description": "The save's message, as the version commit's message carries it after benchhand: <pfx><semver>:",
+      "type": "string",
+      "minLength": 1
+    },
+    "author": {
+      "description": "Who asked for the save",
+      "$ref": "#/$defs/ManifestAuthor"
+    },
+    "created_at": {
+      "description": "When the save made the version, in UTC",
+      "$ref": "../jobs/job.schema.json#/$defs/UtcTimestamp"
+    },
+    "project": {
+      "description": "The project folder's path in the repository, / separated, or . for its root",
+      "anyOf": [
+        {
+          "$ref": "location.schema.json#/$defs/WorktreeRelativePath"
+        },
+        {
+          "const": "."
+        }
+      ]
+    },
+    "project_id": {
+      "description": "The project id, the ULID of benchhand.toml [project] id",
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "parser": {
+      "$ref": "#/$defs/Parser"
+    },
+    "source": {
+      "description": "Every captured source file, by its project-relative path, with the sha256 of its bytes. An absent path has no entry",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+      }
+    },
+    "inputs": {
+      "description": "Every [build.inputs] entry of benchhand.toml, by input name, with the sha256 of its file's bytes",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/VersionInput"
+      }
+    },
+    "parts": {
+      "description": "Every part, by PN, with its source hash and revision",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/PartRevision"
+      }
+    },
+    "machines": {
+      "description": "The sha256 of the bytes of each machine snapshot, .benchhand/version/machines/<process>.json, by process id",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "../project/shared.schema.json#/$defs/ProjectProcessId"
+      },
+      "additionalProperties": {
+        "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+      }
+    },
+    "entities_sha256": {
+      "description": "The sha256 of the RFC 8785 bytes of {path: sha256}, one entry for each entity document, by its path below .benchhand/version/entities/ (requirement/REQ-001.json) with the sha256 of its bytes",
+      "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+    }
+  },
+  "dependentRequired": {
+    "previous": [
+      "bump"
+    ],
+    "bump": [
+      "previous"
+    ],
+    "merged": [
+      "previous"
+    ]
+  },
+  "examples": [
+    {
+      "format": "benchhand.version/2",
+      "version": "0.2.0",
+      "line": "main",
+      "previous": {
+        "version": "0.1.0",
+        "version_commit": "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+      },
+      "bump": {
+        "suggested": "minor",
+        "chosen": "minor",
+        "reasons": [
+          {
+            "code": "semver.input_changed",
+            "bump": "minor",
+            "subject": "font"
+          }
+        ]
+      },
+      "message": "New engraving font",
+      "author": "agent",
+      "created_at": "2026-12-22T20:43:39Z",
+      "project": "hw/lamp",
+      "project_id": "01JH0000000000000000000000",
+      "parser": {
+        "name": "tomllib",
+        "version": "3.12.8"
+      },
+      "source": {
+        "assets/fonts/base-engraving.ttf": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+        "parts/LMP-0001/model.py": "9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+        "parts/LMP-0001/part.toml": "3e2d1c0b9a8f7e6d5c4b3a291807f6e5d4c3b2a1908f7e6d5c4b3a2918070f6e"
+      },
+      "inputs": {
+        "font": {
+          "path": "assets/fonts/base-engraving.ttf",
+          "sha256": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+        }
+      },
+      "parts": {
+        "LMP-0001": {
+          "source_sha256": "5d6b2c1f0a9e8d7c6b5a49382716f5e4d3c2b1a09f8e7d6c5b4a392817f6e5d4",
+          "rev": "B"
+        }
+      },
+      "machines": {
+        "fdm": "7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e"
+      },
+      "entities_sha256": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d"
+    },
+    {
+      "format": "benchhand.version/2",
+      "version": "0.1.0",
+      "line": "main",
+      "message": "First version",
+      "author": "user",
+      "created_at": "2026-12-22T20:40:00Z",
+      "project": ".",
+      "project_id": "01JH0000000000000000000000",
+      "parser": {
+        "name": "tomllib",
+        "version": "3.12.8"
+      },
+      "source": {},
+      "inputs": {},
+      "parts": {},
+      "machines": {},
+      "entities_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    }
+  ],
+  "$defs": {
+    "ManifestSemver": {
+      "description": "A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+    },
+    "LineEdge": {
+      "description": "A line edge: a version by name and by the commit it is",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "version_commit"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/ManifestSemver"
+        },
+        "version_commit": {
+          "$ref": "#/$defs/CommitId"
+        }
+      }
+    },
+    "CommitId": {
+      "description": "A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+    },
+    "ManifestBump": {
+      "description": "How the save named the version: the bump the entity diff against previous suggested, the bump the chosen version is, and the reasons for the suggestion",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "suggested",
+        "chosen",
+        "reasons"
+      ],
+      "properties": {
+        "suggested": {
+          "$ref": "#/$defs/ManifestBumpLevel"
+        },
+        "chosen": {
+          "$ref": "#/$defs/ManifestBumpLevel"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestBumpReason"
+          }
+        }
+      }
+    },
+    "ManifestBumpLevel": {
+      "description": "A semver bump",
+      "enum": [
+        "major",
+        "minor",
+        "patch"
+      ]
+    },
+    "ManifestBumpReason": {
+      "description": "One change against previous and the bump it needs. ambiguous marks a case the agent asks the user about, such as semver.interface_part_touched",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "bump"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+        },
+        "bump": {
+          "$ref": "#/$defs/ManifestBumpLevel"
+        },
+        "subject": {
+          "description": "The entity the change is to, by its key",
+          "type": "string",
+          "minLength": 1
+        },
+        "ambiguous": {
+          "const": true
+        }
+      }
+    },
+    "ManifestAuthor": {
+      "description": "Who asked for a save",
+      "enum": [
+        "user",
+        "agent"
+      ]
+    },
+    "Parser": {
+      "description": "The TOML parser that read the version's source. tomllib is part of Python, so its version is the interpreter's",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "tomllib"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "VersionInput": {
+      "description": "One [build.inputs] file: its project-relative path and the sha256 of its bytes",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        }
+      }
+    },
+    "PartRevision": {
+      "description": "A part's source hash and revision. source_sha256 is the sha256 of the RFC 8785 bytes of {files, inputs}: files holds every captured file under parts/<PN>/ and lib/ by project-relative path, and inputs every [build.inputs] file the part binds in its [inputs] table by input name, each with the sha256 of its bytes. A binding to a name [build.inputs] lacks binds no file. rev is A for a part previous doesn't hold, previous's letter when source_sha256 equals previous's, and the next letter otherwise: B to Z, then AA, AB, and on (design-v8.7 §2; design-v4 §2)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_sha256",
+        "rev"
+      ],
+      "properties": {
+        "source_sha256": {
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "rev": {
+          "type": "string",
+          "pattern": "^[A-Z]+$"
+        }
+      }
+    }
+  }
+}

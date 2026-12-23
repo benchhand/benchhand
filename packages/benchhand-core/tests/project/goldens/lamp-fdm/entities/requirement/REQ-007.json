@@ -1,0 +1,1 @@
+{"criteria":"Demonstrate installation and removal using standard metric hex keys.","key":"REQ-007","priority":"may","rationale":"Permit maintenance without specialist equipment.","schema":"benchhand.requirement/1","text":"The assembly shall be serviceable with common hand tools."}
