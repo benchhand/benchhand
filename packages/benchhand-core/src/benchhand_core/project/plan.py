@@ -22,7 +22,7 @@ start bytes, so a path is classified by the sha256 of its bytes against those of
    regular file, which a checkout put there after step 1, is put back, never replaced, as ``write.conflict``.
 3. **Check**: a displaced file that differs from start is linked back to the path, and the slot keeps its name
    [FI-1]; then the check record, synced. A mismatch is ``write.conflict`` naming the path and the slot.
-4. **Install** the goal with ``write_new`` at the plan's mode, which publishes it by the no-replace rename and
+4. **Install** the goal with ``write_new_at`` at the plan's mode, which publishes it by the no-replace rename and
    leaves it no second name for benchhand to remove; an editor that recreated the path keeps it, as
    ``write.conflict``. On a file system without that rename the goal's other name is kept under
    ``.benchhand/recovered/<plan-ulid>/kept-<ulid>/<path>``, as ``write.goal_kept``. A deletion installs nothing.
@@ -32,8 +32,9 @@ Every step works only below the project folder. Each rename, link and removal go
 each folder opened from the one above it with no link followed, the put-back of a replay included: a folder on the
 way to the path, or ``.benchhand/recovered/`` and the plan's folder in it, that is a link or not a folder is
 ``write.path_outside``, and nothing moves there, even when a checkout swapped the link in after an earlier step
-looked. The install checks its folders the same way, then creates the goal by path: a link swapped in between can
-place the goal's new file outside, though it moves nothing that is there (ADR-0026). The first path that stops,
+looked. The install opens its folders the same way and creates the goal through the last one's descriptor, so a
+link swapped in after the check sends no file outside; a folder replaced meanwhile is ``write.path_outside`` once the
+goal is in the folder it opened. The first path that stops,
 with ``write.conflict``, ``write.path_outside`` or ``write.cross_device``, stops the run: no later path is written,
 and the intent stays.
 
@@ -123,7 +124,7 @@ from benchhand_core.project.slots import (
     retained_goals,
 )
 from benchhand_core.project.ulid import new_ulid
-from benchhand_core.storage.atomic import sync_fd, write_new
+from benchhand_core.storage.atomic import sync_fd, write_new_at
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
 __all__ = [
@@ -537,15 +538,17 @@ def _install(site: PlanSite, intent: PlanOwner, path: str, sides: _Sides) -> lis
     blob = site.store.repo[pygit2.Oid(hex=sides.goal)]
     assert isinstance(blob, pygit2.Blob)  # a plan's side is a blob id
     parts = PurePosixPath(path).parts
-    with contained(site.folder, parts[:-1], path, create=True):
-        pass  # every folder above the path is a real one
     try:
-        kept = write_new(
-            site.folder / path,
-            blob.data,
-            mode=sides.goal_mode,
-            keep=lambda: retained_goal(site.folder, PlanRef(intent.plan_id), path),
-        )
+        with contained(site.folder, parts[:-1], path, create=True) as folder_fd:
+            assert folder_fd is not None  # each missing folder was made
+            kept = write_new_at(
+                folder_fd,
+                site.folder / path,
+                blob.data,
+                mode=sides.goal_mode,
+                keep=lambda: retained_goal(site.folder, PlanRef(intent.plan_id), path),
+            )
+            _still_in_place(site, parts, path, folder_fd)
     except FileExistsError:
         return [_conflict(path, "an editor created it before benchhand installed the goal, and it is kept")]
     except OSError as failed:
@@ -554,6 +557,16 @@ def _install(site: PlanSite, intent: PlanOwner, path: str, sides: _Sides) -> lis
         return [cross_device(path)]
     fault_point("installed")
     return [] if kept is None else [goal_kept(site.folder, path, kept)]
+
+
+def _still_in_place(site: PlanSite, parts: tuple[str, ...], path: str, folder_fd: int) -> None:
+    """``PathOutsideError`` when the folder the goal went into is no longer the one at its path below the project
+    folder, such as a folder a checkout moved away and replaced with a link after it was opened."""
+    with contained(site.folder, parts[:-1], path) as again:
+        held = os.fstat(folder_fd)
+        found = None if again is None else os.fstat(again)
+        if found is None or (found.st_dev, found.st_ino) != (held.st_dev, held.st_ino):
+            raise PathOutsideError(path)
 
 
 def _prune(site: PlanSite, intent: PlanOwner, path: str, sides: _Sides) -> None:

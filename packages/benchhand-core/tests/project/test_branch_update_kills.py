@@ -15,13 +15,20 @@ from pathlib import Path
 import pygit2
 import pytest
 from benchhand_contracts import Finding
+from benchhand_contracts.models.store.intent_schema import PlanPath
+from benchhand_contracts.models.store.pending_save_schema import PendingSaveRecord
+from benchhand_core.project import branch_update, pending_save, refs
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.named_save import Saved, SaveStopped
-from benchhand_core.project.open import Refused, open_project
+from benchhand_core.project.open import Opened, Refused, open_project
+from benchhand_core.project.pending_save import read_pending, update_pending
+from benchhand_core.project.plan_records import PlanSite
+from benchhand_core.project.recovered import Recovered, clear_slots, list_slots
 from benchhand_core.project.ulid import new_ulid
 from git_support import plain_git
 
 from .save_support import (
+    Child,
     World,
     branched,
     changed_entries,
@@ -32,6 +39,7 @@ from .save_support import (
     run_git,
     saved,
     tags,
+    worktree_files,
 )
 
 __all__ = ["plain_git"]
@@ -80,16 +88,26 @@ def _finished(bracket: World, h0: str, staged: tuple[str, int]) -> str:
         assert entries.get(path) == entry, path
     assert entries["README.txt"] == staged
     assert (locks(bracket.root), pending(bracket.root)) == ([], [])
+    assert not (bracket.root / ".git" / "refs" / "heads" / "main.lock").exists()
     assert run_git(bracket.root, "add", _SPEC).returncode == 0
     return c
 
 
 @pytest.mark.parametrize(
     "point",
-    ["§12.index_locked", "§12.branch", "installed(.gitignore)", "§12.index", "§12.marked", "§12.unlocked"],
+    [
+        "§12.index_locked",
+        "§12.branch",
+        "installed(.gitignore)",
+        "§12.branch_locked",
+        "§12.index",
+        "§12.marked",
+        "§12.unlocked",
+    ],
 )
 def test_a_kill_after_each_step_is_finished_on_open(bracket: World, tmp_path: Path, point: str) -> None:
-    """WB13, WB16 and the rows of steps 1, 3 to 7: the open adopts both locks where they hold the token."""
+    """WB13, WB16 and the rows of steps 1, 3 to 7: the open adopts both locks where they hold the token, and
+    unlinks the branch's ref lock a kill in steps 5 and 6 left."""
     staged = index_entries(bracket.root)["README.txt"]
     op_id, h0 = _killed(bracket, tmp_path, point)
     if point == "§12.index_locked":  # WB13: git add fails while the token is left
@@ -159,7 +177,7 @@ def test_a_lost_index_lock_after_the_branch_moved_gives_checkout_not_updated(
     again = saved(bracket.save(op_id=op_id))
     assert _outcome(again) == ("checkout_not_updated", "index_lock_lost")
     [finding] = [finding for finding in again.findings if finding.code == "save.checkout_not_updated"]
-    assert "git restore --staged --" in finding.message and _SPEC in finding.message
+    assert finding.action is not None
     assert index_entries(bracket.root)[_SPEC] == (original, 0o100644)
     assert bracket.git("rev-parse", "refs/heads/main") == str(again.version_commit)
     assert tags(bracket.root) == ["v0.1.0"]
@@ -305,3 +323,236 @@ def test_a_kill_in_step_9_after_a_kept_gitignore_edit_keeps_the_disposition(
     )
     assert (bracket.root / ".gitignore").read_bytes() == b"the editor's\n"
     assert pygit2.Repository(str(bracket.root)).head.target == again.version_commit
+
+
+def _other_worktree_commit(bracket: World, tmp_path: Path) -> tuple[Path, str]:
+    """A linked worktree on ``side`` and X, a commit there that changes spec.md, a managed path."""
+    linked = tmp_path / "linked"
+    bracket.git("worktree", "add", "-q", "-b", "side", str(linked))
+    (linked / _SPEC).write_text("A bracket, from the other worktree.\n")
+    run_git(linked, "commit", "-qam", "x")
+    return linked, run_git(linked, "rev-parse", "HEAD").stdout.strip()
+
+
+def _codes(opened: Opened) -> list[tuple[str, str | None]]:
+    return [(finding.code, finding.subject) for finding in opened.findings]
+
+
+def test_a_branch_moved_after_the_recovery_reads_it_at_c_gives_checkout_not_updated(
+    bracket: World, tmp_path: Path
+) -> None:
+    """P1: the open finds B at C, runs the plan, and another worktree moves B to X before the index write."""
+    op_id, _ = _killed(bracket, tmp_path, "§12.branch")
+    linked, x = _other_worktree_commit(bracket, tmp_path)
+    index = (bracket.root / ".git" / "index").read_bytes()
+
+    def move(point: str) -> None:
+        if point == "§12.files":
+            run_git(linked, "update-ref", "refs/heads/main", x)
+
+    with fault_hook(move):
+        opened = bracket.open()
+    assert ("save.checkout_not_updated", "branch_moved") in _codes(opened)
+    assert bracket.git("rev-parse", "refs/heads/main") == x
+    assert (bracket.root / ".git" / "index").read_bytes() == index
+    again = saved(bracket.save(op_id=op_id))
+    assert _outcome(again) == ("checkout_not_updated", "branch_moved")
+    assert (locks(bracket.root), pending(bracket.root)) == ([], [])
+
+
+def test_a_branch_checked_out_elsewhere_after_the_kill_keeps_the_recovered_save_tag_only(
+    bracket: World, tmp_path: Path
+) -> None:
+    """P1: the recovery, with B still at H0, runs the same guard before it moves B."""
+    op_id, h0 = _killed(bracket, tmp_path, "§12.index_locked")
+    other = tmp_path / "other"
+    bracket.git("worktree", "add", "-q", "--force", str(other), "main")
+    opened = bracket.open()
+    assert ("git.branch_skipped", "branch_checked_out") in _codes(opened)
+    assert bracket.git("rev-parse", "refs/heads/main") == h0
+    assert run_git(other, "status", "--porcelain").stdout == ""
+    again = saved(bracket.save(op_id=op_id))
+    assert _outcome(again) == ("skipped", "branch_checked_out")
+
+
+def _record_order(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Each ref file B2 syncs, each worktree-plan path step 4 runs and each git lock unlinked, in order."""
+    events: list[tuple[str, str]] = []
+    sync_file, run, release = refs.sync_file, branch_update.run_path, pending_save.release_lock
+
+    def synced(path: Path) -> None:
+        events.append(("sync", Path(path).as_posix()))
+        sync_file(path)
+
+    def ran(site: PlanSite, owner: object, entry: PlanPath) -> object:
+        events.append(("write", entry.path))
+        return run(site, owner, entry)  # type: ignore[arg-type]
+
+    def released(folder: Path, name: str, held: bytes) -> None:
+        events.append(("release", name))
+        release(folder, name, held)
+
+    monkeypatch.setattr(refs, "sync_file", synced)
+    monkeypatch.setattr(branch_update, "run_path", ran)
+    monkeypatch.setattr(branch_update, "release_lock", released)
+    monkeypatch.setattr(pending_save, "release_lock", released)
+    return events
+
+
+def _first(events: list[tuple[str, str]], kind: str, end: str = "") -> int:
+    return next(at for at, (found, what) in enumerate(events) if found == kind and what.endswith(end))
+
+
+def test_a_recovery_syncs_the_branch_again_before_it_writes_a_file(
+    bracket: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1: the kill may have come after libgit2 moved B and before its B2; the open finds B at C and runs B2 on it
+    before step 4 writes a worktree file."""
+    _killed(bracket, tmp_path, "§12.branch")
+    events = _record_order(monkeypatch)
+    bracket.open()
+    assert _first(events, "sync", "/refs/heads/main") < _first(events, "write")
+
+
+@pytest.mark.parametrize("point", ["§12.marked", "§12.skip.recorded"])
+def test_a_recovery_syncs_a_recorded_disposition_again_before_it_unlinks_index_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: str
+) -> None:
+    """P1: the kill may have come after the mark, or a skip, replaced ``<W>/pending-save`` and before its B2; the
+    open runs B2 on it before it unlinks ``index.lock``."""
+    bracket = branched(tmp_path)
+    (bracket.folder / _SPEC).write_text(_REVISED)
+    if point == "§12.skip.recorded":  # a staged entry: the save records index_differs
+        bracket.git("add", _SPEC)
+    _killed(bracket, tmp_path, point)
+    events = _record_order(monkeypatch)
+    bracket.open()
+    assert _first(events, "sync", "/pending-save") < _first(events, "release", "index.lock")
+    assert (locks(bracket.root), pending(bracket.root)) == ([], [])
+    assert not (bracket.root / ".git" / "refs" / "heads" / "main.lock").exists()
+
+
+def test_a_recovery_whose_precondition_fails_with_the_branch_at_c_writes_no_file(
+    bracket: World, tmp_path: Path
+) -> None:
+    """P1: core.autocrlf turned on after the kill: nothing more is written, and the open says why."""
+    op_id, _ = _killed(bracket, tmp_path, "§12.branch")
+    bracket.git("config", "core.autocrlf", "true")
+    files = worktree_files(bracket.root)
+    index = (bracket.root / ".git" / "index").read_bytes()
+    opened = bracket.open()
+    assert ("save.checkout_not_updated", "filtered_path") in _codes(opened)
+    assert worktree_files(bracket.root) == files
+    assert (bracket.root / ".git" / "index").read_bytes() == index
+    again = saved(bracket.save(op_id=op_id))
+    assert _outcome(again) == ("checkout_not_updated", "filtered_path")
+    assert (locks(bracket.root), pending(bracket.root)) == ([], [])
+
+
+def test_a_lost_index_lock_with_an_edited_gitignore_reports_both_on_open_and_retry(
+    bracket: World, tmp_path: Path
+) -> None:
+    """P1: the plan runs for the lost lock's row and keeps the editor's ``.gitignore``; the open and the retry
+    name both the lost lock and the kept file, and the staged blob stays staged."""
+    op_id, h0 = _killed(bracket, tmp_path, "§12.branch")
+    (bracket.root / ".git" / "index.lock").unlink()
+    original = _blob(bracket.root, h0, _SPEC)
+    bracket.git("update-index", "--cacheinfo", f"100644,{original},{_SPEC}")
+    ignore = bracket.folder / ".gitignore"
+    ignore.write_bytes(b"the editor's\n")
+    opened = bracket.open()
+    expected = [("save.checkout_not_updated", "index_lock_lost"), ("save.worktree_conflict", None)]
+    assert [entry for entry in _codes(opened) if entry in expected] == expected
+    again = saved(bracket.save(op_id=op_id))
+    assert _outcome(again) == ("checkout_not_updated", "index_lock_lost")
+    assert again.disposition is not None and again.disposition.worktree_conflicts == [".gitignore"]
+    assert [finding.path for finding in again.findings if finding.code == "save.worktree_conflict"] == [
+        ".gitignore"
+    ]
+    assert ignore.read_bytes() == b"the editor's\n"
+    assert index_entries(bracket.root)[_SPEC] == (original, 0o100644)
+
+
+def test_a_folder_put_at_a_path_while_the_save_moved_it_is_named_and_kept_by_clear(tmp_path: Path) -> None:
+    """P1: ``.gitignore`` becomes a folder with a note after its classification, and a new file takes the name
+    before the put-back; the folder stays in its slot, the reply names that slot, and clear leaves the note."""
+    bracket = branched(tmp_path)
+    op_id = new_ulid()
+    ignore = bracket.folder / ".gitignore"
+    ignore.write_bytes(b"*.tmp\n")  # H0's, which the save adds its rules to
+    bracket.git("add", ".gitignore")
+    bracket.git("commit", "-qm", "an ignore file")
+    child = Child(
+        tmp_path, lambda: bracket.save(op_id=op_id), ["classified(.gitignore)", "displaced(.gitignore)"]
+    )
+    child.wait_for("classified(.gitignore)")
+    ignore.unlink()
+    ignore.mkdir()
+    (ignore / "note.txt").write_bytes(b"an untracked note\n")
+    child.release("classified(.gitignore)")
+    child.wait_for("displaced(.gitignore)")
+    ignore.write_bytes(b"a new file\n")
+    child.release("displaced(.gitignore)")
+    child.finish()
+    again = saved(bracket.save(op_id=op_id))
+    assert again.disposition is not None and again.disposition.worktree_conflicts == [".gitignore"]
+    [slot] = again.disposition.recovered or []
+    note = bracket.folder / slot.slot / "note.txt"
+    assert (slot.path, note.read_bytes(), ignore.read_bytes()) == (
+        ".gitignore",
+        b"an untracked note\n",
+        b"a new file\n",
+    )
+    assert ("write.recovered", slot.slot) in [(finding.code, finding.path) for finding in again.findings]
+    site = bracket.site()
+    listed = list_slots(site)
+    assert isinstance(listed, Recovered)
+    [report] = [report for report in listed.slots.slots if report.slot == slot.slot]
+    assert report.only_copy
+    cleared = clear_slots(site, None)
+    assert isinstance(cleared, Recovered)
+    assert [(finding.code, finding.path) for finding in cleared.skipped] == [
+        ("recovered.slot_skipped", slot.slot)
+    ]
+    assert note.read_bytes() == b"an untracked note\n"
+
+
+_CONTRADICTIONS = {
+    "integrated with a reason": ({"outcome": "integrated", "reason": "index_differs"}, True),
+    "a skip without a reason": ({"outcome": "skipped", "reason": None}, False),
+    "a skip with worktree conflicts": (
+        {"outcome": "skipped", "reason": "index_differs", "worktree_conflicts": [".gitignore"]},
+        False,
+    ),
+    "checkout_not_updated with a skip's reason": (
+        {"outcome": "checkout_not_updated", "reason": "index_busy"},
+        False,
+    ),
+    "branch_checked_out naming no worktree": ({"outcome": "skipped", "reason": "branch_checked_out"}, False),
+    "a worktree with another reason": (
+        {"outcome": "skipped", "reason": "index_busy", "checked_out_in": "/elsewhere"},
+        False,
+    ),
+    "the index installed with no disposition": (None, True),
+    "integrated with the index not installed": ({"outcome": "integrated", "reason": None}, False),
+}
+
+
+@pytest.mark.parametrize("name", list(_CONTRADICTIONS))
+def test_a_contradictory_disposition_is_refused_before_any_write(
+    bracket: World, tmp_path: Path, name: str
+) -> None:
+    """P2: each shape step 8 never writes breaks the schema, so the record's writer refuses it and the ref keeps
+    what it names."""
+    site = bracket.site(bracket.open())  # opened before the kill, so no open settles the record
+    _killed(bracket, tmp_path, "§12.index_locked")
+    found = read_pending(site)
+    assert isinstance(found, tuple)
+    commit, record = found
+    disposition, installed = _CONTRADICTIONS[name]
+    document = record.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    document.update(disposition=disposition, index_installed=installed)
+    bad = PendingSaveRecord.model_validate(document)
+    with pytest.raises(ValueError, match="would break its shape"):
+        update_pending(site, commit, bad)
+    assert bracket.git("rev-parse", site.state.ref("pending-save")) == str(commit)

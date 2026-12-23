@@ -60,7 +60,7 @@ What HEAD named at the pin: a branch, by its full ref name, or detached, with br
 
 ### `SaveDisposition`
 
-What step 8 of a named save decided for the branch, the index and the worktree files. outcome integrated moved them to C; skipped left them, with the reason; checkout_not_updated saved the version and left the checkout, with the reason (design-v8.7 §12). For integrated, worktree_conflicts lists each worktree-plan path whose bytes step 4 kept as the user's, with C's blob in the index, and recovered each slot step 4 named as write.recovered
+What step 8 of a named save decided for the branch, the index and the worktree files. outcome integrated moved them to C; skipped left them, with the reason; checkout_not_updated saved the version and left the checkout, with the reason (design-v8.7 §12). worktree_conflicts lists each worktree-plan path whose bytes step 4 kept as the user's, and recovered each slot step 4 named as write.recovered: for integrated, where the index holds C's blob for each path, and for checkout_not_updated once step 4 ran; a skip ran no step 4 and has neither. integrated has no reason, and each other outcome has one of its own
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -68,6 +68,7 @@ What step 8 of a named save decided for the branch, the index and the worktree f
 | `reason` | `SkipReason or null` | yes |  |
 | `worktree_conflicts` | `PlanFilePath[]` | no |  |
 | `recovered` | `RecoveredSlot[]` | no |  |
+| `checked_out_in` | `string` | no | The folder of the other worktree that has the branch checked out, for the reason branch_checked_out only |
 
 ### `SaveSuggestion`
 
@@ -86,4 +87,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `SkipReason` | `detached`, `tag_only`, `in_progress`, `filtered_path`, `index_busy`, `index_too_large`, `index_differs`, `branch_moved`, `lock_lost`, `index_lock_lost`, `head_moved` | Why step 8 left the branch or the checkout (design-v8.7 §12): detached, HEAD named no branch; tag_only, the captured config's [git] branch isn't always; in_progress, a merge, rebase, cherry-pick, revert or bisect is in progress; filtered_path, a managed path has a filter, text or eol attribute, or core.autocrlf is on; index_busy, another tool holds index.lock; index_too_large, the index is past the bytes a save reads; index_differs, a managed path's index entry is neither H0's nor, on a recovery with the branch at C, C's, or a staged entry and a managed path are a file and a folder at one name; branch_moved, the branch holds neither H0 nor C; lock_lost, a lock benchhand held no longer holds its token; index_lock_lost, the branch is at C and index.lock was lost, so the index isn't written; head_moved, HEAD names another branch than the save pinned |
+| `SkipReason` | `detached`, `tag_only`, `in_progress`, `filtered_path`, `submodule`, `branch_checked_out`, `index_busy`, `index_too_large`, `index_differs`, `branch_moved`, `lock_lost`, `index_lock_lost`, `head_moved` | Why step 8 left the branch or the checkout (design-v8.7 §12): detached, HEAD named no branch; tag_only, the captured config's [git] branch isn't always; in_progress, a merge, rebase, cherry-pick, revert or bisect is in progress; filtered_path, a managed path has a filter, text or eol attribute, or core.autocrlf is on; submodule, a managed path is a submodule (a gitlink) in H0 or C; branch_checked_out, another worktree has the branch checked out, and checked_out_in names it; index_busy, another tool holds index.lock; index_too_large, the index is past the bytes a save reads; index_differs, a managed path's index entry is neither H0's nor, on a recovery with the branch at C, C's, or a staged entry and a managed path are a file and a folder at one name; branch_moved, the branch holds neither H0 nor C, or another writer moved it from C before the index was written; lock_lost, a lock benchhand held no longer holds its token; index_lock_lost, the branch is at C and index.lock was lost, so the index isn't written; head_moved, HEAD names another branch than the save pinned |

@@ -238,7 +238,7 @@ def test_a_server_already_open_settles_a_killed_save_before_its_own_write(
     (bracket.folder / "spec.md").write_text("A bracket, drafted.\n")
     drafted = take_draft(earlier)
     assert isinstance(drafted, Drafted) and drafted.draft is not None
-    assert [finding.code for finding in drafted.findings] == ["save.settled"]
+    assert [finding.code for finding in drafted.findings] == ["save.settled", "git.branch_skipped"]
     assert (pending(bracket.root), locks(bracket.root), len(_results(bracket.root))) == ([], [], 1)
 
 
@@ -313,7 +313,7 @@ def test_a_ref_whose_sync_failed_is_synced_again_before_the_settlement_counts_it
     fault["on"] = False
     events.clear()
     reopened = bracket.open()
-    assert [finding.code for finding in reopened.findings] == ["save.settled"]
+    assert [finding.code for finding in reopened.findings] == ["save.settled", "git.branch_skipped"]
     barrier = next(index for index, (kind, path) in enumerate(events) if kind == "sync" and failing(path))
     removed = next(
         index

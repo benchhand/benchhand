@@ -12,13 +12,18 @@ bhn-gp6tx.10, M2.9) [FI-7, V7-2].
 - **The findings** (:func:`outcome_findings`) are what the reply adds for the recorded ``disposition``: a skip is
   ``git.branch_skipped`` with its reason, ``git.lock_lost`` or ``git.filtered_path``, except a tag-only skip under
   ``[git] branch = "never"``, which is what the user asked for; ``checkout_not_updated`` is
-  ``save.checkout_not_updated``, which names the managed paths and ``git restore --staged`` when the branch is at C;
-  ``integrated`` names each path step 4 kept as ``save.worktree_conflict`` and each slot it named as
-  ``write.recovered``. The record and the commits are all they read, so whichever process settles the save gives
-  the same reply."""
+  ``save.checkout_not_updated``, which names the managed paths when the branch is at C and gives, as its ``action``,
+  the command that makes the index match the version: ``git restore --staged`` run at the worktree root with
+  literal pathspecs, each path quoted, or for more than :data:`_NAMED` paths the same restore fed every managed path
+  by ``git diff-tree``, so no path is left out and no pathspec matches another file. ``integrated``, and
+  ``checkout_not_updated`` once step 4 ran, name each path step 4 kept as ``save.worktree_conflict`` and each slot
+  it named as ``write.recovered``, a folder or anything else a checkout put at the path included, which the slot
+  then holds. The record and the commits are all they read, so whichever process settles the save gives the same
+  reply."""
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass
 
 import pygit2
@@ -42,6 +47,7 @@ __all__ = [
     "Managed",
     "managed",
     "outcome_findings",
+    "restore_command",
 ]
 
 BRANCH_SKIPPED = "git.branch_skipped"
@@ -66,6 +72,8 @@ _SKIPPED = {
     SkipReason.filtered_path: "a path the save changes has a filter, text or eol attribute, or core.autocrlf is on, "
     "so git could check out other bytes than the version holds; the version is its tag only and the branch, the "
     "index and the files are as they were",
+    SkipReason.submodule: "a path the save changes is a submodule, whose commit a save can't write as a file, so "
+    "the version is its tag only and the branch, the index and the files are as they were",
     SkipReason.index_busy: "another git command holds index.lock, so the version is its tag only and the branch, "
     "the index and the files are as they were",
     SkipReason.index_too_large: "the index is past the bytes a save reads, so the version is its tag only and the "
@@ -82,13 +90,17 @@ _TAG_ONLY = "the version is its tag only, and the branch, the index and the file
 _NOT_UPDATED = {
     SkipReason.index_lock_lost: "index.lock was deleted while the save held it, so the index keeps what is staged",
     SkipReason.head_moved: "HEAD names another branch than the save pinned, so the checkout keeps it",
-    SkipReason.branch_moved: "the branch holds another commit, so the checkout keeps it",
+    SkipReason.branch_moved: "the branch holds another commit, or another git command was moving it, so the "
+    "branch and the index keep what they hold",
     SkipReason.in_progress: "a merge, rebase, cherry-pick, revert or bisect is in progress",
     SkipReason.filtered_path: "a path the save changes has a filter, text or eol attribute, or core.autocrlf is on",
+    SkipReason.submodule: "a path the save changes is a submodule",
+    SkipReason.lock_lost: "a git lock the save held no longer holds its token",
     SkipReason.index_differs: "the index stages something else for a path the save changes",
     SkipReason.index_too_large: "the index is past the bytes a save reads",
 }
 _PRECONDITION = "a precondition of the index update no longer holds"
+_SUBMODULE = 0o160000  # a gitlink's mode
 
 
 @dataclass(frozen=True)
@@ -101,6 +113,10 @@ class Managed:
     @property
     def paths(self) -> list[str]:
         return sorted({*self.h0, *self.c})
+
+    def submodule(self) -> bool:
+        """Whether a managed path is a submodule, a gitlink, in H0's tree or in C's."""
+        return any(mode == _SUBMODULE for entries in (self.h0, self.c) for _, mode in entries.values())
 
 
 def managed(repo: pygit2.Repository, old_tip: str | None, version_commit: str) -> Managed:
@@ -125,13 +141,15 @@ def outcome_findings(
 ) -> list[Finding]:
     """The findings the reply adds for ``disposition``, the one step 8 recorded for the save ``record``."""
     if disposition.outcome == Outcome.integrated:
-        return _integrated(disposition)
+        return _written(disposition, indexed=True)
     if disposition.outcome == Outcome.checkout_not_updated:
-        return [_not_updated(repo, record, disposition.reason)]
+        return [_not_updated(repo, record, disposition), *_written(disposition, indexed=False)]
     reason = disposition.reason
     if reason is None or (reason == SkipReason.tag_only and record.branch_never):
         return []
     message = _SKIPPED.get(reason, _TAG_ONLY)
+    if reason == SkipReason.branch_checked_out:
+        message = _checked_out(record, disposition)
     if reason == SkipReason.lock_lost:
         return [warning(LOCK_LOST, PROJECT, message, subject=reason.value)]
     if reason == SkipReason.filtered_path:
@@ -139,40 +157,78 @@ def outcome_findings(
     return [warning(BRANCH_SKIPPED, PROJECT, message, subject=reason.value)]
 
 
-def _integrated(disposition: SaveDisposition) -> list[Finding]:
+def _checked_out(record: PendingSaveRecord, disposition: SaveDisposition) -> str:
+    branch = (record.head.branch or "").removeprefix("refs/heads/")
+    return (
+        f"{branch} is checked out in the worktree at {disposition.checked_out_in} too, and moving it would leave "
+        "that worktree's index and files behind it, as git refuses to; the version is its tag only and the branch, "
+        "the index and the files are as they were"
+    )
+
+
+def _written(disposition: SaveDisposition, *, indexed: bool) -> list[Finding]:
+    """A ``save.worktree_conflict`` for each path step 4 kept and a ``write.recovered`` for each slot it named;
+    ``indexed`` when the index holds C's entry for each path."""
+    slots: dict[str, list[str]] = {}
+    for slot in disposition.recovered or ():
+        slots.setdefault(slot.path, []).append(slot.slot)
     findings = [
-        warning(
-            WORKTREE_CONFLICT,
-            path,
-            f"{path} changed while the save wrote it, so your bytes are kept there and the index holds the "
-            "version's; git status shows it modified",
-        )
-        for path in disposition.worktree_conflicts or ()
+        _conflict(path, slots.get(path, []), indexed) for path in disposition.worktree_conflicts or ()
     ]
     findings.extend(
         warning(
             RECOVERED,
             slot.slot,
-            f"{slot.slot} holds bytes an editor wrote to {slot.path} through a file it had open before benchhand "
-            "moved it; it is the only copy of them, and benchhand keeps it until you clear it",
+            f"{slot.slot} holds what benchhand moved aside from {slot.path} while the save wrote it: bytes an "
+            "editor wrote through a file it had open, or a folder or other entry put there meanwhile. It can be "
+            "the only copy of them, and benchhand never deletes it on its own",
         )
         for slot in disposition.recovered or ()
     )
     return findings
 
 
-def _not_updated(repo: pygit2.Repository, record: PendingSaveRecord, reason: SkipReason | None) -> Finding:
+def _conflict(path: str, slots: list[str], indexed: bool) -> Finding:
+    if not slots:
+        kept = "so your bytes are kept there"
+    else:
+        kept = f"so benchhand left what is there now, and what it moved aside is in {', '.join(slots)}"
+    index = (
+        "the index holds the version's, so git status shows it modified"
+        if indexed
+        else "the index is as it was"
+    )
+    message = f"{path} changed while the save wrote it, {kept}; {index}"
+    return warning(WORKTREE_CONFLICT, path, message)
+
+
+def _not_updated(repo: pygit2.Repository, record: PendingSaveRecord, disposition: SaveDisposition) -> Finding:
+    reason = disposition.reason
     why = _PRECONDITION if reason is None else _NOT_UPDATED.get(reason, _PRECONDITION)
+    if reason == SkipReason.branch_checked_out:
+        why = f"the branch is checked out in the worktree at {disposition.checked_out_in} too"
+    subject = "checkout" if reason is None else reason.value
     if reason in (SkipReason.head_moved, SkipReason.branch_moved):
         message = f"the version is saved and the checkout wasn't updated to it: {why}"
-    else:
-        paths = managed(repo, record.old_tip, record.version_commit).paths
-        named = " ".join(paths[:_NAMED]) + (
-            "" if len(paths) <= _NAMED else f" and {len(paths) - _NAMED} more"
-        )
-        message = (
-            f"the version is saved and the branch holds it, and the index wasn't updated to it ({why}); "
-            f"git restore --staged -- {named} makes the index match it"
-        )
-    subject = "checkout" if reason is None else reason.value
-    return warning(CHECKOUT_NOT_UPDATED, PROJECT, message, subject=subject)
+        return warning(CHECKOUT_NOT_UPDATED, PROJECT, message, subject=subject)
+    paths = managed(repo, record.old_tip, record.version_commit).paths
+    named = ", ".join(paths[:_NAMED]) + ("" if len(paths) <= _NAMED else f" and {len(paths) - _NAMED} more")
+    message = (
+        f"the version is saved and the branch holds it, and the index wasn't updated to it ({why}); the paths it "
+        f"changes are {named}, and the action makes the index hold the version's entry for each of them"
+    )
+    action = restore_command(repo, record.version_commit, paths)
+    return warning(CHECKOUT_NOT_UPDATED, PROJECT, message, subject=subject, action=action)
+
+
+def restore_command(repo: pygit2.Repository, version_commit: str, paths: list[str]) -> str:
+    """The command that gives each of ``paths`` its entry in the branch's commit, the version, in the index:
+    ``git restore --staged`` at the worktree root with literal pathspecs, so a path matches only itself, each path
+    quoted. Past :data:`_NAMED` paths, the paths are fed from ``git diff-tree`` of the version, which lists every
+    path it changes from its parent, so none is left out."""
+    root = shlex.quote(str(repo.workdir).rstrip("/") or "/")
+    restore = f"git -C {root} --literal-pathspecs restore --staged"
+    if len(paths) <= _NAMED:
+        return f"{restore} -- {' '.join(shlex.quote(path) for path in paths)}"
+    listing = f"git -C {root} diff-tree -r --root --no-commit-id --name-only -z {version_commit}"
+    return f"{listing} | {restore} --pathspec-from-file=- --pathspec-file-nul"

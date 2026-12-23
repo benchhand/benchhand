@@ -255,7 +255,7 @@ def test_eio_after_the_commit_point_publishes_the_version_and_the_next_mutator_s
     )
     drafted = take_draft(opened)  # the handle opened before the save: no open settles it first
     assert isinstance(drafted, Drafted)
-    assert [finding.code for finding in drafted.findings] == ["save.settled"]
+    assert [finding.code for finding in drafted.findings] == ["save.settled", "git.branch_skipped"]
     assert (locks(bracket.root), pending(bracket.root)) == ([], [])
 
 

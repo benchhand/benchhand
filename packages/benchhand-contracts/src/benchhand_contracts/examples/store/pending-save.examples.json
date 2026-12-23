@@ -111,6 +111,71 @@
           },
           "branch_never": false,
           "branch_always": true
+        },
+        {
+          "format": "benchhand.pending-save/1",
+          "op_id": "01JH0000000000000000000001",
+          "project_path": ".",
+          "tag": "v0.3.0",
+          "tag_object": "1111111111111111111111111111111111111111",
+          "version_commit": "2222222222222222222222222222222222222222",
+          "head": {
+            "kind": "branch",
+            "branch": "refs/heads/main",
+            "oid": "3333333333333333333333333333333333333333"
+          },
+          "old_tip": "3333333333333333333333333333333333333333",
+          "disposition": {
+            "outcome": "checkout_not_updated",
+            "reason": "index_lock_lost",
+            "worktree_conflicts": [
+              ".gitignore"
+            ],
+            "recovered": []
+          },
+          "index_installed": false,
+          "worktree_plan": [],
+          "findings": [],
+          "checks": [],
+          "suggestion": {
+            "previous": "0.2.0",
+            "suggested": "0.3.0",
+            "bump": "minor",
+            "reasons": []
+          },
+          "branch_never": false,
+          "branch_always": true
+        },
+        {
+          "format": "benchhand.pending-save/1",
+          "op_id": "01JH0000000000000000000001",
+          "project_path": ".",
+          "tag": "v0.3.0",
+          "tag_object": "1111111111111111111111111111111111111111",
+          "version_commit": "2222222222222222222222222222222222222222",
+          "head": {
+            "kind": "branch",
+            "branch": "refs/heads/main",
+            "oid": "3333333333333333333333333333333333333333"
+          },
+          "old_tip": "3333333333333333333333333333333333333333",
+          "disposition": {
+            "outcome": "skipped",
+            "reason": "branch_checked_out",
+            "checked_out_in": "/home/user/lamp-review"
+          },
+          "index_installed": false,
+          "worktree_plan": [],
+          "findings": [],
+          "checks": [],
+          "suggestion": {
+            "previous": "0.2.0",
+            "suggested": "0.3.0",
+            "bump": "minor",
+            "reasons": []
+          },
+          "branch_never": false,
+          "branch_always": true
         }
       ],
       "invalid": [
@@ -470,6 +535,231 @@
               ]
             },
             "index_installed": true,
+            "worktree_plan": [],
+            "findings": [],
+            "checks": [],
+            "suggestion": {
+              "previous": "0.2.0",
+              "suggested": "0.3.0",
+              "bump": "minor",
+              "reasons": []
+            },
+            "branch_never": false,
+            "branch_always": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/format",
+          "instance": {
+            "op_id": "01JH0000000000000000000001",
+            "project_path": ".",
+            "tag": "v0.3.0",
+            "tag_object": "1111111111111111111111111111111111111111",
+            "version_commit": "2222222222222222222222222222222222222222",
+            "head": {
+              "kind": "branch",
+              "branch": "refs/heads/main",
+              "oid": "3333333333333333333333333333333333333333"
+            },
+            "old_tip": "3333333333333333333333333333333333333333",
+            "disposition": {
+              "outcome": "checkout_not_updated",
+              "reason": "index_lock_lost",
+              "worktree_conflicts": [
+                ".gitignore"
+              ],
+              "recovered": []
+            },
+            "index_installed": false,
+            "worktree_plan": [],
+            "findings": [],
+            "checks": [],
+            "suggestion": {
+              "previous": "0.2.0",
+              "suggested": "0.3.0",
+              "bump": "minor",
+              "reasons": []
+            },
+            "branch_never": false,
+            "branch_always": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "format": "benchhand.pending-save/1",
+            "op_id": "01JH0000000000000000000001",
+            "project_path": ".",
+            "tag": "v0.3.0",
+            "tag_object": "1111111111111111111111111111111111111111",
+            "version_commit": "2222222222222222222222222222222222222222",
+            "head": {
+              "kind": "branch",
+              "branch": "refs/heads/main",
+              "oid": "3333333333333333333333333333333333333333"
+            },
+            "old_tip": "3333333333333333333333333333333333333333",
+            "disposition": {
+              "outcome": "checkout_not_updated",
+              "reason": "index_lock_lost",
+              "worktree_conflicts": [
+                ".gitignore"
+              ],
+              "recovered": []
+            },
+            "index_installed": false,
+            "worktree_plan": [],
+            "findings": [],
+            "checks": [],
+            "suggestion": {
+              "previous": "0.2.0",
+              "suggested": "0.3.0",
+              "bump": "minor",
+              "reasons": []
+            },
+            "branch_never": false,
+            "branch_always": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/format",
+          "instance": {
+            "format": 12345,
+            "op_id": "01JH0000000000000000000001",
+            "project_path": ".",
+            "tag": "v0.3.0",
+            "tag_object": "1111111111111111111111111111111111111111",
+            "version_commit": "2222222222222222222222222222222222222222",
+            "head": {
+              "kind": "branch",
+              "branch": "refs/heads/main",
+              "oid": "3333333333333333333333333333333333333333"
+            },
+            "old_tip": "3333333333333333333333333333333333333333",
+            "disposition": {
+              "outcome": "checkout_not_updated",
+              "reason": "index_lock_lost",
+              "worktree_conflicts": [
+                ".gitignore"
+              ],
+              "recovered": []
+            },
+            "index_installed": false,
+            "worktree_plan": [],
+            "findings": [],
+            "checks": [],
+            "suggestion": {
+              "previous": "0.2.0",
+              "suggested": "0.3.0",
+              "bump": "minor",
+              "reasons": []
+            },
+            "branch_never": false,
+            "branch_always": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "remove-property",
+          "pointer": "/format",
+          "instance": {
+            "op_id": "01JH0000000000000000000001",
+            "project_path": ".",
+            "tag": "v0.3.0",
+            "tag_object": "1111111111111111111111111111111111111111",
+            "version_commit": "2222222222222222222222222222222222222222",
+            "head": {
+              "kind": "branch",
+              "branch": "refs/heads/main",
+              "oid": "3333333333333333333333333333333333333333"
+            },
+            "old_tip": "3333333333333333333333333333333333333333",
+            "disposition": {
+              "outcome": "skipped",
+              "reason": "branch_checked_out",
+              "checked_out_in": "/home/user/lamp-review"
+            },
+            "index_installed": false,
+            "worktree_plan": [],
+            "findings": [],
+            "checks": [],
+            "suggestion": {
+              "previous": "0.2.0",
+              "suggested": "0.3.0",
+              "bump": "minor",
+              "reasons": []
+            },
+            "branch_never": false,
+            "branch_always": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "format": "benchhand.pending-save/1",
+            "op_id": "01JH0000000000000000000001",
+            "project_path": ".",
+            "tag": "v0.3.0",
+            "tag_object": "1111111111111111111111111111111111111111",
+            "version_commit": "2222222222222222222222222222222222222222",
+            "head": {
+              "kind": "branch",
+              "branch": "refs/heads/main",
+              "oid": "3333333333333333333333333333333333333333"
+            },
+            "old_tip": "3333333333333333333333333333333333333333",
+            "disposition": {
+              "outcome": "skipped",
+              "reason": "branch_checked_out",
+              "checked_out_in": "/home/user/lamp-review"
+            },
+            "index_installed": false,
+            "worktree_plan": [],
+            "findings": [],
+            "checks": [],
+            "suggestion": {
+              "previous": "0.2.0",
+              "suggested": "0.3.0",
+              "bump": "minor",
+              "reasons": []
+            },
+            "branch_never": false,
+            "branch_always": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "wrong-type",
+          "pointer": "/format",
+          "instance": {
+            "format": 12345,
+            "op_id": "01JH0000000000000000000001",
+            "project_path": ".",
+            "tag": "v0.3.0",
+            "tag_object": "1111111111111111111111111111111111111111",
+            "version_commit": "2222222222222222222222222222222222222222",
+            "head": {
+              "kind": "branch",
+              "branch": "refs/heads/main",
+              "oid": "3333333333333333333333333333333333333333"
+            },
+            "old_tip": "3333333333333333333333333333333333333333",
+            "disposition": {
+              "outcome": "skipped",
+              "reason": "branch_checked_out",
+              "checked_out_in": "/home/user/lamp-review"
+            },
+            "index_installed": false,
             "worktree_plan": [],
             "findings": [],
             "checks": [],

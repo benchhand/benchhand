@@ -108,9 +108,9 @@ def world(tmp_path: Path, *, subfolder: str | None = None, lamp: bool = False) -
     return World(root, folder, library)
 
 
-def branched(tmp_path: Path, *, lamp: bool = False) -> World:
+def branched(tmp_path: Path, *, lamp: bool = False, subfolder: str | None = None) -> World:
     """:func:`world` with ``[git] branch = "always"`` committed, so a save moves the branch (design-v8.7 §12)."""
-    found = world(tmp_path, lamp=lamp)
+    found = world(tmp_path, lamp=lamp, subfolder=subfolder)
     config = found.folder / "benchhand.toml"
     config.write_text(config.read_text() + '\n[git]\nbranch = "always"\n')
     found.git("commit", "-qam", "branch always")

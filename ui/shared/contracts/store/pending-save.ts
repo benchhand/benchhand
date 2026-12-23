@@ -2,17 +2,39 @@
 // Source: contracts/store/pending-save.tsp
 
 /**
+ * Provisional: a running named save, save.json of the commit that <W>/pending-save names (design-v8.7 §5 Named save). op_id is the caller's id of the call, which the tag object carries and which keys its result. tag is the version tag's name, without refs/tags/, and tag_object the annotated tag object its create publishes. version_commit is the version commit C. head is what HEAD named at the pin, and old_tip the commit it resolved to then, H0, or null for an unborn branch. disposition is null until the save decides what step 8 does with the branch, the index and the worktree files; index_installed says whether §12 installed C's entries in the index. worktree_plan is the write plan for .gitignore and .benchhand/version/**. findings, checks, suggestion and branch_never are what the reply says besides the version: the warnings and notes of the capture, the derivation, the machines and the suggestion; the save checks; the suggestion; and whether the captured config's [git] branch is never, so a tag-only skip is what the user asked for and the reply names no git.branch_skipped. branch_always says whether that [git] branch is always, so step 8 may move the branch; absent, as in a record of 0.1.0, it is false. The object is closed
+ */
+export type PendingSaveRecord = PendingSaveRecord1;
+/**
  * A version tag's name without refs/tags/: the tag prefix and the semver, with no / and no control character
  */
 export type TagName = string;
 /**
- * Why step 8 left the branch or the checkout (design-v8.7 §12): detached, HEAD named no branch; tag_only, the captured config's [git] branch isn't always; in_progress, a merge, rebase, cherry-pick, revert or bisect is in progress; filtered_path, a managed path has a filter, text or eol attribute, or core.autocrlf is on; index_busy, another tool holds index.lock; index_too_large, the index is past the bytes a save reads; index_differs, a managed path's index entry is neither H0's nor, on a recovery with the branch at C, C's, or a staged entry and a managed path are a file and a folder at one name; branch_moved, the branch holds neither H0 nor C; lock_lost, a lock benchhand held no longer holds its token; index_lock_lost, the branch is at C and index.lock was lost, so the index isn't written; head_moved, HEAD names another branch than the save pinned
+ * What step 8 of a named save decided for the branch, the index and the worktree files. outcome integrated moved them to C; skipped left them, with the reason; checkout_not_updated saved the version and left the checkout, with the reason (design-v8.7 §12). worktree_conflicts lists each worktree-plan path whose bytes step 4 kept as the user's, and recovered each slot step 4 named as write.recovered: for integrated, where the index holds C's blob for each path, and for checkout_not_updated once step 4 ran; a skip ran no step 4 and has neither. integrated has no reason, and each other outcome has one of its own
+ */
+export type SaveDisposition = {
+  outcome: "integrated" | "skipped" | "checkout_not_updated";
+  reason: SkipReason | null;
+  /**
+   * Items: A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+   */
+  worktree_conflicts?: string[];
+  recovered?: RecoveredSlot[];
+  /**
+   * The folder of the other worktree that has the branch checked out, for the reason branch_checked_out only
+   */
+  checked_out_in?: string;
+};
+/**
+ * Why step 8 left the branch or the checkout (design-v8.7 §12): detached, HEAD named no branch; tag_only, the captured config's [git] branch isn't always; in_progress, a merge, rebase, cherry-pick, revert or bisect is in progress; filtered_path, a managed path has a filter, text or eol attribute, or core.autocrlf is on; submodule, a managed path is a submodule (a gitlink) in H0 or C; branch_checked_out, another worktree has the branch checked out, and checked_out_in names it; index_busy, another tool holds index.lock; index_too_large, the index is past the bytes a save reads; index_differs, a managed path's index entry is neither H0's nor, on a recovery with the branch at C, C's, or a staged entry and a managed path are a file and a folder at one name; branch_moved, the branch holds neither H0 nor C, or another writer moved it from C before the index was written; lock_lost, a lock benchhand held no longer holds its token; index_lock_lost, the branch is at C and index.lock was lost, so the index isn't written; head_moved, HEAD names another branch than the save pinned
  */
 export type SkipReason =
   | "detached"
   | "tag_only"
   | "in_progress"
   | "filtered_path"
+  | "submodule"
+  | "branch_checked_out"
   | "index_busy"
   | "index_too_large"
   | "index_differs"
@@ -129,10 +151,7 @@ export type Quantity1 = {
   [k: string]: unknown;
 };
 
-/**
- * Provisional: a running named save, save.json of the commit that <W>/pending-save names (design-v8.7 §5 Named save). op_id is the caller's id of the call, which the tag object carries and which keys its result. tag is the version tag's name, without refs/tags/, and tag_object the annotated tag object its create publishes. version_commit is the version commit C. head is what HEAD named at the pin, and old_tip the commit it resolved to then, H0, or null for an unborn branch. disposition is null until the save decides what step 8 does with the branch, the index and the worktree files; index_installed says whether §12 installed C's entries in the index. worktree_plan is the write plan for .gitignore and .benchhand/version/**. findings, checks, suggestion and branch_never are what the reply says besides the version: the warnings and notes of the capture, the derivation, the machines and the suggestion; the save checks; the suggestion; and whether the captured config's [git] branch is never, so a tag-only skip is what the user asked for and the reply names no git.branch_skipped. branch_always says whether that [git] branch is always, so step 8 may move the branch; absent, as in a record of 0.1.0, it is false. The object is closed
- */
-export interface PendingSaveRecord {
+export interface PendingSaveRecord1 {
   format: "benchhand.pending-save/1";
   /**
    * A ULID, 26 characters of Crockford's base 32
@@ -169,18 +188,6 @@ export interface PinnedHead {
   kind: "branch" | "detached";
   branch: string | null;
   oid: string | null;
-}
-/**
- * What step 8 of a named save decided for the branch, the index and the worktree files. outcome integrated moved them to C; skipped left them, with the reason; checkout_not_updated saved the version and left the checkout, with the reason (design-v8.7 §12). For integrated, worktree_conflicts lists each worktree-plan path whose bytes step 4 kept as the user's, with C's blob in the index, and recovered each slot step 4 named as write.recovered
- */
-export interface SaveDisposition {
-  outcome: "integrated" | "skipped" | "checkout_not_updated";
-  reason: SkipReason | null;
-  /**
-   * Items: A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
-   */
-  worktree_conflicts?: string[];
-  recovered?: RecoveredSlot[];
 }
 /**
  * A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder

@@ -10,6 +10,7 @@ the concurrent git command or editor runs at a named fault point, so no test dep
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -17,14 +18,17 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 
 import pygit2
+import pytest
 from benchhand_contracts.models.store.pending_save_schema import Outcome, SkipReason
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.named_save import Saved
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
-from git_support import plain_git
+from benchhand_core.storage import atomic
+from git_support import git, plain_git
 
 from .save_support import (
+    BRACKET,
     H2D_TOML,
     World,
     branched,
@@ -35,6 +39,8 @@ from .save_support import (
     pending,
     run_git,
     saved,
+    tags,
+    world,
 )
 
 __all__ = ["plain_git"]
@@ -321,3 +327,222 @@ def test_a_managed_path_with_a_text_attribute_skips_with_filtered_path(tmp_path:
     assert _outcome(version) == ("skipped", "filtered_path")
     assert "git.filtered_path" in codes(version)
     assert bracket.git("rev-parse", "refs/heads/main") == h0
+
+
+def _moved_spec(bracket: World, tmp_path: Path) -> tuple[Path, str]:
+    """A linked worktree on ``side`` and X, a commit there that changes spec.md, a managed path of the save."""
+    linked = tmp_path / "linked"
+    bracket.git("worktree", "add", "-q", "-b", "side", str(linked))
+    (linked / "spec.md").write_text("A bracket, from the other worktree.\n")
+    run_git(linked, "commit", "-qam", "x")
+    return linked, run_git(linked, "rev-parse", "HEAD").stdout.strip()
+
+
+@pytest.mark.parametrize("point", ["§12.branch", "§12.files"])
+def test_a_branch_moved_from_another_worktree_after_the_cas_gives_checkout_not_updated(
+    tmp_path: Path, point: str
+) -> None:
+    """P1: B moves from C to X after step 3; the index isn't installed, B keeps X, and no reply says integrated."""
+    bracket = branched(tmp_path)
+    (bracket.folder / "spec.md").write_text("A bracket, revised.\n")
+    linked, x = _moved_spec(bracket, tmp_path)
+    index = (bracket.root / ".git" / "index").read_bytes()
+    op_id = new_ulid()
+    with _at(point, lambda: run_git(linked, "update-ref", "refs/heads/main", x)):
+        version = saved(bracket.save(op_id=op_id))
+    assert _outcome(version) == ("checkout_not_updated", "branch_moved")
+    assert bracket.git("rev-parse", "refs/heads/main") == x
+    assert (bracket.root / ".git" / "index").read_bytes() == index
+    again = saved(bracket.save(op_id=op_id))
+    assert (again.retried, _outcome(again)) == (True, ("checkout_not_updated", "branch_moved"))
+    assert (locks(bracket.root), pending(bracket.root)) == ([], [])
+    assert not (bracket.root / ".git" / "refs" / "heads" / "main.lock").exists()
+
+
+def test_a_branch_checked_out_in_another_worktree_keeps_the_save_tag_only(tmp_path: Path) -> None:
+    """P1: git worktree add --force puts main in a second worktree; moving it would stage reversions of C there."""
+    bracket = branched(tmp_path)
+    h0 = bracket.git("rev-parse", "HEAD")
+    other = tmp_path / "other"
+    bracket.git("worktree", "add", "-q", "--force", str(other), "main")
+    other_index = bracket.root / ".git" / "worktrees" / "other" / "index"
+    assert run_git(other, "status", "--porcelain").stdout == ""
+    before = other_index.read_bytes()
+    (bracket.folder / "spec.md").write_text("A bracket, revised.\n")
+    version = saved(bracket.save())
+    assert _outcome(version) == ("skipped", "branch_checked_out")
+    assert version.disposition is not None and version.disposition.checked_out_in == str(other)
+    [finding] = [finding for finding in version.findings if finding.code == "git.branch_skipped"]
+    assert finding.subject == "branch_checked_out"
+    assert tags(bracket.root) == [version.tag]
+    assert bracket.git("rev-parse", "refs/heads/main") == h0
+    assert run_git(other, "status", "--porcelain").stdout == ""
+    assert other_index.read_bytes() == before
+
+
+def test_an_intent_to_add_entry_with_h0s_blob_skips_with_index_differs(tmp_path: Path) -> None:
+    """P1: ``git add -N`` of a tracked empty ``.gitignore`` has H0's blob and mode but not H0's meaning."""
+    bracket = branched(tmp_path)
+    ignore = bracket.folder / ".gitignore"
+    ignore.write_bytes(b"")
+    bracket.git("add", ".gitignore")
+    bracket.git("commit", "-qm", "an empty ignore file")
+    h0 = bracket.git("rev-parse", "HEAD")
+    bracket.git("rm", "-q", "--cached", ".gitignore")
+    bracket.git("add", "-N", ".gitignore")
+    assert index_entries(bracket.root)[".gitignore"] == (
+        bracket.git("rev-parse", f"{h0}:.gitignore"),
+        0o100644,
+    )
+    index = (bracket.root / ".git" / "index").read_bytes()
+    version = saved(bracket.save())
+    assert ".gitignore" in changed_entries(bracket.root, h0, str(version.version_commit))
+    assert _outcome(version) == ("skipped", "index_differs")
+    assert bracket.git("rev-parse", "refs/heads/main") == h0
+    assert (bracket.root / ".git" / "index").read_bytes() == index
+
+
+def test_an_open_of_another_project_in_the_worktree_keeps_the_saves_index_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1: A's open passes its index.lock check just before B's save takes index.lock, then sweeps copies while B
+    is between writing its copy and syncing it; A sweeps only its own project's copies."""
+    a = world(tmp_path, subfolder="hw/a")
+    folder = a.root / "hw" / "b"
+    for path, text in BRACKET.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(text)
+    assert isinstance(open_project(folder, init=True, adopt_repository=True), Opened)
+    config = folder / "benchhand.toml"
+    config.write_text(config.read_text() + '\n[git]\ntag_prefix = "b"\nbranch = "always"\n')
+    a.git("add", "-A")
+    a.git("commit", "-qm", "b")
+    b = World(a.root, folder, a.library)
+    lock = a.root / ".git" / "index.lock"
+    aside = tmp_path / "index.lock.aside"
+    write = pygit2.Index.write
+    opened: list[Opened] = []
+
+    def write_then_open_a(index: pygit2.Index) -> None:
+        write(index)
+        if not opened:  # A's index.lock check ran before B took the lock: A sees none
+            lock.rename(aside)
+            opened.append(a.open())
+            aside.rename(lock)
+
+    monkeypatch.setattr(pygit2.Index, "write", write_then_open_a)
+    version = saved(b.save())
+    assert len(opened) == 1
+    assert _outcome(version) == ("integrated", None)
+    assert a.git("rev-parse", "refs/heads/main") == str(version.version_commit)
+    assert (locks(a.root), pending(a.root)) == ([], [])
+
+
+def test_a_submodule_in_the_generated_folder_keeps_the_save_tag_only(tmp_path: Path) -> None:
+    """P1: a gitlink under ``.benchhand/version/`` whose commit the superproject doesn't hold is no blob a plan
+    can write: the save skips before the branch moves, and an open after it finds nothing to finish."""
+    bracket = branched(tmp_path)
+    vendor = bracket.folder / ".benchhand" / "version" / "vendor"
+    vendor.mkdir(parents=True)
+    git(vendor, "init", "-q", "-b", "main")
+    (vendor / "lib.txt").write_text("vendored\n")
+    git(vendor, "add", "-A")
+    git(vendor, "commit", "-qm", "vendor")
+    link = git(vendor, "rev-parse", "HEAD")
+    bracket.git("update-index", "--add", "--cacheinfo", f"160000,{link},.benchhand/version/vendor")
+    bracket.git("commit", "-qm", "a submodule")
+    assert run_git(bracket.root, "cat-file", "-e", link).returncode != 0
+    h0 = bracket.git("rev-parse", "HEAD")
+    index = (bracket.root / ".git" / "index").read_bytes()
+    (bracket.folder / "spec.md").write_text("A bracket, revised.\n")
+    version = saved(bracket.save())
+    assert _outcome(version) == ("skipped", "submodule")
+    assert bracket.git("rev-parse", "refs/heads/main") == h0
+    assert (bracket.root / ".git" / "index").read_bytes() == index
+    assert index_entries(bracket.root)[".benchhand/version/vendor"] == (link, 0o160000)
+    assert (locks(bracket.root), pending(bracket.root)) == ([], [])
+    bracket.open()
+    assert (locks(bracket.root), pending(bracket.root)) == ([], [])
+
+
+@pytest.mark.parametrize(("subfolder", "more"), [(None, 0), ("hw/a", 0), (None, 25)])
+def test_the_restore_action_of_a_lost_index_lock_unstages_only_the_paths_it_names(
+    tmp_path: Path, subfolder: str | None, more: int
+) -> None:
+    """P1: a managed ``lib/helper one.py`` beside an unrelated staged ``lib/helper``; the action, run from the
+    project folder, gives every managed path C's entry and leaves ``lib/helper`` staged, with ``more`` managed
+    files too, past the paths the message names."""
+    bracket = branched(tmp_path, subfolder=subfolder)
+    prefix = "" if subfolder is None else f"{subfolder}/"
+    (bracket.folder / "lib").mkdir()
+    (bracket.folder / "lib" / "helper").write_text("the helper\n")
+    bracket.git("add", "-A")
+    bracket.git("commit", "-qm", "a helper")
+    staged = str(pygit2.Repository(str(bracket.root)).create_blob(b"staged by the user\n"))
+    bracket.git("update-index", "--cacheinfo", f"100644,{staged},{prefix}lib/helper")
+    (bracket.folder / "lib" / "helper one.py").write_text("x = 1\n")
+    for number in range(more):
+        (bracket.folder / "lib" / f"more {number}.py").write_text(f"y = {number}\n")
+    lock = bracket.root / ".git" / "index.lock"
+    with _at("§12.files", lock.unlink):
+        version = saved(bracket.save())
+    assert _outcome(version) == ("checkout_not_updated", "index_lock_lost")
+    [finding] = [finding for finding in version.findings if finding.code == "save.checkout_not_updated"]
+    assert finding.action is not None
+    ran = subprocess.run(
+        finding.action, shell=True, cwd=bracket.folder, capture_output=True, text=True, check=False
+    )
+    assert ran.returncode == 0, ran.stderr
+    entries = index_entries(bracket.root)
+    c = str(version.version_commit)
+    assert entries[f"{prefix}lib/helper"] == (staged, 0o100644)
+    for path, entry in changed_entries(bracket.root, str(version.base), c).items():
+        assert entries.get(path) == entry, path
+
+
+def test_a_generated_folder_swapped_for_a_link_before_the_install_writes_nothing_outside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1: ``.benchhand/version/`` is checked, then swapped for a link to a sibling folder before the goal is
+    published; nothing is created or replaced in the sibling, and the save names the path as kept."""
+    bracket = branched(tmp_path)
+    sibling = tmp_path / "sibling"
+    sibling.mkdir()
+    (sibling / "manifest.json").write_bytes(b"keep\n")
+    version_dir = bracket.folder / ".benchhand" / "version"
+    real = atomic.secrets.token_hex
+    swapped: list[bool] = []
+
+    def swap_then_name(size: int) -> str:
+        if not swapped and version_dir.is_dir() and not version_dir.is_symlink():
+            swapped.append(True)
+            version_dir.rename(version_dir.with_name("version-moved"))
+            version_dir.symlink_to(sibling, target_is_directory=True)
+        return real(size)
+
+    monkeypatch.setattr(atomic.secrets, "token_hex", swap_then_name)
+    version = saved(bracket.save())
+    assert swapped == [True]
+    assert sorted(path.name for path in sibling.iterdir()) == ["manifest.json"]
+    assert (sibling / "manifest.json").read_bytes() == b"keep\n"
+    assert version.disposition is not None and version.disposition.worktree_conflicts
+    assert all(path.startswith(".benchhand/version/") for path in version.disposition.worktree_conflicts)
+    assert "save.worktree_conflict" in codes(version)
+
+
+def test_an_index_that_is_a_fifo_skips_with_index_differs_without_blocking(tmp_path: Path) -> None:
+    """P2: step 2 opens the index without blocking and reads only a regular file."""
+    bracket = branched(tmp_path)
+    h0 = bracket.git("rev-parse", "HEAD")
+    index = bracket.root / ".git" / "index"
+    aside = tmp_path / "index.aside"
+
+    def fifo() -> None:
+        index.rename(aside)
+        os.mkfifo(index)
+
+    with _at("§12.index_locked", fifo):
+        version = saved(bracket.save())
+    assert _outcome(version) == ("skipped", "index_differs")
+    assert bracket.git("rev-parse", "refs/heads/main") == h0
+    assert (locks(bracket.root), pending(bracket.root)) == ([], [])

@@ -20,8 +20,13 @@ bead bhn-gp6tx.9).
 - **The hold** of each lock this process took, from just after its ``link()`` to just after its unlink, is logged at
   ``INFO`` when this process unlinks it (design-v8.7 §21, the lock-cost measurement). No duration is claimed.
 - **Index copies** (:func:`remove_index_copies`): a save's step 2 copies the index to
-  ``<gitdir>/benchhand/index-<ulid>.new``, and its step 5 renames the written copy over the index; a kill leaves
-  one, which the settlement removes while no ``index.lock`` exists, so no save is between its steps 1 and 7.
+  ``<gitdir>/benchhand/index-<project-id>-<ulid>.new``, and its step 5 renames the written copy over the index; a
+  kill leaves one, which the project's settlement removes under the project lock. Each project removes only its own
+  copies: another project's save in the same worktree takes another project lock, and may be between its steps.
+- **The branch's own lock** (:func:`branch_lock`): a save holds git's lock of the branch's loose ref,
+  ``<common>/refs/heads/<b>.lock``, with its token, from the last check that the branch holds the version to the
+  mark, so no git command in any worktree moves the branch in between. It is taken as the others are, its temporary
+  file in ``<gitdir>/benchhand/``, since no folder of benchhand's may be under ``refs/``.
 - **Stray tokens** (:func:`stray_tokens`): a lock of this worktree that holds a benchhand token of a project, which
   Open step 3 removes once no pending save names it: the project lock is held, so its writer is gone.
 
@@ -48,7 +53,9 @@ __all__ = [
     "INDEX_COPY_SUFFIX",
     "TEMPORARY_FOLDER",
     "IndexStat",
+    "branch_lock",
     "holds",
+    "index_copy_prefix",
     "index_stat",
     "read_token",
     "release_lock",
@@ -77,11 +84,12 @@ def token(project_id: str, op_id: str) -> bytes:
     return f"{_PREFIX}{project_id} {op_id}\n".encode()
 
 
-def take_lock(git_dir: Path, name: str, held: bytes) -> bool:
+def take_lock(git_dir: Path, name: str, held: bytes, *, scratch: Path | None = None) -> bool:
     """Create ``<git_dir>/<name>`` holding ``held``, create-only; False, with nothing written, when a lock is
-    there already. A take that raises leaves no lock of its own: a removal of the temporary name or a sync that
-    fails after the ``link()`` unlinks the lock again first."""
-    folder = git_dir / TEMPORARY_FOLDER
+    there already. The temporary file is in ``scratch``, ``<git_dir>/benchhand/`` unless given, such as for a lock
+    in ``refs/heads/``, where no folder of benchhand's may be. A take that raises leaves no lock of its own: a
+    removal of the temporary name or a sync that fails after the ``link()`` unlinks the lock again first."""
+    folder = git_dir / TEMPORARY_FOLDER if scratch is None else scratch
     folder.mkdir(exist_ok=True)
     temporary = folder / f"{name}-{secrets.token_hex(8)}.tmp"
     fd = os.open(temporary, _CREATE, 0o644)
@@ -155,14 +163,28 @@ def stray_tokens(git_dir: Path, project_id: str) -> list[tuple[str, bytes]]:
     return found
 
 
-def remove_index_copies(git_dir: Path) -> None:
-    """Remove each leftover index copy in ``<gitdir>/benchhand/``, and libgit2's lock of one, while no
-    ``index.lock`` exists."""
+def branch_lock(common_dir: Path, branch: str) -> tuple[Path, str]:
+    """The folder and the name of git's own lock of the loose ref ``branch``, ``<common>/refs/heads/<b>.lock``,
+    which every git command and libgit2 call that moves the branch creates first."""
+    path = common_dir.joinpath(*branch.split("/"))
+    return path.parent, f"{path.name}.lock"
+
+
+def index_copy_prefix(project_id: str) -> str:
+    """The start of the name of each index copy a save of project ``project_id`` makes in ``<gitdir>/benchhand/``."""
+    return f"{INDEX_COPY_PREFIX}{project_id}-"
+
+
+def remove_index_copies(git_dir: Path, project_id: str) -> None:
+    """Remove each leftover index copy of project ``project_id`` in ``<gitdir>/benchhand/``, and libgit2's lock of
+    one. The caller holds the project lock, which every save of the project in this worktree holds from its
+    step 1 to its step 7, so no copy of the project is in use; another project's copies are left."""
     folder = git_dir / TEMPORARY_FOLDER
-    if os.path.lexists(git_dir / INDEX_LOCK) or not folder.is_dir():
+    if not folder.is_dir():
         return
+    prefix = index_copy_prefix(project_id)
     for path in folder.iterdir():
-        if path.name.startswith(INDEX_COPY_PREFIX) and INDEX_COPY_SUFFIX in path.name:
+        if path.name.startswith(prefix) and INDEX_COPY_SUFFIX in path.name:
             path.unlink(missing_ok=True)
 
 
