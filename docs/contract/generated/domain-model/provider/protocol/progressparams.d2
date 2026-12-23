@@ -1,0 +1,67 @@
+...@../../classes
+direction: right
+
+"provider_protocol__ProgressParams": {
+  class: owned
+  label: "ProgressParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+  "fraction": "number"
+  "message": "string"
+  "stage": "string"
+}
+"provider_protocol__LogParams": {
+  class: owned
+  label: "LogParams  «type»"
+  shape: sql_table
+  "level": "enum debug|info|warning|error" { constraint: "req" }
+  "message": "string" { constraint: "req" }
+  "data": "any"
+}
+"provider_protocol__KernelBuildPart": {
+  class: owned
+  label: "KernelBuildPart  «type»"
+  shape: sql_table
+  "pn": "string" { constraint: "req" }
+  "name": "string"
+  "model": "AbsPath" { constraint: "req" }
+  "modelFrame": "string"
+  "step": "AbsPath" { constraint: "req" }
+  "manufactureStep": "AbsPath"
+}
+"provider_protocol__KernelBuildPartResult": {
+  class: owned
+  label: "KernelBuildPartResult  «type»"
+  shape: sql_table
+  "pn": "string" { constraint: "req" }
+  "status": "enum pass|fail" { constraint: "req" }
+  "error": "string"
+  "seconds": "number"
+}
+"provider_protocol__KernelSweepRun": {
+  class: owned
+  label: "KernelSweepRun  «type»"
+  shape: sql_table
+  "joint": "KernelSlug" { constraint: "req" }
+  "side": "KernelSweepSide = low|high" { constraint: "req" }
+  "unit": "KernelSweepUnit = deg|mm" { constraint: "req" }
+  "deflection_mm": "number" { constraint: "req" }
+  "samples": "integer" { constraint: "req" }
+  "left_out": "KernelSweepFit[0..10000]" { constraint: "req" }
+}
+"provider_protocol__CadAppUnfoldInput": {
+  class: owned
+  label: "CadAppUnfoldInput  «type»"
+  shape: sql_table
+  "step": "AbsPath" { constraint: "req" }
+  "kFactor": "number" { constraint: "req" }
+  "dxf": "AbsPath" { constraint: "req" }
+  "flatStep": "AbsPath"
+}
+"stub__provider_protocol__KernelSweepFit": {
+  class: stub
+  label: "KernelSweepFit"
+  link: "./kerneljointsweepoutput.svg"
+}
+
+"provider_protocol__KernelSweepRun"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }

@@ -1,6 +1,34 @@
 ...@../../classes
 direction: right
 
+"aggregate__provider_protocol__KernelInterferenceInput": {
+  class: aggregate
+  label: "KernelInterferenceInput"
+  "provider_protocol__KernelInterferenceInput": {
+    class: owned
+    label: "KernelInterferenceInput  «type»"
+    shape: sql_table
+    "operation": "const interference" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "occurrences": "KernelInterferenceOccurrence[2..5000]" { constraint: "req" }
+    "pairs": "object[0..10000]"
+  }
+  "provider_protocol__KernelInterferenceOccurrence": {
+    class: owned
+    label: "KernelInterferenceOccurrence  «type»"
+    shape: sql_table
+    "occurrence": "KernelInstancePath" { constraint: "req" }
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "placement": "number[16]" { constraint: "req" }
+  }
+  "provider_protocol__KernelInterferenceInput__pairs": {
+    class: owned
+    label: "KernelInterferenceInput.pairs  «type»"
+    shape: sql_table
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
+  }
+}
 "aggregate__provider_protocol__KernelMassPropsOutput": {
   class: aggregate
   label: "KernelMassPropsOutput"
@@ -84,47 +112,33 @@ direction: right
   shape: sql_table
   "id": "RequestId" { constraint: "req" }
 }
-"provider_protocol__ProgressParams": {
-  class: owned
-  label: "ProgressParams  «type»"
-  shape: sql_table
-  "id": "RequestId" { constraint: "req" }
-  "fraction": "number"
-  "message": "string"
-  "stage": "string"
-}
-"provider_protocol__LogParams": {
-  class: owned
-  label: "LogParams  «type»"
-  shape: sql_table
-  "level": "enum debug|info|warning|error" { constraint: "req" }
-  "message": "string" { constraint: "req" }
-  "data": "any"
-}
-"provider_protocol__KernelBuildPart": {
-  class: owned
-  label: "KernelBuildPart  «type»"
-  shape: sql_table
-  "pn": "string" { constraint: "req" }
-  "name": "string"
-  "model": "AbsPath" { constraint: "req" }
-  "modelFrame": "string"
-  "step": "AbsPath" { constraint: "req" }
-  "manufactureStep": "AbsPath"
-}
 "stub__provider_protocol__KernelIdentity": {
   class: stub
   label: "KernelIdentity"
   link: "./kernelinspectoutput.svg"
+}
+"stub__provider_protocol__KernelInspectInput": {
+  class: stub
+  label: "KernelInspectInput"
+  link: "./kernelinspectinput.svg"
 }
 "stub__provider_protocol__KernelInspectOutput": {
   class: stub
   label: "KernelInspectOutput"
   link: "./kernelinspectoutput.svg"
 }
+"stub__provider_protocol__PartGeometry": {
+  class: stub
+  label: "PartGeometry"
+  link: "./kernelinspectinput.svg"
+}
 
+"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics"."error" -> "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics__error": "error [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."occurrences" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceOccurrence": "occurrences [2..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."pairs" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput__pairs": "pairs [0..10000]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values"."parts" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values__parts": "parts [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }

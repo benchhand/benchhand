@@ -681,6 +681,7 @@ union KernelInspectInput {
   KernelInterferenceInput,
   KernelInspectPartsInput,
   KernelWallThicknessInput,
+  KernelJointSweepInput,
   KernelStepQueryInput,
   KernelDiffInput,
 }
@@ -804,6 +805,73 @@ model KernelWallThicknessInput {
   parts?: KernelPartNumbers;
 }
 
+/** The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037) */
+model KernelJointSweepInput {
+  operation: "joint_sweep";
+  ...KernelVersionGeometry;
+
+  /** The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them */
+  @minItems(2)
+  @maxItems(5000)
+  occurrences: KernelInterferenceOccurrence[];
+
+  /** The joint table, by joint id: every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent */
+  @minItems(1)
+  @maxItems(5000)
+  joints: KernelSweepJoint[];
+
+  /** The fit and contact interfaces of the scene, each as the pair of occurrences it names: one entry for each pair of instance paths an interface stands for. An interface's region is a box in the frame of its end's occurrence */
+  @maxItems(10000)
+  fits?: KernelSweepFit[];
+}
+
+/** One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm */
+model KernelSweepJoint {
+  joint: KernelSlug;
+  type: KernelSweepJointType;
+  parent: KernelInstancePath;
+  child: KernelInstancePath;
+
+  @minItems(3)
+  @maxItems(3)
+  axis: float64[];
+
+  @minItems(3)
+  @maxItems(3)
+  origin: float64[];
+
+  nominal: float64;
+
+  @minItems(2)
+  @maxItems(2)
+  range: float64[];
+}
+
+/** A joint's kind: revolute, prismatic or fixed */
+union KernelSweepJointType {
+  "revolute",
+  "prismatic",
+  "fixed",
+}
+
+/** A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out */
+model KernelSweepFit {
+  /** The interface's id, as the record has it */
+  id: KernelLabel;
+
+  kind: KernelSweepFitKind;
+  a: KernelInstancePath;
+  b: KernelInstancePath;
+  a_region?: KernelBounds;
+  b_region?: KernelBounds;
+}
+
+/** An interface's kind that can touch by design: fit or contact */
+union KernelSweepFitKind {
+  "fit",
+  "contact",
+}
+
 /** A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid */
 model KernelStepQueryInput {
   operation: "step_query";
@@ -882,6 +950,7 @@ union KernelInspectOutput {
   KernelInterferenceOutput,
   KernelInspectPartsOutput,
   KernelWallThicknessOutput,
+  KernelJointSweepOutput,
   KernelStepQueryOutput,
   KernelDiffOutput,
   KernelQueryInvalidOutput,
@@ -1051,6 +1120,115 @@ model KernelWallThicknessOutput {
   };
 }
 
+/** What a `joint_sweep` result carries in `values`: one subject for each side of each revolute or prismatic joint, `low` before `high`, and one for each fixed joint, in the request's joint order. A subject is a measurement of the joint's travel and never a verdict over the record: the host reads it (design-v8.7 §6 Motion sweeps) */
+model KernelJointSweepOutput {
+  operation: "joint_sweep";
+  kernel: KernelIdentity;
+  values: {
+    @maxItems(10000)
+    subjects: KernelSweepSubject[];
+  };
+}
+
+/** One side of a joint, or a fixed joint: `pass` when every interval from `nominal` to the range's end is certified clear, `fail` with `sweep.collision` at a pose with an unintended overlap, `unknown` with `sweep.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `not_applicable` with `fixed_joint` for a fixed joint */
+@oneOf
+union KernelSweepSubject {
+  KernelSweepPass,
+  KernelSweepFail,
+  KernelSweepUnknown,
+  KernelSweepFixed,
+}
+
+/** What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one */
+model KernelSweepRun {
+  joint: KernelSlug;
+  side: KernelSweepSide;
+  unit: KernelSweepUnit;
+
+  @minValueExclusive(0)
+  deflection_mm: float64;
+
+  /** The poses whose interference the kernel took, the halved ones included */
+  @minValue(1)
+  samples: integer;
+
+  @maxItems(10000)
+  left_out: KernelSweepFit[];
+}
+
+/** The side of `nominal` a sweep covers: `low` toward the range's minimum, `high` toward its maximum */
+union KernelSweepSide {
+  "low",
+  "high",
+}
+
+/** The unit of a travel: degrees for a revolute joint, mm for a prismatic one */
+union KernelSweepUnit {
+  "deg",
+  "mm",
+}
+
+model KernelSweepPass {
+  ...KernelSweepRun;
+  status: "pass";
+
+  /** The authored travel, |end of the range - nominal| */
+  @minValue(0)
+  measured: float64;
+}
+
+model KernelSweepFail {
+  ...KernelSweepRun;
+  status: "fail";
+  reason: "sweep.collision";
+
+  /** The travel of the last first-step sample up to which every interval is certified clear */
+  @minValue(0)
+  measured: float64;
+
+  collision: {
+    /** The travel, from `nominal`, of the pose with an unintended overlap */
+    @minValue(0)
+    pose: float64;
+
+    /** The pair of occurrences that overlap, the moving one first */
+    a: KernelInstancePath;
+
+    b: KernelInstancePath;
+
+    /** The volume of the pair's unintended components together */
+    @minValue(0)
+    overlap_mm3: float64;
+  };
+}
+
+model KernelSweepUnknown {
+  ...KernelSweepRun;
+  status: "unknown";
+  reason: "sweep.clearance_unbounded";
+
+  /** The pairs and travel intervals that no clearance bound covers, nearest `nominal` first, at most 64; no `measured` is set */
+  @minItems(1)
+  @maxItems(64)
+  unbounded: {
+    a: KernelInstancePath;
+    b: KernelInstancePath;
+
+    /** The interval's travel from `nominal` */
+    @minValue(0)
+    from: float64;
+
+    @minValue(0)
+    to: float64;
+  }[];
+}
+
+model KernelSweepFixed {
+  joint: KernelSlug;
+  status: "not_applicable";
+  reason: "fixed_joint";
+}
+
 model KernelStepQueryOutput {
   operation: "step_query";
   kernel: KernelIdentity;
@@ -1107,6 +1285,7 @@ model KernelQueryInvalidOutput {
     | "interference"
     | "inspect"
     | "wall_thickness"
+    | "joint_sweep"
     | "step_query"
     | "diff";
   kernel: KernelIdentity;
@@ -2604,6 +2783,64 @@ union ErrorCodes {
 );
 
 @@example(
+  KernelJointSweepInput,
+  #{
+    operation: "joint_sweep",
+    geometry: #[
+      #{
+        pn: "HSW-0001",
+        step: #{
+          path: "/work/hinge/.benchhand/objects/3a/3a7b.step",
+          sha256: "3a7bd3e2360a3d29eea436fcfd7e7c35b9d1b8a6c0f1b4a6f1e8b1a1e2f9c001",
+        },
+        glb: #{
+          path: "/work/hinge/.benchhand/objects/c4/c4d2.glb",
+          sha256: "c4d2b9a1f0e8d7c6b5a4938271605f4e3d2c1b0a99887766554433221100aabb",
+        },
+        source: "reused",
+      },
+      #{
+        pn: "HSW-0002",
+        step: #{
+          path: "/work/hinge/.benchhand/objects/5e/5e91.step",
+          sha256: "5e91c0ffee0123456789abcdef0123456789abcdef0123456789abcdef012345",
+        },
+        glb: #{
+          path: "/work/hinge/.benchhand/objects/71/7140.glb",
+          sha256: "7140aabbccddeeff00112233445566778899aabbccddeeff0011223344556677",
+        },
+        source: "built",
+      }
+    ],
+    occurrences: #[
+      #{ occurrence: "fixed", pn: "HSW-0001", placement: #[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] },
+      #{ occurrence: "moving", pn: "HSW-0002", placement: #[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] }
+    ],
+    joints: #[
+      #{
+        joint: "j-001",
+        type: "revolute",
+        parent: "fixed",
+        child: "moving",
+        axis: #[1.0, 0.0, 0.0],
+        origin: #[0.0, 0.0, 0.0],
+        nominal: 0.0,
+        range: #[-45.0, 90.0],
+      }
+    ],
+    fits: #[
+      #{
+        id: "IF-001",
+        kind: "fit",
+        a: "moving",
+        b: "fixed",
+        a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+      }
+    ],
+  }
+);
+
+@@example(
   KernelStepQueryInput,
   #{
     operation: "step_query",
@@ -2849,6 +3086,146 @@ union ErrorCodes {
           coverage: 1.0,
         },
         #{ pn: "LMP-0004", status: "indeterminate", samples: 0, coverage: 0.0 }
+      ],
+    },
+  }
+);
+
+@@example(
+  KernelSweepJoint,
+  #{
+    joint: "j-001",
+    type: "revolute",
+    parent: "fixed",
+    child: "moving",
+    axis: #[1.0, 0.0, 0.0],
+    origin: #[0.0, 0.0, 0.0],
+    nominal: 0.0,
+    range: #[-45.0, 90.0],
+  }
+);
+
+@@example(
+  KernelSweepFit,
+  #{
+    id: "IF-001",
+    kind: "fit",
+    a: "moving",
+    b: "fixed",
+    a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+  }
+);
+
+@@example(
+  KernelSweepRun,
+  #{
+    joint: "j-001",
+    side: "low",
+    unit: "deg",
+    deflection_mm: 0.05,
+    samples: 46,
+    left_out: #[#{
+    id: "IF-001",
+    kind: "fit",
+    a: "moving",
+    b: "fixed",
+    a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+  }],
+  }
+);
+
+@@example(
+  KernelSweepPass,
+  #{
+    joint: "j-001",
+    side: "low",
+    unit: "deg",
+    deflection_mm: 0.05,
+    samples: 46,
+    left_out: #[#{
+      id: "IF-001",
+      kind: "fit",
+      a: "moving",
+      b: "fixed",
+      a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+    }],
+    status: "pass",
+    measured: 45.0,
+  }
+);
+
+@@example(
+  KernelSweepFail,
+  #{
+    joint: "j-001",
+    side: "high",
+    unit: "deg",
+    deflection_mm: 0.05,
+    samples: 62,
+    left_out: #[#{
+      id: "IF-001",
+      kind: "fit",
+      a: "moving",
+      b: "fixed",
+      a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+    }],
+    status: "fail",
+    reason: "sweep.collision",
+    measured: 59.0,
+    collision: #{ pose: 61.0, a: "moving", b: "stop-block", overlap_mm3: 2.873294 },
+  }
+);
+
+@@example(
+  KernelSweepUnknown,
+  #{
+    joint: "j-001",
+    side: "high",
+    unit: "deg",
+    deflection_mm: 0.05,
+    samples: 130,
+    left_out: #[#{
+      id: "IF-001",
+      kind: "fit",
+      a: "moving",
+      b: "fixed",
+      a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+    }],
+    status: "unknown",
+    reason: "sweep.clearance_unbounded",
+    unbounded: #[#{ a: "moving", b: "stop-block", from: 59.984375, to: 60.0 }],
+  }
+);
+
+@@example(
+  KernelSweepFixed,
+  #{ joint: "j-002", status: "not_applicable", reason: "fixed_joint" }
+);
+
+@@example(
+  KernelJointSweepOutput,
+  #{
+    operation: "joint_sweep",
+    kernel: #{ name: "build123d", version: "0.14.0" },
+    values: #{
+      subjects: #[
+        #{
+          joint: "j-001",
+          side: "low",
+          unit: "deg",
+          deflection_mm: 0.05,
+          samples: 46,
+          left_out: #[#{
+      id: "IF-001",
+      kind: "fit",
+      a: "moving",
+      b: "fixed",
+      a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+    }],
+          status: "pass",
+          measured: 45.0,
+        },
+        #{ joint: "j-002", status: "not_applicable", reason: "fixed_joint" }
       ],
     },
   }

@@ -5803,6 +5803,700 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelJointSweepInput",
+      "valid": [
+        {
+          "operation": "joint_sweep",
+          "geometry": [
+            {
+              "pn": "HSW-0001",
+              "step": {
+                "path": "/work/hinge/.benchhand/objects/3a/3a7b.step",
+                "sha256": "3a7bd3e2360a3d29eea436fcfd7e7c35b9d1b8a6c0f1b4a6f1e8b1a1e2f9c001"
+              },
+              "glb": {
+                "path": "/work/hinge/.benchhand/objects/c4/c4d2.glb",
+                "sha256": "c4d2b9a1f0e8d7c6b5a4938271605f4e3d2c1b0a99887766554433221100aabb"
+              },
+              "source": "reused"
+            },
+            {
+              "pn": "HSW-0002",
+              "step": {
+                "path": "/work/hinge/.benchhand/objects/5e/5e91.step",
+                "sha256": "5e91c0ffee0123456789abcdef0123456789abcdef0123456789abcdef012345"
+              },
+              "glb": {
+                "path": "/work/hinge/.benchhand/objects/71/7140.glb",
+                "sha256": "7140aabbccddeeff00112233445566778899aabbccddeeff0011223344556677"
+              },
+              "source": "built"
+            }
+          ],
+          "occurrences": [
+            {
+              "occurrence": "fixed",
+              "pn": "HSW-0001",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "occurrence": "moving",
+              "pn": "HSW-0002",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ],
+          "joints": [
+            {
+              "joint": "j-001",
+              "type": "revolute",
+              "parent": "fixed",
+              "child": "moving",
+              "axis": [
+                1,
+                0,
+                0
+              ],
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "nominal": 0,
+              "range": [
+                -45,
+                90
+              ]
+            }
+          ],
+          "fits": [
+            {
+              "id": "IF-001",
+              "kind": "fit",
+              "a": "moving",
+              "b": "fixed",
+              "a_region": {
+                "min": [
+                  -15,
+                  -4.5,
+                  -4.5
+                ],
+                "max": [
+                  15,
+                  4.5,
+                  4.5
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "geometry": [
+              {
+                "pn": "HSW-0001",
+                "step": {
+                  "path": "/work/hinge/.benchhand/objects/3a/3a7b.step",
+                  "sha256": "3a7bd3e2360a3d29eea436fcfd7e7c35b9d1b8a6c0f1b4a6f1e8b1a1e2f9c001"
+                },
+                "glb": {
+                  "path": "/work/hinge/.benchhand/objects/c4/c4d2.glb",
+                  "sha256": "c4d2b9a1f0e8d7c6b5a4938271605f4e3d2c1b0a99887766554433221100aabb"
+                },
+                "source": "reused"
+              },
+              {
+                "pn": "HSW-0002",
+                "step": {
+                  "path": "/work/hinge/.benchhand/objects/5e/5e91.step",
+                  "sha256": "5e91c0ffee0123456789abcdef0123456789abcdef0123456789abcdef012345"
+                },
+                "glb": {
+                  "path": "/work/hinge/.benchhand/objects/71/7140.glb",
+                  "sha256": "7140aabbccddeeff00112233445566778899aabbccddeeff0011223344556677"
+                },
+                "source": "built"
+              }
+            ],
+            "occurrences": [
+              {
+                "occurrence": "fixed",
+                "pn": "HSW-0001",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "occurrence": "moving",
+                "pn": "HSW-0002",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ],
+            "joints": [
+              {
+                "joint": "j-001",
+                "type": "revolute",
+                "parent": "fixed",
+                "child": "moving",
+                "axis": [
+                  1,
+                  0,
+                  0
+                ],
+                "origin": [
+                  0,
+                  0,
+                  0
+                ],
+                "nominal": 0,
+                "range": [
+                  -45,
+                  90
+                ]
+              }
+            ],
+            "fits": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "joint_sweep",
+            "geometry": [
+              {
+                "pn": "HSW-0001",
+                "step": {
+                  "path": "/work/hinge/.benchhand/objects/3a/3a7b.step",
+                  "sha256": "3a7bd3e2360a3d29eea436fcfd7e7c35b9d1b8a6c0f1b4a6f1e8b1a1e2f9c001"
+                },
+                "glb": {
+                  "path": "/work/hinge/.benchhand/objects/c4/c4d2.glb",
+                  "sha256": "c4d2b9a1f0e8d7c6b5a4938271605f4e3d2c1b0a99887766554433221100aabb"
+                },
+                "source": "reused"
+              },
+              {
+                "pn": "HSW-0002",
+                "step": {
+                  "path": "/work/hinge/.benchhand/objects/5e/5e91.step",
+                  "sha256": "5e91c0ffee0123456789abcdef0123456789abcdef0123456789abcdef012345"
+                },
+                "glb": {
+                  "path": "/work/hinge/.benchhand/objects/71/7140.glb",
+                  "sha256": "7140aabbccddeeff00112233445566778899aabbccddeeff0011223344556677"
+                },
+                "source": "built"
+              }
+            ],
+            "occurrences": [
+              {
+                "occurrence": "fixed",
+                "pn": "HSW-0001",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "occurrence": "moving",
+                "pn": "HSW-0002",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ],
+            "joints": [
+              {
+                "joint": "j-001",
+                "type": "revolute",
+                "parent": "fixed",
+                "child": "moving",
+                "axis": [
+                  1,
+                  0,
+                  0
+                ],
+                "origin": [
+                  0,
+                  0,
+                  0
+                ],
+                "nominal": 0,
+                "range": [
+                  -45,
+                  90
+                ]
+              }
+            ],
+            "fits": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "geometry": [
+              {
+                "pn": "HSW-0001",
+                "step": {
+                  "path": "/work/hinge/.benchhand/objects/3a/3a7b.step",
+                  "sha256": "3a7bd3e2360a3d29eea436fcfd7e7c35b9d1b8a6c0f1b4a6f1e8b1a1e2f9c001"
+                },
+                "glb": {
+                  "path": "/work/hinge/.benchhand/objects/c4/c4d2.glb",
+                  "sha256": "c4d2b9a1f0e8d7c6b5a4938271605f4e3d2c1b0a99887766554433221100aabb"
+                },
+                "source": "reused"
+              },
+              {
+                "pn": "HSW-0002",
+                "step": {
+                  "path": "/work/hinge/.benchhand/objects/5e/5e91.step",
+                  "sha256": "5e91c0ffee0123456789abcdef0123456789abcdef0123456789abcdef012345"
+                },
+                "glb": {
+                  "path": "/work/hinge/.benchhand/objects/71/7140.glb",
+                  "sha256": "7140aabbccddeeff00112233445566778899aabbccddeeff0011223344556677"
+                },
+                "source": "built"
+              }
+            ],
+            "occurrences": [
+              {
+                "occurrence": "fixed",
+                "pn": "HSW-0001",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "occurrence": "moving",
+                "pn": "HSW-0002",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ],
+            "joints": [
+              {
+                "joint": "j-001",
+                "type": "revolute",
+                "parent": "fixed",
+                "child": "moving",
+                "axis": [
+                  1,
+                  0,
+                  0
+                ],
+                "origin": [
+                  0,
+                  0,
+                  0
+                ],
+                "nominal": 0,
+                "range": [
+                  -45,
+                  90
+                ]
+              }
+            ],
+            "fits": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSweepJoint",
+      "valid": [
+        {
+          "joint": "j-001",
+          "type": "revolute",
+          "parent": "fixed",
+          "child": "moving",
+          "axis": [
+            1,
+            0,
+            0
+          ],
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "nominal": 0,
+          "range": [
+            -45,
+            90
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/joint",
+          "instance": {
+            "type": "revolute",
+            "parent": "fixed",
+            "child": "moving",
+            "axis": [
+              1,
+              0,
+              0
+            ],
+            "origin": [
+              0,
+              0,
+              0
+            ],
+            "nominal": 0,
+            "range": [
+              -45,
+              90
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "joint": "j-001",
+            "type": "revolute",
+            "parent": "fixed",
+            "child": "moving",
+            "axis": [
+              1,
+              0,
+              0
+            ],
+            "origin": [
+              0,
+              0,
+              0
+            ],
+            "nominal": 0,
+            "range": [
+              -45,
+              90
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/joint",
+          "instance": {
+            "joint": 12345,
+            "type": "revolute",
+            "parent": "fixed",
+            "child": "moving",
+            "axis": [
+              1,
+              0,
+              0
+            ],
+            "origin": [
+              0,
+              0,
+              0
+            ],
+            "nominal": 0,
+            "range": [
+              -45,
+              90
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSweepFit",
+      "valid": [
+        {
+          "id": "IF-001",
+          "kind": "fit",
+          "a": "moving",
+          "b": "fixed",
+          "a_region": {
+            "min": [
+              -15,
+              -4.5,
+              -4.5
+            ],
+            "max": [
+              15,
+              4.5,
+              4.5
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "kind": "fit",
+            "a": "moving",
+            "b": "fixed",
+            "a_region": {
+              "min": [
+                -15,
+                -4.5,
+                -4.5
+              ],
+              "max": [
+                15,
+                4.5,
+                4.5
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "IF-001",
+            "kind": "fit",
+            "a": "moving",
+            "b": "fixed",
+            "a_region": {
+              "min": [
+                -15,
+                -4.5,
+                -4.5
+              ],
+              "max": [
+                15,
+                4.5,
+                4.5
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "fit",
+            "a": "moving",
+            "b": "fixed",
+            "a_region": {
+              "min": [
+                -15,
+                -4.5,
+                -4.5
+              ],
+              "max": [
+                15,
+                4.5,
+                4.5
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelStepQueryInput",
       "valid": [
         {
@@ -7297,6 +7991,854 @@
                 }
               ]
             }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelJointSweepOutput",
+      "valid": [
+        {
+          "operation": "joint_sweep",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.14.0"
+          },
+          "values": {
+            "subjects": [
+              {
+                "joint": "j-001",
+                "side": "low",
+                "unit": "deg",
+                "deflection_mm": 0.05,
+                "samples": 46,
+                "left_out": [
+                  {
+                    "id": "IF-001",
+                    "kind": "fit",
+                    "a": "moving",
+                    "b": "fixed",
+                    "a_region": {
+                      "min": [
+                        -15,
+                        -4.5,
+                        -4.5
+                      ],
+                      "max": [
+                        15,
+                        4.5,
+                        4.5
+                      ]
+                    }
+                  }
+                ],
+                "status": "pass",
+                "measured": 45
+              },
+              {
+                "joint": "j-002",
+                "status": "not_applicable",
+                "reason": "fixed_joint"
+              }
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.14.0"
+            },
+            "values": {
+              "subjects": [
+                {
+                  "joint": "j-001",
+                  "side": "low",
+                  "unit": "deg",
+                  "deflection_mm": 0.05,
+                  "samples": 46,
+                  "left_out": [
+                    {
+                      "id": "IF-001",
+                      "kind": "fit",
+                      "a": "moving",
+                      "b": "fixed",
+                      "a_region": {
+                        "min": [
+                          -15,
+                          -4.5,
+                          -4.5
+                        ],
+                        "max": [
+                          15,
+                          4.5,
+                          4.5
+                        ]
+                      }
+                    }
+                  ],
+                  "status": "pass",
+                  "measured": 45
+                },
+                {
+                  "joint": "j-002",
+                  "status": "not_applicable",
+                  "reason": "fixed_joint"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "joint_sweep",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.14.0"
+            },
+            "values": {
+              "subjects": [
+                {
+                  "joint": "j-001",
+                  "side": "low",
+                  "unit": "deg",
+                  "deflection_mm": 0.05,
+                  "samples": 46,
+                  "left_out": [
+                    {
+                      "id": "IF-001",
+                      "kind": "fit",
+                      "a": "moving",
+                      "b": "fixed",
+                      "a_region": {
+                        "min": [
+                          -15,
+                          -4.5,
+                          -4.5
+                        ],
+                        "max": [
+                          15,
+                          4.5,
+                          4.5
+                        ]
+                      }
+                    }
+                  ],
+                  "status": "pass",
+                  "measured": 45
+                },
+                {
+                  "joint": "j-002",
+                  "status": "not_applicable",
+                  "reason": "fixed_joint"
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.14.0"
+            },
+            "values": {
+              "subjects": [
+                {
+                  "joint": "j-001",
+                  "side": "low",
+                  "unit": "deg",
+                  "deflection_mm": 0.05,
+                  "samples": 46,
+                  "left_out": [
+                    {
+                      "id": "IF-001",
+                      "kind": "fit",
+                      "a": "moving",
+                      "b": "fixed",
+                      "a_region": {
+                        "min": [
+                          -15,
+                          -4.5,
+                          -4.5
+                        ],
+                        "max": [
+                          15,
+                          4.5,
+                          4.5
+                        ]
+                      }
+                    }
+                  ],
+                  "status": "pass",
+                  "measured": 45
+                },
+                {
+                  "joint": "j-002",
+                  "status": "not_applicable",
+                  "reason": "fixed_joint"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSweepRun",
+      "valid": [
+        {
+          "joint": "j-001",
+          "side": "low",
+          "unit": "deg",
+          "deflection_mm": 0.05,
+          "samples": 46,
+          "left_out": [
+            {
+              "id": "IF-001",
+              "kind": "fit",
+              "a": "moving",
+              "b": "fixed",
+              "a_region": {
+                "min": [
+                  -15,
+                  -4.5,
+                  -4.5
+                ],
+                "max": [
+                  15,
+                  4.5,
+                  4.5
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/joint",
+          "instance": {
+            "side": "low",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 46,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "joint": "j-001",
+            "side": "low",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 46,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/joint",
+          "instance": {
+            "joint": 12345,
+            "side": "low",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 46,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSweepPass",
+      "valid": [
+        {
+          "joint": "j-001",
+          "side": "low",
+          "unit": "deg",
+          "deflection_mm": 0.05,
+          "samples": 46,
+          "left_out": [
+            {
+              "id": "IF-001",
+              "kind": "fit",
+              "a": "moving",
+              "b": "fixed",
+              "a_region": {
+                "min": [
+                  -15,
+                  -4.5,
+                  -4.5
+                ],
+                "max": [
+                  15,
+                  4.5,
+                  4.5
+                ]
+              }
+            }
+          ],
+          "status": "pass",
+          "measured": 45
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/joint",
+          "instance": {
+            "side": "low",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 46,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ],
+            "status": "pass",
+            "measured": 45
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "joint": "j-001",
+            "side": "low",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 46,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ],
+            "status": "pass",
+            "measured": 45,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/joint",
+          "instance": {
+            "joint": 12345,
+            "side": "low",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 46,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ],
+            "status": "pass",
+            "measured": 45
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSweepFail",
+      "valid": [
+        {
+          "joint": "j-001",
+          "side": "high",
+          "unit": "deg",
+          "deflection_mm": 0.05,
+          "samples": 62,
+          "left_out": [
+            {
+              "id": "IF-001",
+              "kind": "fit",
+              "a": "moving",
+              "b": "fixed",
+              "a_region": {
+                "min": [
+                  -15,
+                  -4.5,
+                  -4.5
+                ],
+                "max": [
+                  15,
+                  4.5,
+                  4.5
+                ]
+              }
+            }
+          ],
+          "status": "fail",
+          "reason": "sweep.collision",
+          "measured": 59,
+          "collision": {
+            "pose": 61,
+            "a": "moving",
+            "b": "stop-block",
+            "overlap_mm3": 2.873294
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/joint",
+          "instance": {
+            "side": "high",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 62,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ],
+            "status": "fail",
+            "reason": "sweep.collision",
+            "measured": 59,
+            "collision": {
+              "pose": 61,
+              "a": "moving",
+              "b": "stop-block",
+              "overlap_mm3": 2.873294
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "joint": "j-001",
+            "side": "high",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 62,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ],
+            "status": "fail",
+            "reason": "sweep.collision",
+            "measured": 59,
+            "collision": {
+              "pose": 61,
+              "a": "moving",
+              "b": "stop-block",
+              "overlap_mm3": 2.873294
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/joint",
+          "instance": {
+            "joint": 12345,
+            "side": "high",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 62,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ],
+            "status": "fail",
+            "reason": "sweep.collision",
+            "measured": 59,
+            "collision": {
+              "pose": 61,
+              "a": "moving",
+              "b": "stop-block",
+              "overlap_mm3": 2.873294
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSweepUnknown",
+      "valid": [
+        {
+          "joint": "j-001",
+          "side": "high",
+          "unit": "deg",
+          "deflection_mm": 0.05,
+          "samples": 130,
+          "left_out": [
+            {
+              "id": "IF-001",
+              "kind": "fit",
+              "a": "moving",
+              "b": "fixed",
+              "a_region": {
+                "min": [
+                  -15,
+                  -4.5,
+                  -4.5
+                ],
+                "max": [
+                  15,
+                  4.5,
+                  4.5
+                ]
+              }
+            }
+          ],
+          "status": "unknown",
+          "reason": "sweep.clearance_unbounded",
+          "unbounded": [
+            {
+              "a": "moving",
+              "b": "stop-block",
+              "from": 59.984375,
+              "to": 60
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/joint",
+          "instance": {
+            "side": "high",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 130,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ],
+            "status": "unknown",
+            "reason": "sweep.clearance_unbounded",
+            "unbounded": [
+              {
+                "a": "moving",
+                "b": "stop-block",
+                "from": 59.984375,
+                "to": 60
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "joint": "j-001",
+            "side": "high",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 130,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ],
+            "status": "unknown",
+            "reason": "sweep.clearance_unbounded",
+            "unbounded": [
+              {
+                "a": "moving",
+                "b": "stop-block",
+                "from": 59.984375,
+                "to": 60
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/joint",
+          "instance": {
+            "joint": 12345,
+            "side": "high",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 130,
+            "left_out": [
+              {
+                "id": "IF-001",
+                "kind": "fit",
+                "a": "moving",
+                "b": "fixed",
+                "a_region": {
+                  "min": [
+                    -15,
+                    -4.5,
+                    -4.5
+                  ],
+                  "max": [
+                    15,
+                    4.5,
+                    4.5
+                  ]
+                }
+              }
+            ],
+            "status": "unknown",
+            "reason": "sweep.clearance_unbounded",
+            "unbounded": [
+              {
+                "a": "moving",
+                "b": "stop-block",
+                "from": 59.984375,
+                "to": 60
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSweepFixed",
+      "valid": [
+        {
+          "joint": "j-002",
+          "status": "not_applicable",
+          "reason": "fixed_joint"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/joint",
+          "instance": {
+            "status": "not_applicable",
+            "reason": "fixed_joint"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "joint": "j-002",
+            "status": "not_applicable",
+            "reason": "fixed_joint",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/joint",
+          "instance": {
+            "joint": 12345,
+            "status": "not_applicable",
+            "reason": "fixed_joint"
           }
         }
       ]
