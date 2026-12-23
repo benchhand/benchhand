@@ -65,12 +65,15 @@ lock, the workspace lock and this workflow."""
 SUITE_PATHS = (
     "providers/freecad/tests/test_base_cases_freecad.py",
     "providers/freecad/tests/test_document_export_freecad.py",
+    "providers/freecad/tests/test_solver_tools_freecad.py",
+    "tests/test_solver_calculix_host.py",
     "providers/freecad/tests/freecad_stand_in.py",
     "tools/ci/install_freecad.py",
     "tools/ci/freecad_evidence.py",
     WORKFLOW,
 )
-"""The suite the workflow runs: the base cases, the document export and read-back case, and the steps around them."""
+"""The suite the workflow runs: the base cases, the document export and read-back case, the gmsh and CalculiX of the
+bundle, and the steps around them."""
 REQUIRED_STEPS = ("install", "tests")
 """The steps a leg has to give, each ``success``: the pinned archive's install, and the tests run on it."""
 BASE_CASES = "test_base_cases_freecad"

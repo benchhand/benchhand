@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import stat
 import sys
 import textwrap
@@ -55,22 +56,38 @@ def put_tools(folder: Path, *, gmsh: str = GMSH_VERSION_OUTPUT, ccx: str = CCX_V
     stand_in(folder, "ccx", printing(ccx))
 
 
+def put_install(
+    root: Path, version: str = "1.1.4", *, gmsh: str = "4.15.0\n", ccx: str = "\n  This is Version 2.23\n"
+) -> Path:
+    """A managed FreeCAD install under ``root``, laid out as FreeCAD's AppImage is: ``freecadcmd``, ``gmsh`` and
+    ``ccx`` in ``usr/bin``, a ``usr/lib`` folder and the ``install.json`` that names the command. Returns its
+    ``usr/bin``."""
+    folder = root / version
+    bin_folder = folder / "usr" / "bin"
+    stand_in(bin_folder, "freecadcmd", printing(f"FreeCAD {version}\n"))
+    put_tools(bin_folder, gmsh=gmsh, ccx=ccx)
+    (folder / "usr" / "lib").mkdir()
+    record = {"version": version, "freecadcmd": "usr/bin/freecadcmd"}
+    (folder / "install.json").write_text(json.dumps(record), encoding="utf-8")
+    return bin_folder
+
+
 def environment(path: Path, root: Path) -> dict[str, str]:
-    """The environment of a lookup: ``path`` as the whole of PATH, ``root`` as the managed folder."""
-    return {"PATH": str(path), "BENCHHAND_SOLVER_ROOT": str(root)}
+    """The environment of a lookup: ``path`` as the whole of PATH, ``root`` as the folder of FreeCAD installs."""
+    return {"PATH": str(path), "BENCHHAND_FREECAD_ROOT": str(root)}
 
 
 @pytest.fixture
 def folders(tmp_path: Path) -> tuple[Path, Path, Path]:
-    """A PATH folder, an empty managed folder and a working folder."""
-    path, root, work = tmp_path / "bin", tmp_path / "managed", tmp_path / "work"
+    """A PATH folder, an empty folder of FreeCAD installs and a working folder."""
+    path, root, work = tmp_path / "bin", tmp_path / "freecad", tmp_path / "work"
     for folder in (path, root, work):
         folder.mkdir()
     return path, root, work
 
 
 def provider_kit(tmp_path: Path, path: Path, root: Path) -> Kit:
-    """A kit that starts the provider with ``path`` as its PATH and ``root`` as its managed folder."""
+    """A kit that starts the provider with ``path`` as its PATH and ``root`` as its folder of FreeCAD installs."""
     scratch = tmp_path / "kit"
     scratch.mkdir()
     env = {**provider_environment([]), **environment(path, root), "HOME": str(tmp_path)}

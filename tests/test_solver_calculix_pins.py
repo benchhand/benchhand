@@ -2,11 +2,12 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The core's download pins and the solver-calculix provider's accepted tools say the same thing.
+"""The core's tools for setup and the solver-calculix provider's accepted tools say the same thing.
 
-``benchhand setup`` (``benchhand_core.env.solvers``) downloads the version that the provider's lookup accepts
-(``providers/solver-calculix/.../catalogue.py``), and both name the same licence and source in what they tell the
-user. The provider has its own environment, so its catalogue is read from its file, not installed.
+``benchhand setup`` (``benchhand_core.env.solvers``) credits the versions that the provider's lookup accepts
+(``providers/solver-calculix/.../catalogue.py``), asks each tool for its version the same way, finds the FreeCAD
+installs in the same folder, and both name the same licence and source in what they tell the user. The provider has its
+own environment, so its catalogue is read from its file, not installed.
 """
 
 from __future__ import annotations
@@ -16,7 +17,9 @@ import re
 import sys
 from pathlib import Path
 
-from benchhand_core.env.solvers import _VERSION_READS, ROOT_VARIABLE, SolverHost, load_pins
+import pytest
+from benchhand_core.env.solvers import _VERSION_READS, TOOLS
+from benchhand_core.freecad.host import ROOT_VARIABLE, Host
 
 CATALOGUE = (
     Path(__file__).resolve().parents[1]
@@ -37,45 +40,44 @@ def _catalogue():  # noqa: ANN202
     return module
 
 
-def test_each_pinned_download_is_the_one_version_the_provider_accepts_with_the_same_licence_and_source() -> (
+def test_each_tool_of_setup_is_one_the_provider_accepts_at_the_same_versions_with_the_same_licence_and_source() -> (
     None
 ):
     accepted = {tool.name: tool for tool in _catalogue().TOOLS}
-    pinned = {pin.name: pin for pin in load_pins()}
-    assert sorted(pinned) == sorted(accepted)
-    for name, pin in pinned.items():
-        tool = accepted[name]
-        assert (pin.title, (pin.version,), pin.licence, pin.source) == (
-            tool.title,
-            tool.versions,
-            tool.licence,
-            tool.source,
+    assert sorted(tool.name for tool in TOOLS) == sorted(accepted)
+    for tool in TOOLS:
+        other = accepted[tool.name]
+        assert (tool.title, tool.versions, tool.licence, tool.source) == (
+            other.title,
+            other.versions,
+            other.licence,
+            other.source,
         )
 
 
 def test_setup_and_the_provider_ask_each_tool_for_its_version_the_same_way() -> None:
     for tool in _catalogue().TOOLS:
-        args, pattern = _VERSION_READS[tool.name]
-        assert args == tool.version_args
+        args, pattern, exit_codes = _VERSION_READS[tool.name]
+        assert (args, exit_codes) == (tool.version_args, tool.version_exit_codes)
         assert (pattern.pattern, pattern.flags) == (tool.version_pattern.pattern, tool.version_pattern.flags)
         assert isinstance(pattern, re.Pattern)
 
 
-def test_setup_and_the_provider_name_one_managed_folder_for_each_override(tmp_path: Path) -> None:
-    """A link, an absolute override, a relative override and none: the folder setup fills is the one the provider
+def test_setup_and_the_provider_name_one_folder_of_freecad_installs_for_each_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An absolute override, a relative one and none: the folder whose installs setup reads is the one the provider
     reads, whichever working folder each runs in."""
     catalogue = _catalogue()
-    real = tmp_path / "real"
-    real.mkdir()
-    (tmp_path / "link").symlink_to(real)
+    monkeypatch.chdir(tmp_path)
+    assert catalogue.FREECAD_ROOT_VARIABLE == ROOT_VARIABLE
     data = tmp_path / "data"
-    assert catalogue.ROOT_VARIABLE == ROOT_VARIABLE
-    for environ in (
-        {},
-        {ROOT_VARIABLE: str(real)},
-        {ROOT_VARIABLE: str(tmp_path / "link")},
-        {ROOT_VARIABLE: "relative/managed"},
-        {ROOT_VARIABLE: ""},
-    ):
-        host = SolverHost("linux", "x86_64", environ, data)
-        assert host.managed_root == catalogue.managed_root(environ, data), environ
+    for environ in ({}, {ROOT_VARIABLE: str(tmp_path / "abs")}, {ROOT_VARIABLE: "relative/installs"}):
+        host = Host("linux", "x86_64", tmp_path, environ, data)
+        assert host.managed_root == catalogue.freecad_root(environ, data), environ
+
+
+def test_the_install_record_is_the_file_the_core_writes() -> None:
+    from benchhand_core.freecad.lookup import INSTALL_RECORD  # noqa: PLC0415
+
+    assert _catalogue().INSTALL_RECORD == INSTALL_RECORD

@@ -549,7 +549,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard-pr takes two arguments: task test-shard-pr -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not solver_binaries and not gate_run and not m1_gate and not verapdf and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
+        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not verapdf and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
 
   # Fail unless the SPLITS shards of `test-shard` together collect exactly the tests `test` collects: every test
   # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
@@ -673,14 +673,6 @@ tasks:
     desc: The solver-calculix provider's tests, in its own uv project.
     cmds:
       - uv run --project providers/solver-calculix --locked pytest providers/solver-calculix/tests -n 4
-
-  # The real gmsh and CalculiX programs of the pinned archives (packages/benchhand-core/tests/env/test_solver_binaries.py):
-  # each archive is downloaded from upstream, its member extracted, and on Linux x86_64 started and asked its version.
-  # It uses the network and about 40 MB, so `check` and the pull request jobs leave it out.
-  solver-binaries:
-    desc: The pinned gmsh and CalculiX archives from upstream, and the real programs in them.
-    cmds:
-      - uv run pytest -m solver_binaries --timeout=600 packages/benchhand-core/tests/env/test_solver_binaries.py
 
   # The FreeCAD provider's lock (spec 015, FR-046; providers/freecad/README.md): `uv lock` providers/freecad/lock/,
   # export

@@ -13,7 +13,7 @@ from typing import Any
 from benchhand_provider.conformance import load_manifest, run_conformance
 from benchhand_provider.conformance.cases import Kit
 from benchhand_solver_calculix.notice import NOTICE
-from conftest import COMMAND, MANIFEST, provider_kit, put_tools
+from conftest import COMMAND, MANIFEST, provider_kit, put_install, put_tools
 from lock import LOCK, exported_lock
 
 Folders = tuple[Path, Path, Path]
@@ -83,6 +83,21 @@ def test_probe_with_both_stand_ins_on_path_is_unknown_because_the_versions_are_s
     assert output["missing"] == {}
 
 
+def test_probe_with_a_freecad_install_reports_its_tools_and_where_they_came_from(
+    tmp_path: Path, folders: Folders
+) -> None:
+    path, root, _ = folders
+    bin_folder = put_install(root)
+    output = _cli(provider_kit(tmp_path, path, root), "probe")["output"]
+    assert {
+        name: (tool["reportedVersion"], tool["place"], tool["path"]) for name, tool in output["tools"].items()
+    } == {
+        "gmsh": ("4.15.0", "freecad", str(bin_folder / "gmsh")),
+        "ccx": ("2.23", "freecad", str(bin_folder / "ccx")),
+    }
+    assert output["missing"] == {}
+
+
 def test_probe_names_the_tool_at_an_unlisted_version_and_is_unknown_with_no_key(
     tmp_path: Path, folders: Folders
 ) -> None:
@@ -91,13 +106,13 @@ def test_probe_names_the_tool_at_an_unlisted_version_and_is_unknown_with_no_key(
     result = _cli(provider_kit(tmp_path, path, root), "probe")
     assert result["coverage"] == {
         "status": "unknown",
-        "reason": "fea.solver_missing: the CalculiX on PATH is version 2.21, and the provider accepts 2.24",
+        "reason": "fea.solver_missing: the CalculiX on PATH is version 2.21, and the provider accepts 2.24, 2.23",
     }
     assert "environmentKey" not in result["output"]
     assert result["output"]["missing"] == {
         "ccx": {
             "code": "fea.solver_missing",
-            "reason": "the CalculiX on PATH is version 2.21, and the provider accepts 2.24",
+            "reason": "the CalculiX on PATH is version 2.21, and the provider accepts 2.24, 2.23",
         }
     }
 
@@ -120,7 +135,7 @@ def test_solve_with_no_solver_present_is_unknown_with_fea_solver_missing_and_no_
     result = _solve(provider_kit(tmp_path, path, root))
     assert result["artifacts"] == []
     assert result["coverage"]["status"] == "unknown"
-    assert result["coverage"]["reason"].startswith("fea.solver_missing: no gmsh (gmsh) in the managed folder")
+    assert result["coverage"]["reason"].startswith("fea.solver_missing: no gmsh (gmsh) in a FreeCAD install")
 
 
 def test_solve_with_both_solvers_present_is_still_unknown_because_the_solve_is_not_built(

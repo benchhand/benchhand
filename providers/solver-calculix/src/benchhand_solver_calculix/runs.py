@@ -103,9 +103,16 @@ def single_thread_environment(environ: Mapping[str, str]) -> dict[str, str]:
     return {**environ, **SINGLE_THREAD}
 
 
-def tool_environment(environ: Mapping[str, str]) -> dict[str, str]:
-    """What a tool gets of ``environ``: ``PASSED_VARIABLES`` and nothing else, with the thread counts fixed to one."""
-    return single_thread_environment({name: environ[name] for name in PASSED_VARIABLES if name in environ})
+def tool_environment(environ: Mapping[str, str], libraries: Path | None = None) -> dict[str, str]:
+    """What a tool gets of ``environ``: ``PASSED_VARIABLES`` and nothing else, with the thread counts fixed to one.
+    A tool of a FreeCAD install gets that install's ``lib`` folder first in ``LD_LIBRARY_PATH``, so the libraries
+    that ship with it are the ones it loads, ahead of any the host has."""
+    passed = {name: environ[name] for name in PASSED_VARIABLES if name in environ}
+    if libraries is not None:
+        passed["LD_LIBRARY_PATH"] = os.pathsep.join(
+            [str(libraries), *filter(None, [passed.get("LD_LIBRARY_PATH")])]
+        )
+    return single_thread_environment(passed)
 
 
 def run_tool(

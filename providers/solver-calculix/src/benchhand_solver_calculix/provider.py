@@ -7,7 +7,7 @@ Static analysis; M3.14).
 
 What this provider does so far:
 
-- It finds gmsh and ccx, in the managed folder that ``benchhand setup`` fills or on ``PATH``, and accepts only the
+- It finds gmsh and ccx, in the pinned FreeCAD install that ``benchhand setup`` manages or on ``PATH``, and accepts only the
   versions of ``catalogue`` (``locate``). It keys its environment over both binaries' bytes and versions (``key``).
 - Its ``probe`` entry reports both versions, the environment key and the GPL notice. It is never ``pass`` yet: a
   version is what a program prints about itself, and nothing has asked either tool to mesh or solve. With both tools

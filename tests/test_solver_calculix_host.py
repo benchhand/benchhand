@@ -8,7 +8,8 @@ The provider's own suite starts the already-installed provider under the conform
 manifest's lock. Here the host does what it does for a user: it reads ``providers/solver-calculix/benchhand-provider.toml``
 and its lock as shipped, builds the environment with the real ``uv`` (the provider and benchhand's two packages it needs
 from wheels built from this checkout, the rest from the lock's hashed pins), starts ``python -m benchhand_solver_calculix``
-from it and calls its ``probe`` entry. Stand-in ``gmsh`` and ``ccx`` programs on PATH are the only fakes.
+from it and calls its ``probe`` entry. Stand-in ``gmsh`` and ``ccx`` programs on PATH are the only fakes, except in the last test, which has none: it runs
+the real tools of a real FreeCAD install.
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ from pathlib import Path
 
 import pytest
 from benchhand_core.config import ConfigPaths, load_config
+from benchhand_core.freecad.host import Host
+from benchhand_core.freecad.lookup import managed_installs
 from benchhand_core.middleware.step import CallContext, Surface, ToolReport
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
@@ -72,15 +75,9 @@ def _report(host: ProviderHost) -> ToolReport:
     return ToolReport(context)
 
 
-def test_the_host_starts_the_provider_from_its_shipped_manifest_and_lock_and_probe_answers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    _stand_in(tools, "gmsh", "5.0.0\n")
-    _stand_in(tools, "ccx", "\n  This is Version 2.24\n")
-    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("BENCHHAND_SOLVER_ROOT", str(tmp_path / "managed"))
+def _probe(tmp_path: Path) -> dict[str, object]:
+    """``probe`` of the provider, started by the real host from its shipped manifest and lock: its coverage reason and
+    its ``output``."""
     host = _host(tmp_path)
     out_dir = tmp_path / "out"
     out_dir.mkdir()
@@ -99,10 +96,45 @@ def test_the_host_starts_the_provider_from_its_shipped_manifest_and_lock_and_pro
         host.close()
     assert outcome.failure is None, outcome.failure
     assert outcome.coverage == "unknown"
-    assert (outcome.reason or "").startswith("fea.solver_unverified")
     assert outcome.result is not None
-    tools_seen = outcome.result["output"]["tools"]
+    return {"reason": outcome.reason or "", "output": outcome.result["output"]}
+
+
+def test_the_host_starts_the_provider_from_its_shipped_manifest_and_lock_and_probe_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    _stand_in(tools, "gmsh", "5.0.0\n")
+    _stand_in(tools, "ccx", "\n  This is Version 2.24\n")
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("BENCHHAND_FREECAD_ROOT", str(tmp_path / "freecad"))
+    probed = _probe(tmp_path)
+    assert str(probed["reason"]).startswith("fea.solver_unverified")
+    tools_seen = probed["output"]["tools"]  # type: ignore[index]
     assert {name: tool["reportedVersion"] for name, tool in tools_seen.items()} == {
         "gmsh": "5.0.0",
         "ccx": "2.24",
     }
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(
+    not list(managed_installs(Host.current())),
+    reason="needs a managed FreeCAD install, which has gmsh and ccx",
+)
+def test_the_host_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_of_the_managed_freecad(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FreeCAD 1.1.4's own gmsh 4.15.0 and ccx 2.23: whatever PATH holds, the provider takes them first, from beside
+    the install's ``freecadcmd`` and starts them with its libraries. ``freecad-qualification.yml`` runs it on each
+    platform, after it installs FreeCAD to the managed folder (the ``wheel`` mark keeps it out of the pull request)."""
+    managed = Host.current().managed_root
+    monkeypatch.setenv("BENCHHAND_FREECAD_ROOT", str(managed))
+    output = _probe(tmp_path)["output"]
+    seen = output["tools"]  # type: ignore[index]
+    assert {name: (tool["reportedVersion"], tool["place"]) for name, tool in seen.items()} == {
+        "gmsh": ("4.15.0", "freecad"),
+        "ccx": ("2.23", "freecad"),
+    }
+    assert all(Path(tool["path"]).is_relative_to(managed) for tool in seen.values())
