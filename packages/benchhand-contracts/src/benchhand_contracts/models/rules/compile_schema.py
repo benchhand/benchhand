@@ -21,7 +21,7 @@ class RulesCompileInput(ContractModel):
     )
     root: Annotated[str, Field(min_length=1)]
     """
-    The directory that holds the rule lists: a policy provider's package, benchhand's own flow/, or a project's design/rules/
+    The directory that holds the rule lists: a policy provider's package, benchhand's own flow/, or a project's rules/
     """
 
 

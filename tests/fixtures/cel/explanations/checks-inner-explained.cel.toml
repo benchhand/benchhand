@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+name = 'checks'
+
+[rule]
+
+[[rule.match]]
+condition = 'iteration == "inner"'
+output = '["intake", "scope"]'
+explanation = '"the inner loop runs intake and scope"'
+
+[[rule.match]]
+output = '[]'
+explanation = '"iteration " + iteration + " runs nothing"'

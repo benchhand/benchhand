@@ -59,12 +59,12 @@ func dispatchBundle(t *testing.T) ([]byte, Expected) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := readFile(t, filepath.Join(staleFixtures, "dispatch.celpolicy"))
-	compiled, err := policy.Compile(built, dispatchScope, "dispatch.celpolicy", "dispatch.celpolicy", source, contracts.RuleListKindDispatch)
+	source := readFile(t, filepath.Join(staleFixtures, "dispatch.cel.toml"))
+	compiled, err := policy.Compile(built, dispatchScope, "dispatch.cel.toml", "dispatch.cel.toml", source, contracts.RuleListKindDispatch)
 	if err != nil {
 		t.Fatal(err)
 	}
-	list := List{File: "dispatch.celpolicy", Scope: dispatchScope, Kind: contracts.RuleListKindDispatch, Source: source}
+	list := List{File: "dispatch.cel.toml", Scope: dispatchScope, Kind: contracts.RuleListKindDispatch, Source: source}
 	data, err := Build(compiled, verified.Digest, tool, list)
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestVerifyJudgesEachFailureWithItsOwnCode(t *testing.T) {
 			code:   "cel.bundle.malformed",
 		},
 		"another list path": {
-			change: func(b map[string]any) { b["rule_list"].(map[string]any)["file"] = "other.celpolicy" },
+			change: func(b map[string]any) { b["rule_list"].(map[string]any)["file"] = "other.cel.toml" },
 			code:   "cel.bundle.wrong_list",
 		},
 		"another kind": {
@@ -209,7 +209,7 @@ func TestVerifyGivesTheFirstFaultOfSeveral(t *testing.T) {
 	staleSource := func(b map[string]any) { b["rule_list"].(map[string]any)["source_sha256"] = strings.Repeat("1", 64) }
 	staleProfile := func(b map[string]any) { b["profile_sha256"] = strings.Repeat("2", 64) }
 	staleChecker := func(b map[string]any) { b["checker"].(map[string]any)["cel_go"] = "v0.1.0" }
-	otherList := func(b map[string]any) { b["rule_list"].(map[string]any)["file"] = "other.celpolicy" }
+	otherList := func(b map[string]any) { b["rule_list"].(map[string]any)["file"] = "other.cel.toml" }
 	unknownField := func(b map[string]any) { b["extra"] = 1 }
 	noExplanation := func(b map[string]any) { delete(b, "explanation") }
 	cases := []struct {
@@ -532,7 +532,7 @@ func TestPublishRefusesAPathOutsideTheRootAndALinkOutOfIt(t *testing.T) {
 // A bundle never replaces a source or another kind of file, or anything that isn't a regular file.
 func TestPublishNeverReplacesTheSourceAnotherKindOfFileOrAFolder(t *testing.T) {
 	root := t.TempDir()
-	source := filepath.Join(root, "x.celpolicy")
+	source := filepath.Join(root, "x.cel.toml")
 	if err := os.WriteFile(source, []byte("source"), 0o600); err != nil {
 		t.Fatal(err)
 	}

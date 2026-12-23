@@ -50,7 +50,7 @@ from pydantic import ValidationError
 
 from benchhand_core.cel.bundle import (
     PATH_OUTSIDE_ROOT,
-    PROJECT_BUNDLES,
+    PROJECT_LISTS,
     CompileRefused,
     Origin,
     RuleListSource,
@@ -347,14 +347,12 @@ def profile_files(scope: str) -> tuple[Path, ...]:
 
 
 def _bundle_name(source: RuleListSource) -> str:
-    return (
-        f"{PROJECT_BUNDLES}/{source.bundle_file}" if source.origin is Origin.project else source.bundle_file
-    )
+    return f"{PROJECT_LISTS}/{source.bundle_file}" if source.origin is Origin.project else source.bundle_file
 
 
 def _destination(source: RuleListSource) -> Path:
     """The folder the bundle goes into, made inside the project's folder when it is missing."""
-    relative = PROJECT_BUNDLES if source.origin is Origin.project else "."
+    relative = PROJECT_LISTS if source.origin is Origin.project else "."
     try:
         root = inside(source.root, relative)
     except PathOutsideRootError:

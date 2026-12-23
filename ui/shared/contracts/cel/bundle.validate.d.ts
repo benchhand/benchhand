@@ -5,6 +5,7 @@ import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
 export declare const validateBundleChecker: ValidateFunction;
+export declare const validateRuleListPath: ValidateFunction;
 export declare const validateCompiledRuleList: ValidateFunction;
 export declare const validateRuleListKind: ValidateFunction;
 export declare const validateOutputType: ValidateFunction;

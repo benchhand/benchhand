@@ -58,7 +58,8 @@ func compileList(verified *profile.Verified, built *cel.Env, found *list, path s
 	}
 	place := func(refusal lint.Refusal) contracts.Finding {
 		finding := checkFinding(refusal.Code, scope, refusal.Message())
-		line, column := int64(refusal.Line), int64(refusal.Column)
+		at, in := compiled.At(refusal.Line, refusal.Column)
+		line, column := int64(at), int64(in)
 		finding.HostPath, finding.Line, finding.Column = &path, &line, &column
 		return finding
 	}

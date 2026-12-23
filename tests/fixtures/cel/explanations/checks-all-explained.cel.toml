@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+name = 'checks'
+
+[rule]
+
+[[rule.match]]
+condition = 'iteration == "1"'
+output = '["intake", "scope"]'
+explanation = '"the first iteration runs intake and scope"'
+
+[[rule.match]]
+output = '[]'
+explanation = '"later iterations run nothing"'

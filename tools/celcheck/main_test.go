@@ -151,8 +151,8 @@ func mustRead(t *testing.T, path string) []byte {
 func TestCompileAndVerifyRefuseABadProfileBeforeAnythingElse(t *testing.T) {
 	path := scopeCopy(t, unchanged, func(set []byte) []byte { return append(append([]byte{}, set...), 0x78, 0x01) })
 	for _, args := range [][]string{
-		{"compile", "--scope", path, "--kind", "dispatch", "list.celpolicy"},
-		{"verify", "--scope", path, "list.celpolicy"},
+		{"compile", "--scope", path, "--kind", "dispatch", "list.cel.toml"},
+		{"verify", "--scope", path, "list.cel.toml"},
 	} {
 		code, stdout, _ := runTool(args...)
 		if code != 1 || findingLines(t, stdout)[0].Code != "cel.descriptor_set.mismatch" {
@@ -164,7 +164,7 @@ func TestCompileAndVerifyRefuseABadProfileBeforeAnythingElse(t *testing.T) {
 const (
 	refusalFixtures  = "../../tests/fixtures/cel/policy-refusals"
 	explanationCases = "../../tests/fixtures/cel/explanations"
-	yamlRefusals     = "../../tests/fixtures/cel/yaml-refusals"
+	tomlRefusals     = "../../tests/fixtures/cel/toml-refusals"
 )
 
 type fixtureCase struct {
@@ -195,7 +195,7 @@ func TestCompileExitsOneForEachRefusalFixtureWithItsCodeFileLineAndColumn(t *tes
 	for _, c := range fixtureCases(t, refusalFixtures) {
 		t.Run(c.File, func(t *testing.T) {
 			scope := filepath.Join(celPackageData, "rule_list."+c.Kind+".profile.json")
-			list := filepath.Join(refusalFixtures, c.File+".celpolicy")
+			list := filepath.Join(refusalFixtures, c.File+".cel.toml")
 			code, stdout, stderr := runTool("compile", "--scope", scope, "--kind", c.Kind, list)
 			if code != 1 || stderr != "" {
 				t.Fatalf("exit %d, stderr %q; want exit 1", code, stderr)
@@ -208,23 +208,19 @@ func TestCompileExitsOneForEachRefusalFixtureWithItsCodeFileLineAndColumn(t *tes
 	}
 }
 
-// A list that isn't YAML exits 1 with one finding at the parser's line, or at no line when it names none, and
-// never a column.
-func TestCompileExitsOneForAListThatIsNotYAMLAtTheParsersLineOnly(t *testing.T) {
-	for _, c := range fixtureCases(t, yamlRefusals) {
+// A list that isn't TOML exits 1 with one finding at the parser's line and column.
+func TestCompileExitsOneForAListThatIsNotTOMLAtTheParsersPlace(t *testing.T) {
+	for _, c := range fixtureCases(t, tomlRefusals) {
 		t.Run(c.File, func(t *testing.T) {
 			scope := filepath.Join(celPackageData, "rule_list."+c.Kind+".profile.json")
-			list := filepath.Join(yamlRefusals, c.File+".celpolicy")
+			list := filepath.Join(tomlRefusals, c.File+".cel.toml")
 			code, stdout, stderr := runTool("compile", "--scope", scope, "--kind", c.Kind, list)
 			if code != 1 || stderr != "" {
 				t.Fatalf("exit %d, stderr %q; want exit 1", code, stderr)
 			}
 			findings := findingLines(t, stdout)
-			if len(findings) != 1 || !namesFile(findings[0], c.Code, list) || findings[0].Column != nil {
-				t.Fatalf("findings %s; want one %s at %s with no column", stdout, c.Code, list)
-			}
-			if line := findings[0].Line; (c.Line == 0) != (line == nil) || (line != nil && int(*line) != c.Line) {
-				t.Fatalf("line %v, want %d (0 for none)", line, c.Line)
+			if len(findings) != 1 || !namesFile(findings[0], c.Code, list) || !atPosition(findings[0], c.Line, c.Column) {
+				t.Fatalf("findings %s; want one %s at %s:%d:%d", stdout, c.Code, list, c.Line, c.Column)
 			}
 		})
 	}
@@ -241,7 +237,7 @@ func atPosition(finding contracts.Finding, line, column int) bool {
 // A list with some explanations is refused with its code and one finding per unexplained choice.
 func TestCompileExitsOneForAListWithSomeExplanations(t *testing.T) {
 	scope := filepath.Join(celPackageData, "rule_list.dispatch.profile.json")
-	list := filepath.Join(explanationCases, "dispatch-final-explained.celpolicy")
+	list := filepath.Join(explanationCases, "dispatch-final-explained.cel.toml")
 	code, stdout, _ := runTool("compile", "--scope", scope, "--kind", "dispatch", list)
 	findings := findingLines(t, stdout)
 	if code != 1 || len(findings) != 2 || findings[0].Code != "cel.policy.explanation" || findings[1].Code != "cel.policy.explanation" {
@@ -252,11 +248,11 @@ func TestCompileExitsOneForAListWithSomeExplanations(t *testing.T) {
 // A kind other than the scope's slot, and a list that can't be read, are the caller's errors: exit 2.
 func TestCompileWithTheWrongKindOrAMissingListIsAnInfrastructureError(t *testing.T) {
 	scope := filepath.Join(celPackageData, "rule_list.dispatch.profile.json")
-	list := filepath.Join(explanationCases, "dispatch-all-explained.celpolicy")
+	list := filepath.Join(explanationCases, "dispatch-all-explained.cel.toml")
 	for _, args := range [][]string{
 		{"compile", "--scope", scope, "--kind", "fidelity", list},
 		{"compile", "--scope", scope, list},
-		{"compile", "--scope", scope, "--kind", "dispatch", filepath.Join(t.TempDir(), "absent.celpolicy")},
+		{"compile", "--scope", scope, "--kind", "dispatch", filepath.Join(t.TempDir(), "absent.cel.toml")},
 	} {
 		if code, stdout, _ := runTool(args...); code != 2 || stdout != "" {
 			t.Errorf("%v: exit %d, stdout %q; want exit 2 and no stdout", args, code, stdout)
