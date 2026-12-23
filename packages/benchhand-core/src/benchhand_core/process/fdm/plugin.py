@@ -6,7 +6,8 @@
 
 It expects the six checks of the machine, the material, the measured bounds and the sampled wall, plans a 3MF and an
 STL per part, asks the core for the part's bounds, wall thickness and mass, and gives BOM columns and a report
-section. ``fdm.print_readback`` joins it in M3.20. ``print/hints.json`` belongs to the build, which asks
+section. ``fdm.print_readback`` (:mod:`benchhand_core.process.fdm.readback`, M3.20a) joins its expected checks in
+M3.20, once a build makes the print files. ``print/hints.json`` belongs to the build, which asks
 :meth:`FdmPlugin.hints_row` for each FDM part's row (C-43)."""
 
 from __future__ import annotations

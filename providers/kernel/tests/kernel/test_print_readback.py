@@ -22,6 +22,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts.models.project.part_schema import PartFile
+from benchhand_contracts.models.provider.protocol_schema import KernelExportOutput
+from benchhand_core.process.fdm import FdmPlugin
+from benchhand_core.process.fdm import readback as fdm_readback
+from benchhand_core.process.plugin import Part
+from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
+from benchhand_core.providers.manifests import load_manifest
 from benchhand_kernel import export, mesh, print_readback, rotation, step, threemf
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Pnt
@@ -34,14 +41,16 @@ PN = "TST-0001"
 TURNED = {"axis": [1, 0, 0], "deg": 90}
 TURNED_TRANSFORM = "1.000000 0.000000 0.000000 0.000000 0.000000 1.000000 0.000000 -1.000000 0.000000 0.000000 0.000000 0.000000"
 SIZE = (10.0, 20.0, 30.0)
+MANIFEST = Path(__file__).resolve().parents[2] / "manifests" / "kernel-build123d.toml"
 
 
 def box() -> Any:
     return BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), *SIZE).Shape()
 
 
-def export_box(base: Path, part: dict[str, Any]) -> dict[str, Any]:
-    """The result of exporting the box as ``part`` declares it, through the provider."""
+def prepared(base: Path, part: dict[str, Any]) -> dict[str, Any]:
+    """The ``kernel/export`` input of the box as ``part`` declares it, its STEP in a snapshot under ``base``, its
+    files under ``base/out/exports``."""
     project, snapshot, out = base / "project", base / "snapshot", base / "out"
     for folder in (project, snapshot, base / "tmp", out / "exports"):
         folder.mkdir(parents=True)
@@ -62,8 +71,14 @@ def export_box(base: Path, part: dict[str, Any]) -> dict[str, Any]:
             {"pn": PN, "format": fmt, "path": str(out / "exports" / f"{PN}.{fmt}")} for fmt in ("stl", "3mf")
         ],
     }
-    with provider(project, base / "tmp") as host:
-        return host.export(out, request).result
+    return request
+
+
+def export_box(base: Path, part: dict[str, Any]) -> dict[str, Any]:
+    """The result of exporting the box as ``part`` declares it, through the provider."""
+    request = prepared(base, part)
+    with provider(base / "project", base / "tmp") as host:
+        return host.export(base / "out", request).result
 
 
 @pytest.fixture(scope="module")
@@ -237,3 +252,50 @@ def test_without_lib3mf_the_readback_is_unknown_with_oracle_missing_and_never_a_
         "failures": [],
         "reason": "readback.oracle_missing",
     }
+
+
+def test_a_hinted_fdm_part_exports_through_the_real_host_and_its_print_readback_passes(
+    tmp_path: Path,
+) -> None:
+    """M3.6's hinted orientation becomes the export's rotation; the real host starts the provider from its shipped
+    manifest, checks the files it lists as it copies them, and the readback the provider sends back makes
+    ``fdm.print_readback`` pass."""
+    hinted = Part(
+        PN,
+        PartFile.model_validate(
+            {
+                "title": "Box",
+                "supply": "make",
+                "material": "petg",
+                "process": "fdm",
+                "hints": {"fdm": {"orientation": TURNED}},
+            }
+        ),
+    )
+    rotations = [
+        fdm_readback.export_rotation(each.arguments["orientation"])
+        for each in FdmPlugin().outputs(hinted, None, None, {})
+    ]
+    assert rotations == [{"axis": [1.0, 0.0, 0.0], "deg": 90.0}] * 2  # the 3MF's and the STL's
+    request = prepared(tmp_path, {"pn": PN, "rotation": rotations[0]})
+    connection = start_provider(
+        load_manifest(MANIFEST), [sys.executable, "-m", "benchhand_kernel"], project_root=tmp_path / "project"
+    )
+    assert not isinstance(connection, ProviderFailure), connection
+    try:
+        params = {"projectRoot": str(tmp_path / "project"), "outDir": str(tmp_path / "out"), "input": request}
+        found = call_hook([connection], HookRequest("kernel", "export", params)).result(timeout=300)
+    finally:
+        connection.close()
+    assert found.failure is None, found.failure
+    assert found.coverage == "pass"
+    assert found.result is not None
+    output = KernelExportOutput.model_validate(found.result["output"])
+    assert sorted((each.name, each.role) for each in found.artifacts) == [
+        ("exports/TST-0001.3mf", "export-3mf"),
+        ("exports/TST-0001.stl", "export-stl"),
+    ]
+    package = next(each.data for each in found.artifacts if each.role == "export-3mf")
+    assert [each.transform for each in threemf.read(package).build] == [TURNED_TRANSFORM]
+    result = fdm_readback.print_readback(PN, output.readback)
+    assert (result.check, result.status.value, result.reason) == ("fdm.print_readback", "pass", None)

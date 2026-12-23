@@ -39,6 +39,9 @@ CODES: Mapping[str, str] = {
     "output.unplanned": "a process plugin returned an output for a role it didn't plan for that part, so the build doesn't write it and outputs_present fails",
     "process.result_unexpected": "a process plugin returned a result for a pair that isn't one of its own expected pairs for the part it ran on, so the result is dropped and credits nothing",
     "process.unsupported": "a made part's process has no plugin, so its process checks are unknown",
+    "readback.inconsistent": "a kernel's print-file readback for a part contradicts itself, such as a pass that lists a failure, a fail that lists none, or two readbacks of one part, so fdm.print_readback is unknown",
+    "readback.missing": "no print-file readback came back for a part, so fdm.print_readback has nothing to judge and is unknown",
+    "readback.oracle_missing": "the kernel host lacks lib3mf or trimesh, the libraries that read print files back, as lib3mf is missing on Linux arm64, so fdm.print_readback is unknown",
     "wall.indeterminate": "a part's wall thickness sampling is indeterminate, because a face went unsampled or fewer than 95 % of its rays hit an opposite face, so no wall limit is judged and the result is unknown until waived",
     "wall.sampled": "a part's wall thickness is only sampled, which bounds nothing between samples, so a wall check that finds no thin sample is unknown and never a pass",
 }
