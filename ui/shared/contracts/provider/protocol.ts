@@ -128,7 +128,8 @@ export type KernelInspectInput =
   | KernelJointSweepInput
   | KernelStepQueryInput
   | KernelDiffInput
-  | KernelDrawSheetInput;
+  | KernelDrawSheetInput
+  | KernelMountDistanceInput;
 /**
  * What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
  */
@@ -256,7 +257,8 @@ export type KernelInspectOutput =
   | KernelStepQueryOutput
   | KernelDiffOutput
   | KernelQueryInvalidOutput
-  | KernelDrawSheetOutput;
+  | KernelDrawSheetOutput
+  | KernelMountDistanceOutput;
 /**
  * Whether a part's sampled thickness is a measurement: sampled when every face of the part belongs to a valid closed solid and has a sample point, and at least 95 % of the rays hit an opposite face; indeterminate otherwise. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14)
  */
@@ -1727,6 +1729,44 @@ export interface KernelSheetTitle {
    */
   date: string;
 }
+/**
+ * The mount distance of a scene's fixed joints (design-v8.7 §2 Assembly operations, §14 M4.22a; O28): for each declared mount, the exact distance from the mount point to the boundary of the parent's solid and to the boundary of the child's, each placed as the request places it. The boundary is the solid's faces, so a point inside a solid isn't on it. The kernel measures and never judges: whether the point lies on both within 0.01 mm is the host's. The provider reads no project file: the occurrences and mounts are the host's, from the version's snapshot (FR-037)
+ */
+export interface KernelMountDistanceInput {
+  operation: "mount_distance";
+  /**
+   * @minItems 1
+   * @maxItems 5000
+   */
+  geometry: [PartGeometry, ...PartGeometry[]];
+  /**
+   * The scene's occurrences, placed in the world frame as an interference request has them
+   *
+   * @minItems 2
+   * @maxItems 5000
+   */
+  occurrences: [KernelInterferenceOccurrence, KernelInterferenceOccurrence, ...KernelInterferenceOccurrence[]];
+  /**
+   * The mounts to measure, one for each fixed joint that declares one, in the request's order; each joint at most once
+   *
+   * @minItems 1
+   * @maxItems 5000
+   */
+  mounts: [KernelMountPoint, ...KernelMountPoint[]];
+}
+/**
+ * One mount: the joint that declares it, the occurrences of its two sides, and its point in the frame of the parent's placement, in mm
+ */
+export interface KernelMountPoint {
+  joint: KernelSlug;
+  parent: KernelInstancePath;
+  child: KernelInstancePath;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  point: [number, number, number];
+}
 export interface KernelMeasureOutput {
   operation: "measure";
   kernel: KernelIdentity;
@@ -2222,6 +2262,7 @@ export interface KernelQueryInvalidOutput {
     | "inspect"
     | "wall_thickness"
     | "joint_sweep"
+    | "mount_distance"
     | "step_query"
     | "diff"
     | "draw_sheet";
@@ -2846,6 +2887,42 @@ export interface KernelSheetRefused {
    * @maxItems 1000
    */
   findings: [SheetFinding, ...SheetFinding[]];
+}
+/**
+ * What a `mount_distance` result carries in `values`: one measurement for each requested mount, in the request's order. A measurement is a distance and never a verdict over the record: the host reads it (design-v8.7 §2, M4.22a)
+ */
+export interface KernelMountDistanceOutput {
+  operation: "mount_distance";
+  kernel: KernelIdentity;
+  values: {
+    /**
+     * @maxItems 5000
+     */
+    mounts: KernelMountMeasure[];
+  };
+}
+/**
+ * One mount's measurement: the point in the world frame, and its distance to each side
+ */
+export interface KernelMountMeasure {
+  joint: KernelSlug;
+  /**
+   * The mount point in the world frame, mm: the request's point taken through the parent's placement
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  world_mm: [number, number, number];
+  parent: KernelMountSide;
+  child: KernelMountSide;
+}
+/**
+ * The distance from a mount point to one side's placed occurrence: the exact distance to its nearest face, 0 where the point lies on a face, and positive both for a point in the open and for one inside the solid, which no face holds
+ */
+export interface KernelMountSide {
+  occurrence: KernelInstancePath;
+  pn: KernelPartNumber;
+  distance_mm: number;
 }
 /**
  * What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one

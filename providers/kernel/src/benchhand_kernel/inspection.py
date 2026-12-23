@@ -57,6 +57,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelJointSweepInput,
     KernelMassPropsInput,
     KernelMeasureInput,
+    KernelMountDistanceInput,
     KernelPointRef,
     KernelSectionInput,
     KernelStepBounds,
@@ -69,7 +70,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import collision, measure, step, sweep
+from benchhand_kernel import collision, measure, mount, step, sweep
 
 MAX_INPUT_BYTES = 1 << 30
 """The most a provider reads of one input file, 1 GiB (FR-070)."""
@@ -416,6 +417,15 @@ def op_joint_sweep(request: KernelJointSweepInput, work: Path) -> Outcome:
         raise Refusal(QUERY_INVALID, str(failure)) from None
 
 
+def op_mount_distance(request: KernelMountDistanceInput, work: Path) -> Outcome:
+    """Each mount's exact distance to the faces of its parent and of its child (``benchhand_kernel.mount``)."""
+    parts = Parts(request.geometry, work)
+    try:
+        return Outcome(mount.mount_distances(request, parts.shape))
+    except mount.MountError as failure:
+        raise Refusal(QUERY_INVALID, str(failure)) from None
+
+
 def op_inspect(request: KernelInspectPartsInput, work: Path) -> Outcome:
     parts = Parts(request.geometry, work)
     rows, skipped = [], []
@@ -479,6 +489,7 @@ OPERATIONS: dict[type, Callable[[Any, Path], Outcome]] = {
     KernelInspectPartsInput: op_inspect,
     KernelWallThicknessInput: op_wall_thickness,
     KernelJointSweepInput: op_joint_sweep,
+    KernelMountDistanceInput: op_mount_distance,
     KernelStepQueryInput: op_step_query,
 }
 """The served operations by their input model. ``diff`` is not among them."""

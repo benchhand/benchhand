@@ -35,6 +35,8 @@ CODES: Mapping[str, str] = {
     "machine.not_found": "a machine id that a call or a project names is in neither the machine library nor the project's machines.toml",
     "material.missing": "a made part has no material sub-table for its process, so the process checks that need one are unknown",
     "measurement.missing": "a check's measurement is missing or isn't a finite number, so the check's result is unknown",
+    "mount.off_contact": "a fixed joint's mount point lies more than 0.01 mm from the boundary of its parent's solid or its child's, by the kernel's exact distance, so the mount check fails and names each part it misses",
+    "mount.unmeasured": "a fixed joint's mount point has no usable measurement, because the kernel's reply has none for the joint, names another occurrence or part, or holds a distance that isn't a finite number, so the mount check is unknown",
     "orientation.unexact": "a part's rotation isn't a whole number of quarter turns about a coordinate axis, so its extent is only an upper bound and a part that exceeds the build volume by it is unknown, or its rotation can't be applied at all",
     "output.missing": "a planned output of a build has no bytes in the build tree",
     "output.unplanned": "a process plugin returned an output for a role it didn't plan for that part, so the build doesn't write it and outputs_present fails",

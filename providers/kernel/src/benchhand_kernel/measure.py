@@ -192,6 +192,22 @@ def distance(one: Any, other: Any) -> float:
     return float(found.Value())
 
 
+def boundary_distance(shape: Any, point: Sequence[float]) -> float:
+    """The exact distance in mm from ``point`` to the nearest face of a solid of ``shape``: 0 on a face, and the
+    distance to the nearest one for a point in the open or inside a solid. It measures the faces and not the solid, so
+    no inclusion test of OCCT's can read a point inside as 0. A face that belongs to no solid, a loose face or an open
+    shell's, is no boundary of one and is never measured to. ``MeasureError`` when the shape holds no solid."""
+    from OCP.TopAbs import TopAbs_SOLID  # noqa: PLC0415
+    from OCP.TopoDS import TopoDS  # noqa: PLC0415
+
+    cast = getattr(TopoDS, "Solid_s", None) or TopoDS.Solid
+    found = _sub_shapes(shape, TopAbs_SOLID)
+    solids = [cast(found.FindKey(n)) for n in range(1, found.Extent() + 1)]
+    if not solids:
+        raise MeasureError("the shape holds no solid to measure to")
+    return distance(vertex(point), compound(_faces(compound(solids))))
+
+
 def faces_at(shape: Any, points: Sequence[Sequence[float]], tolerance_mm: float) -> list[list[int]]:
     """For each of ``points``, the B-rep indices of the faces of ``shape`` within ``tolerance_mm`` of it, in B-rep
     order. A face whose bounding box, from its surfaces and not a mesh, grown by the tolerance, leaves the point

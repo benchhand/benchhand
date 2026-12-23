@@ -27,6 +27,7 @@ union KernelInspectInput {
   KernelStepQueryInput,
   KernelDiffInput,
   KernelDrawSheetInput,
+  KernelMountDistanceInput,
 }
 
 /** The geometry of the version the host resolved (FR-037, FR-065). No inspection names a version: the provider never resolves one */
@@ -215,6 +216,33 @@ union KernelSweepFitKind {
   "contact",
 }
 
+/** The mount distance of a scene's fixed joints (design-v8.7 §2 Assembly operations, §14 M4.22a; O28): for each declared mount, the exact distance from the mount point to the boundary of the parent's solid and to the boundary of the child's, each placed as the request places it. The boundary is the solid's faces, so a point inside a solid isn't on it. The kernel measures and never judges: whether the point lies on both within 0.01 mm is the host's. The provider reads no project file: the occurrences and mounts are the host's, from the version's snapshot (FR-037) */
+model KernelMountDistanceInput {
+  operation: "mount_distance";
+  ...KernelVersionGeometry;
+
+  /** The scene's occurrences, placed in the world frame as an interference request has them */
+  @minItems(2)
+  @maxItems(5000)
+  occurrences: KernelInterferenceOccurrence[];
+
+  /** The mounts to measure, one for each fixed joint that declares one, in the request's order; each joint at most once */
+  @minItems(1)
+  @maxItems(5000)
+  mounts: KernelMountPoint[];
+}
+
+/** One mount: the joint that declares it, the occurrences of its two sides, and its point in the frame of the parent's placement, in mm */
+model KernelMountPoint {
+  joint: KernelSlug;
+  parent: KernelInstancePath;
+  child: KernelInstancePath;
+
+  @minItems(3)
+  @maxItems(3)
+  point: float64[];
+}
+
 /** A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid */
 model KernelStepQueryInput {
   operation: "step_query";
@@ -338,6 +366,7 @@ union KernelInspectOutput {
   KernelDiffOutput,
   KernelQueryInvalidOutput,
   KernelDrawSheetOutput,
+  KernelMountDistanceOutput,
 }
 
 /** Axis-aligned bounds, in mm */
@@ -650,6 +679,38 @@ model KernelSweepFixed {
   reason: "fixed_joint";
 }
 
+/** What a `mount_distance` result carries in `values`: one measurement for each requested mount, in the request's order. A measurement is a distance and never a verdict over the record: the host reads it (design-v8.7 §2, M4.22a) */
+model KernelMountDistanceOutput {
+  operation: "mount_distance";
+  kernel: KernelIdentity;
+  values: {
+    @maxItems(5000)
+    mounts: KernelMountMeasure[];
+  };
+}
+
+/** One mount's measurement: the point in the world frame, and its distance to each side */
+model KernelMountMeasure {
+  joint: KernelSlug;
+
+  /** The mount point in the world frame, mm: the request's point taken through the parent's placement */
+  @minItems(3)
+  @maxItems(3)
+  world_mm: float64[];
+
+  parent: KernelMountSide;
+  child: KernelMountSide;
+}
+
+/** The distance from a mount point to one side's placed occurrence: the exact distance to its nearest face, 0 where the point lies on a face, and positive both for a point in the open and for one inside the solid, which no face holds */
+model KernelMountSide {
+  occurrence: KernelInstancePath;
+  pn: KernelPartNumber;
+
+  @minValue(0)
+  distance_mm: float64;
+}
+
 model KernelStepQueryOutput {
   operation: "step_query";
   kernel: KernelIdentity;
@@ -730,6 +791,7 @@ model KernelQueryInvalidOutput {
     | "inspect"
     | "wall_thickness"
     | "joint_sweep"
+    | "mount_distance"
     | "step_query"
     | "diff"
     | "draw_sheet";
@@ -1096,6 +1158,103 @@ model KernelQueryInvalidOutput {
         a: "moving",
         b: "fixed",
         a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
+      }
+    ],
+  }
+);
+
+@@example(
+  KernelMountPoint,
+  #{
+    joint: "j-007",
+    parent: "base",
+    child: "base-bushing",
+    point: #[3.935, 0.0, 21.5],
+  }
+);
+
+@@example(
+  KernelMountDistanceInput,
+  #{
+    operation: "mount_distance",
+    geometry: #[
+      #{
+        pn: "LMP-0001",
+        step: #{
+          path: "/work/lamp/.benchhand/objects/9f/9f86.step",
+          sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+        glb: #{
+          path: "/work/lamp/.benchhand/objects/fd/fd61.glb",
+          sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+        },
+        source: "reused",
+      },
+      #{
+        pn: "LMP-0008",
+        step: #{
+          path: "/work/lamp/.benchhand/objects/3a/3a7b.step",
+          sha256: "3a7bd3e2360a3d29eea436fcfd7e7c35b9d1b8a6c0f1b4a6f1e8b1a1e2f9c001",
+        },
+        glb: #{
+          path: "/work/lamp/.benchhand/objects/c4/c4d2.glb",
+          sha256: "c4d2b9a1f0e8d7c6b5a4938271605f4e3d2c1b0a99887766554433221100aabb",
+        },
+        source: "reused",
+      }
+    ],
+    occurrences: #[
+      #{
+        occurrence: "base",
+        pn: "LMP-0001",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      },
+      #{
+        occurrence: "base-bushing",
+        pn: "LMP-0008",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      }
+    ],
+    mounts: #[
+      #{
+        joint: "j-007",
+        parent: "base",
+        child: "base-bushing",
+        point: #[3.935, 0.0, 21.5],
       }
     ],
   }
@@ -1534,6 +1693,43 @@ model KernelQueryInvalidOutput {
           measured: 45.0,
         },
         #{ joint: "j-002", status: "not_applicable", reason: "fixed_joint" }
+      ],
+    },
+  }
+);
+
+@@example(
+  KernelMountSide,
+  #{ occurrence: "base", pn: "LMP-0001", distance_mm: 0.0 }
+);
+
+@@example(
+  KernelMountMeasure,
+  #{
+    joint: "j-007",
+    world_mm: #[3.935, 0.0, 21.5],
+    parent: #{ occurrence: "base", pn: "LMP-0001", distance_mm: 0.0 },
+    child: #{ occurrence: "base-bushing", pn: "LMP-0008", distance_mm: 0.0 },
+  }
+);
+
+@@example(
+  KernelMountDistanceOutput,
+  #{
+    operation: "mount_distance",
+    kernel: #{ name: "cadquery", version: "2.5.2" },
+    values: #{
+      mounts: #[
+        #{
+          joint: "j-007",
+          world_mm: #[3.935, 0.0, 21.4],
+          parent: #{ occurrence: "base", pn: "LMP-0001", distance_mm: 0.1 },
+          child: #{
+            occurrence: "base-bushing",
+            pn: "LMP-0008",
+            distance_mm: 0.1,
+          },
+        }
       ],
     },
   }

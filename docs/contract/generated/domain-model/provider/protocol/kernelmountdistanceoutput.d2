@@ -1,0 +1,54 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelMountDistanceOutput": {
+  class: aggregate
+  label: "KernelMountDistanceOutput"
+  "provider_protocol__KernelMountDistanceOutput": {
+    class: owned
+    label: "KernelMountDistanceOutput  «type»"
+    shape: sql_table
+    "operation": "const mount_distance" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelMountDistanceOutput__values": {
+    class: owned
+    label: "KernelMountDistanceOutput.values  «type»"
+    shape: sql_table
+    "mounts": "KernelMountMeasure[0..5000]" { constraint: "req" }
+  }
+  "provider_protocol__KernelMountMeasure": {
+    class: owned
+    label: "KernelMountMeasure  «type»"
+    shape: sql_table
+    "joint": "KernelSlug" { constraint: "req" }
+    "world_mm": "number[3]" { constraint: "req" }
+    "parent": "KernelMountSide" { constraint: "req" }
+    "child": "KernelMountSide" { constraint: "req" }
+  }
+  "provider_protocol__KernelMountSide": {
+    class: owned
+    label: "KernelMountSide  «type»"
+    shape: sql_table
+    "occurrence": "KernelInstancePath" { constraint: "req" }
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "distance_mm": "number" { constraint: "req" }
+  }
+}
+"stub__provider_protocol__KernelIdentity": {
+  class: stub
+  label: "KernelIdentity"
+  link: "./kernelinspectoutput.svg"
+}
+"stub__provider_protocol__KernelInspectOutput": {
+  class: stub
+  label: "KernelInspectOutput"
+  link: "./kernelinspectoutput.svg"
+}
+
+"aggregate__provider_protocol__KernelMountDistanceOutput"."provider_protocol__KernelMountDistanceOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelMountDistanceOutput"."provider_protocol__KernelMountDistanceOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelMountDistanceOutput"."provider_protocol__KernelMountMeasure" -> "aggregate__provider_protocol__KernelMountDistanceOutput"."provider_protocol__KernelMountSide": "parent, child [1]" { class: composition }
+"aggregate__provider_protocol__KernelMountDistanceOutput"."provider_protocol__KernelMountDistanceOutput__values"."mounts" -> "aggregate__provider_protocol__KernelMountDistanceOutput"."provider_protocol__KernelMountMeasure": "mounts [0..5000]" { class: composition }
+"aggregate__provider_protocol__KernelMountDistanceOutput"."provider_protocol__KernelMountDistanceOutput"."values" -> "aggregate__provider_protocol__KernelMountDistanceOutput"."provider_protocol__KernelMountDistanceOutput__values": "values [1]" { class: composition }
