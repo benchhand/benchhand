@@ -151,9 +151,12 @@ def test_the_package_is_mpl_2_0_with_pypi_metadata_python_3_11_and_the_document_
 def test_the_one_manifest_is_built_in_package_data_with_the_probe_entry_the_document_hook_and_needs_freecad() -> (
     None
 ):
-    assert sorted(
-        path.relative_to(REPO).as_posix() for path in REPO.glob("providers/**/benchhand-provider.toml")
-    ) == ["providers/sheet-flatmat/benchhand-provider.toml"]
+    assert (
+        sorted(
+            path.relative_to(REPO).as_posix() for path in REPO.glob("providers/**/benchhand-provider.toml")
+        )
+        == []
+    )
     assert MANIFEST.relative_to(REPO).as_posix() == (
         "packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml"
     )
@@ -205,14 +208,16 @@ def test_spec_010s_built_in_discovery_lists_the_manifest_and_imports_nothing_of_
         "found = discover(load_config(paths), roots=[])\n"
         "print(json.dumps({'providers': [p.name for p in found.providers], 'findings': [f.code for f in found.findings],\n"
         "  'kinds': [k.value for p in found.providers for k in p.manifest.kinds],\n"
-        "  'imported': [m for m in ('benchhand_cad_app_freecad', 'FreeCAD') if m in sys.modules]}))\n"
+        "  'imported': [m for m in ('benchhand_cad_app_freecad', 'benchhand_sheet_flatmat', 'flatmat', 'FreeCAD') "
+        "if m in sys.modules]}))\n"
     )
     done = subprocess.run(
         [sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True, check=False, cwd=tmp_path
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == (
-        '{"providers": ["freecad"], "findings": [], "kinds": ["cli", "cad-app"], "imported": []}'
+        '{"providers": ["freecad", "sheet-flatmat"], "findings": [], "kinds": ["cli", "cad-app", "cad-app"], '
+        '"imported": []}'
     )
 
 
@@ -221,7 +226,7 @@ def test_discovery_lists_the_shipped_manifest_as_a_built_in_with_its_probe_entry
         user_file=tmp_path / "u.toml", project_file=tmp_path / "p.toml", home=tmp_path / "home"
     )
     found = discover(load_config(paths), roots=[])
-    (provider,) = found.providers
+    (provider,) = (each for each in found.providers if each.name == "freecad")
     assert provider.source.value == "builtin"
     assert provider.path == MANIFEST
     assert [item.name for item in provider.cli] == ["probe"]
@@ -540,13 +545,16 @@ def test_discovery_from_installed_wheels_lists_the_manifest_without_importing_th
         "tmp = Path(sys.argv[2])\n"
         "paths = ConfigPaths(user_file=tmp / 'u.toml', project_file=tmp / 'p.toml', home=tmp / 'home')\n"
         "found = discover(load_config(paths))\n"
-        "(provider,) = found.providers\n"
-        "print(json.dumps([provider.name, provider.source.value, [k.value for k in provider.manifest.kinds],\n"
+        "(provider,) = (each for each in found.providers if each.name == 'freecad')\n"
+        "print(json.dumps([[each.name for each in found.providers], provider.source.value,\n"
+        "  [k.value for k in provider.manifest.kinds],\n"
         "  provider.manifest.environment.kind, provider.manifest.needs.freecad, provider.manifest.resident,\n"
         "  [c.name for c in provider.cli], [f.code for f in found.findings],\n"
-        "  sorted(m for m in ('benchhand_cad_app_freecad', 'FreeCAD') if m in sys.modules)]))\n"
+        "  sorted(m for m in ('benchhand_cad_app_freecad', 'benchhand_sheet_flatmat', 'flatmat', 'FreeCAD')\n"
+        "  if m in sys.modules)]))\n"
     )
     out = _run(python, "-c", script, REPO, tmp_path, cwd=tmp_path, env=env)
     assert (
-        out.strip() == '["freecad", "builtin", ["cli", "cad-app"], "freecad", true, false, ["probe"], [], []]'
+        out.strip()
+        == '[["freecad", "sheet-flatmat"], "builtin", ["cli", "cad-app"], "freecad", true, false, ["probe"], [], []]'
     )

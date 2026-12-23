@@ -13,11 +13,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import benchhand_core.providers.builtin as builtin_providers
 import pytest
 from benchhand.cli import main
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.providers.environments import builder as builder_module
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
 
 
 @pytest.fixture
@@ -78,7 +80,7 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
     report: dict[str, Any],
 ) -> None:
     manifests = _checks(report, "provider.manifest.")
-    assert list(manifests) == ["provider.manifest.freecad"]
+    assert list(manifests) == ["provider.manifest.freecad", "provider.manifest.sheet_flatmat"]
     check = manifests["provider.manifest.freecad"]
     assert check["title"] == "freecad manifest"
     assert check["status"] == "pass"
@@ -88,19 +90,44 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
     assert facts["kinds"] == "cli, cad-app"
     assert facts["hooks"] == "cli/run, cad-app/document-export"
     assert facts["needs"] == "freecad"
+    sheet = manifests["provider.manifest.sheet_flatmat"]
+    assert (sheet["title"], sheet["status"]) == ("sheet-flatmat manifest", "pass")
+    assert _facts(sheet) == {
+        "version": "1.0.0",
+        "source": "builtin",
+        "kinds": "cad-app",
+        "hooks": "cad-app/unfold",
+        "needs": "none",
+    }
 
 
 def test_doctor_json_lists_the_environment_state_of_each_built_in_provider(report: dict[str, Any]) -> None:
     environments = _checks(report, "provider.environment.")
-    assert list(environments) == ["provider.environment.freecad"]
+    assert list(environments) == ["provider.environment.freecad", "provider.environment.sheet_flatmat"]
     check = environments["provider.environment.freecad"]
     assert check["title"] == "freecad environment"
     assert check["status"] == "skip"
     assert check["reason"] == "A freecad provider has no environment to build."
+    sheet = environments["provider.environment.sheet_flatmat"]
+    assert (sheet["title"], sheet["status"]) == ("sheet-flatmat environment", "unknown")
+    assert _facts(sheet) == {"warm_up": "missing", "availability": "unavailable"}
+
+
+def test_the_sheet_flatmat_built_in_is_discovered_but_its_lock_cant_be_built_by_the_host_yet() -> None:
+    """Discovery isn't launchability: the built-in lock names the provider and its two packages by source paths in
+    the checkout, which the host's lock reader refuses, so a build of its environment fails with this reason until
+    M3.24 packages it as a wheel with a release lock (providers/sheet-flatmat/README.md, Not built yet)."""
+    lock = Path(builtin_providers.__file__).parent / "sheet-flatmat" / "requirements.txt"
+    with pytest.raises(ResolvedSetError) as refused:
+        parse_resolved_set(lock.read_text(encoding="utf-8"), default_index="https://pypi.org/simple")
+    assert str(refused.value) == (
+        "a lock line isn't an exact pin or a direct URL: ../../../../../../../providers/sheet-flatmat"
+    )
 
 
 def test_doctor_json_starts_no_provider_process_and_builds_no_environment(
     report: dict[str, Any], started: list[str]
 ) -> None:
-    assert "provider.manifest.freecad" in {check["id"] for check in report["checks"]}
+    ids = {check["id"] for check in report["checks"]}
+    assert {"provider.manifest.freecad", "provider.manifest.sheet_flatmat"} <= ids
     assert started == []

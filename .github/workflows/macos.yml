@@ -15,6 +15,8 @@ name: macos
 # - jobs/identity.py: a process's start identity comes from `ps` on macOS, not /proc;
 # - providers/freecad job_guard.py: whether another process is left in the job's group comes from `ps` on macOS,
 #   which has no /proc.
+# - providers/sheet-flatmat: its own uv project, with flatmat and OCP's native wheels, and the DXF it writes through
+#   ezdxf: its suite runs on macOS arm64 as well as on Linux x86-64 (ci.yml's `provider-conformance` job);
 # The other flock users (middleware/audit.py, storage/state.py and state_folders.py, freecad/install.py,
 # providers/environments/builder.py) make the same flock(2) call as storage/lock.py, so its suite stands for them. The
 # FreeCAD dmg unpack (freecad/unpack.py) runs the real hdiutil only in freecad-qualification.yml (spec 015, FR-054);
@@ -46,6 +48,8 @@ on:
       - packages/benchhand-core/tests/test_job_recovery.py
       - packages/benchhand-core/tests/test_job_interrupted.py
       - providers/freecad/tests/test_job_guard.py
+      - providers/sheet-flatmat/**
+      - packages/benchhand-core/src/benchhand_core/providers/builtin/sheet-flatmat/**
       - pyproject.toml
       - uv.lock
       - Taskfile.yml
@@ -74,7 +78,7 @@ jobs:
   macos:
     name: macos (macOS-specific suites)
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -93,3 +97,5 @@ jobs:
           packages/benchhand-core/tests/test_job_recovery.py
           packages/benchhand-core/tests/test_job_interrupted.py
           providers/freecad/tests/test_job_guard.py
+      - name: The sheet-flatmat provider's tests, in its own uv project
+        run: task provider-sheet-flatmat

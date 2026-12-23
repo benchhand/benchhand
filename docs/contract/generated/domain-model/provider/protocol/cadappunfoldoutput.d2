@@ -15,6 +15,7 @@ direction: right
     class: owned
     label: "CadAppUnfoldBend  «type»"
     shape: sql_table
+    "id": "integer"
     "kind": "enum bend|hem|sharp|joggle" { constraint: "req" }
     "direction": "enum up|down" { constraint: "req" }
     "angle": "number" { constraint: "req" }
@@ -40,9 +41,34 @@ direction: right
     "flatArea": "number" { constraint: "req" }
     "bends": "CadAppUnfoldBend[]" { constraint: "req" }
     "warnings": "CadAppUnfoldWarning[]" { constraint: "req" }
+    "kModel": "string"
+    "readback": "CadAppUnfoldReadback"
+    "check": "CadAppUnfoldCheckOutput"
   }
+  "provider_protocol__CadAppUnfoldReadback": {
+    class: owned
+    label: "CadAppUnfoldReadback  «type»"
+    shape: sql_table
+    "agrees": "boolean" { constraint: "req" }
+    "problems": "CadAppUnfoldReadbackProblem[]" { constraint: "req" }
+  }
+  "provider_protocol__CadAppUnfoldReadbackProblem": {
+    class: owned
+    label: "CadAppUnfoldReadbackProblem  «type»"
+    shape: sql_table
+    "code": "string" { constraint: "req" }
+    "message": "string" { constraint: "req" }
+  }
+}
+"stub__provider_protocol__CadAppUnfoldCheckOutput": {
+  class: stub
+  label: "CadAppUnfoldCheckOutput"
+  link: "./cadappunfoldcheckoutput.svg"
 }
 
 "aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldOutput"."flatSize" -> "aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldFlatSize": "flatSize [1]" { class: composition }
 "aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldOutput"."bends" -> "aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldBend": "bends [0..*]" { class: composition }
 "aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldOutput"."warnings" -> "aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldWarning": "warnings [0..*]" { class: composition }
+"aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldReadback"."problems" -> "aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldReadbackProblem": "problems [0..*]" { class: composition }
+"aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldOutput"."readback" -> "aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldReadback": "readback [0..1]" { class: composition }
+"aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldOutput"."check" -> "stub__provider_protocol__CadAppUnfoldCheckOutput": "check [0..1]" { class: composition }

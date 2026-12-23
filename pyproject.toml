@@ -404,7 +404,7 @@ forbidden_modules = ["OCP", "build123d", "cadquery", "FreeCAD", "FreeCADGui", "P
 name = "The core loads no provider package"
 type = "forbidden"
 source_modules = ["benchhand_core"]
-forbidden_modules = ["benchhand_kernel", "benchhand_cad_app_freecad"]
+forbidden_modules = ["benchhand_kernel", "benchhand_cad_app_freecad", "benchhand_sheet_flatmat"]
 
 [[tool.importlinter.contracts]]
 name = "The core takes only the shared modules of benchhand_provider"

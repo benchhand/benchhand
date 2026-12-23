@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -79,7 +78,8 @@ def _link(tmp_path: Path) -> Path:
 
 def _oversized(tmp_path: Path) -> Path:
     path = tmp_path / "part.step"
-    subprocess.run(["truncate", "-s", str(MAX_STEP_BYTES + 1), str(path)], check=True)  # sparse
+    with path.open("wb") as stream:
+        stream.truncate(MAX_STEP_BYTES + 1)  # sparse, on Linux and macOS alike
     return path
 
 

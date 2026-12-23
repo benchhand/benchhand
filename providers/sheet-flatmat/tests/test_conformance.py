@@ -2,60 +2,22 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The provider against the conformance kit, and its manifest and lock.
-
-The kit's inputs are static JSON, but a ``cad-app/unfold`` input names its ``dxf`` by an absolute path beneath
-the request's ``outDir``, which the kit makes fresh for each call. So no kit input can be valid, and the cases
-that send one are left out until the kit can name ``outDir`` in its inputs:
-
-- ``call``, ``coverage``, ``cancel``, ``cancel-examples``, ``timeout`` and ``shutdown-in-flight`` need a valid call
-  input, an ``outside`` input or a ``slow`` one;
-- ``hook-examples`` sends the protocol's generic hook params, whose ``input`` isn't a ``CadAppUnfoldInput``, and
-  the provider rightly refuses it.
-
-``test_unfold.py`` makes those calls itself, with real parts, through the same kit session.
-"""
+"""The provider's manifest and lock. Every case of the conformance kit runs in ``test_kit_cases.py``."""
 
 from __future__ import annotations
 
 import hashlib
 
-from benchhand_provider.conformance import load_manifest, run_conformance
-from conftest import COMMAND, MANIFEST
+from benchhand_provider.conformance import load_manifest
+from conftest import MANIFEST
 from lock import LOCK, exported_lock
-
-APPLICABLE_CASES = [
-    "schema-refusals",
-    "request-examples",
-    "initialize-examples",
-    "request-ids",
-    "framing-recoverable",
-    "framing-fatal",
-    "message-limits",
-    "before-initialize",
-    "version-range",
-    "initialize",
-    "features",
-    "unknown-method",
-    "concurrent",
-    "crash",
-    "exit-in-flight",
-    "shutdown",
-]
-
-
-def test_the_provider_passes_every_case_of_the_kit_that_needs_no_unfold_input() -> None:
-    report = run_conformance(COMMAND, manifest=load_manifest(MANIFEST), only=APPLICABLE_CASES)
-    statuses = {case.name: case.status for case in report.results}
-    assert statuses == {name: "pass" for name in APPLICABLE_CASES} | {"concurrent": "not-applicable"}
-    assert report.exit_code == 0
 
 
 def test_the_manifest_validates_and_declares_cad_app_unfold_with_a_uv_environment_and_a_lock() -> None:
     manifest = load_manifest(MANIFEST)
     assert manifest["hooks"] == [{"kind": "cad-app", "id": "unfold"}]
     assert manifest["environment"]["kind"] == "uv"
-    assert manifest["environment"]["lock"]["path"] == "locks/requirements.txt"
+    assert manifest["environment"]["lock"]["path"] == "requirements.txt"
 
 
 def test_the_manifest_ships_a_lock_whose_digest_matches_its_bytes() -> None:
