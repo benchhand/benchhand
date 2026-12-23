@@ -544,13 +544,16 @@ def test_discovery_from_installed_wheels_lists_the_manifest_without_importing_th
         "tmp = Path(sys.argv[2])\n"
         "paths = ConfigPaths(user_file=tmp / 'u.toml', project_file=tmp / 'p.toml', home=tmp / 'home')\n"
         "found = discover(load_config(paths))\n"
-        "(provider,) = found.providers\n"
-        "print(json.dumps([provider.name, provider.source.value, [k.value for k in provider.manifest.kinds],\n"
+        "(provider,) = (each for each in found.providers if each.name == 'freecad')\n"
+        "print(json.dumps([[each.name for each in found.providers], provider.source.value,\n"
+        "  [k.value for k in provider.manifest.kinds],\n"
         "  provider.manifest.environment.kind, provider.manifest.needs.freecad, provider.manifest.resident,\n"
         "  [c.name for c in provider.cli], [f.code for f in found.findings],\n"
-        "  sorted(m for m in ('benchhand_cad_app_freecad', 'FreeCAD') if m in sys.modules)]))\n"
+        "  sorted(m for m in ('benchhand_cad_app_freecad', 'benchhand_sheet_flatmat', 'flatmat', 'FreeCAD')\n"
+        "  if m in sys.modules)]))\n"
     )
     out = _run(python, "-c", script, REPO, tmp_path, cwd=tmp_path, env=env)
     assert (
-        out.strip() == '["freecad", "builtin", ["cli", "cad-app"], "freecad", true, false, ["probe"], [], []]'
+        out.strip()
+        == '[["freecad", "sheet-flatmat"], "builtin", ["cli", "cad-app"], "freecad", true, false, ["probe"], [], []]'
     )

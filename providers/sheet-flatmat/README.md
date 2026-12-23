@@ -12,7 +12,7 @@ The input gives exactly one of `kFactor` (a scalar), `kTable` (rows of `rOverT` 
 
 ## The check block
 
-With `check`, the provider runs `flatmat.check` on the flat pattern, and `plan_bends` when `sequence` is true and `tooling` names the press brake's tools. Without `tooling` the bend order isn't searched: flatmat would fold the part against generic tools of its own, and a plan or a collision against tools the machine may not have is no evidence about it. `check` gives the material's figures (the provider has no table of its own), and may give the press brake's `tooling` (flatmat's catalogue names), `maxForceKn`, `rollingDirectionDeg`, `ruleOverrides` (flatmat's rule figures, in camelCase) and `disabledRules`. A name or code flatmat doesn't have is refused with `invalid-params`. The output's `check` holds:
+With `check`, the provider runs `flatmat.check` on the flat pattern, and `plan_bends` when `sequence` is true and `tooling` names the press brake's tools. Without `tooling` the bend order isn't searched. flatmat would fold the part against generic tools of its own, and a plan against tools the machine may not have is no evidence about it. `check` gives the material's figures (the provider has no table of its own), and may give the press brake's `tooling` (flatmat's catalogue names), `maxForceKn`, `rollingDirectionDeg`, `ruleOverrides` (flatmat's rule figures, in camelCase) and `disabledRules`. A name or code flatmat doesn't have is refused with `invalid-params`. The output's `check` holds:
 
 - `findings`: flatmat's findings with their code, severity, message, bend and place;
 - `bends`: for each bend, the die's V, the air-bent radius, the force, the shortest flange asked for and the two flanges measured;
@@ -35,7 +35,7 @@ The provider reads its own DXF back with ezdxf before it answers, and compares i
 
 The result is the output's `readback`, `{agrees, problems}`. Any problem makes the call a `fail`, whatever flatmat said, and the DXF is still listed so a reviewer can open it. The readback is bounded: a DXF over 64 MiB (`MAX_DXF_BYTES`) isn't read back or published, and one over 50,000 entities or 2,000,000 sampled points, or whose geometry can't be sampled, is one problem. The form and engraving layers and the feature text are checked for their layer and type only.
 
-Cancel: flatmat has no cancel point, so each phase, the unfold and check, the DXF's write and its readback, runs with the request's cancel flag watched at every Python call of its own thread, and a cancel ends the phase within one call (`cancel.py`). The hook looks at the flag again before it publishes the DXF, so a cancelled call writes no artifact.
+Cancel: flatmat has no cancel point. So each phase (the unfold and check, the DXF's write, its readback) runs with the request's cancel flag watched at every Python call of its thread. A cancel ends the phase within one call (`cancel.py`). The hook looks at the flag again before it publishes the DXF, so a cancelled call writes no artifact.
 
 flatmat's answer sets the coverage:
 
@@ -88,6 +88,6 @@ The task runs `uv run --project providers/sheet-flatmat --locked pytest`. `task 
 ## Not built yet
 
 - The flat STEP, extruded from the pattern's outline and holes.
-- The negotiation of the richer input with a host that doesn't advertise it, and the wheel `benchhand-flatmat` with its release lock (M3.24). Until then the built-in manifest is discovered, and `benchhand doctor` lists it, but the host can't build its environment: `requirements.txt` names the provider and its two packages by source paths in the checkout, which the host's lock reader refuses, so a build fails with `a lock line isn't an exact pin or a direct URL`. Its tests start it from its own uv project instead.
+- The negotiation of the richer input with a host that doesn't advertise it, and the wheel `benchhand-flatmat` with its release lock (M3.24). Until then, discovery finds the built-in manifest and `benchhand doctor` lists it, but the host can't build its environment. `requirements.txt` names the provider and its two packages by source paths in the checkout, and the host's lock reader refuses those: a build fails with `a lock line isn't an exact pin or a direct URL`. Its tests start it from its own uv project instead.
 - The golden fixtures for the five trial parts and a vendor STEP, with FreeCAD SheetMetal as the oracle.
 - A probe of formed features.
