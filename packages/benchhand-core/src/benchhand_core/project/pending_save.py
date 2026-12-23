@@ -251,8 +251,14 @@ def read_pending(site: PlanSite) -> PendingSave | Finding | None:
 
 
 def read_save_result(site: PlanSite, op_id: str) -> SaveResultRecord | Finding | None:
-    """The stored result of the save ``op_id`` in this worktree, or None when there is none."""
-    return _read_result(site.store.repo, result_ref(site, op_id))
+    """The stored result of the save ``op_id`` in this worktree, or None when there is none. A result that records
+    another ``op_id``, as a ref repaired onto another save's blob does, reads as unreadable, like one that breaks
+    its shape: it is another save's reply, and no evidence of this one."""
+    name = result_ref(site, op_id)
+    found = _read_result(site.store.repo, name)
+    if isinstance(found, SaveResultRecord) and found.op_id != op_id:
+        return _invalid(name, "it records another save's result")
+    return found
 
 
 def _read_result(repo: pygit2.Repository, name: str) -> SaveResultRecord | Finding | None:
@@ -280,17 +286,19 @@ def result_elsewhere(site: PlanSite, op_id: str) -> SaveResultRecord | None:
     return None
 
 
-def pending_elsewhere(site: PlanSite, op_id: str) -> bool:
-    """Whether another worktree's ``<W>/pending-save`` of this project is the save ``op_id``, read only: its version
-    may be published, and only that worktree settles it. A record that can't be read is passed over."""
+def pending_elsewhere(site: PlanSite, op_id: str) -> tuple[PendingSaveRecord, ...]:
+    """The records of the save ``op_id`` in another worktree's ``<W>/pending-save`` of this project, read only: its
+    version may be published, and only that worktree settles it. A record that can't be read is passed over. Each
+    names the tag and the tag object its save wrote, so a caller can tell whether the tag's ref still names it."""
+    found: list[PendingSaveRecord] = []
     for name in site.store.repo.references:
-        found = WorktreeState.of(name, site.project_id)
-        if found is None or found[1] != "pending-save" or found[0] == site.state:
+        state = WorktreeState.of(name, site.project_id)
+        if state is None or state[1] != "pending-save" or state[0] == site.state:
             continue
-        record = read_pending(PlanSite(site.store, found[0], site.folder, site.project_path))
+        record = read_pending(PlanSite(site.store, state[0], site.folder, site.project_path))
         if isinstance(record, tuple) and record[1].op_id == op_id:
-            return True
-    return False
+            found.append(record[1])
+    return tuple(found)
 
 
 def skipped(disposition: SaveDisposition, branch_never: bool) -> list[Finding]:
