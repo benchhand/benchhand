@@ -22,7 +22,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `version/diff.schema.json` (version `0.1.0`) is provisional and new. Its root, `VersionDiffInput`, is the arguments of `version.diff` (design-v8.7 §8; bead `bhn-gp6tx.12`, M2.11): the required `from` and `to`, each the name of a saved version of the open project. The root carries the read tool `versionDiffTool`: `sync`, stage-gate class `none`, phase 3, `v8_layout`, no flag, and read-only annotations. Its `$defs` hold the payload, `VersionDiffPayload`: `from` and `to`, each a `DiffSide` with its `version` and `version_commit`; `changes`, each an `EntityDiffChange` with its entity `kind` and `key`, the `field` and the vector `index` it is about, absent for the entity whole or the field whole, its `op`, `added`, `removed` or `changed`, the JSON value `before` and `after`, absent on the side that holds none, and its bump `reasons`; `machines`, each a `MachineDiffChange` with its `process`, the snapshot `field` that differs, `op`, `before`, `after` and `reasons`; and `reasons` and `bump`, the entity side's reasons and the largest of them, or null when no entity changed. Only saved versions are compared: `@working` and drafts, the geometry and text levels, and paging come later (design-v8.7 §8). Migration note: none, because the contract is new.
+        `version/diff.schema.json` (version `0.1.0`) is provisional and new. Its root, `VersionDiffInput`, is the arguments of `version.diff` (design-v8.7 §8; bead `bhn-gp6tx.12`, M2.11): the required `from` and `to`, each the name of a saved version of the open project. The root carries the read tool `versionDiffTool`: `sync`, stage-gate class `none`, phase 3, `v8_layout`, no flag, and read-only annotations. Its `$defs` hold the payload, `VersionDiffPayload`: `from` and `to`, each a `DiffSide` with its `version` and `version_commit`; `changes`, each an `EntityDiffChange` with its entity `kind` and `key`, the `field` and the vector `index` it is about, absent for the entity whole or the field whole, its `op`, `added`, `removed` or `changed`, the JSON value `before` and `after`, absent on the side that holds none, and its bump `reasons`; `machines`, each a `MachineDiffChange` with its `process`, the snapshot `field` that differs, `op`, `before`, `after` and `reasons`; and `reasons` and `bump`, the entity side's reasons and `machine.changed` for each process whose snapshot differs, and the largest of them, or null when neither changed. The rows of files that hold no entity, such as a part's `model.py`, are the manifest's and not the diff's. Only saved versions are compared: `@working` and drafts, the geometry and text levels, and paging come later (design-v8.7 §8). Migration note: none, because the contract is new.
         """,
     }
   ]
@@ -58,7 +58,7 @@ model VersionDiffInput {
   to: Store.Manifest.ManifestSemver;
 }
 
-/** What version.diff returns: the two versions compared, the entity changes sorted by kind, key and field, the entity whole first, the machine snapshot changes sorted by process and field, and the entity side's bump reasons with the largest of them, or null when no entity changed */
+/** What version.diff returns: the two versions compared, the entity changes sorted by kind, key and field, the entity whole first, the machine snapshot changes sorted by process and field, and the diff's bump reasons, the entity side's and machine.changed for each process whose snapshot differs, with the largest of them, or null when neither changed */
 model VersionDiffPayload {
   from: DiffSide;
   to: DiffSide;
@@ -118,8 +118,14 @@ model MachineDiffChange {
 @@example(
   VersionDiffPayload,
   #{
-    from: #{ version: "0.1.0", version_commit: "2222222222222222222222222222222222222222" },
-    to: #{ version: "0.1.1", version_commit: "4444444444444444444444444444444444444444" },
+    from: #{
+      version: "0.1.0",
+      version_commit: "2222222222222222222222222222222222222222",
+    },
+    to: #{
+      version: "0.1.1",
+      version_commit: "4444444444444444444444444444444444444444",
+    },
     changes: #[
       #{
         kind: "parameter",
@@ -145,7 +151,12 @@ model MachineDiffChange {
         before: 350,
         after: 300,
         reasons: #[
-          #{ code: "machine.changed", bump: "patch", subject: "fdm", ambiguous: true }
+          #{
+            code: "machine.changed",
+            bump: "patch",
+            subject: "fdm",
+            ambiguous: true,
+          }
         ],
       }
     ],

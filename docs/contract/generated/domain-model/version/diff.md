@@ -45,7 +45,7 @@ In diagram 1.
 
 In diagram 2.
 
-What version.diff returns: the two versions compared, the entity changes sorted by kind, key and field, the entity whole first, the machine snapshot changes sorted by process and field, and the entity side's bump reasons with the largest of them, or null when no entity changed
+What version.diff returns: the two versions compared, the entity changes sorted by kind, key and field, the entity whole first, the machine snapshot changes sorted by process and field, and the diff's bump reasons, the entity side's and machine.changed for each process whose snapshot differs, with the largest of them, or null when neither changed
 
 | Field | Type | Required | Description |
 |---|---|---|---|

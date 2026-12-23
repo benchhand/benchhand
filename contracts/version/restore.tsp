@@ -66,5 +66,11 @@ model VersionRestorePayload {
   to: Store.Intent.ObjectId;
 }
 
-@@example(VersionRestoreInput, #{ version: "0.1.0", op_id: "01JH0000000000000000000003" });
-@@example(VersionRestorePayload, #{ version: "0.1.0", to: "2222222222222222222222222222222222222222" });
+@@example(
+  VersionRestoreInput,
+  #{ version: "0.1.0", op_id: "01JH0000000000000000000003" }
+);
+@@example(
+  VersionRestorePayload,
+  #{ version: "0.1.0", to: "2222222222222222222222222222222222222222" }
+);

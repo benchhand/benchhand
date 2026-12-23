@@ -83,7 +83,10 @@ model VersionSavePayload {
 
 @@example(
   VersionSaveInput,
-  #{ message: "Raise the knuckle radius to 9.5 mm", op_id: "01JH0000000000000000000002" }
+  #{
+    message: "Raise the knuckle radius to 9.5 mm",
+    op_id: "01JH0000000000000000000002",
+  }
 );
 @@example(
   VersionSavePayload,
