@@ -7,8 +7,10 @@
 :func:`open_project` runs Open's first two steps and, of step 3, the report of ``<W>/intent``: an interrupted write
 plan is ``write.interrupted``, a warning of the open, and an intent whose format this benchhand doesn't read refuses
 the open with ``store.format_unknown``, before anything is written (bead bhn-gp6tx.2) [C-40]; then each one-path write
-that a kill left is recovered (bead bhn-gp6tx.3). The rest of step 3 lands with the beads that write what it
-recovers (M2.8, M2.10). Each step below runs under the folder lock
+that a kill left is recovered (bead bhn-gp6tx.3), and then a named save that a kill interrupted is settled and each
+stray benchhand token in this worktree's git locks unlinked (bead bhn-gp6tx.9). A pending-save record whose format
+this benchhand doesn't read refuses the open the same way, before anything is written. The rest of step 3 lands with
+the beads that write what it recovers (M2.10, M5). Each step below runs under the folder lock
 (:func:`~benchhand_core.storage.lock.hold_folder_lock`), a ``flock`` on the folder itself that writes nothing, so two
 opens of one folder that start before it has an id or a repository settle on one id.
 
@@ -67,6 +69,7 @@ from benchhand_core.project.onepath import (
     sha256_of,
     write_one_path,
 )
+from benchhand_core.project.pending_save import read_pending, settle_pending
 from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.read import read_text
@@ -91,10 +94,14 @@ __all__ = [
     "OLD_LAYOUT",
     "PENDING_RECOVERY",
     "SPARSE_CHECKOUT",
+    "STALE_OPEN",
     "Opened",
     "Refused",
+    "handle_site",
     "inspect_project",
     "open_project",
+    "recheck_site",
+    "sparse_refusal",
 ]
 
 OLD_LAYOUT = "project.old_layout"
@@ -106,6 +113,7 @@ NOT_OPENED = "project.not_opened"
 FOLDER_MISSING = "project.folder_missing"
 LOCATION_AMBIGUOUS = "project.location_ambiguous"
 SPARSE_CHECKOUT = "git.sparse_checkout"
+STALE_OPEN = "project.stale_open"
 ENCLOSING_REPO = "git.enclosing_repo"
 
 OLD_LAYOUT_MARKERS = ("design", ".benchhand/sealed")
@@ -211,7 +219,16 @@ def _unrecordable(store: Store | None, project_path: str) -> Refused | None:
     keeps out of this worktree (design-v8.7 §1), refused before anything is written."""
     if (invalid := stores.check_location(project_path)) is not None:
         return Refused(invalid)
-    hidden = [] if store is None else stores.sparse_hidden(store, project_path)
+    hidden = None if store is None else sparse_refusal(store, project_path)
+    return None if hidden is None else Refused(hidden)
+
+
+def sparse_refusal(store: Store, project_path: str) -> Finding | None:
+    """``git.sparse_checkout`` when sparse checkout keeps a tracked path of the folder ``project_path`` out of this
+    worktree, read from the config and the index on disk now (design-v8.7 §1); None when it keeps none. A named
+    save runs it again once its pin has recorded the index, so a ``git sparse-checkout`` that finished since the
+    first check is caught."""
+    hidden = stores.sparse_hidden(store, project_path)
     if not hidden:
         return None
     message = (
@@ -219,7 +236,54 @@ def _unrecordable(store: Store | None, project_path: str) -> Refused | None:
         "worktree, so benchhand would see the project's source as deleted; widen the sparse checkout to the whole "
         "folder, or turn it off"
     )
-    return Refused(_finding(SPARSE_CHECKOUT, message, subject="repository"))
+    return _finding(SPARSE_CHECKOUT, message, subject="repository")
+
+
+def handle_site(opened: Opened) -> PlanSite | Finding:
+    """The site of the handle ``opened`` as its folder's repository names it now, for a mutator: the repository
+    found again, and this worktree's id and the folder's path in it read again. A handle outlives its open, and a
+    ``git worktree move`` followed by a new worktree at the old path leaves the folder in another worktree, whose
+    state isn't the handle's. A folder no longer in a repository's worktree, another worktree id, or another path
+    in the worktree is ``project.stale_open``, before any lock or write; the state is built from the id read now,
+    never the handle's."""
+    store = stores.find_store(opened.folder) if opened.folder.is_dir() else None
+    if not isinstance(store, Store):
+        return _stale(opened, "isn't in the repository's worktree it was opened in any more")
+    current = stores.read_worktree_id(store)
+    if isinstance(current, Finding):
+        return current
+    project_path = _project_path(opened.folder, store)
+    if current is None or current != opened.worktree_id:
+        return _stale(
+            opened, "is in another worktree now, such as one added at the path of a worktree moved away"
+        )
+    if not isinstance(project_path, str) or project_path != opened.project_path:
+        return _stale(opened, "lies at another path in its worktree now")
+    return PlanSite(store, WorktreeState(opened.project_id, current), opened.folder, opened.project_path)
+
+
+def _stale(opened: Opened, why: str) -> Finding:
+    message = f"the folder this handle opened, {opened.folder}, {why}, so nothing was written; open the folder again"
+    return _finding(STALE_OPEN, message)
+
+
+def recheck_site(store: Store, opened: Opened) -> Finding | None:
+    """What the open of ``opened`` checked of its site, checked again by a mutator under the project lock, since
+    an already-open handle outlives the checks: the folder's location still recordable and no tracked path of it
+    hidden by sparse checkout (design-v8.7 §1), and this worktree's location ref still naming the folder. None when
+    they hold."""
+    refused = _unrecordable(store, opened.project_path)
+    if refused is not None:
+        return refused.finding
+    recorded = stores.read_location(store, stores.location_ref(opened.project_id, opened.worktree_id))
+    if isinstance(recorded, Finding):
+        return recorded
+    if recorded is None:
+        message = "this folder's project isn't opened in this worktree any more, so nothing was written; open it again"
+        return _finding(NOT_OPENED, message)
+    if recorded != opened.project_path:
+        return _moved(store, recorded, opened.folder).finding
+    return None
 
 
 def _displaced(examined: _Examined, *, init: bool) -> str | Refused | None:
@@ -366,6 +430,8 @@ def _recover_owned(examined: _Examined, owner: str) -> tuple[_Examined, tuple[Fi
     with hold_existing_store_lock(store.common_dir, owner) as held:
         if held is None:
             return _pending_recovery(owner)
+        if (unreadable := _owned_unreadable(examined, store, owner)) is not None:
+            return unreadable
         recovered = recover_one_path_writes(examined.folder)
         if isinstance(recovered, Finding):
             return Refused(recovered)
@@ -375,6 +441,17 @@ def _recover_owned(examined: _Examined, owner: str) -> tuple[_Examined, tuple[Fi
     if again.project_id not in (None, owner) or (again.project_id is None and not again.settings_present):
         return _pending_recovery(owner)
     return again, tuple(recovered)
+
+
+def _owned_unreadable(examined: _Examined, store: Store, owner: str) -> Refused | None:
+    """Before the recovery under the lock of project ``owner`` writes anything: an intent or a pending save of this
+    worktree's state of that project that this benchhand can't read refuses the open, as it does for a named
+    project, so no one-path write is replayed [C-40]."""
+    worktree_id = stores.read_worktree_id(store)
+    if not isinstance(worktree_id, str):
+        return None
+    site = PlanSite(store, WorktreeState(owner, worktree_id), examined.folder, examined.project_path)
+    return _unreadable(site, interrupted(site))
 
 
 def _checked(examined: _Examined, *, init: bool) -> str | Refused | None:
@@ -475,12 +552,17 @@ def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()
             return _moved(store, recorded, examined.folder)
         site = PlanSite(store, WorktreeState(project_id, worktree_id), examined.folder, examined.project_path)
         pending = interrupted(site)
-        if pending is not None and pending.severity == Severity.error:
-            return Refused(pending)
+        unreadable = _unreadable(site, pending)
+        if unreadable is not None:
+            return unreadable
         locked = _locked_settings(examined)
         if isinstance(locked, Refused):
             return locked
         current, recovered = locked
+        settled = settle_pending(site)
+        if isinstance(settled, Finding):
+            return Refused(settled)
+        recovered = (*recovered, *settled)
         edited = _write_settings(current, project_id if examined.project_id is None else None, created_repo)
         if isinstance(edited, Finding):
             return Refused(edited)
@@ -496,6 +578,15 @@ def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()
         initialised=examined.project_id is None,
         findings=(*findings, *(() if pending is None else (pending,)), *recovered, *edited),
     )
+
+
+def _unreadable(site: PlanSite, pending: Finding | None) -> Refused | None:
+    """A record of this worktree's state that this benchhand can't act on, read before anything is written: an
+    intent or a pending save whose format it doesn't read, or that breaks its shape [C-40]."""
+    if pending is not None and pending.severity == Severity.error:
+        return Refused(pending)
+    record = read_pending(site)
+    return Refused(record) if isinstance(record, Finding) else None
 
 
 def _locked_settings(examined: _Examined) -> tuple[_Examined, tuple[Finding, ...]] | Refused:

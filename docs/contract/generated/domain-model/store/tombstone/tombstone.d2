@@ -1,0 +1,23 @@
+...@../../classes
+direction: right
+
+"store_tombstone": {
+  class: document
+  label: "tombstone  «document»"
+  shape: sql_table
+  "format": "const benchhand.tombstone/1" { constraint: "req" }
+  "version": "ManifestSemver" { constraint: "req" }
+  "tag_object": "ObjectId" { constraint: "req" }
+  "version_commit": "ObjectId" { constraint: "req" }
+  "build_commit": "ObjectId or null" { constraint: "req" }
+  "deleted_at": "ResultTimestamp" { constraint: "req" }
+  "previous": "LineEdge or null" { constraint: "req" }
+  "merged": "LineEdge or null" { constraint: "req" }
+}
+"stub__store_manifest__LineEdge": {
+  class: stub
+  label: "LineEdge\n(store/manifest)"
+  link: "../manifest/manifest.svg"
+}
+
+"store_tombstone" -> "stub__store_manifest__LineEdge": "previous, merged [0..1]" { class: association }

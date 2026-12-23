@@ -1,0 +1,1045 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The named save, tag only: ``version.save(message, version?, op_id)`` (design-v8.7 §§4, 5 Named save; bead
+bhn-gp6tx.9, M2.8) [VI-RI3, V7-3, V7-4, FI-6, FI-7, FI-9, C-55].
+
+Before any lock the request is checked: an empty message or an ``op_id`` that is no ULID is the caller's bug
+(``ValueError``), and a message past :data:`MESSAGE_CAP_BYTES` is ``save.too_large``. The handle's folder is found
+again in its repository, and this worktree's id and the folder's path in it read again: another id, as a ``git
+worktree move`` and a new worktree at the old path leave it, or another path is ``project.stale_open``, so the
+state the save writes is always the worktree's it runs in. The machine library is read then too, before the project
+lock, since its read can take the library's own lock (design-v8.7 §7). Under the project lock, after the admission
+every mutator runs first (:mod:`~benchhand_core.project.admission`); a refusal there, or at step 0, says
+``published: true`` when a tag of the call's ``op_id`` is in place, as a retry of a save whose settlement keeps
+failing finds it:
+
+0. **The site again.** The open's checks of the folder run again, since a handle outlives them: no tracked path of
+   the folder hidden by sparse checkout (``git.sparse_checkout``), and this worktree's location ref still naming the
+   folder (``project.moved``).
+1. **op_id.** A tag of this project, under any prefix, that carries the call's ``op_id`` answers with the stored
+   result: a retry after a lost reply returns the same version, findings, checks and suggestion, and nothing else
+   runs. The tag is synced again first (B2), since the save that wrote it may have failed its barrier. A save of
+   that ``op_id`` that another worktree still settles is ``save.pending_elsewhere`` with ``published: true``, and
+   its state is left to that worktree; a result another worktree's settlement wrote is the reply. A tag of this
+   project whose version holds no manifest in this folder was saved from another folder, which a save doesn't
+   follow yet: ``save.saved_elsewhere``, unless it carries the ``op_id`` and its result is stored.
+2. **Lock HEAD, then pin.** Benchhand's token goes into ``<gitdir>/HEAD.lock`` by ``link()``; one that is there
+   already is ``save.git_busy`` with nothing written. While the lock exists, git refuses every command in this
+   worktree that moves ``HEAD``. The pin reads what ``HEAD`` names: a branch B, an unborn B or a detached ``HEAD``,
+   and H0, the OID it resolves to now, C's parent. An ``index.lock`` is ``save.git_busy`` too. The index file's
+   (inode, size, mtime_ns) is recorded, and then sparse checkout is checked again against the config and the
+   index on disk, so a ``git sparse-checkout`` that finished after step 0 is ``git.sparse_checkout``, and one that
+   runs after the pin changes the index stat step 4 compares.
+3. **Capture, then parse.** The path set holds H0's source paths as well as ``<W>/head``'s, so a source file of H0
+   deleted since leaves C; a git link (a submodule) is never source, so C keeps H0's. The project files a loader
+   reads are within :data:`PROJECT_FILES_CAP` in all, by their blobs' headers, before any is parsed. Unrepresentable
+   source takes a draft and is refused (``save.invalid`` and its kin). A ``[build.inputs]`` file captured as a link
+   is ``save.input_outside``. A refusal drafts only once the captured ``benchhand.toml`` names no other project id:
+   one that parses and names another is ``project.changed``, with no draft.
+4. **Check the checkout.** ``HEAD.lock`` must still hold the token, ``index.lock`` must be absent and the index stat
+   unchanged; otherwise a git command rewrote files and the index during the capture, and the save takes a draft and
+   is refused with ``save.checkout_changed``.
+5. **Name and derive.** The captured ``benchhand.toml`` decides, never the live file: its ``[project] id`` must be
+   the open's (``project.changed``), and its ``[git]`` table gives the prefix and the branch mode. The prefix must be
+   the one the project's versions hold, as it is fixed after the first (``git.tag_prefix_changed``), and the tag
+   name one git takes (``git.tag_prefix_invalid``). Then portable names, the prefix check
+   (``git.tag_prefix_conflict``), the version this save follows synced again (B2), the suggester or the chosen
+   version's order, a name a tag or a tombstone holds (``save.version_taken``), another tag that shares a version
+   prefix with the name (``git.tag_prefix_conflict``), the machines, the save checks (which record and never block),
+   the manifest, its documents and ``checks.json`` within their readers' caps (``save.too_large``), the version
+   commit C (parent H0) and its tag object, within its reader's cap with its tagger line (``save.too_large``), then
+   B1.
+6. **Record**: ``<W>/pending-save`` (:mod:`~benchhand_core.project.pending_save`), with the facts of the reply, then
+   B2. A record, the record step 8 rewrites with its disposition, or the result it settles to, past its reader's
+   cap is ``save.too_large``.
+7. **The commit point**, under the repository's tag publication lock, since every project shares the tag
+   namespace: the overlap check of step 5 again, then ``refs/tags/<pfx><semver>``, create-only, then B2. A tag
+   another project published since step 5 under an overlapping prefix is ``git.tag_prefix_conflict``, and a name
+   another worktree took ``save.version_taken``; each deletes the record.
+8. **Tag only.** This benchhand moves no branch, index or worktree file yet (M2.9 builds §12): the disposition is a
+   skip, ``detached`` for a detached ``HEAD`` and ``tag_only`` otherwise, recorded by matching update and B2. The
+   reply says ``git.branch_skipped``, except under ``[git] branch = "never"``, where nothing was asked of the branch.
+9. **Finish**: the result, ``<W>/head`` to C, the record deleted, ``HEAD.lock`` unlinked.
+
+**Refusals [FI-9].** Every refusal that promises no version happens before step 7, and leaves through one exit:
+it deletes the record if step 6 created it, unlinks each of ``index.lock`` and ``HEAD.lock`` that holds the token,
+and replies with ``published: false``; an unlink that fails adds ``save.lock_left``. Any write error from the lock's
+take to step 7, such as ENOSPC while staging a source blob or writing C, or EIO syncing the git dir, is
+``save.write_failed``, and a sync failure on the record ``store.sync_failed``, each with ``published: false``; an
+error that is no write error runs the same exit and is raised on. After step 7 nothing is refused: an error keeps
+the record and both locks, replies ``published: true``, and the next open or mutator settles the save.
+
+**The hold** lasts from the ``link()`` of ``HEAD.lock`` to its unlink, and :mod:`~benchhand_core.project.git_locks`
+logs its length at ``INFO``, for the lock-cost measurement (design-v8.7 §21). No duration is claimed for it."""
+
+from __future__ import annotations
+
+import errno
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+import pygit2
+from benchhand_contracts import Finding
+from benchhand_contracts.models.config.benchhand_schema import GitBranchMode, GitSettings
+from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.store.manifest_schema import ManifestAuthor, ManifestBumpReason
+from benchhand_contracts.models.store.pending_save_schema import (
+    Kind,
+    PendingSaveRecord,
+    PinnedHead,
+    SaveDisposition,
+    SaveSuggestion,
+)
+from benchhand_contracts.models.store.save_result_schema import SaveReply, SaveResultRecord
+from benchhand_contracts.models.store.tag_message_schema import TagBump, VersionTagMessage
+from pydantic import ValidationError
+from pygit2.enums import FileMode
+
+from benchhand_core.machines.library import Library, open_library
+from benchhand_core.machines.project import load_machine_view, resolve_in_use
+from benchhand_core.machines.resolve import ResolvedMachine
+from benchhand_core.machines.snapshot import snapshot_documents, snapshot_hashes
+from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.project.admission import admit
+from benchhand_core.project.capture import Captured, Widened, capture
+from benchhand_core.project.checks.loaded import load_project
+from benchhand_core.project.checks.run import run_save_checks
+from benchhand_core.project.drafts import captured_project_id, draft_captured
+from benchhand_core.project.entities import Unrepresentable, is_project_file, project_view
+from benchhand_core.project.git_locks import (
+    HEAD_LOCK,
+    INDEX_LOCK,
+    IndexStat,
+    holds,
+    index_stat,
+    release_lock,
+    take_lock,
+    token,
+)
+from benchhand_core.project.manifest import (
+    MANIFEST_FILE,
+    VERSION_DIR,
+    DerivedVersion,
+    PreviousVersion,
+    SaveFacts,
+    derive_version,
+    manifest_bytes,
+    version_manifest,
+)
+from benchhand_core.project.open import CHANGED, STALE_OPEN, Opened, handle_site, recheck_site, sparse_refusal
+from benchhand_core.project.pending_save import (
+    BRANCH_SKIPPED,
+    SYNC_FAILED,
+    WRITE_FAILED,
+    RecordTooLarge,
+    crossed,
+    decided,
+    delete_pending,
+    finish_save,
+    pending_elsewhere,
+    read_pending,
+    read_save_result,
+    result_elsewhere,
+    skipped,
+    update_pending,
+    write_pending,
+)
+from benchhand_core.project.plan_records import PlanSite, utc_now
+from benchhand_core.project.refs import (
+    RefMovedError,
+    RefSyncError,
+    TagTooLarge,
+    create_ref,
+    sync_ref,
+    write_tag,
+)
+from benchhand_core.project.settings import CONFIG_FILE
+from benchhand_core.project.suggest import (
+    DOCUMENT_CAP_BYTES,
+    PREVIOUS_DAMAGED,
+    Baseline,
+    Suggestion,
+    manifest_bump,
+    suggest,
+    version_order,
+)
+from benchhand_core.project.tombstones import deleted_versions
+from benchhand_core.project.toml import SAVE_INVALID
+from benchhand_core.project.ulid import is_ulid
+from benchhand_core.project.version_tree import GITIGNORE, VersionTree, not_portable, version_tree
+from benchhand_core.project.versions import (
+    DOCUMENTS_BYTES_CAP,
+    DOCUMENTS_CAP,
+    MANIFEST_CAP,
+    TAGS,
+    ElsewhereTag,
+    ProjectVersions,
+    SavedVersions,
+    VersionTag,
+    baseline_of,
+    object_header,
+    overlapping,
+    project_versions,
+    saved_versions,
+    tree_prefix,
+)
+from benchhand_core.record.finding import error, warning
+from benchhand_core.storage.lock import StorageBusyError, hold_store_lock, hold_tag_lock
+
+__all__ = [
+    "BRANCH_SKIPPED",
+    "CHECKOUT_CHANGED",
+    "CHECKS_FILE",
+    "GIT_BUSY",
+    "LOCK_LEFT",
+    "MESSAGE_CAP_BYTES",
+    "PENDING_ELSEWHERE",
+    "PROJECT_FILES_CAP",
+    "SAVED_ELSEWHERE",
+    "STALE_OPEN",
+    "SYNC_FAILED",
+    "TAG_PREFIX_CHANGED",
+    "TAG_PREFIX_CONFLICT",
+    "TAG_PREFIX_INVALID",
+    "TOO_LARGE",
+    "VERSION_TAKEN",
+    "WRITE_FAILED",
+    "SaveRequest",
+    "SaveStopped",
+    "Saved",
+    "save_version",
+]
+
+GIT_BUSY = "save.git_busy"
+CHECKOUT_CHANGED = "save.checkout_changed"
+VERSION_TAKEN = "save.version_taken"
+TAG_PREFIX_CONFLICT = "git.tag_prefix_conflict"
+TAG_PREFIX_CHANGED = "git.tag_prefix_changed"
+TAG_PREFIX_INVALID = "git.tag_prefix_invalid"
+LOCK_LEFT = "save.lock_left"
+TOO_LARGE = "save.too_large"
+RESULT_EXPIRED = "save.result_expired"
+PENDING_ELSEWHERE = "save.pending_elsewhere"
+SAVED_ELSEWHERE = "save.saved_elsewhere"
+PROJECT_FILES_CAP = 256 * 1024 * 1024
+"""The most bytes of the project files a loader reads, all together: a save holds them at once while they load."""
+CHECKS_FILE = f"{VERSION_DIR}/checks.json"
+MESSAGE_CAP_BYTES = 64 * 1024
+"""The most bytes of a save's message: it goes into the manifest and the version commit's message."""
+MAINLINE = "main"
+PROJECT = "."
+_SIGNATURE = ("benchhand", "benchhand@localhost")
+
+
+@dataclass(frozen=True)
+class SaveRequest:
+    """A ``version.save`` call: its message, its ``op_id`` (a ULID the caller makes for each new call), the version
+    the caller chose, or None to take the suggestion, who asked, and the machine library's folder, or None for
+    none."""
+
+    message: str
+    op_id: str
+    version: str | None = None
+    author: ManifestAuthor = ManifestAuthor.agent
+    library: Path | None = None
+
+
+@dataclass(frozen=True)
+class Saved:
+    """A version saved, or found again by its ``op_id`` (``retried``): its name and tag, the tag object and the
+    version commit, ``base`` (H0, C's parent, or None in an unborn repository), the disposition step 8 recorded, the
+    suggestion and the save checks of the save, and the warnings and notes of the reply. The suggestion's notes
+    are among the findings, so it holds none, and a retry gives the same one."""
+
+    version: str
+    tag: str
+    tag_object: pygit2.Oid
+    version_commit: pygit2.Oid
+    base: pygit2.Oid | None
+    disposition: SaveDisposition | None
+    findings: tuple[Finding, ...] = ()
+    checks: tuple[CheckResult, ...] = ()
+    suggestion: Suggestion | None = None
+    retried: bool = False
+    published: bool = True
+
+
+@dataclass(frozen=True)
+class SaveStopped:
+    """A save that made no version (``published`` false), or one whose version exists and whose settlement waits for
+    the next open or mutator (``published`` true). ``draft`` is the draft a refusal took."""
+
+    finding: Finding
+    findings: tuple[Finding, ...] = ()
+    published: bool = False
+    draft: pygit2.Oid | None = None
+
+
+class _Refused(Exception):
+    """A refusal before the commit point: the exit runs, and the reply promises no version."""
+
+    def __init__(self, finding: Finding, *, draft: pygit2.Oid | None = None) -> None:
+        super().__init__(finding.message)
+        self.finding = finding
+        self.draft = draft
+
+
+@dataclass(frozen=True)
+class _Pin:
+    """What ``HEAD`` named under the lock, H0, and the index stat."""
+
+    head: PinnedHead
+    old_tip: pygit2.Oid | None
+    index: IndexStat
+
+
+class _Source(Mapping[str, bytes]):
+    """The captured source by project-relative path, read from its blob at each access, so a save holds no more
+    than the source file it reads at a time; ``.gitignore`` is the save's to write, not source. ``links`` names the
+    paths captured as links."""
+
+    def __init__(self, repo: pygit2.Repository, captured: Captured, prefix: str) -> None:
+        ignore = f"{prefix}{GITIGNORE}"
+        files = {path: file for path, file in captured.files.items() if file is not None and path != ignore}
+        self.repo = repo
+        self.blobs = {path[len(prefix) :]: file.oid for path, file in files.items()}
+        self.links = frozenset(
+            path[len(prefix) :] for path, file in files.items() if file.mode == FileMode.LINK
+        )
+
+    def __getitem__(self, path: str) -> bytes:
+        return self.repo[self.blobs[path]].peel(pygit2.Blob).data
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.blobs)
+
+    def __len__(self) -> int:
+        return len(self.blobs)
+
+
+@dataclass(frozen=True)
+class _Settings:
+    """What the captured ``benchhand.toml`` decides for the save: the tag prefix, and whether the branch is never
+    moved."""
+
+    prefix: str
+    branch_never: bool
+
+
+@dataclass
+class _Named:
+    """What step 5 decided: the version and its tag, and what the reply carries."""
+
+    version: str
+    tag: str
+    suggestion: Suggestion
+    previous: PreviousVersion | None
+    machines: dict[str, ResolvedMachine]
+    checks: tuple[CheckResult, ...]
+    branch_never: bool
+    own: frozenset[str] = frozenset()
+    findings: list[Finding] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _Prepared:
+    """Steps 2 to 6 done: the record's commit, the record, and what step 5 decided."""
+
+    pending: pygit2.Oid
+    record: PendingSaveRecord
+    named: _Named
+
+
+def save_version(opened: Opened, request: SaveRequest) -> Saved | SaveStopped:
+    """Save the project ``opened`` as a named version, tag only. A store lock held past its wait raises
+    ``StorageBusyError``; a message that is empty, or an ``op_id`` that is no ULID, raises ``ValueError``, the
+    caller's bug. A message past :data:`MESSAGE_CAP_BYTES` is ``save.too_large``, before any lock."""
+    if not request.message.strip():
+        raise ValueError("a named save needs a message")
+    if not is_ulid(request.op_id):
+        raise ValueError("a named save's op_id is a ULID the caller makes for each new call")
+    size = len(request.message.encode())
+    if size > MESSAGE_CAP_BYTES:
+        return SaveStopped(_too_large("message", size, MESSAGE_CAP_BYTES))
+    site = handle_site(opened)
+    if isinstance(site, Finding):
+        return SaveStopped(site)
+    library = _library(request.library)
+    with hold_store_lock(site.store.common_dir, opened.project_id):
+        return _Save(site, opened, request, library).run()
+
+
+class _Save:
+    def __init__(self, site: PlanSite, opened: Opened, request: SaveRequest, library: Library) -> None:
+        self.site = site
+        self.opened = opened
+        self.store = site.store
+        self.repo = site.store.repo
+        self.request = request
+        self.library = library
+        self.prefix = tree_prefix(site.project_path)
+        self.token = token(site.project_id, request.op_id)
+        self.settled: tuple[Finding, ...] = ()
+        self.findings: list[Finding] = []
+
+    def run(self) -> Saved | SaveStopped:
+        admitted = admit(self.site)
+        if isinstance(admitted, Finding):
+            return self._stopped(admitted)
+        self.settled = admitted
+        changed = recheck_site(self.store, self.opened)
+        if changed is not None:
+            return self._stopped(changed)
+        saved = saved_versions(self.repo, self.site.project_id, self.site.project_path)
+        retried = saved.with_op_id(self.request.op_id)
+        if retried is not None:
+            return self._retried(retried)
+        if saved.elsewhere:
+            return self._elsewhere(saved.elsewhere)
+        try:
+            if not take_lock(self.store.git_dir, HEAD_LOCK, self.token):
+                return SaveStopped(_busy(HEAD_LOCK), self.settled)
+        except OSError as failed:  # the take unlinked any lock it linked
+            return SaveStopped(_write_failed(failed, before=True), self.settled)
+        return self._locked(saved)
+
+    def _stopped(self, finding: Finding) -> SaveStopped:
+        """A refusal before step 1: ``published`` says whether a tag of this ``op_id`` is in place, so a retry of a
+        save whose settlement keeps failing never reads as no version."""
+        return SaveStopped(finding, self.settled, published=self._visible())
+
+    def _visible(self) -> bool:
+        op_id = self.request.op_id
+        pending = read_pending(self.site)
+        if isinstance(pending, tuple) and pending[1].op_id == op_id:
+            found = self.repo.references.get(f"{TAGS}{pending[1].tag}")
+            if found is not None and found.target == pygit2.Oid(hex=pending[1].tag_object):
+                return True
+        saved = saved_versions(self.repo, self.site.project_id, self.site.project_path)
+        return saved.with_op_id(op_id) is not None or any(tag.op_id == op_id for tag in saved.elsewhere)
+
+    def _retried(self, tag: VersionTag) -> Saved | SaveStopped:
+        """Step 1: the tag of this ``op_id``, whichever worktree saved it, synced again before it counts (B2). A
+        save another worktree still settles is ``save.pending_elsewhere``, and that worktree's state is left to it;
+        a result another worktree's settlement wrote is the reply."""
+        try:
+            sync_ref(self.store, f"{TAGS}{tag.name}", published=True)
+        except RefSyncError as failed:
+            return SaveStopped(_sync_failed(failed, published=True), self.settled, published=True)
+        if pending_elsewhere(self.site, self.request.op_id):
+            return SaveStopped(_pending_elsewhere(tag.name), self.settled, published=True)
+        stored = self._stored()
+        if isinstance(stored, Finding):
+            return SaveStopped(stored, self.settled, published=True)
+        if stored is None:
+            assert tag.commit is not None  # an own version peels to a commit with a manifest
+            message = f"{tag.name} was saved by this op_id, and its stored reply is gone, so only the version is given"
+            expired = warning(RESULT_EXPIRED, PROJECT, message, subject=tag.name)
+            return Saved(
+                tag.version,
+                tag.name,
+                tag.target,
+                tag.commit,
+                None,
+                None,
+                (*self.settled, expired),
+                retried=True,
+            )
+        return _replied(stored.reply, self.settled)
+
+    def _stored(self) -> SaveResultRecord | Finding | None:
+        """The stored result of this ``op_id``: this worktree's, or one another worktree's settlement wrote."""
+        stored = read_save_result(self.site, self.request.op_id)
+        return stored if stored is not None else result_elsewhere(self.site, self.request.op_id)
+
+    def _elsewhere(self, tags: tuple[ElsewhereTag, ...]) -> Saved | SaveStopped:
+        """A version of this project saved from another folder: a retry of it gets its stored reply, and anything
+        else ``save.saved_elsewhere``, since a save doesn't follow a renamed folder yet."""
+        mine = next((tag for tag in tags if tag.op_id == self.request.op_id), None)
+        stored = None if mine is None else self._stored()
+        if isinstance(stored, SaveResultRecord):
+            return _replied(stored.reply, self.settled)
+        found = mine or tags[0]
+        return SaveStopped(
+            _saved_elsewhere(found.name, self.site.project_path), self.settled, published=bool(mine)
+        )
+
+    # Steps 2 to 9, under HEAD.lock
+
+    def _locked(self, saved: SavedVersions) -> Saved | SaveStopped:
+        """Steps 2 to 6 leave through the one exit; a write error there is ``save.write_failed``, and an error that
+        is no write error runs the exit and is raised on."""
+        try:
+            prepared = self._prepared(saved)
+        except _Refused as refused:
+            return self._leave(refused)
+        except (OSError, pygit2.GitError) as failed:
+            return self._leave(_Refused(_write_failed(failed, before=True)))
+        except BaseException:
+            self._exit()
+            raise
+        try:
+            self._publish(prepared.named, pygit2.Oid(hex=prepared.record.tag_object))
+        except _Refused as refused:
+            return self._leave(refused)
+        except RefSyncError as failed:
+            return self._kept(failed)
+        return self._after_commit(prepared)
+
+    def _prepared(self, saved: SavedVersions) -> _Prepared:
+        pin = self._pin()
+        crossed("capture.started")
+        head = self._head()
+        captured = self._capture(head, pin)
+        source = _Source(self.repo, captured, self.prefix)
+        derived = self._derive(head, captured, source)
+        self._check_checkout(pin, head, captured)
+        crossed("checkout.checked")
+        named = self._name(saved, derived, source)
+        crossed("step5.objects")
+        tree, commit, tag_object = self._objects(pin, captured, derived, named)
+        crossed("step5.written")
+        record = PendingSaveRecord(
+            format="benchhand.pending-save/1",
+            op_id=self.request.op_id,
+            project_path=self.site.project_path,  # type: ignore[arg-type]  # the open checked its shape
+            tag=named.tag,
+            tag_object=str(tag_object),
+            version_commit=str(commit),
+            head=pin.head,
+            old_tip=None if pin.old_tip is None else str(pin.old_tip),
+            disposition=None,
+            index_installed=False,
+            worktree_plan=list(tree.plan),
+            findings=[*self.findings, *named.findings],
+            checks=list(named.checks),
+            suggestion=_suggestion_record(named.suggestion),
+            branch_never=named.branch_never,
+        )
+        pending = self._record(record, [*tree.written, commit, tag_object, *captured.blobs()])
+        crossed("step6.recorded")
+        return _Prepared(pending, record, named)
+
+    def _pin(self) -> _Pin:
+        """Step 2, after ``HEAD.lock``: what ``HEAD`` names and H0, then ``index.lock`` and the index stat."""
+        head = self.repo.references.get("HEAD")
+        assert head is not None  # a repository always has HEAD
+        if head.type == pygit2.enums.ReferenceType.SYMBOLIC:
+            branch = str(head.target)
+            found = self.repo.references.get(branch)
+            oid = None if found is None else found.resolve().target
+            pinned = PinnedHead(kind=Kind.branch, branch=branch, oid=None if oid is None else str(oid))
+        else:
+            oid = head.target
+            pinned = PinnedHead(kind=Kind.detached, branch=None, oid=str(oid))
+        if (self.store.git_dir / INDEX_LOCK).exists():
+            raise _Refused(_busy(INDEX_LOCK))
+        tip = None if oid is None else pygit2.Oid(hex=str(oid))
+        index = index_stat(self.store.git_dir)
+        # a sparse checkout that finished since step 0 is in the index this pin records
+        hidden = sparse_refusal(self.store, self.site.project_path)
+        if hidden is not None:
+            raise _Refused(hidden)
+        return _Pin(pinned, tip, index)
+
+    def _head(self) -> pygit2.Commit | None:
+        reference = self.repo.references.get(self.site.state.ref("head"))
+        return None if reference is None else self.repo[reference.target].peel(pygit2.Commit)
+
+    def _capture(self, head: pygit2.Commit | None, pin: _Pin) -> Captured:
+        """Step 3's capture, over ``<W>/head``'s source paths and H0's: C is H0's tree with the captured paths
+        replaced, so each source path H0 holds must be captured, or recorded absent."""
+        base = None if pin.old_tip is None else self.repo[pin.old_tip].peel(pygit2.Tree)
+        captured = capture(
+            self.repo,
+            self.site.folder,
+            self.site.project_path,
+            None if head is None else head.tree,
+            Widened((GITIGNORE,), () if base is None else (base,)),
+        )
+        if isinstance(captured, Finding):
+            raise _Refused(captured)
+        self.findings.extend(captured.findings)
+        return captured
+
+    def _draft(self, head: pygit2.Commit | None, captured: Captured) -> pygit2.Oid | None:
+        """The draft a refusal takes of the capture, once its ``benchhand.toml`` names no other project: a capture
+        whose config parses and names another project id is ``project.changed``, and no draft is taken."""
+        found = captured_project_id(self.repo, captured, self.site.project_path)
+        if found is not None and found != self.site.project_id:
+            raise _Refused(_changed(found, self.site.project_id))
+        ignore = f"{self.prefix}{GITIGNORE}"
+        source = {path: file for path, file in captured.files.items() if path != ignore}
+        return draft_captured(self.store, self.site.state, head, Captured(source, captured.findings)).draft
+
+    def _derive(self, head: pygit2.Commit | None, captured: Captured, source: _Source) -> DerivedVersion:
+        """Step 3's parse. The project files a loader reads are held together while they load, so their bytes, from
+        their blobs' headers, are within :data:`PROJECT_FILES_CAP` before any is read."""
+        total = sum(
+            object_header(self.repo, source.blobs[path])[1] for path in source if is_project_file(path)
+        )
+        if total > PROJECT_FILES_CAP:
+            raise _Refused(_too_large("project files", total, PROJECT_FILES_CAP))
+        derived = derive_version(source, source.links)
+        if isinstance(derived, Unrepresentable):
+            draft = self._draft(head, captured)
+            self.findings.extend(derived.findings[1:])
+            raise _Refused(derived.findings[0], draft=draft)
+        self.findings.extend(derived.findings)
+        return derived
+
+    def _check_checkout(self, pin: _Pin, head: pygit2.Commit | None, captured: Captured) -> None:
+        """Step 4: the lock still holds the token, no ``index.lock``, and the index stat unchanged."""
+        git_dir = self.store.git_dir
+        if (
+            holds(git_dir, HEAD_LOCK, self.token)
+            and not (git_dir / INDEX_LOCK).exists()
+            and index_stat(git_dir) == pin.index
+        ):
+            return
+        draft = self._draft(head, captured)
+        message = (
+            "a git command rewrote the index or the files while the save captured them, so no version was made; "
+            "the capture is kept as a draft, and a retry once the command ends saves what is on disk then"
+        )
+        raise _Refused(error(CHECKOUT_CHANGED, PROJECT, message), draft=draft)
+
+    # Step 5
+
+    def _name(self, saved: SavedVersions, derived: DerivedVersion, source: _Source) -> _Named:
+        portable = not_portable(source)
+        if portable is not None:
+            raise _Refused(portable)
+        settings = self._settings(derived, saved)
+        versions = project_versions(self.repo, settings.prefix, self.site.project_id, self.site.project_path)
+        if versions.foreign:
+            raise _Refused(_foreign(versions.foreign[0], settings.prefix))
+        previous = self._previous(versions)
+        machines, machine_findings, checks = self._judged(source)
+        suggestion = suggest(derived, snapshot_hashes(machines), None if previous is None else previous[0])
+        if isinstance(suggestion, Finding):
+            raise _Refused(suggestion)
+        version = self._chosen(suggestion)
+        tag = f"{settings.prefix}{version}"
+        own = frozenset(each.name for each in (*saved.tags, *versions.own))
+        self._free(tag, version, own)
+        named = _Named(
+            version,
+            tag,
+            suggestion,
+            None if previous is None else previous[1],
+            machines,
+            checks,
+            settings.branch_never,
+            own,
+        )
+        named.findings.extend((*machine_findings, *suggestion.notes))
+        return named
+
+    def _settings(self, derived: DerivedVersion, saved: SavedVersions) -> _Settings:
+        """What the captured ``benchhand.toml`` decides: its project id is the open's, and its prefix the one the
+        project's versions hold."""
+        document = derived.entities.settings
+        project = document.get("project")
+        found = project.get("id") if isinstance(project, dict) else None
+        if found != self.site.project_id:
+            raise _Refused(_changed(found, self.site.project_id))
+        git = document.get("git", {})
+        try:
+            settings = GitSettings.model_validate(git if isinstance(git, dict) else None)
+        except ValidationError as invalid:
+            raise _Refused(_git_invalid(invalid)) from invalid
+        if saved.prefixes and settings.tag_prefix not in saved.prefixes:
+            raise _Refused(_prefix_changed(settings.tag_prefix, saved.prefixes))
+        return _Settings(settings.tag_prefix, settings.branch == GitBranchMode.never)
+
+    def _free(self, tag: str, version: str, own: frozenset[str]) -> None:
+        """The tag name is one git takes, no tag or tombstone of the project holds it, and no other tag shares a
+        version prefix with it."""
+        if not pygit2.reference_is_valid_name(f"{TAGS}{tag}"):
+            raise _Refused(_prefix_invalid(tag))
+        if self.repo.references.get(f"{TAGS}{tag}") is not None:
+            raise _Refused(_taken(tag))
+        clash = overlapping(self.repo, tag, own)
+        if clash is not None:
+            raise _Refused(_overlap(clash, tag))
+        deleted = deleted_versions(self.repo, self.site.project_id)
+        if isinstance(deleted, Finding):
+            raise _Refused(deleted)
+        if version in deleted:
+            raise _Refused(_taken(tag, deleted=True))
+
+    def _previous(self, versions: ProjectVersions) -> tuple[Baseline, PreviousVersion] | None:
+        tag = versions.previous()
+        if tag is None:
+            return None
+        try:  # another worktree's save of it may still wait for the B2 of its tag
+            sync_ref(self.store, f"{TAGS}{tag.name}")
+        except RefSyncError as failed:
+            raise _Refused(_sync_failed(failed, published=False)) from failed
+        found = None if tag.damaged else baseline_of(self.repo, tag, self.site.project_path)
+        if found is None:
+            message = f"the version {tag.name} that this save follows isn't what a save writes, so no version is made"
+            raise _Refused(error(PREVIOUS_DAMAGED, PROJECT, message, subject=tag.name))
+        return found
+
+    def _chosen(self, suggestion: Suggestion) -> str:
+        chosen = self.request.version
+        if chosen is None:
+            return suggestion.suggested
+        order = version_order(chosen, suggestion.previous)
+        if order is not None:
+            raise _Refused(order)
+        return chosen
+
+    def _judged(
+        self, source: _Source
+    ) -> tuple[dict[str, ResolvedMachine], list[Finding], tuple[CheckResult, ...]]:
+        """The machines the project uses and the save checks, both over the captured project files."""
+        files = {path: source[path] for path in source if is_project_file(path)}
+        machines: dict[str, ResolvedMachine] = {}
+        findings: list[Finding] = list(self.library.findings)
+        with project_view(files) as root:
+            if isinstance(root, Unrepresentable):
+                raise _Refused(root.findings[0])
+            view = load_machine_view(root)
+            for process in view.needed:
+                resolved = resolve_in_use(view, self.library, process)
+                if isinstance(resolved, ResolvedMachine):
+                    machines[process] = resolved
+                else:
+                    findings.extend(resolved)
+            checks = run_save_checks(load_project(root))
+        return machines, findings, checks
+
+    def _objects(
+        self, pin: _Pin, captured: Captured, derived: DerivedVersion, named: _Named
+    ) -> tuple[VersionTree, pygit2.Oid, pygit2.Oid]:
+        """The end of step 5: C's tree, C and the tag object, each document within its reader's cap."""
+        bump = manifest_bump(named.suggestion, named.version)
+        facts = SaveFacts(
+            project_id=self.site.project_id,
+            project=self.site.project_path,
+            version=named.version,
+            line=MAINLINE,
+            message=self.request.message,
+            author=self.request.author,
+            created_at=utc_now(),
+            machines=snapshot_hashes(named.machines),
+            previous=named.previous,
+            bump=bump,
+        )
+        manifest = manifest_bytes(version_manifest(derived, facts))
+        if len(manifest) > MANIFEST_CAP:
+            raise _Refused(_too_large("manifest", len(manifest), MANIFEST_CAP))
+        _check_documents(derived.documents)
+        documents = {
+            **derived.documents,
+            **snapshot_documents(named.machines),
+            MANIFEST_FILE: manifest,
+            CHECKS_FILE: _checks_bytes(named.checks),
+        }
+        base = None if pin.old_tip is None else self.repo[pin.old_tip].peel(pygit2.Tree)
+        tree = version_tree(self.repo, base, captured, self.prefix, documents)
+        signature = _signature(self.repo)
+        message = f"benchhand: {named.tag}: {self.request.message.strip()}\n"
+        parents = [] if pin.old_tip is None else [pin.old_tip]
+        commit = self.repo.create_commit(None, signature, signature, message, tree.tree, parents)
+        tag_message = VersionTagMessage(
+            op_id=self.request.op_id,
+            author=self.request.author,
+            bump=None if bump is None else TagBump(suggested=bump.suggested, chosen=bump.chosen),
+            project_id=self.site.project_id,
+        )
+        text = canonical_json(tag_message.model_dump(mode="json")).decode()
+        try:
+            tag_object = write_tag(self.store, name=named.tag, target=commit, tagger=signature, message=text)
+        except TagTooLarge as large:
+            raise _Refused(_too_large(large.what, large.size, large.cap)) from large
+        return tree, commit, tag_object
+
+    # Steps 6 and 7
+
+    def _record(self, record: PendingSaveRecord, written: list[pygit2.Oid]) -> pygit2.Oid:
+        try:
+            return write_pending(self.site, record, written)
+        except RecordTooLarge as large:
+            raise _Refused(_too_large(large.record, large.size, large.cap)) from large
+        except RefSyncError as failed:
+            raise _Refused(_sync_failed(failed, published=False)) from failed
+
+    def _publish(self, named: _Named, tag_object: pygit2.Oid) -> None:
+        """Step 7, the commit point, under the repository's tag publication lock: no other tag shares a version
+        prefix with this one now, then the create. Anything but a published tag is a refusal; a published tag
+        whose sync failed is raised on as ``RefSyncError`` with ``published`` true."""
+        tag = named.tag
+        try:
+            with hold_tag_lock(self.store.common_dir):
+                clash = overlapping(self.repo, tag, named.own)
+                if clash is not None:
+                    raise _Refused(_overlap(clash, tag))
+                create_ref(self.store, f"{TAGS}{tag}", tag_object, publishes=True)
+        except pygit2.AlreadyExistsError as taken:
+            raise _Refused(_taken(tag, since=True)) from taken
+        except StorageBusyError as busy:
+            raise _Refused(busy.finding()) from busy
+        except RefSyncError:
+            raise
+        except (OSError, pygit2.GitError) as failed:
+            found = self.repo.references.get(f"{TAGS}{tag}")
+            if found is None or found.target != tag_object:
+                raise _Refused(_write_failed(failed, before=True)) from failed
+            raise RefSyncError(f"{TAGS}{tag}", True, OSError(errno.EIO, str(failed))) from failed
+
+    def _after_commit(self, prepared: _Prepared) -> Saved | SaveStopped:
+        record, pending = prepared.record, prepared.pending
+        try:
+            crossed("published")
+            record = record.model_copy(update={"disposition": decided(record)})
+            pending = update_pending(self.site, pending, record)
+            crossed("step8.recorded")
+            disposition = finish_save(self.site, pending, record)
+        except (OSError, pygit2.GitError, RefMovedError, ValueError) as failed:
+            return self._kept(failed)
+        return Saved(
+            prepared.named.version,
+            prepared.named.tag,
+            pygit2.Oid(hex=record.tag_object),
+            pygit2.Oid(hex=record.version_commit),
+            None if record.old_tip is None else pygit2.Oid(hex=record.old_tip),
+            disposition,
+            (
+                *self.settled,
+                *self.findings,
+                *prepared.named.findings,
+                *skipped(disposition, record.branch_never),
+            ),
+            prepared.named.checks,
+            replace(prepared.named.suggestion, notes=()),
+        )
+
+    def _kept(self, failed: Exception) -> SaveStopped:
+        """An error after the commit point: the version exists, and the record and both locks stay."""
+        if isinstance(failed, RefSyncError):
+            finding = _sync_failed(failed, published=True)
+        else:
+            finding = _write_failed(failed, before=False)
+        return SaveStopped(finding, (*self.settled, *self.findings), published=True)
+
+    # The exit
+
+    def _leave(self, refused: _Refused) -> SaveStopped:
+        """The one exit of a refusal before the commit point: the record deleted, the locks unlinked."""
+        left = self._exit()
+        findings = (*self.settled, *self.findings, *left)
+        return SaveStopped(refused.finding, findings, published=False, draft=refused.draft)
+
+    def _exit(self) -> list[Finding]:
+        """Delete this save's record, if step 6 created it, and unlink each lock that holds its token; a removal
+        that fails is ``save.lock_left``."""
+        left: list[Finding] = []
+        try:
+            pending = read_pending(self.site)
+            if isinstance(pending, tuple) and pending[1].op_id == self.request.op_id:
+                delete_pending(self.site, pending[0])
+        except (OSError, pygit2.GitError, RefMovedError):
+            left.append(_left("<W>/pending-save"))
+        for name in (INDEX_LOCK, HEAD_LOCK):
+            try:
+                release_lock(self.store.git_dir, name, self.token)
+            except OSError:
+                left.append(_left(name))
+        return left
+
+
+def _replied(reply: SaveReply, settled: tuple[Finding, ...]) -> Saved:
+    """The stored reply of a save, as a retry with its ``op_id`` gives it."""
+    suggestion = reply.suggestion
+    return Saved(
+        reply.version,
+        reply.tag,
+        pygit2.Oid(hex=reply.tag_object),
+        pygit2.Oid(hex=reply.version_commit),
+        None if reply.base is None else pygit2.Oid(hex=reply.base),
+        reply.disposition,
+        (
+            *settled,
+            *(
+                Finding.model_validate(each.model_dump(mode="json", exclude_unset=True))
+                for each in reply.findings
+            ),
+        ),
+        tuple(reply.checks),
+        Suggestion(suggestion.previous, suggestion.suggested, suggestion.bump, tuple(suggestion.reasons)),
+        retried=True,
+    )
+
+
+def _suggestion_record(suggestion: Suggestion) -> SaveSuggestion:
+    """The suggestion as the record and the result hold it. A reason that isn't ambiguous leaves ``ambiguous`` out,
+    as the manifest does: the contract takes only ``true`` there, never null."""
+    reasons = [
+        ManifestBumpReason.model_validate(reason.model_dump(mode="json", exclude_none=True))
+        for reason in suggestion.reasons
+    ]
+    return SaveSuggestion(
+        previous=suggestion.previous, suggested=suggestion.suggested, bump=suggestion.bump, reasons=reasons
+    )
+
+
+def _check_documents(documents: Mapping[str, bytes]) -> None:
+    """The entity documents within the caps their reader reads a version's with: in number, each, and in all."""
+    total = 0
+    for path, data in documents.items():
+        total += len(data)
+        if len(data) > DOCUMENT_CAP_BYTES:
+            raise _Refused(_too_large(path, len(data), DOCUMENT_CAP_BYTES))
+    if len(documents) > DOCUMENTS_CAP:
+        raise _Refused(_too_large("entity documents", len(documents), DOCUMENTS_CAP, unit="documents"))
+    if total > DOCUMENTS_BYTES_CAP:
+        raise _Refused(_too_large("entity documents", total, DOCUMENTS_BYTES_CAP))
+
+
+def _library(folder: Path | None) -> Library:
+    return Library(Path(), None, {}) if folder is None else open_library(folder)
+
+
+def _checks_bytes(checks: tuple[CheckResult, ...]) -> bytes:
+    return canonical_json(
+        [check.model_dump(mode="json", by_alias=True, exclude_none=True) for check in checks]
+    )
+
+
+def _signature(repo: pygit2.Repository) -> pygit2.Signature:
+    try:
+        return repo.default_signature
+    except KeyError:
+        return pygit2.Signature(*_SIGNATURE)
+
+
+def _busy(lock: str) -> Finding:
+    message = (
+        f"git holds {lock} in this worktree, so the save wrote nothing; retry once the git command ends, or delete "
+        f"{lock} when no git process runs"
+    )
+    return error(GIT_BUSY, PROJECT, message, subject=lock)
+
+
+def _changed(found: Any, opened: str) -> Finding:
+    message = (
+        f"the captured benchhand.toml names the project {found!r}, and this handle opened {opened}, so no version "
+        "was made; open the folder again"
+    )
+    return error(CHANGED, CONFIG_FILE, message)
+
+
+def _git_invalid(invalid: ValidationError) -> Finding:
+    detail = invalid.errors()[0].get("msg", "a value its contract refuses")
+    message = (
+        f"the [git] table of the captured benchhand.toml breaks its contract ({detail}), so the tag prefix isn't "
+        "known and no version was made"
+    )
+    return error(SAVE_INVALID, CONFIG_FILE, message, subject="git")
+
+
+def _prefix_changed(prefix: str, established: frozenset[str]) -> Finding:
+    held = ", ".join(repr(each) for each in sorted(established))
+    message = (
+        f"this project's versions are tagged under {held}, and a project's tag prefix is fixed after its first "
+        f"version, so no version is made under {prefix!r}; set [git] tag_prefix back to {held}"
+    )
+    return error(TAG_PREFIX_CHANGED, CONFIG_FILE, message, subject=prefix)
+
+
+def _prefix_invalid(tag: str) -> Finding:
+    message = (
+        f"{tag} is no tag name git takes, so no version is made; give [git] tag_prefix a value that doesn't start "
+        "with a dot or hold '..', '@{' or a lock suffix"
+    )
+    return error(TAG_PREFIX_INVALID, CONFIG_FILE, message, subject=tag)
+
+
+def _overlap(clash: str, tag: str) -> Finding:
+    message = (
+        f"the tag {clash} names no version of this project and shares a version prefix with {tag}, so each "
+        "project would read the other's tags as its own versions and no version is made; give this project a "
+        "[git] tag_prefix that no other tag starts with"
+    )
+    return error(TAG_PREFIX_CONFLICT, PROJECT, message, subject=clash)
+
+
+def _pending_elsewhere(tag: str) -> Finding:
+    message = (
+        f"{tag} was saved by this op_id in another worktree, and that worktree hasn't finished its settlement yet; "
+        "the version is published, and the next open or benchhand write there finishes it"
+    )
+    return error(PENDING_ELSEWHERE, PROJECT, message, subject=tag)
+
+
+def _saved_elsewhere(tag: str, project_path: str) -> Finding:
+    message = (
+        f"the tag {tag} is a version of this project, and its version holds no manifest in {project_path}, so it "
+        "was saved from another folder of the project; a save doesn't follow a renamed project folder yet, so no "
+        "version is made here"
+    )
+    return error(SAVED_ELSEWHERE, PROJECT, message, subject=tag)
+
+
+def _foreign(tag: VersionTag, prefix: str) -> Finding:
+    message = (
+        f"the tag {tag.name} is under this project's tag prefix {prefix!r} and names no version of this project, so "
+        "no version is made; give this project a [git] tag_prefix no other tag uses"
+    )
+    return error(TAG_PREFIX_CONFLICT, PROJECT, message, subject=tag.name)
+
+
+def _taken(tag: str, *, since: bool = False, deleted: bool = False) -> Finding:
+    if deleted:
+        when = "a deleted version had it, and a deleted version's name is never used again"
+    elif since:
+        when = "another save took it since this one chose it"
+    else:
+        when = "a tag holds it"
+    return error(
+        VERSION_TAKEN, PROJECT, f"the version name {tag} is taken: {when}, so no version is made", subject=tag
+    )
+
+
+def _too_large(what: str, size: int, cap: int, *, unit: str = "bytes") -> Finding:
+    message = (
+        f"the save's {what} would be {size:,} {unit}, past the {cap:,} its reader takes, so nothing was written and "
+        "no version was made"
+    )
+    return error(TOO_LARGE, PROJECT, message, subject=what)
+
+
+def _write_failed(failed: Exception, *, before: bool) -> Finding:
+    reason = failed.strerror if isinstance(failed, OSError) and failed.strerror else type(failed).__name__
+    if before:
+        message = f"an object, ref or lock of the save couldn't be written ({reason}), so no version was made"
+    else:
+        message = (
+            f"the version is saved, and its settlement couldn't be written ({reason}); git commit and git switch stay "
+            "blocked in this worktree until the next open or benchhand write settles the save"
+        )
+    return error(WRITE_FAILED, PROJECT, message)
+
+
+def _sync_failed(failed: RefSyncError, *, published: bool) -> Finding:
+    if published:
+        message = (
+            f"the version is saved and {failed.ref} couldn't be synced to disk; git commit and git switch stay "
+            "blocked in this worktree until the next open or benchhand write settles the save"
+        )
+    else:
+        message = f"{failed.ref} couldn't be synced to disk, so the save stopped and no version was made"
+    return error(SYNC_FAILED, PROJECT, message, subject=failed.ref)
+
+
+def _left(name: str) -> Finding:
+    message = f"the save couldn't remove its own {name}, so the next open or benchhand write removes it"
+    return warning(LOCK_LEFT, PROJECT, message, subject=name)

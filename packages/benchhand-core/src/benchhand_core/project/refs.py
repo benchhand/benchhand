@@ -21,9 +21,12 @@
   libgit2 made for it, up to the first one that was there; for a delete, the folder that held the loose file (or
   the nearest one left, when libgit2 removed empty ones), then ``packed-refs`` and the common dir, because libgit2
   rewrites ``packed-refs`` when the ref was packed. A failed sync raises :class:`RefSyncError`, whose ``published``
-  says whether the ref is a user-visible commit point that is already in place.
+  says whether the ref is a user-visible commit point that is already in place. :func:`sync_ref` runs B2 again on
+  a ref in place, for a recovery that finds a ref a dead or failed run wrote and must not take it as durable
+  unsynced.
 - **Tag objects** (:func:`write_tag`): the annotated tag object is written to the object database, with no ref, so
-  a create of ``refs/tags/<name>`` after B1 publishes it.
+  a create of ``refs/tags/<name>`` after B1 publishes it. A tag object past the cap its reader reads, its tagger
+  line included, is never written, so a save refuses a tag its reader would ignore.
 
 The helpers write refs in git's common dir only: ``refs/heads``, ``refs/tags`` and ``refs/benchhand``. A per-worktree
 ref (``refs/worktree/``, ``refs/bisect/``, ``refs/rewritten/``) and a pseudo-ref such as ``HEAD`` are refused."""
@@ -47,14 +50,19 @@ if TYPE_CHECKING:
 
 __all__ = [
     "REF_ROOT",
+    "TAG_MESSAGE_CAP",
+    "TAG_OBJECT_CAP",
     "WORKTREE_REF_KINDS",
     "RefMovedError",
     "RefSyncError",
+    "TagTooLarge",
     "WorktreeRef",
     "WorktreeState",
     "create_ref",
     "delete_ref",
+    "sync_deleted",
     "sync_objects",
+    "sync_ref",
     "update_ref",
     "write_tag",
 ]
@@ -68,6 +76,10 @@ _WORKTREE_NAME = re.compile(r"^refs/benchhand/[^/]+/wt/")
 _PER_WORKTREE = ("refs/worktree/", "refs/bisect/", "refs/rewritten/")
 _MOVED = "old reference value does not match"  # libgit2's refusal of a ref that moved since it was read
 _PACKED_REFS = "packed-refs"
+TAG_MESSAGE_CAP = 64 * 1024
+"""Bytes of a tag object's message read, and written; a version tag's message holds four short fields."""
+TAG_OBJECT_CAP = TAG_MESSAGE_CAP + 4 * 1024
+"""Bytes of a whole tag object read, and written: its message and its own lines (object, type, tag, tagger)."""
 
 
 class WorktreeRef(str):
@@ -194,7 +206,7 @@ def update_ref(
 def delete_ref(store: Store, name: str, old: pygit2.Oid) -> None:
     """Delete the ref ``name`` by matching delete, then B2. A ref that is gone or names anything but ``old`` raises
     :class:`RefMovedError`, and the ref keeps what it names."""
-    path = _loose_path(name)
+    _loose_path(name)  # a name the helpers don't write raises before anything is deleted
     reference = _matching(store, name, old)
     try:
         reference.delete()
@@ -202,6 +214,15 @@ def delete_ref(store: Store, name: str, old: pygit2.Oid) -> None:
         if _MOVED in str(refused):
             raise RefMovedError(name, old, _target(store, name)) from refused
         raise
+    sync_deleted(store, name)
+
+
+def sync_deleted(store: Store, name: str) -> None:
+    """B2 of a delete of the ref ``name``: the folder that held its loose file (or the nearest one left), then
+    ``packed-refs`` and the common dir. :func:`delete_ref` runs it, and a recovery runs it again for a ref it finds
+    gone, since the run that deleted it may have died, or failed, before this barrier. A failed sync raises
+    :class:`RefSyncError`."""
+    path = _loose_path(name)
     try:
         sync_folder(_nearest_folder(store.common_dir, path.parent))
         packed = store.common_dir / _PACKED_REFS
@@ -212,18 +233,55 @@ def delete_ref(store: Store, name: str, old: pygit2.Oid) -> None:
         raise RefSyncError(name, False, failed) from failed
 
 
+def sync_ref(store: Store, name: str, *, published: bool = False) -> None:
+    """B2 again for the ref ``name`` that is in place: its loose file and each folder from its own up to ``refs/``,
+    or, for a packed ref, ``packed-refs`` and the common dir. A recovery runs it before it takes a ref it finds in
+    place as done, since the run that wrote the ref may have died, or failed, before its own B2. A failed sync
+    raises :class:`RefSyncError`."""
+    path = _loose_path(name)
+    try:
+        loose = store.common_dir / path
+        if loose.is_file():
+            sync_file(loose)
+            folder = loose.parent
+            while folder != store.common_dir:
+                sync_folder(folder)
+                folder = folder.parent
+        else:
+            sync_file(store.common_dir / _PACKED_REFS)
+        sync_folder(store.common_dir)
+    except OSError as failed:
+        raise RefSyncError(name, published, failed) from failed
+
+
 def write_tag(
     store: Store, *, name: str, target: pygit2.Oid, tagger: pygit2.Signature, message: str
 ) -> pygit2.Oid:
     """Write the annotated tag object ``name`` for the object ``target`` to the object database and return its id.
     No ref names it: :func:`create_ref` of ``refs/tags/<name>``, after B1, publishes it. A name git refuses, and a
-    tagger whose name or email holds ``<``, ``>`` or a line break, raise ``ValueError``."""
+    tagger whose name or email holds ``<``, ``>`` or a line break, raise ``ValueError``; a whole tag object past
+    :data:`TAG_OBJECT_CAP`, its tagger line included, or a message past :data:`TAG_MESSAGE_CAP`, raises
+    :class:`TagTooLarge`, and nothing is written."""
     if not pygit2.reference_is_valid_name(f"refs/tags/{name}"):
         raise ValueError(f"{name!r} is no valid tag name")
     kind = store.repo[target].type_str
     body = message if message.endswith("\n") else f"{message}\n"
-    data = f"object {target}\ntype {kind}\ntag {name}\ntagger {_signature_line(tagger)}\n\n{body}"
-    return store.repo.odb.write(ObjectType.TAG, data.encode())
+    data = f"object {target}\ntype {kind}\ntag {name}\ntagger {_signature_line(tagger)}\n\n{body}".encode()
+    if len(body.encode()) > TAG_MESSAGE_CAP:
+        raise TagTooLarge("tag message", len(body.encode()), TAG_MESSAGE_CAP)
+    if len(data) > TAG_OBJECT_CAP:
+        raise TagTooLarge("tag object", len(data), TAG_OBJECT_CAP)
+    return store.repo.odb.write(ObjectType.TAG, data)
+
+
+class TagTooLarge(ValueError):
+    """A tag object :func:`write_tag` would write is past the cap its reader reads: nothing was written."""
+
+    def __init__(self, what: str, size: int, cap: int) -> None:
+        super().__init__(f"the {what} would be {size:,} bytes, past the {cap:,} its reader reads")
+        self.what = what
+        self.size = size
+        self.cap = cap
 
 
 def _signature_line(signature: pygit2.Signature) -> str:
