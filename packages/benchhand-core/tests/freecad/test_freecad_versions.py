@@ -49,12 +49,12 @@ def _read(text: str) -> VersionList:
     return read_versions(text.encode("utf-8"), "freecad-versions.toml")
 
 
-def test_the_shipped_list_holds_1_1_4_as_a_candidate_with_its_checksums_url() -> None:
+def test_the_shipped_list_holds_1_1_4_as_supported_with_its_checksums_url() -> None:
     listed = shipped()
     assert listed.findings == ()
     entry = listed.find("1.1.4")
     assert entry is not None
-    assert entry.status is FreecadVersionStatus.candidate
+    assert entry.status is FreecadVersionStatus.supported
     assert entry.release_url == "https://github.com/FreeCAD/FreeCAD/releases/tag/1.1.4"
     assert entry.checksums_url == RELEASE
     assert [
@@ -84,14 +84,16 @@ def test_the_shipped_list_holds_1_1_4_as_a_candidate_with_its_checksums_url() ->
 
 @pytest.mark.parametrize("platform", ALL_PLATFORMS)
 def test_candidate_is_not_offered(platform: FreecadPlatformName) -> None:
-    """FR-054: the shipped 1.1.4 is a candidate, so the managed download offers nothing yet."""
-    assert shipped().offered(platform) == []
-    assert shipped().offer(platform) is None
+    """FR-054: a candidate is never offered, so 1.1.4 as it shipped before its qualification offered nothing."""
+    candidate = _read(SHIPPED.replace('status = "supported"', 'status = "candidate"'))
+    assert candidate.findings == ()
+    assert candidate.offered(platform) == []
+    assert candidate.offer(platform) is None
 
 
 @pytest.mark.parametrize("platform", ALL_PLATFORMS)
 def test_a_supported_1_1_4_is_offered_on_each_platform_it_lists(platform: FreecadPlatformName) -> None:
-    promoted = _read(SHIPPED.replace('status = "candidate"', 'status = "supported"'))
+    promoted = shipped()
     assert promoted.findings == ()
     offer = promoted.offer(platform)
     assert offer is not None
