@@ -16,7 +16,9 @@ the version went down. The change is classified by :mod:`contracts_gen.breaking`
 
 A contract that is not on the base is new, and needs a history entry only. A contract that is on the base
 and gone from the working tree is a removal: it fails when its version is released, so renaming a released
-contract fails too (a removal plus an addition). A contract edited in place at
+contract fails too (a removal plus an addition). An unreleased removal takes its generated history page with it,
+so it fails unless the contract's page is archived under ``docs/contract/versions/`` with a ``## <version>``
+heading for each version the page had at the base (``versions.REMOVED_DIR``). A contract edited in place at
 a version that no release tag contains is allowed: that version is still unreleased (``ReleasedVersions``).
 """
 
@@ -38,12 +40,15 @@ from .breaking import (
     git_output,
     same_json,
 )
-from .sources import SCHEMA_SUFFIX, SCHEMAS_OUT, ContractSourceError, load_contracts
+from .sources import DOCS_OUT, SCHEMA_SUFFIX, SCHEMAS_OUT, ContractSourceError, load_contracts
+from .versions import PAGES_DIR, REMOVED_DIR
 
 RELEASE_TAG_GLOBS = ("v*", "rc/v*")
 """The tags whose contracts count as released: releases and release candidates."""
 DEFAULT_BASE_BRANCH = "main"
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+_HEADING = re.compile(r"^## (\S+)$", re.MULTILINE)
+"""A version's heading on a history page (``versions.render_history_page``)."""
 
 
 class BumpGateError(Exception):
@@ -148,7 +153,7 @@ def check_bumps(repo_root: Path, base: str, history: History) -> list[str]:
     problems = [
         problem
         for rel_path in sorted(old.keys() - new.keys())
-        for problem in _removal_problems(rel_path, old[rel_path], released, base)
+        for problem in _removal_problems(rel_path, old[rel_path], released, (repo_root, point, base))
     ]
     for rel_path, schema in sorted(new.items()):
         if rel_path not in old:
@@ -160,13 +165,39 @@ def check_bumps(repo_root: Path, base: str, history: History) -> list[str]:
     return problems
 
 
-def _removal_problems(rel_path: str, old: dict[str, Any], released: ReleasedVersions, base: str) -> list[str]:
+def _removal_problems(
+    rel_path: str, old: dict[str, Any], released: ReleasedVersions, where: tuple[Path, str, str]
+) -> list[str]:
+    repo_root, point, base = where
     version = str(old.get("x-version"))
-    if not released.contains(rel_path, version):
+    if released.contains(rel_path, version):
+        return [
+            f"{rel_path}: removed since {base}, but its x-version {version} is in a release tag; a released "
+            "contract can't be removed or renamed"
+        ]
+    return _archive_problems(repo_root, point, rel_path, base)
+
+
+def _archive_problems(repo_root: Path, point: str, rel_path: str, base: str) -> list[str]:
+    """The removed contract's history page at ``point`` must have its archive in the working tree, with a heading
+    for each version the page had. The page is the generated one, or the hand-written one of the layout before
+    x-history (bhn-3y56y), which was at the archive's path."""
+    name = rel_path.removesuffix(SCHEMA_SUFFIX)
+    archive = f"{REMOVED_DIR}/{name}.md"
+    pages = (f"{DOCS_OUT}/{PAGES_DIR}/{name}.md", archive)
+    texts = [git_output(repo_root, "show", f"{point}:{page}", check=False) for page in pages]
+    versions = set(_HEADING.findall("".join(texts)))
+    if not any(texts):
         return []
+    path = repo_root / archive
+    kept = set(_HEADING.findall(path.read_text(encoding="utf-8"))) if path.is_file() else set()
+    missing = sorted(versions - kept)
+    if path.is_file() and not missing:
+        return []
+    detail = f"it lacks the heading of {', '.join(missing)}" if path.is_file() else "it doesn't exist"
     return [
-        f"{rel_path}: removed since {base}, but its x-version {version} is in a release tag; a released "
-        "contract can't be removed or renamed"
+        f"{rel_path}: removed since {base}, which drops its history page; keep the page's notes in {archive}, "
+        f"one `## <version>` heading each ({detail})"
     ]
 
 

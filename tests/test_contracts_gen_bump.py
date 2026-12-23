@@ -7,14 +7,20 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
+from contracts_gen.__main__ import main as contracts_gen
 from contracts_gen.breaking import GitError
 from contracts_gen.bump import BumpGateError, check_bumps, default_base, has_history
-from contracts_gen.sources import SCHEMAS_OUT
+from contracts_gen.emit import DECLARATIONS, TSP, TypeSpecError, read_source, write_published_schemas
+from contracts_gen.history import HistoryEntry
+from contracts_gen.normalise import NormaliseError
+from contracts_gen.sources import CONTRACTS_DIR, DOCS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
+from contracts_gen.versions import REMOVED_DIR, write_versions
 
 WIDGET = "record/widget.schema.json"
 WIDGET_ID = "https://example.invalid/widget.schema.json"
@@ -225,14 +231,51 @@ def test_renaming_a_released_contract_fails_as_a_removal(repo: Path) -> None:
     assert problem.startswith(f"{WIDGET}: removed since main")
 
 
-def test_deleting_a_contract_whose_version_is_unreleased_passes(repo: Path) -> None:
-    """``main`` moves the widget to 1.1.0 after the tag, so a branch may delete it."""
+def _regenerate_history(repo: Path) -> str:
+    """Write the history pages and the index as ``task contracts`` does, replacing the generated docs; the index."""
+    shutil.rmtree(repo / DOCS_OUT, ignore_errors=True)
+    versions = json.loads((repo / HISTORY).read_text())
+    history = {
+        rel_path: tuple(HistoryEntry(version, f"The notes of {version}.") for version in listed)
+        for rel_path, listed in versions.items()
+    }
+    write_versions(load_contracts(repo / SCHEMAS_OUT), history, repo / DOCS_OUT, repo / REMOVED_DIR)
+    return (repo / DOCS_OUT / "versions.md").read_text()
+
+
+def test_deleting_a_contract_whose_version_is_unreleased_needs_its_history_page_archived(repo: Path) -> None:
+    """``main`` moves the widget to 1.1.0 after the tag, so a branch may delete it, but not its history."""
+    # bhn-nmbtp, review of a1c5bb79: the regeneration drops the generated page of a deleted contract
     _git(repo, "switch", "-q", "main")
     _write(repo, ADDITIVE, "1.1.0", _history("1.1.0"))
+    _regenerate_history(repo)
     _commit(repo, "unreleased 1.1.0")
+    page = (repo / DOCS_OUT / "versions" / "record" / "widget.md").read_text()
     _git(repo, "switch", "-q", "-c", "delete")
     _drop_widget(repo)
+    history = json.loads((repo / HISTORY).read_text())
+    del history[WIDGET]
+    (repo / HISTORY).write_text(json.dumps(history))
+    _regenerate_history(repo)
+    assert not (repo / DOCS_OUT / "versions" / "record" / "widget.md").exists()
+    archive = repo / REMOVED_DIR / "record" / "widget.md"
+    assert _check(repo) == [
+        f"{WIDGET}: removed since main, which drops its history page; keep the page's notes in "
+        f"{REMOVED_DIR}/record/widget.md, one `## <version>` heading each (it doesn't exist)"
+    ]
+
+    archive.parent.mkdir(parents=True)
+    archive.write_text(page.split("## 1.0.0")[0])
+    [problem] = _check(repo)
+    assert problem.endswith("(it lacks the heading of 1.0.0)")
+
+    archive.write_text(page)
     assert _check(repo) == []
+    index = _regenerate_history(repo)
+    assert (
+        "| `record/widget` | not published | [record/widget](../versions/record/widget.md) |"
+        in index.splitlines()
+    )
 
 
 def test_deleting_the_last_contract_is_reported_not_raised_as_a_source_error(repo: Path) -> None:
@@ -423,3 +466,105 @@ def test_an_x_history_entry_counts_for_its_contract_and_version_only() -> None:
     assert has_history(history, WIDGET, "1.0.0") is True
     assert has_history(history, WIDGET, "2.0.0") is False
     assert has_history(history, "record/other.schema.json", "1.1.0") is False
+
+
+needs_node = pytest.mark.skipif(
+    shutil.which("node") is None or not (REPO_ROOT / CONTRACTS_DIR / TSP).is_file(),
+    reason="needs node and `pnpm install` in contracts/",
+)
+OWNER_TSP = """import "@typespec/json-schema";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/demo/widget/")
+@extension("x-history", #[{history}])
+namespace Owner;
+
+/** A widget. */
+@id("https://benchhand.dev/contracts/demo/widget.schema.json")
+@extension("x-version", "{version}")
+model Widget {{
+  name: string;{extra}
+}}
+"""
+SIBLING_TSP = """import "@typespec/json-schema";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/demo/widget/")
+{history}namespace Sibling;
+
+/** A helper of the widget, declared in a second namespace with its @baseUri. */
+scalar SiblingHelper extends string;
+"""
+FIRST = '#{ version: "1.0.0", note: "The first version." }'
+COLOUR = '#{ version: "1.1.0", note: "Adds `colour`." }'
+
+
+def _typespec(repo: Path, owner: list[str], sibling: list[str] | None, version: str = "1.1.0") -> Path:
+    """A contracts tree with the widget's root in namespace Owner and, unless ``sibling`` is None, a helper in
+    namespace Sibling with the same @baseUri; each namespace carries the x-history entries it is given."""
+    contracts = repo / CONTRACTS_DIR
+    if not contracts.exists():
+        (contracts / "scripts").mkdir(parents=True)
+        shutil.copy(REPO_ROOT / CONTRACTS_DIR / "tspconfig.yaml", contracts)
+        shutil.copy(REPO_ROOT / CONTRACTS_DIR / DECLARATIONS, contracts / DECLARATIONS)
+        (contracts / "node_modules").symlink_to(REPO_ROOT / CONTRACTS_DIR / "node_modules")
+        (repo / ".gitignore").write_text("contracts/node_modules\n")
+    extra = "\n  colour?: string;" if version != "1.0.0" else ""
+    (contracts / "demo").mkdir(exist_ok=True)
+    (contracts / "demo" / "widget.tsp").write_text(
+        OWNER_TSP.format(history=", ".join(owner), version=version, extra=extra)
+    )
+    imports = 'import "./demo/widget.tsp";\n'
+    if sibling is not None:
+        history = f'@extension("x-history", #[{", ".join(sibling)}])\n' if sibling else ""
+        (contracts / "demo" / "sibling.tsp").write_text(SIBLING_TSP.format(history=history))
+        imports += 'import "./demo/sibling.tsp";\n'
+    (contracts / "main.tsp").write_text(imports)
+    return contracts
+
+
+@needs_node
+def test_a_sibling_namespace_cannot_supply_the_history_of_a_bump_to_the_gate_or_the_generator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-justified: the version gate's x-history credit, read from the TypeSpec compiler; a false pass would let a
+    bump land without its history, which no later run catches."""
+    # bhn-nmbtp, review of a1c5bb79: the history binds to the namespace that declares the published root
+    repo = tmp_path
+    _git(repo, "init", "-q", "-b", "main")
+    contracts = _typespec(repo, [FIRST], None, version="1.0.0")
+    write_published_schemas(contracts, repo / SCHEMAS_OUT)
+    _commit(repo, "release")
+    _git(repo, "tag", "v1.0.0")
+    _git(repo, "switch", "-q", "-c", "feature")
+    monkeypatch.setattr("contracts_gen.__main__.REPO_ROOT", repo)
+
+    _typespec(repo, [FIRST], [COLOUR])
+    with pytest.raises(
+        NormaliseError, match="namespace Sibling carries x-history for demo/widget.schema.json"
+    ):
+        write_published_schemas(contracts, repo / SCHEMAS_OUT)
+    assert contracts_gen(["bump", "--base", "main"]) == 1
+
+    _typespec(repo, [COLOUR, FIRST], [])
+    write_published_schemas(contracts, repo / SCHEMAS_OUT)
+    published = json.loads((repo / SCHEMAS_OUT / "demo" / "widget.schema.json").read_text())
+    assert (published["x-version"], list(published["$defs"])) == ("1.1.0", ["SiblingHelper"])
+    assert contracts_gen(["bump", "--base", "main"]) == 0
+
+
+@needs_node
+def test_a_second_statement_of_the_roots_namespace_cannot_replace_its_history(tmp_path: Path) -> None:
+    # A reopened `namespace Owner;` takes decorators too; the compiler keeps both, and the source refuses the pair.
+    contracts = _typespec(tmp_path, [COLOUR, FIRST], None)
+    part = '@extension("x-history", #[#{ version: "1.1.0", note: "Another note." }])\nnamespace Owner;\n'
+    (contracts / "demo" / "part.tsp").write_text(
+        'import "@typespec/json-schema";\n\nusing TypeSpec.JsonSchema;\n\n' + part
+    )
+    (contracts / "main.tsp").write_text('import "./demo/widget.tsp";\nimport "./demo/part.tsp";\n')
+    with pytest.raises(TypeSpecError, match="namespace Owner: @extension x-history more than once"):
+        read_source(contracts)

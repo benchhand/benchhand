@@ -127,12 +127,15 @@ class Source:
     """The TypeSpec name of each contract's root declaration, keyed by the contract's path. It names the root's
     generated Python and TypeScript class (``sources.class_named``), so the name stays when the title changes."""
     history: dict[str, tuple[HistoryEntry, ...]] = field(default_factory=dict)
-    """The ``x-history`` of each contract's namespace, keyed by the contract's path (``versions``)."""
+    """The ``x-history`` of each contract's namespace, keyed by the contract's path (``versions``). Like
+    ``keyword_orders``, it is taken only from the namespace that declares the contract's root: another
+    namespace with the same ``@baseUri`` that carries either is refused, so it can't supply or replace them."""
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Source:
         orders: dict[str, list[str]] = {}
         history: dict[str, tuple[HistoryEntry, ...]] = {}
+        owners = _root_namespaces(data["declarations"])
         for namespace in data["namespaces"]:
             extensions = dict(namespace["extensions"])
             order = extensions.pop(KEYWORD_ORDER_KEY, None)
@@ -143,12 +146,42 @@ class Source:
                     f"declaration; {', '.join(sorted(extensions))} would be lost"
                 )
             rel_path = _locate(f"{namespace['baseUri']}namespace.json")[0]
+            if order is None and entries is None:
+                continue
+            if rel_path in owners:
+                _check_owner(namespace, rel_path, owners[rel_path])
             if order is not None:
                 orders[rel_path] = _keyword_order(order)
             if entries is not None:
                 history[rel_path] = parse_history(entries, rel_path)
         ids = [declaration["id"] for declaration in data["declarations"]]
         return cls(ids, orders, _root_names(data["declarations"]), history)
+
+
+def _root_namespaces(declarations: list[dict[str, Any]]) -> dict[str, str | None]:
+    """The @jsonSchema namespace that declares each contract's root, or ``None`` when none encloses it, keyed by
+    the contract's path."""
+    return {
+        rel_path: declaration.get("namespace")
+        for declaration in declarations
+        for rel_path, def_name in [_locate(declaration["id"])]
+        if def_name is None
+    }
+
+
+def _check_owner(namespace: dict[str, Any], rel_path: str, owner: str | None) -> None:
+    """Refuse a namespace extension on a namespace other than the one that declares the contract's root, which
+    is ``None`` when no @jsonSchema namespace encloses the root. (``history.check_history`` refuses the history
+    of a contract with no root.)"""
+    name = namespace.get("name")
+    if owner is not None and owner == name:
+        return
+    keys = ", ".join(key for key in (KEYWORD_ORDER_KEY, HISTORY_KEY) if key in namespace["extensions"])
+    declared = f"namespace {owner} declares" if owner else "no @jsonSchema namespace encloses"
+    raise NormaliseError(
+        f"namespace {name} carries {keys} for {rel_path}, but {declared} its root; a contract's {keys} "
+        "belongs on the namespace of its root"
+    )
 
 
 def _root_names(declarations: list[dict[str, Any]]) -> dict[str, str]:
@@ -179,6 +212,11 @@ def normalise(bundle: dict[str, Any], source: Source) -> dict[str, dict[str, Any
         _point_at_homes(schema, rel, homes)
     for rel, schema in published.items():
         _check_refs(schema, rel, published)
+        for pointer in _tool_keys(schema, "", (HISTORY_KEY,)):
+            raise NormaliseError(
+                f"{rel}#{pointer}: {HISTORY_KEY} belongs on the contract's namespace, next to its @baseUri; on a "
+                "model, scalar, enum, union or property it would be published"
+            )
     return published
 
 
@@ -242,14 +280,18 @@ def _lift_tool(rel: str, name: str | None, node: dict[str, Any]) -> LiftedTool |
     return LiftedTool(rel, name, descriptor, payload["$ref"] if has_payload else None, has_registry, result)
 
 
-def _tool_keys(node: Any, pointer: str) -> list[str]:
-    """The pointer of each schema below ``node`` that still has one of the tool extensions."""
+def _tool_keys(node: Any, pointer: str, keys: Sequence[str] = _TOOL_KEYS) -> list[str]:
+    """The pointer of each schema below ``node`` that still has one of ``keys``, the tool extensions by default."""
     if isinstance(node, list):
-        return [found for index, item in enumerate(node) for found in _tool_keys(item, f"{pointer}/{index}")]
+        return [
+            found for index, item in enumerate(node) for found in _tool_keys(item, f"{pointer}/{index}", keys)
+        ]
     if not isinstance(node, dict):
         return []
-    found = [pointer] if set(_TOOL_KEYS) & node.keys() else []
-    return found + [hit for suffix, value in _subschemas(node) for hit in _tool_keys(value, pointer + suffix)]
+    found = [pointer] if set(keys) & node.keys() else []
+    return found + [
+        hit for suffix, value in _subschemas(node) for hit in _tool_keys(value, pointer + suffix, keys)
+    ]
 
 
 def _map_subschemas(node: dict[str, Any], change: Any, skip_extensions: bool = False) -> dict[str, Any]:
