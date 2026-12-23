@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 118 (63 planned, 49 proposed, 6 dropped). CLI commands: 37 (8 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 119 (64 planned, 49 proposed, 6 dropped). CLI commands: 37 (8 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -40,7 +40,7 @@ MCP tools: 118 (63 planned, 49 proposed, 6 dropped). CLI commands: 37 (8 built, 
 |---|---|---|---|---|---|---|---|---|
 | [contracts-pipeline](#contracts-pipeline) | Contracts and code generation | contracts | `containers.md:published` | built | baseline | `contracts`, `tools/gen` | 0 | 0 |
 | [contract-validation](#contract-validation) | Runtime contract validation | contracts | `containers.md:validator` | built | baseline | `packages/benchhand-contracts` | 0 | 0 |
-| [record-store](#record-store) | Record store, typed reads and writes | core | `containers.md:store` | built | baseline | `packages/benchhand-core` | 1 | 0 |
+| [record-store](#record-store) | Record store, typed reads and writes | core | `containers.md:store` | built | baseline | `packages/benchhand-core` | 2 | 0 |
 | [record-validate](#record-validate) | Record validation | core | `containers.md:validate` | partial | baseline | `packages/benchhand-core` | 1 | 0 |
 | [record-migrate](#record-migrate) | Record migration | core | `containers.md:migrate` | built | deferred | `packages/benchhand-core`, `packages/benchhand` | 1 | 1 |
 | [evidence-assessment](#evidence-assessment) | Evidence assessment | core | `containers.md:evidence` | partial | baseline | `packages/benchhand-core` | 2 | 0 |
@@ -598,6 +598,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `record.add_requirement` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md#12-build-api-d7` | – |
 | `record.check_machine_profile` | [machine-profile](#machine-profile) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `machine_profile.py` | `machine_profile.py check` |
 | `record.cite_source` | [standards-parts-data](#standards-parts-data) | write | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
+| `record.edit` | [record-store](#record-store) | write | `record/edit.schema.json` | `record/edit.schema.json#/$defs/RecordEditPayload` | sync | none | P3 | planned | contract: `contracts/record/edit.tsp#recordEditTool` | – |
 | `record.migrate` | [record-migrate](#record-migrate) | write | not yet defined | not yet defined | sync | none | no phase | dropped | contract: `docs/contract/record-migration.md#record-migration-prototype-record-version-2-to-record-version-3` | – |
 | `record.propose_coupons` | [assembly-steps-and-coupons](#assembly-steps-and-coupons) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `plan section 12b, coupons from the requirement` | – |
 | `record.read` | [record-store](#record-store) | read | `record/read.schema.json` | `record/read.schema.json#/$defs/RecordReadPayload` | sync | none | P3 | planned | contract: `contracts/record/read.tsp#recordReadTool` | – |
@@ -1241,7 +1242,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P1, built, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `record/product.schema.json`, `record/part.schema.json`, `record/assembly.schema.json`, `record/interfaces.schema.json`, `record/requirements.schema.json`, `record/bom-row.schema.json`, `record/verification-row.schema.json`, `record/decision.schema.json`, `record/policy.schema.json`, `record/common.schema.json`
-- MCP tools: `record.read`
+- MCP tools: `record.read`, `record.edit`
 - CLI: –
 - Depends on: [contract-validation](#contract-validation)
 - ADRs: ADR-0017

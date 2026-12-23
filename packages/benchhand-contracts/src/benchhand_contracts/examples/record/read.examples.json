@@ -51,7 +51,8 @@
       "valid": [
         {
           "path": "benchhand.toml",
-          "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n"
+          "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
+          "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
         }
       ],
       "invalid": [
@@ -60,7 +61,8 @@
           "mutation": "remove-property",
           "pointer": "/path",
           "instance": {
-            "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n"
+            "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
+            "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
           }
         },
         {
@@ -70,6 +72,7 @@
           "instance": {
             "path": "benchhand.toml",
             "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
+            "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9",
             "x-conformance-unknown": true
           }
         },
@@ -79,7 +82,8 @@
           "pointer": "/path",
           "instance": {
             "path": 12345,
-            "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n"
+            "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
+            "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
           }
         }
       ]

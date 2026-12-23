@@ -113,6 +113,11 @@ def codes(envelope: Envelope) -> list[str]:
     return [finding.code for finding in envelope.findings]
 
 
+def sha256_of(text: str) -> str:
+    """The sha256 that ``record.read`` reports for ``text``, of its bytes as UTF-8."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
     """A v8 project with its benchhand.toml and a part, a secret beside the folder, and git's and benchhand's own
@@ -155,19 +160,31 @@ def test_record_read_returns_the_text_of_a_project_file_as_written(root: Path) -
     result = call(root, {"path": "benchhand.toml"})
 
     assert (result.status, result.findings) == (EnvelopeStatus.ok, [])
-    assert shown(result)["payload"] == {"path": "benchhand.toml", "text": PROJECT}
+    assert shown(result)["payload"] == {
+        "path": "benchhand.toml",
+        "text": PROJECT,
+        "sha256": sha256_of(PROJECT),
+    }
 
 
 def test_record_read_returns_a_file_in_a_project_subfolder(root: Path) -> None:
     result = call(root, {"path": "parts/LMP-0001/part.toml"})
 
-    assert shown(result)["payload"] == {"path": "parts/LMP-0001/part.toml", "text": PART}
+    assert shown(result)["payload"] == {
+        "path": "parts/LMP-0001/part.toml",
+        "text": PART,
+        "sha256": sha256_of(PART),
+    }
 
 
 def test_record_read_returns_a_committed_version_file(root: Path) -> None:
     result = call(root, {"path": ".benchhand/version/manifest.json"})
 
-    assert shown(result)["payload"] == {"path": ".benchhand/version/manifest.json", "text": "{}\n"}
+    assert shown(result)["payload"] == {
+        "path": ".benchhand/version/manifest.json",
+        "text": "{}\n",
+        "sha256": sha256_of("{}\n"),
+    }
 
 
 def test_the_stamp_names_the_file_read_with_the_digest_of_its_bytes(root: Path) -> None:
@@ -277,7 +294,7 @@ def test_a_link_inside_the_project_is_followed_and_stamped_as_its_target(root: P
 
     result = call(root, {"path": "alias.toml"})
 
-    assert shown(result)["payload"] == {"path": "alias.toml", "text": PROJECT}
+    assert shown(result)["payload"] == {"path": "alias.toml", "text": PROJECT, "sha256": sha256_of(PROJECT)}
     assert [item["path"] for item in shown(result)["provenance"]["inputs"]] == ["benchhand.toml"]
 
 
@@ -306,7 +323,7 @@ def test_a_link_swapped_after_its_resolution_still_reads_and_reports_the_one_tar
 
     result = call(root, {"path": "alias.toml"})
 
-    assert shown(result)["payload"] == {"path": "alias.toml", "text": PROJECT}
+    assert shown(result)["payload"] == {"path": "alias.toml", "text": PROJECT, "sha256": sha256_of(PROJECT)}
     assert [(item["path"], item["sha256"]) for item in shown(result)["provenance"]["inputs"]] == [
         ("benchhand.toml", hashlib.sha256(PROJECT.encode()).hexdigest())
     ]
@@ -320,7 +337,7 @@ def test_a_link_swapped_into_git_state_after_the_private_check_is_never_read(
 
     result = call(root, {"path": "alias.toml"})
 
-    assert shown(result)["payload"] == {"path": "alias.toml", "text": PROJECT}
+    assert shown(result)["payload"] == {"path": "alias.toml", "text": PROJECT, "sha256": sha256_of(PROJECT)}
     assert "not-for-the-record" not in json.dumps(shown(result))
 
 
@@ -376,7 +393,10 @@ def test_an_empty_file_is_the_empty_text(root: Path) -> None:
 
     result = call(root, {"path": "notes.md"})
 
-    assert (result.status, shown(result)["payload"]) == (EnvelopeStatus.ok, {"path": "notes.md", "text": ""})
+    assert (result.status, shown(result)["payload"]) == (
+        EnvelopeStatus.ok,
+        {"path": "notes.md", "text": "", "sha256": sha256_of("")},
+    )
 
 
 def test_a_file_that_isnt_utf8_text_is_unreadable(root: Path) -> None:

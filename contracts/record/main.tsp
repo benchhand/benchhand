@@ -27,6 +27,7 @@ import "./part.tsp";
 import "./policy.tsp";
 import "./product.tsp";
 import "./read.tsp";
+import "./edit.tsp";
 import "./recheck-stamp.tsp";
 import "./requirements.tsp";
 import "./seal-intent.tsp";

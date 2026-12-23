@@ -24,6 +24,7 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 | decision | references | common (library) | 36 refs |
 | drawing (library) | references | assembly | 3 refs |
 | drawing (library) | references | common (library) | 20 refs |
+| edit | references | common (library) | 2 refs |
 | evidence-assessment | references | bundle-manifest | 2 refs |
 | evidence-assessment | references | common (library) | 17 refs |
 | interfaces | references | assembly | 1 ref |
@@ -49,6 +50,7 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 | product | references | common (library) | 76 refs |
 | product | references | decision | 1 ref |
 | product | references | drawing (library) | 1 ref |
+| read | references | common (library) | 1 ref |
 | recheck-stamp | references | common (library) | 11 refs |
 | requirements | references | assembly | 2 refs |
 | requirements | references | common (library) | 29 refs |
@@ -219,6 +221,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`record/common`](record/common.md) |
 | [`record/decision`](record/decision.md) |
 | [`record/drawing`](record/drawing.md) |
+| [`record/edit`](record/edit.md) |
 | [`record/evidence-assessment`](record/evidence-assessment.md) |
 | [`record/interfaces`](record/interfaces.md) |
 | [`record/label-claim`](record/label-claim.md) |

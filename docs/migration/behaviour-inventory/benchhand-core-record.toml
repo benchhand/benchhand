@@ -486,6 +486,12 @@ bead = "M1.7"
 reason = "record.read is one of M1.7's read tools"
 
 [[module]]
+path = "packages/benchhand-core/tests/record/test_record_edit_tool.py"
+disposition = "keep"
+bead = "M2.11"
+reason = "new v8 test module: record.edit over the one-path write on an opened lamp-fdm, through the shipped chain (M2.11a, bhn-gp6tx.17)"
+
+[[module]]
 path = "packages/benchhand-core/tests/record/test_record_retention.py"
 disposition = "retire"
 reason = "axial retainer rule; no retainer field in a v8 interface (§2)"

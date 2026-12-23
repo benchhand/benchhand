@@ -25,6 +25,7 @@ on surface ``cli``, as the user runs it: ``debug`` refuses it at dispatch, befor
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections.abc import Callable, Mapping
@@ -68,15 +69,21 @@ SCHEMAS = {
 }
 PARAMETERS = path_parameters(SCHEMAS)
 CELLS = [parameter.cell for parameter in PARAMETERS]
-REFUSALS = {"record.read": PATH_OUTSIDE, "rules.compile": ROOT_INVALID}
-"""The refusal each path-taking tool gives a path outside its roots: the finding code its body publishes."""
-CONTRACT_REFUSALS = {"record.read": VALIDATION_ARGUMENT_INVALID}
+REFUSALS = {
+    "record.edit": "record.edit_unsupported",
+    "record.read": PATH_OUTSIDE,
+    "rules.compile": ROOT_INVALID,
+}
+"""The refusal each path-taking tool gives a path outside its roots: the finding code its body publishes.
+``record.edit`` changes only a project file with a contract, so a path through the probes' links, which names none,
+is refused before anything is read or written."""
+CONTRACT_REFUSALS = {"record.edit": VALIDATION_ARGUMENT_INVALID, "record.read": VALIDATION_ARGUMENT_INVALID}
 """The refusal a tool's input contract gives a path that escapes by its spelling alone (``..`` or an absolute path):
 ``record.read`` keeps its path lexically under ``design/``, so the call is refused before its body runs. A path that
 escapes only through a link passes the contract, and the body gives ``REFUSALS``' code."""
 LEXICAL_PROBES = frozenset({"dotdot", "absolute"})
 """The probes that escape by spelling, not through a link."""
-SEED_PATHS = {"record.read": "design/product.yaml"}
+SEED_PATHS = {"record.edit": "requirements.toml", "record.read": "design/product.yaml"}
 """The seeded path of a tool whose root isn't the rule-list folder: a file of the record, which ``record.read``
 reads."""
 SEED_RESULTS: dict[str, tuple[str, str | None, Callable[[Path], Any]]] = {
@@ -86,12 +93,19 @@ SEED_RESULTS: dict[str, tuple[str, str | None, Callable[[Path], Any]]] = {
         lambda project: {
             "path": SEED_PATHS["record.read"],
             "text": (project / SEED_PATHS["record.read"]).read_text(encoding="utf-8"),
+            "sha256": hashlib.sha256((project / SEED_PATHS["record.read"]).read_bytes()).hexdigest(),
         },
     ),
     "rules.compile": ("ok", "rules.compile.no_lists", lambda _project: {"bundles": []}),
+    # The seeded project is the prototype's layout, which no open records (C-33), so the edit stops there and writes
+    # nothing. Its own cases run on a v8 project in packages/benchhand-core/tests/record/test_record_edit_tool.py.
+    "record.edit": ("error", None, lambda _project: None),
 }
 """What each path-taking tool gives for its seeded path: its status, the note that says what it found there (None
-when it notes nothing), and its payload, read from the project it ran in, with no error finding."""
+when it notes nothing), and its payload, read from the project it ran in, with no error finding but
+``SEED_ERRORS``'."""
+SEED_ERRORS = {"record.edit": ["project.old_layout"]}
+"""The error findings a tool's seed gives, which its own cases elsewhere go past."""
 PROBE_NAMES = ("dotdot", "absolute", "link")
 
 
@@ -113,7 +127,7 @@ def copies(tmp_path: Path, paths_seed: Path) -> ProjectCopies:
 
 
 def test_every_tool_that_takes_a_path_has_a_cell_and_a_refusal() -> None:
-    assert CELLS == ["F5/record.read/path", "F5/rules.compile/root"]
+    assert CELLS == ["F5/record.edit/path", "F5/record.read/path", "F5/rules.compile/root"]
     assert {parameter.tool for parameter in PARAMETERS} <= set(REFUSALS)
 
 
@@ -186,7 +200,8 @@ def test_the_valid_seed_path_reaches_the_tool_s_intended_result(
     status, code, payload_of = SEED_RESULTS[parameter.tool]
     payload = payload_of(copies.work)
     errors = [finding["code"] for finding in envelope["findings"] if finding["severity"] == "error"]
-    assert (envelope["status"], errors, envelope["payload"]) == (status, [], payload)
+    expected = SEED_ERRORS.get(parameter.tool, [])
+    assert (envelope["status"], errors, envelope.get("payload")) == (status, expected, payload)
     assert code is None or code in finding_codes(envelope)
 
 

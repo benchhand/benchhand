@@ -1,0 +1,19 @@
+...@../../classes
+direction: right
+
+"record_edit": {
+  class: document
+  label: "edit  «document»"
+  shape: sql_table
+  "path": "string" { constraint: "req" }
+  "start": "sha256" { constraint: "req" }
+  "text": "string" { constraint: "req" }
+}
+"record_edit__RecordEditPayload": {
+  class: owned
+  label: "RecordEditPayload  «type»"
+  shape: sql_table
+  "path": "string" { constraint: "req" }
+  "sha256": "sha256" { constraint: "req" }
+}
+

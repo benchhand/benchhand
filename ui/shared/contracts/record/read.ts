@@ -11,7 +11,7 @@ export interface RecordReadInput {
   path: string;
 }
 /**
- * What record.read returns: the file's path as the call named it and its text as written
+ * What record.read returns: the file's path as the call named it, its text as written and the sha256 of its bytes
  */
 export interface RecordReadPayload {
   /**
@@ -22,4 +22,8 @@ export interface RecordReadPayload {
    * The file's text, decoded as UTF-8, with its line endings as written. On the MCP surface a text past the result bound (20,000 bytes by default, spec 008 FR-037) can't be shown: result.retrieve can't split one string, so such a file reads only on the command line for now
    */
   text: string;
+  /**
+   * The sha256 of the file's bytes, the text as UTF-8: an edit with record.edit starts from it
+   */
+  sha256: string;
 }

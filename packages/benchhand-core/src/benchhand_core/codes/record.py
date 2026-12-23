@@ -15,6 +15,7 @@ CODES: Mapping[str, str] = {
     "record.commit_unconfirmed": "an update is in place, but its commit isn't known to be on disk",
     "record.csv_columns": "a CSV header lacks a required column, or names an unknown or repeated one",
     "record.csv_row_width": "a CSV row has more or fewer fields than its header",
+    "record.edit_unsupported": "record.edit changes only a project file with a contract: a decision goes through record.write_decision, and a file with no contract through the agent's own editor",
     "record.empty": "a project file has no bytes: it was emptied or never written",
     "record.error": "a record document can't be read or written, with no more specific code",
     "record.evidence_anchor": "a record's evidence anchor doesn't match the evidence it names",
@@ -25,6 +26,7 @@ CODES: Mapping[str, str] = {
         "a record path leads out of the design/ folder through a link, or design/ is itself a link, so it isn't read"
     ),
     "record.path_refused": "a record file can't be read or written where it is: it resolves outside the project, it is a link, or another file has its name",
+    "record.project_id_changed": "an edit of benchhand.toml would change or remove its [project] id, which identifies the project, so nothing was written",
     "record.read_inconsistent": "the record changed while it was read, so the read is not consistent",
     "record.recovery_conflict": "an interrupted update can't be completed, because a file changed since",
     "record.schema": "a record document breaks its contract at the pointer shown",

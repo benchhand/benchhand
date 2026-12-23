@@ -12,6 +12,7 @@ copy of ``tests/fixtures/lamp-fdm``, the v8 layout. The installed-wheel run of t
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -235,6 +236,7 @@ def test_an_unbound_server_opens_lamp_fdm_and_names_the_next_action(unbound: Cli
     assert part["payload"] == {
         "path": "parts/LMP-0001/part.toml",
         "text": (lamp / "parts/LMP-0001/part.toml").read_text(encoding="utf-8"),
+        "sha256": hashlib.sha256((lamp / "parts/LMP-0001/part.toml").read_bytes()).hexdigest(),
     }
 
     doctor = unbound.call("env.doctor", {})
