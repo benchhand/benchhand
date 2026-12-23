@@ -173,10 +173,15 @@ model CadAppDocumentExportInput {
 @maxItems(16)
 model CadAppMatrix4 is float64[];
 
+/** A bounding box [xmin, ymin, zmin, xmax, ymax, zmax], in mm */
+@minItems(6)
+@maxItems(6)
+model CadAppBounds is float64[];
+
 /**
  * The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are
  * the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an
- * Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement` and its `ShapeType`, and the
+ * Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement`, its `ShapeType` and, when it holds a shape, its `BoundBox`, and the
  * solid of a part with a material has `Material`.
  */
 model CadAppDocumentProperties {
@@ -200,6 +205,9 @@ model CadAppDocumentProperties {
     | "Wire"
     | "Edge"
     | "Vertex";
+
+  /** A Part::Feature's bounding box, in mm and in the frame of its App::Part: the box of the geometry of the shape the feature holds, without the shape's triangulation and without its tolerance (FreeCAD's `optimalBoundingBox(False, False)`). A translation that is baked into the shape leaves its `Placement`, shape type and volume as they were, and moves this. Omitted when the feature holds no shape or a shape with no extent. A check of the geometry treats an omitted box as a mismatch */
+  BoundBox?: CadAppBounds;
 
   /** A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own */
   Material?: CadAppDocumentMaterial;

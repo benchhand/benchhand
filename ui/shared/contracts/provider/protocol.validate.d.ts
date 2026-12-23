@@ -176,6 +176,7 @@ export declare const validateCadAppDocumentOccurrence: ValidateFunction;
 export declare const validateCadAppDocumentJoint: ValidateFunction;
 export declare const validateCadAppDocumentExportInput: ValidateFunction;
 export declare const validateCadAppMatrix4: ValidateFunction;
+export declare const validateCadAppBounds: ValidateFunction;
 export declare const validateCadAppDocumentProperties: ValidateFunction;
 export declare const validateCadAppDocumentMeta: ValidateFunction;
 export declare const validateCadAppDocumentObject: ValidateFunction;

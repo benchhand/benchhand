@@ -23,7 +23,12 @@ provider's readback job reports ``CadAppDocumentExportOutput``, and this module 
   one solid is ``<PN> solid``, and several are ``<PN> solid 1`` to ``<PN> solid <n>``. Each solid's ``Placement`` in
   its App::Part is its pose in the STEP, in the order of the STEP's solids, as the caller measured it of the STEP; a
   part whose poses the caller doesn't give has its solids at the identity, where a STEP that the kernel writes puts
-  them (each solid in part coordinates as written), so a solid moved inside its App::Part reads as a mismatch;
+  them (each solid in part coordinates as written), so a solid moved inside its App::Part reads as a mismatch. Each
+  solid also has the bounding box that the caller measured of it in the STEP, which a translation baked into the
+  document's geometry moves although its ``Placement`` stays at the identity and its volume is the same. The tree
+  checks the geometry, so the caller gives a box for every solid of every part, and a readback that has none for a
+  solid reads as a mismatch; a tree that has no boxes is a ``structure_only`` tree, which the caller asks for by name
+  and which a readback that reports a box never equals;
 - one ``App::Link`` labelled with its id for each occurrence, in the Assembly of its ``parent``, linked to its part's
   ``App::Part`` or its subassembly's Assembly definition, never to an instance, with the placement of its ``at`` and
   ``rot`` as a 4×4 row-major matrix in mm, the same shape as the placement of an ``ExportTreeLeaf`` (spec 016). Each
@@ -57,29 +62,71 @@ ASSEMBLY_TYPE: Final = "Assembly::AssemblyObject"
 STATUS: Final = "DRAFT"
 CREATED_BY: Final = "benchhand"
 COMMENT: Final = "DRAFT, NOT APPROVED"
+BOX_LENGTH: Final = 6
 IDENTITY: Final = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 
 
+OCC_CONFUSION_MM: Final = 1e-7
+"""OCC's ``Precision::Confusion()``: the default tolerance of a shape (FreeCAD's ``getTolerance`` reads it of a shape that
+nothing has coarsened) and the gap that OCC leaves round the box of geometry that it has converted to B-splines, which
+FreeCAD 1.1.4 does when a shape is moved by ``transformGeometry``: the box of a cylinder moved 2e-7 mm along z reads
+1e-7 wider on every side."""
+BOUND_BOX_TOLERANCE_MM: Final = 2 * OCC_CONFUSION_MM
+"""How far two readings of a solid's box may be apart and still be the same box, in mm. An OCC box (``Bnd_Box``) is
+enlarged by the tolerance of the shape's faces, edges and vertices and by a gap, and a box that is taken of a
+triangulation follows its nodes. The readback and the caller's measurement of the STEP both take the box of the
+geometry alone (FreeCAD's ``Shape.optimalBoundingBox(False, False)``: no triangulation, no shape tolerance), which
+leaves the gap. The tolerance is that gap and the default shape tolerance, one ``OCC_CONFUSION_MM`` each: what a box
+of the same shape can differ by, and a move that is smaller is below what the shape resolves. The comparison is strict,
+so a difference of exactly this much is a mismatch."""
+
+
 class DocumentTreeError(ValueError):
-    """A scene that has no expected tree: a rotation about no axis, or a reference to a part or subassembly that the
-    scene doesn't list. The hook refuses the same scene as ``unknown``."""
+    """A scene that has no expected tree: a rotation about no axis, a reference to a part or subassembly that the
+    scene doesn't list, or boxes that the tree's mode doesn't take. The hook refuses the same scene as ``unknown``."""
 
 
 Poses = Mapping[str, Sequence[Sequence[float]]]
 """Each part's solids' poses in its STEP, by part number: a 4×4 row-major matrix for each solid, in the STEP's order."""
 
 
+Bounds = Mapping[str, Sequence[Sequence[float]]]
+"""Each part's solids' bounding boxes in its STEP, by part number: ``[xmin, ymin, zmin, xmax, ymax, zmax]`` in mm for
+each solid, in the STEP's order and in the part's frame."""
+
+
+def bound_boxes_agree(expected: Sequence[float], found: Sequence[float]) -> bool:
+    """Whether two boxes ``[xmin, ymin, zmin, xmax, ymax, zmax]`` are the same within ``BOUND_BOX_TOLERANCE_MM`` on
+    each of the six numbers; strictly, so a difference of the tolerance itself is not the same box."""
+    return (
+        len(expected) == len(found) == BOX_LENGTH
+        and all(math.isfinite(each) for each in (*expected, *found))
+        and all(abs(a - b) < BOUND_BOX_TOLERANCE_MM for a, b in zip(expected, found, strict=True))
+    )
+
+
 def expected_document_tree(
-    scene: CadAppDocumentExportInput, solids: Mapping[str, int], poses: Poses | None = None
+    scene: CadAppDocumentExportInput,
+    solids: Mapping[str, int],
+    poses: Poses | None = None,
+    bounds: Bounds | None = None,
+    *,
+    structure_only: bool = False,
 ) -> CadAppDocumentExportOutput:
     """The tree that the document of ``scene`` reads back as, for parts of ``solids[pn]`` solids each (their
     ``PartBuildMetrics.solids``), each solid at its pose in ``poses[pn]`` or, for a part that ``poses`` doesn't name,
-    at the identity. Raises ``DocumentTreeError`` for a scene with none, or for poses that don't number the solids."""
+    at the identity, and in its box in ``bounds[pn]``.
+
+    The tree checks the geometry unless ``structure_only``: ``bounds`` then names every part of the scene with a box
+    for each of its solids, and one that doesn't raises ``DocumentTreeError``, as a tree with no box for a solid would
+    equal the readback of a document that gave none. A ``structure_only`` tree has no boxes and takes no ``bounds``.
+    Raises ``DocumentTreeError`` too for a scene with none, or for poses or boxes that don't number the solids."""
     part_labels = {part.pn: f"{part.pn} {part.title}" for part in scene.parts}
     sub_labels = {sub.id: f"{sub.id} {sub.title}" for sub in scene.subassemblies}
+    boxes = _boxes_of_mode(bounds, structure_only=structure_only)
     objects = [_object(ASSEMBLY_LABEL, ASSEMBLY_TYPE, None, _container(visibility=True))]
     objects += _subassemblies(scene, sub_labels)
-    objects += _parts(scene, part_labels, solids, poses or {})
+    objects += _parts(scene, part_labels, solids, poses or {}, boxes)
     objects += _links(scene, part_labels, sub_labels)
     meta = CadAppDocumentMeta(
         version=scene.version.name,
@@ -91,6 +138,18 @@ def expected_document_tree(
     return CadAppDocumentExportOutput(
         label=scene.project, meta=meta, objects=sorted(objects, key=lambda found: found.label)
     )
+
+
+def _boxes_of_mode(bounds: Bounds | None, *, structure_only: bool) -> Bounds | None:
+    """``bounds`` for a tree that checks the geometry, none for a ``structure_only`` one: the mode and the argument
+    must agree, so that neither a missing argument nor a stray one makes a tree that checks less than it was asked."""
+    if structure_only and bounds is not None:
+        raise DocumentTreeError("a structure-only tree has no boxes, and boxes were given")
+    if not structure_only and bounds is None:
+        raise DocumentTreeError(
+            "a tree that checks the geometry needs the box of each solid: give bounds, or ask for structure_only"
+        )
+    return bounds
 
 
 def _subassemblies(scene: CadAppDocumentExportInput, labels: dict[str, str]) -> list[CadAppDocumentObject]:
@@ -108,15 +167,28 @@ def _subassemblies(scene: CadAppDocumentExportInput, labels: dict[str, str]) -> 
 
 
 def _parts(
-    scene: CadAppDocumentExportInput, labels: dict[str, str], solids: Mapping[str, int], poses: Poses
+    scene: CadAppDocumentExportInput,
+    labels: dict[str, str],
+    solids: Mapping[str, int],
+    poses: Poses,
+    bounds: Bounds | None,
 ) -> list[CadAppDocumentObject]:
-    """One hidden App::Part for each part, with one Part::Feature for each of its solids, at its pose."""
+    """One hidden App::Part for each part, with one Part::Feature for each of its solids, at its pose and, unless the
+    tree is structure-only (``bounds`` is none), in its box."""
     found = []
     for part in scene.parts:
         found.append(_object(labels[part.pn], "App::Part", None, _container(visibility=False)))
         names = _solid_labels(part.pn, solids.get(part.pn))
-        for name, pose in zip(names, _solid_poses(part.pn, len(names), poses), strict=True):
-            solid = _properties(visibility=True, placement=pose, shape_type="Solid", material=part.material)
+        placed = zip(
+            names,
+            _solid_poses(part.pn, len(names), poses),
+            _solid_boxes(part.pn, len(names), bounds),
+            strict=True,
+        )
+        for name, pose, box in placed:
+            solid = _properties(
+                visibility=True, placement=pose, shape_type="Solid", bound_box=box, material=part.material
+            )
             found.append(_object(name, "Part::Feature", labels[part.pn], solid))
     return found
 
@@ -133,6 +205,35 @@ def _solid_poses(pn: str, count: int, poses: Poses) -> list[list[float]]:
     if any(len(pose) != len(IDENTITY) or not all(map(math.isfinite, pose)) for pose in given):
         raise DocumentTreeError(f"a pose of the part {pn} isn't a 4×4 matrix of finite numbers")
     return given
+
+
+def _solid_boxes(pn: str, count: int, bounds: Bounds | None) -> Sequence[Sequence[float] | None]:
+    """The boxes of part ``pn``'s ``count`` solids: one for each, or none for each when the tree is structure-only.
+    The count and the width of each box are checked before any number is copied."""
+    if bounds is None:
+        return [None] * count
+    if pn not in bounds:
+        raise DocumentTreeError(f"the part {pn} has no measured boxes, so its solids have no expected box")
+    given = bounds[pn]
+    if len(given) != count:
+        raise DocumentTreeError(
+            f"the part {pn} has {count} measured solids and {len(given)} boxes, so its solids have no expected box"
+        )
+    if not all(_is_box(box) for box in given):
+        raise DocumentTreeError(
+            f"a box of the part {pn} isn't [xmin, ymin, zmin, xmax, ymax, zmax] of finite numbers"
+        )
+    return [[float(value) for value in box] for box in given]
+
+
+def _is_box(box: object) -> bool:
+    """Whether ``box`` is six finite numbers, none of them a bool or a string, that don't run backwards on any axis.
+    The width is checked first, so that nothing longer than a box is walked."""
+    if not isinstance(box, Sequence) or isinstance(box, str | bytes) or len(box) != BOX_LENGTH:
+        return False
+    if not all(isinstance(value, int | float) and not isinstance(value, bool) for value in box):
+        return False
+    return all(map(math.isfinite, box)) and all(box[axis] <= box[axis + 3] for axis in range(3))
 
 
 def _links(

@@ -49,7 +49,12 @@ import pytest
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput
-from benchhand_core.freecad.document_tree import expected_document_tree
+from benchhand_core.freecad.document_tree import (
+    BOUND_BOX_TOLERANCE_MM,
+    DocumentTreeError,
+    bound_boxes_agree,
+    expected_document_tree,
+)
 from benchhand_core.freecad.environment import FreecadEnvironment, build_freecad_environment
 from benchhand_core.freecad.workspace import checkout_wheels
 from benchhand_core.kernel.scene import build_scene
@@ -192,6 +197,8 @@ def test_a_one_part_scene_gives_a_document_and_a_read_back_tree_with_one_app_par
     assert result["nondeterministic"] is True
     assert [(each["path"], each["role"]) for each in result["artifacts"]] == [(str(document), "document")]
     assert "Document.xml" in names
+    solid = next(each for each in result["output"]["objects"] if each["label"] == "CUB-0001 solid")
+    assert solid["properties"].pop("BoundBox") == pytest.approx([0, 0, 0, 10, 10, 10], abs=1e-6)
     assert result["output"] == {
         "label": "cube",
         "meta": {
@@ -467,6 +474,18 @@ def world(document):
     return found
 
 
+def bounds(shape):
+    '''The box of the shape's geometry alone: no triangulation, no shape tolerance.'''
+    box = shape.optimalBoundingBox(False, False)
+    return [box.XMin, box.YMin, box.ZMin, box.XMax, box.YMax, box.ZMax]
+
+
+def plain_bounds(shape):
+    '''What Shape.BoundBox says: it follows the nodes of a triangulation when the shape has one.'''
+    box = shape.BoundBox
+    return [box.XMin, box.YMin, box.ZMin, box.XMax, box.YMax, box.ZMax]
+
+
 def measure(document):
     solid = {{}}
     for each in document.Objects:
@@ -475,6 +494,7 @@ def measure(document):
             solid[each.Label] = {{
                 "type": "Null" if empty else each.Shape.ShapeType,
                 "volume": 0.0 if empty else each.Shape.Volume,
+                "plain_box": None if empty else plain_bounds(each.Shape),
             }}
     return {{"label": document.Label, "solid": solid, "world": world(document)}}
 
@@ -500,7 +520,52 @@ def turn_twin_solid(document):
     by_label(document, "TWN-0001 solid 1").Placement = FreeCAD.Placement(FreeCAD.Vector(), turn)
 
 
+def bake_twin_solid(document):
+    '''Move the second solid 5 mm up by changing its geometry, not its Placement, which stays at the identity.'''
+    solid = by_label(document, "TWN-0001 solid 2")
+    solid.Shape = solid.Shape.transformGeometry(
+        FreeCAD.Matrix(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 5, 0, 0, 0, 1)
+    )
+
+
+def bake(document, label, delta):
+    '''Move a solid by ``delta`` mm along z by changing its geometry, not its Placement.'''
+    solid = by_label(document, label)
+    solid.Shape = solid.Shape.transformGeometry(
+        FreeCAD.Matrix(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, delta, 0, 0, 0, 1)
+    )
+
+
+def coarsen_curved_solid(document):
+    '''Raise the tolerance of the curved solid's shape to 0.01 mm, which it keeps: the same shape, a coarser one.'''
+    solid = by_label(document, "CRV-0001 solid 1")
+    shape = solid.Shape.copy()
+    shape.fixTolerance(0.01)
+    solid.Shape = shape
+
+
+def triangulate_curved_solid(document):
+    '''Give the curved solid's shape a triangulation of 0.5 mm deflection: the same shape, with a mesh on it.'''
+    solid = by_label(document, "CRV-0001 solid 1")
+    shape = solid.Shape.copy()
+    shape.tessellate(0.5)
+    solid.Shape = shape
+
+
+def bake_curved_solid_just_past_the_tolerance(document):
+    bake(document, "CRV-0001 solid 1", {just_past!r})
+
+
+def bake_curved_solid_just_under_the_tolerance(document):
+    bake(document, "CRV-0001 solid 1", {just_under!r})
+
+
 MUTATIONS = {{
+    "coarsen_curved_solid": coarsen_curved_solid,
+    "triangulate_curved_solid": triangulate_curved_solid,
+    "bake_curved_solid_just_past_the_tolerance": bake_curved_solid_just_past_the_tolerance,
+    "bake_curved_solid_just_under_the_tolerance": bake_curved_solid_just_under_the_tolerance,
+    "bake_twin_solid": bake_twin_solid,
     "drop_shape": drop_shape,
     "shift_rail": shift_rail,
     "drop_twin_solid": drop_twin_solid,
@@ -515,6 +580,7 @@ for pn, path in steps.items():
         "volume": sum(solid.Volume for solid in solids),
         "solids": len(solids),
         "poses": [list(solid.Placement.toMatrix().A) for solid in solids],
+        "bounds": [bounds(solid) for solid in solids],
     }}
 document = FreeCAD.openDocument({document!r})
 found["document"] = measure(document)
@@ -529,11 +595,26 @@ for name in {mutations!r}:
     document.saveAs(copy)
     FreeCAD.closeDocument(document.Name)
     measured["output"] = read_document(copy)
+    saved = FreeCAD.openDocument(copy)
+    measured["saved_tolerance"] = {{
+        each.Label: each.Shape.getTolerance(1) for each in saved.Objects if each.TypeId == "Part::Feature"
+    }}
+    FreeCAD.closeDocument(saved.Name)
     found["mutated"][name] = measured
 with open({out!r}, "w") as handle:
     json.dump(found, handle)
 """
-MUTATIONS = ["drop_shape", "shift_rail", "drop_twin_solid", "shift_twin_solid", "turn_twin_solid"]
+JUST_PAST_MM = 1.1 * BOUND_BOX_TOLERANCE_MM
+JUST_UNDER_MM = 0.25 * BOUND_BOX_TOLERANCE_MM
+"""A move that is baked into the geometry of a curved solid, 10% past the tolerance for a box and a quarter of it."""
+MUTATIONS = [
+    "drop_shape",
+    "shift_rail",
+    "drop_twin_solid",
+    "shift_twin_solid",
+    "turn_twin_solid",
+    "bake_twin_solid",
+]
 
 
 def measured_by_freecad(
@@ -551,6 +632,8 @@ def measured_by_freecad(
             document=str(document),
             scratch=str(root / "mutated"),
             mutations=mutations,
+            just_past=JUST_PAST_MM,
+            just_under=JUST_UNDER_MM,
             out=str(out),
         )
     )
@@ -594,10 +677,18 @@ def solid_poses(measured: dict[str, Any]) -> dict[str, list[list[float]]]:
     return {pn: step["poses"] for pn, step in measured["step"].items() if "poses" in step}
 
 
+def solid_bounds(measured: dict[str, Any]) -> dict[str, list[list[float]]]:
+    """Each part number's solids' bounding boxes, as the independent probe reads them of its STEP."""
+    return {pn: step["bounds"] for pn, step in measured["step"].items() if "bounds" in step}
+
+
 def expected_of(body: dict[str, Any], measured: dict[str, Any]) -> dict[str, Any]:
-    """The core's expected tree for ``body``, with the solids that the probe counted in each STEP at their poses."""
+    """The core's expected tree for ``body``, with the solids that the probe counted in each STEP at their poses and
+    in their bounding boxes."""
     scene = CadAppDocumentExportInput.model_validate(body)
-    tree = expected_document_tree(scene, solid_counts(measured), solid_poses(measured))
+    tree = expected_document_tree(
+        scene, solid_counts(measured), solid_poses(measured), solid_bounds(measured)
+    )
     return tree.model_dump(mode="json", by_alias=True, exclude_unset=True)
 
 
@@ -686,16 +777,20 @@ def flat(value: Any, path: str = "") -> dict[str, Any]:
 
 
 def differences(expected: Any, actual: Any) -> list[str]:
-    """The paths where two trees differ: numbers by 1e-9, as the design's tolerance for a placement, all else exactly."""
+    """The paths where two trees differ: numbers by 1e-9, as the design's tolerance for a placement, and the numbers of
+    a ``BoundBox`` by the core's tolerance for a box, all else exactly."""
     left, right = flat(expected), flat(actual)
     found = sorted(set(left) ^ set(right))
     for path in sorted(set(left) & set(right)):
         a, b = left[path], right[path]
-        same = (
-            math.isclose(a, b, rel_tol=0, abs_tol=1e-9)
-            if isinstance(a, float) and isinstance(b, float)
-            else a == b
-        )
+        if isinstance(a, float) and isinstance(b, float):
+            same = (
+                abs(a - b) < BOUND_BOX_TOLERANCE_MM
+                if "/BoundBox/" in path
+                else math.isclose(a, b, rel_tol=0, abs_tol=1e-9)
+            )
+        else:
+            same = a == b
         if not same:
             found.append(path)
     return found
@@ -963,9 +1058,209 @@ def test_a_document_with_a_solid_moved_inside_its_part_and_its_link_and_volume_u
     assert moved_from_kernel(lamp["scene"], lamp["measured"], changed) == [f"twin|{solid}"]
 
 
+def test_each_solid_reads_back_the_bounding_box_that_the_probe_measured_of_it_in_its_step(
+    lamp: dict[str, Any],
+) -> None:
+    """The box of each solid's shape in the document is the box of the same solid in its STEP, within the core's
+    tolerance for a box."""
+    found = objects_of(lamp["results"][0])
+    boxes = {
+        label: box
+        for pn, step in lamp["measured"]["step"].items()
+        for label, box in zip(solid_labels(pn, step["solids"]), step["bounds"], strict=True)
+    }
+
+    assert sorted(boxes) == sorted(
+        label for label, each in found.items() if each["typeId"] == "Part::Feature"
+    )
+    assert {
+        label: bound_boxes_agree(box, found[label]["properties"]["BoundBox"]) for label, box in boxes.items()
+    } == dict.fromkeys(boxes, True)
+    assert boxes["TWN-0001 solid 2"] == pytest.approx([20.0, 0.0, 0.0, 30.0, 10.0, 10.0], abs=1e-6)
+
+
+def test_a_document_with_a_solid_moved_by_its_geometry_and_its_placement_at_the_identity_differs_in_that_solid(
+    lamp: dict[str, Any],
+) -> None:
+    """The move that a builder bug could bake into a solid's shape leaves everything else the readback checked as it
+    was: the solid's Placement, shape type, volume and its part's link. Only its bounding box shows it, and it
+    shows by the 5 mm that the shape was moved."""
+    changed = lamp["measured"]["mutated"]["bake_twin_solid"]
+    held = lamp["measured"]["document"]["solid"]
+    solid = "TWN-0001 solid 2"
+    read = objects_of({"output": changed["output"]})[solid]["properties"]
+    expected = objects_of({"output": lamp["expected"]})[solid]["properties"]
+
+    assert changed["solid"][solid]["type"] == held[solid]["type"] == "Solid"
+    assert changed["solid"][solid]["volume"] == pytest.approx(held[solid]["volume"], abs=1e-9)
+    assert differences(expected["Placement"], read["Placement"]) == []
+    assert differing(lamp["expected"], changed["output"]) == [solid]
+    assert differences(expected, read) == ["/BoundBox/2", "/BoundBox/5"]
+    assert read["BoundBox"] == pytest.approx([20.0, 0.0, 5.0, 30.0, 10.0, 15.0], abs=1e-6)
+
+
+def without_box(output: dict[str, Any], labels: set[str]) -> dict[str, Any]:
+    """``output`` with the ``BoundBox`` of the objects labelled ``labels`` left out, as an older reply has none."""
+    found = json.loads(json.dumps(output))
+    for each in found["objects"]:
+        if each["label"] in labels:
+            each["properties"].pop("BoundBox")
+    return found
+
+
+@pytest.mark.parametrize(
+    ("withheld", "mentions"),
+    [
+        ("every box", "needs the box of each solid"),
+        ("every part's but the twin's", f"the part {TWIN} has no measured boxes"),
+    ],
+)
+def test_a_tree_expected_without_the_boxes_of_every_part_cannot_be_built_to_meet_a_readback_with_none(
+    lamp: dict[str, Any], withheld: str, mentions: str
+) -> None:
+    """The omission on both sides that matched: a readback with no box for the moved solid, against an expectation
+    that is given none for the part, or for any part. Neither expectation can be built."""
+    measured = lamp["measured"]
+    bounds = (
+        None
+        if withheld == "every box"
+        else {pn: boxes for pn, boxes in solid_bounds(measured).items() if pn != TWIN}
+    )
+    scene = CadAppDocumentExportInput.model_validate(lamp["scene"])
+
+    with pytest.raises(DocumentTreeError, match=mentions):
+        expected_document_tree(scene, solid_counts(measured), solid_poses(measured), bounds)
+
+
+def test_a_readback_with_no_box_for_the_moved_solid_is_not_the_expected_tree_and_differs_in_that_solid(
+    lamp: dict[str, Any],
+) -> None:
+    """The expectation has a box for every solid. The moved solid's readback has none, its Placement at the identity
+    and everything else as it was: it mismatches on that solid, by its box alone."""
+    moved = "TWN-0001 solid 2"
+    changed = lamp["measured"]["mutated"]["bake_twin_solid"]["output"]
+    read = without_box(changed, {moved})
+
+    assert "BoundBox" not in objects_of({"output": read})[moved]["properties"]
+    assert differing(lamp["expected"], read) == [moved]
+    paths = differences(objects_of({"output": lamp["expected"]})[moved], objects_of({"output": read})[moved])
+    assert {path.split("/")[2] for path in paths} == {"BoundBox"}
+
+
+@pytest.fixture(scope="module")
+def curved_step(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A STEP of one part with two curved solids: a cylinder whose axis is tilted 30° about x and offset from the
+    origin, so that its box is that of a placed curved solid and no 'nice' number, and a sphere."""
+    assert FREECADCMD is not None
+    root = tmp_path_factory.mktemp("curved")
+    step, script = root / "curved.step", root / "curved.py"
+    script.write_text(
+        "import FreeCAD, Part\n"
+        "cylinder = Part.makeCylinder(5, 10)\n"
+        "cylinder.Placement = FreeCAD.Placement(FreeCAD.Vector(20, 3, 1), FreeCAD.Rotation(FreeCAD.Vector(1, 0, 0), 30))\n"
+        "sphere = Part.makeSphere(4, FreeCAD.Vector(-20, 0, 0))\n"
+        f"Part.makeCompound([cylinder, sphere]).exportStep({str(step)!r})\n"
+    )
+    subprocess.run([FREECADCMD, str(script)], check=True, capture_output=True, cwd=root, timeout=120)
+    return step
+
+
+CURVED_MUTATIONS = [
+    "coarsen_curved_solid",
+    "triangulate_curved_solid",
+    "bake_curved_solid_just_past_the_tolerance",
+    "bake_curved_solid_just_under_the_tolerance",
+]
+CURVED = "CRV-0001 solid 1"
+
+
+@pytest.fixture(scope="module")
+def curved(
+    built: tuple[Path, Path], curved_step: Path, tmp_path_factory: pytest.TempPathFactory
+) -> dict[str, Any]:
+    """One export of a part of two curved solids, and the measures of its document and of copies of it changed in the
+    ways of ``CURVED_MUTATIONS``."""
+    root = tmp_path_factory.mktemp("curvedscene")
+    body = {
+        "project": "curved",
+        "version": {"name": "0.1.0", "commit": COMMIT},
+        "parts": [{"pn": "CRV-0001", "title": "Curved pair", "supply": "make", "step": str(curved_step)}],
+        "subassemblies": [],
+        "occurrences": [occurrence("crv", [0, 0, 0], [0, 0, 1], 0, pn="CRV-0001")],
+        "joints": [],
+    }
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(FREECAD_ENVIRONMENT_VARIABLE, str(built[0]))
+        result, copy = export(root / "export", body)
+    measured = measured_by_freecad(root, built[0], copy, {"CRV-0001": curved_step}, CURVED_MUTATIONS)
+    return {"result": result, "measured": measured, "scene": body, "expected": expected_of(body, measured)}
+
+
+def test_a_curved_solid_at_a_tilt_and_an_offset_in_its_step_reads_back_the_box_it_has_there(
+    curved: dict[str, Any],
+) -> None:
+    """The clean round trip: the box that the probe measures of each solid in the STEP, and the box the document's
+    readback reports, agree within the tolerance, and the cylinder's box is the tilted one (not axis-aligned)."""
+    cylinder, sphere = curved["measured"]["step"]["CRV-0001"]["bounds"]
+    found = objects_of(curved["result"])
+
+    assert cylinder == pytest.approx([15.0, -6.330127, -1.5, 25.0, 7.330127, 12.160254], abs=1e-6)
+    assert sphere == pytest.approx([-24.0, -4.0, -4.0, -16.0, 4.0, 4.0], abs=1e-6)
+    assert bound_boxes_agree(cylinder, found[CURVED]["properties"]["BoundBox"])
+    assert bound_boxes_agree(sphere, found["CRV-0001 solid 2"]["properties"]["BoundBox"])
+    assert differing(curved["expected"], curved["result"]["output"]) == []
+
+
+@pytest.mark.parametrize("change", ["coarsen_curved_solid", "triangulate_curved_solid"])
+def test_an_unmoved_solid_with_a_coarser_tolerance_or_a_triangulation_still_has_its_box(
+    curved: dict[str, Any], change: str
+) -> None:
+    """The same shape, with its tolerance raised to 0.01 mm or a mesh of 0.5 mm deflection on it, is not a move."""
+    changed = curved["measured"]["mutated"][change]
+
+    assert differing(curved["expected"], changed["output"]) == []
+    if change == "coarsen_curved_solid":  # the saved document still holds the coarser shape
+        assert changed["saved_tolerance"][CURVED] == pytest.approx(0.01)
+
+
+def test_a_triangulation_moves_the_box_that_shape_boundbox_reports_and_not_the_one_that_is_read_back(
+    curved: dict[str, Any],
+) -> None:
+    """The premise of the geometry-only box: ``Shape.BoundBox`` of the triangulated cylinder is not its STEP's box by
+    far more than the tolerance, and the read-back box is."""
+    changed = curved["measured"]["mutated"]["triangulate_curved_solid"]
+    cylinder = curved["measured"]["step"]["CRV-0001"]["bounds"][0]
+
+    assert not bound_boxes_agree(cylinder, changed["solid"][CURVED]["plain_box"])
+    assert (
+        max(abs(a - b) for a, b in zip(cylinder, changed["solid"][CURVED]["plain_box"], strict=True)) > 1e-3
+    )
+    assert bound_boxes_agree(
+        cylinder, objects_of({"output": changed["output"]})[CURVED]["properties"]["BoundBox"]
+    )
+
+
+def test_a_move_baked_into_a_curved_solid_just_past_the_tolerance_differs_in_its_box_and_one_just_under_does_not(
+    curved: dict[str, Any],
+) -> None:
+    past = curved["measured"]["mutated"]["bake_curved_solid_just_past_the_tolerance"]["output"]
+    under = curved["measured"]["mutated"]["bake_curved_solid_just_under_the_tolerance"]["output"]
+    moved = objects_of({"output": past})[CURVED]["properties"]
+    held = objects_of({"output": curved["expected"]})[CURVED]["properties"]
+
+    assert differing(curved["expected"], past) == [CURVED]
+    assert differing(curved["expected"], under) == []
+    assert {path.split("/")[1] for path in differences(held, moved)} == {"BoundBox"}
+    assert differences(held["Placement"], moved["Placement"]) == []
+
+
 def test_a_tree_expected_of_one_solid_for_the_part_of_two_is_not_the_documents(lamp: dict[str, Any]) -> None:
     """The expectation that the core held before it was given the measured count: one solid for every part."""
-    one = expected_of(lamp["scene"], {"step": {pn: {"solids": 1} for pn in solid_counts(lamp["measured"])}})
+    steps = lamp["measured"]["step"]
+    one = expected_of(
+        lamp["scene"],
+        {"step": {pn: {"solids": 1, "bounds": step["bounds"][:1]} for pn, step in steps.items()}},
+    )
 
     assert differing(one, lamp["results"][0]["output"]) == [
         "TWN-0001 solid",
