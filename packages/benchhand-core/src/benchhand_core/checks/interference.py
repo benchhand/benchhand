@@ -191,7 +191,7 @@ def _axis(value: float, low: float, high: float) -> str:
     """Where ``value`` lies on one axis of a region: inside by more than the tolerance, outside by more, or on it."""
     if value < low - REGION_TOLERANCE_MM or value > high + REGION_TOLERANCE_MM:
         return _OUT
-    return _IN if low + REGION_TOLERANCE_MM <= value <= high - REGION_TOLERANCE_MM else _EDGE
+    return _IN if low + REGION_TOLERANCE_MM < value < high - REGION_TOLERANCE_MM else _EDGE
 
 
 def _containment(box: Any, region: ProjectRegion, placement: Sequence[float]) -> str:

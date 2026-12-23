@@ -12,7 +12,7 @@ from typing import Any
 
 from benchhand_contracts.models.model.inspect_schema import Pair
 from benchhand_contracts.models.process.check_result_schema import CheckResultStatus
-from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
+from benchhand_contracts.models.project.interfaces_schema import ProjectFit, ProjectInterface
 from benchhand_core.checks.interference import (
     Placed,
     declared_not_assessed,
@@ -162,7 +162,7 @@ def test_a_component_on_a_regions_face_is_unknown_never_intended() -> None:
     """The region's world faces are x 5 and 15. A box past a face by less than the bounds' rounding, or flush with
     it, can't be told inside; one past it by more is outside."""
     interfaces = {"IF-001": fit(PRESS_REGION)}
-    for high in (15 + 5e-7, 15.0, 15 - 5e-7):
+    for high in (15 + 5e-7, 15.0, 15 - 5e-7, 15 - 1e-6):
         result = run([component(40.0, [6, -1, 2], [high, 1, 10])], interfaces)
         assert result.status is CheckResultStatus.unknown, high
         assert result.reason == "interference.fit_boundary"
@@ -258,8 +258,8 @@ def test_an_authored_occurrence_id_names_its_expansions_and_an_expanded_path_nam
 def test_a_declared_fit_or_clearance_is_reported_as_declared_not_assessed_whatever_the_status() -> None:
     interfaces = {
         "IF-001": fit(PRESS_REGION).model_copy(
-            update={"fit": "H7/p6"}
-        ),  # a designation; the record's typed fit dumps whole
+            update={"fit": ProjectFit.model_validate({"hole": "a", "designation": "H7/p6"})}
+        ),  # the record's typed fit (M2.7) dumps whole
         "IF-002": ProjectInterface.model_validate(
             {
                 "kind": "contact",
@@ -274,7 +274,7 @@ def test_a_declared_fit_or_clearance_is_reported_as_declared_not_assessed_whatev
         assert result.status is CheckResultStatus.pass_
         assert result.report is not None
         assert result.report["declared_not_assessed"] == [
-            {"interface": "IF-001", "declared": {"fit": "H7/p6"}, "status": "declared, not assessed"},
+            {"interface": "IF-001", "declared": {"fit": {"hole": "a", "designation": "H7/p6"}}, "status": "declared, not assessed"},
             {"interface": "IF-002", "declared": {"clearance_mm": 0.2}, "status": "declared, not assessed"},
         ]
         assert result.message.endswith(" IF-001 is declared, not assessed. IF-002 is declared, not assessed.")
