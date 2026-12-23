@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Sjors Robroek
 #
 # SPDX-License-Identifier: MPL-2.0
+# macos proof run: a comment-only change on a scratch branch.
 
 """Atomic file writes and durable folder creation (spec 003, FR-064; ADR-0026 decision 2).
 
