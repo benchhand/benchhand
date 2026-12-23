@@ -94,7 +94,15 @@ def _plane(name: str, faces: list[bd.Face]) -> PlaneFeature:
     offset = offsets.pop()
     corners = sorted({_vector(v.center()) for face in faces for v in face.vertices()})
     point = (normal[0] * offset + 0.0, normal[1] * offset + 0.0, normal[2] * offset + 0.0)
-    return PlaneFeature(name, normal, point, tuple(corners))
+    return PlaneFeature(name, normal, point, tuple(corners), _centre(faces))
+
+
+def _centre(faces: list[bd.Face]) -> Vector:
+    """The centre of the box round the faces' own geometry, not round their vertices."""
+    boxes = [face.bounding_box(optimal=True) for face in faces]
+    low = bd.Vector(*(min(getattr(b.min, a) for b in boxes) for a in "XYZ"))
+    high = bd.Vector(*(max(getattr(b.max, a) for b in boxes) for a in "XYZ"))
+    return _vector((low + high) * 0.5)
 
 
 def _canonical(direction: bd.Vector) -> bd.Vector:

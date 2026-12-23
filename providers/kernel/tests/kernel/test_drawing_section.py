@@ -20,6 +20,7 @@ import json
 import math
 import os
 import tomllib
+import types
 from pathlib import Path
 from typing import Any
 
@@ -34,12 +35,13 @@ if SUITE != "build123d":
 
 import build123d as bd  # noqa: E402
 from benchhand_contracts.models.provider.protocol_schema import KernelDrawSheetInput  # noqa: E402
-from benchhand_kernel.drawing import checks, hatch, section, serve, views  # noqa: E402
+from benchhand_kernel.drawing import checks, hatch, layout, lint, resolve, section, serve, views  # noqa: E402
 from benchhand_kernel.drawing import compose as compose_module  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.geometry import Point, Segment, distance_to_segment  # noqa: E402
 from benchhand_kernel.drawing.plan import ViewPlan  # noqa: E402
 from benchhand_kernel.drawing.primitives import Line, Polygon, Tag, Text, line  # noqa: E402
+from benchhand_kernel.drawing.resolved import PlaneFeature  # noqa: E402
 from benchhand_kernel.drawing.section import Cut, build_section, refuse_over_bounds  # noqa: E402
 from benchhand_kernel.drawing.sectionview import fill_primitives  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
@@ -283,23 +285,26 @@ def test_the_section_s_primitives_pass_every_check_and_the_overlap_lint_reads_th
     assert [f for f in checks.lint_overlaps(sheet) if f.code == "overlap.line"] == []
 
 
-@pytest.mark.parametrize(("role", "points"), [("hatch", 4), ("section", 3)], ids=["solid-hatch", "arrowhead"])
+@pytest.mark.parametrize(
+    ("role", "points", "owner"),
+    [("hatch", 4, "section_a"), ("section", 3, "section_a"), ("section", 3, "length")],
+    ids=["solid-hatch", "arrowhead", "arrowhead-of-a-section-named-as-the-dimension"],
+)
 def test_a_filled_hatch_or_arrowhead_over_a_dimension_text_is_an_overlap(
-    sheet: Sheet, role: str, points: int
+    sheet: Sheet, role: str, points: int, owner: str
 ) -> None:
-    """A filled polygon, a solid fill's trapezoid or a section's arrowhead, over the middle of a dimension's text."""
+    """A filled polygon, a solid fill's trapezoid or a section's arrowhead, over the middle of a dimension's text; a
+    section may share the dimension's id, and its arrowhead is still another annotation's."""
     text = next(
         p for p in sheet.annotations if isinstance(p, Text) and p.role == "value" and p.owner == "length"
     )
     middle = Point((text.box.x0 + text.box.x1) / 2, (text.box.y0 + text.box.y1) / 2)
     corners = [Point(-2.0, -2.0), Point(2.0, -2.0), Point(2.0, 2.0), Point(-2.0, 2.0)][:points]
-    fill = Polygon(
-        tuple(middle + c for c in corners), True, 0.05 if role == "hatch" else 0.25, role, "section_a"
-    )
+    fill = Polygon(tuple(middle + c for c in corners), True, 0.05 if role == "hatch" else 0.25, role, owner)
     over = dataclasses.replace(sheet, annotations=[*sheet.annotations, fill])
     found = [f for f in checks.lint_overlaps(over) if f.code.startswith("overlap.")]
     assert [(f.code, f.message) for f in found] == [
-        ("overlap.annotation", f"text {text.text!r} of length lies under the {role} fill of section_a")
+        ("overlap.annotation", f"text {text.text!r} of length lies under the {role} fill of {owner}")
     ]
     assert [f for f in checks.lint_overlaps(sheet) if f.code.startswith("overlap.")] == []
 
@@ -395,9 +400,10 @@ def test_a_normal_axis_along_the_hole_cuts_through_its_centre(brk_0001: Built, t
     assert [len(face["loops"]) for face in cut["faces"]] == [2], "the base's section, with the hole in it"
 
 
-def test_a_normal_axis_through_a_plane_cuts_through_the_centre_of_its_corners(
+def test_a_normal_axis_through_a_rectangular_face_cuts_through_the_centre_of_its_corners(
     brk_0001: Built, tmp_path: Path
 ) -> None:
+    """For a rectangle, the box round its corners is the box round the face."""
     table = _section_view(_table("BRK-0001"), through=["base_top_face"], normal_axis="x")
     painted = _painted(draw(tmp_path, "BRK-0001", brk_0001, table))
     (cut,) = painted["sections"]
@@ -410,8 +416,36 @@ def test_a_normal_axis_through_a_plane_cuts_through_the_centre_of_its_corners(
 def _corners(built: Built, name: str) -> list[tuple[float, float, float]]:
     sheet = compose_sheet("BRK-0001", built, _table("BRK-0001"))
     feature = sheet.features[name]
-    assert isinstance(feature, section.PlaneFeature)
+    assert isinstance(feature, PlaneFeature)
     return list(feature.vertices)
+
+
+def _pocketed() -> bd.Shape:
+    """A 40 x 40 x 10 mm block about the origin with a 12 mm round pocket centred on (7, 3), 7 mm deep: its floor, at
+    z = -2, is bounded by one circular edge, whose one vertex is on the rim at (13, 3, -2)."""
+    return bd.Box(40, 40, 10) - bd.Pos(7, 3, 3) * bd.Cylinder(6, 10)
+
+
+FLOOR = {
+    "floor": {
+        "locator": {"patches": [{"support_type": "plane", "point_mm": [7.0, 3.0, -2.0], "normal": [0, 0, 1]}]}
+    }
+}
+
+
+def test_a_normal_axis_through_a_circular_pocket_s_floor_cuts_through_its_centre() -> None:
+    """Normal to x through the floor's centre, x = 7: the cut is the block's 40 x 10 mm less the pocket's 12 mm width
+    by its 7 mm depth, 316 mm². Through the box round the floor's one vertex it would be x = 13, the rim."""
+    part = _pocketed()
+    features = resolve.resolve_features(part, FLOOR, {"floor"})
+    view = types.SimpleNamespace(
+        id="section_a", through=["floor"], normal_axis=types.SimpleNamespace(value="x")
+    )
+    cut = section.cutting_plane(view, features, {}, [FRONT, TOP])
+    assert cut.origin == pytest.approx((7.0, 3.0, -2.0), abs=1e-9)
+    assert (cut.normal, cut.parent.id) == ((1.0, 0.0, 0.0), "front")
+    drawn = build_section(part, _Record("section_a"), "A", cut, 1.0)
+    assert sum(hatch.face_area(face) for face in drawn.faces) == pytest.approx(400.0 - 12.0 * 7.0, abs=1e-3)
 
 
 def test_a_section_naming_a_selector_it_doesnt_own_is_refused(brk_0001: Built, tmp_path: Path) -> None:
@@ -613,3 +647,102 @@ def test_a_sheet_whose_reply_passes_the_reply_bound_is_over_budget(
     values, coverage = serve._values(request, shape, features)
     assert coverage.status.value == "fail"
     assert [f["code"] for f in values["findings"]] == ["drawing.over_budget"]
+
+
+def _value(primitives: list[Any], owner: str) -> Text:
+    return next(p for p in primitives if isinstance(p, Text) and p.role == "value" and p.owner == owner)
+
+
+def test_the_placer_keeps_a_dimension_clear_of_a_section_arrowhead_of_the_same_id(sheet: Sheet) -> None:
+    """A section's arrowhead over where the placer would put ``height``'s value, owned by a section named
+    ``height`` too: the value moves clear of it, as it would of any other annotation's."""
+    model, views, features = sheet.model, sheet.views, sheet.features
+    free = _value(
+        layout.lay_out(model, views, features, layout.place(model, views, features)).primitives, "height"
+    )
+    middle = Point((free.box.x0 + free.box.x1) / 2, (free.box.y0 + free.box.y1) / 2)
+    arrow = Polygon(
+        (middle + Point(0.0, -2.5), middle + Point(-1.5, 2.5), middle + Point(1.5, 2.5)),
+        True,
+        0.25,
+        "section",
+        "height",
+    )
+    assert lint.fill_covers(arrow, free.box)
+    chosen = layout.place(model, views, features, [arrow])
+    moved = _value(layout.lay_out(model, views, features, chosen).primitives, "height")
+    assert not lint.fill_covers(arrow, moved.box)
+
+
+def _studded(count: int) -> bd.Shape:
+    """A 100 x 100 x 2 mm plate with ``count`` 4 x 4 mm studs on its top, none at its edge, so the plate's top is one
+    face round every stud's foot."""
+    studs = [
+        _box((6 + 10 * (k % 9), 6 + 10 * (k // 9), 2), (10 + 10 * (k % 9), 10 + 10 * (k // 9), 6))
+        for k in range(count)
+    ]
+    return _box((0, 0, 0), (100, 100, 2)).fuse(*studs)
+
+
+def _intersections(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    made = [0]
+    original = bd.Face.intersect
+
+    def counted(self: bd.Face, *args: Any) -> Any:
+        made[0] += 1
+        return original(self, *args)
+
+    monkeypatch.setattr(bd.Face, "intersect", counted)
+    return made
+
+
+def test_the_cut_face_search_intersects_only_faces_whose_boxes_may_share_an_area(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 48 mm bar with 12 blocks on its top and 12 under it, cut at its top: the plate's top between the blocks
+    lies in the plane, and no strip of it shares an area with a block's foot, whose boxes only touch it."""
+    blocks = [_box((4 * k, 0, 2), (4 * k + 2, 10, 4)) for k in range(12)]
+    blocks += [_box((4 * k + 1, 0, -2), (4 * k + 3, 10, 0)) for k in range(12)]
+    part = _box((0, 0, 0), (48, 10, 2)).fuse(*blocks)
+    made = _intersections(monkeypatch)
+    plane = bd.Plane(origin=(0, 0, 2), z_dir=(0, 0, 1))
+    _, faces = section.split(part, plane, "section_a", (0.0, 0.0, 1.0))
+    assert (len(faces), sum(face.area for face in faces)) == (12, pytest.approx(240.0))
+    assert made[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("bound", "message"),
+    [
+        (
+            "MAX_PAIRS",
+            "section section_a: the search for its cut faces passes 4 pairs of a kept and a removed face",
+        ),
+        (
+            "MAX_CANDIDATES",
+            "section section_a: the search for its cut faces passes 4 faces in the plane",
+        ),
+    ],
+)
+def test_a_cut_face_search_past_its_bound_is_refused_where_it_passes_it(
+    monkeypatch: pytest.MonkeyPatch, bound: str, message: str
+) -> None:
+    """A plate with 6 studs cut at its top: the plate's top, one face round the 6 feet, may share an area with each
+    foot, and the two sides have 13 faces in the plane. With the bound at 4 the search stops at the 5th, unread.
+    ``raising=False`` lets a code without the bound fail on the refusal it doesn't make."""
+    part = _studded(6)
+    monkeypatch.setattr(section, bound, 4, raising=False)
+    made = _intersections(monkeypatch)
+    plane = bd.Plane(origin=(0, 0, 2), z_dir=(0, 0, 1))
+    with pytest.raises(DrawingRefused) as raised:
+        section.split(part, plane, "section_a", (0.0, 0.0, 1.0))
+    assert [f.code for f in raised.value.findings] == ["drawing.over_budget"]
+    assert raised.value.findings[0].message.startswith(message)
+    assert made[0] == (4 if bound == "MAX_PAIRS" else 0)
+
+
+def test_a_plate_s_studs_cut_at_its_top_are_the_cut_faces() -> None:
+    """The same plate within the bounds: its 6 feet, 16 mm\u00b2 each, and not its top round them."""
+    plane = bd.Plane(origin=(0, 0, 2), z_dir=(0, 0, 1))
+    _, faces = section.split(_studded(6), plane, "section_a", (0.0, 0.0, 1.0))
+    assert (len(faces), sum(face.area for face in faces)) == (6, pytest.approx(96.0))

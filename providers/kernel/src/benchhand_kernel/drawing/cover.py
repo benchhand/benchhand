@@ -8,9 +8,11 @@ the outline), and the area it paints twice.
 
 The face and the fill's polygons are cut into vertical slabs at every vertex and at every point where two of their
 edges cross, so inside a slab no edge crosses another and each covered length is linear across it: the length at the
-slab's middle times its width is the slab's area exactly. The face is read by the even-odd rule over its loops and
-each polygon by the even-odd rule over its own points, so a polygon that covers a hole covers it, whatever its
-centroid. A slab with more than ``MAX_ACTIVE`` edges across it is not measured, and the cover reads as unmeasured."""
+slab's middle times its width is the slab's area exactly. Every slab with any width is measured, however narrow: a
+finely sampled or serrated edge makes many narrow slabs, and together they can leave a wide stripe bare. The face is
+read by the even-odd rule over its loops and each polygon by the even-odd rule over its own points, so a polygon that
+covers a hole covers it, whatever its centroid. A slab with more than ``MAX_ACTIVE`` edges across it is not measured,
+and the cover reads as unmeasured."""
 
 from __future__ import annotations
 
@@ -47,7 +49,7 @@ def _edges(loop: Sequence[Point], tag: int) -> list[Edge]:
     out = []
     for a, b in zip(loop, (*loop[1:], loop[0]), strict=True):
         left, right = (a, b) if a.x <= b.x else (b, a)
-        if right.x - left.x > ZERO:
+        if right.x > left.x:
             out.append((left, right, tag))
     return out
 

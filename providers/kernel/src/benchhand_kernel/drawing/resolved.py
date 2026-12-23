@@ -14,12 +14,15 @@ Vector = tuple[float, float, float]
 
 @dataclass(frozen=True)
 class PlaneFeature:
-    """Plane faces: their outward normal, a point on their plane, and the corners of the faces."""
+    """Plane faces: their outward normal, a point on their plane, the corners of the faces, and the centre of the box
+    round the faces themselves. A face bounded by one closed edge, a circular pocket's floor, has one corner on its
+    rim, so only the faces' own box finds its centre."""
 
     id: str
     normal: Vector
     point: Vector
     vertices: tuple[Vector, ...]
+    centre: Vector
 
 
 @dataclass(frozen=True)

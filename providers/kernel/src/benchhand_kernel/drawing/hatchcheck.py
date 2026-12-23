@@ -12,7 +12,7 @@ role ``hatch`` and the cut faces' loops, never the layer's intention:
 - one part takes one lining or one solid fill in a view: every lined face has the same angle and spacing, and no face
   is lined beside another that is solid;
 - the lining runs at 45° to the largest face's main outline, spaced in proportion to the part's typical width, with at
-  least 3 lines across that width and at least 0.7 mm between lines, on every lined part; a part whose typical width
+  least 3 lines across that width and at least 0.7 mm between lines, on every lined face; a part whose typical width
   is under 3 times the least spacing is solid, and a wider one never;
 - the lining is on every cut face, round a face's own holes and never over them: the lines painted over a face are
   exactly the lines of its lattice, cut at its outline and its holes, and no line lies over a hole or outside every
@@ -286,22 +286,22 @@ def hatch_findings(
 def _part_findings(
     name: str, width: float, linings: Sequence[Lining | None], faces: Sequence[Face]
 ) -> list[Finding]:
-    """What holds for the part as one: one fill, solid exactly when thin, the lining's angle, spacing and density."""
-    findings: list[Finding] = []
+    """What holds for the part as one: one fill, solid exactly when thin, and the angle, spacing and density of every
+    face's lining, not the first face's only, since one lining's tolerance admits a neighbour past the limits."""
     if _ways(linings) > 1:
         message = f"{name} is filled {_ways(linings)} ways across its cut faces; one part takes one lining or one solid fill in a view"
         return [Finding(SECTION_HATCH, message)]
-    if not linings:
-        return findings
-    lining = linings[0]
-    if lining is None and not hatch.is_thin(width):
+    findings: list[Finding] = []
+    lined = [lining for lining in linings if lining is not None]
+    if len(lined) < len(linings) and not hatch.is_thin(width):
         message = f"{name} is filled solid at a typical width of {width:.2f} mm, which takes a lining"
         findings.append(Finding(SECTION_HATCH, message))
-    if lining is not None and hatch.is_thin(width):
+    for lining in lined:
         findings += _density_findings(name, width, lining)
+        if not hatch.is_thin(width):
+            findings += _proportion_findings(name, width, lining, faces)
+    if lined and hatch.is_thin(width):
         findings.append(
             Finding(SECTION_HATCH, f"{name} is lined at a typical width of {width:.2f} mm, which is solid")
         )
-    elif lining is not None:
-        findings += _density_findings(name, width, lining) + _proportion_findings(name, width, lining, faces)
-    return findings
+    return list(dict.fromkeys(findings))

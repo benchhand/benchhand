@@ -12,7 +12,8 @@ no text or frame may lie under a section's filled arrowheads or solid fill. A se
 their own parent view only (``sectioncheck``, with ``stroke_hits``). A text's painted extent is its box, a frame's
 its box with half its stroke outside it, a line's its centreline with half its width on each side, and a filled
 polygon's its inside with half its stroke outside it. Each extent shrinks by 0.05 mm before a test, so touching is not
-overlapping."""
+overlapping. An owner is the kind of annotation and its id (``owner_of``): a section and a dimension may share an id,
+since the record keeps view ids and dimension ids apart, and their primitives are still two annotations'."""
 
 from __future__ import annotations
 
@@ -46,7 +47,14 @@ def lines(primitives: Iterable[Primitive]) -> list[Line]:
     return [p for p in primitives if isinstance(p, Line) and p.role != "symbol"]
 
 
-FILLED_ROLES = {"section", "hatch"}
+SECTION_ROLES = frozenset({"section", "hatch"})
+"""The roles of a section's primitives, which no other annotation paints."""
+FILLED_ROLES = SECTION_ROLES
+
+
+def owner_of(p: Primitive) -> tuple[str, str]:
+    """Whose a primitive is: the kind of annotation, a section or another, and its id."""
+    return ("section" if p.role in SECTION_ROLES else "annotation", p.owner)
 
 
 def fills(primitives: Iterable[Primitive]) -> list[Polygon]:
@@ -79,7 +87,9 @@ def filled_findings(solid: Text | Rect, polygons: Iterable[Polygon]) -> list[Fin
     return [
         Finding("overlap.annotation", f"{name(solid)} lies under the {p.role} fill of {p.owner}")
         for p in polygons
-        if p.owner != solid.owner and p.box.grown(p.width).overlaps(painted) and fill_covers(p, painted)
+        if owner_of(p) != owner_of(solid)
+        and p.box.grown(p.width).overlaps(painted)
+        and fill_covers(p, painted)
     ]
 
 
@@ -108,7 +118,7 @@ def covers(segment: Segment, width: float, box: Box) -> bool:
 
 
 def _apart(first: Text | Rect, second: Text | Rect) -> bool:
-    return first.owner == second.owner or not painted_box(first).shrunk().overlaps(
+    return owner_of(first) == owner_of(second) or not painted_box(first).shrunk().overlaps(
         painted_box(second).shrunk()
     )
 
@@ -128,7 +138,7 @@ def crossed_findings(solid: Text | Rect, crossing: Iterable[Line]) -> list[Findi
     painted = painted_box(solid)
     found = []
     for line in crossing:
-        same_frame = isinstance(solid, Rect) and line.owner == solid.owner
+        same_frame = isinstance(solid, Rect) and owner_of(line) == owner_of(solid)
         if not same_frame and covers(line.segment, line.width, painted):
             message = f"{name(solid)} is crossed by the {line.role} line of {line.owner}"
             found.append(Finding("overlap.line", message))

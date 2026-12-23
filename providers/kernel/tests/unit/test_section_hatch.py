@@ -16,13 +16,13 @@ import math
 from collections.abc import Callable, Iterator, Sequence
 
 import pytest
-from benchhand_kernel.drawing import cover, hatch
+from benchhand_kernel.drawing import cover, hatch, lint
 from benchhand_kernel.drawing.findings import NO_MATERIAL, PLANE_MARKED, SECTION_HATCH, DrawingRefused
 from benchhand_kernel.drawing.geometry import Box, Point, Segment
 from benchhand_kernel.drawing.hatch import Face
 from benchhand_kernel.drawing.hatchcheck import hatch_findings, no_material_findings
 from benchhand_kernel.drawing.plan import View, ViewPlan
-from benchhand_kernel.drawing.primitives import Line, Polygon, Tag, line
+from benchhand_kernel.drawing.primitives import Line, Polygon, Rect, Tag, line, text_at
 from benchhand_kernel.drawing.sectioncheck import mark_overlap_findings, plane_marked_findings
 from benchhand_kernel.drawing.sectionview import SectionView, fill_primitives, label, plane_marks
 
@@ -469,3 +469,88 @@ def test_a_fill_past_its_budget_stops_as_soon_as_it_passes_it(
         fill_primitives(section, budget=50)
     assert [f.code for f in raised.value.findings] == ["drawing.over_budget"]
     assert made[0] == 51
+
+
+def _serrated() -> Face:
+    """A 2 x 20 mm face with a shallow hole whose serrated top edge steps from x = 0.5 to 1.5 mm in 0.0008 mm, every
+    step narrower than a micrometre, as a finely sampled or toothed edge gives."""
+    top = [Point(round(100.5 + 0.0008 * k, 4), 110.0 + 0.0005 * (k % 2)) for k in range(1251)]
+    return (rectangle(0, 0, 2, 20), (*top, Point(101.5, 109.9), Point(100.5, 109.9)))
+
+
+def test_a_solid_fill_over_a_serrated_hole_covers_every_narrow_slab() -> None:
+    """Each slab between two of the hole's 1251 x positions is 0.8 µm wide; together they are the 1 mm stripe from
+    x = 0.5 to 1.5 mm, nearly 20 mm\u00b2 of the face, and the fill paints every one of them."""
+    face = _serrated()
+    assert hatch.is_thin(hatch.typical_width([face]))
+    pieces = hatch.trapezoids(face)
+    assert sum(hatch.polygon_area(points) for points in pieces) == pytest.approx(
+        hatch.face_area(face), rel=1e-9
+    )
+    measured = cover.cover(face, pieces)
+    assert measured is not None
+    assert (measured.bare, measured.outside, measured.twice) == pytest.approx((0.0, 0.0, 0.0), abs=1e-6)
+    assert messages([face], [], solid(face)) == []
+
+
+def test_a_solid_fill_that_leaves_a_serrated_stripe_bare_fails() -> None:
+    """A fill of the two sides beside the serrated hole, which leaves the stripe over it bare: the check measures each
+    0.8 µm slab, so the stripe's 19.9 mm\u00b2 is bare."""
+    face = _serrated()
+    sides = [
+        Polygon(tuple(Point(x, y) for x, y in corners), True, 0.05, "hatch", OWNER)
+        for corners in (
+            ((100, 100), (100.5, 100), (100.5, 120), (100, 120)),
+            ((101.5, 100), (102, 100), (102, 120), (101.5, 120)),
+        )
+    ]
+    found = messages([face], [], sides)
+    assert len(found) == 1
+    assert found[0].startswith(
+        f"section cut: the solid fill of face 0 covers 20.00 of its {hatch.face_area(face):.2f} mm²"
+    )
+
+
+@pytest.mark.parametrize(
+    ("spacing", "message"),
+    [
+        (0.69, "section cut spaces its lines 0.69 mm, under the 0.7 mm minimum"),
+        (0.71, "section cut gives 2.96 lines across its 2.10 mm typical width, under 3"),
+    ],
+)
+def test_every_face_s_lining_is_held_to_the_least_spacing_and_density(spacing: float, message: str) -> None:
+    """Two 3 x 7 mm faces of one part, the first lined at its 0.7 mm and the second at ``spacing``: one lining by the
+    part's tolerance, yet the second face's lines are too close, or too few across it."""
+    faces: list[Face] = [(rectangle(0, 0, 7, 3),), (rectangle(20, 0, 7, 3),)]
+    assert hatch.typical_width(faces) == pytest.approx(2.1)
+    lines = lined(faces[:1]) + lined(faces[1:], spacing=spacing)
+    assert messages(faces, lined(faces)) == []
+    assert messages(faces, lines) == [message]
+
+
+def test_a_section_and_a_dimension_of_one_id_are_two_owners_to_the_lint() -> None:
+    """The record keeps view ids and dimension ids apart, so a section and a dimension may both be ``height``. Its
+    letter over the dimension's value, its arrowhead under it and its cutting-plane line across a frame are
+    overlaps; a dimension's own items are one owner's still."""
+    value = text_at("30", 3.5, Point(10.0, 10.0), Tag("value", "height"))
+    letter = text_at("A", 5.0, Point(10.0, 9.0), Tag("section", "height"))
+    middle = Point((value.box.x0 + value.box.x1) / 2, (value.box.y0 + value.box.y1) / 2)
+    arrow = Polygon(
+        (middle + Point(-3, 0), middle + Point(2, -1.5), middle + Point(2, 1.5)),
+        True,
+        0.25,
+        "section",
+        "height",
+    )
+    frame = Rect(Box(30.0, 10.0, 40.0, 15.0), 0.35, "frame", "height")
+    across = line(Point(28.0, 12.5), Point(42.0, 12.5), 0.5, Tag("section", "height"))
+    assert [f.code for f in lint.pair_findings([value], [letter])] == ["overlap.annotation"]
+    assert [f.message for f in lint.filled_findings(value, [arrow])] == [
+        "text '30' of height lies under the section fill of height"
+    ]
+    assert [f.code for f in lint.crossed_findings(frame, [across])] == ["overlap.line"]
+    assert lint.pair_findings([value], [text_at("A", 5.0, Point(10.0, 9.0), Tag("value", "height"))]) == []
+    assert (
+        lint.crossed_findings(frame, [line(Point(28, 12.5), Point(42, 12.5), 0.5, Tag("leader", "height"))])
+        == []
+    )

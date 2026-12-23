@@ -6,7 +6,7 @@
 
 A ``section`` view's cutting plane comes from its ``through`` references. With ``normal_axis`` it is normal to that
 frame axis and passes through the centre of the one reference it names (``record/drawing``): an axis feature's centre
-is the middle of its axis in the material, a plane feature's the centre of the box round its corners. Without it, the
+is the middle of its axis in the material, a plane feature's the centre of the box round its faces. Without it, the
 plane holds the axis of each ``through`` reference; where that leaves the plane free, as a single axis does, it also
 holds the model's x axis. ``normal_axis`` with other than one reference, references that no one plane holds, a
 reference that isn't an axis when no ``normal_axis`` is given, an axis along x that leaves the plane free, and a plane
@@ -19,9 +19,11 @@ hidden edges, on one orthonormal basis: the sheet's up is the model's +z (or the
 horizontal plane) made square to the normal, the basis ``drawing_view`` itself projects on. Its cut faces are the
 material the plane shares between the two sides of one solid: where a face of the kept side in the plane meets a face
 of the removed side in the plane, so a face of the part that already lay in the plane, such as a shoulder, is not cut,
-and a plane that only touches a solid cuts none of it. None is ``section.no_material``. The faces, their loops and
-their sampled points are counted against ``drawing/sheet``'s bounds before any is sampled and before the view is drawn,
-so a cut past them is ``drawing.over_budget`` without the work. Each loop comes back as sheet points, each edge sampled
+and a plane that only touches a solid cuts none of it. None is ``section.no_material``. The search for them is bounded
+across the part: it reads at most ``MAX_CANDIDATES`` faces in the plane, and intersects a kept face with a removed one
+only where their boxes may share an area, at most ``MAX_PAIRS`` such pairs; past either it is ``drawing.over_budget``.
+The faces, their loops and their sampled points are counted against ``drawing/sheet``'s bounds before any is sampled
+and before the view is drawn, so a cut past them is ``drawing.over_budget`` without the work. Each loop comes back as sheet points, each edge sampled
 to the same sagitta as the view's own edges and every point rounded to 0.1 µm, so the painted list's loops are the
 ones the lining is made from. The parent view is the first one whose direction lies in the plane."""
 
@@ -45,7 +47,7 @@ from benchhand_kernel.drawing.findings import (
 from benchhand_kernel.drawing.geometry import Point
 from benchhand_kernel.drawing.hatch import Face, Loop
 from benchhand_kernel.drawing.plan import View, ViewPlan
-from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, Vector, cross, dot, neg
+from benchhand_kernel.drawing.resolved import AxisFeature, Feature, Vector, cross, dot, neg
 from benchhand_kernel.drawing.sectionview import SectionView
 from benchhand_kernel.drawing.views import draw_view, samples
 
@@ -56,6 +58,12 @@ FRAME_AXES: dict[str, Vector] = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z"
 MAX_FACES, MAX_LOOPS, MAX_LOOP_POINTS = 64, 16, 2048  # drawing/sheet's bounds on a section's cut faces
 MAX_POINTS = 20_000  # the points of all a section's loops
 MIN_AREA_MM2 = 1e-6  # a shared face smaller than this is a touch, not a cut
+MAX_CANDIDATES = (
+    4 * MAX_FACES
+)  # the faces in the plane, of every solid's two sides, that the cut-face search reads
+MAX_PAIRS = (
+    4 * MAX_FACES
+)  # the pairs of a kept and a removed face that may share an area, which the search intersects
 
 
 def _length(v: Vector) -> float:
@@ -128,15 +136,12 @@ def _holding_normal(view: str, axes: Sequence[AxisFeature]) -> Vector:
 
 
 def centre(feature: Feature) -> Vector:
-    """A reference's centre: the middle of an axis in the material, or the centre of the box round a plane's
-    corners."""
+    """A reference's centre: the middle of an axis in the material, or the centre of the box round a plane's faces,
+    measured on the faces' geometry, so a circular pocket's floor is cut through its middle, not its rim."""
     if isinstance(feature, AxisFeature):
         (a, b) = feature.ends
         return ((a[0] + b[0]) / 2 + 0.0, (a[1] + b[1]) / 2 + 0.0, (a[2] + b[2]) / 2 + 0.0)
-    corners = feature.vertices if isinstance(feature, PlaneFeature) and feature.vertices else (feature.point,)
-    low = [min(c[i] for c in corners) for i in range(3)]
-    high = [max(c[i] for c in corners) for i in range(3)]
-    return ((low[0] + high[0]) / 2 + 0.0, (low[1] + high[1]) / 2 + 0.0, (low[2] + high[2]) / 2 + 0.0)
+    return feature.centre
 
 
 def _sensed(normal: Vector, principal: ViewPlan) -> Vector:
@@ -212,31 +217,84 @@ def _pieces(side: Any) -> list[bd.Shape]:
     return [shape for shape in shapes if shape is not None and not shape.is_empty]
 
 
-def _in_plane(shapes: Sequence[bd.Shape], plane: bd.Plane, facing: Vector) -> list[bd.Face]:
+@dataclass
+class _Search:
+    """What the search for one section's cut faces has read so far, across every solid of the part: the faces in the
+    plane and the pairs it intersected, each refused past its bound."""
+
+    view: str
+    candidates: int = 0
+    pairs: int = 0
+
+    def read(self) -> None:
+        self.candidates += 1
+        if self.candidates > MAX_CANDIDATES:
+            raise self._too_wide(f"{MAX_CANDIDATES} faces in the plane")
+
+    def intersect(self) -> None:
+        self.pairs += 1
+        if self.pairs > MAX_PAIRS:
+            raise self._too_wide(f"{MAX_PAIRS} pairs of a kept and a removed face that may meet")
+
+    def _too_wide(self, what: str) -> DrawingRefused:
+        return refused(OVER_BUDGET, f"section {self.view}: the search for its cut faces passes {what}")
+
+
+def _in_plane(search: _Search, shapes: Sequence[bd.Shape], plane: bd.Plane, facing: Vector) -> list[bd.Face]:
     """The planar faces of the shapes in the plane whose outward normal is ``facing``."""
-    return [
-        face
-        for shape in shapes
-        for face in shape.faces()
-        if face.geom_type == bd.GeomType.PLANE
-        and abs(plane.to_local_coords(face.center()).Z) <= PLANE_MM
-        and dot(_vec(face.normal_at()), facing) > 1 - PARALLEL
-    ]
+    found: list[bd.Face] = []
+    for shape in shapes:
+        for face in shape.faces():
+            if (
+                face.geom_type == bd.GeomType.PLANE
+                and abs(plane.to_local_coords(face.center()).Z) <= PLANE_MM
+                and dot(_vec(face.normal_at()), facing) > 1 - PARALLEL
+            ):
+                search.read()
+                found.append(face)
+    return found
+
+
+def _may_share(first: bd.BoundBox, second: bd.BoundBox, normal: Vector) -> bool:
+    """Whether two faces in the plane with these boxes can share an area: their boxes meet, by more than a touch
+    along every axis the plane isn't square to. A touch along such an axis leaves the plane a line there."""
+    for axis, along in zip("XYZ", normal, strict=True):
+        overlap = min(getattr(first.max, axis), getattr(second.max, axis)) - max(
+            getattr(first.min, axis), getattr(second.min, axis)
+        )
+        if overlap < -PLANE_MM or (overlap <= PLANE_MM and abs(along) < 1 - PARALLEL):
+            return False
+    return True
+
+
+def _overlaps(
+    search: _Search, near: Sequence[bd.Face], far: Sequence[bd.Face], normal: Vector
+) -> Iterator[bd.Face]:
+    """The areas a kept face shares with a removed one, intersected only for a pair whose boxes may share one."""
+    boxes = [face.bounding_box() for face in far]
+    for face in near:
+        box = face.bounding_box()
+        for other, other_box in zip(far, boxes, strict=True):
+            if _may_share(box, other_box, normal):
+                search.intersect()
+                for common in face.intersect(other) or ():
+                    yield from (shared for shared in common.faces() if shared.area > MIN_AREA_MM2)
 
 
 def _shared(
-    kept: Sequence[bd.Shape], removed: Sequence[bd.Shape], plane: bd.Plane, normal: Vector
+    search: _Search, kept: Sequence[bd.Shape], removed: Sequence[bd.Shape], plane: bd.Plane, normal: Vector
 ) -> Iterator[bd.Face]:
     """The faces where the kept side of one solid meets its removed side in the plane: the material cut. A face the
     split made is on both sides; otherwise the overlap of a kept face with a removed one is the cut."""
-    far = _in_plane(removed, plane, neg(normal))
-    for near in _in_plane(kept, plane, normal) if far else ():
-        if any(near.wrapped.IsPartner(other.wrapped) for other in far):
-            yield near
-            continue
-        for other in far:
-            for common in near.intersect(other) or ():
-                yield from (face for face in common.faces() if face.area > MIN_AREA_MM2)
+    far = _in_plane(search, removed, plane, neg(normal))
+    near = _in_plane(search, kept, plane, normal) if far else []
+    unmatched = []
+    for face in near:
+        if any(face.wrapped.IsPartner(other.wrapped) for other in far):
+            yield face
+        else:
+            unmatched.append(face)
+    yield from _overlaps(search, unmatched, far, normal)
 
 
 def _too_many(view: str, what: str) -> DrawingRefused:
@@ -252,10 +310,11 @@ def split(shape: bd.Shape, plane: bd.Plane, view: str, normal: Vector) -> tuple[
     when the plane cuts none of its material."""
     pieces: list[bd.Shape] = []
     faces: list[bd.Face] = []
+    search = _Search(view)
     for solid in shape.solids():
         removed, kept = (_pieces(side) for side in solid.split(plane, keep=bd.Keep.BOTH))
         pieces += kept
-        for face in _shared(kept, removed, plane, normal):
+        for face in _shared(search, kept, removed, plane, normal):
             faces.append(face)
             if len(faces) > MAX_FACES:
                 raise _too_many(view, f"{MAX_FACES} faces")

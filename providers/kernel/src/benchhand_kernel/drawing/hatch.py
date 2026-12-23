@@ -18,8 +18,10 @@ lining serves every face of a part in a view:
 
 The lines of one part lie on one lattice, which ``anchor`` fixes. A solid fill is the face cut into trapezoids by
 vertical lines through its vertices, each a filled polygon of at most 4 points, so a face with holes is filled
-exactly. Both sweep the face's edges (``sweep``), so a lattice line or a slab reads only the edges that cross it, and
-both come one piece at a time (``iter_hatch_lines``, ``iter_trapezoids``), so a caller stops at its budget."""
+exactly, however narrow a slab between two vertices is, down to a nanometre: under it, which edges cross the slab
+is the rounding's, so it is left bare, and the check, which measures every slab (``cover``), holds what it leaves to
+the fill's area tolerance. Both sweep the face's edges (``sweep``), so a lattice line or a slab reads only the edges
+that cross it, and both come one piece at a time (``iter_hatch_lines``, ``iter_trapezoids``), so a caller stops at its budget."""
 
 from __future__ import annotations
 
@@ -235,11 +237,10 @@ def lies_in(segment: Segment, face: Face, tolerance: float = 0.01) -> bool:
 def slabs[T](
     face_edges: Sequence[tuple[Point, Point, T]], xs: Sequence[float]
 ) -> Iterator[tuple[float, float, list[T]]]:
-    """For each pair of consecutive ``xs`` wider than a sliver, the items of the edges, each ``a.x < b.x``, that span
-    it, by one sweep."""
-    gaps = [
-        (left, right) for left, right in zip(xs, xs[1:], strict=False) if right - left > MIN_SEGMENT_MM / 100
-    ]
+    """For each pair of consecutive ``xs`` with any width between them, the items of the edges, each ``a.x < b.x``,
+    that span it, by one sweep. No slab is too narrow to count: a finely sampled or serrated edge gives many narrow
+    slabs, and together they can be a wide stripe of the face."""
+    gaps = [(left, right) for left, right in zip(xs, xs[1:], strict=False) if right > left]
     spans = [(a.x, b.x, item) for a, b, item in face_edges]
     mids = ((left + right) / 2 for left, right in gaps)
     for (left, right), (_, active) in zip(gaps, sweep(spans, mids), strict=True):
@@ -252,6 +253,8 @@ def iter_trapezoids(face: Face) -> Iterator[tuple[Point, ...]]:
     spanning = [(a, b, (a, b)) for a, b in face_edges if b.x - a.x > ZERO]
     xs = sorted({p.x for loop in face for p in loop})
     for left, right, active in slabs(spanning, xs):
+        if right - left <= ZERO:
+            continue  # which edges cross it is rounding; what it leaves bare the check measures, as every slab's
         mid = (left + right) / 2
         rails = sorted(
             (_y_at(a, b, mid), _y_at(a, b, left), _y_at(a, b, right)) for a, b in active if a.x < mid < b.x
