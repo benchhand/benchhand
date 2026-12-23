@@ -95,10 +95,6 @@ Relationships in diagram 4:
 | KernelJointSweepInput | composition via `joints` | KernelSweepJoint | 1..5000 |
 | KernelJointSweepInput | composition via `fits` | KernelSweepFit | 0..10000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelJointSweepInput | — |
-| KernelMountDistanceInput | composition via `geometry` | PartGeometry | 1..5000 |
-| KernelMountDistanceInput | composition via `occurrences` | KernelInterferenceOccurrence | 2..5000 |
-| KernelMountDistanceInput | composition via `mounts` | KernelMountPoint | 1..5000 |
-| KernelInspectInput | inheritance (the source is the parent) | KernelMountDistanceInput | — |
 | KernelInspectInput | inheritance (the source is the parent) | KernelStepQueryInput | — |
 | KernelDiffPair | composition via `a` | PartGeometry | 0..1 |
 | KernelDiffPair | composition via `b` | PartGeometry | 0..1 |
@@ -110,6 +106,10 @@ Relationships in diagram 4:
 | KernelDrawSheetInput | association via `defaults` | ProjectProductDrawing (project/drawing) | 1 |
 | KernelDrawSheetInput | composition via `title_block` | KernelSheetTitle | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelDrawSheetInput | — |
+| KernelMountDistanceInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelMountDistanceInput | composition via `occurrences` | KernelInterferenceOccurrence | 2..5000 |
+| KernelMountDistanceInput | composition via `mounts` | KernelMountPoint | 1..5000 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelMountDistanceInput | — |
 
 ### 5. `KernelInspectOutput`
 
@@ -133,7 +133,6 @@ Relationships in diagram 5:
 | KernelWallThicknessOutput | composition via `values` | KernelWallThicknessOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelWallThicknessOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelJointSweepOutput | — |
-| KernelInspectOutput | inheritance (the source is the parent) | KernelMountDistanceOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelStepQueryOutput | — |
 | KernelDiffOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelDiffOutput | association via `rows` | DiffRow (model/diff) | 1..10000 |
@@ -142,6 +141,7 @@ Relationships in diagram 5:
 | KernelQueryInvalidOutput | composition via `invalid` | KernelQueryInvalidOutput.invalid | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelQueryInvalidOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelDrawSheetOutput | — |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelMountDistanceOutput | — |
 
 ### 6. `CadAppDocumentExportInput`
 
@@ -263,26 +263,11 @@ Relationships in diagram 12:
 | KernelInspectPartsOutput | composition via `values` | KernelInspectPartsOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInspectPartsOutput | — |
 
-### 13. `KernelMountDistanceOutput`
+### 13. `KernelDrawSheetOutput`
 
-![Diagram 13 of provider/protocol, KernelMountDistanceOutput: the table below lists its relationships](protocol/kernelmountdistanceoutput.svg)
+![Diagram 13 of provider/protocol, KernelDrawSheetOutput: the table below lists its relationships](protocol/kerneldrawsheetoutput.svg)
 
 Relationships in diagram 13:
-
-| Source | Relation | Target | Cardinality |
-|---|---|---|---|
-| KernelMountDistanceOutput | composition via `kernel` | KernelIdentity | 1 |
-| KernelMountMeasure | composition via `parent` | KernelMountSide | 1 |
-| KernelMountMeasure | composition via `child` | KernelMountSide | 1 |
-| KernelMountDistanceOutput.values | composition via `mounts` | KernelMountMeasure | 0..5000 |
-| KernelMountDistanceOutput | composition via `values` | KernelMountDistanceOutput.values | 1 |
-| KernelInspectOutput | inheritance (the source is the parent) | KernelMountDistanceOutput | — |
-
-### 14. `KernelDrawSheetOutput`
-
-![Diagram 14 of provider/protocol, KernelDrawSheetOutput: the table below lists its relationships](protocol/kerneldrawsheetoutput.svg)
-
-Relationships in diagram 14:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -294,6 +279,21 @@ Relationships in diagram 14:
 | KernelDrawSheetValues | inheritance (the source is the parent) | KernelSheetRefused | — |
 | KernelDrawSheetOutput | composition via `values` | KernelDrawSheetValues | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelDrawSheetOutput | — |
+
+### 14. `KernelMountDistanceOutput`
+
+![Diagram 14 of provider/protocol, KernelMountDistanceOutput: the table below lists its relationships](protocol/kernelmountdistanceoutput.svg)
+
+Relationships in diagram 14:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelMountDistanceOutput | composition via `kernel` | KernelIdentity | 1 |
+| KernelMountMeasure | composition via `parent` | KernelMountSide | 1 |
+| KernelMountMeasure | composition via `child` | KernelMountSide | 1 |
+| KernelMountDistanceOutput.values | composition via `mounts` | KernelMountMeasure | 0..5000 |
+| KernelMountDistanceOutput | composition via `values` | KernelMountDistanceOutput.values | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelMountDistanceOutput | — |
 
 ### 15. `CadAppUnfoldOutput`
 
@@ -824,32 +824,6 @@ One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and
 | `nominal` | `number` | yes |  |
 | `range` | `number[2]` | yes |  |
 
-### `KernelMountDistanceInput`
-
-In diagram 4.
-
-The mount distance of a scene's fixed joints (design-v8.7 §2 Assembly operations, §14 M4.22a; O28): for each declared mount, the exact distance from the mount point to the boundary of the parent's solid and to the boundary of the child's, each placed as the request places it. The boundary is the solid's faces, so a point inside a solid isn't on it. The kernel measures and never judges: whether the point lies on both within 0.01 mm is the host's. The provider reads no project file: the occurrences and mounts are the host's, from the version's snapshot (FR-037)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const mount_distance` | yes |  |
-| `geometry` | `PartGeometry[1..5000]` | yes |  |
-| `occurrences` | `KernelInterferenceOccurrence[2..5000]` | yes | The scene's occurrences, placed in the world frame as an interference request has them |
-| `mounts` | `KernelMountPoint[1..5000]` | yes | The mounts to measure, one for each fixed joint that declares one, in the request's order; each joint at most once |
-
-### `KernelMountPoint`
-
-In diagram 4.
-
-One mount: the joint that declares it, the occurrences of its two sides, and its point in the frame of the parent's placement, in mm
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `joint` | `KernelSlug` | yes |  |
-| `parent` | `KernelInstancePath` | yes |  |
-| `child` | `KernelInstancePath` | yes |  |
-| `point` | `number[3]` | yes |  |
-
 ### `KernelDiffInput`
 
 In diagram 4.
@@ -903,6 +877,32 @@ The title block fields that come from the version and the part (design-v8.7 §10
 | `finish` | `KernelLabel` | no | The part's finish; omitted, the field is blank and the sheet is refused with title.placeholder |
 | `revision` | `string` | yes | The version name, \<prefix>\<semver> |
 | `date` | `string` | yes | The version commit's committer date in UTC |
+
+### `KernelMountDistanceInput`
+
+In diagram 4.
+
+The mount distance of a scene's fixed joints (design-v8.7 §2 Assembly operations, §14 M4.22a; O28): for each declared mount, the exact distance from the mount point to the boundary of the parent's solid and to the boundary of the child's, each placed as the request places it. The boundary is the solid's faces, so a point inside a solid isn't on it. The kernel measures and never judges: whether the point lies on both within 0.01 mm is the host's. The provider reads no project file: the occurrences and mounts are the host's, from the version's snapshot (FR-037)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const mount_distance` | yes |  |
+| `geometry` | `PartGeometry[1..5000]` | yes |  |
+| `occurrences` | `KernelInterferenceOccurrence[2..5000]` | yes | The scene's occurrences, placed in the world frame as an interference request has them |
+| `mounts` | `KernelMountPoint[1..5000]` | yes | The mounts to measure, one for each fixed joint that declares one, in the request's order; each joint at most once |
+
+### `KernelMountPoint`
+
+In diagram 4.
+
+One mount: the joint that declares it, the occurrences of its two sides, and its point in the frame of the parent's placement, in mm
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `joint` | `KernelSlug` | yes |  |
+| `parent` | `KernelInstancePath` | yes |  |
+| `child` | `KernelInstancePath` | yes |  |
+| `point` | `number[3]` | yes |  |
 
 ### `PartGeometry`
 
@@ -1542,9 +1542,46 @@ In diagram 12.
 | `min` | `number[3]` | yes |  |
 | `max` | `number[3]` | yes |  |
 
-### `KernelMountDistanceOutput`
+### `KernelDrawSheetOutput`
 
 In diagram 13.
+
+A drawn sheet: the painted list and its annotation model; or a refused one: the findings that refused it, at least one. A refused sheet is never painted (design-v8.7 §10 Part sheets)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const draw_sheet` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `values` | `KernelDrawSheetValues` | yes |  |
+
+### `KernelDrawSheetValues` «union»
+
+In diagram 13.
+
+A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
+
+No fields of its own.
+
+### `KernelDrawSheetValues.1`
+
+In diagram 13.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `sheet` | `sheet` | yes |  |
+| `annotations` | `annotations` | yes |  |
+
+### `KernelSheetRefused`
+
+In diagram 13.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `findings` | `SheetFinding[1..1000]` | yes |  |
+
+### `KernelMountDistanceOutput`
+
+In diagram 14.
 
 What a `mount_distance` result carries in `values`: one measurement for each requested mount, in the request's order. A measurement is a distance and never a verdict over the record: the host reads it (design-v8.7 §2, M4.22a)
 
@@ -1556,7 +1593,7 @@ What a `mount_distance` result carries in `values`: one measurement for each req
 
 ### `KernelMountDistanceOutput.values`
 
-In diagram 13.
+In diagram 14.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1564,7 +1601,7 @@ In diagram 13.
 
 ### `KernelMountMeasure`
 
-In diagram 13.
+In diagram 14.
 
 One mount's measurement: the point in the world frame, and its distance to each side
 
@@ -1577,7 +1614,7 @@ One mount's measurement: the point in the world frame, and its distance to each 
 
 ### `KernelMountSide`
 
-In diagram 13.
+In diagram 14.
 
 The distance from a mount point to one side's placed occurrence: the exact distance to its nearest face, 0 where the point lies on a face, and positive both for a point in the open and for one inside the solid, which no face holds
 
@@ -1586,43 +1623,6 @@ The distance from a mount point to one side's placed occurrence: the exact dista
 | `occurrence` | `KernelInstancePath` | yes |  |
 | `pn` | `KernelPartNumber` | yes |  |
 | `distance_mm` | `number` | yes |  |
-
-### `KernelDrawSheetOutput`
-
-In diagram 14.
-
-A drawn sheet: the painted list and its annotation model; or a refused one: the findings that refused it, at least one. A refused sheet is never painted (design-v8.7 §10 Part sheets)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const draw_sheet` | yes |  |
-| `kernel` | `KernelIdentity` | yes |  |
-| `values` | `KernelDrawSheetValues` | yes |  |
-
-### `KernelDrawSheetValues` «union»
-
-In diagram 14.
-
-A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
-
-No fields of its own.
-
-### `KernelDrawSheetValues.1`
-
-In diagram 14.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `sheet` | `sheet` | yes |  |
-| `annotations` | `annotations` | yes |  |
-
-### `KernelSheetRefused`
-
-In diagram 14.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `findings` | `SheetFinding[1..1000]` | yes |  |
 
 ### `CadAppUnfoldFlatSize`
 

@@ -3288,10 +3288,10 @@ class KernelInspectInput(
         | KernelInspectPartsInput
         | KernelWallThicknessInput
         | KernelJointSweepInput
-        | KernelMountDistanceInput
         | KernelStepQueryInput
         | KernelDiffInput
         | KernelDrawSheetInput
+        | KernelMountDistanceInput
     ]
 ):
     root: Annotated[
@@ -3302,10 +3302,10 @@ class KernelInspectInput(
         | KernelInspectPartsInput
         | KernelWallThicknessInput
         | KernelJointSweepInput
-        | KernelMountDistanceInput
         | KernelStepQueryInput
         | KernelDiffInput
-        | KernelDrawSheetInput,
+        | KernelDrawSheetInput
+        | KernelMountDistanceInput,
         Field(
             discriminator="operation",
             examples=[
@@ -3367,11 +3367,11 @@ class KernelInspectOutput(
         | KernelInspectPartsOutput
         | KernelWallThicknessOutput
         | KernelJointSweepOutput
-        | KernelMountDistanceOutput
         | KernelStepQueryOutput
         | KernelDiffOutput
         | KernelQueryInvalidOutput
         | KernelDrawSheetOutput
+        | KernelMountDistanceOutput
     ]
 ):
     root: (
@@ -3382,11 +3382,11 @@ class KernelInspectOutput(
         | KernelInspectPartsOutput
         | KernelWallThicknessOutput
         | KernelJointSweepOutput
-        | KernelMountDistanceOutput
         | KernelStepQueryOutput
         | KernelDiffOutput
         | KernelQueryInvalidOutput
         | KernelDrawSheetOutput
+        | KernelMountDistanceOutput
     )
     """
     What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)

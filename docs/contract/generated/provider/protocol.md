@@ -1835,7 +1835,7 @@ Example:
 
 What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
 
-Type: [`KernelMeasureInput`](#kernelmeasureinput) or [`KernelSectionInput`](#kernelsectioninput) or [`KernelMassPropsInput`](#kernelmasspropsinput) or [`KernelInterferenceInput`](#kernelinterferenceinput) or [`KernelInspectPartsInput`](#kernelinspectpartsinput) or [`KernelWallThicknessInput`](#kernelwallthicknessinput) or [`KernelJointSweepInput`](#kerneljointsweepinput) or [`KernelMountDistanceInput`](#kernelmountdistanceinput) or [`KernelStepQueryInput`](#kernelstepqueryinput) or [`KernelDiffInput`](#kerneldiffinput) or [`KernelDrawSheetInput`](#kerneldrawsheetinput)
+Type: [`KernelMeasureInput`](#kernelmeasureinput) or [`KernelSectionInput`](#kernelsectioninput) or [`KernelMassPropsInput`](#kernelmasspropsinput) or [`KernelInterferenceInput`](#kernelinterferenceinput) or [`KernelInspectPartsInput`](#kernelinspectpartsinput) or [`KernelWallThicknessInput`](#kernelwallthicknessinput) or [`KernelJointSweepInput`](#kerneljointsweepinput) or [`KernelStepQueryInput`](#kernelstepqueryinput) or [`KernelDiffInput`](#kerneldiffinput) or [`KernelDrawSheetInput`](#kerneldrawsheetinput) or [`KernelMountDistanceInput`](#kernelmountdistanceinput)
 
 Example:
 
@@ -3069,7 +3069,7 @@ Type: one of `"pass"`, `"fail"`, `"not_run"`
 
 What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
 
-Type: [`KernelMeasureOutput`](#kernelmeasureoutput) or [`KernelSectionOutput`](#kernelsectionoutput) or [`KernelMassPropsOutput`](#kernelmasspropsoutput) or [`KernelInterferenceOutput`](#kernelinterferenceoutput) or [`KernelInspectPartsOutput`](#kernelinspectpartsoutput) or [`KernelWallThicknessOutput`](#kernelwallthicknessoutput) or [`KernelJointSweepOutput`](#kerneljointsweepoutput) or [`KernelMountDistanceOutput`](#kernelmountdistanceoutput) or [`KernelStepQueryOutput`](#kernelstepqueryoutput) or [`KernelDiffOutput`](#kerneldiffoutput) or [`KernelQueryInvalidOutput`](#kernelqueryinvalidoutput) or [`KernelDrawSheetOutput`](#kerneldrawsheetoutput)
+Type: [`KernelMeasureOutput`](#kernelmeasureoutput) or [`KernelSectionOutput`](#kernelsectionoutput) or [`KernelMassPropsOutput`](#kernelmasspropsoutput) or [`KernelInterferenceOutput`](#kernelinterferenceoutput) or [`KernelInspectPartsOutput`](#kernelinspectpartsoutput) or [`KernelWallThicknessOutput`](#kernelwallthicknessoutput) or [`KernelJointSweepOutput`](#kerneljointsweepoutput) or [`KernelStepQueryOutput`](#kernelstepqueryoutput) or [`KernelDiffOutput`](#kerneldiffoutput) or [`KernelQueryInvalidOutput`](#kernelqueryinvalidoutput) or [`KernelDrawSheetOutput`](#kerneldrawsheetoutput) or [`KernelMountDistanceOutput`](#kernelmountdistanceoutput)
 
 ### `KernelMeasureOutput`
 

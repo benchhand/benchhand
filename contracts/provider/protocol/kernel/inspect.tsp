@@ -24,10 +24,10 @@ union KernelInspectInput {
   KernelInspectPartsInput,
   KernelWallThicknessInput,
   KernelJointSweepInput,
-  KernelMountDistanceInput,
   KernelStepQueryInput,
   KernelDiffInput,
   KernelDrawSheetInput,
+  KernelMountDistanceInput,
 }
 
 /** The geometry of the version the host resolved (FR-037, FR-065). No inspection names a version: the provider never resolves one */
@@ -362,11 +362,11 @@ union KernelInspectOutput {
   KernelInspectPartsOutput,
   KernelWallThicknessOutput,
   KernelJointSweepOutput,
-  KernelMountDistanceOutput,
   KernelStepQueryOutput,
   KernelDiffOutput,
   KernelQueryInvalidOutput,
   KernelDrawSheetOutput,
+  KernelMountDistanceOutput,
 }
 
 /** Axis-aligned bounds, in mm */
@@ -1204,8 +1204,50 @@ model KernelQueryInvalidOutput {
       }
     ],
     occurrences: #[
-      #{ occurrence: "base", pn: "LMP-0001", placement: #[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] },
-      #{ occurrence: "base-bushing", pn: "LMP-0008", placement: #[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] }
+      #{
+        occurrence: "base",
+        pn: "LMP-0001",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      },
+      #{
+        occurrence: "base-bushing",
+        pn: "LMP-0008",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      }
     ],
     mounts: #[
       #{
@@ -1682,7 +1724,11 @@ model KernelQueryInvalidOutput {
           joint: "j-007",
           world_mm: #[3.935, 0.0, 21.4],
           parent: #{ occurrence: "base", pn: "LMP-0001", distance_mm: 0.1 },
-          child: #{ occurrence: "base-bushing", pn: "LMP-0008", distance_mm: 0.1 },
+          child: #{
+            occurrence: "base-bushing",
+            pn: "LMP-0008",
+            distance_mm: 0.1,
+          },
         }
       ],
     },

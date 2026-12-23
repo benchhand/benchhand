@@ -2423,9 +2423,6 @@
           "$ref": "#/$defs/KernelJointSweepInput"
         },
         {
-          "$ref": "#/$defs/KernelMountDistanceInput"
-        },
-        {
           "$ref": "#/$defs/KernelStepQueryInput"
         },
         {
@@ -2433,6 +2430,9 @@
         },
         {
           "$ref": "#/$defs/KernelDrawSheetInput"
+        },
+        {
+          "$ref": "#/$defs/KernelMountDistanceInput"
         }
       ],
       "examples": [
@@ -4090,9 +4090,6 @@
           "$ref": "#/$defs/KernelJointSweepOutput"
         },
         {
-          "$ref": "#/$defs/KernelMountDistanceOutput"
-        },
-        {
           "$ref": "#/$defs/KernelStepQueryOutput"
         },
         {
@@ -4103,6 +4100,9 @@
         },
         {
           "$ref": "#/$defs/KernelDrawSheetOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelMountDistanceOutput"
         }
       ]
     },
