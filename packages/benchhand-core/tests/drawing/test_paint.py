@@ -14,10 +14,13 @@ into Typst call ``paint_in_process``; the others go through ``paint_sheet``, whi
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 import os
 import re
+import subprocess
+import sys
 import zlib
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,9 +29,10 @@ from typing import Any
 import pytest
 import typst
 from benchhand_contracts.models.drawing.sheet_schema import SheetFinding
+from benchhand_core import paint_worker
 from benchhand_core.drawing import RenderLimits, SheetRefusedError, paint_in_process, paint_sheet, sheet_text
 from benchhand_core.drawing import paint as paint_module
-from benchhand_core.drawing.guard import MAX_SVG_BYTES, svg_findings
+from benchhand_core.drawing.guard import MAX_SHEET_BYTES, MAX_SVG_BYTES, preflight, svg_findings
 from benchhand_core.drawing.paint import _text_findings
 
 FIXTURE = Path(__file__).parent / "fixtures" / "BRK-0001.sheet.json"
@@ -486,3 +490,266 @@ def test_each_rotated_text_is_in_the_pdf_at_its_box_turned_a_quarter(
             if box["x0"] - 1 <= o[1] <= box["x1"] + 1 and box["y0"] - 1 <= o[2] <= box["y1"] + 1
         ]
         assert [o[3] for o in at] == [len(item["text"])], item["text"]
+
+
+def _insert_annotation(sheet: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+    """The list with one more annotation, before the border and the title block, where the layout puts them."""
+    changed = _changed(sheet)
+    changed["items"].insert(0, item)
+    return changed
+
+
+def _stroke_item(kind: str, **fields: Any) -> dict[str, Any]:
+    return {"kind": kind, "role": "extension", "owner": "edge", **fields}
+
+
+def test_a_value_translated_onto_another_title_block_value_refuses_the_sheet(sheet: dict[str, Any]) -> None:
+    """The date and the material both match their fields, are on the page and measure as before, and Typst would paint the
+    date over PETG. The furniture is held to the overlap policy too."""
+    changed = _changed(sheet)
+    anchor = _text(changed, "material")["box"]
+    _moved(_text(changed, "date_of_issue"), anchor["x0"], anchor["y0"])
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_in_process(changed)
+    assert sorted(_codes(refused)) == [
+        "overlap.annotation",
+        "sheet.field_mismatch",
+    ]  # and its cell paints Material
+    overlap = next(f for f in refused.value.findings if f.code == "overlap.annotation")
+    assert "date_of_issue" in overlap.message
+    assert "material" in overlap.message
+
+
+def test_a_title_block_label_over_its_value_refuses_the_sheet(sheet: dict[str, Any]) -> None:
+    """A label and a value of one cell have one owner, and still may not overlap."""
+    changed = _changed(sheet)
+    value = _text(changed, "material")["box"]
+    label = next(i for i in changed["items"] if i["kind"] == "text" and i["text"] == "Material")
+    _moved(label, value["x0"], value["y0"])
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_in_process(changed)
+    assert _codes(refused) == ["overlap.annotation"]
+
+
+def test_an_annotation_text_translated_into_the_title_block_refuses_the_sheet(sheet: dict[str, Any]) -> None:
+    """The kernel's rule: no annotation enters the title block, here with no furniture text under it."""
+    changed = _changed(sheet)
+    _moved(_text(changed, "hole_diameter"), 300.0, 261.0)
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_in_process(changed)
+    assert _codes(refused) == ["sheet.outside"]
+    assert "hole_diameter" in refused.value.findings[0].message
+    assert "title block" in refused.value.findings[0].message
+
+
+def test_an_annotation_line_drawn_into_the_title_block_refuses_the_sheet(sheet: dict[str, Any]) -> None:
+    changed = _insert_annotation(
+        sheet, _stroke_item("line", a=[235.0, 262.0], b=[238.0, 262.0], width_mm=0.25)
+    )
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_in_process(changed)
+    assert _codes(refused) == ["sheet.outside"]
+
+
+def test_an_annotation_beside_the_title_block_is_not_refused_as_on_it(sheet: dict[str, Any]) -> None:
+    """A line that runs along the block's edge, outside its half stroke, touches nothing."""
+    beside = _stroke_item("line", a=[225.0, 250.0], b=[229.0, 250.0], width_mm=0.25)
+    assert preflight(_insert_annotation(sheet, beside)) == []
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        _stroke_item("line", a=[100.0, 0.0], b=[150.0, 0.0], width_mm=0.25),
+        _stroke_item("line", a=[0.0, 100.0], b=[0.0, 150.0], width_mm=0.25),
+        _stroke_item("line", a=[100.0, 297.0], b=[150.0, 297.0], width_mm=0.25),
+        _stroke_item("circle", centre=[5.0, 100.0], radius_mm=5.0, width_mm=1.0),
+        _stroke_item("rect", box={"x0": 0.0, "y0": 100.0, "x1": 10.0, "y1": 110.0}, width_mm=1.0),
+        _stroke_item(
+            "polygon", points=[[0.0, 100.0], [10.0, 100.0], [10.0, 110.0]], filled=False, width_mm=1.0
+        ),
+    ],
+    ids=["line-at-top", "line-at-left", "line-at-bottom", "circle", "rect", "polygon"],
+)
+def test_a_stroke_that_half_runs_off_the_page_refuses_the_sheet(
+    sheet: dict[str, Any], item: dict[str, Any]
+) -> None:
+    """Both ends of the line are on the page, and half its width is not."""
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_in_process(_insert_annotation(sheet, item))
+    assert _codes(refused) == ["sheet.outside"]
+    assert "edge" in refused.value.findings[0].message
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        _stroke_item("line", a=[100.0, 0.0], b=[100.0, 10.0], width_mm=0.25),
+        _stroke_item("line", a=[0.0, 100.0], b=[10.0, 100.0], width_mm=0.25),
+        _stroke_item(
+            "polygon", points=[[0.0, 100.0], [10.0, 100.0], [10.0, 110.0]], filled=True, width_mm=1.0
+        ),
+    ],
+    ids=["centring-mark-down", "centring-mark-right", "filled-polygon"],
+)
+def test_a_butt_capped_line_or_a_filled_polygon_may_end_at_the_trim_edge(
+    sheet: dict[str, Any], item: dict[str, Any]
+) -> None:
+    """A butt cap paints nothing past the end, so a mark perpendicular to the edge ends there, as the kernel's centring
+    marks do, and a filled polygon has no stroke."""
+    assert [f for f in preflight(_insert_annotation(sheet, item)) if f.code == "sheet.outside"] == []
+
+
+def test_a_field_label_that_differs_from_the_label_over_its_cell_refuses_the_sheet(
+    sheet: dict[str, Any],
+) -> None:
+    """The contract's ``label`` is what is painted above the field: a changed declaration leaves Material on the page."""
+    changed = _changed(sheet)
+    material = next(f for f in changed["fields"] if f["key"] == "material")
+    assert material["label"] == "Material"
+    material["label"] = "Finish"
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_in_process(changed)
+    assert _codes(refused) == ["sheet.field_mismatch"]
+    message = refused.value.findings[0].message
+    assert "material" in message
+    assert "'Material'" in message
+
+
+def test_a_top_level_scale_that_differs_from_the_painted_scale_refuses_the_sheet(
+    sheet: dict[str, Any],
+) -> None:
+    changed = _changed(sheet)
+    assert changed["scale"] == "2:1"
+    changed["scale"] = "1:1"
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_in_process(changed)
+    assert _codes(refused) == ["sheet.field_mismatch"]
+    assert "'1:1'" in refused.value.findings[0].message
+
+
+def test_a_sheet_with_no_scale_field_refuses_the_sheet(sheet: dict[str, Any]) -> None:
+    changed = _changed(sheet)
+    changed["fields"] = [f for f in changed["fields"] if f["key"] != "scale"]
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_in_process(changed)
+    assert "sheet.field_mismatch" in _codes(refused)
+
+
+def _capped_pdf(monkeypatch: pytest.MonkeyPatch, cap: int) -> None:
+    monkeypatch.setattr(paint_module, "MAX_PDF_BYTES", cap)
+
+
+def test_a_pdf_over_its_cap_is_refused_before_it_is_returned(
+    sheet: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _capped_pdf(monkeypatch, 1000)
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_in_process(sheet)
+    assert _codes(refused) == ["sheet.over_budget"]
+    assert "PDF" in refused.value.findings[0].message
+
+
+def _reply_of(pdf: bytes) -> bytes:
+    return json.dumps({"pdf": base64.b64encode(pdf).decode("ascii")}).encode()
+
+
+def test_a_reply_with_an_empty_pdf_is_refused() -> None:
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_module._reply(0, _reply_of(b""), b"")
+    assert _codes(refused) == ["sheet.render_limit"]
+
+
+def test_a_reply_with_a_decoded_pdf_over_the_cap_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reply is within the bound of its text, and the PDF in it is not within the cap."""
+    _capped_pdf(monkeypatch, 10)
+    assert paint_module._reply(0, _reply_of(b"x" * 10), b"") == b"x" * 10
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_module._reply(0, _reply_of(b"x" * 11), b"")
+    assert _codes(refused) == ["sheet.over_budget"]
+
+
+def test_a_child_that_writes_past_the_reply_bound_is_stopped_while_it_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The parent reads the child's stdout up to the bound and no further: this child would write 6 GB."""
+    _capped_pdf(monkeypatch, 1000)
+    monkeypatch.setattr(paint_module, "_REPLY_SLACK", 0)
+    code = "import sys\nwhile True: sys.stdout.buffer.write(b'x' * 65536)"
+    with subprocess.Popen(  # noqa: S603
+        [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    ) as process:
+        try:
+            with pytest.raises(SheetRefusedError) as refused:
+                paint_module._exchange(process, b"{}", 60.0)
+        finally:
+            process.kill()
+    assert _codes(refused) == ["sheet.over_budget"]
+
+
+def test_the_text_of_a_list_is_bounded_while_it_is_written() -> None:
+    """A list past the bound is refused after the bound's worth of text, not after all of it."""
+    drawn = 0
+
+    class Endless(list[int]):
+        def __iter__(self) -> Any:
+            nonlocal drawn
+            while True:
+                drawn += 1
+                yield 1234567
+
+    with pytest.raises(SheetRefusedError) as refused:
+        sheet_text({"items": Endless([0])}, max_bytes=10_000)
+    assert _codes(refused) == ["sheet.over_budget"]
+    assert drawn < 10_000
+
+
+def test_the_text_of_a_list_within_its_bound_is_the_text_without_one(sheet: dict[str, Any]) -> None:
+    assert sheet_text(sheet, max_bytes=MAX_SHEET_BYTES) == sheet_text(sheet)
+
+
+def test_the_worker_is_outside_the_drawing_package_and_limits_itself_before_it_imports_typst() -> None:
+    """Python runs ``drawing/__init__`` before a module in the package, and that imports Typst, so the entry module is
+    outside the package. The address-space limit is already set when ``import typst`` begins."""
+    probe = (
+        "import builtins, resource, runpy, sys\n"
+        "seen = []\n"
+        "real = builtins.__import__\n"
+        "def spy(name, *args, **kwargs):\n"
+        "    if name.split('.')[0] == 'typst' and not seen:\n"
+        "        seen.append(resource.getrlimit(resource.RLIMIT_AS)[0])\n"
+        "    return real(name, *args, **kwargs)\n"
+        "builtins.__import__ = spy\n"
+        "try:\n"
+        "    runpy.run_module('benchhand_core.paint_worker', run_name='__main__')\n"
+        "except SystemExit:\n"
+        "    pass\n"
+        "sys.stderr.write(repr(seen))\n"
+    )
+    limit = 7 * 1024**3
+    env = {**os.environ, paint_worker.MEMORY_ENV: str(limit), paint_worker.CPU_ENV: "120"}
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-W", "error", "-c", probe],
+        input=FIXTURE.read_bytes(),
+        capture_output=True,
+        env=env,
+        check=False,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stderr.decode().strip().endswith(f"[{limit}]")
+    assert "pdf" in json.loads(done.stdout)
+
+
+def test_the_worker_reads_no_more_than_the_sheet_bound() -> None:
+    env = {**os.environ, paint_worker.MEMORY_ENV: str(6 * 1024**3), paint_worker.CPU_ENV: "120"}
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "benchhand_core.paint_worker"],
+        input=b" " * (MAX_SHEET_BYTES + 1),
+        capture_output=True,
+        env=env,
+        check=False,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    assert [f["code"] for f in json.loads(done.stdout)["findings"]] == ["sheet.over_budget"]

@@ -12,6 +12,11 @@ and a basic box's its box with half its stroke outside, and a line's its centrel
 Each extent shrinks by 0.05 mm before a test, so touching is not overlapping. What the list doesn't state, the view
 geometry inside each SVG, is not read here: that part of the kernel's lint stays the kernel's.
 
+The border and the title block are held to it too. No annotation enters the title block (``sheet.outside``, the kernel's
+rule), and the texts of the furniture may not overlap each other or a furniture line, whoever owns them: the label and
+the value of one cell have one owner, and two values of two fields have two. A cell's own rectangle is not a
+collision, because it encloses its texts.
+
 The solids sit in a grid of ``CELL_MM`` cells, so the tests run on neighbours and not on every pair."""
 
 from __future__ import annotations
@@ -25,15 +30,13 @@ from typing import Any
 
 from benchhand_contracts.models.drawing.sheet_schema import SheetFinding
 
+from benchhand_core.drawing.extent import Box, Point, box_of, extent, name
+
 EPSILON_MM = 0.05
 VIEW_CLEARANCE_MM = 5.0
 CELL_MM = 25.0
 FURNITURE_ROLES = frozenset({"furniture", "cell", "label"})
 """The roles of the border and the title block, which the list holds after the annotations."""
-
-Point = tuple[float, float]
-Box = tuple[float, float, float, float]
-"""x0, y0, x1, y1 in mm."""
 
 
 @dataclass(frozen=True)
@@ -65,15 +68,11 @@ def furniture(items: Sequence[Mapping[str, Any]]) -> Sequence[Mapping[str, Any]]
     return items[len(annotation_items(items)) :]
 
 
-def _box(box: Mapping[str, float]) -> Box:
-    return (box["x0"], box["y0"], box["x1"], box["y1"])
-
-
 def _solid(item: Mapping[str, Any]) -> Solid | None:
     if item["kind"] == "text":
-        return Solid(f"text {item['text']!r} of {item['owner']}", item["owner"], _box(item["box"]))
+        return Solid(f"text {item['text']!r} of {item['owner']}", item["owner"], box_of(item["box"]))
     if item["kind"] == "rect" and item["role"] in {"frame", "basic"}:
-        x0, y0, x1, y1 = _box(item["box"])
+        x0, y0, x1, y1 = box_of(item["box"])
         half = item["width_mm"] / 2
         return Solid(
             f"{item['role']} of {item['owner']}",
@@ -117,14 +116,14 @@ def _near(grid: Mapping[tuple[int, int], Sequence[int]], box: Box) -> set[int]:
 
 
 def _pair_findings(
-    solids: Sequence[Solid], grid: Mapping[tuple[int, int], Sequence[int]]
+    solids: Sequence[Solid], grid: Mapping[tuple[int, int], Sequence[int]], same_owner: bool = False
 ) -> Iterator[SheetFinding]:
     for index, first in enumerate(solids):
         for other in sorted(_near(grid, first.box)):
             second = solids[other]
             if (
                 other > index
-                and first.owner != second.owner
+                and (same_owner or first.owner != second.owner)
                 and _overlaps(_shrunk(first.box), _shrunk(second.box))
             ):
                 yield SheetFinding(code="overlap.annotation", message=f"{first.name} overlaps {second.name}")
@@ -199,13 +198,55 @@ def _grown(box: Box, by: float) -> Box:
 def _view_findings(views: Sequence[Mapping[str, Any]]) -> Iterator[SheetFinding]:
     for index, first in enumerate(views):
         for second in views[index + 1 :]:
-            if _overlaps(_grown(_box(first["box"]), VIEW_CLEARANCE_MM), _box(second["box"])):
+            if _overlaps(_grown(box_of(first["box"]), VIEW_CLEARANCE_MM), box_of(second["box"])):
                 message = f"views {first['id']} and {second['id']} are closer than 5 mm"
                 yield SheetFinding(code="overlap.view", message=message)
 
 
+def _title_block(items: Sequence[Mapping[str, Any]]) -> Box | None:
+    """The one rectangle of the title block, or ``None`` when the list has none or several (``guard`` says so)."""
+    blocks = [
+        box_of(i["box"])
+        for i in furniture(items)
+        if i["kind"] == "rect" and i["role"] == "furniture" and i["owner"] == "title_block"
+    ]
+    return blocks[0] if len(blocks) == 1 else None
+
+
+def _enters(item: Mapping[str, Any], block: Box) -> bool:
+    """Whether the item paints into the block by more than the touching allowance."""
+    if item["kind"] == "line":
+        return (
+            _segment_box_distance(tuple(item["a"]), tuple(item["b"]), block)
+            < item["width_mm"] / 2 - EPSILON_MM
+        )  # type: ignore[arg-type]
+    return _overlaps(_shrunk(extent(item)), block)
+
+
+def _title_block_findings(items: Sequence[Mapping[str, Any]]) -> Iterator[SheetFinding]:
+    block = _title_block(items)
+    if block is not None:
+        for item in annotation_items(items):
+            if _enters(item, block):
+                yield SheetFinding(code="sheet.outside", message=f"{name(item)} is on the title block")
+
+
+def _furniture_findings(items: Sequence[Mapping[str, Any]]) -> Iterator[SheetFinding]:
+    """The furniture's texts against each other and its lines, a cell's own rectangle aside."""
+    solids = [s for s in map(_solid, filter(_is_text, items)) if s is not None]
+    strokes = [s for s in map(_stroke, items) if s is not None]
+    grid = _grid(solids)
+    yield from _pair_findings(solids, grid, same_owner=True)
+    yield from _crossing_findings(solids, grid, strokes)
+
+
+def _is_text(item: Mapping[str, Any]) -> bool:
+    return bool(item["kind"] == "text")
+
+
 def overlap_findings(document: Mapping[str, Any], limit: int) -> list[SheetFinding]:
-    """Each overlap of the list's annotations and each pair of views too close, at most ``limit`` of them."""
+    """Each overlap of the list's annotations, each annotation on the title block, each overlap in the furniture and
+    each pair of views too close, at most ``limit`` of them."""
     items = annotation_items(document["items"])
     solids = [s for s in map(_solid, items) if s is not None]
     strokes = [s for s in map(_stroke, items) if s is not None]
@@ -214,5 +255,7 @@ def overlap_findings(document: Mapping[str, Any], limit: int) -> list[SheetFindi
         _view_findings(document["views"]),
         _pair_findings(solids, grid),
         _crossing_findings(solids, grid, strokes),
+        _title_block_findings(document["items"]),
+        _furniture_findings(furniture(document["items"])),
     )
     return list(islice(found, limit))

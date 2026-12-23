@@ -10,10 +10,13 @@ The list comes from outside the kernel's own checks, so the painter states each 
 - the budget: the size of the text, of the SVG bytes of all views together, and of the page (``sheet.over_budget``);
 - no external reference in a view's SVG (``sheet.svg_external``), because Typst loads a linked file from the folder of
   its template;
-- every item inside the page (``sheet.outside``), because Typst places a text at any coordinates it is given;
-- each title block field equal to the value painted for it (``sheet.field_mismatch``), because the PDF's own date and
-  title are read from the fields and a reader sees the painted values;
-- the kernel's overlap policy (``overlap``).
+- every item inside the page, the half width of its stroke included (``sheet.outside``), because Typst places a text
+  at any coordinates it is given and paints a stroke on both sides of its path;
+- each title block field equal to what is painted for it (``sheet.field_mismatch``): its value the one value painted,
+  its label the one painted in the cell of that value, and the top-level ``scale`` the Scale field's, because the PDF's
+  own date and title are read from the fields and a reader sees the painted texts;
+- the kernel's overlap policy (``overlap``), for the annotations and for the border and title block, and no annotation
+  in the title block (``sheet.outside``).
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from typing import Any
 
 from benchhand_contracts.models.drawing.sheet_schema import SheetFinding
 
+from benchhand_core.drawing.extent import Box, box_of, extent, name
 from benchhand_core.drawing.overlap import furniture, overlap_findings
 
 OVER_BUDGET = "sheet.over_budget"
@@ -38,6 +42,8 @@ MAX_SVG_BYTES = 16 * 1024 * 1024
 MAX_PAGE_MM = 1200.0
 """A side of the page. The largest ISO 216 sheet, A0, is 1189 mm long."""
 MAX_FINDINGS = 100
+PAGE_TOLERANCE_MM = 1e-6
+"""How far a stroke may reach past the page edge: the rounding of a slanted line's corner, a nanometre."""
 
 _HREF = re.compile(r"""href\s*=\s*(["'])(.*?)\1""", re.IGNORECASE | re.DOTALL)
 _URL = re.compile(r"""url\(\s*["']?\s*([^)"']*)""", re.IGNORECASE)
@@ -86,61 +92,88 @@ def svg_findings(document: Mapping[str, Any]) -> list[SheetFinding]:
     return found
 
 
-def _points(item: Mapping[str, Any]) -> list[Sequence[float]]:
-    kind = item.get("kind")  # a view has none, and its box is the default
-    if kind == "line":
-        return [item["a"], item["b"]]
-    if kind == "polygon":
-        return list(item["points"])
-    if kind == "circle":
-        (x, y), r = item["centre"], item["radius_mm"]
-        return [(x - r, y - r), (x + r, y + r)]
-    box = item["box"]
-    return [(box["x0"], box["y0"]), (box["x1"], box["y1"])]
-
-
-def _name(item: Mapping[str, Any]) -> str:
-    return (
-        f"text {item['text']!r} of {item['owner']}"
-        if item["kind"] == "text"
-        else f"{item['kind']} of {item['owner']}"
-    )
-
-
 def outside_findings(document: Mapping[str, Any]) -> list[SheetFinding]:
-    """Each item and view image with a point off the page."""
+    """Each item and view image whose paint, its stroke included, reaches off the page. The check holds to
+    ``PAGE_TOLERANCE_MM``, so the rounding of a rotated line's corner is not an item off the page."""
     width, height = document["page"]["width_mm"], document["page"]["height_mm"]
+    tolerance = PAGE_TOLERANCE_MM
 
-    def off(points: Sequence[Sequence[float]]) -> bool:
-        return any(not (0 <= x <= width and 0 <= y <= height) for x, y in points)
+    def off(item: Mapping[str, Any]) -> bool:
+        x0, y0, x1, y1 = extent(item)
+        return x0 < -tolerance or y0 < -tolerance or x1 > width + tolerance or y1 > height + tolerance
 
     found = [
-        _finding(OUTSIDE, f"{_name(item)} is outside the {width:g} x {height:g} mm page")
+        _finding(OUTSIDE, f"{name(item)} is outside the {width:g} x {height:g} mm page")
         for item in document["items"]
-        if off(_points(item))
+        if off(item)
     ]
     found += [
         _finding(OUTSIDE, f"view {view['id']} is outside the {width:g} x {height:g} mm page")
         for view in document["views"]
-        if off(_points(view))
+        if off(view)
     ]
     return found
 
 
-def field_findings(document: Mapping[str, Any]) -> list[SheetFinding]:
-    """Each title block field whose value isn't the one value painted for it."""
-    painted: dict[str, list[str]] = {}
-    for item in furniture(document["items"]):
-        if item["kind"] == "text" and item["role"] == "value":
-            painted.setdefault(item["owner"], []).append(item["text"])
-    return [
-        _finding(
-            FIELD_MISMATCH,
-            f"title block {field['key']}: the field says {field['value']!r}, the sheet paints {painted.get(field['key'], [])!r}",
-        )
-        for field in document["fields"]
-        if painted.get(field["key"]) != [field["value"]]
+def _inside(box: Box, cell: Box) -> bool:
+    return cell[0] <= box[0] and cell[1] <= box[1] and box[2] <= cell[2] and box[3] <= cell[3]
+
+
+def _painted_label(items: Sequence[Mapping[str, Any]], value: Mapping[str, Any]) -> list[str] | None:
+    """The labels painted in the one cell that holds the value, or ``None`` when no cell, or several, hold it."""
+    box = box_of(value["box"])
+    cells = [
+        box_of(i["box"])
+        for i in items
+        if i["kind"] == "rect" and i["role"] == "cell" and _inside(box, box_of(i["box"]))
     ]
+    if len(cells) != 1:
+        return None
+    return [
+        i["text"]
+        for i in items
+        if i["kind"] == "text" and i["role"] == "label" and _inside(box_of(i["box"]), cells[0])
+    ]
+
+
+def _field_finding(field: Mapping[str, Any], items: Sequence[Mapping[str, Any]]) -> str | None:
+    """What is wrong with the field against the furniture, or ``None``: its value is the one value painted for it, and
+    the cell that holds that value paints its label."""
+    key = field["key"]
+    values = [i for i in items if i["kind"] == "text" and i["role"] == "value" and i["owner"] == key]
+    painted = [v["text"] for v in values]
+    if painted != [field["value"]]:
+        return f"the field says {field['value']!r}, the sheet paints {painted!r}"
+    labels = _painted_label(items, values[0])
+    if labels is None:
+        return "its value is not in exactly one cell"
+    if labels != [field["label"]]:
+        return f"the field's label is {field['label']!r}, the cell that holds its value paints {labels!r}"
+    return None
+
+
+def field_findings(document: Mapping[str, Any]) -> list[SheetFinding]:
+    """Each title block field that isn't what is painted: a value other than the one painted for it, a label other than
+    the one over its cell, and a top-level scale other than the Scale field's. The PDF's date and title come from the
+    fields, and a reader sees the painted texts."""
+    items = furniture(document["items"])
+    found = []
+    for field in document["fields"]:
+        wrong = _field_finding(field, items)
+        if wrong is not None:
+            found.append(_finding(FIELD_MISMATCH, f"title block {field['key']}: {wrong}"))
+    scale = [f["value"] for f in document["fields"] if f["key"] == "scale"]
+    if scale != [document["scale"]]:
+        found.append(
+            _finding(
+                FIELD_MISMATCH, f"the sheet's scale is {document['scale']!r}, its Scale field says {scale!r}"
+            )
+        )
+    if not any(
+        i["kind"] == "rect" and i["owner"] == "title_block" and i["role"] == "furniture" for i in items
+    ):
+        found.append(_finding(FIELD_MISMATCH, "the list holds no title block rectangle"))
+    return found
 
 
 def preflight(document: Mapping[str, Any]) -> list[SheetFinding]:

@@ -35,7 +35,7 @@ CODES: Mapping[str, str] = {
     "overlap.geometry": "a text or frame on a part sheet lies over the view geometry",
     "overlap.line": "a text or frame on a part sheet is crossed by an annotation line",
     "overlap.view": "two views on a part sheet are closer than 5 mm",
-    "sheet.field_mismatch": "a part sheet's title block field holds another value than the one painted for it, so the PDF's date and title would disagree with its page, and the painter refuses the sheet",
+    "sheet.field_mismatch": "a part sheet's title block field holds another value or label than the one painted for it, or the sheet's scale is not its Scale field's, so the PDF's date and title or its attachment would disagree with its page, and the painter refuses the sheet",
     "sheet.glyph_missing": "a text on a part sheet holds a character that the sheet's font lacks, so the painter refuses the sheet instead of painting a box",
     "sheet.image_metrics": "Typst sets a part sheet's view image at another size than the painted list's box, or measures another number of images, so the painter refuses the sheet",
     "sheet.invalid": "a part sheet's painted list isn't a valid DrawingSheet, so the painter refuses it",
