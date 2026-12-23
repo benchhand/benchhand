@@ -64,7 +64,7 @@ from .cel_scopes import (
 )
 from .sources import GENERATED_NOTICE
 
-BUF_VERSION = "1.75.0"
+BUF_VERSION = "1.76.0"
 BUF_COMMAND = "buf"
 BUF_TIMEOUT_SECONDS = 120
 """How long one ``buf build`` may run. A generator setting, like D2's render timeout, and not a CEL limit."""
