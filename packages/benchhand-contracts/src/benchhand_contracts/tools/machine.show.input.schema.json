@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/machine.show.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineShowInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of machine.show: the machine's id, or the process whose machine in use is shown",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "description": "The machine to show; absent shows the machine the project uses for process",
+      "$ref": "#/$defs/store.machine-snapshot.MachineName"
+    },
+    "process": {
+      "description": "The process whose machine the project uses, when no id is given; fdm when absent",
+      "const": "fdm"
+    }
+  },
+  "examples": [
+    {},
+    {
+      "id": "h2d"
+    }
+  ],
+  "$defs": {
+    "store.machine-snapshot.MachineName": {
+      "description": "A machine's id: lower case letters, digits, _ and -, starting with a letter or digit",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    }
+  }
+}

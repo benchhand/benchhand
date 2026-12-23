@@ -14,6 +14,7 @@ inside it applies ``[record] yaml_max_bytes``, not the registry default."""
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from types import MappingProxyType
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -23,6 +24,7 @@ from benchhand_core.config.tools import config_get_body, config_list_body, confi
 from benchhand_core.env.tools import env_doctor_body
 from benchhand_core.kernel.link import HostLink
 from benchhand_core.kernel.tools import export_body, inspect_body, sdk_describe_body
+from benchhand_core.machines.library import library_dir
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
@@ -34,6 +36,12 @@ from benchhand_core.tools.evidence_job import JobThresholds
 from benchhand_core.tools.evidence_tools import evidence_assess_body, evidence_digest_body
 from benchhand_core.tools.flow_guide import flow_guide_body
 from benchhand_core.tools.flow_migrate import flow_migrate_body
+from benchhand_core.tools.machine_tools import (
+    machine_edit_body,
+    machine_list_body,
+    machine_new_body,
+    machine_show_body,
+)
 from benchhand_core.tools.profile_tools import (
     project_check_profile_body,
     project_questions_body,
@@ -216,6 +224,31 @@ def _flow_guide(inputs: RunInputs) -> ToolBody:
     return built_factory(lambda: flow_guide_body(inputs.session))(inputs)
 
 
+def _library(inputs: RunInputs) -> Callable[[], Path | None]:
+    """Where the run's machine library is: the folder under its environment's ``XDG_CONFIG_HOME`` or its home."""
+    return lambda: library_dir(inputs.environ, inputs.home)
+
+
+def _machine_new(inputs: RunInputs) -> ToolBody:
+    """The ``machine.new`` body over the run's machine library (design-v8.7 §7)."""
+    return machine_new_body(_library(inputs))
+
+
+def _machine_edit(inputs: RunInputs) -> ToolBody:
+    """The ``machine.edit`` body over the run's machine library."""
+    return machine_edit_body(_library(inputs))
+
+
+def _machine_list(inputs: RunInputs) -> ToolBody:
+    """The ``machine.list`` body over the run's machine library and session."""
+    return machine_list_body(_library(inputs), inputs.session)
+
+
+def _machine_show(inputs: RunInputs) -> ToolBody:
+    """The ``machine.show`` body over the run's machine library and session."""
+    return machine_show_body(_library(inputs), inputs.session)
+
+
 _sdk_describe = built_factory(sdk_describe_body)
 """Spec 016's ``sdk.describe`` body, ``part-sdk``'s baseline tool. It reads the SDK's signature listing."""
 
@@ -238,6 +271,10 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "jobs.result": _not_built("jobs.result"),  # STUB(bhn-3ca0.1)
         "jobs.start": _not_built("jobs.start"),  # STUB(bhn-3ca0.1)
         "jobs.status": _not_built("jobs.status"),  # STUB(bhn-3ca0.1)
+        "machine.edit": _machine_edit,
+        "machine.list": _machine_list,
+        "machine.new": _machine_new,
+        "machine.show": _machine_show,
         # Spec 016's kernel tools: each model.* tool is behind the flag kernel-tools. STUB(bhn-ktmb): each body
         # lands with its K-block.
         "model.build": _not_built("model.build"),  # STUB(bhn-ktmb)

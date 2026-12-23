@@ -328,10 +328,11 @@ _SCHEMA_ONLY_KEYWORDS = frozenset({"required", "dependentRequired"})
 _UNDECLARED_KEYWORDS = frozenset({"additionalProperties", "unevaluatedProperties"})
 
 
-def described(violation: ContractViolation) -> str:
+def described(violation: ContractViolation, *, quoted: bool = True) -> str:
     """`violation` as text, followed by the failing rule's location in the contracts: the rule, and the rejected
-    value when it is a scalar, cut to the quote bound (`ContractViolation.quote`). A refusal or finding that leaves
-    the process uses this, never `violation.message`."""
+    value when it is a scalar, cut to the quote bound (`ContractViolation.quote`). ``quoted`` False leaves the value
+    out, for a finding that names only the field and its rule. A refusal or finding that leaves the process uses
+    this, never `violation.message`."""
     keyword = violation.schema_path.rsplit("/", 1)[-1]
     if not violation.schema_path or keyword in _SCHEMA_ONLY_KEYWORDS:
         message = violation.message
@@ -341,7 +342,7 @@ def described(violation: ContractViolation) -> str:
             message = f"{message}: {', '.join(violation.unexpected)}"
     else:
         message = "the value doesn't match the field's rule"
-    if violation.quote is not None:
+    if quoted and violation.quote is not None:
         message = f"{message}: {violation.quote}"
     if len(message) > MESSAGE_LIMIT:
         message = message[: MESSAGE_LIMIT - 1] + "…"

@@ -11,7 +11,7 @@ runnable tool of its family with its seed arguments on a fresh damaged copy, thr
 O5 and O7, O6 on the sample). A tool is skipped as F1 skips it: an admin tool is refused at dispatch on ``debug``,
 a tool behind a release flag off by default isn't offered, and a stub-list tool's body isn't built. A family with
 no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``evidence`` family
-(``evidence.assess`` and ``evidence.digest``), the ``flow`` family (``flow.guide``), the ``project`` family
+(``evidence.assess`` and ``evidence.digest``), the ``flow`` family (``flow.guide``), the ``machine`` family (``machine.edit``, ``machine.list``, ``machine.new`` and ``machine.show``), the ``project`` family
 (``project.open``), the ``recheck`` family (``recheck.verify`` and ``recheck.stamp``), the ``record`` family
 (``record.read``, ``record.validate`` and ``record.write_decision``), the ``result`` family (``result.retrieve``),
 the ``sdk`` family (``sdk.describe``) and the ``version`` family (``version.parts``, ``version.seal`` and
@@ -106,6 +106,12 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     # any damaged file is read, so it gives the open-project guide, ok with no findings and no verdict, whatever
     # is damaged.
     "flow.guide": ExpectedOutcome("ok", ()),
+    # The worker's host has no home folder, so no machine tool finds the library: each refuses before it reads a
+    # file of the project or writes anything, whatever is damaged.
+    "machine.edit": ExpectedOutcome("error", ("machine.library_unavailable",)),
+    "machine.list": ExpectedOutcome("error", ("machine.library_unavailable",)),
+    "machine.new": ExpectedOutcome("error", ("machine.library_unavailable",)),
+    "machine.show": ExpectedOutcome("error", ("machine.library_unavailable",)),
 }
 
 
@@ -326,6 +332,7 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
         "evidence",
         "flow",
         "jobs",
+        "machine",
         "model",
         "project",
         "provider",
@@ -345,16 +352,17 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
         "stale_lock",
         "half_written_temporary",
     ]
-    assert len(MATRIX_CASES) == 96
+    assert len(MATRIX_CASES) == 102
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
-def test_only_the_flow_project_recheck_record_result_sdk_and_version_families_run_on_debug_today(
+def test_only_the_flow_machine_project_recheck_record_result_sdk_and_version_families_run_on_debug_today(
     f06_context: TreeContext,
 ) -> None:
     assert f06_context.families.runnable == {
         "evidence": ("evidence.assess", "evidence.digest"),
         "flow": ("flow.guide",),
+        "machine": ("machine.edit", "machine.list", "machine.new", "machine.show"),
         "project": ("project.open",),
         "recheck": ("recheck.stamp", "recheck.verify"),
         "record": ("record.read", "record.validate", "record.write_decision"),

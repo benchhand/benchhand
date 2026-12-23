@@ -687,6 +687,12 @@ disposition = "retire"
 reason = "the staged build writer is replaced by the job directory (M3.1)"
 
 [[module]]
+path = "packages/benchhand-core/tests/machines/test_machines.py"
+disposition = "keep"
+bead = "M2.5"
+reason = "new v8 test module: the machine resolver and snapshot, and the machine tools over the library's one-path write, through the shipped chain"
+
+[[module]]
 path = "packages/benchhand-core/tests/middleware/test_allowlists.py"
 disposition = "port"
 bead = "M5.7a"

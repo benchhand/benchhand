@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A version's machine snapshots (design-v8.7 §§3, 7; contract ``store/machine-snapshot``; bead bhn-gp6tx.6).
+
+A save writes each resolved machine to ``.benchhand/version/machines/<process>.json`` as RFC 8785 bytes, and the
+manifest's ``machines`` table holds the sha256 of each. A snapshot is a recorded input, not derived from source: a
+build reads the machine from it, never from the live library, and a library edit shows as a change at the next save.
+:func:`snapshot_documents` gives the bytes by their path in the version tree, and :func:`snapshot_hashes` the
+manifest's table (``SaveFacts.machines``)."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping
+
+from benchhand_contracts.models.store.machine_snapshot_schema import MachineSnapshot, MachineSource
+
+from benchhand_core.machines.resolve import ResolvedMachine
+from benchhand_core.middleware.digest import canonical_json
+
+__all__ = ["SNAPSHOT_DIR", "snapshot", "snapshot_bytes", "snapshot_documents", "snapshot_hashes"]
+
+SNAPSHOT_DIR = ".benchhand/version/machines"
+FORMAT = "benchhand.machine.fdm/1"
+
+
+def snapshot(machine: ResolvedMachine) -> MachineSnapshot:
+    """The snapshot of ``machine``: its values and the source of each field."""
+    return MachineSnapshot(
+        format=FORMAT,
+        id=machine.id,
+        process=machine.model.process,
+        machine=machine.model,
+        provenance={name: MachineSource(source) for name, source in machine.provenance.items()},
+    )
+
+
+def snapshot_bytes(machine: ResolvedMachine) -> bytes:
+    """The RFC 8785 bytes of ``machine``'s snapshot."""
+    return canonical_json(snapshot(machine).model_dump(mode="json", exclude_none=True))
+
+
+def snapshot_documents(machines: Mapping[str, ResolvedMachine]) -> dict[str, bytes]:
+    """The snapshot bytes of each resolved machine, by process, at their paths in the version tree."""
+    return {
+        f"{SNAPSHOT_DIR}/{process}.json": snapshot_bytes(machine) for process, machine in machines.items()
+    }
+
+
+def snapshot_hashes(machines: Mapping[str, ResolvedMachine]) -> dict[str, str]:
+    """The sha256 of each snapshot's bytes, by process: the manifest's ``machines`` table."""
+    return {
+        process: hashlib.sha256(snapshot_bytes(machine)).hexdigest() for process, machine in machines.items()
+    }

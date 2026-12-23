@@ -107,6 +107,12 @@ BUILT_SEED_RESULTS = {
     # The seeded project doesn't open (C-33), so flow.guide gives the open-project guide, which finds nothing.
     "flow.guide": ("ok", []),
     "project.open": ("error", ["project.old_layout"]),  # the seeded project is the prototype's layout (C-33)
+    # The debug worker's host has no home folder, so the machine library has no place: each machine tool says so
+    # before it reads or writes anything (design-v8.7 §7). The tools' own cases are in tests/machines.
+    "machine.edit": ("error", ["machine.library_unavailable"]),
+    "machine.list": ("error", ["machine.library_unavailable"]),
+    "machine.new": ("error", ["machine.library_unavailable"]),
+    "machine.show": ("error", ["machine.library_unavailable"]),
     "evidence.assess": ("error", ["evidence.version_unknown"]),
     "evidence.digest": ("error", ["evidence.version_unknown"]),
     "project.check_profile": (
