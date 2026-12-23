@@ -86,6 +86,7 @@ from benchhand_core.codes import (
     setup,
     store,
     tool,
+    version_names,
     write,
 )
 from benchhand_core.flow import findings as flow_findings
@@ -105,6 +106,7 @@ AREAS: tuple[ModuleType, ...] = (
     project,
     store,
     save_checks,
+    version_names,
     write,
     other,
     approval,
