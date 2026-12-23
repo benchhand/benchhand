@@ -21,7 +21,7 @@ and each part's files. Cancelling the request ends every worker's group and rais
 
 The coverage is ``pass`` when every part passed and ``fail`` when one did not; the parts' own results carry the
 reasons. The result says ``nondeterministic``: each part's ``seconds`` is the time it took, which the request doesn't
-carry (protocol section 4); its files are the same for the same request. A part with a different manufacturing state also lists its state's STEP file under the role ``manufacture-step``."""
+carry (protocol section 4); its files are the same for the same request. A part with a different manufacturing state also lists its state's STEP file under the role ``manufacture-step``, and a part whose request names a features file lists it under the role ``features`` (``benchhand_kernel.features``)."""
 
 from __future__ import annotations
 
@@ -89,6 +89,7 @@ def _request(
         "project_root": params.project_root,
         "manufacture": declared,
         "manufacture_step": part.outputs.manufacture_step,
+        "features": part.outputs.features,
         "font": font.copy,
         "font_refused": font.refused,
     }
@@ -160,6 +161,8 @@ def _artifacts(ctx: Context, parts: Sequence[tuple[KernelPartRequest, KernelPart
             found.append(ctx.artifact(part.outputs.glb, GLB_MEDIA_TYPE, "glb"))
             if part.manufacture is not None and part.outputs.manufacture_step:
                 found.append(ctx.artifact(part.outputs.manufacture_step, STEP_MEDIA_TYPE, "manufacture-step"))
+            if part.outputs.features:
+                found.append(ctx.artifact(part.outputs.features, RECORD_MEDIA_TYPE, "features"))
             found.append(ctx.artifact(part.outputs.record, RECORD_MEDIA_TYPE, "part-build"))
     return found
 

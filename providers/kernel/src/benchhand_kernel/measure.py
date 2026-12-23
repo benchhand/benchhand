@@ -192,6 +192,30 @@ def distance(one: Any, other: Any) -> float:
     return float(found.Value())
 
 
+def faces_at(shape: Any, points: Sequence[Sequence[float]], tolerance_mm: float) -> list[list[int]]:
+    """For each of ``points``, the B-rep indices of the faces of ``shape`` within ``tolerance_mm`` of it, in B-rep
+    order. A face whose bounding box, from its surfaces and not a mesh, grown by the tolerance, leaves the point
+    out is never measured."""
+    from OCP.Bnd import Bnd_Box  # noqa: PLC0415
+    from OCP.BRepBndLib import BRepBndLib  # noqa: PLC0415
+    from OCP.gp import gp_Pnt  # noqa: PLC0415
+
+    boxes = []
+    for face in _faces(shape):
+        found = Bnd_Box()
+        BRepBndLib.Add_s(face, found, False)
+        found.Enlarge(tolerance_mm)
+        boxes.append((face, found))
+    return [
+        [
+            index
+            for index, (face, found) in enumerate(boxes)
+            if not found.IsOut(gp_Pnt(*point)) and distance(vertex(point), face) <= tolerance_mm
+        ]
+        for point in points
+    ]
+
+
 def compound(shapes: Sequence[Any]) -> Any:
     """One shape that holds ``shapes``, or the shape itself when there is one."""
     from OCP.BRep import BRep_Builder  # noqa: PLC0415
