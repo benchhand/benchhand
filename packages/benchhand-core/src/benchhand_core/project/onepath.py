@@ -109,7 +109,9 @@ class OnePathWrite:
 
     ``limit`` bounds each read of the path: a file past it is ``write.conflict``, as bytes other than start are.
     ``recheck`` runs under the lock once the path is classified as start or absent, before anything moves: a
-    finding it returns refuses the write, and nothing at the path is touched."""
+    finding it returns refuses the write, and nothing at the path is touched. ``finish`` runs once the path holds
+    the goal, with the plan's id, before ``plan.json`` goes, such as to store the call's result [C-17]: a finding
+    it returns keeps the plan, so the next open's recovery finishes it (:data:`Installed`)."""
 
     path: str
     start: str | None
@@ -118,6 +120,7 @@ class OnePathWrite:
     allocated: str | None = None
     limit: int | None = None
     recheck: Callable[[], Finding | None] | None = None
+    finish: Callable[[str], Finding | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -163,6 +166,8 @@ def write_one_path(folder: Path, write: OnePathWrite, layout: Layout = PROJECT) 
     result = replace(result, plan_id=plan_id)
     if not done:  # a displaced entry stays in its slot, and the next open settles it from the plan
         return result
+    if result.written and write.finish is not None and (refused := write.finish(plan_id)) is not None:
+        return replace(result, written=False, findings=(refused,))  # the plan stays for the next open
     _finish(tmp)
     return result
 

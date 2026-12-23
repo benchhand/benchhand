@@ -32,7 +32,7 @@ from __future__ import annotations
 import datetime
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -348,15 +348,16 @@ def _taken(folder: Path, identifier: str) -> Finding | None:
 
 
 def _installed(call: DecisionSite, write: OnePathWrite, goal: Current, *, created: bool) -> Written:
-    """Run the one-path write, then store its reply under ``op_id``."""
-    result = write_one_path(call.folder, write)
-    if not result.written or result.plan_id is None:
-        return Written(None, result.findings)
-    pause("decision.installed")
+    """Run the one-path write, and store its reply under ``op_id`` before its ``plan.json`` goes [C-17]."""
     reply = reply_of(goal, created=created)
-    refused = store_reply(call.site, write.op_id or "", result.plan_id, reply)
-    if refused is not None:
-        return Written(None, (refused,))
+
+    def finish(plan_id: str) -> Finding | None:
+        pause("decision.installed")
+        return store_reply(call.site, write.op_id or "", plan_id, reply)
+
+    result = write_one_path(call.folder, replace(write, finish=finish))
+    if not result.written:
+        return Written(None, result.findings)
     return Written(reply, result.findings)
 
 
