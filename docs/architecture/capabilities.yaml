@@ -3737,10 +3737,24 @@ tools:
     source:
       kind: contract
       ref: contracts/record/write-decision.tsp#recordWriteDecisionTool
-    note: 'Writes and updates a design decision (retitle, status change,
-      supersede) through spec 012''s decision writer; flow.transition writes
-      the gate decisions. Owner: the Phase 3 typed record operations spec,
-      epic bhn-32ac, bead bhn-qnui (owner, 2026-12-03; spec 012 FR-050).'
+    note: 'Creates, updates and retitles decisions/DR-nnn-<slug>.md on the v8
+      layout, only as proposed, through the one-path write and a write plan,
+      with a retry by op_id (design-v8.7 §5 Decisions; O18; bead bhn-gp6tx.13).'
+  - name: record.approve_decision
+    capability: record-ops
+    access: write
+    input: record/approve-decision.schema.json
+    output: record/approve-decision.schema.json#/$defs/RecordApproveDecisionPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/record/approve-decision.tsp#recordApproveDecisionTool
+    note: 'Records the users approval of a decision, accepted or rejected, with
+      by, channel and quote, bound to the digest of its content (design-v8.7 §5
+      Decisions, step 6; O18; bead bhn-gp6tx.13).'
   - name: record.check_machine_profile
     capability: machine-profile
     access: read
