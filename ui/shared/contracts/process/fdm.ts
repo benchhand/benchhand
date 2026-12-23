@@ -61,6 +61,10 @@ export type FdmOrientation = "as-modelled" | ProjectRotation;
  */
 export type ProjectVec3 = [number, number, number];
 /**
+ * A feature id, as the part's drawing_features emits it
+ */
+export type FdmFeatureId = string;
+/**
  * The support style: none, auto or tree
  */
 export type FdmSupports = "none" | "auto" | "tree";
@@ -358,4 +362,14 @@ export interface FdmHints {
    * The support style: none, auto or tree
    */
   supports?: "none" | "auto" | "tree";
+  /**
+   * Feature ids of faces to keep free of supports, or cosmetic. print/hints.json gives them to the person who slices as an instruction, and no check reads them (design-v8.7 §6 Outputs; C-38)
+   *
+   * @minItems 1
+   */
+  protect?: [FdmFeatureId, ...FdmFeatureId[]];
+  /**
+   * A note to the person who slices. print/hints.json gives it as an instruction, and no check reads it (design-v8.7 §6 Outputs; C-38)
+   */
+  note?: string;
 }

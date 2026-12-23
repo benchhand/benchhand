@@ -20,7 +20,11 @@ Example:
   "walls": 3,
   "infill_pct": 25,
   "orientation": "as-modelled",
-  "supports": "auto"
+  "supports": "auto",
+  "protect": [
+    "seat_bore"
+  ],
+  "note": "Print the shade down"
 }
 ```
 
@@ -228,8 +232,18 @@ Type: object
 | `infill_pct` | number | no | The infill, in percent from 0 to 100 `minimum: 0`, `maximum: 100` |
 | `orientation` | [`FdmOrientation`](#fdmorientation) | no |  |
 | `supports` | [`FdmSupports`](#fdmsupports) | no | The support style: none, auto or tree |
+| `protect` | array of [`FdmFeatureId`](#fdmfeatureid) | no | Feature ids of faces to keep free of supports, or cosmetic. print/hints.json gives them to the person who slices as an instruction, and no check reads them (design-v8.7 §6 Outputs; C-38) `minItems: 1`, `uniqueItems: true` |
+| `note` | string | no | A note to the person who slices. print/hints.json gives it as an instruction, and no check reads it (design-v8.7 §6 Outputs; C-38) `minLength: 1` |
 
 No other properties are allowed.
+
+### `FdmFeatureId`
+
+A feature id, as the part's drawing_features emits it
+
+Type: string
+
+Constraints: `minLength: 1`
 
 ### `FdmSupports`
 

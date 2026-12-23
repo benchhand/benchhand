@@ -22,6 +22,8 @@ class FdmProcess(RootModel[Any]):
                     "infill_pct": 25,
                     "orientation": "as-modelled",
                     "supports": "auto",
+                    "protect": ["seat_bore"],
+                    "note": "Print the shade down",
                 }
             ],
             title="FdmProcess",
@@ -385,4 +387,14 @@ class FdmHints(ContractModel):
     supports: FdmSupports | None = None
     """
     The support style: none, auto or tree
+    """
+    protect: Annotated[list[Annotated[str, StringConstraints(min_length=1)]] | None, Field(min_length=1)] = (
+        None
+    )
+    """
+    Feature ids of faces to keep free of supports, or cosmetic. print/hints.json gives them to the person who slices as an instruction, and no check reads them (design-v8.7 §6 Outputs; C-38)
+    """
+    note: Annotated[str | None, Field(min_length=1)] = None
+    """
+    A note to the person who slices. print/hints.json gives it as an instruction, and no check reads it (design-v8.7 §6 Outputs; C-38)
     """

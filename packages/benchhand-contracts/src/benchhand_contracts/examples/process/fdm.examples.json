@@ -10,7 +10,11 @@
           "walls": 3,
           "infill_pct": 25,
           "orientation": "as-modelled",
-          "supports": "auto"
+          "supports": "auto",
+          "protect": [
+            "seat_bore"
+          ],
+          "note": "Print the shade down"
         }
       ],
       "invalid": []
