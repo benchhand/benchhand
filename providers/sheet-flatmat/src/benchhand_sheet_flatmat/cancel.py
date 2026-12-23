@@ -33,7 +33,7 @@ def _watched[T](ctx: Context, work: Callable[..., T], args: tuple[Any, ...]) -> 
     """``work(*args)`` with the profile function in place, and the one before it put back however it ends."""
     previous = sys.getprofile()
 
-    def watch(frame: FrameType, event: str, arg: Any) -> None:
+    def watch(_frame: FrameType, event: str, _arg: Any) -> None:
         if event == "call" and ctx.cancelled:
             raise _Stop
 
