@@ -49,7 +49,7 @@ from record.evidence.conftest import build_legacy as build
 from .conftest import PROTOTYPE_FLOW, copy_lamp_arm, parse_each_text_once_cached
 from .test_approval_scope import INSERT, _record
 from .test_evidence_binding import FREEZE_REQUIRES, GATED_EDGES, _add_source, _flip_a_byte
-from .test_transition import (
+from .transition_support import (
     _approval_request,
     _approve,
     _at,

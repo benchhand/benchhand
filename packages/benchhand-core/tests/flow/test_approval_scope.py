@@ -57,8 +57,8 @@ from .test_decision_request import (
     decide,
 )
 from .test_decision_request import hybrid as hybrid  # noqa: F401 - the fixture
-from .test_transition import _approval_request, _approve, _at, _decision, _project, _state
-from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
+from .transition_support import _approval_request, _approve, _at, _decision, _project, _state
+from .transition_support import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 TEMPLATE_HW = LAMP_ARM_HW.parents[2] / "skills" / "cad-record" / "assets" / "project-template" / "hw"
 DECISIONS = documents.DECISIONS_DIR

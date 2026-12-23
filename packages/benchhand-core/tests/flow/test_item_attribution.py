@@ -34,8 +34,17 @@ from benchhand_core.gateflow.definition import LoadedFlow
 from record.evidence.conftest import build
 
 from .test_next_actions import _provisional_layout
-from .test_transition import PRODUCT, _bundle, _decide, _derived_checks, _packet, _record, _state, _Synthetic
-from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
+from .transition_support import (
+    PRODUCT,
+    _bundle,
+    _decide,
+    _derived_checks,
+    _packet,
+    _record,
+    _state,
+    _Synthetic,
+)
+from .transition_support import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 MADE = RecordItem("part", "LMP-0001")
 BOUGHT = RecordItem("part", "LMP-0005")

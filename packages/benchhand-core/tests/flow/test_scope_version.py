@@ -37,7 +37,7 @@ from record.selection.test_confirm import confirm, publish
 from record.selection.test_confirm import ready as ready  # noqa: F401 - the fixture
 
 from .test_sealed_upgrade_approval import EXPECTED_FINDINGS, _built_as_prototype
-from .test_transition import (
+from .transition_support import (
     POLICY_FILE,
     PRODUCT,
     _answer_storage,
@@ -51,8 +51,8 @@ from .test_transition import (
     _Synthetic,
     _walk_to,
 )
-from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
-from .test_transition import shipped_flow as shipped_flow  # noqa: F401 - the fixture
+from .transition_support import intent_flow as intent_flow  # noqa: F401 - the fixture
+from .transition_support import shipped_flow as shipped_flow  # noqa: F401 - the fixture
 
 INTERFACES = "design/interfaces.yaml"
 # A file part LMP-0010's record cites as an artifact, which v1's snapshot holds.

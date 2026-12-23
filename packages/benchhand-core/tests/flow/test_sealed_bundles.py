@@ -35,7 +35,7 @@ from record.evidence.conftest import build, seal, seal_check, sha256
 from .conftest import SCOPES
 from .test_activation_facts import _activation, _context
 from .test_obligations import ROUTE_FAIL
-from .test_transition import (
+from .transition_support import (
     _REFRESH_FINDING,
     _approval_request,
     _at,
@@ -46,8 +46,8 @@ from .test_transition import (
     _state,
     _with_refresh,
 )
-from .test_transition import flow as flow  # noqa: F401 - the fixture
-from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
+from .transition_support import flow as flow  # noqa: F401 - the fixture
+from .transition_support import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 INCOMPLETE = [{"id": "fast_checks.incomplete", "status": "fail", "current": False}]
 TST = "TST producer 1.0"

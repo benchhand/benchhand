@@ -61,8 +61,8 @@ from .test_approval_scope import hybrid as hybrid  # noqa: F401 - the fixture
 from .test_freeze_check import MIGRATED
 from .test_obligations import FINDINGS, ROUTE_FAIL, _failed_route, _waive, _write_bundle
 from .test_recheck_gate_credit import _recheck
-from .test_transition import ACTIVATION, _policy, _record, _state
-from .test_transition import flow as flow  # noqa: F401 - the fixture
+from .transition_support import ACTIVATION, _policy, _record, _state
+from .transition_support import flow as flow  # noqa: F401 - the fixture
 
 PRODUCT = "design/product.yaml"
 DECISIONS = "design/decisions"

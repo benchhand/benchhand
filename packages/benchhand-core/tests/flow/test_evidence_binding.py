@@ -31,7 +31,7 @@ from record.evidence.conftest import build, seal
 from .test_approval_scope import DECISIONS, INSERT, UNSCOPED, _approve_intent, _ready, _record
 from .test_decision_request import hybrid as hybrid  # noqa: F401 - the fixture
 from .test_item_states import _selector
-from .test_transition import (
+from .transition_support import (
     _approval_request,
     _approve,
     _at,
@@ -42,7 +42,7 @@ from .test_transition import (
     _stage_of,
     _state,
 )
-from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
+from .transition_support import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 NOTE = "design/manufacturing/sources/note.md"
 PICKS_IF_001 = 'item.kind == "interface" && item.id == "IF-001"'

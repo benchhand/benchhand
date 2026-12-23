@@ -45,7 +45,7 @@ from flow.legacy_loader import load_flow
 from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
 from .test_decision_citations import _gated
 from .test_decision_request import APPROVAL, _flow, _front, _refused, _request, decide
-from .test_transition import _at, _stage_of, _state
+from .transition_support import _at, _stage_of, _state
 
 RECHECK_ID = "DR-030"
 TODAY = datetime.date(2026, 12, 18)

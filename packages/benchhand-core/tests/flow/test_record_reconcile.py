@@ -32,8 +32,8 @@ from record.evidence.conftest import BUILD_DIGEST, seal, sha256, snapshot
 from record_support import convert
 
 from .conftest import REPOSITORY, SyntaxOnlyCel
-from .test_transition import _policy, _record
-from .test_transition import shipped_flow as shipped_flow  # noqa: F401 - the fixture
+from .transition_support import _policy, _record
+from .transition_support import shipped_flow as shipped_flow  # noqa: F401 - the fixture
 
 BOM = "design/bom.csv"
 ASSEMBLY = "design/assembly.yaml"

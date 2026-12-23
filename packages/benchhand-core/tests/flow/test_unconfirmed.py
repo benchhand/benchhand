@@ -59,7 +59,7 @@ from .test_approval_scope import hybrid as hybrid  # noqa: F401 - the fixture
 from .test_decision_request import APPROVAL, DAY, DIGEST, _policy, _request, _write, _write_policy, decide
 from .test_item_states import INTERFACES, OUTSIDE, _edit_interface, _read
 from .test_migration import prototype_migrated as prototype_migrated  # noqa: F401 - the fixture
-from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
+from .transition_support import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 # The synthetic approvals carry a made-up evidence digest (the writer is given one), so the evidence binding lists a
 # blocker for them; the cases that judge items and decisions read `items` and `migrated_decisions` alone.

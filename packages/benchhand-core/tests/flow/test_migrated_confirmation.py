@@ -28,7 +28,7 @@ from .test_freeze_check import (
     _freeze_flow,
     _subjects,
 )
-from .test_transition import (
+from .transition_support import (
     _approval_request,
     _approve,
     _decision,
