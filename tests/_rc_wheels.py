@@ -21,6 +21,8 @@ import tomllib
 from pathlib import Path
 from typing import IO
 
+from release_gate.pypi import OWN, inventory
+
 ROOT = Path(__file__).resolve().parents[1]
 UV = shutil.which("uv")
 
@@ -73,7 +75,10 @@ def install_wheels(root: Path) -> Path:
     dist = Path(given) if given else root / "dist"
     if not given:
         ok(root, UV, "build", "--all-packages", "--wheel", "--quiet", "--out-dir", dist, ROOT)
-    wheels = sorted(dist.glob("*.whl"))
+    # A provider built from a folder of its own (release_gate.pypi, kind own) runs in an environment the host builds
+    # for it, so it stays out of this one, as the smoke install leaves it out.
+    own = {source.project.replace("-", "_") for source in inventory(ROOT) if source.kind == OWN}
+    wheels = sorted(wheel for wheel in dist.glob("*.whl") if wheel.name.split("-")[0] not in own)
     missing = workspace_distributions() - {wheel.name.split("-")[0] for wheel in wheels}
     assert not missing, f"{dist} has no wheel for workspace distribution(s) {sorted(missing)}"
     venv = root / "venv"

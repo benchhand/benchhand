@@ -16,7 +16,7 @@ PYTHONPATH=tools/release uv run python -m release_gate gate --json --commands-on
 
 A failed item and an item that could not run together exit 1.
 
-The gate checks stable tags as well as candidates, but no workflow publishes a stable release yet. A `vX.Y.Z` tag starts `release-candidate.yml`, whose `validate` job fails and creates no release, published or unpublished. Stable publication is tracked in the bead `bhn-bn3w.1` and ships before 0.3.0 final ([candidates](candidates.md#stable-releases)).
+The gate checks stable tags as well as candidates. A `vX.Y.Z` tag starts `release.yml`, whose `release-gate` job runs the gate's command items for that tag before anything is built ([candidates](candidates.md#stable-releases)).
 
 ## Items
 

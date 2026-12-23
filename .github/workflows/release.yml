@@ -1,0 +1,572 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Each action is pinned to a full SHA with its version as a comment,
+# which zizmor and Dependabot read; those lines exceed 80 columns.
+# yamllint disable rule:line-length
+#
+# Stable releases (docs/release/candidates.md, "Stable releases").
+#
+# A push of `vX.Y.Z` runs: validate (parse the tag, require the commit on main and the tag on it) -> release-gate
+# (the gate's command items for the stable tag) -> build and smoke (release-candidate.yml's jobs, step for step, at
+# X.Y.Z) and, beside them, provenance (release-provenance.yml: a candidate rc/vX.Y.Z-rc.N with the stable tag's tree
+# passed its release-candidate.yml push run) -> release (check the inventory, attest, create the draft, attach every
+# asset, check the tag ruleset and the uploaded digests, publish) -> pypi (upload the published wheels and sdists that
+# PyPI lacks, then check that PyPI holds exactly them).
+#
+# No ci.yml or veraPDF run here: the provenance rule requires a candidate with this tree whose run passed both, and
+# its tree is this one. release needs provenance, so nothing is published without it.
+#
+# The inventory. tools/release/release_gate/pypi.py lists the PyPI projects the owner reserved, each with its folder.
+# The build makes every one that has a package on the tree: the workspace with `uv build --all-packages`, and each
+# uv project of its own from its folder. Before the draft exists, the release job checks the exact inventory: every
+# project with its sdist and wheels, and nothing else. A project without a package on the tree stops the release
+# there, by name.
+#
+# The draft. release-please runs in candidate mode (ADR-0027) and makes no draft for a stable tag, so the release job
+# creates it, once: a tag that already has a draft, or a published release this run didn't make, fails the job
+# before any write, and the job adopts none. From then on it uploads to, checks and publishes that id only.
+# Immutable releases are required. The job can't read the repository's setting (that takes admin access, which its
+# token lacks), so it checks the published release: the release read back after publication must say `immutable: true`
+# (re-read up to 5 times, 2 s apart, as GitHub may set it a moment late), and the PyPI job checks it again, so a
+# repository without the setting stops before PyPI. So every asset goes on the draft before publication. A run that fails after the draft exists leaves
+# it unpublished; the maintainer deletes that draft by hand (a draft is not yet immutable) and reruns the workflow.
+# A publication whose response was lost is the one exception: a rerun finds that release published, and takes its id
+# back, writing nothing, only when it is the immutable full release of the tag on the validated commit with exactly
+# this run's assets and their digests. Then the PyPI job runs.
+#
+# PyPI. The `pypi` job uploads through trusted publishing: PyPI's publisher for each project names this repository,
+# this file (release.yml) and the environment `pypi`, so neither may be renamed. It runs only after the release job
+# published the GitHub release, and only in benchhand/benchhand. It checks that its files are the inventory and that
+# release's wheels and sdists byte for byte, on a release that is immutable. Then, before any upload, it asks PyPI
+# what it holds of each version: a file there with the same sha256 is skipped, one with another sha256 stops the job
+# before anything goes up, and only the missing files are uploaded, so a rerun after a partial upload sends the rest.
+# Last, PyPI must hold exactly the release's files. No token: `id-token: write` on that job only, besides the release
+# job's for its attestation. The whole job runs in the one concurrency group `pypi-publish`, shared by every stable
+# tag and never cancelled: a project of its own keeps its version across stable tags, so two tags' jobs could
+# otherwise both plan the same file.
+#
+# A candidate tag `rc/vX.Y.Z-rc.N` is release-candidate.yml's: this workflow has no trigger for one, and validate
+# fails on a candidate tag name given to a dispatch run. A candidate never reaches PyPI.
+#
+# A manual dispatch builds and checks a stable version from any ref and publishes nothing: no provenance, release or
+# pypi job runs.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "A stable tag name that sets the version (vX.Y.Z); it need not exist, and a dispatch run never publishes"
+        required: true
+        type: string
+
+permissions: {}
+
+# One run per tag; a release run is never cancelled.
+concurrency:
+  group: release-${{ github.ref }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      kind: ${{ steps.tag.outputs.kind }}
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+      publish: ${{ steps.tag.outputs.publish }}
+      sha: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # the main-line check below
+          persist-credentials: false
+      - name: The checkout is the event's commit
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      # Runs first, before any checked-out code, as in release-candidate.yml: a stable release is cut from main.
+      - name: The tagged commit is on main
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          git show-ref --verify --quiet refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main; then
+            echo "::error::${GITHUB_SHA} is not on main; tag a commit of main"
+            exit 1
+          fi
+      # tools/release is standard library only, so the runner's python3 runs it without a sync.
+      - name: Parse the tag and derive the version
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSHED: ${{ github.ref_name }}
+          GIVEN: ${{ inputs.tag }}
+          PYTHONPATH: tools/release
+        run: |
+          set -euo pipefail
+          if [ "${EVENT}" = push ]; then tag="${PUSHED}"; publish=true; else tag="${GIVEN}"; publish=false; fi
+          parsed="$(python3 -m release_gate tag "${tag}")"
+          # A candidate tag is release-candidate.yml's, so it stops here and no later job runs for it.
+          if ! grep -qx 'kind=stable' <<< "${parsed}"; then
+            echo "::error::${tag} is not a stable tag vX.Y.Z, and this workflow publishes stable releases only. release-candidate.yml builds a candidate."
+            exit 1
+          fi
+          echo "${parsed}" | tee -a "${GITHUB_OUTPUT}"
+          echo "publish=${publish}" | tee -a "${GITHUB_OUTPUT}"
+      - name: The tag points at the event's commit
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: tools/release
+        run: python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${GITHUB_SHA}"
+
+  # A passed candidate has the stable tag's tree. It reads the pushed tag, so a dispatch run, whose tag need not
+  # exist, skips it, and the release job, which needs it, is skipped with it.
+  provenance:
+    needs: validate
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-provenance.yml
+    with:
+      tag: ${{ needs.validate.outputs.tag }}
+      sha: ${{ needs.validate.outputs.sha }}
+
+  release-gate:
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-gate.yml
+    with:
+      tag: ${{ needs.validate.outputs.tag }}
+
+  # release-candidate.yml's build job, step for step (tests/test_release_workflows.py checks it).
+  build:
+    needs: [validate, release-gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The checkout is the event's commit
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      # The stamp changes this checkout only; no commit carries a release version. release.yml's build job is this
+      # one, step for step. check-dist checks the workspace packages. Then each PyPI project that is a uv project of
+      # its own (pypi-inventory, kind `own`: a provider outside the workspace) is built from its folder at its own
+      # version, and check-pypi refuses a file of a project with no benchhand PyPI project before any release.
+      - name: Stamp ${{ needs.validate.outputs.version }} and build every wheel and sdist
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          PYTHONPATH: tools/release
+        run: |
+          set -euo pipefail
+          python3 -m release_gate stamp "${VERSION}"
+          uv build --all-packages --out-dir dist
+          rm -f dist/.gitignore
+          python3 -m release_gate check-dist dist "${VERSION}"
+          own="$(python3 -m release_gate pypi-inventory | awk '$2 == "own" { print $3 }')"
+          while read -r folder; do
+            if [ -n "${folder}" ]; then uv build "${folder}" --out-dir dist; fi
+          done <<< "${own}"
+          rm -f dist/.gitignore
+          python3 -m release_gate check-pypi dist "${VERSION}"
+      # The ci job has checked that the committed schemas are the generated ones (contracts-check), so they are
+      # packed from this checkout of the same commit. The archive lays them out as the site serves them, under
+      # contracts/; sorted names, a fixed time and no owner make the bytes the same on every run.
+      - name: Pack the published schemas with a SCHEMAS-SHA256SUMS
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir release-schemas
+          tarball="benchhand-schemas-v${VERSION}.tar.gz"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+            --transform 's,^schemas,contracts,' \
+            -C packages/benchhand-contracts/src/benchhand_contracts \
+            -cf - schemas | gzip -n > "release-schemas/${tarball}"
+          (cd release-schemas && sha256sum "${tarball}" > SCHEMAS-SHA256SUMS && sha256sum --check SCHEMAS-SHA256SUMS)
+          tar -tzf "release-schemas/${tarball}" | wc -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-schemas
+          path: release-schemas/
+          if-no-files-found: error
+          retention-days: 30
+
+  # release-candidate.yml's smoke job, step for step: the built wheels installed as the docs say, then the gate's
+  # command items against them.
+  smoke:
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The checkout is the event's commit
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: 3.55.0
+          repo-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+      # A provider built from a folder of its own runs in an environment the host builds for it, never in this one.
+      - name: uv tool install from the wheels, each workspace package by path
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          PYTHONPATH: tools/release
+        run: |
+          set -euo pipefail
+          export UV_TOOL_DIR="${RUNNER_TEMP}/tools" UV_TOOL_BIN_DIR="${RUNNER_TEMP}/bin"
+          own="$(python3 -m release_gate pypi-inventory | awk '$2 == "own" { gsub("-", "_", $1); print $1 }')"
+          cd dist
+          with=()
+          for wheel in benchhand_*.whl; do
+            if grep -qxF "${wheel%%-*}" <<< "${own}"; then continue; fi
+            with+=(--with "./${wheel}")
+          done
+          uv tool install --python 3.12 "./benchhand-${VERSION}-py3-none-any.whl" "${with[@]}"
+          test "$("${UV_TOOL_BIN_DIR}/benchhand" version)" = "${VERSION}"
+      - run: uv sync --all-packages --locked
+      - name: The gate's command items against the built wheels
+        env:
+          GATE_TAG: ${{ needs.validate.outputs.tag }}
+        run: BENCHHAND_RC_DIST="${GITHUB_WORKSPACE}/dist" task release-gate-ci -- "${GATE_TAG}"
+
+  release:
+    needs: [validate, provenance, smoke]
+    # Stable tags only: validate already fails on a candidate tag, and a dispatch run publishes nothing.
+    if: needs.validate.outputs.publish == 'true' && needs.validate.outputs.kind == 'stable'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release and upload its assets
+      id-token: write # sign the provenance attestation
+      attestations: write
+      artifact-metadata: write
+    outputs:
+      # The release this run published, or the one an earlier attempt of this run published (the lookup step).
+      id: ${{ steps.lookup.outputs.id || steps.draft.outputs.id }}
+    # No token here: each step that calls the API gets the job's GITHUB_TOKEN in its own env.
+    env:
+      TAG: ${{ needs.validate.outputs.tag }}
+      VERSION: ${{ needs.validate.outputs.version }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ needs.validate.outputs.sha }}
+      PYTHONPATH: src/tools/release
+    steps:
+      # For tools/release (standard library only) and the PyPI inventory; the assets come from the build job's
+      # artifacts.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: src
+          persist-credentials: false
+      - name: The checkout is the event's commit
+        run: test "$(git -C src rev-parse HEAD)" = "${GITHUB_SHA}"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-schemas
+          path: release-schemas
+      # Before anything is written: the build holds every PyPI project of benchhand (tools/release/release_gate/
+      # pypi.py, PROJECTS), each with its sdist and wheels at its version, and nothing else. A project without a
+      # package on this tree fails here and is named.
+      - name: Every PyPI project is built, with nothing else
+        id: inventory
+        run: python3 -m release_gate check-pypi dist "${VERSION}" --root src --complete
+      # SHA256SUMS lists the wheels and sdists, and SCHEMAS-SHA256SUMS the schema archive, as on a candidate.
+      - name: Checksums and the release notes
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -- * > SHA256SUMS && sha256sum --check SHA256SUMS)
+          (cd release-schemas && sha256sum --check SCHEMAS-SHA256SUMS)
+          {
+            echo "benchhand ${VERSION}, built from ${SHA}, the tree of a release candidate that passed."
+            echo
+            echo "Install it from PyPI with \`uv tool install benchhand==${VERSION}\`. The changes are in CHANGELOG.md."
+            echo "Verify a file with \`gh attestation verify <file> -R ${GH_REPO}\`."
+          } > notes.md
+      # The tag's releases. None: this run creates the release (recovered=false). A published one this run's
+      # earlier attempt made, whose response was lost: it is taken back (recovered=true) only when it is the
+      # immutable full release of this tag on the validated commit, carrying exactly this run's assets with their
+      # sha256 digests, and then nothing more is written to it. A draft, two releases or any other published one
+      # fail the job; a draft a failed run left is deleted by hand (a draft is not yet immutable) before a rerun.
+      - name: Look up the tag's release
+        id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          kind="$(python3 -m release_gate tag "${TAG}" | sed -n 's/^kind=//p')"
+          if [ "${kind}" != stable ]; then
+            echo "::error::${TAG} is not a stable tag; only vX.Y.Z creates a release here (candidates: release-candidate.yml)"
+            exit 1
+          fi
+          python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"
+          existing="$(gh api --paginate "repos/${GH_REPO}/releases" | jq -r --arg tag "${TAG}" '.[] | select(.tag_name == $tag) | "\(.id) draft=\(.draft)"')"
+          if [ -z "${existing}" ]; then
+            echo "recovered=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          read -r id draft <<< "${existing}"
+          if [ "$(wc -l <<< "${existing}")" != 1 ] || [ "${draft}" != draft=false ] || [[ ! "${id}" =~ ^[0-9]+$ ]]; then
+            echo "::error::${TAG} already has a release this run didn't publish. Delete a draft a failed run left (a draft is not yet immutable), then rerun:"
+            echo "${existing}"
+            exit 1
+          fi
+          # The release itself, read by its id: the list may leave a field out, and a missing one reads as null.
+          read -r tag draft prerelease immutable target < <(gh api "repos/${GH_REPO}/releases/${id}" --jq '"\(.tag_name) \(.draft) \(.prerelease) \(.immutable == true) \(.target_commitish)"')
+          if [ "${tag} ${draft} ${prerelease} ${immutable} ${target}" != "${TAG} false false true ${SHA}" ]; then
+            echo "::error::release ${id} is ${tag:-?} (draft ${draft:-?}, prerelease ${prerelease:-?}, immutable ${immutable:-?}) on ${target:-?}, not the immutable full release of ${TAG} on ${SHA}; it is left as it is for the owner to inspect"
+            exit 1
+          fi
+          find dist release-schemas -maxdepth 1 -type f -exec sha256sum -- {} + | awk '{ name = $2; sub(/.*\//, "", name); print name " sha256:" $1 }' | sort > expected-assets
+          gh api --paginate "repos/${GH_REPO}/releases/${id}/assets" \
+            --jq '.[] | "\(.name) \(if .state == "uploaded" then (.digest // "no-digest") else "state-\(.state)" end)"' | sort > published-assets
+          if ! diff expected-assets published-assets; then
+            echo "::error::release ${id} of ${TAG} is published but doesn't carry exactly this run's assets with their sha256 digests; it is left as it is for the owner to inspect"
+            exit 1
+          fi
+          echo "recovered=true" >> "${GITHUB_OUTPUT}"
+          echo "id=${id}" >> "${GITHUB_OUTPUT}"
+          echo "Release ${id} of ${TAG} was published by an earlier attempt of this run, with this run's assets; nothing was written to it." >> "${GITHUB_STEP_SUMMARY}"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: steps.lookup.outputs.recovered == 'false'
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+            release-schemas/*.tar.gz
+      # A stable tag gets its release from this job only. The tag's releases are listed once more right before
+      # the POST, so one made since the lookup fails the job before it writes; the pipeline fails if the list call
+      # does. Then it creates the draft on the validated commit and keeps the id the API returns. Every later step
+      # works on that id.
+      - name: Create the draft release on the validated commit
+        id: draft
+        if: steps.lookup.outputs.recovered == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"
+          existing="$(gh api --paginate "repos/${GH_REPO}/releases" | jq -r --arg tag "${TAG}" '.[] | select(.tag_name == $tag) | "\(.id) draft=\(.draft)"')"
+          if [ -n "${existing}" ]; then
+            echo "::error::${TAG} already has a release, and this job creates a stable tag's release once and adopts none. Delete a draft a failed run left (a draft is not yet immutable), then rerun:"
+            echo "${existing}"
+            exit 1
+          fi
+          created="$(gh api -X POST "repos/${GH_REPO}/releases" -f tag_name="${TAG}" -f target_commitish="${SHA}" -f name="${TAG}" -F draft=true -F prerelease=false -F body=@notes.md --jq '"\(.id) \(.tag_name) \(.target_commitish) \(.draft) \(.prerelease)"')"
+          read -r id tag target draft prerelease <<< "${created}"
+          if [[ ! "${id}" =~ ^[0-9]+$ ]] || [ "${tag} ${target} ${draft} ${prerelease}" != "${TAG} ${SHA} true false" ]; then
+            echo "::error::creating the draft of ${TAG} returned ${created}"
+            exit 1
+          fi
+          echo "id=${id}" >> "${GITHUB_OUTPUT}"
+      - name: Attach every asset to that draft, by its id
+        id: assets
+        if: steps.lookup.outputs.recovered == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+        run: |
+          set -euo pipefail
+          for file in dist/* release-schemas/*; do
+            name="${file##*/}"
+            if [[ ! "${name}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::unexpected asset name ${name}"
+              exit 1
+            fi
+            gh api -X POST "https://uploads.github.com/repos/${GH_REPO}/releases/${RELEASE_ID}/assets?name=${name}" \
+              -H "Content-Type: application/octet-stream" --input "${file}" --jq .name
+          done
+      # As on a candidate (release-candidate.yml): the live tag ruleset must let nobody move the tag. It only
+      # reads, so it runs on a recovered release too.
+      - name: The live tag ruleset lets nobody move the tag
+        id: rulesets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -m release_gate check-rulesets --repo "${GH_REPO}"
+      # The tag is asked of the API again, then the release is read by id: it must still be the draft of this tag on
+      # the validated commit, and carry exactly the files this job uploaded, each with the sha256 digest GitHub
+      # computed at upload equal to the file's own. The PATCH addresses the id, publishes it as a full release and
+      # the latest one; the release is then read by id once more, and any change fails the job. Nothing is deleted.
+      #
+      # The asset read and the PATCH are two requests, and GitHub has no conditional publish. Someone with write
+      # access who edits the draft's assets between them gets a published release without them; the readback then
+      # fails the job, so nothing goes to PyPI, and the lookup refuses that release on a rerun. Nobody but this job
+      # writes to a stable draft (docs/release/candidates.md, "Known gaps").
+      - name: Publish that release, by its id
+        id: publish
+        if: steps.lookup.outputs.recovered == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+        run: |
+          set -euo pipefail
+          python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"
+          read -r tag target draft < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.target_commitish) \(.draft)"')
+          if [ "${tag}" != "${TAG}" ] || [ "${target}" != "${SHA}" ] || [ "${draft}" != true ]; then
+            echo "::error::release ${RELEASE_ID} is ${tag:-?} at ${target:-?} (draft ${draft:-?}), not the draft of ${TAG} at ${SHA}"
+            exit 1
+          fi
+          find dist release-schemas -maxdepth 1 -type f -exec sha256sum -- {} + | awk '{ name = $2; sub(/.*\//, "", name); print name " sha256:" $1 }' | sort > expected-assets
+          assets() {
+            gh api --paginate "repos/${GH_REPO}/releases/${RELEASE_ID}/assets" \
+              --jq '.[] | "\(.name) \(if .state == "uploaded" then (.digest // "no-digest") else "state-\(.state)" end)"' | sort
+          }
+          assets > uploaded-assets
+          if ! diff expected-assets uploaded-assets; then
+            echo "::error::release ${RELEASE_ID} doesn't carry exactly the built assets with their sha256 digests"
+            exit 1
+          fi
+          published="$(gh api -X PATCH "repos/${GH_REPO}/releases/${RELEASE_ID}" -f tag_name="${TAG}" -F draft=false -F prerelease=false -f make_latest=true --jq '"\(.tag_name) \(.draft) \(.prerelease)"')"
+          if [ "${published}" != "${TAG} false false" ]; then
+            echo "::error::publishing release ${RELEASE_ID} returned ${published}"
+            exit 1
+          fi
+          # GitHub may set `immutable` a moment after it publishes: read up to 5 times, 2 s apart, until it is true.
+          for attempt in 1 2 3 4 5; do
+            read -r tag draft prerelease immutable < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.draft) \(.prerelease) \(.immutable == true)"')
+            if [ "${immutable}" = true ] || [ "${attempt}" -eq 5 ]; then
+              break
+            fi
+            sleep 2
+          done
+          assets > published-assets
+          if [ "${tag} ${draft} ${prerelease} ${immutable}" != "${TAG} false false true" ] || ! diff expected-assets published-assets; then
+            echo "::error::release ${RELEASE_ID} after publication is ${tag:-?} (draft ${draft:-?}, prerelease ${prerelease:-?}, immutable ${immutable:-?}), not the immutable release ${TAG} with the built assets; it is left as it is for the owner to inspect"
+            exit 1
+          fi
+          echo "Published the release ${TAG} (release ${RELEASE_ID}) from ${SHA}." >> "${GITHUB_STEP_SUMMARY}"
+
+  # The PyPI upload, after the GitHub release is published. The environment `pypi` and this file's name are what
+  # PyPI's trusted publisher names, so keep both. A fork's run never reaches the job.
+  #
+  # One publisher at a time: a project of its own keeps its version across stable tags, so two tags' jobs could both
+  # plan the same missing file and one upload the other's unique files before failing on it. The whole job, from the
+  # check through the confirmation, is in one group shared by every stable tag, and a running job is never
+  # cancelled. The plan, right before the upload, then sees every file an earlier job uploaded and confirmed. GitHub
+  # keeps one pending job per group: a third tag that arrives while one runs and one waits cancels the waiting one,
+  # which uploads nothing; rerun it.
+  pypi:
+    needs: [validate, release]
+    if: github.repository == 'benchhand/benchhand' && needs.validate.outputs.publish == 'true' && needs.validate.outputs.kind == 'stable'
+    concurrency:
+      group: pypi-publish
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/benchhand/${{ needs.validate.outputs.version }}/
+    permissions:
+      contents: read # read the published release's assets
+      id-token: write # trusted publishing: PyPI swaps the job's OIDC token for a short upload token
+    env:
+      TAG: ${{ needs.validate.outputs.tag }}
+      VERSION: ${{ needs.validate.outputs.version }}
+      GH_REPO: ${{ github.repository }}
+      PYTHONPATH: src/tools/release
+    steps:
+      # For tools/release and the PyPI inventory; the files come from the build job's artifact, the bytes the
+      # release carries.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: src
+          persist-credentials: false
+      - name: The checkout is the event's commit
+        run: test "$(git -C src rev-parse HEAD)" = "${GITHUB_SHA}"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+      # The files must be every PyPI project of benchhand, each with its sdist and wheels at its version, and
+      # nothing else, and they must be exactly the published release's wheels and sdists, each with the sha256
+      # digest GitHub holds for it, on a release that is immutable, so its assets can't change after this check.
+      # The release's other assets (SHA256SUMS, the schema archive and its SCHEMAS-SHA256SUMS) don't go to PyPI.
+      - name: The files are the published release's wheels and sdists
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.release.outputs.id }}
+        run: |
+          set -euo pipefail
+          python3 -m release_gate check-pypi dist "${VERSION}" --root src --complete
+          # GitHub may set `immutable` a moment after it publishes: read up to 5 times, 2 s apart, until it is true.
+          for attempt in 1 2 3 4 5; do
+            read -r tag draft prerelease immutable < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.draft) \(.prerelease) \(.immutable == true)"')
+            if [ "${immutable}" = true ] || [ "${attempt}" -eq 5 ]; then
+              break
+            fi
+            sleep 2
+          done
+          if [ "${tag} ${draft} ${prerelease} ${immutable}" != "${TAG} false false true" ]; then
+            echo "::error::release ${RELEASE_ID} is ${tag:-?} (draft ${draft:-?}, prerelease ${prerelease:-?}, immutable ${immutable:-?}), not the immutable published release ${TAG}; nothing goes to PyPI"
+            exit 1
+          fi
+          find dist -maxdepth 1 -type f -exec sha256sum -- {} + | awk '{ name = $2; sub(/.*\//, "", name); print name " sha256:" $1 }' | sort > expected-dist
+          gh api --paginate "repos/${GH_REPO}/releases/${RELEASE_ID}/assets" \
+            --jq '.[] | "\(.name) \(if .state == "uploaded" then (.digest // "no-digest") else "state-\(.state)" end)"' \
+            | awk -v schemas="benchhand-schemas-v${VERSION}.tar.gz" '$1 != "SHA256SUMS" && $1 != "SCHEMAS-SHA256SUMS" && $1 != schemas' \
+            | sort > published-dist
+          if ! diff expected-dist published-dist; then
+            echo "::error::the files to upload aren't exactly release ${RELEASE_ID}'s wheels and sdists with their sha256 digests; nothing goes to PyPI"
+            exit 1
+          fi
+      # Before the first upload, and inside the pypi-publish group, PyPI is asked what it holds of each project's
+      # version. It is the last read before the upload, so it sees each file another tag's job uploaded and confirmed.
+      # A file it has with the same
+      # sha256 stays out of the upload; one it has with another sha256, or a file of that version this build lacks,
+      # stops the job before anything goes up. Only the files PyPI lacks are copied to upload/, so a rerun after a
+      # partial upload sends the rest, and the uploader never meets a file PyPI already has.
+      - name: Ask PyPI what it holds, and keep the files it lacks
+        id: plan
+        run: |
+          set -euo pipefail
+          python3 -m release_gate pypi-plan dist upload
+          if compgen -G 'upload/*' > /dev/null; then echo "upload=true"; else echo "upload=false"; fi >> "${GITHUB_OUTPUT}"
+      - name: Upload to PyPI
+        if: steps.plan.outputs.upload == 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: upload/
+          print-hash: true
+      # PyPI must now hold exactly the release's wheels and sdists of each version, byte for byte.
+      - name: PyPI holds exactly the release's wheels and sdists
+        id: confirm
+        run: python3 -m release_gate pypi-confirm dist

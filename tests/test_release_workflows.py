@@ -5,14 +5,16 @@
 """Properties of the release workflows that no unit test can run (docs/release/candidates.md).
 
 Each test reads the workflow YAML, or runs one of its scripts, and checks one rule the release depends on:
-- a stable tag creates no release (stable publication is bead bhn-bn3w.1);
+- a candidate tag creates only a prerelease and never reaches PyPI; a stable tag is release.yml's;
 - every asset goes on the draft once and is never replaced after publication;
 - every job works on the push event's commit, which the tag must point at when validate runs and still point at
   when the release is created and published;
 - the release is looked up by its tag once, to adopt release-please's draft (a tag with none fails the job; the job
   never creates a release), then filled and published by its id;
 - it is published as a prerelease only while its assets are the uploaded bytes, and checked again after;
-- each token reaches only the steps that need it.
+- each token reaches only the steps that need it;
+- a stable release (release.yml) is built as a candidate is, published only once a passed candidate proves its
+  tree, and uploaded to PyPI only after its GitHub release is published, with that release's bytes.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from _pypi_tree import WORKSPACE, project_files, put, release_files, write_tree
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -79,7 +82,7 @@ RELEASE = JOBS["release"]
 TAG_TARGET = 'python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"'
 
 
-# --- a stable tag creates no release ---
+# --- a candidate creates only a prerelease; a stable tag is release.yml's ---
 
 
 def parse_tag(event: str, tag: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
@@ -88,11 +91,17 @@ def parse_tag(event: str, tag: str, tmp_path: Path) -> subprocess.CompletedProce
     return run_step(parse["run"], env, tmp_path)
 
 
+def test_a_stable_tag_push_starts_no_candidate_run() -> None:
+    assert CANDIDATE[True]["push"] == {"tags": ["rc/v[0-9]*"]}
+
+
 @pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
-def test_validate_refuses_a_stable_tag_and_names_the_bead_that_tracks_it(event: str, tmp_path: Path) -> None:
+def test_validate_refuses_a_stable_tag_and_names_the_workflow_that_publishes_it(
+    event: str, tmp_path: Path
+) -> None:
     done = parse_tag(event, "v0.3.0", tmp_path)
     assert done.returncode != 0
-    assert "bhn-bn3w.1" in done.stdout + done.stderr
+    assert "release.yml publishes a stable tag" in done.stdout + done.stderr
     # No output, so no later job sees a kind, a version or a publish flag.
     assert (tmp_path / "github-output").read_text(encoding="utf-8") == ""
 
@@ -132,12 +141,21 @@ def test_the_release_job_checks_the_tag_is_a_candidates_before_its_first_lookup(
     assert 'if [ "${kind}" != rc ]; then' in draft
 
 
-def test_no_workflow_publishes_a_stable_draft() -> None:
+def test_only_release_yml_publishes_a_full_release_and_a_candidate_stays_a_prerelease() -> None:
     assert not (WORKFLOWS / "release-publish.yml").exists()
     publishing = {p.name for p in WORKFLOWS.glob("*.yml") if "draft=false" in p.read_text(encoding="utf-8")}
-    assert publishing == {"release-candidate.yml"}
+    assert publishing == {"release-candidate.yml", "release.yml"}
+    assert "-F draft=false -F prerelease=true " in step(RELEASE, "publish")["run"]
+    assert "prerelease=false" not in (WORKFLOWS / "release-candidate.yml").read_text(encoding="utf-8")
     # release-docs.yml runs on a release event and a tag push only; nothing calls it.
     assert "workflow_call" not in workflow("release-docs.yml")[True]
+
+
+def test_only_release_yml_uploads_to_pypi() -> None:
+    uploading = {
+        p.name for p in WORKFLOWS.glob("*.yml") if "pypa/gh-action-pypi-publish" in p.read_text("utf-8")
+    }
+    assert uploading == {"release.yml"}
 
 
 # --- every asset goes on the draft, once ---
@@ -274,7 +292,7 @@ def test_the_on_main_check_reads_the_remote_branch_not_a_tag_named_origin_main(t
 
 
 # The workflows a candidate run checks out code in: release-candidate.yml and the two it calls.
-CANDIDATE_RUN = ["release-candidate.yml", "ci.yml", "release-gate.yml"]
+CANDIDATE_RUN = ["release-candidate.yml", "release.yml", "ci.yml", "release-gate.yml"]
 
 
 @pytest.mark.parametrize("name", CANDIDATE_RUN)
@@ -311,6 +329,11 @@ BUILDING_JOBS = [
     ("release-candidate.yml", "build"),
     ("release-candidate.yml", "smoke"),
     ("release-candidate.yml", "release"),
+    ("release.yml", "validate"),
+    ("release.yml", "build"),
+    ("release.yml", "smoke"),
+    ("release.yml", "release"),
+    ("release.yml", "pypi"),
     ("release-gate.yml", "release-gate"),
 ]
 
@@ -361,7 +384,9 @@ BOT = "benchhand-release[bot]"
 
 # A stand-in for `gh api`: it answers each call from state.json, applies --jq with the real jq, logs every call,
 # and once a PATCH has run answers from the "after" routes, so a test can change the release under the job. A route
-# of {"sequence": [...]} answers each call with the next item, and a route of {"fail": true} exits 1.
+# of {"sequence": [...]} answers each call with the next item, and a route of {"fail": true} exits 1; one of
+# {"lose": true} makes the call take effect, a PATCH included, and then exits 1, as a lost response does. A route
+# whose key ends in "*" answers every call whose key starts with the rest.
 FAKE_GH = """\
 import json, pathlib, subprocess, sys
 here = pathlib.Path(__file__).parent
@@ -385,10 +410,14 @@ if method == "PATCH":
     (here / "state.json").write_text(json.dumps(state))
 routes = state["after"] if state["patched"] and key in state["after"] else state["routes"]
 if key not in routes:
+    key = next((k for k in routes if k.endswith("*") and key.startswith(k[:-1])), key)
+if key not in routes:
     sys.exit(f"fake gh: no answer for {key}")
 answer = routes[key]
 if isinstance(answer, dict) and answer.get("fail"):
     sys.exit(f"fake gh: {key} failed")
+if isinstance(answer, dict) and answer.get("lose"):
+    sys.exit(f"fake gh: {key} took effect, and its response was lost")
 if isinstance(answer, dict) and "sequence" in answer:
     # Each call of this route gets the next answer, and the last one repeats.
     count = state.setdefault("count", {}).get(key, 0)
@@ -858,3 +887,933 @@ def test_a_release_changed_around_the_publication_fails_the_job_and_deletes_noth
     assert "after publication" in done.stdout
     assert len(patches(calls)) == 1
     assert not any("DELETE" in call for call in calls)
+
+
+# --- a stable release: release.yml ---
+
+
+STABLE = workflow("release.yml")
+STABLE_JOBS = STABLE["jobs"]
+STABLE_RELEASE = STABLE_JOBS["release"]
+PYPI = STABLE_JOBS["pypi"]
+STABLE_TAG, STABLE_VERSION = "v0.3.0", "0.3.0"
+PUBLISH_IF = "needs.validate.outputs.publish == 'true' && needs.validate.outputs.kind == 'stable'"
+NOT_RECOVERED = "steps.lookup.outputs.recovered == 'false'"
+STABLE_TAG_REF = f"GET repos/{RUN_REPO}/git/ref/tags/{STABLE_TAG}"
+CREATE = f"POST repos/{RUN_REPO}/releases"
+UPLOADS = f"POST https://uploads.github.com/repos/{RUN_REPO}/releases/{RUN_ID}/assets?name=*"
+UNRESERVED = "benchhand-gizmo"  # no PyPI project of benchhand has this name
+SAFE_RULESET = {
+    "id": 1,
+    "name": "release-tags",
+    "target": "tag",
+    "enforcement": "active",
+    "conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}},
+    "rules": [{"type": "update"}, {"type": "deletion"}],
+}
+RULESET_ROUTES = {
+    f"GET repos/{RUN_REPO}/rulesets?includes_parents=true&targets=tag&per_page=100": [
+        {"id": 1, "target": "tag"}
+    ],
+    f"GET repos/{RUN_REPO}/rulesets/1?includes_parents=true": SAFE_RULESET,
+}
+
+
+def stable_release(draft: bool, prerelease: bool = False, immutable: bool | None = None) -> dict:
+    """The stable release as the API answers it; a published one is immutable unless told otherwise."""
+    fixed = not draft if immutable is None else immutable
+    return release(draft, prerelease) | {"tag_name": STABLE_TAG, "id": int(RUN_ID), "immutable": fixed}
+
+
+def without_immutable() -> dict:
+    found = stable_release(draft=False)
+    del found["immutable"]
+    return found
+
+
+MUTABLE = [
+    stable_release(draft=False, immutable=False),
+    stable_release(draft=False) | {"immutable": None},
+    stable_release(draft=False) | {"immutable": "true"},
+    without_immutable(),
+]
+
+
+def tag_at(sha: str) -> dict:
+    return {"ref": f"refs/tags/{STABLE_TAG}", "object": {"type": "commit", "sha": sha}}
+
+
+def stable_env(tmp_path: Path, bin_dir: Path) -> dict[str, str]:
+    return {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": str(ROOT / "tools" / "release"),
+        "TAG": STABLE_TAG,
+        "VERSION": STABLE_VERSION,
+        "SHA": RUN_SHA,
+        "GH_REPO": RUN_REPO,
+        "RELEASE_ID": RUN_ID,
+        "GITHUB_OUTPUT": str(tmp_path / "github-output"),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+    }
+
+
+def run_stable_step(
+    tmp_path: Path, run: str, routes: dict, after: dict | None = None, files: dict[str, bytes] | None = None
+) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    """Run one of release.yml's steps against the fake API, from a directory holding `files`."""
+    put(tmp_path, files or {})
+    bin_dir = install_fake_gh(tmp_path, {"patched": False, "routes": routes, "after": after or {}})
+    done = subprocess.run(
+        ["bash", "-c", run],
+        cwd=tmp_path,
+        env={**os.environ, **stable_env(tmp_path, bin_dir)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done, logged_calls(bin_dir)
+
+
+def test_release_yml_runs_on_a_stable_tag_push_and_a_dispatch_only() -> None:
+    assert STABLE[True]["push"] == {"tags": ["v[0-9]*"]}
+    assert set(STABLE[True]) == {"push", "workflow_dispatch"}
+    assert STABLE["permissions"] == {}
+
+
+def stable_parse(event: str, tag: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    parse = step(STABLE_JOBS["validate"], "tag")
+    env = {"EVENT": event, "PUSHED": tag, "GIVEN": tag, "PYTHONPATH": parse["env"]["PYTHONPATH"]}
+    return run_step(parse["run"], env, tmp_path)
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+@pytest.mark.parametrize("tag", ["rc/v0.3.0-rc.4", "v0.3", "main"])
+def test_release_yml_refuses_any_tag_but_a_stable_one_and_outputs_nothing(
+    event: str, tag: str, tmp_path: Path
+) -> None:
+    done = stable_parse(event, tag, tmp_path)
+    assert done.returncode != 0
+    assert (tmp_path / "github-output").read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.parametrize(("event", "publish"), [("push", "true"), ("workflow_dispatch", "false")])
+def test_release_yml_publishes_a_pushed_stable_tag_and_a_dispatch_run_publishes_nothing(
+    event: str, publish: str, tmp_path: Path
+) -> None:
+    done = stable_parse(event, STABLE_TAG, tmp_path)
+    assert done.returncode == 0, done.stderr
+    outputs = set((tmp_path / "github-output").read_text(encoding="utf-8").split())
+    assert {"kind=stable", "version=0.3.0", "prerelease=false", f"publish={publish}"} <= outputs
+
+
+def test_release_yml_validates_the_commit_and_the_tag_as_a_candidate_run_does() -> None:
+    stable, candidate = steps(STABLE_JOBS["validate"]), steps(JOBS["validate"])
+    assert STABLE_JOBS["validate"]["outputs"] == JOBS["validate"]["outputs"]
+    for name in (
+        "The checkout is the event's commit",
+        "The tagged commit is on main",
+        "The tag points at the event's commit",
+    ):
+        assert next(s for s in stable if s.get("name") == name) == next(
+            s for s in candidate if s.get("name") == name
+        )
+
+
+@pytest.mark.parametrize("job_name", ["build", "smoke"])
+def test_a_stable_release_is_built_and_smoke_tested_by_the_candidates_own_steps(job_name: str) -> None:
+    assert steps(STABLE_JOBS[job_name]) == steps(JOBS[job_name])
+    assert STABLE_JOBS[job_name]["permissions"] == {"contents": "read"}
+
+
+def test_nothing_is_published_unless_a_passed_candidate_has_the_stable_tags_tree() -> None:
+    provenance = STABLE_JOBS["provenance"]
+    assert provenance["uses"] == "./.github/workflows/release-provenance.yml"
+    assert provenance["with"] == {
+        "tag": "${{ needs.validate.outputs.tag }}",
+        "sha": "${{ needs.validate.outputs.sha }}",
+    }
+    assert provenance["if"] == "github.event_name == 'push'"
+    assert STABLE_RELEASE["needs"] == ["validate", "provenance", "smoke"]
+    assert STABLE_RELEASE["if"] == PUBLISH_IF
+    assert STABLE_JOBS["build"]["needs"] == ["validate", "release-gate"]
+    assert STABLE_JOBS["release-gate"]["with"] == {"tag": "${{ needs.validate.outputs.tag }}"}
+
+
+# The build: the workspace, then each PyPI project of its own from its folder, on a tree with a package of every
+# project (tests/_pypi_tree.py). A stand-in `uv` writes the wheel and the sdist each `uv build` would.
+
+FAKE_UV = """\
+import io, json, pathlib, sys, tarfile, tomllib, zipfile
+here = pathlib.Path(__file__).parent
+with (here / "uv-calls").open("a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+args = sys.argv[1:]
+out = pathlib.Path(args[args.index("--out-dir") + 1])
+out.mkdir(exist_ok=True)
+(out / ".gitignore").write_text("*")
+if "--all-packages" in args:
+    members = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["tool"]["uv"]["workspace"]["members"]
+    folders = [pathlib.Path(m) for m in members]
+else:
+    folders = [pathlib.Path(args[1])]
+for folder in folders:
+    project = tomllib.loads((folder / "pyproject.toml").read_text())["project"]
+    name, version = project["name"], project["version"]
+    stem, meta = name.replace("-", "_"), f"Name: {name}\\nVersion: {version}\\n".encode()
+    with zipfile.ZipFile(out / f"{stem}-{version}-py3-none-any.whl", "w") as wheel:
+        wheel.writestr(f"{stem}-{version}.dist-info/METADATA", meta)
+    with tarfile.open(out / f"{stem}-{version}.tar.gz", "w:gz") as sdist:
+        info = tarfile.TarInfo(f"{stem}-{version}/PKG-INFO")
+        info.size = len(meta)
+        sdist.addfile(info, io.BytesIO(meta))
+"""
+
+
+def built_tree(tmp_path: Path, without: str | None = None) -> Path:
+    """write_tree's tree with a copy of tools/release in it, so every release_gate command of the build step works
+    on that tree (its default root) and never on this checkout."""
+    tree = write_tree(tmp_path / "tree", without=without)
+    shutil.copytree(
+        ROOT / "tools" / "release", tree / "tools" / "release", ignore=shutil.ignore_patterns("__pycache__")
+    )
+    return tree
+
+
+def run_build(tree: Path, tmp_path: Path) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    build = next(s for s in steps(STABLE_JOBS["build"]) if "uv build --all-packages" in str(s.get("run", "")))
+    bin_dir = tmp_path / "uv-bin"
+    bin_dir.mkdir()
+    (bin_dir / "uv").write_text(f"#!{sys.executable}\n{FAKE_UV}", encoding="utf-8")
+    (bin_dir / "uv").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "VERSION": STABLE_VERSION}
+    env["PYTHONPATH"] = build["env"]["PYTHONPATH"]
+    done = subprocess.run(
+        ["bash", "-c", build["run"]], cwd=tree, env=env, capture_output=True, text=True, check=False
+    )
+    log = bin_dir / "uv-calls"
+    calls = (
+        [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    )
+    return done, calls
+
+
+def test_the_build_makes_every_pypi_project_the_tree_has_a_package_of(tmp_path: Path) -> None:
+    tree = built_tree(tmp_path)
+    done, calls = run_build(tree, tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert [call[1] for call in calls] == [
+        "--all-packages",
+        "tools/celcheck",
+        "providers/sheet-flatmat",
+        "providers/solver-calculix",
+        "providers/topopt-scikit",
+    ]
+    built = sorted(p.name for p in (tree / "dist").iterdir())
+    assert built == sorted(name.rsplit("/", 1)[1] for name in release_files(STABLE_VERSION))
+
+
+def test_a_build_without_a_package_of_a_project_passes_and_never_builds_it(tmp_path: Path) -> None:
+    # A candidate builds what the tree has; only the stable release needs every project (the inventory step).
+    tree = built_tree(tmp_path, without="benchhand-topopt-scikit")
+    done, calls = run_build(tree, tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "providers/topopt-scikit" not in [call[1] for call in calls]
+
+
+def test_the_build_refuses_a_package_with_no_benchhand_pypi_project_before_any_release(
+    tmp_path: Path,
+) -> None:
+    tree = built_tree(tmp_path)
+    (tree / "packages" / "benchhand-gizmo").mkdir()
+    text = f'[project]\nname = "{UNRESERVED}"\nversion = "0.0.0"\ndependencies = []\n'
+    (tree / "packages" / "benchhand-gizmo" / "pyproject.toml").write_text(text, encoding="utf-8")
+    (tree / "pyproject.toml").write_text(
+        (tree / "pyproject.toml")
+        .read_text(encoding="utf-8")
+        .replace("members = [", 'members = ["packages/benchhand-gizmo", '),
+        encoding="utf-8",
+    )
+    done, _ = run_build(tree, tmp_path)
+    assert done.returncode == 1
+    assert f"{UNRESERVED} is not a PyPI project of benchhand" in done.stderr
+
+
+FAKE_UV_TOOL = """\
+import json, os, pathlib, sys
+here = pathlib.Path(__file__).parent
+(here / "tool-install").write_text(json.dumps(sys.argv[1:]))
+bin_dir = pathlib.Path(os.environ["UV_TOOL_BIN_DIR"])
+bin_dir.mkdir(parents=True, exist_ok=True)
+(bin_dir / "benchhand").write_text(f"#!/bin/sh\\necho {os.environ['VERSION']}\\n")
+(bin_dir / "benchhand").chmod(0o755)
+"""
+
+
+def test_the_smoke_install_leaves_out_each_project_built_from_a_folder_of_its_own(tmp_path: Path) -> None:
+    # A provider of its own runs in an environment the host builds for it; topopt-scikit needs Python 3.13 and
+    # would fail an install on 3.12.
+    tree = built_tree(tmp_path)
+    put(tree, release_files(STABLE_VERSION))
+    install = next(s for s in steps(STABLE_JOBS["smoke"]) if "uv tool install" in str(s.get("run", "")))
+    bin_dir = tmp_path / "uv-bin"
+    bin_dir.mkdir()
+    (bin_dir / "uv").write_text(f"#!{sys.executable}\n{FAKE_UV_TOOL}", encoding="utf-8")
+    (bin_dir / "uv").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "VERSION": STABLE_VERSION}
+    env |= {"PYTHONPATH": install["env"]["PYTHONPATH"], "RUNNER_TEMP": str(tmp_path / "runner")}
+    done = subprocess.run(
+        ["bash", "-c", install["run"]], cwd=tree, env=env, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    argv = json.loads((bin_dir / "tool-install").read_text(encoding="utf-8"))
+    extras = sorted(
+        argv[i + 1].removeprefix("./").split("-")[0] for i, arg in enumerate(argv) if arg == "--with"
+    )
+    assert argv[:5] == ["tool", "install", "--python", "3.12", "./benchhand-0.3.0-py3-none-any.whl"]
+    assert extras == sorted(name.replace("-", "_") for name in WORKSPACE if name != "benchhand")
+
+
+# The release job, step by step as the runner runs it: each `run` step in turn, skipping one whose `if` reads a
+# step output as false, stopping at the first that fails. A `uses` step only records that it would run.
+
+
+def runs(condition: str | None, outputs: dict[str, dict[str, str]]) -> bool:
+    if condition is None:
+        return True
+    left, op, right = condition.split(" ", 2)
+    _, step_id, _, key = left.split(".")
+    value = outputs.get(step_id, {}).get(key, "")
+    return (value == right.strip("'")) == (op == "==")
+
+
+def expand(value: str, outputs: dict[str, dict[str, str]], needs: dict[str, str]) -> str:
+    for step_id, found in outputs.items():
+        for key, item in found.items():
+            value = value.replace(f"${{{{ steps.{step_id}.outputs.{key} }}}}", item)
+    for key, item in needs.items():
+        value = value.replace(f"${{{{ {key} }}}}", item)
+    return value.replace("${{ github.token }}", "token")
+
+
+def run_job(
+    job: dict, cwd: Path, bin_dir: Path, needs: dict[str, str] | None = None
+) -> tuple[str | None, dict[str, dict[str, str]], list[str]]:
+    """The id of the step that failed (None when the job passed), each step's outputs, and the `uses` steps that
+    would have run."""
+    outputs: dict[str, dict[str, str]] = {}
+    used: list[str] = []
+    for n, item in enumerate(steps(job)):
+        if not runs(item.get("if"), outputs) or item.get("name") == "The checkout is the event's commit":
+            continue
+        if "uses" in item:
+            used.append(item["uses"].split("@")[0])
+            continue
+        output = cwd / f"output-{n}"
+        output.write_text("", encoding="utf-8")
+        env = {**os.environ, **stable_env(cwd, bin_dir), "GITHUB_OUTPUT": str(output)}
+        env |= {key: expand(str(value), outputs, needs or {}) for key, value in item.get("env", {}).items()}
+        env["PYTHONPATH"] = str(ROOT / "tools" / "release")
+        done = subprocess.run(
+            ["bash", "-c", item["run"]], cwd=cwd, env=env, capture_output=True, text=True, check=False
+        )
+        (cwd / "log").open("a", encoding="utf-8").write(done.stdout + done.stderr)
+        if done.returncode != 0:
+            return item.get("id", item.get("name")), outputs, used
+        found = dict(
+            line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines() if "=" in line
+        )
+        outputs[item.get("id", str(n))] = found
+    return None, outputs, used
+
+
+def job_output(job: dict, outputs: dict[str, dict[str, str]]) -> str:
+    """The job's `id` output: its expression's first step output that is set, as `a || b` reads."""
+    expression = job["outputs"]["id"].removeprefix("${{ ").removesuffix(" }}")
+    for term in expression.split(" || "):
+        _, step_id, _, key = term.split(".")
+        if outputs.get(step_id, {}).get(key):
+            return outputs[step_id][key]
+    return ""
+
+
+SCHEMAS = {
+    "release-schemas/benchhand-schemas-v0.3.0.tar.gz": b"schemas",
+    "release-schemas/SCHEMAS-SHA256SUMS": b"",
+}
+
+
+def runner_dir(tmp_path: Path, name: str, without: str | None = None) -> Path:
+    """A fresh runner's workspace for the release job: the checkout under src, and the build's two artifacts."""
+    cwd = tmp_path / name
+    write_tree(cwd / "src")
+    schemas = dict(SCHEMAS)
+    schemas["release-schemas/SCHEMAS-SHA256SUMS"] = (
+        f"{hashlib.sha256(b'schemas').hexdigest()}  benchhand-schemas-v0.3.0.tar.gz\n".encode()
+    )
+    put(cwd, release_files(STABLE_VERSION, without=without) | schemas)
+    return cwd
+
+
+def job_assets(cwd: Path) -> list[dict]:
+    """The assets the release job uploads from `cwd`, SHA256SUMS as its checksum step writes it, with digests."""
+    sums = subprocess.run(
+        ["bash", "-c", "cd dist && sha256sum -- *"], cwd=cwd, capture_output=True, check=True
+    ).stdout
+    files = {p.name: p.read_bytes() for d in ("dist", "release-schemas") for p in (cwd / d).iterdir()}
+    files["SHA256SUMS"] = sums
+    return [
+        {"id": n, "name": name, "state": "uploaded", "digest": sha256(data)}
+        for n, (name, data) in enumerate(files.items())
+    ]
+
+
+def job_routes(assets: list[dict], patch: dict, published: dict | None = None) -> dict:
+    """The API under the release job: no release of the tag until the PATCH, then the published one."""
+    after_release = stable_release(draft=False) if published is None else published
+    return {
+        "patched": False,
+        "routes": {
+            STABLE_TAG_REF: tag_at(RUN_SHA),
+            LIST: listed(),
+            CREATE: stable_release(draft=True),
+            UPLOADS: {"name": "uploaded"},
+            f"GET {BY_RUN_ID}": stable_release(draft=True),
+            f"GET {BY_RUN_ID}/assets": assets,
+            f"PATCH {BY_RUN_ID}": patch,
+        }
+        | RULESET_ROUTES,
+        "after": {
+            LIST: listed(after_release),
+            f"GET {BY_RUN_ID}": after_release,
+            f"GET {BY_RUN_ID}/assets": assets,
+        },
+    }
+
+
+def writes_of(calls: list[list[str]]) -> list[list[str]]:
+    return [call for call in calls if "-X" in call]
+
+
+@needs_jq
+def test_a_stable_release_with_every_project_is_published_and_its_id_reaches_pypi(tmp_path: Path) -> None:
+    cwd = runner_dir(tmp_path, "run")
+    bin_dir = install_fake_gh(tmp_path, job_routes(job_assets(cwd), stable_release(draft=False)))
+    failed, outputs, used = run_job(STABLE_RELEASE, cwd, bin_dir)
+    assert failed is None, (cwd / "log").read_text(encoding="utf-8")
+    assert job_output(STABLE_RELEASE, outputs) == RUN_ID
+    assert "actions/attest" in used
+    calls = logged_calls(bin_dir)
+    assert len([c for c in writes_of(calls) if "POST" in c and f"repos/{RUN_REPO}/releases" in c]) == 1
+    assert len(patches(calls)) == 1
+
+
+@needs_jq
+@pytest.mark.parametrize("published", MUTABLE)
+def test_a_stable_release_that_is_not_immutable_after_publication_fails_the_job(
+    published: dict, tmp_path: Path
+) -> None:
+    # The assets match, so only `immutable` fails it; the PyPI job, which needs this one, never starts.
+    cwd = runner_dir(tmp_path, "run")
+    bin_dir = install_fake_gh(tmp_path, job_routes(job_assets(cwd), published, published))
+    failed, _, _ = run_job(STABLE_RELEASE, cwd, bin_dir)
+    assert failed == "publish"
+    log = (cwd / "log").read_text(encoding="utf-8")
+    assert "after publication" in log and "not the immutable release v0.3.0" in log
+    assert len(patches(logged_calls(bin_dir))) == 1
+    assert sleeps_of(bin_dir) == ["2"] * 4
+    assert len(release_reads(logged_calls(bin_dir))) == 5
+
+
+def release_reads(calls: list[list[str]]) -> list[list[str]]:
+    """The reads of the release by its id after the PATCH that published it."""
+    after = calls[next(n for n, call in enumerate(calls) if "PATCH" in call) + 1 :]
+    return [call for call in after if BY_RUN_ID in call and "-X" not in call]
+
+
+def sleeps_of(bin_dir: Path) -> list[str]:
+    log = bin_dir / "sleeps"
+    return log.read_text(encoding="utf-8").split() if log.exists() else []
+
+
+@needs_jq
+def test_a_stable_release_that_turns_immutable_on_the_second_read_is_published(tmp_path: Path) -> None:
+    # GitHub may set `immutable` a moment after it publishes; the job reads again, 2 s later.
+    cwd = runner_dir(tmp_path, "run")
+    state = job_routes(job_assets(cwd), stable_release(draft=False))
+    state["after"][f"GET {BY_RUN_ID}"] = {
+        "sequence": [stable_release(draft=False, immutable=False), stable_release(draft=False)]
+    }
+    bin_dir = install_fake_gh(tmp_path, state)
+    failed, outputs, _ = run_job(STABLE_RELEASE, cwd, bin_dir)
+    assert failed is None, (cwd / "log").read_text(encoding="utf-8")
+    assert job_output(STABLE_RELEASE, outputs) == RUN_ID
+    assert sleeps_of(bin_dir) == ["2"]
+    assert len(patches(logged_calls(bin_dir))) == 1
+
+
+@needs_jq
+@pytest.mark.parametrize("missing", ["benchhand-core", "benchhand-celcheck"])
+def test_a_stable_release_missing_a_pypi_project_stops_before_the_draft_is_created(
+    missing: str, tmp_path: Path
+) -> None:
+    cwd = runner_dir(tmp_path, "run", without=missing)
+    bin_dir = install_fake_gh(tmp_path, job_routes(job_assets(cwd), stable_release(draft=False)))
+    failed, _, used = run_job(STABLE_RELEASE, cwd, bin_dir)
+    assert failed == "inventory"
+    assert f"{missing}: expected one sdist and a wheel, found []" in (cwd / "log").read_text(encoding="utf-8")
+    assert logged_calls(bin_dir) == []
+    assert "actions/attest" not in used
+
+
+@needs_jq
+def test_a_publication_whose_response_was_lost_is_taken_back_on_a_rerun_and_reaches_pypi(
+    tmp_path: Path,
+) -> None:
+    first = runner_dir(tmp_path, "attempt-1")
+    assets = job_assets(first)
+    bin_dir = install_fake_gh(tmp_path, job_routes(assets, {"lose": True}))
+    failed, _, _ = run_job(STABLE_RELEASE, first, bin_dir)
+    assert failed == "publish"
+    assert len(patches(logged_calls(bin_dir))) == 1
+    before = len(logged_calls(bin_dir))
+
+    # The rerun: a fresh runner with the same artifacts, against the API the PATCH changed.
+    second = runner_dir(tmp_path, "attempt-2")
+    failed, outputs, used = run_job(STABLE_RELEASE, second, bin_dir)
+    assert failed is None, (second / "log").read_text(encoding="utf-8")
+    assert outputs["lookup"] == {"recovered": "true", "id": RUN_ID}
+    assert "actions/attest" not in used
+    rerun = logged_calls(bin_dir)[before:]
+    assert writes_of(rerun) == []
+    assert not any("uploads.github.com" in arg for call in rerun for arg in call)
+
+    # The PyPI job gets that id and finds the published release with these files.
+    release_id = job_output(STABLE_RELEASE, outputs)
+    assert release_id == RUN_ID
+    pypi_dir = runner_dir(tmp_path, "pypi")
+    shutil.rmtree(pypi_dir / "release-schemas")
+    verify = step(PYPI, "verify")
+    env = {**os.environ, **stable_env(pypi_dir, bin_dir), "RELEASE_ID": release_id, "GH_TOKEN": "token"}
+    done = subprocess.run(
+        ["bash", "-c", verify["run"]], cwd=pypi_dir, env=env, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert writes_of(logged_calls(bin_dir)[before:]) == []
+
+
+@needs_jq
+@pytest.mark.parametrize(
+    ("published", "assets", "says"),
+    [
+        (
+            stable_release(draft=False) | {"target_commitish": "b" * 40},
+            None,
+            "not the immutable full release",
+        ),
+        (stable_release(draft=False, immutable=False), None, "not the immutable full release"),
+        (stable_release(draft=False, prerelease=True), None, "not the immutable full release"),
+        (stable_release(draft=False) | {"immutable": None}, None, "not the immutable full release"),
+        (stable_release(draft=False) | {"immutable": "true"}, None, "not the immutable full release"),
+        (stable_release(draft=False), "wrong-digest", "doesn't carry exactly this run's assets"),
+        (stable_release(draft=False), "missing", "doesn't carry exactly this run's assets"),
+    ],
+)
+def test_a_published_release_that_is_not_exactly_this_runs_is_never_taken_back(
+    published: dict, assets: str | None, says: str, tmp_path: Path
+) -> None:
+    cwd = runner_dir(tmp_path, "rerun")
+    listed_assets = job_assets(cwd)
+    if assets == "wrong-digest":
+        listed_assets[0]["digest"] = sha256(b"other bytes")
+    elif assets == "missing":
+        listed_assets = listed_assets[1:]
+    state = job_routes(listed_assets, stable_release(draft=False), published)
+    state["patched"] = True  # an earlier attempt published it
+    bin_dir = install_fake_gh(tmp_path, state)
+    failed, outputs, _ = run_job(STABLE_RELEASE, cwd, bin_dir)
+    assert failed == "lookup"
+    assert says in (cwd / "log").read_text(encoding="utf-8")
+    assert job_output(STABLE_RELEASE, outputs) == ""
+    assert writes_of(logged_calls(bin_dir)) == []
+
+
+@needs_jq
+def test_a_wheel_removed_between_the_last_asset_read_and_the_publication_never_reaches_pypi(
+    tmp_path: Path,
+) -> None:
+    # GitHub has no conditional publish: the readback after the PATCH fails the job, so the PyPI job, which needs
+    # it, never starts, and a rerun refuses the incomplete release.
+    first = runner_dir(tmp_path, "attempt-1")
+    assets = job_assets(first)
+    state = job_routes(assets, stable_release(draft=False))
+    wheel = next(a["name"] for a in assets if a["name"].endswith(".whl"))
+    state["after"][f"GET {BY_RUN_ID}/assets"] = [a for a in assets if a["name"] != wheel]
+    bin_dir = install_fake_gh(tmp_path, state)
+    failed, _, _ = run_job(STABLE_RELEASE, first, bin_dir)
+    assert failed == "publish"
+    assert "after publication" in (first / "log").read_text(encoding="utf-8")
+    # The PyPI job needs the release job to pass: no always() or failure() lets it start after a failed one.
+    assert PYPI["needs"] == ["validate", "release"]
+    assert "()" not in PYPI["if"]
+    second = runner_dir(tmp_path, "attempt-2")
+    failed, _, _ = run_job(STABLE_RELEASE, second, bin_dir)
+    assert failed == "lookup"
+
+
+@needs_jq
+@pytest.mark.parametrize(
+    "found",
+    [[stable_release(draft=True)], [stable_release(draft=False), stable_release(draft=False) | {"id": 43}]],
+)
+def test_a_draft_or_two_releases_of_the_tag_are_never_taken_back(found: list[dict], tmp_path: Path) -> None:
+    lookup = step(STABLE_RELEASE, "lookup")["run"]
+    done, calls = run_stable_step(tmp_path, lookup, {STABLE_TAG_REF: tag_at(RUN_SHA), LIST: listed(*found)})
+    assert done.returncode == 1
+    assert f"{STABLE_TAG} already has a release this run didn't publish" in done.stdout
+    assert "recovered" not in output(tmp_path)
+    assert writes_of(calls) == []
+
+
+@needs_jq
+def test_the_lookup_of_a_tag_with_no_release_lets_the_job_create_it(tmp_path: Path) -> None:
+    lookup = step(STABLE_RELEASE, "lookup")["run"]
+    done, calls = run_stable_step(tmp_path, lookup, {STABLE_TAG_REF: tag_at(RUN_SHA), LIST: listed()})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (tmp_path / "github-output").read_text(encoding="utf-8") == "recovered=false\n"
+    assert writes_of(calls) == []
+
+
+def test_every_stable_tags_pypi_job_shares_one_group_that_never_cancels_a_running_upload() -> None:
+    # A project of its own keeps its version across stable tags; one fixed group keeps a second tag's job from
+    # planning while the first one uploads, and covers the whole job, the check through the confirmation.
+    assert PYPI["concurrency"] == {"group": "pypi-publish", "cancel-in-progress": False}
+    assert not any("concurrency" in item for item in steps(PYPI))
+    order = [s.get("id") or s.get("uses", "").split("@")[0] for s in steps(PYPI)]
+    assert order[order.index("plan") + 1] == "pypa/gh-action-pypi-publish"
+
+
+def test_pypi_gets_its_upload_only_after_the_github_release_is_published() -> None:
+    assert PYPI["needs"] == ["validate", "release"]
+    assert PYPI["if"] == f"github.repository == 'benchhand/benchhand' && {PUBLISH_IF}"
+    assert STABLE_RELEASE["outputs"] == {"id": "${{ steps.lookup.outputs.id || steps.draft.outputs.id }}"}
+    order = [s.get("id") or s.get("uses", "").split("@")[0] for s in steps(PYPI)]
+    assert order[-4:] == ["verify", "plan", "pypa/gh-action-pypi-publish", "confirm"]
+    assert step(PYPI, "verify")["env"]["RELEASE_ID"] == "${{ needs.release.outputs.id }}"
+
+
+def test_the_pypi_job_uses_the_trusted_publishers_environment_and_oidc_with_no_token() -> None:
+    # PyPI's pending publisher names benchhand/benchhand, release.yml and the environment pypi.
+    assert (WORKFLOWS / "release.yml").is_file()
+    assert PYPI["environment"]["name"] == "pypi"
+    assert PYPI["permissions"] == {"contents": "read", "id-token": "write"}
+    upload = next(s for s in steps(PYPI) if "pypa/gh-action-pypi-publish" in s.get("uses", ""))
+    assert upload["uses"].split("@")[1] == "7245906fb61fa33a13554f9d5fb856fe61758086"
+    # The upload sends the plan's files only, and never skips a file it finds there unchecked.
+    assert upload["if"] == "steps.plan.outputs.upload == 'true'"
+    assert upload["with"]["packages-dir"] == "upload/"
+    assert "skip-existing" not in upload["with"]
+    assert "password" not in upload["with"]
+    assert "secrets." not in (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    signing = {name for name, job in STABLE_JOBS.items() if (job.get("permissions") or {}).get("id-token")}
+    assert signing == {"release", "pypi"}  # the release job signs its attestation
+
+
+def test_no_stable_job_hands_a_token_to_every_step() -> None:
+    for name, job in STABLE_JOBS.items():
+        env = " ".join(str(value) for value in job.get("env", {}).values())
+        assert "secrets." not in env and "github.token" not in env, name
+
+
+def test_the_stable_release_is_checked_created_filled_and_published_in_that_order() -> None:
+    assert [s.get("id") for s in steps(STABLE_RELEASE) if s.get("id")] == [
+        "inventory",
+        "lookup",
+        "draft",
+        "assets",
+        "rulesets",
+        "publish",
+    ]
+    attest = next(s for s in steps(STABLE_RELEASE) if "actions/attest" in s.get("uses", ""))
+    for item in (
+        attest,
+        step(STABLE_RELEASE, "draft"),
+        step(STABLE_RELEASE, "assets"),
+        step(STABLE_RELEASE, "publish"),
+    ):
+        assert item["if"] == NOT_RECOVERED, item.get("id")
+    assert {k: v for k, v in step(STABLE_RELEASE, "assets").items() if k != "if"} == step(RELEASE, "assets")
+    assert step(STABLE_RELEASE, "rulesets") == step(RELEASE, "rulesets")
+    assert STABLE_RELEASE["env"]["SHA"] == SHA
+
+
+# The stable draft: created once, by the release job, on the validated commit.
+
+
+def draft_routes(listing: list[dict], created: dict | None = None, tag_sha: str = RUN_SHA) -> dict:
+    made = stable_release(draft=True) if created is None else created
+    return {STABLE_TAG_REF: tag_at(tag_sha), LIST: listing, CREATE: made}
+
+
+def create_draft(tmp_path: Path, routes: dict) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    files = {"notes.md": b"benchhand 0.3.0\n"}
+    return run_stable_step(tmp_path, step(STABLE_RELEASE, "draft")["run"], routes, files=files)
+
+
+@needs_jq
+def test_the_stable_draft_is_created_on_the_validated_commit_when_the_tag_has_no_release(
+    tmp_path: Path,
+) -> None:
+    done, calls = create_draft(tmp_path, draft_routes(listed()))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert output(tmp_path) == f"id={RUN_ID}\n"
+    [post] = writes(calls)
+    assert {
+        "POST",
+        f"repos/{RUN_REPO}/releases",
+        f"tag_name={STABLE_TAG}",
+        f"target_commitish={RUN_SHA}",
+    } <= set(post)
+    assert {"draft=true", "prerelease=false", "body=@notes.md"} <= set(post)
+
+
+@needs_jq
+@pytest.mark.parametrize("found", [stable_release(draft=True), stable_release(draft=False)])
+def test_a_release_of_the_tag_made_since_the_lookup_gets_no_new_one_and_none_is_adopted(
+    found: dict, tmp_path: Path
+) -> None:
+    done, calls = create_draft(tmp_path, draft_routes(listed(found)))
+    assert done.returncode == 1
+    assert f"{STABLE_TAG} already has a release" in done.stdout
+    assert output(tmp_path) == ""
+    assert writes(calls) == []
+
+
+@needs_jq
+def test_no_stable_draft_is_created_when_the_tag_no_longer_points_at_the_validated_commit(
+    tmp_path: Path,
+) -> None:
+    done, calls = create_draft(tmp_path, draft_routes(listed(), tag_sha="b" * 40))
+    assert done.returncode != 0
+    assert lookups(calls) == []
+    assert writes(calls) == []
+
+
+@needs_jq
+def test_a_failed_list_request_creates_no_stable_draft(tmp_path: Path) -> None:
+    done, calls = create_draft(tmp_path, draft_routes(listed()) | {LIST: {"fail": True}})
+    assert done.returncode != 0
+    assert output(tmp_path) == ""
+    assert writes(calls) == []
+
+
+@needs_jq
+@pytest.mark.parametrize(
+    "created",
+    [
+        stable_release(draft=True, prerelease=True),
+        stable_release(draft=False),
+        stable_release(draft=True) | {"tag_name": "untagged-0123"},
+        stable_release(draft=True) | {"target_commitish": "main"},
+        stable_release(draft=True) | {"id": None},
+    ],
+)
+def test_a_created_release_that_is_not_the_stable_draft_on_the_commit_gives_no_id(
+    created: dict, tmp_path: Path
+) -> None:
+    done, _ = create_draft(tmp_path, draft_routes(listed(), created=created))
+    assert done.returncode == 1
+    assert f"creating the draft of {STABLE_TAG} returned" in done.stdout
+    assert output(tmp_path) == ""
+
+
+# The stable publication: a full release, the latest, only while its assets are the uploaded bytes.
+
+
+def publish_stable(
+    tmp_path: Path, assets: list[dict] | None = None, after: dict | None = None, tag_sha: str = RUN_SHA
+) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    listed_assets = uploaded() if assets is None else assets
+    routes = {
+        STABLE_TAG_REF: tag_at(tag_sha),
+        f"GET {BY_RUN_ID}": stable_release(draft=True),
+        f"GET {BY_RUN_ID}/assets": listed_assets,
+        f"PATCH {BY_RUN_ID}": stable_release(draft=False),
+    }
+    later = {f"GET {BY_RUN_ID}": stable_release(draft=False), f"GET {BY_RUN_ID}/assets": listed_assets}
+    run = step(STABLE_RELEASE, "publish")["run"]
+    return run_stable_step(tmp_path, run, routes, after=later | (after or {}), files=JOB_FILES)
+
+
+@needs_jq
+def test_the_stable_release_is_published_as_the_latest_full_release_when_every_digest_matches(
+    tmp_path: Path,
+) -> None:
+    done, calls = publish_stable(tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    [patch] = patches(calls)
+    assert {"draft=false", "prerelease=false", "make_latest=true", f"tag_name={STABLE_TAG}"} <= set(patch)
+
+
+@needs_jq
+@pytest.mark.parametrize("assets", [wrong_digest, no_digest, extra, missing, not_uploaded])
+def test_no_stable_release_is_published_unless_its_assets_are_the_uploaded_bytes(
+    assets: Callable[[], list[dict]], tmp_path: Path
+) -> None:
+    done, calls = publish_stable(tmp_path, assets())
+    assert done.returncode == 1
+    assert "doesn't carry exactly the built assets with their sha256 digests" in done.stdout
+    assert patches(calls) == []
+
+
+@needs_jq
+def test_no_stable_release_is_published_when_the_tag_moved(tmp_path: Path) -> None:
+    done, calls = publish_stable(tmp_path, tag_sha="b" * 40)
+    assert done.returncode != 0
+    assert patches(calls) == []
+
+
+@needs_jq
+def test_a_stable_release_left_a_prerelease_after_publication_fails_the_job(tmp_path: Path) -> None:
+    done, calls = publish_stable(
+        tmp_path, after={f"GET {BY_RUN_ID}": stable_release(draft=False, prerelease=True)}
+    )
+    assert done.returncode == 1
+    assert "after publication" in done.stdout
+    assert len(patches(calls)) == 1
+
+
+# The PyPI upload: every PyPI project, exactly the published release's wheels and sdists.
+
+
+def release_assets(files: dict[str, bytes]) -> list[dict]:
+    """The published release's assets: the given wheels and sdists, the checksums and the schema archive."""
+    others = {
+        "SHA256SUMS": b"sums",
+        "benchhand-schemas-v0.3.0.tar.gz": b"schemas",
+        "SCHEMAS-SHA256SUMS": b"s",
+    }
+    named = {path.rsplit("/", 1)[1]: data for path, data in files.items()} | others
+    return [{"name": n, "state": "uploaded", "digest": sha256(d)} for n, d in named.items()]
+
+
+def verify_pypi(
+    tmp_path: Path,
+    files: dict[str, bytes] | None = None,
+    assets: list[dict] | None = None,
+    record: dict | None = None,
+) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    local = release_files(STABLE_VERSION) if files is None else files
+    write_tree(tmp_path / "src")
+    routes = {
+        f"GET {BY_RUN_ID}": stable_release(draft=False) if record is None else record,
+        f"GET {BY_RUN_ID}/assets": release_assets(local) if assets is None else assets,
+    }
+    return run_stable_step(tmp_path, step(PYPI, "verify")["run"], routes, files=local)
+
+
+@needs_jq
+def test_the_pypi_upload_may_start_when_its_files_are_the_published_releases_wheels_and_sdists(
+    tmp_path: Path,
+) -> None:
+    done, _ = verify_pypi(tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def changed_wheel() -> list[dict]:
+    assets = release_assets(release_files(STABLE_VERSION))
+    assets[0]["digest"] = sha256(b"another wheel under the same name")
+    return assets
+
+
+def an_extra_wheel() -> list[dict]:
+    return [
+        *release_assets(release_files(STABLE_VERSION)),
+        {"name": "benchhand_sdk-0.3.0-py3-none-win_amd64.whl", "state": "uploaded", "digest": sha256(b"x")},
+    ]
+
+
+def no_sdist() -> list[dict]:
+    return [a for a in release_assets(release_files(STABLE_VERSION)) if a["name"] != "benchhand-0.3.0.tar.gz"]
+
+
+@needs_jq
+@pytest.mark.parametrize("assets", [changed_wheel, an_extra_wheel, no_sdist])
+def test_nothing_goes_to_pypi_unless_the_files_are_exactly_the_published_releases(
+    assets: Callable[[], list[dict]], tmp_path: Path
+) -> None:
+    done, _ = verify_pypi(tmp_path, assets=assets())
+    assert done.returncode == 1
+    assert "nothing goes to PyPI" in done.stdout
+
+
+@needs_jq
+@pytest.mark.parametrize(
+    "record",
+    [
+        stable_release(draft=True),
+        stable_release(draft=False, prerelease=True),
+        stable_release(draft=False) | {"tag_name": "v0.3.1"},
+    ],
+)
+def test_nothing_goes_to_pypi_unless_the_github_release_is_the_published_stable_release(
+    record: dict, tmp_path: Path
+) -> None:
+    done, _ = verify_pypi(tmp_path, record=record)
+    assert done.returncode == 1
+    assert "not the immutable published release v0.3.0; nothing goes to PyPI" in done.stdout
+
+
+@needs_jq
+@pytest.mark.parametrize("record", MUTABLE)
+def test_nothing_goes_to_pypi_from_a_release_that_is_not_immutable(record: dict, tmp_path: Path) -> None:
+    # Its assets match, but a mutable release's assets could change after this check.
+    done, calls = verify_pypi(tmp_path, record=record)
+    assert done.returncode == 1
+    assert "not the immutable published release v0.3.0; nothing goes to PyPI" in done.stdout
+    assert writes_of(calls) == []
+    assert sleeps_of(tmp_path / "bin") == ["2"] * 4
+
+
+@needs_jq
+def test_the_pypi_upload_waits_for_a_release_that_turns_immutable_on_the_second_read(tmp_path: Path) -> None:
+    sequence = {"sequence": [stable_release(draft=False, immutable=False), stable_release(draft=False)]}
+    local = release_files(STABLE_VERSION)
+    write_tree(tmp_path / "src")
+    routes = {f"GET {BY_RUN_ID}": sequence, f"GET {BY_RUN_ID}/assets": release_assets(local)}
+    done, calls = run_stable_step(tmp_path, step(PYPI, "verify")["run"], routes, files=local)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert sleeps_of(tmp_path / "bin") == ["2"]
+    assert len([c for c in calls if BY_RUN_ID in c and not any(a.endswith("/assets") for a in c)]) == 2
+
+
+@needs_jq
+def test_nothing_goes_to_pypi_for_a_project_benchhand_has_not_reserved(tmp_path: Path) -> None:
+    files = release_files(STABLE_VERSION) | project_files(UNRESERVED, STABLE_VERSION)
+    done, calls = verify_pypi(tmp_path, files=files)
+    assert done.returncode == 1
+    assert f"{UNRESERVED} is not a PyPI project of benchhand" in done.stderr
+    assert calls == []
+
+
+@needs_jq
+def test_nothing_goes_to_pypi_when_a_pypi_project_is_missing(tmp_path: Path) -> None:
+    files = release_files(STABLE_VERSION, without="benchhand-flatmat")
+    done, calls = verify_pypi(tmp_path, files=files)
+    assert done.returncode == 1
+    assert "benchhand-flatmat: expected one sdist and a wheel, found []" in done.stderr
+    assert calls == []
+
+
+def test_the_plan_step_copies_only_what_pypi_lacks_and_says_whether_anything_goes_up(tmp_path: Path) -> None:
+    plan = step(PYPI, "plan")["run"]
+    assert "python3 -m release_gate pypi-plan dist upload" in lines(plan)
+    # Run its output line on an empty plan and on one with a file.
+    for files, upload in (({}, "false"), ({"upload/benchhand-0.3.0.tar.gz": b"x"}, "true")):
+        cwd = tmp_path / upload
+        cwd.mkdir()
+        put(cwd, files)
+        tail = plan.split("pypi-plan dist upload", 1)[1]
+        done = run_stable_step(cwd, "set -euo pipefail" + tail, {})[0]
+        assert done.returncode == 0, done.stderr
+        assert (cwd / "github-output").read_text(encoding="utf-8") == f"upload={upload}\n"
+    assert lines(step(PYPI, "confirm")["run"]) == ["python3 -m release_gate pypi-confirm dist"]

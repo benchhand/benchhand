@@ -117,7 +117,7 @@ def test_the_candidate_workflow_runs_on_the_tags_the_rule_looks_up() -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows" / CANDIDATE_WORKFLOW).read_text(encoding="utf-8"))
     # PyYAML reads the `on:` key as True.
     tags = workflow[True]["push"]["tags"]
-    assert tags == ["rc/v[0-9]*", "v[0-9]*"]
+    assert tags == ["rc/v[0-9]*"]  # a stable tag runs release.yml, which calls the rule
 
 
 # --- the tag at publication ---
