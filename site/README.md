@@ -74,7 +74,7 @@ slopvac lints them, with the repository's `slopvac.toml`.
 | | `public/contracts/` and `reference/contracts/schemas.md` | the schemas in `packages/benchhand-contracts/src/benchhand_contracts/` `schemas/`, `tools/` and `internal_tools/`, each at the path of its `$id` |
 | `scripts/python-api.mjs` | `src/content/docs/reference/python-api/` | griffe's dump of `benchhand_contracts`, `benchhand_provider` and `benchhand_sdk` |
 | `scripts/cli-reference.mjs` | `src/content/docs/reference/cli.md` | Typer's `utils docs` on `benchhand.cli` |
-| `scripts/codes-reference.mjs` | `src/content/docs/reference/codes.md` | the finding code registry, `benchhand_core/codes.py` |
+| `scripts/codes-reference.mjs` | `src/content/docs/reference/codes.md` | the finding code registry, `benchhand_core/codes/` |
 
 Edit the sources, not the copies. Each synced page's edit link points at its source, and a generated page has none.
 The design plan, the decision records and the architecture pages stay in the repository: a synced page that links to one links to it on GitHub.
@@ -101,7 +101,7 @@ Change a command's help in `packages/benchhand/src/benchhand/cli/app.py`; the bu
 
 ## The finding codes
 
-`scripts/codes-reference.mjs` runs `uv run --locked python -m benchhand_core.codes`, which prints the registry in `packages/benchhand-core/src/benchhand_core/codes.py`, the codes the package emits that it doesn't hold, and the code positions that hold a computed value. The page lists the registry by family.
+`scripts/codes-reference.mjs` runs `uv run --locked python -m benchhand_core.codes`, which prints the registry in `packages/benchhand-core/src/benchhand_core/codes/`, the codes the package emits that it doesn't hold, and the code positions that hold a computed value. The page lists the registry by family.
 
 **An emitted code that isn't registered fails the build**, and so does a computed code; no page is written. `benchhand_core.codes` finds a code where it is emitted, not by the shape of a string: it reads the package with `ast`, and takes the value in each code position (the `code` argument of `error`, `warning`, `info` and of any function, method or class that has a `code` parameter, a `code=` keyword, a `code =` in a class body, and a `"code"` key of a dict).
 

@@ -57,7 +57,7 @@ SETTINGS = f"{CONTRACTS}kernel/settings.schema.json"
 DIFF = f"{CONTRACTS}model/diff.schema.json"
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATORS = ROOT / "ui/shared/contracts"
-VERSIONING = ROOT / "docs/contract/versioning.md"
+HISTORY_PAGES = ROOT / "docs/contract/versions"
 STANDALONE = ("record/part-build", "kernel/settings", "model/diff")
 
 KERNEL_DEFINITIONS = (
@@ -1552,8 +1552,13 @@ def test_the_kernel_tools_flag_is_off_by_default_with_its_owner_and_removal_date
     assert shipped["variants"][shipped["defaultVariant"]] is False
 
 
+def _history() -> str:
+    """Every contract's version history page, as one text."""
+    return "\n\n".join(page.read_text(encoding="utf-8") for page in sorted(HISTORY_PAGES.rglob("*.md")))
+
+
 def test_the_versioning_doc_lists_the_five_tool_contracts_at_0_1_0() -> None:
-    doc = VERSIONING.read_text(encoding="utf-8")
+    doc = _history()
     for contract in ("model/build", "model/export", "model/inspect", "sdk/describe"):
         assert f"`{contract}.schema.json` (version `0.2.0`) is provisional." in doc
         assert (
@@ -1597,7 +1602,7 @@ def _child(name: str) -> dict[str, Any]:
 def test_build_jobs_is_provisional_at_0_1_0_and_jobs_job_is_4_1_0() -> None:
     assert (_build_jobs()["x-version"], _build_jobs()["x-status"]) == ("0.2.0", "provisional")
     assert _schema("jobs/job.schema.json")["x-version"] == "5.0.0"
-    doc = VERSIONING.read_text(encoding="utf-8")
+    doc = _history()
     assert "`kernel/build-jobs.schema.json` (version `0.2.0`) is provisional." in doc
     assert "`jobs/job.schema.json` 4.1.0 adds three members to `OwnToolJobKind`" in doc
     assert "`JobKind` admits `_` for the same reason" in doc

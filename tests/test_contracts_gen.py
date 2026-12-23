@@ -44,6 +44,7 @@ from contracts_gen.sources import (
     write_class_named,
 )
 from contracts_gen.typescript import write_typescript
+from contracts_gen.versions import render_versions_index
 from pydantic import RootModel
 
 NODE_READY = (
@@ -155,6 +156,34 @@ def test_load_contracts_discovers_every_schema_file(schemas_dir: Path) -> None:
         "provider/manifest.schema.json",
         f"{SYNTHETIC_DIR}/widget.schema.json",
     } <= set(rel_paths)
+
+
+def test_the_versions_index_lists_each_contract_with_its_page_and_notes(
+    schemas_dir: Path, tmp_path: Path
+) -> None:
+    # bhn-3y56y: the history is a page per contract plus a note per change; the index is generated from both
+    versions = tmp_path / "versions"
+    (versions / SYNTHETIC_DIR / "widget").mkdir(parents=True)
+    (versions / SYNTHETIC_DIR / "widget.md").write_text("# `generator-test/widget` version history\n")
+    (versions / SYNTHETIC_DIR / "widget" / "colour.md").write_text(
+        "# `generator-test/widget` 0.1.0: colour\n"
+    )
+    (versions / "config").mkdir()
+    (versions / "config" / "trust.md").write_text("# `config/trust` version history\n")
+    rows = {
+        line.split(" | ")[0].removeprefix("| "): line
+        for line in render_versions_index(load_contracts(schemas_dir), versions).splitlines()
+        if line.startswith("| `")
+    }
+    assert rows[f"`{SYNTHETIC_DIR}/widget`"] == (
+        f"| `{SYNTHETIC_DIR}/widget` | `1.0.0` | [{SYNTHETIC_DIR}/widget](../versions/{SYNTHETIC_DIR}/widget.md)"
+        f" | [colour](../versions/{SYNTHETIC_DIR}/widget/colour.md) |"
+    )
+    assert (
+        rows["`config/trust`"]
+        == "| `config/trust` | not published | [config/trust](../versions/config/trust.md) | none |"
+    )
+    assert rows["`cel/bundle`"].endswith("| none | none |")
 
 
 def _write_files(schemas_dir: Path, bodies: dict[str, dict[str, Any]]) -> None:

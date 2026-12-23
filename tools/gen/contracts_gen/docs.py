@@ -44,7 +44,8 @@ def write_docs(contracts: list[Contract], out_dir: Path) -> None:
 
 def render_index(contracts: list[Contract]) -> str:
     lines = ["# Contract reference", "", f"{GENERATED_NOTICE} Sources: `contracts/`.", ""]
-    lines += [f"- [Domain model]({README_PATH}): D2 diagrams and field tables of every contract", ""]
+    lines += [f"- [Domain model]({README_PATH}): D2 diagrams and field tables of every contract"]
+    lines += ["- [Version history](versions.md): each contract's version, its history page and its notes", ""]
     for contract in contracts:
         title = markdown_prose(contract.schema.get("title", contract.stem))
         lines.append(f"- [{title}]({contract.stem}.md): `{contract.source}`, version {_version(contract)}")

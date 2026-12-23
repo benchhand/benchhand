@@ -33,6 +33,7 @@ const schemasSource = "packages/benchhand-contracts/src/benchhand_contracts/sche
 const MARKDOWN_SOURCES = [
   { from: "docs/contract", to: "reference/contracts", recursive: false },
   { from: "docs/contract/generated", to: "reference/contracts", recursive: true, generated: true },
+  { from: "docs/contract/versions", to: "reference/contracts/versions", recursive: true },
 ];
 
 // Images copied next to the synced pages, so relative image links keep working.

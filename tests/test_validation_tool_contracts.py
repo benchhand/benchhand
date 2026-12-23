@@ -225,6 +225,8 @@ def test_spec_011s_catalogue_check_passes_for_the_three_entries() -> None:
 
 
 def test_versioning_lists_validation_tools_at_0_1_0_provisional() -> None:
-    text = (REPO_ROOT / "docs" / "contract" / "versioning.md").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "docs" / "contract" / "versions" / "validation" / "tools.md").read_text(
+        encoding="utf-8"
+    )
 
     assert "\n`validation/tools.schema.json` (version `0.2.0`) is provisional." in text
