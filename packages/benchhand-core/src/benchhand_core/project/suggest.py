@@ -12,18 +12,24 @@ after a library edit, the save is a patch with the reason ``machine.changed``.
 
 **The comparison.** Source is compared by the manifest's ``source`` table, the sha256 of every captured file, and
 machines by its ``machines`` table, the sha256 of every snapshot. A change is classified twice over: the entity
-documents give each entity added, removed or changed, field by field, and the files that hold no entity (a part's
-``model.py`` or STEP, ``lib/**``, ``assets/**``, a ``[build.inputs]`` file, ``benchhand.toml``, ``spec.md``, the rule
-lists) give their own rows. A file that is both a ``[build.inputs]`` file and a file of a part's folder takes both
-rows. A project file whose bytes changed while its entities didn't is a patch, ``semver.format_changed``. Documents
-and fields are compared by their RFC 8785 bytes, so ``true`` and ``1`` differ.
+documents give each entity added, removed or changed, field by field, and the files that hold no entity (any file
+below ``parts/<PN>/`` but its ``part.toml``, such as its model or a STEP however deep, ``lib/**``, ``assets/**``, a
+``[build.inputs]`` file, ``benchhand.toml``, ``spec.md``, the rule lists) give their own rows. A file that is both
+a ``[build.inputs]`` file and a file below a part's folder takes both rows. A project file whose bytes changed
+while its entities didn't is a patch, ``semver.format_changed``. Documents and fields are compared by their
+RFC 8785 bytes, so ``true`` and ``1`` differ.
 
 **Regroups** are classified by world transforms (design-v4 §4): a ``parent`` change is a patch, as ``at`` is, and
-the expanded assembly of each side (:mod:`benchhand_core.project.placement`) adds what the move changed. An
-occurrence whose instances take another effective role or another count is a minor, as a role change is, since the
-product tree and the BOM hold only ``product`` and ``kit``. An interface whose ends sit at another pose relative to
-each other is ``semver.interface_fit_moved``, a patch the agent confirms. An assembly either side can't expand
-leaves the move unknown, so a ``parent`` change takes its kind's minor and every interface is asked about.
+the expanded assembly of each side (:mod:`benchhand_core.project.placement`) adds what the move changed. No
+instance of one side is matched to one of the other, so only a regroup that leaves every occurrence's multiset of
+world poses, each with its effective role, and every interface end's multiset of parts and world poses as they
+were is a plain patch. An occurrence whose instances take each role a different number of times is a minor, as a
+role change is, since the product tree and the BOM hold only ``product`` and ``kit``; one with mixed roles whose
+poses or roles moved among its placements is a minor the agent confirms, as which placement ships may have
+changed. An interface whose ends sit otherwise is ``semver.interface_fit_moved``, a patch the agent confirms. An
+assembly either side can't expand, an interface end that names no instance, or more interface-end instances than
+the placement budget leaves the move unknown, so a ``parent`` change takes its kind's minor and the interfaces
+are asked about.
 
 **Fail closed.** A field the table doesn't list takes its kind's default, the larger bump the kind's changes need,
 and a captured file no row names is a minor, so an unlisted change never gives a smaller number than the table's.
@@ -31,14 +37,17 @@ A document the entity derivation kept ``raw`` changes as a whole. 0.x bumps appl
 
 **The baseline is read bounded.** ``previous`` comes from a version tree, so before anything is compared its version
 must be a valid semver of at most ``VERSION_CAP`` characters, and each of its entity documents a JSON object of at
-most ``DOCUMENT_CAP_BYTES`` bytes, nested at most ``NESTING_CAP`` deep, that is its own RFC 8785 encoding with a
-``schema`` and a ``key``, as a save writes it. Anything else is ``save.previous_damaged``: a damaged tree is never
-read as a source edit.
+most ``DOCUMENT_CAP_BYTES`` bytes, nested at most ``NESTING_CAP`` deep, that is its own RFC 8785 encoding, with
+the ``key`` its path names and a ``schema`` of its kind, as a save writes it. A number is read as the writer held
+it: RFC 8785 writes ``1e16`` as ``10000000000000000``, which reads back as that float. Anything else is
+``save.previous_damaged``: a damaged tree is never read as a source edit. A ``previous`` whose bump would pass
+``VERSION_CAP`` is ``save.version_too_long``, so a suggestion is always a name the save can take.
 
 **Ambiguous cases** carry ``ambiguous: true`` for the agent to ask about: ``semver.interface_part_touched`` when a
-parameter, an input binding, a bound input file or ``model.py`` of a part an interface names changed, with the bump
-of that change; ``semver.fit_material_changed`` for a material change on a part with a ``fit`` or ``contact``
-interface; ``semver.interface_fit_moved``; removing a part no interface names; a machine change; and a decision.
+parameter, an input binding, a bound input file or a file below the folder of a part an interface names (at an
+end, or among its ``fasteners``) changed, with the bump of that change; ``semver.fit_material_changed`` for a
+material change on a part with a ``fit`` or ``contact`` interface; ``semver.interface_fit_moved``; a role moved
+among an occurrence's placements; removing a part no interface names; a machine change; and a decision.
 Removing a part an interface names is a major, as v4 has it.
 
 **Not here.** ``capability.changed`` reads ``previous``'s build receipt, and no build is attached before M4.3, so
@@ -49,6 +58,8 @@ a ``semver.capability_not_assessed`` note, and ``save.no_change`` in its message
 from __future__ import annotations
 
 import json
+import re
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -67,8 +78,9 @@ from pydantic import TypeAdapter, ValidationError
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.entities import is_project_file
+from benchhand_core.project.entity_documents import HINTS
 from benchhand_core.project.manifest import ENTITIES_DIR, DerivedVersion
-from benchhand_core.project.placement import placements
+from benchhand_core.project.placement import Fit, Placements, placements
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.record.finding import error, info
 
@@ -82,6 +94,7 @@ __all__ = [
     "PREVIOUS_DAMAGED",
     "VERSION_CAP",
     "VERSION_ORDER",
+    "VERSION_TOO_LONG",
     "Baseline",
     "Suggestion",
     "chosen_bump",
@@ -92,13 +105,15 @@ __all__ = [
 
 NO_CHANGE = "save.no_change"
 VERSION_ORDER = "save.version_order"
+VERSION_TOO_LONG = "save.version_too_long"
 PREVIOUS_DAMAGED = "save.previous_damaged"
 MACHINE_CHANGED = "machine.changed"
 CAPABILITY_NOT_ASSESSED = "semver.capability_not_assessed"
 FIRST_VERSION = "0.1.0"
 PROJECT = "."
 VERSION_CAP = 256
-"""The longest version name read, in characters: a longer one is refused before any number in it is converted."""
+"""The longest version name read or suggested, in characters: a longer one is refused before any number in it is
+converted, and a ``previous`` whose bump would be longer is ``save.version_too_long``."""
 DOCUMENT_CAP_BYTES = 16 * 1024 * 1024
 """The largest entity document of ``previous`` read: four times a project file's 4 MiB cap."""
 NESTING_CAP = 256
@@ -115,6 +130,11 @@ _WAIVED = "waived"
 _FIT_KINDS = frozenset({"fit", "contact"})
 _EXCERPT = 64
 _PREFIX = f"{ENTITIES_DIR}/"
+_SAFE_INTEGER = 2**53
+"""RFC 8785 writes no integer of this magnitude or more, so a number written without a fraction past it is a
+float, as the writer held it."""
+_SHORT_INTEGER = 17
+"""The most characters of an integer converted with ``int``: a longer one is past ``_SAFE_INTEGER`` anyway."""
 
 
 @dataclass(frozen=True)
@@ -232,6 +252,7 @@ _REQUIREMENT_WAIVED = _Op("semver.requirement_changed", MAJOR)
 _NAMED_PART_REMOVED = _Op("semver.part_removed", MAJOR)
 _FIT_MATERIAL = _Op("semver.fit_material_changed", MINOR, ambiguous=True)
 _ROLE_CHANGED = _Op("semver.occurrence_changed", MINOR)
+_ROLE_MOVED = _Op("semver.occurrence_changed", MINOR, ambiguous=True)
 _FIT_MOVED = _Op("semver.interface_fit_moved", PATCH, ambiguous=True)
 _MACHINE = _Op(MACHINE_CHANGED, PATCH, ambiguous=True)
 _INPUT = _Op("semver.input_changed", MINOR)
@@ -248,7 +269,8 @@ _PART_FILES = frozenset({"parameter", "input"})
 _LAYOUT = frozenset({"occurrence", "subassembly", "kit_line", "part"})
 """The kinds an expanded assembly is built from: a change to one may move an occurrence or change its role."""
 _REGROUP = frozenset({"occurrence", "subassembly"})
-_PLACING = frozenset({"at", "rot", "parent"})
+_PLACING = frozenset({"at", "rot", "parent", "pn", "sub"})
+"""The fields of an occurrence or a subassembly whose change may move an instance or change the part at a pose."""
 
 
 @dataclass(frozen=True)
@@ -303,6 +325,13 @@ def suggest(
     _classify(reasons, derived, machines, previous, before)
     found = reasons.reasons()
     bump = max((reason.bump for reason in found), key=_RANK.__getitem__)
+    suggested = _bumped(previous.version, bump)
+    if len(suggested) > VERSION_CAP:
+        message = (
+            f"a {bump.value} bump of {_excerpt(previous.version)} would be {len(suggested):,} characters, past the "
+            f"{VERSION_CAP} a version name may have, so no version is suggested after it"
+        )
+        return error(VERSION_TOO_LONG, PROJECT, message, subject=_excerpt(previous.version))
     note = info(
         CAPABILITY_NOT_ASSESSED,
         PROJECT,
@@ -310,7 +339,7 @@ def suggest(
         "lacked isn't assessed, and capability.changed isn't applied",
         subject=previous.version,
     )
-    return Suggestion(previous.version, _bumped(previous.version, bump), bump, found, (note,))
+    return Suggestion(previous.version, suggested, bump, found, (note,))
 
 
 def version_order(version: str, previous: str | None) -> Finding | None:
@@ -372,11 +401,11 @@ def _read_baseline(previous: Baseline) -> dict[str, dict[str, Any]] | Finding:
         if not path.startswith(_PREFIX):
             continue
         document = _read_document(previous.documents[path])
-        if document is None:
+        if document is None or not _enveloped(path.removeprefix(_PREFIX), document):
             message = (
                 f"the entity document {_excerpt(path)} of {previous.version} isn't the RFC 8785 JSON object, of at "
-                f"most {DOCUMENT_CAP_BYTES:,} bytes nested at most {NESTING_CAP} deep, that a save writes, so no "
-                "version is suggested after it"
+                f"most {DOCUMENT_CAP_BYTES:,} bytes nested at most {NESTING_CAP} deep, with the schema and key of "
+                "its path, that a save writes, so no version is suggested after it"
             )
             return error(PREVIOUS_DAMAGED, PROJECT, message, subject=_excerpt(path))
         documents[path.removeprefix(_PREFIX)] = document
@@ -387,17 +416,41 @@ def _read_document(data: bytes) -> dict[str, Any] | None:
     if len(data) > DOCUMENT_CAP_BYTES:
         return None
     try:
-        document = json.loads(data)
+        document = _loads(data)
     except (ValueError, RecursionError):
         return None
     if not isinstance(document, dict) or not _shallow(document):
-        return None
-    if not isinstance(document.get("schema"), str) or not isinstance(document.get("key"), str):
         return None
     try:
         return document if canonical_json(document) == data else None
     except (ValueError, TypeError, RecursionError):
         return None
+
+
+def _loads(data: bytes) -> Any:
+    """The JSON value of an entity document's bytes, its numbers read as the writer held them: RFC 8785 writes a
+    float with no fraction digits as an integer, and never an integer past ``_SAFE_INTEGER``, so such a number is
+    that float. Read back, a document's value gives its own bytes again."""
+    return json.loads(data, parse_int=_integer)
+
+
+def _integer(text: str) -> int | float:
+    if len(text) <= _SHORT_INTEGER:
+        value = int(text)
+        if abs(value) < _SAFE_INTEGER:
+            return value
+    return float(text)
+
+
+def _enveloped(path: str, document: dict[str, Any]) -> bool:
+    """Whether ``document``, at ``path`` below ``entities/``, holds the key that path names and a schema of its
+    kind, ``benchhand.<kind>/<n>``, or for the hints ``PN/<process>``, ``benchhand.hints.<process>/<n>``."""
+    kind, _, rest = path.partition("/")
+    key, schema = document.get("key"), document.get("schema")
+    if not isinstance(key, str) or not isinstance(schema, str) or f"{key}.json" != rest:
+        return False
+    family = f"{HINTS}.{key.rsplit('/', 1)[-1]}" if kind == HINTS else kind
+    return re.fullmatch(rf"benchhand\.{re.escape(family)}/[1-9][0-9]*", schema) is not None
 
 
 def _shallow(document: dict[str, Any]) -> bool:
@@ -457,7 +510,7 @@ def _classify(
     before: dict[str, dict[str, Any]],
 ) -> None:
     after = {
-        path.removeprefix(_PREFIX): json.loads(data)
+        path.removeprefix(_PREFIX): _loads(data)
         for path, data in derived.documents.items()
         if path.startswith(_PREFIX)
     }
@@ -511,8 +564,9 @@ def _differs(before: Mapping[str, Any], after: Mapping[str, Any], name: str) -> 
 class _EntityDiff:
     """The entity side of the comparison: ``named`` are the PNs any interface names, ``fitted`` those a fit or
     contact interface names, ``touched`` the parts whose geometry inputs changed, ``layout`` whether a document
-    the expanded assembly is built from changed, ``placed`` whether an ``at``, ``rot`` or ``parent`` did, and
-    ``regrouped`` the occurrences and subassemblies whose ``parent`` changed, by kind."""
+    the expanded assembly is built from changed, ``placed`` whether an occurrence or a subassembly was added or
+    removed or a field of one that places an instance (``_PLACING``) changed, and ``regrouped`` the occurrences and
+    subassemblies whose ``parent`` changed, by kind."""
 
     reasons: _Reasons
     named: set[str]
@@ -530,6 +584,7 @@ class _EntityDiff:
         rule = _KINDS.get(kind, _UNKNOWN_KIND)
         self.layout = self.layout or kind in _LAYOUT
         if before is None or after is None:
+            self.placed = self.placed or kind in _REGROUP
             op = rule.added if before is None else rule.removed
             if kind == "part" and after is None and key in self.named:
                 op = _NAMED_PART_REMOVED
@@ -581,24 +636,51 @@ def _placements(
     before: Mapping[str, dict[str, Any]],
     after: Mapping[str, dict[str, Any]],
 ) -> None:
-    """The reasons of what the changed assembly moved: a minor for an occurrence whose instances take another
-    effective role or count, and ``semver.interface_fit_moved`` for an interface whose ends sit at another pose
-    relative to each other. When either side can't be expanded, a ``parent`` change takes its kind's minor and,
-    when a placement changed, every interface both sides hold is asked about."""
+    """The reasons of what the changed assembly moved, judged without matching one version's instances to the
+    other's. An occurrence whose instances take each role as often as before, at the same world poses, changed
+    nothing; one whose roles are counted otherwise is a minor, and one whose roles are mixed and whose poses or
+    roles moved among its placements a minor the agent confirms, as which placement ships may have changed. An
+    interface whose ends sit otherwise (:meth:`Fit.moved`) is ``semver.interface_fit_moved``. When either side
+    can't be expanded, a ``parent`` change takes its kind's minor and, when a placement changed, every interface
+    both sides hold is asked about; so is each interface whose fit is unknown on either side."""
     old, new = placements(before), placements(after)
+    shared = sorted(_interfaces(before) & _interfaces(after))
     if old is None or new is None:
         for kind, key in diff.regrouped:
             reasons.add(_KINDS[kind].changed, key)
         if diff.placed:
-            for key in sorted(_interfaces(before) & _interfaces(after)):
+            for key in shared:
                 reasons.add(_FIT_MOVED, key)
         return
-    for ident in sorted(old.roles.keys() & new.roles.keys()):
-        if old.roles[ident] != new.roles[ident]:
-            reasons.add(_ROLE_CHANGED, ident)
-    for key in sorted(old.fits.keys() & new.fits.keys()):
-        if old.fits[key] != new.fits[key]:
+    _roles(reasons, old, new)
+    for key in shared:
+        was, now = _fit(old, key), _fit(new, key)
+        moved = diff.placed if was is None or now is None else was.moved(now)
+        if moved:
             reasons.add(_FIT_MOVED, key)
+
+
+def _fit(placed: Placements, key: str) -> Fit | None:
+    return None if placed.fits is None else placed.fits.get(key)
+
+
+def _roles(reasons: _Reasons, old: Placements, new: Placements) -> None:
+    for ident in sorted(old.roles.keys() & new.roles.keys()):
+        was, now = old.roles[ident], new.roles[ident]
+        if was == now:
+            continue
+        counted = _role_counts(was)
+        if counted != _role_counts(now):
+            reasons.add(_ROLE_CHANGED, ident)
+        elif len(counted) > 1:
+            reasons.add(_ROLE_MOVED, ident)
+
+
+def _role_counts(placed: Counter[tuple[Any, str]]) -> Counter[str]:
+    counted: Counter[str] = Counter()
+    for (_, role), count in placed.items():
+        counted[role] += count
+    return counted
 
 
 def _interfaces(documents: Mapping[str, dict[str, Any]]) -> set[str]:
@@ -609,7 +691,8 @@ def _interface_parts(
     before: Mapping[str, dict[str, Any]], after: Mapping[str, dict[str, Any]], kinds: frozenset[str] | None
 ) -> set[str]:
     """The PNs an interface of ``kinds`` (any, when ``None``) names at an end, before or after the change: an
-    end's ``occ`` is a PN, or an occurrence of the part it places. A ``kind`` that isn't a string, which its schema
+    end's ``occ`` is a PN, or an occurrence of the part it places. Any interface also names, for the named-part
+    index (``kinds`` ``None``), the parts its ``fasteners`` place. A ``kind`` that isn't a string, which its schema
     finding reports, is no fit."""
     named: set[str] = set()
     for documents in (before, after):
@@ -620,15 +703,29 @@ def _interface_parts(
             if path.startswith("occurrence/")
         }
         for path, doc in documents.items():
+            if not path.startswith("interface/"):
+                continue
             kind = doc.get("kind")
-            if path.startswith("interface/") and (kinds is None or (isinstance(kind, str) and kind in kinds)):
-                named.update(_ends(doc, parts, placed))
+            if kinds is None:
+                named.update(_placing(_fasteners(doc), parts, placed))
+            if kinds is None or (isinstance(kind, str) and kind in kinds):
+                named.update(_placing(_ends(doc), parts, placed))
     return named
 
 
-def _ends(interface: dict[str, Any], parts: set[str], placed: Mapping[str, Any]) -> Iterable[str]:
+def _ends(interface: dict[str, Any]) -> Iterator[Any]:
     for end in (interface.get("a"), interface.get("b")):
-        occ = end.get("occ") if isinstance(end, dict) else None
+        yield end.get("occ") if isinstance(end, dict) else None
+
+
+def _fasteners(interface: dict[str, Any]) -> list[Any]:
+    fasteners = interface.get("fasteners")
+    return fasteners if isinstance(fasteners, list) else []
+
+
+def _placing(names: Iterable[Any], parts: set[str], placed: Mapping[str, Any]) -> Iterator[str]:
+    """The PN each of ``names`` is, or the PN of the occurrence it is."""
+    for occ in names:
         if not isinstance(occ, str):
             continue
         pn = occ if occ in parts else placed.get(occ)
@@ -659,9 +756,10 @@ def _inputs(
 
 
 def _part_file(path: str) -> str | None:
-    """The PN whose folder holds the file ``path`` directly, if any."""
+    """The PN whose folder holds the file ``path``, at any depth below it, as a part's ``model`` and ``step`` may
+    be (contract project/part, PartFilePath)."""
     parts = PurePosixPath(path).parts
-    return parts[1] if len(parts) == 3 and parts[0] == "parts" else None
+    return parts[1] if len(parts) >= 3 and parts[0] == "parts" else None
 
 
 def _file(reasons: _Reasons, touched: _Touched, path: str) -> None:

@@ -12,10 +12,13 @@ difference a patch with ``machine.changed``. An override below ``previous`` is `
 capability row reads a build receipt, which nothing attaches before M4.3, so each suggestion carries a
 ``semver.capability_not_assessed`` note in its place.
 
-A regroup is judged by what it moves: a ``parent`` change is a patch when the world pose and the effective role
-stay, a minor when the role or the instance count changes, and ``semver.interface_fit_moved`` when an interface's
-ends sit at another pose relative to each other. ``previous`` is read bounded, and a damaged one is
-``save.previous_damaged``."""
+A regroup is judged by what it moves, without matching one side's instances to the other's: a ``parent`` change is
+a patch when every occurrence's world poses and roles and every interface end's poses stay as they were, a minor
+when the count of a role changes, a minor the agent confirms when a role moves among an occurrence's placements,
+and ``semver.interface_fit_moved`` when an interface end's poses change, even when its relative poses don't.
+``previous`` is read bounded, its numbers as the writer held them and its envelopes against their paths, and a
+damaged one is ``save.previous_damaged``; one whose bump would pass the version cap is
+``save.version_too_long``."""
 
 from __future__ import annotations
 
@@ -34,6 +37,7 @@ from benchhand_contracts.models.store.manifest_schema import (
 )
 from benchhand_core.machines.resolve import ResolvedMachine, resolve
 from benchhand_core.machines.snapshot import snapshot_hashes
+from benchhand_core.project import placement
 from benchhand_core.project.manifest import (
     DerivedVersion,
     PreviousVersion,
@@ -964,3 +968,300 @@ def test_a_suggestion_notes_that_no_build_capability_was_assessed() -> None:
     assert [(note.code, note.severity.value, note.subject) for note in suggestion.notes] == [
         ("semver.capability_not_assessed", "info", "1.2.3")
     ]
+
+
+# Review round 2: when the suggester can't tell, it asks, and never suggests the smaller bump.
+
+
+def chain(*edits: Edit) -> Edit:
+    def edit(capture: dict[str, bytes]) -> None:
+        for each in edits:
+            each(capture)
+
+    return edit
+
+
+def move(source: str, target: str) -> Edit:
+    def edit(capture: dict[str, bytes]) -> None:
+        capture[target] = capture.pop(source)
+
+    return edit
+
+
+def test_removing_a_part_an_interface_fastens_with_is_a_major() -> None:
+    fastened = edited(
+        replace(
+            "interfaces.toml",
+            'b = { occ = "base-bushing", feature = "knurl" }\n',
+            'b = { occ = "base-bushing", feature = "knurl" }\nfasteners = ["clip"]\n',
+        )
+    )
+
+    suggestion = _suggest(
+        remove("parts/LMP-0011/part.toml"), baseline=_baseline(capture=fastened), capture=fastened
+    )
+
+    assert (suggestion.suggested, suggestion.bump, reasons(suggestion)) == (
+        "2.0.0",
+        ManifestBumpLevel.major,
+        [
+            major("semver.part_removed", "LMP-0011"),
+            minor("semver.interface_part_touched", "LMP-0011", ambiguous=True),
+            minor("semver.parameter_removed", "LMP-0011/width"),
+            patch("semver.drawing_changed", "LMP-0011/drawing"),
+            patch("semver.load_case_changed", "LMP-0011/clip"),
+        ],
+    )
+
+
+STATIONS = """
+[subassembly.station_sub]
+title = "Station"
+
+[occurrence.station-clip]
+pn = "LMP-0011"
+parent = "station_sub"
+
+[occurrence.station-pin]
+pn = "LMP-0012"
+parent = "station_sub"
+
+[subassembly.far_sub]
+title = "Far frame"
+
+[occurrence.far]
+sub = "far_sub"
+at = [20, 0, 0]
+
+[occurrence.st-1]
+sub = "station_sub"
+
+[occurrence.st-2]
+sub = "station_sub"
+at = [10, 0, 0]
+
+[occurrence.st-3]
+sub = "station_sub"
+at = [20, 0, 0]
+
+[occurrence.st-4]
+sub = "station_sub"
+at = [40, 0, 0]
+"""
+"""A station of a clip and its pin, placed at x = 0, 10, 20 and 40, and a frame placed 20 mm along x."""
+STATION_FIT = '\n[IF-007]\nkind = "fit"\na = { occ = "station-clip", feature = "slot" }\nb = { occ = "station-pin", feature = "shank" }\n'
+STATIONED = edited(append("assembly.toml", STATIONS), append("interfaces.toml", STATION_FIT))
+
+
+def test_a_regroup_that_keeps_a_repeated_fits_relative_poses_but_moves_an_end_asks_about_the_fit() -> None:
+    """The clips at x = {0, 10, 20, 40} move to {0, 20, 30, 40}: every clip-to-pin offset occurs as often as
+    before, so only the ends' world poses tell the fit apart."""
+    into_far = replace(
+        "assembly.toml",
+        '[occurrence.st-2]\nsub = "station_sub"\n',
+        '[occurrence.st-2]\nsub = "station_sub"\nparent = "far_sub"\n',
+    )
+
+    suggestion = _suggest(into_far, baseline=_baseline(capture=STATIONED), capture=STATIONED)
+
+    assert (suggestion.suggested, reasons(suggestion)) == (
+        "1.2.4",
+        [
+            patch("semver.interface_fit_moved", "IF-007", ambiguous=True),
+            patch("semver.occurrence_changed", "st-2"),
+        ],
+    )
+
+
+PAIRED = """
+[subassembly.ctx_sub]
+title = "Context"
+role = "context"
+
+[subassembly.ship_sub]
+title = "Shipped"
+
+[subassembly.pins_sub]
+title = "Pin"
+
+[occurrence.pins-pin]
+pn = "LMP-0012"
+parent = "pins_sub"
+
+[occurrence.left]
+sub = "pins_sub"
+parent = "ctx_sub"
+
+[occurrence.right]
+sub = "pins_sub"
+parent = "ship_sub"
+at = [0, 50, 0]
+"""
+"""A pin placed twice, its left instance in a ``context`` frame and its right one in a shipped frame."""
+
+
+def test_a_regroup_that_swaps_which_placement_ships_is_a_minor_the_agent_confirms() -> None:
+    capture = edited(append("assembly.toml", PAIRED))
+    swap = chain(
+        replace(
+            "assembly.toml", 'sub = "pins_sub"\nparent = "ctx_sub"', 'sub = "pins_sub"\nparent = "ship_sub"'
+        ),
+        replace(
+            "assembly.toml",
+            'sub = "pins_sub"\nparent = "ship_sub"\nat',
+            'sub = "pins_sub"\nparent = "ctx_sub"\nat',
+        ),
+    )
+
+    suggestion = _suggest(swap, baseline=_baseline(capture=capture), capture=capture)
+
+    assert (suggestion.suggested, suggestion.bump, reasons(suggestion)) == (
+        "1.3.0",
+        ManifestBumpLevel.minor,
+        [
+            minor("semver.occurrence_changed", "pins-pin", ambiguous=True),
+            patch("semver.occurrence_changed", "left"),
+            patch("semver.occurrence_changed", "right"),
+        ],
+    )
+
+
+def test_fits_past_the_placement_budget_are_each_asked_about(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(placement, "ENDPOINT_BUDGET", 1)
+    same_pose = replace(
+        "assembly.toml", BUSHING, BUSHING.replace("base_sub", "shift_sub") + "at = [-10, 0, 0]\n"
+    )
+
+    suggestion = _suggest(same_pose, baseline=FRAMED_BASELINE, capture=FRAMED)
+
+    assert (suggestion.suggested, reasons(suggestion)) == (
+        "1.2.4",
+        [
+            *(
+                patch("semver.interface_fit_moved", key, ambiguous=True)
+                for key in ("IF-001", "IF-003", "IF-005", "IF-006")
+            ),
+            patch("semver.occurrence_changed", "base-bushing"),
+        ],
+    )
+
+
+NESTED_MODEL = edited(
+    replace("parts/LMP-0001/part.toml", 'model = "model.py"', 'model = "src/model.py"'),
+    move("parts/LMP-0001/model.py", "parts/LMP-0001/src/model.py"),
+)
+NESTED_STEP = edited(
+    replace("parts/LMP-0008/part.toml", 'model = "model.py"', 'step = "cad/bushing.step"'),
+    remove("parts/LMP-0008/model.py"),
+    append("parts/LMP-0008/cad/bushing.step", "ISO-10303-21;\n"),
+)
+NESTED_INPUT = edited(
+    replace(
+        "benchhand.toml", "[build.inputs]\n", '[build.inputs]\nseat_step = "parts/LMP-0001/cad/seat.step"\n'
+    ),
+    append("parts/LMP-0001/cad/seat.step", "ISO-10303-21;\n"),
+)
+
+
+@pytest.mark.parametrize(
+    ("capture", "path", "expected"),
+    [
+        (
+            NESTED_MODEL,
+            "parts/LMP-0001/src/model.py",
+            [
+                minor("semver.interface_part_touched", "LMP-0001", ambiguous=True),
+                minor("semver.model_changed", "LMP-0001"),
+            ],
+        ),
+        (
+            NESTED_STEP,
+            "parts/LMP-0008/cad/bushing.step",
+            [
+                minor("semver.interface_part_touched", "LMP-0008", ambiguous=True),
+                minor("semver.model_changed", "LMP-0008"),
+            ],
+        ),
+        (
+            NESTED_INPUT,
+            "parts/LMP-0001/cad/seat.step",
+            [
+                minor("semver.input_changed", "seat_step"),
+                minor("semver.interface_part_touched", "LMP-0001", ambiguous=True),
+                minor("semver.model_changed", "LMP-0001"),
+            ],
+        ),
+    ],
+    ids=["nested-model", "nested-step", "nested-input"],
+)
+def test_a_file_below_a_fitted_parts_folder_at_any_depth_is_its_model(
+    capture: dict[str, bytes], path: str, expected: list[dict[str, Any]]
+) -> None:
+    suggestion = _suggest(append(path, "ENDSEC;\n"), baseline=_baseline(capture=capture), capture=capture)
+
+    assert (suggestion.suggested, reasons(suggestion)) == ("1.3.0", expected)
+
+
+def test_a_float_rfc_8785_writes_without_a_fraction_reads_back_as_the_writer_held_it() -> None:
+    large = edited(replace("parts/LMP-0011/part.toml", "width = 6.0\n", "width = 6.0\nreach = 1e16\n"))
+
+    suggestion = _suggest(
+        replace("parts/LMP-0011/part.toml", "reach = 1e16", "reach = 2e16"),
+        baseline=_baseline(capture=large),
+        capture=large,
+    )
+
+    assert (suggestion.suggested, reasons(suggestion)) == (
+        "1.2.4",
+        [patch("semver.parameter_changed", "LMP-0011/reach")],
+    )
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b'{"key":"REQ-002","schema":"benchhand.requirement/1","text":"The arm shall reach."}',
+        b'{"key":"REQ-001","schema":"benchhand.part/1","text":"The arm shall reach."}',
+        b'{"key":"REQ-001","schema":"benchhand.requirement","text":"The arm shall reach."}',
+    ],
+    ids=["another-key", "another-kind", "no-schema-version"],
+)
+def test_an_entity_document_whose_envelope_isnt_its_paths_is_refused(data: bytes) -> None:
+    result = suggest(_derived(dict(LAMP)), MACHINES, _damaged(REQ, data))
+
+    assert isinstance(result, Finding)
+    assert (result.code, result.subject) == ("save.previous_damaged", REQ)
+
+
+NINES = "9" * 252
+
+
+@pytest.mark.parametrize(
+    ("previous", "edit"),
+    [
+        (f"1.2.{NINES}", replace("parts/LMP-0011/part.toml", "width = 6.0", "width = 6.5")),
+        (f"{NINES}.0.0", replace("interfaces.toml", "clearance_mm = 0.2", "clearance_mm = 0.3")),
+    ],
+    ids=["patch", "major"],
+)
+def test_a_previous_whose_bump_would_pass_the_version_cap_is_refused(previous: str, edit: Edit) -> None:
+    capture = dict(LAMP)
+    edit(capture)
+
+    result = suggest(_derived(capture), MACHINES, _baseline(previous))
+
+    assert isinstance(result, Finding)
+    assert (result.code, result.severity.value, result.subject, len(result.message) < 300) == (
+        "save.version_too_long",
+        "error",
+        previous[:64] + "…",
+        True,
+    )
+
+
+def test_a_previous_at_the_version_cap_whose_bump_stays_within_it_is_suggested() -> None:
+    suggestion = _suggest(
+        append("parts/LMP-0011/model.py", "DEPTH = 2.0\n"), baseline=_baseline(f"{NINES}.0.0")
+    )
+
+    assert (suggestion.suggested, suggestion.bump) == (f"{NINES}.1.0", ManifestBumpLevel.minor)
