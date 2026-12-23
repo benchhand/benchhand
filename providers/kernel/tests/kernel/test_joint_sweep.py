@@ -284,6 +284,32 @@ def test_a_fit_whose_region_holds_the_whole_post_still_bounds_the_fin_outside_it
     assert (subjects["j-001/low"]["status"], subjects["j-001/low"]["measured"]) == ("pass", 10.0)
 
 
+def test_a_fit_region_that_holds_the_fin_by_less_than_the_rounding_still_bounds_the_fin_between_samples(
+    make_world: Any,
+) -> None:
+    """The fin's region holds the whole fin, but reaches only 5e-7 mm past each of its X faces: within the rounding
+    of the kernel's bounds. The fin misses the post at the samples at 10 and 11 mm, and its overlap at 10.5 mm reaches
+    the region's face, so the bound keeps the band by the face and the halving finds that overlap on the boundary."""
+    world = make_world()
+    request = _fin_scene(world, False)
+    edge = 0.025 + 5e-7
+    request["fits"] = [
+        {
+            "id": "IF-004",
+            "kind": "fit",
+            "a": "fin",
+            "b": "post",
+            "a_region": {"min": [-edge, -1.5, -1.5], "max": [edge, 1.5, 1.5]},
+        }
+    ]
+
+    high = _sweep(world, request)["j-001/high"]
+
+    assert (high["status"], high["reason"]) == ("unknown", "sweep.fit_boundary")
+    assert high["boundary"][0]["pose"] == 10.453125
+    assert 10.45 < high["boundary"][-1]["pose"] < 10.55
+
+
 def test_a_side_shorter_than_the_rounding_of_a_step_is_still_bounded_and_a_touch_leaves_it_unknown(
     make_world: Any,
 ) -> None:
@@ -412,7 +438,9 @@ def test_an_overlap_that_reaches_a_fit_region_s_face_is_unknown_on_the_boundary_
 ) -> None:
     """The region of IF-001 ends at the carriage's own ends, x -10 and 10, or within the rounding of the kernel's
     bounds past them, so the sleeve the carriage and the rail overlap in reaches its face at every sample (design-v8.7
-    §2, as ``no_interference`` reads it). The high side's collision with the end stop is still a fail."""
+    §2, as ``no_interference`` reads it). The bound keeps that band, which touches the rail, so no interval of the pair
+    is certified either. The high side's collision with the end stop is still a fail, and none of its travel is
+    credited clear past the ambiguous nominal."""
     world = make_world()
     request = _fixture_request(world, "slider-sweep")
     edge = 10.0 + beyond
@@ -424,14 +452,13 @@ def test_an_overlap_that_reaches_a_fit_region_s_face_is_unknown_on_the_boundary_
     assert (low["status"], low["reason"]) == ("unknown", "sweep.fit_boundary")
     assert "measured" not in low
     assert low["boundary"][0] == {"pose": 0.0, "a": "carriage", "b": "rail", "interface": "IF-001"}
-    assert len(low["boundary"]) == low["samples"]
+    assert len(low["boundary"]) == min(low["samples"], 64)
     assert [each["pose"] for each in low["boundary"]] == sorted(each["pose"] for each in low["boundary"])
+    assert {(each["a"], each["b"]) for each in low["unbounded"]} == {("carriage", "rail")}
     high = subjects["j-001/high"]
-    assert (high["status"], high["collision"]["b"], high["collision"]["pose"]) == (
-        "fail",
-        "end-stop",
-        20 + FLOOR,
-    )
+    assert (high["status"], high["collision"]["b"]) == ("fail", "end-stop")
+    assert high["collision"]["pose"] > 20
+    assert high["measured"] == 0.0
 
 
 def test_a_fixed_joint_is_not_applicable_with_fixed_joint_and_has_no_side(make_world: Any) -> None:

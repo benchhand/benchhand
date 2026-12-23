@@ -23,11 +23,13 @@
   more than it.
 - **Fit regions.** A ``fit`` or ``contact`` interface whose regions all contain the joint's origin touches at every
   pose by design. Its regions leave the clearance bound as the sample rule allows and no further: a component the fit
-  doesn't explain reaches outside one of its regions, so it meets what is left of that region's occurrence once the
-  region is cut, in that occurrence's own frame. The fit's bound is each such remainder against the whole of the
-  other occurrence; a remainder with nothing left can't meet it. A pair is certified on an interval when one fit's
-  bound, or with no fit the plain one, clears it. A fit whose cut fails bounds nothing and isn't left out. At a
-  sample, a component is read against each region of a qualified fit as ``no_interference`` (M3.3b) reads it, by the
+  doesn't explain reaches outside one of its regions' strict interior, so it meets what is left of that region's
+  occurrence once only that interior is cut, in that occurrence's own frame: the region shrunk by ``CUT_INSET_MM``,
+  so the band a sample reads as its boundary stays in the bound. The fit's bound is each such remainder against the
+  whole of the other occurrence; a remainder with nothing left, which the part's own bounds confirm, can't meet it. A
+  pair is certified on an interval when one fit's bound, or with no fit the plain one, clears it. A fit whose cut
+  fails bounds nothing and isn't left out. At a sample, a component is read against each region of a qualified fit
+  as ``no_interference`` (M3.3b) reads it, by the
   shared rule of ``benchhand_contracts.fit_region``: inside it by more than the rounding of the kernel's bounds,
   outside it by more, or else on its boundary. A component inside every region of a fit is intended. One on the
   boundary of a fit's region, and outside none of them, is ambiguous: neither intended nor a collision. A component is
@@ -35,7 +37,7 @@
   reading stands: both boxes hold the component.
 - **Result of a side.** ``fail`` at the earliest sample the search reaches with an unintended overlap, naming the
   pair, with ``measured`` the travel from ``nominal`` up to which every interval, halved ones included, is certified
-  clear. ``pass`` when every interval is certified and no sample is ambiguous. Otherwise ``unknown``: with
+  clear, and no further than the first ambiguous sample. ``pass`` when every interval is certified and no sample is ambiguous. Otherwise ``unknown``: with
   ``sweep.fit_boundary`` when a sample is, else with ``sweep.clearance_unbounded`` when some interval has no bound. A
   side with any travel at all has its end sampled and bounded. A fixed joint is ``not_applicable``. Nothing is
   guessed: no interval is certified without a bound, and no overlap is dropped without a region.
@@ -64,6 +66,9 @@ FLOOR: Final = STEP / 64
 """The smallest step the halving reaches."""
 CLEAR_SLACK_MM: Final = 1e-6
 """What a distance must exceed the bound by: the rounding of OCCT's distance and of a pose."""
+CUT_INSET_MM: Final = 2 * fit_region.REGION_TOLERANCE_MM
+"""How far inside each face of a fit region its cut stops: the band a sample reads as the region's boundary, and as
+much again for the bounds of a component, which may reach that far past the component itself."""
 MAX_UNBOUNDED: Final = 64
 """The most uncertified intervals a result lists, and the most it halves before it stops looking for more."""
 COLLISION: Final = "sweep.collision"
@@ -372,6 +377,12 @@ class Outcome:
         if self.certified == start:
             self.certified = end
 
+    @property
+    def measured(self) -> float:
+        """The certified travel, stopped at the first sample on a fit region's boundary: an ambiguous pose is never
+        credited as clear."""
+        return min([self.certified, *(each.pose for each in self.boundaries)])
+
 
 @dataclass(frozen=True)
 class Run:
@@ -504,8 +515,19 @@ def _qualified(fits: Sequence[Fit], joint: Joint, scene: Scene) -> list[Fit]:
 
 
 def _remainder(scene: Scene, path: str, region: Region) -> Piece:
-    """What is left of the part of ``path`` once ``region`` is cut, in its own frame."""
-    return Piece(path, measure.cut_box(scene.part(path), region.low, region.high))
+    """What is left of the part of ``path`` once the strict interior of ``region`` is cut, in its own frame: the
+    region shrunk by ``CUT_INSET_MM`` on every side, so the band a sample reads as the region's boundary stays in the
+    remainder. Nothing is left only when the part's own bounds lie inside that interior; ``MeasureError`` when the
+    interior has no volume, OCCT's cut fails, or it leaves nothing of a part that reaches past the interior."""
+    low = tuple(each + CUT_INSET_MM for each in region.low)
+    high = tuple(each - CUT_INSET_MM for each in region.high)
+    part = scene.part(path)
+    left = measure.cut_box(part, low, high)
+    if left is None and fit_region.containment(fit_region.corners(*measure.bounds_of(part)), low, high) != (
+        fit_region.INSIDE
+    ):
+        raise measure.MeasureError("the cut left nothing of a part that reaches past the region's interior")
+    return Piece(path, left)
 
 
 def _pair(scene: Scene, moving: str, other: str, rate: float, named: tuple[Fit, ...]) -> Pair:
@@ -608,7 +630,7 @@ def _subject(side: Side, found: Outcome, left_out: list[dict[str, Any]]) -> dict
             **record,
             "status": "fail",
             "reason": COLLISION,
-            "measured": found.certified,
+            "measured": found.measured,
             "collision": collided,
         }
     gaps = sorted(found.gaps, key=lambda each: (each.start, each.moving, each.other))
