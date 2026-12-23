@@ -7,7 +7,8 @@
 The document of a scene is ``outDir/cad/<project>.FCStd``, a destination by rule. The hook has the jobs write and
 read a staged file of its own beside it, which ``STAGED_KEY`` of the jobs' input names, and publishes it there. A
 part's App::Part is labelled ``<PN> <title>``, and each solid of its STEP ``<PN> solid``, or ``<PN> solid <n>`` when
-the STEP holds more than one. This module imports nothing of FreeCAD and nothing of the provider's runtime, so a
+the STEP holds more than one. The one Assembly is labelled ``Assembly``, a subassembly's ``<id> <title>``, and an
+occurrence's App::Link its id. ``Meta`` holds the version's name and commit and the status DRAFT. This module imports nothing of FreeCAD and nothing of the provider's runtime, so a
 job imports it under ``freecadcmd``.
 """
 
@@ -39,8 +40,28 @@ def staged_path(input_: dict[str, Any]) -> Path:
     return Path(input_[STAGED_KEY])
 
 
+ASSEMBLY_LABEL = "Assembly"
+ASSEMBLY_TYPE = "Assembly::AssemblyObject"
+META_VERSION = "benchhand.version"
+META_COMMIT = "benchhand.version_commit"
+META_STATUS = "benchhand.status"
+STATUS = "DRAFT"
+CREATED_BY = "benchhand"
+COMMENT = "DRAFT, NOT APPROVED"
+"""The comment of a document that no release has approved: the disclaimer, not a claim of approval (C-59)."""
+MATERIAL_NAME_PROPERTY = "MaterialName"
+MATERIAL_DENSITY_PROPERTY = "MaterialDensity"
+"""The properties of a solid that hold its material. FreeCAD's ``ShapeMaterial`` stores only the uuid of a card of
+a material library, so a material that no library holds reads back as ``Default``; these two keep the record's own."""
+DENSITY_UNIT = "g/cm^3"
+
+
 def part_label(pn: str, title: str) -> str:
     return f"{pn} {title}"
+
+
+def subassembly_label(sub_id: str, title: str) -> str:
+    return f"{sub_id} {title}"
 
 
 def solid_labels(pn: str, count: int) -> list[str]:

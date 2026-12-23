@@ -54,9 +54,9 @@ scalar CadAppEntityId extends string;
 @pattern("^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$")
 scalar CadAppInstancePath extends string;
 
-/** An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit */
+/** An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit, and so does a subassembly's id (64), a space and its title (200), which is 265 */
 @minLength(1)
-@maxLength(256)
+@maxLength(265)
 scalar CadAppObjectLabel extends string;
 
 /** A FreeCAD type id, such as App::Part */
@@ -168,10 +168,63 @@ model CadAppDocumentExportInput {
   joints: CadAppDocumentJoint[];
 }
 
-/** The properties of a read-back object that the readback reports */
+/** A 4×4 row-major matrix, in mm, as an `ExportTreeLeaf`'s placement is */
+@minItems(16)
+@maxItems(16)
+model CadAppMatrix4 is float64[];
+
+/**
+ * The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are
+ * the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an
+ * Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement` and its `ShapeType`, and the
+ * solid of a part with a material has `Material`.
+ */
 model CadAppDocumentProperties {
   /** Whether the object is shown */
   Visibility: boolean;
+
+  /** An App::Link's linked object: its Label */
+  LinkedObject?: CadAppObjectLabel;
+
+  /** The Placement of an App::Link, an Assembly, an App::Part or a Part::Feature, as a matrix in its parent's frame: the document's own, so a shifted Assembly, or a solid moved inside its App::Part, reads as shifted */
+  Placement?: CadAppMatrix4;
+
+  /** A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape */
+  ShapeType?:
+    | "Null"
+    | "Compound"
+    | "CompSolid"
+    | "Solid"
+    | "Shell"
+    | "Face"
+    | "Wire"
+    | "Edge"
+    | "Vertex";
+
+  /** A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own */
+  Material?: CadAppDocumentMaterial;
+}
+
+/**
+ * What the document says of itself, as the readback reads it: the version name and commit of `Meta`'s
+ * `benchhand.version` and `benchhand.version_commit`, `benchhand.status` (DRAFT), the document's `CreatedBy` and its
+ * `Comment`. The values are as read, so a document whose stamp was changed reads as it is.
+ */
+model CadAppDocumentMeta {
+  @maxLength(64)
+  version: string;
+
+  @maxLength(64)
+  versionCommit: string;
+
+  @maxLength(64)
+  status: string;
+
+  @maxLength(64)
+  createdBy: string;
+
+  @maxLength(256)
+  comment: string;
 }
 
 /** One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties */
@@ -184,7 +237,7 @@ model CadAppDocumentObject {
 
 /**
  * What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job
- * read it back from the saved file. FreeCAD's own origin features of an App::Part, which it makes with the part,
+ * read it back from the saved file. FreeCAD's own origin features of an App::Part or an Assembly, which it makes with the object,
  * are left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role
  * `document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the
  * provider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.
@@ -192,6 +245,9 @@ model CadAppDocumentObject {
 model CadAppDocumentExportOutput {
   /** The document's Label */
   label: CadAppProjectName;
+
+  /** What the document says of itself. The FreeCAD provider always reads it back; it is optional so that a result of 2.2.0, which had none, still validates, and the core's expected tree always has it, so a result without it doesn't match */
+  meta?: CadAppDocumentMeta;
 
   @maxItems(100000)
   objects: CadAppDocumentObject[];
@@ -249,12 +305,27 @@ model CadAppDocumentExportOutput {
 @@example(CadAppDocumentProperties, #{ Visibility: false });
 
 @@example(
+  CadAppDocumentMeta,
+  #{
+    version: "0.1.0",
+    versionCommit: "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+    status: "DRAFT",
+    createdBy: "benchhand",
+    comment: "DRAFT, NOT APPROVED",
+  }
+);
+
+@@example(
   CadAppDocumentObject,
   #{
     label: "LMP-0004 solid",
     typeId: "Part::Feature",
     parent: "LMP-0004 Lamp head",
-    properties: #{ Visibility: true },
+    properties: #{
+      Visibility: true,
+      Placement: #[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      ShapeType: "Solid",
+    },
   }
 );
 
@@ -293,18 +364,52 @@ model CadAppDocumentExportOutput {
   CadAppDocumentExportOutput,
   #{
     label: "lamp-fdm",
+    meta: #{
+      version: "0.1.0",
+      versionCommit: "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+      status: "DRAFT",
+      createdBy: "benchhand",
+      comment: "DRAFT, NOT APPROVED",
+    },
     objects: #[
+      #{
+        label: "Assembly",
+        typeId: "Assembly::AssemblyObject",
+        parent: null,
+        properties: #{
+          Visibility: true,
+          Placement: #[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        },
+      },
       #{
         label: "LMP-0001 Base plate and pivot boss",
         typeId: "App::Part",
         parent: null,
-        properties: #{ Visibility: false },
+        properties: #{
+          Visibility: false,
+          Placement: #[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        },
       },
       #{
         label: "LMP-0001 solid",
         typeId: "Part::Feature",
         parent: "LMP-0001 Base plate and pivot boss",
-        properties: #{ Visibility: true },
+        properties: #{
+          Visibility: true,
+          Placement: #[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+          ShapeType: "Solid",
+          Material: #{ name: "PETG", density_g_cm3: 1.27 },
+        },
+      },
+      #{
+        label: "base",
+        typeId: "App::Link",
+        parent: "Assembly",
+        properties: #{
+          Visibility: true,
+          LinkedObject: "LMP-0001 Base plate and pivot boss",
+          Placement: #[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        },
       }
     ],
   }

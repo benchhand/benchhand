@@ -45,6 +45,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.3.0",
+      note: """
+        `provider/protocol.schema.json` 2.3.0 completes `cad-app/document-export`'s read-back tree (design-v8.7 §22, O26; M4.18a, bead `bhn-hdcaj.27`). `CadAppDocumentExportOutput` gains `meta`, a `CadAppDocumentMeta` of the document's version name and commit, its status, `CreatedBy` and `Comment`, as the readback reads them. The FreeCAD provider always reports it, and the core's expected tree has it, so a result without it doesn't match; it is optional so that a 2.2.0 result still validates. `CadAppDocumentProperties` gains the kinds' own properties, each omitted from any other kind: an App::Link's `LinkedObject`; the `Placement`, a 4×4 row-major `CadAppMatrix4` in the parent's frame, of an App::Link, an Assembly, an App::Part and a Part::Feature, so a solid moved inside its App::Part reads as moved; a Part::Feature's `ShapeType`, `Null` for one that holds no shape; and a solid's `Material`. `CadAppObjectLabel`'s maximum is 265 characters, the length of a 64-character subassembly id, a space and a 200-character title. Migration note: none: a request or result that 2.2.0 accepted still validates.
+        """,
+    },
+    #{
       version: "2.2.0",
       note: """
         `provider/protocol.schema.json` 2.2.0 adds the `draw_sheet` operation of `kernel/inspect`, which kernel-build123d serves (design-v8.7 §10 Part sheets; M4.11, bead `bhn-hdcaj.11`). `KernelDrawSheetInput` names the part's `pn`, its `step` and a `features` file, each a `KernelFileRef` with its sha256, the part's `[drawing]` table (`project/drawing`'s `ProjectPartDrawing`), `benchhand.toml`'s `[drawing]` defaults (`ProjectProductDrawing`) and the `title_block` fields the version and the part give: `title`, `material`, an optional `finish`, the `revision` (the version name) and the `date`. `KernelDrawSheetOutput` carries its `kernel` and `values`, `KernelDrawSheetValues`: a drawn sheet's `sheet`, the painted list (`drawing/sheet`'s `DrawingSheet`), and `annotations`, the annotation model (`drawing/annotations`' `DrawingAnnotations`), or `KernelSheetRefused`, 1 to 1,000 `SheetFinding`s and no sheet. `KernelQueryInvalidOutput`'s `operation` gains `draw_sheet`, for an input file the provider can't use. kernel-cadquery answers the operation `unknown`. A new operation is a minor change. Migration note: none, because the operation is new.
@@ -133,7 +139,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.2.0")
+@extension("x-version", "2.3.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

@@ -351,7 +351,7 @@ export type CadAppEntityId = string;
  */
 export type CadAppInstancePath = string;
 /**
- * An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit
+ * An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit, and so does a subassembly's id (64), a space and its title (200), which is 265
  */
 export type CadAppObjectLabel = string;
 /**
@@ -383,6 +383,54 @@ export type CadAppDocumentOccurrence = {
 export type CadAppDocumentOccurrence1 = {
   [k: string]: unknown;
 };
+/**
+ * A 4×4 row-major matrix, in mm, as an `ExportTreeLeaf`'s placement is
+ *
+ * @minItems 16
+ * @maxItems 16
+ */
+export type CadAppMatrix4 = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number
+];
+/**
+ * The Placement of an App::Link, an Assembly, an App::Part or a Part::Feature, as a matrix in its parent's frame: the document's own, so a shifted Assembly, or a solid moved inside its App::Part, reads as shifted
+ *
+ * @minItems 16
+ * @maxItems 16
+ */
+export type CadAppMatrix41 = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number
+];
 /**
  * A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
  */
@@ -3006,13 +3054,45 @@ export interface CadAppDocumentExportInput {
   joints: CadAppDocumentJoint[];
 }
 /**
- * The properties of a read-back object that the readback reports
+ * The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are
+ * the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an
+ * Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement` and its `ShapeType`, and the
+ * solid of a part with a material has `Material`.
  */
 export interface CadAppDocumentProperties {
   /**
    * Whether the object is shown
    */
   Visibility: boolean;
+  /**
+   * An App::Link's linked object: its Label
+   */
+  LinkedObject?: string;
+  Placement?: CadAppMatrix41;
+  /**
+   * A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape
+   */
+  ShapeType?: "Null" | "Compound" | "CompSolid" | "Solid" | "Shell" | "Face" | "Wire" | "Edge" | "Vertex";
+  Material?: CadAppDocumentMaterial2;
+}
+/**
+ * A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own
+ */
+export interface CadAppDocumentMaterial2 {
+  name: KernelLabel;
+  density_g_cm3: number;
+}
+/**
+ * What the document says of itself, as the readback reads it: the version name and commit of `Meta`'s
+ * `benchhand.version` and `benchhand.version_commit`, `benchhand.status` (DRAFT), the document's `CreatedBy` and its
+ * `Comment`. The values are as read, so a document whose stamp was changed reads as it is.
+ */
+export interface CadAppDocumentMeta {
+  version: string;
+  versionCommit: string;
+  status: string;
+  createdBy: string;
+  comment: string;
 }
 /**
  * One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties
@@ -3025,7 +3105,7 @@ export interface CadAppDocumentObject {
 }
 /**
  * What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job
- * read it back from the saved file. FreeCAD's own origin features of an App::Part, which it makes with the part,
+ * read it back from the saved file. FreeCAD's own origin features of an App::Part or an Assembly, which it makes with the object,
  * are left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role
  * `document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the
  * provider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.
@@ -3035,10 +3115,21 @@ export interface CadAppDocumentExportOutput {
    * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
    */
   label: string;
+  meta?: CadAppDocumentMeta1;
   /**
    * @maxItems 100000
    */
   objects: CadAppDocumentObject[];
+}
+/**
+ * What the document says of itself. The FreeCAD provider always reads it back; it is optional so that a result of 2.2.0, which had none, still validates, and the core's expected tree always has it, so a result without it doesn't match
+ */
+export interface CadAppDocumentMeta1 {
+  version: string;
+  versionCommit: string;
+  status: string;
+  createdBy: string;
+  comment: string;
 }
 /**
  * What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The

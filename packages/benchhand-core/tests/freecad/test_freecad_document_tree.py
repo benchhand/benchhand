@@ -1,0 +1,411 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The tree that the document of a scene is expected to read back as (design-v8.7 §22, M4.18a)."""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from typing import Any
+
+import pytest
+from benchhand_contracts.models.project.assembly_schema import AssemblyFile
+from benchhand_contracts.models.project.part_schema import PartFile
+from benchhand_contracts.models.provider.protocol_schema import (
+    CadAppDocumentExportInput,
+    CadAppDocumentExportOutput,
+)
+from benchhand_core.freecad.document_tree import DocumentTreeError, expected_document_tree
+from benchhand_core.kernel.scene import Built, build_scene
+
+COMMIT = "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+SOLIDS = {"LMP-0001": 1, "LMP-0004": 1}
+"""Each part's measured solid count (``PartBuildMetrics.solids``): one."""
+
+
+def occurrence(id_: str, **fields: Any) -> dict[str, Any]:
+    return {"id": id_, "at": [0, 0, 0], "rot": {"axis": [0, 0, 1], "deg": 0}, "role": "product"} | fields
+
+
+def scene(**fields: Any) -> CadAppDocumentExportInput:
+    body: dict[str, Any] = {
+        "project": "lamp-fdm",
+        "version": {"name": "0.1.0", "commit": COMMIT},
+        "parts": [
+            {
+                "pn": "LMP-0001",
+                "title": "Base plate and pivot boss",
+                "supply": "make",
+                "material": {"name": "PETG", "density_g_cm3": 1.27},
+                "step": "/work/LMP-0001.step",
+            },
+            {"pn": "LMP-0004", "title": "Lamp head", "supply": "buy", "step": "/work/LMP-0004.step"},
+        ],
+        "subassemblies": [
+            {"id": "arm_sub", "title": "Arm"},
+            {"id": "elbow_sub", "title": "Elbow", "parent": "arm_sub"},
+            {"id": "rail_sub", "title": "Rail", "parent": "arm_sub"},
+        ],
+        "occurrences": [
+            occurrence("base", pn="LMP-0001"),
+            occurrence("arm", sub="arm_sub", at=[160, -11.005, 40], rot={"axis": [1, 0, 0], "deg": 90}),
+            occurrence("head", pn="LMP-0004", parent="arm_sub"),
+            occurrence("elbow", sub="elbow_sub", parent="arm_sub"),
+            occurrence("cap", pn="LMP-0004", parent="elbow_sub"),
+            occurrence("rail", pn="LMP-0001", parent="rail_sub", at=[0, 5, 0]),
+        ],
+        "joints": [],
+    }
+    return CadAppDocumentExportInput.model_validate(body | fields)
+
+
+def rows() -> list[tuple[str, str, str | None]]:
+    tree = expected_document_tree(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    return [(each["label"], each["typeId"], each["parent"]) for each in tree["objects"]]
+
+
+def test_the_tree_holds_the_assembly_the_parts_the_subassemblies_and_a_link_per_occurrence() -> None:
+    assert rows() == [
+        ("Assembly", "Assembly::AssemblyObject", None),
+        ("LMP-0001 Base plate and pivot boss", "App::Part", None),
+        ("LMP-0001 solid", "Part::Feature", "LMP-0001 Base plate and pivot boss"),
+        ("LMP-0004 Lamp head", "App::Part", None),
+        ("LMP-0004 solid", "Part::Feature", "LMP-0004 Lamp head"),
+        ("arm", "App::Link", "Assembly"),
+        ("arm_sub Arm", "Assembly::AssemblyObject", None),
+        ("base", "App::Link", "Assembly"),
+        ("cap", "App::Link", "elbow_sub Elbow"),
+        ("elbow", "App::Link", "arm_sub Arm"),
+        ("elbow_sub Elbow", "Assembly::AssemblyObject", None),
+        ("head", "App::Link", "arm_sub Arm"),
+        ("rail", "App::Link", "rail_sub Rail"),
+        ("rail_sub Rail", "Assembly::AssemblyObject", "arm_sub Arm"),
+    ]
+
+
+def test_a_subassembly_that_an_occurrence_places_is_a_hidden_definition_and_one_that_none_places_is_shown() -> (
+    None
+):
+    tree = expected_document_tree(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    shown = {
+        each["label"]: each["properties"]["Visibility"]
+        for each in tree["objects"]
+        if each["typeId"] == "Assembly::AssemblyObject"
+    }
+
+    assert shown == {
+        "Assembly": True,
+        "arm_sub Arm": False,
+        "elbow_sub Elbow": False,
+        "rail_sub Rail": True,
+    }
+
+
+def test_the_document_is_labelled_with_the_project_and_stamped_draft() -> None:
+    tree = expected_document_tree(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+    assert tree["label"] == "lamp-fdm"
+    assert tree["meta"] == {
+        "version": "0.1.0",
+        "versionCommit": COMMIT,
+        "status": "DRAFT",
+        "createdBy": "benchhand",
+        "comment": "DRAFT, NOT APPROVED",
+    }
+
+
+def test_a_link_names_the_app_part_of_its_part_or_the_assembly_of_its_subassembly() -> None:
+    tree = expected_document_tree(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    linked = {
+        each["label"]: each["properties"]["LinkedObject"]
+        for each in tree["objects"]
+        if each["typeId"] == "App::Link"
+    }
+
+    assert linked == {
+        "arm": "arm_sub Arm",
+        "base": "LMP-0001 Base plate and pivot boss",
+        "cap": "LMP-0004 Lamp head",
+        "elbow": "elbow_sub Elbow",
+        "head": "LMP-0004 Lamp head",
+        "rail": "LMP-0001 Base plate and pivot boss",
+    }
+
+
+def test_a_link_sits_at_its_at_and_rot_as_a_row_major_matrix() -> None:
+    tree = expected_document_tree(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    placement = {
+        each["label"]: each["properties"]["Placement"]
+        for each in tree["objects"]
+        if each["typeId"] == "App::Link"
+    }
+
+    assert placement["base"] == IDENTITY
+    assert placement["arm"] == pytest.approx(
+        [1, 0, 0, 160, 0, 0, -1, -11.005, 0, 1, 0, 40, 0, 0, 0, 1], abs=1e-12
+    )
+
+
+def test_a_rotation_about_an_axis_that_is_not_a_unit_vector_turns_by_the_same_angle() -> None:
+    body = scene().model_dump(mode="json", by_alias=True, exclude_unset=True)
+    body["occurrences"][0]["rot"] = {"axis": [0, 0, 5], "deg": 90}
+    tree = expected_document_tree(CadAppDocumentExportInput.model_validate(body), SOLIDS)
+    base = next(
+        each
+        for each in tree.model_dump(mode="json", by_alias=True, exclude_unset=True)["objects"]
+        if each["label"] == "base"
+    )
+
+    assert base["properties"]["Placement"][:3] == pytest.approx([math.cos(math.pi / 2), -1, 0], abs=1e-12)
+
+
+def test_each_kind_has_only_its_own_properties() -> None:
+    tree = expected_document_tree(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    properties = {each["label"]: each["properties"] for each in tree["objects"]}
+
+    assert properties["LMP-0001 solid"] == {
+        "Visibility": True,
+        "Placement": IDENTITY,
+        "ShapeType": "Solid",
+        "Material": {"name": "PETG", "density_g_cm3": 1.27},
+    }
+    assert properties["LMP-0004 solid"] == {"Visibility": True, "Placement": IDENTITY, "ShapeType": "Solid"}
+    assert properties["LMP-0001 Base plate and pivot boss"] == {"Visibility": False, "Placement": IDENTITY}
+    assert properties["Assembly"] == {"Visibility": True, "Placement": IDENTITY}
+    assert set(properties["base"]) == {"Visibility", "LinkedObject", "Placement"}
+
+
+def matrix_product(outer: list[float], inner: list[float]) -> list[float]:
+    return [
+        sum(outer[4 * row + k] * inner[4 * k + col] for k in range(4)) for row in range(4) for col in range(4)
+    ]
+
+
+def read_instances(tree: CadAppDocumentExportOutput) -> dict[str, tuple[str, list[float]]]:
+    """The instances that a document of ``tree`` shows, by instance path: from the root's Assembly, a link puts its
+    target at its own placement (FreeCAD ignores the target's, as ``LinkTransform`` is false), and an Assembly in
+    another keeps the path and moves by its own placement."""
+    found = {each.label: each for each in tree.objects}
+    held: dict[str, list[Any]] = defaultdict(list)
+    for each in tree.objects:
+        if each.parent is not None:
+            held[each.parent].append(each)
+    instances: dict[str, tuple[str, list[float]]] = {}
+    stack = [("Assembly", "", IDENTITY)]
+    while stack:
+        holder, prefix, world = stack.pop()
+        for child in held[holder]:
+            properties = child.properties
+            if child.type_id == "App::Link":
+                target = found[properties.linked_object]
+                path = f"{prefix}/{child.label}" if prefix else child.label
+                moved = matrix_product(world, properties.placement)
+                if target.type_id == "App::Part":
+                    instances[path] = (target.label.split(" ")[0], moved)
+                else:
+                    stack.append((target.label, path, moved))
+            elif child.type_id == "Assembly::AssemblyObject":
+                stack.append((child.label, prefix, matrix_product(world, properties.placement)))
+    return instances
+
+
+def kernel_instances(body: CadAppDocumentExportInput) -> dict[str, tuple[str, list[float]]]:
+    """The same scene through M3.3a's ``build_scene``: its instance paths, parts and world placements."""
+    assembly = AssemblyFile.model_validate(
+        {
+            "subassembly": {
+                each.id: {"title": each.title} | ({"parent": each.parent} if each.parent else {})
+                for each in body.subassemblies
+            },
+            "occurrence": {
+                each.id: {"at": each.at, "rot": each.rot.model_dump()}
+                | ({"pn": each.pn} if each.pn else {"sub": each.sub})
+                | ({"parent": each.parent} if each.parent else {})
+                for each in body.occurrences
+            },
+        }
+    )
+    parts = {
+        each.pn: PartFile.model_validate({"title": each.title, "supply": "make", "process": "fdm"})
+        for each in body.parts
+    }
+    built = build_scene("lamp", assembly, parts)
+    assert isinstance(built, Built)
+    return {each.path: (each.pn, list(each.placement)) for each in built.instances}
+
+
+def assert_same_instances(body: CadAppDocumentExportInput) -> None:
+    shown = read_instances(expected_document_tree(body, {part.pn: 1 for part in body.parts}))
+    kernel = kernel_instances(body)
+
+    assert sorted(shown) == sorted(kernel)
+    for path, (pn, placement) in kernel.items():
+        assert shown[path][0] == pn
+        assert shown[path][1] == pytest.approx(placement, abs=1e-9)
+
+
+def test_the_instances_of_the_expected_tree_are_the_kernels_for_a_subassembly_placed_twice_and_one_nested() -> (
+    None
+):
+    assert_same_instances(scene())
+    assert sorted(read_instances(expected_document_tree(scene(), SOLIDS))) == [
+        "arm/elbow/cap",
+        "arm/head",
+        "arm/rail",
+        "base",
+    ]
+
+
+def test_a_subassembly_placed_twice_has_two_instances_and_none_at_its_definitions_origin() -> None:
+    body = scene(
+        subassemblies=[{"id": "arm_sub", "title": "Arm"}],
+        occurrences=[
+            occurrence("arm-l", sub="arm_sub", at=[100, 0, 0]),
+            occurrence("arm-r", sub="arm_sub", at=[-100, 0, 0], rot={"axis": [0, 0, 1], "deg": 180}),
+            occurrence("ring", pn="LMP-0001", parent="arm_sub", at=[10, 0, 0]),
+        ],
+    )
+
+    assert_same_instances(body)
+    assert sorted(read_instances(expected_document_tree(body, SOLIDS))) == ["arm-l/ring", "arm-r/ring"]
+
+
+def test_a_subassembly_defined_under_one_it_is_placed_in_is_a_chain_and_not_a_cycle() -> None:
+    """``a`` is defined under ``b``, placed at the top, and ``b`` is placed inside ``a``: M3.3a resolves
+    ``root → a → b``, because a subassembly that an occurrence places has no implicit place."""
+    body = scene(
+        subassemblies=[{"id": "a", "title": "A", "parent": "b"}, {"id": "b", "title": "B"}],
+        occurrences=[
+            occurrence("top-a", sub="a", at=[1, 0, 0]),
+            occurrence("in-a", sub="b", parent="a", at=[0, 2, 0]),
+            occurrence("pin", pn="LMP-0004", parent="b", at=[0, 0, 3]),
+        ],
+    )
+
+    assert_same_instances(body)
+    assert list(read_instances(expected_document_tree(body, SOLIDS))) == ["top-a/in-a/pin"]
+
+
+def test_an_unplaced_subassembly_in_a_placed_one_moves_with_each_instance_of_it() -> None:
+    body = scene(
+        subassemblies=[
+            {"id": "outer", "title": "Outer"},
+            {"id": "inner", "title": "Inner", "parent": "outer"},
+        ],
+        occurrences=[
+            occurrence("o1", sub="outer", at=[10, 0, 0]),
+            occurrence("o2", sub="outer", at=[20, 0, 0]),
+            occurrence("pin", pn="LMP-0004", parent="inner", at=[0, 1, 0]),
+        ],
+    )
+
+    assert_same_instances(body)
+    assert sorted(read_instances(expected_document_tree(body, SOLIDS))) == ["o1/pin", "o2/pin"]
+
+
+def test_a_part_of_several_solids_has_a_solid_numbered_for_each_and_each_holds_the_material() -> None:
+    tree = expected_document_tree(scene(), {"LMP-0001": 3, "LMP-0004": 1}).model_dump(
+        mode="json", by_alias=True, exclude_unset=True
+    )
+    solids = {
+        each["label"]: each["properties"] for each in tree["objects"] if each["typeId"] == "Part::Feature"
+    }
+
+    assert sorted(solids) == ["LMP-0001 solid 1", "LMP-0001 solid 2", "LMP-0001 solid 3", "LMP-0004 solid"]
+    assert [each.get("Material", {}).get("name") for label, each in sorted(solids.items())] == [
+        "PETG",
+        "PETG",
+        "PETG",
+        None,
+    ]
+    assert {each["parent"] for each in tree["objects"] if each["label"].startswith("LMP-0001 solid")} == {
+        "LMP-0001 Base plate and pivot boss"
+    }
+
+
+SHIFTED = [1.0, 0.0, 0.0, 20.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+"""A solid's pose in its STEP 20 mm along x, as a STEP that places a solid by a transform holds it."""
+
+
+def solid_placements(tree: CadAppDocumentExportOutput) -> dict[str, list[float] | None]:
+    return {each.label: each.properties.placement for each in tree.objects if each.type_id == "Part::Feature"}
+
+
+def test_each_solid_sits_at_its_pose_in_the_step_and_a_part_whose_poses_are_not_given_at_the_identity() -> (
+    None
+):
+    tree = expected_document_tree(scene(), {"LMP-0001": 2, "LMP-0004": 1}, {"LMP-0001": [IDENTITY, SHIFTED]})
+
+    assert solid_placements(tree) == {
+        "LMP-0001 solid 1": IDENTITY,
+        "LMP-0001 solid 2": SHIFTED,
+        "LMP-0004 solid": IDENTITY,
+    }
+
+
+@pytest.mark.parametrize(
+    ("poses", "mentions"),
+    [
+        ({"LMP-0001": [IDENTITY]}, "2 measured solids and 1 poses"),
+        ({"LMP-0001": [IDENTITY, IDENTITY, IDENTITY]}, "2 measured solids and 3 poses"),
+        ({"LMP-0001": [IDENTITY, IDENTITY[:12]]}, "4×4 matrix"),
+        ({"LMP-0001": [IDENTITY, [math.nan] * 16]}, "finite"),
+    ],
+)
+def test_poses_that_dont_number_the_solids_or_arent_matrices_give_no_tree(
+    poses: dict[str, list[list[float]]], mentions: str
+) -> None:
+    with pytest.raises(DocumentTreeError, match=mentions):
+        expected_document_tree(scene(), {"LMP-0001": 2, "LMP-0004": 1}, poses)
+
+
+@pytest.mark.parametrize("solids", [{"LMP-0001": 1}, {"LMP-0001": 1, "LMP-0004": 0}])
+def test_a_part_with_no_measured_solid_has_no_expected_tree(solids: dict[str, int]) -> None:
+    with pytest.raises(DocumentTreeError, match="LMP-0004"):
+        expected_document_tree(scene(), solids)
+
+
+def test_a_subassembly_label_of_265_characters_is_a_label_a_link_a_parent_and_a_target() -> None:
+    outer, inner = "o" * 64, "i" * 64
+    body = scene(
+        subassemblies=[
+            {"id": outer, "title": "T" * 200},
+            {"id": inner, "title": "U" * 200, "parent": outer},
+        ],
+        occurrences=[occurrence("hold", sub=outer), occurrence("pin", pn="LMP-0004", parent=inner)],
+    )
+
+    tree = expected_document_tree(body, SOLIDS)
+    dumped = CadAppDocumentExportOutput.model_validate(
+        tree.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    ).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    by_label = {each["label"]: each for each in dumped["objects"]}
+    outer_label, inner_label = f"{outer} {'T' * 200}", f"{inner} {'U' * 200}"
+
+    assert len(outer_label) == len(inner_label) == 265
+    assert by_label[inner_label]["parent"] == outer_label
+    assert by_label["pin"]["parent"] == inner_label
+    assert by_label["hold"]["properties"]["LinkedObject"] == outer_label
+
+
+@pytest.mark.parametrize(
+    ("change", "mentions"),
+    [
+        ({"occurrences": [occurrence("base", pn="NOT-0001")]}, "NOT-0001"),
+        ({"occurrences": [occurrence("base", sub="ghost_sub")]}, "ghost_sub"),
+        ({"occurrences": [occurrence("base", pn="LMP-0001", parent="ghost_sub")]}, "ghost_sub"),
+        ({"subassemblies": [{"id": "arm_sub", "title": "Arm", "parent": "ghost_sub"}]}, "ghost_sub"),
+        (
+            {"occurrences": [occurrence("base", pn="LMP-0001", rot={"axis": [0, 0, 0], "deg": 0})]},
+            "no axis",
+        ),
+    ],
+)
+def test_a_scene_that_refers_to_what_it_doesnt_list_or_turns_about_no_axis_has_no_tree(
+    change: dict[str, Any], mentions: str
+) -> None:
+    with pytest.raises(DocumentTreeError, match=mentions):
+        expected_document_tree(scene(**change), SOLIDS)
