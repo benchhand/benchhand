@@ -26,21 +26,32 @@ under the project's store lock, which its caller holds:
    moved.
 3. Complete: the slot stays where it is. A slot whose bytes differ from start means an editor wrote through a
    descriptor it opened before the write, and the reply names it as ``write.recovered``. Then the
-   ``tmp/write-<ulid>/`` folder is removed: a goal file still in it was never installed, and it goes before
-   ``plan.json``, so a kill between the two leaves a plan the next open finishes.
+   ``tmp/write-<ulid>/`` folder is removed: a goal file still in it was never installed. A write that installed its
+   goal removes the goal file before ``plan.json``, so a kill between the two leaves a plan the next open finishes;
+   one that didn't, a refusal, removes ``plan.json`` first, so no kill leaves a plan whose goal file is gone.
+
+``limit`` bounds every read of the write, the slot's check and the completion's included, and the plan records it,
+so the next open's recovery reads no further: a file past it is never start or goal, and a displaced one past it is
+linked back as any other mismatch.
 
 A system or file system without a no-replace rename installs the goal with ``link()``, which never replaces a name
 either. The goal's staged name is first moved to ``recovered/<plan-ulid>/kept-<ulid>/<path>``, so the installed file
-never has a name that benchhand removes, and the reply names it as ``write.goal_kept``.
+never has a name that benchhand removes, and the reply names it as ``write.goal_kept``. Once the goal is installed,
+by either, an ``installed`` marker is created in ``tmp/write-<ulid>/``, synced, before the reply. A link that fails
+gives the goal its staged name back first, so a staged goal always means that nothing was installed.
 
 :func:`recover_one_path_writes` runs on open, under the same lock, for each ``plan.json`` that a kill left. The
 caller never got a reply, so an incomplete edit is rolled back: a displaced file is linked back to its path and its
 slot keeps its name. A slot whose record names another path or start than its plan is ``write.record_invalid``, and
-nothing moves; a folder on the way to the path that is a link is ``write.path_outside``. Each folder the rollback
-relies on is synced before the plan goes. A plan whose install happened gets its caller's ``installed`` step, such
-as a decision's result: the install moves the goal's file out of ``tmp/write-<ulid>/``, so a goal file gone from
-there is the evidence, whatever bytes an editor saved at the path since. No step deletes a slot, a slot
-record or a kept goal [V7-1, FI-1]."""
+nothing moves; a folder on the way to the path that is a link is ``write.path_outside``. Whether the install
+happened is decided first, from what ``tmp/write-<ulid>/`` holds, never from the bytes at the path, which an editor
+may have saved, moved or removed since: the ``installed`` marker; else a staged goal, which says nothing was
+installed; else a kept goal of a link install, installed when the file has a name besides the kept one, as the link
+to the path gives it and a move of the path keeps; else the rename moved the goal to the path, since a refusal
+removes ``plan.json`` before the goal. Only a plan whose install didn't happen links a displaced file back to an
+empty path: one whose install happened leaves a path an editor emptied after it, by a move or a deletion, as it is,
+and gets its caller's ``installed`` step, such as a decision's result. Each folder the rollback relies on is synced
+before the plan goes. No step deletes a slot, a slot record or a kept goal [V7-1, FI-1]."""
 
 from __future__ import annotations
 
@@ -62,6 +73,7 @@ from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.slots import (
     PROJECT,
+    KeptGoal,
     Layout,
     Observed,
     PathOutsideError,
@@ -116,6 +128,7 @@ ABSENT = "absent"
 WRITE_PREFIX = "write-"
 PLAN_NAME = "plan.json"
 GOAL_NAME = "goal"
+INSTALLED_NAME = "installed"
 PLAN_FORMAT = "benchhand.plan/1"
 PLAN_SCHEMA = "https://benchhand.dev/contracts/store/one-path-plan.schema.json"
 _NEW_FILE_MODE = 0o644  # a file the write creates, narrowed by the umask (design-v8.7 §5, Write plans)
@@ -186,6 +199,7 @@ def write_one_path(folder: Path, write: OnePathWrite, layout: Layout = PROJECT) 
         goal=sha256_of(write.goal),
         op_id=write.op_id or new_ulid(),
         allocated=write.allocated,
+        limit=write.limit,
         reply=write.reply,
     )
     _write_plan(tmp, plan, write.goal, mode)
@@ -199,7 +213,7 @@ def write_one_path(folder: Path, write: OnePathWrite, layout: Layout = PROJECT) 
         return result
     if result.written and write.finish is not None and (refused := write.finish(plan_id)) is not None:
         return replace(result, written=False, findings=(refused,))  # the plan stays for the next open
-    _finish(tmp)
+    _finish(tmp, installed=result.written)
     return result
 
 
@@ -241,13 +255,13 @@ def _apply(
         if displaced is None:  # an editor removed or moved the file since the classification
             return OnePathResult(False, (conflict(plan.path, ()),)), True
         slots = (displaced,)
-    if slots and not _checked_equal(slots[0]):
+    if slots and not _checked_equal(slots[0], plan.limit):
         return OnePathResult(False, (conflict(plan.path, slots),)), True
     installed = _install(folder, ref, goal, plan.path, slots)
     if isinstance(installed, Finding):
         return OnePathResult(False, (installed,)), True
     fault_point("installed")
-    return OnePathResult(True, (*installed, *_recovered(slots))), True
+    return OnePathResult(True, (*installed, *_recovered(slots, limit=plan.limit))), True
 
 
 def _displace(
@@ -277,8 +291,8 @@ def _displaced_other(slot: Slot) -> tuple[OnePathResult, bool]:
     return OnePathResult(False, (conflict(path, ()),)), True
 
 
-def _checked_equal(slot: Slot) -> bool:
-    checked = check(slot)
+def _checked_equal(slot: Slot, limit: int | None) -> bool:
+    checked = check(slot, limit)
     return checked is not None and checked.equals_start
 
 
@@ -288,14 +302,15 @@ def _install(
     """Move the goal's file to ``path`` by the no-replace rename, or by :func:`_link_install` where there is none,
     into the path's folder as a descriptor holds it, each folder above opened, and made, with no link followed.
     ``write.conflict`` when an editor created the name meanwhile, which keeps it, and ``write.cross_device`` when the
-    path is on another file system than ``.benchhand/tmp/``. Returns the refusal, or the install's findings."""
+    path is on another file system than ``.benchhand/tmp/``. Returns the refusal, or the install's findings, once the
+    ``installed`` marker is created, synced."""
     parts = PurePosixPath(path).parts
     with contained(folder, parts[:-1], path, create=True) as target_fd:
         assert target_fd is not None  # each missing folder was made
         source_fd = os.open(goal.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
-            if not rename_new_at(source_fd, goal.name, target_fd, parts[-1]):
-                return _link_install(folder, ref, goal, path, target_fd)
+            renamed = rename_new_at(source_fd, goal.name, target_fd, parts[-1])
+            found = [] if renamed else _link_install(folder, ref, goal, path, target_fd)
         except FileExistsError:
             return conflict(path, slots)
         except OSError as failed:
@@ -304,16 +319,27 @@ def _install(
             return _undo_displacement(target_fd, path, slots)
         finally:
             os.close(source_fd)
+        fault_point("goal.renamed" if renamed else "goal.linked")
         sync_fd(target_fd)
     sync_folder(goal.parent)
-    return []
+    _mark_installed(goal.parent)
+    return found
+
+
+def _mark_installed(tmp: Path) -> None:
+    """Create the ``installed`` marker in ``tmp/write-<ulid>/``, synced: the next open's evidence that the goal was
+    installed, whatever happened at the path since."""
+    os.close(os.open(tmp / INSTALLED_NAME, _CREATE, _NEW_FILE_MODE))
+    sync_folder(tmp)
 
 
 def _link_install(folder: Path, ref: PlanRef, goal: Path, path: str, target_fd: int) -> list[Finding]:
     """No no-replace rename: move the goal's staged name to a new ``kept-<ulid>/<path>`` beside the plan's slots, a
     name nothing unlinks, then ``link()`` it to ``path``, which never replaces a name either. The installed file then
-    keeps a name that an editor's later writes stay in, and ``write.goal_kept`` names it. A link that fails leaves
-    the kept name the file's only one, never installed, so it goes with its folders."""
+    keeps a name that an editor's later writes stay in, and ``write.goal_kept`` names it. A link that fails gives the
+    goal its staged name back, so the next open knows nothing was installed, and the kept name, never installed,
+    goes with its folders; a goal that can't be staged again keeps its kept name, which the next open reads as an
+    install that didn't happen."""
     kept = retained_goal(folder, ref, path)
     try:
         os.link(goal, kept)
@@ -323,11 +349,25 @@ def _link_install(folder: Path, ref: PlanRef, goal: Path, path: str, target_fd: 
         fault_point("goal.retired")
         os.link(kept, PurePosixPath(path).name, dst_dir_fd=target_fd)
     except OSError:
-        kept.unlink(missing_ok=True)
-        sync_folder(discard_goal(kept, path))
+        if _restaged(kept, goal):
+            kept.unlink(missing_ok=True)
+            sync_folder(discard_goal(kept, path))
         raise
     sync_fd(target_fd)
     return [goal_kept(folder, path, kept)]
+
+
+def _restaged(kept: Path, goal: Path) -> bool:
+    """Give the goal whose link failed its staged name again, synced, before its kept name goes: a staged goal is
+    how the next open knows that nothing was installed. Whether the goal has its staged name now."""
+    if os.path.lexists(goal):
+        return True
+    try:
+        os.link(kept, goal, follow_symlinks=False)
+    except OSError:
+        return False
+    sync_folder(goal.parent)
+    return True
 
 
 def goal_kept(folder: Path, path: str | None, kept: Path) -> Finding:
@@ -359,12 +399,14 @@ def _undo_displacement(target_fd: int, path: str, slots: Sequence[Slot]) -> Find
     return cross_device(path)
 
 
-def _recovered(slots: Sequence[Slot], severity: Severity = Severity.warning) -> list[Finding]:
-    """``write.recovered`` for each slot whose bytes now differ from its start: an editor wrote into it through a
-    descriptor it opened before the write."""
+def _recovered(
+    slots: Sequence[Slot], severity: Severity = Severity.warning, *, limit: int | None = None
+) -> list[Finding]:
+    """``write.recovered`` for each slot whose bytes now differ from its start, read no further than ``limit``: an
+    editor wrote into it through a descriptor it opened before the write."""
     found: list[Finding] = []
     for slot in slots:
-        if observe(slot.file).sha256 != slot.record.start:
+        if observe(slot.file, limit).sha256 != slot.record.start:
             message = (
                 f"an editor wrote to {slot.record.path} through a file it held open while benchhand replaced it; "
                 f"those bytes are kept in {slot.shown}"
@@ -383,18 +425,29 @@ def conflict(path: str, slots: Sequence[Slot], severity: Severity = Severity.err
     return Finding(code=CONFLICT, severity=severity, path=path, message=message)
 
 
-def _finish(tmp: Path) -> None:
-    """Remove ``tmp/write-<ulid>/``. A goal file still in it was never installed, since the install moves it away,
-    and it goes first, synced, so a kill before ``plan.json`` goes leaves a plan that the next open finishes."""
+def _finish(tmp: Path, *, installed: bool) -> None:
+    """Remove ``tmp/write-<ulid>/``. A goal file still in it was never installed, since the install moves it away.
+    For a write that ``installed`` its goal, the goal file goes first, synced, so a kill before ``plan.json`` goes
+    leaves a plan that the next open finishes. For one that didn't, ``plan.json`` goes first, synced, so a kill
+    never leaves a plan whose goal file is gone, which would read as installed."""
+    if not installed:
+        _remove_plan(tmp)
+        fault_point("plan.removed")
     (tmp / GOAL_NAME).unlink(missing_ok=True)
     sync_folder(tmp)
     fault_point("goal.removed")
-    (tmp / PLAN_NAME).unlink(missing_ok=True)
-    for kept in kept_names(tmp / PLAN_NAME):  # plan.json's other name, where it was published by a link
-        kept.unlink(missing_ok=True)
+    _remove_plan(tmp)
+    (tmp / INSTALLED_NAME).unlink(missing_ok=True)  # once the plan is gone, nothing reads it
     with contextlib.suppress(OSError):  # a name benchhand didn't write keeps the folder; nothing reads it
         tmp.rmdir()
     sync_folder(tmp.parent)
+
+
+def _remove_plan(tmp: Path) -> None:
+    (tmp / PLAN_NAME).unlink(missing_ok=True)
+    for kept in kept_names(tmp / PLAN_NAME):  # plan.json's other name, where it was published by a link
+        kept.unlink(missing_ok=True)
+    sync_folder(tmp)
 
 
 def pending_paths(folder: Path, layout: Layout = PROJECT) -> list[Path]:
@@ -457,40 +510,49 @@ def _recover_plan(
         plan = None
     if isinstance(plan, Finding):
         return plan
-    found: list[Finding] = []
-    if plan is not None:
-        slots = read_slots(folder, plan_id, layout)
-        if isinstance(slots, Finding):
-            return slots
-        if (mismatched := _mismatched(plan, slots)) is not None:
-            return mismatched
-        try:
-            rolled = _roll_back(folder, plan, slots)
-        except PathOutsideError:
-            return path_outside(plan.path)
-        if isinstance(rolled, Finding):
-            return rolled
-        goals = retained_goals(folder, plan_id, layout, (plan.path,))
-        found = [*rolled, *(goal_kept(folder, plan.path, kept.file) for kept in goals.kept), *goals.skipped]
-        _sync_settled(folder, plan, slots)
-        finished = _finish_installed(folder, tmp, plan_id, plan, installed)
-        if finished is not None:
-            return finished
-    _finish(tmp)
+    if plan is None:
+        _finish(tmp, installed=False)
+        return []
+    slots = read_slots(folder, plan_id, layout)
+    if isinstance(slots, Finding):
+        return slots
+    if (mismatched := _mismatched(plan, slots)) is not None:
+        return mismatched
+    goals = retained_goals(folder, plan_id, layout, (plan.path,))
+    done = _install_state(tmp, goals.kept) == _INSTALLED
+    try:
+        rolled = _roll_back(folder, plan, slots, installed=done)
+        done = done or observe_below(folder, plan.path, plan.limit).sha256 == plan.goal
+    except PathOutsideError:
+        return path_outside(plan.path)
+    if isinstance(rolled, Finding):
+        return rolled
+    found = [*rolled, *(goal_kept(folder, plan.path, kept.file) for kept in goals.kept), *goals.skipped]
+    _sync_settled(folder, plan, slots)
+    if done and installed is not None and (refused := installed(plan_id, plan)) is not None:
+        return refused
+    _finish(tmp, installed=done)
     return found
 
 
-def _finish_installed(
-    folder: Path, tmp: Path, plan_id: str, plan: OnePathPlan, installed: Installed | None
-) -> Finding | None:
-    """Run ``installed`` for a plan whose install happened: its goal file is gone from ``tmp``, where the install
-    moved it from, or the path holds the goal. An editor's save at the path after the install doesn't hide it.
-    Returns the refusal, or None."""
-    if installed is None:
-        return None
-    if os.path.lexists(tmp / GOAL_NAME) and observe_below(folder, plan.path).sha256 != plan.goal:
-        return None
-    return installed(plan_id, plan)
+_INSTALLED = "installed"
+_STAGED = "staged"
+
+
+def _install_state(tmp: Path, kept: Sequence[KeptGoal]) -> str:
+    """How far the killed write's install got, from what its ``tmp/write-<ulid>/`` holds and the goals a link
+    install kept: ``installed`` with the marker; ``staged`` while the goal is staged, so nothing was installed; for a
+    kept goal, ``installed`` when its file has a name besides the kept one, as the link to the path gives it and a
+    move of the path keeps, else ``staged``, a kill before the link; with none of these, ``installed``, since only the
+    rename of the goal to the path leaves no goal behind, a refusal removing ``plan.json`` first."""
+    if os.path.lexists(tmp / INSTALLED_NAME):
+        return _INSTALLED
+    if os.path.lexists(tmp / GOAL_NAME):
+        return _STAGED
+    if kept:
+        linked = any(goal.links > 1 for goal in kept)
+        return _INSTALLED if linked else _STAGED
+    return _INSTALLED
 
 
 def _mismatched(plan: OnePathPlan, slots: Sequence[Slot]) -> Finding | None:
@@ -519,18 +581,21 @@ def _sync_settled(folder: Path, plan: OnePathPlan, slots: Sequence[Slot]) -> Non
             sync_folder(path)
 
 
-def _roll_back(folder: Path, plan: OnePathPlan, slots: Sequence[Slot]) -> list[Finding] | Finding:
-    """The one-path recovery table: settle each slot, link a displaced file back to an empty path, then report.
-    A put-back that found the path taken, now or in the killed run, is ``write.conflict``, as the uninterrupted run
-    gives."""
-    settled = _settle(slots)
+def _roll_back(
+    folder: Path, plan: OnePathPlan, slots: Sequence[Slot], *, installed: bool
+) -> list[Finding] | Finding:
+    """The one-path recovery table: settle each slot, link a displaced file back to an empty path when the plan
+    wasn't ``installed``, then report. A path an editor emptied after the install stays empty. A put-back that found
+    the path taken, now or in the killed run, is ``write.conflict``, as the uninterrupted run gives. Every read
+    stops at the plan's ``limit``."""
+    settled = _settle(slots, plan.limit)
     if isinstance(settled, Finding):
         return settled
     filled, named, taken = settled
-    seen = observe_below(folder, plan.path)
-    if seen.sha256 is None and filled:
+    seen = observe_below(folder, plan.path, plan.limit)
+    if seen.sha256 is None and filled and not installed:
         taken = _link_back(folder, plan.path, filled[-1]) or taken
-        seen = observe_below(folder, plan.path)
+        seen = observe_below(folder, plan.path, plan.limit)
     if taken:
         return [conflict(plan.path, named, Severity.warning)]
     return _report(plan, filled, named, seen)
@@ -554,9 +619,9 @@ def _link_back(folder: Path, path: str, slot: Slot) -> bool:
     return False
 
 
-def _settle(slots: Sequence[Slot]) -> tuple[list[Slot], list[Slot], bool] | Finding:
+def _settle(slots: Sequence[Slot], limit: int | None = None) -> tuple[list[Slot], list[Slot], bool] | Finding:
     """Remove the record of each slot whose rename never happened, put back each entry that isn't a regular file,
-    check each filled one that has no check record yet, and say whether any put-back, of the killed run or of this
+    check each filled one that has no check record yet, no further than ``limit``, and say whether any put-back, of the killed run or of this
     one, found the path taken. Returns the slots that hold a regular file, every slot that keeps a name, and that
     flag; a checked slot whose file is gone is ``write.record_invalid``."""
     filled: list[Slot] = []
@@ -574,7 +639,7 @@ def _settle(slots: Sequence[Slot]) -> tuple[list[Slot], list[Slot], bool] | Find
             named.extend(kept)
             continue
         if slot.check is None:
-            checked = check(slot)
+            checked = check(slot, limit)
             taken = taken or (checked is not None and checked.put_back == PutBack.path_taken)
             slot = replace(slot, check=checked)
         elif slot.check.put_back != PutBack.none:
@@ -601,8 +666,8 @@ def _report(
     """What the open reports once the path is settled: nothing when the path holds a slot's own file (rolled back)
     or nothing at all; ``write.recovered`` for a changed slot when the path holds goal or start; otherwise an
     editor's bytes hold the path, ``write.conflict``, naming every slot that keeps a name."""
-    if seen.sha256 is None or seen.identity in {observe(slot.file).identity for slot in filled}:
+    if seen.sha256 is None or seen.identity in {observe(slot.file, plan.limit).identity for slot in filled}:
         return []
     if seen.sha256 in (plan.goal, plan.start):
-        return _recovered(filled)
+        return _recovered(filled, limit=plan.limit)
     return [conflict(plan.path, named, Severity.warning)]

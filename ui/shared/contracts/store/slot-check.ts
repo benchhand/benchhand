@@ -2,14 +2,11 @@
 // Source: contracts/store/slot-check.tsp
 
 /**
- * Provisional: what the check of a displaced file found. sha256 is the hash of the file in the slot when it was checked; equals_start is whether it equals the start its slot record names; put_back is linked when the file was linked back to its path and the path and the slot name one file, path_taken when the path already held another file, and none when nothing was put back. A slot with a record but no check record is settled by the next replay before its path is classified [FI-2]. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §5, Write plans)
+ * Provisional: what the check of a displaced file found. sha256 is the hash of the file in the slot when it was checked, or oversize for a file past the bound of the write that checked it, which was read no further; equals_start is whether it equals the start its slot record names; put_back is linked when the file was linked back to its path and the path and the slot name one file, path_taken when the path already held another file, and none when nothing was put back. A slot with a record but no check record is settled by the next replay before its path is classified [FI-2]. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §5, Write plans)
  */
 export interface SlotCheck {
   format: "benchhand.slot-check/1";
-  /**
-   * The sha256 of a file's bytes, in lowercase hex
-   */
-  sha256: string;
+  sha256: string | "oversize";
   equals_start: boolean;
   put_back: "linked" | "path_taken" | "none";
 }

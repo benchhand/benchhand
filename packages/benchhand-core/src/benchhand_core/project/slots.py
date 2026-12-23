@@ -616,14 +616,16 @@ def retained_goals(folder: Path, plan_id: str, layout: Layout = PROJECT, known: 
         return Goals([], [], [path_outside(layout.recovered)])
 
 
-def check(slot: Slot) -> SlotCheck | None:
+def check(slot: Slot, limit: int | None = None) -> SlotCheck | None:
     """Step 3 of a plan: hash the displaced file and, when it differs from start, link it back to its path, which
-    never replaces a file there; then write the check record, synced. None, with no record written, when the slot
-    holds no regular file any more, which only a hand edit of ``recovered/`` makes. ``PathOutsideError`` when a
-    folder on the way to the path or to the slot is a link or not a folder, and nothing is linked."""
+    never replaces a file there; then write the check record, synced. With ``limit``, the write's bound, a file
+    past it is read no further: it differs from start, and the record names it ``oversize``. None, with no record
+    written, when the slot holds no regular file any more, which only a hand edit of ``recovered/`` makes.
+    ``PathOutsideError`` when a folder on the way to the path or to the slot is a link or not a folder, and nothing
+    is linked."""
     parts = PurePosixPath(slot.record.path).parts
     with contained(slot.folder, slot.parts, slot.record.path) as slot_fd:
-        held = Observed(None) if slot_fd is None else observe_at(slot_fd, parts[-1])
+        held = Observed(None) if slot_fd is None else observe_at(slot_fd, parts[-1], limit)
         if slot_fd is None or held.sha256 is None or held.sha256 == OTHER:
             return None
         equal = held.sha256 == slot.record.start

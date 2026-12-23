@@ -7,8 +7,12 @@ O18; bead bhn-gp6tx.13) [INV-1, C-13, C-17].
 
 Every write runs under the project's store lock, in this order:
 
-1. **Retry.** A stored result of the call's ``op_id`` is returned and nothing is written. While a write plan is
-   interrupted (``<W>/intent``) nothing is written: ``write.interrupted``.
+1. **Retry.** First every one-path write that a kill left is settled, as the next open settles it
+   (:func:`~benchhand_core.project.onepath.recover_one_path_writes` with :func:`decision_recovery`), so a retry in a
+   session that opened the project before the kill finds the result the killed write's plan holds, and a number a
+   killed create installed is never given again. Then a stored result of the call's ``op_id`` is returned and
+   nothing is written. While a write plan is interrupted (``<W>/intent``) nothing is written:
+   ``write.interrupted``.
 2. **Create** numbers the decision one past the highest ``DR-nnn`` in ``decisions/``; past DR-999 it is
    ``decision.numbers_exhausted``. Then the pause point ``decision.numbered``, and the one-path write with start
    ``absent``, ``op_id`` and the allocated number in its ``plan.json``. Right before the install the number is
@@ -23,9 +27,11 @@ Every write runs under the project's store lock, in this order:
    ``decision.stale``. It is a one-path write whose start is the sha256 of the bytes it hashed.
 5. Each ends by creating the result ``<P>/results/<wt>/<op_id>`` with the reply, after the pause point
    ``decision.installed``. The reply goes into the write's ``plan.json`` before the install. A kill between the
-   install and the result leaves that ``plan.json``; the next open runs :func:`decision_recovery` on it, which
-   stores the reply the plan holds once the goal file is gone from the plan's folder, whatever an editor saved at
-   the path since, so a retry returns the first number and reply.
+   install and the result leaves that ``plan.json``; the next open, or the next decision write in any session,
+   runs :func:`decision_recovery` on it, which stores the reply the plan holds when the plan's own records show the
+   install happened (:func:`~benchhand_core.project.onepath.recover_one_path_writes`), whatever an editor saved,
+   moved or removed at the path since, so a retry returns the first number and reply. A write refused, or killed
+   before its install, stores none.
 
 Every rendered file stays within the cap its readers read (``record.too_large``), and every reply within its
 result's read cap (``write.plan_too_large``), checked before anything is written. The folder and every file are
@@ -64,7 +70,14 @@ from benchhand_core.project.decisions import (
     slug_of_name,
 )
 from benchhand_core.project.load import DECISIONS_DIR
-from benchhand_core.project.onepath import Installed, OnePathWrite, conflict, sha256_of, write_one_path
+from benchhand_core.project.onepath import (
+    Installed,
+    OnePathWrite,
+    conflict,
+    recover_one_path_writes,
+    sha256_of,
+    write_one_path,
+)
 from benchhand_core.project.pause import pause
 from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import (
@@ -103,6 +116,7 @@ __all__ = [
     "parsed",
     "read_current",
     "reply_of",
+    "settled_run",
     "store_reply",
 ]
 
@@ -176,6 +190,24 @@ def locked(call: DecisionSite) -> Iterator[None]:
     """Hold the project's store lock; a lock held past its wait raises ``StorageBusyError``."""
     with hold_store_lock(call.site.store.common_dir, call.site.project_id):
         yield
+
+
+def settled_run(call: DecisionSite, run: Callable[[], Written]) -> Written:
+    """``run`` under the project's store lock, once every one-path write that a kill left is settled, as the next
+    open settles it: a decision write's plan whose install happened gets its stored result, so ``run``'s retry
+    lookup finds it, and one whose install didn't is rolled back. A plan the recovery can't read refuses the call
+    with nothing written; the recovery's warnings come first in the outcome. A held lock and a linked folder are
+    refused as :func:`guarded` says."""
+
+    def locked_run() -> Written:
+        with locked(call):
+            pending = recover_one_path_writes(call.folder, installed=decision_recovery(call.site))
+            if isinstance(pending, Finding):
+                return Written(None, (pending,))
+            written = run()
+        return replace(written, findings=(*pending, *written.findings)) if pending else written
+
+    return guarded(locked_run)
 
 
 def _finding(code: str, path: str, message: str) -> Written:
@@ -284,11 +316,7 @@ def bounded(path: str, data: bytes) -> Finding | None:
 def create_decision(call: DecisionSite, new: NewDecision) -> Written:
     """Write ``new`` as the next decision, proposed."""
 
-    def run() -> Written:
-        with locked(call):
-            return stored_reply(call.site, new.op_id) or _create(call, new)
-
-    return guarded(run)
+    return settled_run(call, lambda: stored_reply(call.site, new.op_id) or _create(call, new))
 
 
 def _create(call: DecisionSite, new: NewDecision) -> Written:
@@ -400,11 +428,7 @@ def update_in_place(call: DecisionSite, current: Current, change: DecisionChange
 def approve_decision(call: DecisionSite, approval: Approval) -> Written:
     """Record the user's approval of the decision, bound to its current content."""
 
-    def run() -> Written:
-        with locked(call):
-            return stored_reply(call.site, approval.op_id) or _approve(call, approval)
-
-    return guarded(run)
+    return settled_run(call, lambda: stored_reply(call.site, approval.op_id) or _approve(call, approval))
 
 
 def _approve(call: DecisionSite, approval: Approval) -> Written:

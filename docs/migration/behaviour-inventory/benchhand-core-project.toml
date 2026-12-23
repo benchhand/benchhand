@@ -18,7 +18,7 @@ reason = "record.approve_decision and the status a decision reads as: the user's
 path = "packages/benchhand-core/tests/project/test_decision_kills.py"
 disposition = "keep"
 bead = "M2.12"
-reason = "decision writes stopped at their pause points in a real process: id_taken, the result written from plan.json on the next open, and a retitle finished by resume and abort (C-17)"
+reason = "decision writes stopped at their pause points in a real process: id_taken, the result written from plan.json on the next open only when the install happened, a retry in a session opened before the kill, a retitle finished by resume and abort, one whose old file an editor moved, and git gc while one is interrupted (C-17)"
 
 [[module]]
 path = "packages/benchhand-core/tests/project/test_decision_races.py"

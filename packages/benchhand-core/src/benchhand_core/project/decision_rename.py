@@ -12,18 +12,22 @@ file and rewrites every relative Markdown link to the old name in ``spec.md`` an
 - take draft D (:func:`~benchhand_core.project.drafts.take_draft_held`) and read every source document from D's
   tree, so the plan's ``expect`` is the bytes the rewrite read; a decision whose bytes in D aren't the caller's
   start is ``write.conflict``. A ``decisions/*.md`` that isn't source, such as ``decisions/notes.md``, is read from
-  disk, contained and bounded, and its blobs are kept by the plan's intent, since neither D nor T holds them;
+  disk, contained and bounded, and both its blobs, the bytes read and the rewritten ones, are kept by the plan's
+  intent, since neither D nor T holds them, so no ``git gc`` while the plan is interrupted prunes either side;
 - rewrite only the Markdown body of a decision file: its front matter keeps its bytes, a ``spec.md`` or another
   file without front matter is rewritten whole. Each rendered file stays within the cap every reader of a decision
-  reads, the reads within :data:`MAX_LINKED_BYTES` and :data:`MAX_LINKED_FILES`, and the reply within its result's
+  reads, checked as each document is rewritten, the reads within :data:`MAX_LINKED_BYTES` and :data:`MAX_LINKED_FILES`, and the reply within its result's
   read cap, or the retitle is refused with nothing written;
 - make T, a draft of D's tree with the plan applied, whose parent is D: the new file added first, then each linking
   document replaced, then the old file deleted, so no link points at a missing file while it runs. Each path's
   install takes the permission bits the capture read, not git's mode, so a file at ``0600`` stays ``0600``;
-- begin the plan (:func:`~benchhand_core.project.plan.begin_held`): right before its intent, the decision is checked
-  again, still the one file of its id and still the caller's bytes, and the new name still free, so a file an
-  editor moved to another slug meanwhile is ``write.conflict`` with nothing written; B1 covers T and every object
-  made for it. Then the intent, ``decision.rename``, the paths, the result, ``<W>/head`` moved from D to T, and the
+- begin the plan (:func:`~benchhand_core.project.plan.begin_held`): right before its intent, and again right before
+  the new file's install, the decision is checked again, still the one file of its id and still the caller's bytes,
+  and the new name still free, so a file an editor moved to another slug meanwhile is ``write.conflict`` with
+  nothing written; B1 covers T and every object made for it. A move of the old file once the new one is installed
+  is ``write.conflict`` at the old file's deletion, which counts only a slot of the plan holding the old file as its
+  own: the plan stays interrupted, and ``--abort`` takes the new file and the rewrites back and leaves the editor's
+  file where it is. Then the intent, ``decision.rename``, the paths, the result, ``<W>/head`` moved from D to T, and the
   intent deleted. ``--resume`` and ``--abort`` finish a killed one.
 
 The plan's result holds the decision's reply in the direction it finished, read from the blob it installed
@@ -56,10 +60,9 @@ from benchhand_core.project.decision_write import (
     DecisionSite,
     Written,
     bounded,
-    guarded,
-    locked,
     new_slug,
     read_current,
+    settled_run,
     stored_reply,
     unknown_supersedes,
     update_in_place,
@@ -97,11 +100,7 @@ _SIGNATURE = ("benchhand", "benchhand@localhost")
 def update_decision(call: DecisionSite, change: DecisionChange) -> Written:
     """Update the decision ``change`` names: in place, or by a retitle when its slug changes."""
 
-    def run() -> Written:
-        with locked(call):
-            return _stored(call, change) or _update(call, change)
-
-    return guarded(run)
+    return settled_run(call, lambda: _stored(call, change) or _update(call, change))
 
 
 def _stored(call: DecisionSite, change: DecisionChange) -> Written | None:
@@ -228,11 +227,8 @@ def _planned(retitle: _Retitle, held: pygit2.Object) -> Written:
     if isinstance(documents, Finding):
         return Written(None, (documents,))
     goal = Current(new_path, retitle.slug, data, document, body)
-    refused = bounded(new_path, data) or next(
-        (found for doc in documents if (found := bounded(doc.path, doc.data)) is not None), None
-    )
     reply = reply_of(goal, created=False, rewritten=[doc.path for doc in documents])
-    refused = refused or _reply_too_large(change.op_id, reply)
+    refused = bounded(new_path, data) or _reply_too_large(change.op_id, reply)
     if refused is not None:
         return Written(None, (refused,))
     repo = retitle.repo
@@ -243,7 +239,9 @@ def _planned(retitle: _Retitle, held: pygit2.Object) -> Written:
         blobs.append(repo.create_blob(doc.data))
         steps.append(PlanStep(doc.path, doc.expect, blobs[-1], doc.mode, doc.mode))
     steps.append(PlanStep(current.path, held.id, None, mode, None))
-    kept = [doc.expect for doc in documents if doc.kept]
+    kept = [
+        oid for doc, blob in zip(documents, blobs[1:], strict=True) if doc.kept for oid in (doc.expect, blob)
+    ]
     return _begin(retitle, steps, [*blobs, *kept], kept)
 
 
@@ -341,6 +339,8 @@ def _linking(retitle: _Retitle) -> list[_Document] | Finding:
         if (past := retitle.read.take(path, data)) is not None:
             return past
         rewritten = _rewritten(path, data, retitle)
+        if isinstance(rewritten, Finding):
+            return rewritten
         if rewritten is not None:
             found.append(_Document(path, entry.id, rewritten, retitle.mode(path, entry)))
     others = _on_disk(retitle, in_tree)
@@ -363,6 +363,8 @@ def _on_disk(retitle: _Retitle, in_tree: set[str]) -> list[_Document] | Finding:
         if (past := retitle.read.take(path, data)) is not None:
             return past
         rewritten = _rewritten(path, data, retitle)
+        if isinstance(rewritten, Finding):
+            return rewritten
         if rewritten is not None:
             found.append(_Document(path, retitle.repo.create_blob(data), rewritten, mode, kept=True))
     return found
@@ -383,8 +385,9 @@ def _read_disk(folder: Path, name: str, path: str) -> tuple[bytes, int] | Findin
     return data, stat.S_IMODE(info.st_mode)
 
 
-def _rewritten(path: str, data: bytes, retitle: _Retitle) -> bytes | None:
-    """``data`` with its links to the old file pointing at the new one, or None when none changes. A decision's
+def _rewritten(path: str, data: bytes, retitle: _Retitle) -> bytes | Finding | None:
+    """``data`` with its links to the old file pointing at the new one, or None when none changes; ``record.too_large``
+    for new bytes past the cap every reader of a decision reads, checked as the document is rewritten. A decision's
     front matter keeps its bytes: only the Markdown body after it is read."""
     try:
         text = data.decode("utf-8")
@@ -394,7 +397,10 @@ def _rewritten(path: str, data: bytes, retitle: _Retitle) -> bytes | None:
     if path.startswith(f"{DECISIONS_DIR}/") and (matched := FRONT_MATTER.match(text)) is not None:
         front, text = text[: matched.start("body")], matched["body"]
     rewritten = rewrite_links(text, path, retitle.current.path, retitle.new_path)
-    return None if rewritten == text else (front + rewritten).encode()
+    if rewritten == text:
+        return None
+    data = (front + rewritten).encode()
+    return bounded(path, data) or data
 
 
 def _commit(

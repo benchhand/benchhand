@@ -12,6 +12,8 @@ by ``--resume`` in one copy and by ``--abort`` in another (:func:`~benchhand_cor
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -26,11 +28,13 @@ from typing import Any
 
 import pytest
 from benchhand_core.middleware import ServerSession
+from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.open import Opened, open_project
-from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
+from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, pause, signal_file
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
 from benchhand_core.project.ulid import new_ulid
-from git_support import plain_git, snapshot
+from benchhand_core.storage import atomic
+from git_support import git, plain_git, snapshot
 
 from .decision_support import Inputs, Project, codes, server
 from .decision_support import open_project as open_through_chain
@@ -59,12 +63,14 @@ def project(run: tuple[Inputs, Any], tmp_path: Path) -> Project:
 
 class Child:
     """A forked process that opens the project in ``folder`` through the server's chain and makes one
-    ``record.write_decision`` call with ``arguments``, with the pause point ``point`` armed."""
+    ``record.write_decision`` call with ``arguments``, with the pause points ``point`` armed, comma-separated. A
+    fault point of the one-path write (:mod:`benchhand_core.project.faults`), such as ``goal.removed``, pauses under
+    its own name."""
 
     def __init__(self, folder: Path, arguments: dict[str, Any], point: str) -> None:
         self.pauses = folder.parent / f"pauses-{new_ulid()}"
         self.pauses.mkdir()
-        self.point = point
+        self.point = point.split(",")[0]
         outcome = self.pauses / "outcome.json"
         pid = os.fork()
         if pid == 0:  # the child: run, write the reply, and leave without any of pytest's cleanup
@@ -73,8 +79,9 @@ class Child:
                 os.environ[PAUSE_DIR], os.environ[PAUSE_AT] = str(self.pauses), point
                 inputs, chain = server()
                 child = Project(chain, inputs.session, folder)
-                assert child.call("project.open", {"folder": str(folder)})["status"] == "ok"
-                outcome.write_text(json.dumps(child.write(**arguments)))
+                with fault_hook(pause):
+                    assert child.call("project.open", {"folder": str(folder)})["status"] == "ok"
+                    outcome.write_text(json.dumps(child.write(**arguments)))
             except BaseException:
                 outcome.write_text(json.dumps({"error": traceback.format_exc()}))
                 status = 1
@@ -83,16 +90,21 @@ class Child:
         self.pid = pid
         self._outcome = outcome
 
-    def wait(self) -> None:
-        ready = signal_file(self.pauses, self.point, "ready")
+    def wait(self, point: str | None = None) -> None:
+        """Wait until the child reaches ``point``, the first point armed by default."""
+        point = point or self.point
+        ready = signal_file(self.pauses, point, "ready")
         deadline = time.monotonic() + _WAIT_SECONDS
         while not ready.exists():
             done, _ = os.waitpid(self.pid, os.WNOHANG)
             if done:
-                raise AssertionError(f"the child left before {self.point}: {self._outcome.read_text()}")
+                raise AssertionError(f"the child left before {point}: {self._outcome.read_text()}")
             if time.monotonic() > deadline:
-                raise AssertionError(f"the child never reached {self.point}")
+                raise AssertionError(f"the child never reached {point}")
             time.sleep(0.002)
+
+    def release(self, point: str) -> None:
+        signal_file(self.pauses, point, "go").write_bytes(b"")
 
     def kill(self) -> None:
         os.kill(self.pid, signal.SIGKILL)
@@ -431,3 +443,261 @@ def test_a_retitle_killed_after_spec_and_aborted_keeps_them_private(project: Pro
     assert isinstance(abort, Replayed) and abort.finished, abort
     assert (_mode(aborted / PINS), _mode(aborted / SPEC)) == (0o600, 0o600)
     assert not (aborted / SHOULDER).exists()
+
+
+# --- whether a killed one-path write published its goal ------------------------------------------------------------
+
+
+def _no_rename(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A file system that refuses the no-replace rename's flag, so the goal is installed by a link; the child
+    inherits it."""
+
+    def rename(src_fd: int, src: bytes, dst_fd: int, dst: bytes) -> int:
+        ctypes.set_errno(errno.EINVAL)
+        return -1
+
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: rename)
+
+
+def test_a_refused_create_killed_in_its_cleanup_stores_no_reply_and_its_retry_takes_the_next_number(
+    run: tuple[Inputs, Any], project: Project
+) -> None:
+    """The write is refused as ``decision.id_taken`` and killed as it removes its staged goal: the goal is gone, yet
+    nothing was installed, so the next open stores no reply for the editor's DR-004."""
+    _three(project)
+    op_id = new_ulid()
+    child = Child(project.folder, {"op_id": op_id, "title": "Hinge pin"}, "decision.numbered,goal.removed")
+    child.wait()
+    taken = project.folder / "decisions" / "DR-004-other.md"
+    taken.write_text("an editor's file\n", encoding="utf-8")
+    child.release("decision.numbered")
+    child.wait("goal.removed")
+    child.kill()
+    inputs, chain = run
+
+    again = open_through_chain_again(inputs, chain, project.folder).write(op_id, title="Hinge pin")
+
+    assert again["status"] == "ok", again
+    assert (again["payload"]["decision"], again["payload"]["path"]) == (
+        "DR-005",
+        "decisions/DR-005-hinge-pin.md",
+    )
+    assert taken.read_text(encoding="utf-8") == "an editor's file\n"
+
+
+def test_an_update_killed_before_its_link_install_is_rolled_back_and_stores_no_reply(
+    run: tuple[Inputs, Any], project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no no-replace rename the staged goal moves to its kept name before the link to the path: a kill there
+    published nothing, so the next open puts the old bytes back and a retry writes the change again."""
+    _no_rename(monkeypatch)
+    created = _three(project)
+    before = (project.folder / PINS).read_bytes()
+    arguments = {
+        "op_id": new_ulid(),
+        "decision_id": "DR-003",
+        "sha256": created["sha256"],
+        "body": "Changed.\n",
+    }
+    child = Child(project.folder, arguments, "goal.retired")
+    child.wait()
+    child.kill()
+    inputs, chain = run
+
+    reopened = open_through_chain_again(inputs, chain, project.folder)
+    assert (project.folder / PINS).read_bytes() == before
+    again = reopened.write(**arguments)
+
+    assert again["status"] == "ok", again
+    on_disk = (project.folder / PINS).read_bytes()
+    assert again["payload"]["sha256"] == hashlib.sha256(on_disk).hexdigest()
+    assert on_disk.endswith(b"Changed.\n")
+
+
+@pytest.mark.parametrize("point", ["goal.renamed", "decision.installed"])
+def test_an_update_killed_after_its_install_and_moved_by_an_editor_keeps_one_file_and_its_first_reply(
+    run: tuple[Inputs, Any], project: Project, point: str
+) -> None:
+    """The install happened, so the next open leaves the empty old name as the editor's move left it, and stores
+    the reply the plan holds."""
+    created = _three(project)
+    arguments = {
+        "op_id": new_ulid(),
+        "decision_id": "DR-003",
+        "sha256": created["sha256"],
+        "body": "Changed.\n",
+    }
+    child = Child(project.folder, arguments, point)
+    child.wait()
+    child.kill()
+    installed = (project.folder / PINS).read_bytes()
+    (project.folder / PINS).rename(project.folder / SHOP)
+    inputs, chain = run
+
+    again = open_through_chain_again(inputs, chain, project.folder).write(**arguments)
+
+    assert again["status"] == "ok", again
+    assert again["payload"]["sha256"] == hashlib.sha256(installed).hexdigest()
+    assert [name for name in project.decisions() if name.startswith("DR-003")] == ["DR-003-shop-pins.md"]
+    assert (project.folder / SHOP).read_bytes() == installed
+
+
+def test_a_retry_in_a_session_that_opened_the_project_before_the_kill_returns_the_first_number(
+    project: Project,
+) -> None:
+    """Two servers have the project open; one is killed between a create's install and its result. The other
+    retries the call with no new ``project.open``, and gets the first number and reply."""
+    _three(project)
+    op_id = new_ulid()
+    child = Child(project.folder, {"op_id": op_id, "title": "Hinge pin"}, "decision.installed")
+    child.wait()
+    child.kill()
+
+    again = project.write(op_id, title="Hinge pin")
+
+    assert again["status"] == "ok", again
+    assert (again["payload"]["decision"], again["payload"]["created"]) == ("DR-004", True)
+    assert [name for name in project.decisions() if name.startswith(("DR-004", "DR-005"))] == [
+        "DR-004-hinge-pin.md"
+    ]
+
+
+# --- a retitle whose old file an editor moves ------------------------------------------------------------------
+
+
+def _retitle_arguments(created: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "op_id": new_ulid(),
+        "decision_id": "DR-003",
+        "sha256": created["sha256"],
+        "title": "Pins with a shoulder",
+    }
+
+
+def _move(folder: Path) -> bytes:
+    """An editor's move of the old file to another slug; the bytes it moved."""
+    moved = (folder / PINS).read_bytes()
+    (folder / PINS).rename(folder / SHOP)
+    return moved
+
+
+def test_a_decision_moved_once_the_retitles_intent_exists_is_a_conflict_and_nothing_is_installed(
+    project: Project,
+) -> None:
+    """The decision is checked again right before the new file's install: the plan goes, and nothing moved."""
+    created = _cited(project)
+    spec = (project.folder / SPEC).read_bytes()
+    child = Child(project.folder, _retitle_arguments(created), "intent.created")
+    child.wait()
+    moved = _move(project.folder)
+
+    reply = child.finish()
+
+    assert (reply["status"], codes(reply)) == ("refused", ["write.conflict"]), reply
+    assert [name for name in project.decisions() if name.startswith("DR-003")] == ["DR-003-shop-pins.md"]
+    assert (project.folder / SHOP).read_bytes() == moved
+    assert (project.folder / SPEC).read_bytes() == spec
+    assert project.create("Hinge pin")["decision"] == "DR-005"  # no plan is left interrupted
+
+
+def _replayed_both_ways(folder: Path, moved: bytes, spec: bytes) -> None:
+    """Resume refuses the deletion it can't call its own; abort takes the new file and the rewrites back and
+    leaves the editor's file as it is."""
+    resumed, aborted = copy(folder, "resume"), copy(folder, "abort")
+
+    resume = replay(site_at(resumed), RESUME)
+    abort = replay(site_at(aborted), ABORT)
+
+    assert isinstance(resume, Replayed) and not resume.finished
+    assert [finding.code for finding in resume.findings] == ["write.conflict"]
+    assert isinstance(abort, Replayed) and abort.finished, abort
+    for each in (resumed, aborted):
+        assert (each / SHOP).read_bytes() == moved
+        assert not (each / PINS).exists()
+    assert not (aborted / SHOULDER).exists()
+    assert (aborted / SPEC).read_bytes() == spec
+
+
+def test_a_decision_moved_after_its_old_path_is_classified_is_a_conflict_and_abort_keeps_the_editors_file(
+    project: Project,
+) -> None:
+    created = _cited(project)
+    spec = (project.folder / SPEC).read_bytes()
+    child = Child(project.folder, _retitle_arguments(created), f"classified({PINS})")
+    child.wait()
+    moved = _move(project.folder)
+
+    reply = child.finish()
+
+    assert (reply["status"], codes(reply)) == ("refused", ["write.conflict"]), reply
+    _replayed_both_ways(project.folder, moved, spec)
+
+
+def test_a_retitle_killed_as_it_made_the_old_files_slot_then_moved_by_an_editor_never_counts_the_move_as_its_own(
+    project: Project,
+) -> None:
+    """The slot record of the old file is there but its rename never happened: the replay removes the record, and
+    that is no evidence of the plan's own deletion."""
+    created = _cited(project)
+    spec = (project.folder / SPEC).read_bytes()
+    child = Child(project.folder, _retitle_arguments(created), f"slot.made({PINS})")
+    child.wait()
+    child.kill()
+    moved = _move(project.folder)
+
+    _replayed_both_ways(project.folder, moved, spec)
+
+
+# --- git's pruning while a retitle is interrupted -------------------------------------------------------------
+
+
+NOTES = "decisions/notes.md"
+NOTES_TEXT = "Read [the pins](DR-003-press-fit-pivot-pins.md) first.\n"
+
+
+def test_git_gc_while_a_retitle_is_interrupted_before_a_notes_rewrite_prunes_neither_side(
+    project: Project,
+) -> None:
+    """``decisions/notes.md`` isn't source, so neither D nor T holds its blobs; the intent keeps both, so a replay
+    after ``git gc --prune=now`` reaches the rewrite one way and the note's first bytes the other."""
+    created = _three(project)
+    (project.folder / NOTES).write_text(NOTES_TEXT, encoding="utf-8")
+    child = Child(project.folder, _retitle_arguments(created), f"installed({SHOULDER})")
+    child.wait()
+    child.kill()
+    resumed, aborted = copy(project.folder, "resume"), copy(project.folder, "abort")
+    for each in (resumed, aborted):
+        git(each, "-c", "gc.reflogExpire=now", "gc", "--prune=now", "--quiet")
+
+    resume = replay(site_at(resumed), RESUME)
+    abort = replay(site_at(aborted), ABORT)
+
+    assert isinstance(resume, Replayed) and resume.finished, resume
+    assert isinstance(abort, Replayed) and abort.finished, abort
+    assert (resumed / NOTES).read_text(encoding="utf-8") == NOTES_TEXT.replace(
+        "DR-003-press-fit-pivot-pins.md", "DR-003-pins-with-a-shoulder.md"
+    )
+    assert (aborted / NOTES).read_text(encoding="utf-8") == NOTES_TEXT
+
+
+# --- a folder replaced by a link during a retitle's install ----------------------------------------------------
+
+
+def test_a_decisions_folder_linked_away_after_the_install_opened_it_gets_nothing_there(
+    project: Project,
+) -> None:
+    """The install writes through the descriptor of the folder it checked, so a link put in its place after the
+    check doesn't redirect the new file."""
+    created = _three(project)
+    child = Child(project.folder, _retitle_arguments(created), f"folder.opened({SHOULDER})")
+    child.wait()
+    sibling = project.folder.parent / "sibling"
+    sibling.mkdir()
+    (project.folder / "decisions").rename(project.folder / "decisions-aside")
+    (project.folder / "decisions").symlink_to(sibling, target_is_directory=True)
+
+    reply = child.finish()
+
+    assert reply["status"] != "ok", reply
+    assert list(sibling.iterdir()) == []
+    assert (project.folder / "decisions-aside" / "DR-003-pins-with-a-shoulder.md").is_file()

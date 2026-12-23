@@ -17,16 +17,20 @@ start bytes, so a path is classified by the sha256 of its bytes against those of
    whatever the direction. A record whose rename never happened names only benchhand's own file and is removed.
 1. **Classify** by the bytes X at the path: X = goal is done; X = start, or X absent, runs steps 2 to 4; anything
    else is ``write.conflict``, and nothing moves. A decision retitle tells its own deletion of the old file from one
-   made before: X absent at a path the plan deletes, with no slot of the plan holding it, is ``write.conflict`` on
-   resume, since an editor moved or removed the file, and is done on abort, which has nothing of its own to put
-   back. A restore keeps the rule above.
+   made before: X absent at a path the plan deletes is its own deletion only when a slot of the plan holds the file,
+   filled and checked equal to its start. With none, or when the file went between the classification and the
+   rename into the slot, it is ``write.conflict`` on resume, since an editor moved or removed the file, and is done
+   on abort, which has nothing of its own to put back and leaves the editor's file where it is. A restore keeps the
+   rule above. Each read of a path, a slot's check and the completion's hashing included, takes at most the bytes of
+   the larger side of the path, and one more: a longer file is neither start nor goal.
 2. **Displace** (skipped when X is absent): the slot record, synced, then ``mkdir`` of a fresh slot folder, then the
    rename of the path into it. No slot is reused, and a slot is never deleted. A displaced entry that isn't a
    regular file, which a checkout put there after step 1, is put back, never replaced, as ``write.conflict``.
 3. **Check**: a displaced file that differs from start is linked back to the path, and the slot keeps its name
    [FI-1]; then the check record, synced. A mismatch is ``write.conflict`` naming the path and the slot.
-4. **Install** the goal with ``write_new`` at the plan's mode, which publishes it by the no-replace rename and
-   leaves it no second name for benchhand to remove; an editor that recreated the path keeps it, as
+4. **Install** the goal with ``write_new_at`` at the plan's mode, in the path's folder as the descriptor that
+   checked it holds it, which publishes it by the no-replace rename and leaves it no second name for benchhand to
+   remove; an editor that recreated the path keeps it, as
    ``write.conflict``. On a file system without that rename the goal's other name is kept under
    ``.benchhand/recovered/<plan-ulid>/kept-<ulid>/<path>``, as ``write.goal_kept``. A deletion installs nothing.
 5. Remove a folder only when it is empty and absent from the goal's tree.
@@ -35,8 +39,8 @@ Every step works only below the project folder. Each rename, link and removal go
 each folder opened from the one above it with no link followed, the put-back of a replay included: a folder on the
 way to the path, or ``.benchhand/recovered/`` and the plan's folder in it, that is a link or not a folder is
 ``write.path_outside``, and nothing moves there, even when a checkout swapped the link in after an earlier step
-looked. The install checks its folders the same way, then creates the goal by path: a link swapped in between can
-place the goal's new file outside, though it moves nothing that is there (ADR-0026). The first path that stops,
+looked. The install creates the goal through the descriptor of the folder it checked, so a folder replaced by a link
+after the check can't redirect it. The first path that stops,
 with ``write.conflict``, ``write.path_outside`` or ``write.cross_device``, stops the run: no later path is written,
 and the intent stays.
 
@@ -55,7 +59,8 @@ or is detached at another commit, whether or not the result exists; ``abort`` al
 :func:`begin_plan` with an ``op_id`` whose result exists returns that stored reply and touches nothing, before it
 reads ``<W>/head`` or creates an intent (design-v8.7 §5 Restore, step 1). A plan's ``recheck`` runs right before
 the intent is created, so a change it finds, such as a decision an editor moved, refuses the plan with nothing
-written. B1 covers the objects the caller made for ``to`` before the intent names them.
+written; it runs again right before the first path's install in that run, and a change it finds then, with nothing
+of the path displaced, deletes the intent again and refuses the plan with nothing moved. B1 covers the objects the caller made for ``to`` before the intent names them.
 
 Each step boundary calls :func:`~benchhand_core.project.pause.pause` with its name, such as ``displaced(a)``, for
 the kill and race tests: a fault point of :mod:`~benchhand_core.project.slots` named ``displaced`` pauses as
@@ -125,7 +130,7 @@ from benchhand_core.project.slots import (
     retained_goals,
 )
 from benchhand_core.project.ulid import new_ulid
-from benchhand_core.storage.atomic import sync_fd, write_new
+from benchhand_core.storage.atomic import sync_fd, write_new_at
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
 __all__ = [
@@ -204,6 +209,15 @@ class _Sides:
     goal_mode: int | None
     held_by: str
     direction: str
+    limit: int = 0
+
+
+class _Unbegun(Exception):
+    """The plan's ``recheck`` refused it right before its first install, with nothing of the path displaced."""
+
+    def __init__(self, finding: Finding) -> None:
+        super().__init__(finding.code)
+        self.finding = finding
 
 
 def _finding(
@@ -268,7 +282,11 @@ def begin_held(site: PlanSite, plan: Plan) -> Replayed | Finding:
     if isinstance(written, Finding):
         return written
     pause("intent.created")
-    return _replay(site, RESUME)
+    try:
+        return _replay(site, RESUME, plan.recheck)
+    except _Unbegun as refused:  # nothing moved: the plan goes as if it never began
+        delete_ref(site.store, site.state.ref("intent"), written)
+        return refused.finding
 
 
 def _new_intent(site: PlanSite, plan: Plan) -> IntentRecord:
@@ -327,7 +345,9 @@ def _interrupted(intent: IntentRecord) -> Finding:
     return _finding(INTERRUPTED, message, severity=Severity.warning)
 
 
-def _replay(site: PlanSite, direction: str) -> Replayed | Finding:
+def _replay(
+    site: PlanSite, direction: str, recheck: Callable[[], Finding | None] | None = None
+) -> Replayed | Finding:
     found = read_intent(site)
     if found is None:
         return _finding(
@@ -347,18 +367,26 @@ def _replay(site: PlanSite, direction: str) -> Replayed | Finding:
         return changed
     if stored is not None:
         return _finish(site, commit, intent, stored)
-    return _run(site, commit, intent, direction)
+    return _run(site, commit, intent, direction, recheck)
 
 
-def _run(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, direction: str) -> Replayed | Finding:
-    """Every path in plan order, stopping at the first one that stops, then completion."""
+def _run(
+    site: PlanSite,
+    commit: pygit2.Oid,
+    intent: IntentRecord,
+    direction: str,
+    recheck: Callable[[], Finding | None] | None = None,
+) -> Replayed | Finding:
+    """Every path in plan order, stopping at the first one that stops, then completion. ``recheck`` runs right
+    before the first path's install."""
     entries = read_slots(site.folder, intent.plan_id)
     if isinstance(entries, Finding):
         return entries
     findings: list[Finding] = []
-    for entry in intent.plan:
+    for index, entry in enumerate(intent.plan):
         mine = [slot for slot in entries if slot.record.path == entry.path]
-        found = _run_path(site, intent, entry, _sides(site, intent, entry, direction), mine)
+        sides = _sides(site, intent, entry, direction)
+        found = _run_path(site, _Path(intent, entry, sides, mine, recheck if index == 0 else None))
         findings.extend(found)
         if any(finding.code in _STOPS for finding in found):
             return Replayed(direction, False, tuple(findings))
@@ -391,42 +419,60 @@ def _sides(site: PlanSite, intent: IntentRecord, entry: PlanPath, direction: str
         start, goal, goal_mode, held_by = entry.expect, entry.target, target_mode, intent.from_
     else:
         start, goal, goal_mode, held_by = entry.target, entry.expect, expect_mode, intent.to
-    return _Sides(start, goal, _sha256(repo, start), _sha256(repo, goal), goal_mode, held_by, direction)
+    (start_sha256, start_size), (goal_sha256, goal_size) = _side(repo, start), _side(repo, goal)
+    return _Sides(
+        start, goal, start_sha256, goal_sha256, goal_mode, held_by, direction, max(start_size, goal_size)
+    )
 
 
-def _sha256(repo: pygit2.Repository, side: str) -> str | None:
-    """The sha256 of the blob ``side``'s bytes, or None for ``absent``."""
+def _side(repo: pygit2.Repository, side: str) -> tuple[str | None, int]:
+    """The sha256 of the blob ``side``'s bytes and their size, or None and 0 for ``absent``."""
     if side == _ABSENT:
-        return None
+        return None, 0
     blob = repo[pygit2.Oid(hex=side)]
     assert isinstance(blob, pygit2.Blob)  # a plan's side is a blob id
-    return hashlib.sha256(blob.data).hexdigest()
+    return hashlib.sha256(blob.data).hexdigest(), blob.size
+
+
+def _path_limit(repo: pygit2.Repository, entry: PlanPath) -> int:
+    """The most bytes a read of ``entry``'s path takes: the size of its larger side."""
+    return max(_side(repo, entry.expect)[1], _side(repo, entry.target)[1])
 
 
 # One path
 
 
-def _run_path(
-    site: PlanSite, intent: IntentRecord, entry: PlanPath, sides: _Sides, mine: list[Slot]
-) -> list[Finding]:
+@dataclass(frozen=True)
+class _Path:
+    """One path of a run: the intent, its entry, its sides in the run's direction, the plan's slots of it, and the
+    ``recheck`` that runs right before its install, the first path's only."""
+
+    intent: IntentRecord
+    entry: PlanPath
+    sides: _Sides
+    mine: list[Slot]
+    recheck: Callable[[], Finding | None] | None = None
+
+
+def _run_path(site: PlanSite, step: _Path) -> list[Finding]:
     """Steps 0 to 5 for one path, given the plan's slots of it; the findings it gives, empty when the path reached
     its goal. Each fault point crossed meanwhile pauses as ``<name>(<path>)``."""
     try:
-        with fault_hook(lambda name: pause(f"{name}({entry.path})")):
-            return _steps(site, intent, entry, sides, mine)
+        with fault_hook(lambda name: pause(f"{name}({step.entry.path})")):
+            return _steps(site, step)
     except PathOutsideError as outside:
         return [path_outside(outside.path)]
 
 
-def _steps(
-    site: PlanSite, intent: IntentRecord, entry: PlanPath, sides: _Sides, mine: list[Slot]
-) -> list[Finding]:
-    settled = [found for slot in mine if slot.check is None and (found := _settle(slot)) is not None]
+def _steps(site: PlanSite, step: _Path) -> list[Finding]:
+    entry, sides = step.entry, step.sides
+    settled, held = _settle_mine(step.mine, sides.limit)
     if settled:
         return settled
-    current = _current(site.folder, entry.path)
+    current = _current(site.folder, entry.path, sides.limit)
     fault_point("classified")
-    if current.sha256 is None and not mine and _own_deletion(intent, entry):
+    own = _own_deletion(step.intent, entry)
+    if current.sha256 is None and own and not held:
         return _not_removed_here(entry, sides)
     if current.sha256 == sides.goal_sha256:
         return []
@@ -434,17 +480,50 @@ def _steps(
         return [
             _conflict(entry.path, "its bytes are neither the plan's start nor its goal, so nothing was moved")
         ]
-    if current.sha256 is not None:
-        assert current.mode is not None and sides.start_sha256 is not None  # a regular file holding start
-        displaced = _displace(site, intent, entry.path, sides, current.mode)
-        if isinstance(displaced, Finding):
-            return [displaced]
-        if displaced is not None and (mismatch := _check(displaced)) is not None:
-            return [mismatch]
+    if current.sha256 is not None and (stopped := _displace_start(site, step, current, own)) is not None:
+        return stopped
     if sides.goal == _ABSENT:
-        _prune(site, intent, entry.path, sides)
+        _prune(site, step.intent, entry.path, sides)
         return []
-    return _install(site, intent, entry.path, sides)
+    if step.recheck is not None and (changed := step.recheck()) is not None:
+        if current.sha256 is None:  # nothing of the path was displaced, so nothing moved
+            raise _Unbegun(changed)
+        return [changed]
+    return _install(site, step.intent, entry.path, sides)
+
+
+def _displace_start(site: PlanSite, step: _Path, current: Observed, own: bool) -> list[Finding] | None:
+    """Steps 2 and 3 for a path that holds start: the findings that stop the path, or None to go on. A file the
+    plan deletes as its own that went between the classification and the rename is no deletion of the plan's."""
+    sides = step.sides
+    assert current.mode is not None and sides.start_sha256 is not None  # a regular file holding start
+    displaced = _displace(site, step.intent, step.entry.path, sides, current.mode)
+    if isinstance(displaced, Finding):
+        return [displaced]
+    if displaced is None:
+        return _not_removed_here(step.entry, sides) if own else None
+    mismatch = _check(displaced, sides.limit)
+    return None if mismatch is None else [mismatch]
+
+
+def _settle_mine(mine: Sequence[Slot], limit: int) -> tuple[list[Finding], bool]:
+    """Step 0 for the plan's slots of a path, and whether one of them holds the path's file as the plan displaced
+    it: filled, and checked equal to its start. A slot record whose rename never happened is removed, and is no
+    such evidence."""
+    found: list[Finding] = []
+    held = False
+    for slot in mine:
+        if slot.check is not None:
+            held = held or (slot.check.equals_start and slot.filled())
+            continue
+        if not slot.filled():
+            remove_unfilled(slot, empty_folder=os.path.lexists(slot.slot_dir))
+            continue
+        mismatch = _check(slot, limit)
+        if mismatch is not None:
+            found.append(mismatch)
+        held = held or mismatch is None
+    return found, held
 
 
 def _not_removed_here(entry: PlanPath, sides: _Sides) -> list[Finding]:
@@ -461,11 +540,12 @@ def _own_deletion(intent: IntentRecord, entry: PlanPath) -> bool:
     return intent.kind is PlanKind.decision_rename and entry.expect != _ABSENT and entry.target == _ABSENT
 
 
-def _current(folder: Path, path: str) -> Observed:
-    """What the path holds, read through its folder's descriptor: nothing when a folder above it is missing."""
+def _current(folder: Path, path: str, limit: int) -> Observed:
+    """What the path holds, read through its folder's descriptor and no further than ``limit``: nothing when a
+    folder above it is missing."""
     parts = PurePosixPath(path).parts
     with contained(folder, parts[:-1], path) as fd:
-        return Observed(None) if fd is None else observe_at(fd, parts[-1])
+        return Observed(None) if fd is None else observe_at(fd, parts[-1], limit)
 
 
 def _conflict(path: str, why: str, slot: Slot | None = None) -> Finding:
@@ -475,15 +555,6 @@ def _conflict(path: str, why: str, slot: Slot | None = None) -> Finding:
         "goal, then replay with --resume or --abort"
     )
     return _finding(CONFLICT, message, path=path)
-
-
-def _settle(slot: Slot) -> Finding | None:
-    """Step 0 for a slot record with no check record: check it against its recorded start, or remove a record
-    whose rename never happened, which names no user bytes."""
-    if not slot.filled():
-        remove_unfilled(slot, empty_folder=os.path.lexists(slot.slot_dir))
-        return None
-    return _check(slot)
 
 
 def _displace(
@@ -505,13 +576,13 @@ def _displace(
     return displace_record(site.folder, PlanRef(intent.plan_id), record)
 
 
-def _check(slot: Slot) -> Finding | None:
-    """Step 3: hash the slot; on a mismatch link it back to the path and keep the slot's name; then the check
-    record. A mismatch is ``write.conflict``, and so is a displaced entry that isn't a regular file, which is put
-    back."""
+def _check(slot: Slot, limit: int) -> Finding | None:
+    """Step 3: hash the slot, no further than ``limit``; on a mismatch link it back to the path and keep the slot's
+    name; then the check record. A mismatch is ``write.conflict``, and so is a displaced entry that isn't a regular
+    file, which is put back."""
     if not is_regular(slot.file):
         return _displaced_other(slot)
-    checked = check(slot)
+    checked = check(slot, limit)
     if checked is not None and checked.equals_start:
         return None
     return _conflict(slot.record.path, "an editor saved it between benchhand's read and its move", slot)
@@ -530,27 +601,31 @@ def _displaced_other(slot: Slot) -> Finding:
 
 
 def _install(site: PlanSite, intent: IntentRecord, path: str, sides: _Sides) -> list[Finding]:
-    """Step 4: the goal's bytes, created only, at the plan's mode, after each folder above the path is checked and
-    each missing one made. A file system with no no-replace rename keeps the goal's other name beside the plan's
-    slots, as ``write.goal_kept``."""
+    """Step 4: the goal's bytes, created only, at the plan's mode, in the path's folder as the descriptor that
+    opened each folder above it, and made each missing one, with no link followed, holds it. A file system with no
+    no-replace rename keeps the goal's other name beside the plan's slots, as ``write.goal_kept``."""
     blob = site.store.repo[pygit2.Oid(hex=sides.goal)]
     assert isinstance(blob, pygit2.Blob)  # a plan's side is a blob id
     parts = PurePosixPath(path).parts
-    with contained(site.folder, parts[:-1], path, create=True):
-        pass  # every folder above the path is a real one
-    try:
-        kept = write_new(
-            site.folder / path,
-            blob.data,
-            mode=sides.goal_mode,
-            keep=lambda: retained_goal(site.folder, PlanRef(intent.plan_id), path),
-        )
-    except FileExistsError:
-        return [_conflict(path, "an editor created it before benchhand installed the goal, and it is kept")]
-    except OSError as failed:
-        if failed.errno != errno.EXDEV:
-            raise
-        return [cross_device(path)]
+    with contained(site.folder, parts[:-1], path, create=True) as fd:
+        assert fd is not None  # each missing folder was made
+        fault_point("folder.opened")
+        try:
+            kept = write_new_at(
+                fd,
+                parts[-1],
+                blob.data,
+                mode=sides.goal_mode,
+                keep=lambda: retained_goal(site.folder, PlanRef(intent.plan_id), path),
+            )
+        except FileExistsError:
+            return [
+                _conflict(path, "an editor created it before benchhand installed the goal, and it is kept")
+            ]
+        except OSError as failed:
+            if failed.errno != errno.EXDEV:
+                raise
+            return [cross_device(path)]
     fault_point("installed")
     return [] if kept is None else [goal_kept(site.folder, path, kept)]
 
@@ -591,10 +666,11 @@ def _complete(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, directio
     entries = read_slots(site.folder, intent.plan_id)
     if isinstance(entries, Finding):
         return entries
+    limits = {entry.path: _path_limit(site.store.repo, entry) for entry in intent.plan}
     recovered = [
         RecoveredSlot(path=slot.record.path, slot=slot.shown)
         for slot in entries
-        if observe(slot.file).sha256 not in (None, OTHER, slot.record.start)
+        if observe(slot.file, limits.get(slot.record.path, 0)).sha256 not in (None, OTHER, slot.record.start)
     ]
     to = intent.to if direction == RESUME else intent.from_
     result = ResultRecord(

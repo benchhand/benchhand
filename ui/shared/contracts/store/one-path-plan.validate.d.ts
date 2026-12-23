@@ -4,6 +4,7 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validateReadLimit: ValidateFunction;
 export declare const validateProjectFilePath: ValidateFunction;
 export declare const validateFileSha256: ValidateFunction;
 export declare const validateOpUlid: ValidateFunction;
