@@ -1,0 +1,100 @@
+...@../../classes
+direction: right
+
+"aggregate__flow_activation__FlowConditionActivation": {
+  class: aggregate
+  label: "FlowConditionActivation"
+  "flow_activation__FlowConditionActivation": {
+    class: owned
+    label: "FlowConditionActivation  «type»"
+    shape: sql_table
+    "stage": "FlowStageFacts" { constraint: "req" }
+    "record": "FlowRecordFacts" { constraint: "req" }
+    "version": "FlowVersionFacts"
+    "build": "FlowBuildFacts"
+    "requirements": "FlowRequirementResults" { constraint: "req" }
+    "decisions": "FlowDecisions" { constraint: "req" }
+    "rules": "FlowRuleOutputs" { constraint: "req" }
+  }
+  "flow_activation__FlowStageFacts": {
+    class: owned
+    label: "FlowStageFacts  «type»"
+    shape: sql_table
+    "id": "FlowName" { constraint: "req" }
+    "index": "integer" { constraint: "req" }
+  }
+  "flow_activation__FlowRecordFacts": {
+    class: owned
+    label: "FlowRecordFacts  «type»"
+    shape: sql_table
+    "requirements": "ProjectRequirementId[]" { constraint: "req" }
+    "interfaces": "string[]" { constraint: "req" }
+    "parts": "string[]" { constraint: "req" }
+  }
+  "flow_activation__FlowVersionFacts": {
+    class: owned
+    label: "FlowVersionFacts  «type»"
+    shape: sql_table
+    "name": "string" { constraint: "req" }
+    "save_checks": "FlowCheckResult[]" { constraint: "req" }
+  }
+  "flow_activation__FlowCheckResult": {
+    class: owned
+    label: "FlowCheckResult  «type»"
+    shape: sql_table
+    "check": "check_id" { constraint: "req" }
+    "subject": "string" { constraint: "req" }
+    "status": "FlowCheckStatus = pass|fail|warn|unknown|not_applicable" { constraint: "req" }
+  }
+  "flow_activation__FlowBuildFacts": {
+    class: owned
+    label: "FlowBuildFacts  «type»"
+    shape: sql_table
+    "checks": "FlowCheckResult[]" { constraint: "req" }
+  }
+  "flow_activation__FlowRequirementResults": {
+    class: owned
+    label: "FlowRequirementResults  «type»"
+    shape: sql_table
+    "items": "FlowRequirementResult[]" { constraint: "req" }
+  }
+  "flow_activation__FlowRequirementResult": {
+    class: owned
+    label: "FlowRequirementResult  «type»"
+    shape: sql_table
+    "id": "ProjectRequirementId" { constraint: "req" }
+    "priority": "ProjectRequirementPriority = must|should|may" { constraint: "req" }
+    "outcome": "FlowRequirementOutcome = met|not_met|unknown" { constraint: "req" }
+  }
+  "flow_activation__FlowDecisions": {
+    class: owned
+    label: "FlowDecisions  «type»"
+    shape: sql_table
+    "items": "FlowDecisionResult[]" { constraint: "req" }
+  }
+  "flow_activation__FlowDecisionResult": {
+    class: owned
+    label: "FlowDecisionResult  «type»"
+    shape: sql_table
+    "id": "ProjectDecisionId" { constraint: "req" }
+    "status": "ProjectDecisionStatus = proposed|accepted|rejected" { constraint: "req" }
+  }
+  "flow_activation__FlowRuleOutputs": {
+    class: owned
+    label: "FlowRuleOutputs  «type»"
+    shape: sql_table
+    "outputs": "string by key" { constraint: "req" }
+  }
+}
+
+"aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowConditionActivation"."stage" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowStageFacts": "stage [1]" { class: composition }
+"aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowConditionActivation"."record" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowRecordFacts": "record [1]" { class: composition }
+"aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowVersionFacts"."save_checks" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowCheckResult": "save_checks [0..*]" { class: composition }
+"aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowConditionActivation"."version" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowVersionFacts": "version [0..1]" { class: composition }
+"aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowBuildFacts"."checks" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowCheckResult": "checks [0..*]" { class: composition }
+"aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowConditionActivation"."build" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowBuildFacts": "build [0..1]" { class: composition }
+"aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowRequirementResults"."items" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowRequirementResult": "items [0..*]" { class: composition }
+"aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowConditionActivation"."requirements" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowRequirementResults": "requirements [1]" { class: composition }
+"aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowDecisions"."items" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowDecisionResult": "items [0..*]" { class: composition }
+"aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowConditionActivation"."decisions" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowDecisions": "decisions [1]" { class: composition }
+"aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowConditionActivation"."rules" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowRuleOutputs": "rules [1]" { class: composition }

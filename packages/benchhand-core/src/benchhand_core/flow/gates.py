@@ -53,10 +53,10 @@ from benchhand_contracts.models.record.common_schema import Outcome, Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision, Status
 
 from benchhand_core.flow.cel import FlowCel
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader
 from benchhand_core.flow.interval_credit import credits_intervals
 from benchhand_core.flow.items import RecordItem
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.record.evidence.built import BundleKind
 from benchhand_core.record.model import Record
 

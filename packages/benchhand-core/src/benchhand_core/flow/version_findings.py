@@ -39,8 +39,8 @@ from benchhand_contracts.models.record.manufacturing_findings_schema import (
     Status,
 )
 
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.routing import RoutedFindings, route_findings
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record.evidence.built import Packet
 from benchhand_core.record.model import Decision, Record, cites_approval
 

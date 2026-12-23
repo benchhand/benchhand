@@ -36,10 +36,10 @@ from benchhand_contracts.models.record.decision_schema import Channel, GateDecis
 from benchhand_core.flow.approval_scope import item_scope
 from benchhand_core.flow.decision_request import RequestContext
 from benchhand_core.flow.decision_writer import declared_edges
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.item_states import current_item_states
 from benchhand_core.flow.transition import FlowResult, transition
 from benchhand_core.flow.unconfirmed import UnconfirmedItems, current_unconfirmed_items
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.reader import version_digest
 from benchhand_core.record.store import decision_from_text, read_record, render_new_decision

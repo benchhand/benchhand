@@ -52,8 +52,8 @@ from benchhand_contracts.models.flow.flow_schema import GateView
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import DesignDecision, GateDecision
 
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import KIND_CHANGED
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import error, pointer
 from benchhand_core.record.model import Decision

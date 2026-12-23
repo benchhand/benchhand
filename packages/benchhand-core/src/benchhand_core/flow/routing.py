@@ -20,7 +20,7 @@ from benchhand_contracts.models.flow.activation_schema import FindingFacts, Vers
 from benchhand_contracts.models.record.common_schema import Outcome
 from benchhand_contracts.models.record.manufacturing_findings_schema import FindingStatus
 
-from benchhand_core.flow.definition import Flow
+from benchhand_core.gateflow.definition import Flow
 
 __all__ = ["RoutedFindings", "finding_activity", "route_findings"]
 

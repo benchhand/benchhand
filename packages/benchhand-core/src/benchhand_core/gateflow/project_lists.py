@@ -36,7 +36,7 @@ from benchhand_core.cel.compile import compile_rule_list
 from benchhand_core.cel.host import CelHost
 from benchhand_core.cel.rule_lists import load_rule_lists
 from benchhand_core.flow.definition import RuleListKind, VerifiedRuleList
-from benchhand_core.flow.loader import RULE_LIST_FILE
+from benchhand_core.gateflow.definition import RULE_LIST_FILE
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import parse_yaml
 

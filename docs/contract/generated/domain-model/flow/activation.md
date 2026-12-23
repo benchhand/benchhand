@@ -30,11 +30,31 @@ Relationships in diagram 1:
 | ProfileFacts | composition via `findings` | ProfileFinding | 0..* |
 | RecordFacts | composition via `profile` | ProfileFacts | 1 |
 
-### 2. `GateActivation`
+### 2. `FlowConditionActivation`
 
-![Diagram 2 of flow/activation, GateActivation: the table below lists its relationships](activation/gateactivation.svg)
+![Diagram 2 of flow/activation, FlowConditionActivation: the table below lists its relationships](activation/flowconditionactivation.svg)
 
 Relationships in diagram 2:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| FlowConditionActivation | composition via `stage` | FlowStageFacts | 1 |
+| FlowConditionActivation | composition via `record` | FlowRecordFacts | 1 |
+| FlowVersionFacts | composition via `save_checks` | FlowCheckResult | 0..* |
+| FlowConditionActivation | composition via `version` | FlowVersionFacts | 0..1 |
+| FlowBuildFacts | composition via `checks` | FlowCheckResult | 0..* |
+| FlowConditionActivation | composition via `build` | FlowBuildFacts | 0..1 |
+| FlowRequirementResults | composition via `items` | FlowRequirementResult | 0..* |
+| FlowConditionActivation | composition via `requirements` | FlowRequirementResults | 1 |
+| FlowDecisions | composition via `items` | FlowDecisionResult | 0..* |
+| FlowConditionActivation | composition via `decisions` | FlowDecisions | 1 |
+| FlowConditionActivation | composition via `rules` | FlowRuleOutputs | 1 |
+
+### 3. `GateActivation`
+
+![Diagram 3 of flow/activation, GateActivation: the table below lists its relationships](activation/gateactivation.svg)
+
+Relationships in diagram 3:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -56,11 +76,11 @@ Relationships in diagram 2:
 | CommitmentStates | composition via `items` | CommitmentFacts | 0..* |
 | GateActivation | composition via `commitments` | CommitmentStates | 1 |
 
-### 3. `VersionFacts`
+### 4. `VersionFacts`
 
-![Diagram 3 of flow/activation, VersionFacts: the table below lists its relationships](activation/versionfacts.svg)
+![Diagram 4 of flow/activation, VersionFacts: the table below lists its relationships](activation/versionfacts.svg)
 
-Relationships in diagram 3:
+Relationships in diagram 4:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -81,11 +101,11 @@ Relationships in diagram 3:
 | StageCheckActivation | composition via `unconfirmed_decisions` | UnconfirmedDecisions | 1 |
 | StageCheckActivation | composition via `commitments` | CommitmentStates | 1 |
 
-### 4. `ChecksByIterationActivation`
+### 5. `ChecksByIterationActivation`
 
-![Diagram 4 of flow/activation, ChecksByIterationActivation: the table below lists its relationships](activation/checksbyiterationactivation.svg)
+![Diagram 5 of flow/activation, ChecksByIterationActivation: the table below lists its relationships](activation/checksbyiterationactivation.svg)
 
-Relationships in diagram 4:
+Relationships in diagram 5:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -98,11 +118,11 @@ Relationships in diagram 4:
 | ChecksByIterationActivation | composition via `stale` | StaleFamilies | 1 |
 | ChecksByIterationActivation | composition via `record` | RecordFacts | 1 |
 
-### 5. `EdgeActivation`
+### 6. `EdgeActivation`
 
-![Diagram 5 of flow/activation, EdgeActivation: the table below lists its relationships](activation/edgeactivation.svg)
+![Diagram 6 of flow/activation, EdgeActivation: the table below lists its relationships](activation/edgeactivation.svg)
 
-Relationships in diagram 5:
+Relationships in diagram 6:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -115,11 +135,11 @@ Relationships in diagram 5:
 | CritiqueFacts | composition via `findings` | CritiqueFindings | 0..1 |
 | EdgeActivation | composition via `critique` | CritiqueFacts | 1 |
 
-### 6. `LightReviewFacts`
+### 7. `LightReviewFacts`
 
-![Diagram 6 of flow/activation, LightReviewFacts: the table below lists its relationships](activation/lightreviewfacts.svg)
+![Diagram 7 of flow/activation, LightReviewFacts: the table below lists its relationships](activation/lightreviewfacts.svg)
 
-Relationships in diagram 6:
+Relationships in diagram 7:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -128,11 +148,11 @@ Relationships in diagram 6:
 | LightReviewFindings | composition via `items` | LightReviewFinding | 0..* |
 | LightReviewFacts | composition via `findings` | LightReviewFindings | 0..1 |
 
-### 7. `ReapprovalScopeActivation`
+### 8. `ReapprovalScopeActivation`
 
-![Diagram 7 of flow/activation, ReapprovalScopeActivation: the table below lists its relationships](activation/reapprovalscopeactivation.svg)
+![Diagram 8 of flow/activation, ReapprovalScopeActivation: the table below lists its relationships](activation/reapprovalscopeactivation.svg)
 
-Relationships in diagram 7:
+Relationships in diagram 8:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -140,11 +160,11 @@ Relationships in diagram 7:
 | ReapprovalChange | composition via `items` | ReapprovalChangedItem | 0..* |
 | ReapprovalScopeActivation | composition via `change` | ReapprovalChange | 1 |
 
-### 8. `VoidScopeActivation`
+### 9. `VoidScopeActivation`
 
-![Diagram 8 of flow/activation, VoidScopeActivation: the table below lists its relationships](activation/voidscopeactivation.svg)
+![Diagram 9 of flow/activation, VoidScopeActivation: the table below lists its relationships](activation/voidscopeactivation.svg)
 
-Relationships in diagram 8:
+Relationships in diagram 9:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -295,9 +315,134 @@ One open profile-check finding
 |---|---|---|---|
 | `code` | `finding_code` | yes |  |
 
-### `GateActivation`
+### `FlowConditionActivation`
 
 In diagram 2.
+
+What a condition of flow.toml sees (design-v8.7 §5 Flow graph). The loader checks each `[[transitions.when]]` cel against it, and the advisory engine builds one for each evaluation from the current capture, the newest version on the line and its build. version and build are left out of the activation until they exist, and a condition that reads one then evaluates to unknown, never true (constitution V): the host gives no value, and a caller reads none as unmet. A list is a field of a message, never a scope variable, and a map sits in a message too (spec 002, cel.profile.unknown_type)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `FlowStageFacts` | yes | The flow's current stage |
+| `record` | `FlowRecordFacts` | yes | The entities of the current capture |
+| `version` | `FlowVersionFacts` | no | The newest version on the line and its save checks. Absent before the first named save |
+| `build` | `FlowBuildFacts` | no | That version's build checks. Absent until a build of it exists |
+| `requirements` | `FlowRequirementResults` | yes | Each requirement, as the release reads it |
+| `decisions` | `FlowDecisions` | yes | The decisions, each with its status as read (design-v8.7 §5 Decisions): an accepted or rejected decision without its matching approval reads as proposed |
+| `rules` | `FlowRuleOutputs` | yes | The output of each rule list that flow.toml names under [rules], by the list's name |
+
+### `FlowStageFacts`
+
+In diagram 2.
+
+The current stage: its id, and its place in the flow's order from 0
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `FlowName` | yes |  |
+| `index` | `integer` | yes |  |
+
+### `FlowRecordFacts`
+
+In diagram 2.
+
+What the current capture holds, by entity kind
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `requirements` | `ProjectRequirementId[]` | yes | The ids of the requirements in requirements.toml |
+| `interfaces` | `string[]` | yes | The ids of the interfaces in interfaces.toml |
+| `parts` | `string[]` | yes | The part numbers of the parts under parts/ |
+
+### `FlowVersionFacts`
+
+In diagram 2.
+
+The newest version on the line
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | `string` | yes | The version's name, such as v1.2.0 |
+| `save_checks` | `FlowCheckResult[]` | yes | The results of the save's checks, one for each (check, subject) pair the save expected |
+
+### `FlowCheckResult`
+
+In diagram 2.
+
+One check result (design-v8.7 §2 Check results)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `check` | `check_id` | yes | The registry's check id, such as readback or fdm.enclosure |
+| `subject` | `string` | yes | What the check judged, such as a part number |
+| `status` | `FlowCheckStatus = pass\|fail\|warn\|unknown\|not_applicable` | yes |  |
+
+### `FlowBuildFacts`
+
+In diagram 2.
+
+The build of the newest version
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `checks` | `FlowCheckResult[]` | yes | The results of the build's checks, one for each (check, subject) pair the build expected |
+
+### `FlowRequirementResults`
+
+In diagram 2.
+
+The requirements. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | `FlowRequirementResult[]` | yes |  |
+
+### `FlowRequirementResult`
+
+In diagram 2.
+
+One requirement and whether the build meets it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `ProjectRequirementId` | yes |  |
+| `priority` | `ProjectRequirementPriority = must\|should\|may` | yes |  |
+| `outcome` | `FlowRequirementOutcome = met\|not_met\|unknown` | yes | What requirements_met reads: met, not_met, or unknown when no check measured it |
+
+### `FlowDecisions`
+
+In diagram 2.
+
+The decisions. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | `FlowDecisionResult[]` | yes |  |
+
+### `FlowDecisionResult`
+
+In diagram 2.
+
+One decision, with the status it reads as
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `ProjectDecisionId` | yes |  |
+| `status` | `ProjectDecisionStatus = proposed\|accepted\|rejected` | yes |  |
+
+### `FlowRuleOutputs`
+
+In diagram 2.
+
+The output of each rule list, by name, each rendered as text. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map. A condition reads one as rules.outputs.\<name>
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `outputs` | `string by key` | yes |  |
+
+### `GateActivation`
+
+In diagram 3.
 
 What a gate requirement sees, for any of the gate's steps. The provisional and full steps have no answer; only the human step does
 
@@ -319,7 +464,7 @@ What a gate requirement sees, for any of the gate's steps. The provisional and f
 
 ### `GateFacts`
 
-In diagram 2.
+In diagram 3.
 
 The gate the requirement belongs to, as the flow declares it
 
@@ -331,7 +476,7 @@ The gate the requirement belongs to, as the flow declares it
 
 ### `FullCheckFacts`
 
-In diagram 2.
+In diagram 3.
 
 The full-check packet on one version
 
@@ -344,7 +489,7 @@ The full-check packet on one version
 
 ### `FullCheckCase`
 
-In diagram 2.
+In diagram 3.
 
 One case of a full check, such as joint_sweep or fea
 
@@ -355,7 +500,7 @@ One case of a full check, such as joint_sweep or fea
 
 ### `SweepFacts`
 
-In diagram 2.
+In diagram 3.
 
 The full sweep of a full check
 
@@ -365,7 +510,7 @@ The full sweep of a full check
 
 ### `GatePolicyFacts`
 
-In diagram 2.
+In diagram 3.
 
 The effective policy for this gate
 
@@ -376,7 +521,7 @@ The effective policy for this gate
 
 ### `AnswerFacts`
 
-In diagram 2.
+In diagram 3.
 
 The approval in a human step's request. An empty, blank or declined answer reads approved false (FR-012)
 
@@ -388,7 +533,7 @@ The approval in a human step's request. An empty, blank or declined answer reads
 
 ### `ProvisionalFacts`
 
-In diagram 2.
+In diagram 3.
 
 A provisional decision
 
@@ -398,7 +543,7 @@ A provisional decision
 
 ### `DecisionRecords`
 
-In diagram 2.
+In diagram 3.
 
 The decision records. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
 
@@ -408,7 +553,7 @@ The decision records. A list wrapped in a message, because a scope variable is a
 
 ### `DecisionFacts`
 
-In diagram 2.
+In diagram 3.
 
 One decision record
 
@@ -420,7 +565,7 @@ One decision record
 
 ### `CommitmentStates`
 
-In diagram 2.
+In diagram 3.
 
 The state of every commitment the record holds. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
 
@@ -430,7 +575,7 @@ The state of every commitment the record holds. A list wrapped in a message, bec
 
 ### `CommitmentFacts`
 
-In diagram 2.
+In diagram 3.
 
 One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069). A brief's or an approach's staleness is judged over every sealed version since the commitment, so an item changed on a later version and put back stays changed; a freeze's or an issue's over its sealed files. Where that history isn't read yet, current, stale and changed_count are absent rather than false or 0: a typed read of an absent field gives its zero, so a rule guards each with has() and fails closed
 
@@ -447,7 +592,7 @@ One commitment's state on the version the step judges. The record holds no stale
 
 ### `VersionFacts`
 
-In diagram 3.
+In diagram 4.
 
 The facts of one built version, all of that exact version. The facts of its sealed identity, its outputs, its expected checks and its results are what the engine checks the invariant of freeze and issue over (FR-072)
 
@@ -467,7 +612,7 @@ The facts of one built version, all of that exact version. The facts of its seal
 
 ### `FastCheckFacts`
 
-In diagram 3.
+In diagram 4.
 
 One fast check of a version
 
@@ -479,7 +624,7 @@ One fast check of a version
 
 ### `ProvisionalChecks`
 
-In diagram 3.
+In diagram 4.
 
 The fast checks a provisional step requires on one version, each once
 
@@ -489,7 +634,7 @@ The fast checks a provisional step requires on one version, each once
 
 ### `DrawingFacts`
 
-In diagram 3.
+In diagram 4.
 
 One drawing of a version
 
@@ -500,7 +645,7 @@ One drawing of a version
 
 ### `OutputFacts`
 
-In diagram 3.
+In diagram 4.
 
 One applicable output of a version
 
@@ -513,7 +658,7 @@ One applicable output of a version
 
 ### `ExpectedCheckFacts`
 
-In diagram 3.
+In diagram 4.
 
 One expected check of a version, at one iteration
 
@@ -528,7 +673,7 @@ One expected check of a version, at one iteration
 
 ### `ResultFacts`
 
-In diagram 3.
+In diagram 4.
 
 One result of an expected check. A result is applicable only when both due and in_scope hold (FR-072)
 
@@ -544,7 +689,7 @@ One result of an expected check. A result is applicable only when both due and i
 
 ### `VersionFindings`
 
-In diagram 3.
+In diagram 4.
 
 The findings of one version: every finding of every result bundle on the version, a rerun's bundles included. The findings are append-only, so a rerun adds findings and never removes a fail (FR-070)
 
@@ -554,7 +699,7 @@ The findings of one version: every finding of every result bundle on the version
 
 ### `FindingFacts`
 
-In diagram 3.
+In diagram 4.
 
 One producer finding on the version, as its result bundle holds it, with its effective disposition from the findings record (record/manufacturing-findings). The effective disposition is the latest disposition that names the same finding id and the same producer bundle and manifest sha256; a finding that no disposition names reads open. An accepted_not_verified disposition names a result row, never a finding, so it sets no finding's status and shows only as the row's accepted_not_verified (FR-071)
 
@@ -573,7 +718,7 @@ One producer finding on the version, as its result bundle holds it, with its eff
 
 ### `StageCheckActivation`
 
-In diagram 3.
+In diagram 4.
 
 What a stage-check condition sees (FR-045). The shipped release condition reads the release gate's approval from gates (FR-057)
 
@@ -587,7 +732,7 @@ What a stage-check condition sees (FR-045). The shipped release condition reads 
 
 ### `GateStates`
 
-In diagram 3.
+In diagram 4.
 
 The state of every gate of the flow. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
 
@@ -597,7 +742,7 @@ The state of every gate of the flow. A list wrapped in a message, because a scop
 
 ### `UnconfirmedDecisions`
 
-In diagram 3.
+In diagram 4.
 
 The migrated decisions the owner hasn't confirmed, each once. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
 
@@ -607,7 +752,7 @@ The migrated decisions the owner hasn't confirmed, each once. A list wrapped in 
 
 ### `ChecksByIterationActivation`
 
-In diagram 4.
+In diagram 5.
 
 What the checks_by_iteration list sees
 
@@ -624,7 +769,7 @@ What the checks_by_iteration list sees
 
 ### `GateApprovalEntries`
 
-In diagram 4.
+In diagram 5.
 
 Each gate's approval, by gate id. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)
 
@@ -634,7 +779,7 @@ Each gate's approval, by gate id. A map wrapped in a message, because a scope va
 
 ### `GateApproval`
 
-In diagram 4.
+In diagram 5.
 
 Whether a gate is approved. Derived from the gate's effective decisions
 
@@ -644,7 +789,7 @@ Whether a gate is approved. Derived from the gate's effective decisions
 
 ### `ChecksVersionFacts`
 
-In diagram 4.
+In diagram 5.
 
 The version facts the checks_by_iteration list reads
 
@@ -655,7 +800,7 @@ The version facts the checks_by_iteration list reads
 
 ### `UnitFacts`
 
-In diagram 4.
+In diagram 5.
 
 A unit of the inner loop
 
@@ -666,7 +811,7 @@ A unit of the inner loop
 
 ### `StaleFamilies`
 
-In diagram 4.
+In diagram 5.
 
 The stale evidence families. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
 
@@ -676,7 +821,7 @@ The stale evidence families. A list wrapped in a message, because a scope variab
 
 ### `StaleFacts`
 
-In diagram 4.
+In diagram 5.
 
 One stale evidence family
 
@@ -687,7 +832,7 @@ One stale evidence family
 
 ### `StageOrderEntries`
 
-In diagram 4.
+In diagram 5.
 
 Each stage's index in the record's stage enum. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)
 
@@ -697,7 +842,7 @@ Each stage's index in the record's stage enum. A map wrapped in a message, becau
 
 ### `EdgeActivation`
 
-In diagram 5.
+In diagram 6.
 
 What an edge guard sees
 
@@ -708,7 +853,7 @@ What an edge guard sees
 
 ### `CritiqueFacts`
 
-In diagram 5.
+In diagram 6.
 
 The critique verdicts. Each field is absent until its producer returns it
 
@@ -720,7 +865,7 @@ The critique verdicts. Each field is absent until its producer returns it
 
 ### `CritiqueReview`
 
-In diagram 5.
+In diagram 6.
 
 One critique review
 
@@ -730,7 +875,7 @@ One critique review
 
 ### `CritiqueFindings`
 
-In diagram 5.
+In diagram 6.
 
 The critique findings
 
@@ -740,7 +885,7 @@ The critique findings
 
 ### `CritiqueFinding`
 
-In diagram 5.
+In diagram 6.
 
 One critique finding
 
@@ -750,7 +895,7 @@ One critique finding
 
 ### `Presence`
 
-In diagram 5.
+In diagram 6.
 
 Whether a fact is recorded. Derived
 
@@ -760,7 +905,7 @@ Whether a fact is recorded. Derived
 
 ### `LightReviewFacts`
 
-In diagram 6.
+In diagram 7.
 
 The light reviews of one version. Each field is absent until its producer returns it
 
@@ -772,7 +917,7 @@ The light reviews of one version. Each field is absent until its producer return
 
 ### `ReviewReturn`
 
-In diagram 6.
+In diagram 7.
 
 Whether a reviewer returned
 
@@ -782,7 +927,7 @@ Whether a reviewer returned
 
 ### `LightReviewFindings`
 
-In diagram 6.
+In diagram 7.
 
 The light-review findings of one version
 
@@ -792,7 +937,7 @@ The light-review findings of one version
 
 ### `LightReviewFinding`
 
-In diagram 6.
+In diagram 7.
 
 One light-review finding
 
@@ -802,7 +947,7 @@ One light-review finding
 
 ### `ReapprovalScopeActivation`
 
-In diagram 7.
+In diagram 8.
 
 Provisional: what reapproval_scope sees, evaluated once for each approved item in scope, once per approval and once per gate view, also when change.items is empty (spec 012, FR-030, FR-067). It gives a bool, true when the change affects the item. The selector only adds: an item whose own fingerprint differs is changed_since_approval whatever it gives. The gate activation gains no approvals
 
@@ -813,7 +958,7 @@ Provisional: what reapproval_scope sees, evaluated once for each approved item i
 
 ### `ReapprovalItem`
 
-In diagram 7.
+In diagram 8.
 
 One approved item in scope: its kind, its id and its fingerprint, as flow/flow's ApprovedItem holds them
 
@@ -825,7 +970,7 @@ One approved item in scope: its kind, its id and its fingerprint, as flow/flow's
 
 ### `ReapprovalChange`
 
-In diagram 7.
+In diagram 8.
 
 The change: each approved item in scope whose fingerprint differs from its baseline, each once. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
 
@@ -835,7 +980,7 @@ The change: each approved item in scope whose fingerprint differs from its basel
 
 ### `ReapprovalChangedItem`
 
-In diagram 7.
+In diagram 8.
 
 One changed item: its kind and its id
 
@@ -846,7 +991,7 @@ One changed item: its kind and its id
 
 ### `VoidScopeActivation`
 
-In diagram 8.
+In diagram 9.
 
 What the VOID scope sees, evaluated once for each stage after the voided one
 
@@ -857,7 +1002,7 @@ What the VOID scope sees, evaluated once for each stage after the voided one
 
 ### `VoidScopeStage`
 
-In diagram 8.
+In diagram 9.
 
 The stage the VOID scope is evaluated for
 
@@ -869,7 +1014,7 @@ The stage the VOID scope is evaluated for
 
 ### `VoidedFacts`
 
-In diagram 8.
+In diagram 9.
 
 The VOID
 
@@ -880,7 +1025,7 @@ The VOID
 
 ### `DispatchActivation`
 
-In diagram 8.
+In diagram 9.
 
 What the dispatch list sees: one obligation the process-check producer owns
 
@@ -891,7 +1036,7 @@ What the dispatch list sees: one obligation the process-check producer owns
 
 ### `DispatchOperation`
 
-In diagram 8.
+In diagram 9.
 
 The route operation of a dispatched obligation
 
@@ -901,7 +1046,7 @@ The route operation of a dispatched obligation
 
 ### `RigorActivation`
 
-In diagram 8.
+In diagram 9.
 
 What the rigor list sees
 
@@ -912,7 +1057,7 @@ What the rigor list sees
 
 ### `RigorPolicy`
 
-In diagram 8.
+In diagram 9.
 
 The project's rigor policy
 
@@ -922,7 +1067,7 @@ The project's rigor policy
 
 ### `DesignParametersActivation`
 
-In diagram 8.
+In diagram 9.
 
 What a rule across one part's design parameters sees (spec 002, FR-044): the part's parameters, in canonical units
 
@@ -932,7 +1077,7 @@ What a rule across one part's design parameters sees (spec 002, FR-044): the par
 
 ### `DesignParameterFacts`
 
-In diagram 8.
+In diagram 9.
 
 One part's design parameters by name, as its part.yaml states them (Records.Part.parameter_spec) but with each default, min and max converted to its dimension's canonical unit (spec 005, to_canonical), so that a rule never compares values in two units. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)
 
@@ -942,7 +1087,7 @@ One part's design parameters by name, as its part.yaml states them (Records.Part
 
 ### `FidelityActivation`
 
-In diagram 8.
+In diagram 9.
 
 What the fidelity list sees
 
@@ -953,7 +1098,7 @@ What the fidelity list sees
 
 ### `StagePosition`
 
-In diagram 8.
+In diagram 9.
 
 A stage's position: its id and its index in the record's stage enum (record/common.schema.json#/$defs/stage), from 0
 
@@ -964,7 +1109,7 @@ A stage's position: its id and its index in the record's stage enum (record/comm
 
 ### `GateStateFacts`
 
-In diagram 8.
+In diagram 9.
 
 One gate's state. approved is derived from the gate's effective decisions
 
@@ -982,3 +1127,5 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 |---|---|---|
 | `Iteration` | `inner`, `commit`, `provisional`, `full`, `design_freeze`, `release` | The iteration a checks_by_iteration list is evaluated for: a unit's inner loop, a commit, the provisional gate, the full gate, the design freeze or the release |
 | `ResultOutcome` | `pass`, `fail`, `unknown`, `missing` | An expected check's result on one obligation of one bundle. missing is a result absent from the bundle |
+| `FlowCheckStatus` | `pass`, `fail`, `warn`, `unknown`, `not_applicable` | A check result's status. not_applicable counts only where the registry declares the check inapplicable to its subject |
+| `FlowRequirementOutcome` | `met`, `not_met`, `unknown` | Whether a requirement is met, as the release reads it |

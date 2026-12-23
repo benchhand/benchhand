@@ -34,7 +34,7 @@ from pathlib import Path
 from benchhand_contracts import violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
-from benchhand_core.flow.loader import FLOW_SCHEMA
+from benchhand_core.gateflow.definition import FLOW_SCHEMA
 from benchhand_core.middleware.containment import NamedRoot
 from benchhand_core.middleware.step import ReportedInput
 from benchhand_core.record.finding import Finding, Severity

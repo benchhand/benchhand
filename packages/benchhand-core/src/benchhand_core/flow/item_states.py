@@ -60,7 +60,7 @@ from benchhand_contracts.models.record.decision_schema import Channel, GateDecis
 
 from benchhand_core.flow.approval_scope import ItemScope, item_scope, unreadable_finding
 from benchhand_core.flow.cel import FlowCel
-from benchhand_core.flow.definition import LoadedFlow
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.model import Record
 

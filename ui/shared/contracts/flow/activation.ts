@@ -205,6 +205,14 @@ export type Quantity2 = {
 } & {
   [k: string]: unknown;
 };
+/**
+ * A check result's status. not_applicable counts only where the registry declares the check inapplicable to its subject
+ */
+export type FlowCheckStatus = "pass" | "fail" | "warn" | "unknown" | "not_applicable";
+/**
+ * Whether a requirement is met, as the release reads it
+ */
+export type FlowRequirementOutcome = "met" | "not_met" | "unknown";
 
 /**
  * Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, "Structural scopes"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs
@@ -1458,4 +1466,202 @@ export interface ParameterSpec {
    * editable: the user may change the parameter; derived: the part's script computes it
    */
   role: "editable" | "derived";
+}
+/**
+ * What a condition of flow.toml sees (design-v8.7 §5 Flow graph). The loader checks each `[[transitions.when]]` cel against it, and the advisory engine builds one for each evaluation from the current capture, the newest version on the line and its build. version and build are left out of the activation until they exist, and a condition that reads one then evaluates to unknown, never true (constitution V): the host gives no value, and a caller reads none as unmet. A list is a field of a message, never a scope variable, and a map sits in a message too (spec 002, cel.profile.unknown_type)
+ */
+export interface FlowConditionActivation {
+  stage: FlowStageFacts;
+  record: FlowRecordFacts;
+  version?: FlowVersionFacts;
+  build?: FlowBuildFacts;
+  requirements: FlowRequirementResults;
+  decisions: FlowDecisions;
+  rules: FlowRuleOutputs;
+}
+/**
+ * The flow's current stage
+ */
+export interface FlowStageFacts {
+  /**
+   * A stage id or rule-list name
+   */
+  id: string;
+  index: number;
+}
+/**
+ * The entities of the current capture
+ */
+export interface FlowRecordFacts {
+  /**
+   * The ids of the requirements in requirements.toml
+   *
+   * Items: A requirement id, REQ- and three digits
+   */
+  requirements: string[];
+  /**
+   * The ids of the interfaces in interfaces.toml
+   */
+  interfaces: string[];
+  /**
+   * The part numbers of the parts under parts/
+   */
+  parts: string[];
+}
+/**
+ * The newest version on the line and its save checks. Absent before the first named save
+ */
+export interface FlowVersionFacts {
+  /**
+   * The version's name, such as v1.2.0
+   */
+  name: string;
+  /**
+   * The results of the save's checks, one for each (check, subject) pair the save expected
+   */
+  save_checks: FlowCheckResult[];
+}
+/**
+ * One check result (design-v8.7 §2 Check results)
+ */
+export interface FlowCheckResult {
+  /**
+   * A check id of the checks_by_iteration list, such as sweep.full or evidence.check
+   */
+  check: string;
+  /**
+   * What the check judged, such as a part number
+   */
+  subject: string;
+  status: FlowCheckStatus;
+}
+/**
+ * That version's build checks. Absent until a build of it exists
+ */
+export interface FlowBuildFacts {
+  /**
+   * The results of the build's checks, one for each (check, subject) pair the build expected
+   */
+  checks: FlowCheckResult[];
+}
+/**
+ * Each requirement, as the release reads it
+ */
+export interface FlowRequirementResults {
+  items: FlowRequirementResult[];
+}
+/**
+ * One requirement and whether the build meets it
+ */
+export interface FlowRequirementResult {
+  /**
+   * A requirement id, REQ- and three digits
+   */
+  id: string;
+  /**
+   * A requirement's priority: must, should or may
+   */
+  priority: "must" | "should" | "may";
+  /**
+   * What requirements_met reads: met, not_met, or unknown when no check measured it
+   */
+  outcome: "met" | "not_met" | "unknown";
+}
+/**
+ * The decisions, each with its status as read (design-v8.7 §5 Decisions): an accepted or rejected decision without its matching approval reads as proposed
+ */
+export interface FlowDecisions {
+  items: FlowDecisionResult[];
+}
+/**
+ * One decision, with the status it reads as
+ */
+export interface FlowDecisionResult {
+  /**
+   * A decision id, DR- and three digits
+   */
+  id: string;
+  /**
+   * A decision's status: proposed, accepted or rejected
+   */
+  status: "proposed" | "accepted" | "rejected";
+}
+/**
+ * The output of each rule list that flow.toml names under [rules], by the list's name
+ */
+export interface FlowRuleOutputs {
+  outputs: {
+    [k: string]: string;
+  };
+}
+/**
+ * The current stage: its id, and its place in the flow's order from 0
+ */
+export interface FlowStageFacts1 {
+  /**
+   * A stage id or rule-list name
+   */
+  id: string;
+  index: number;
+}
+/**
+ * What the current capture holds, by entity kind
+ */
+export interface FlowRecordFacts1 {
+  /**
+   * The ids of the requirements in requirements.toml
+   *
+   * Items: A requirement id, REQ- and three digits
+   */
+  requirements: string[];
+  /**
+   * The ids of the interfaces in interfaces.toml
+   */
+  interfaces: string[];
+  /**
+   * The part numbers of the parts under parts/
+   */
+  parts: string[];
+}
+/**
+ * The newest version on the line
+ */
+export interface FlowVersionFacts1 {
+  /**
+   * The version's name, such as v1.2.0
+   */
+  name: string;
+  /**
+   * The results of the save's checks, one for each (check, subject) pair the save expected
+   */
+  save_checks: FlowCheckResult[];
+}
+/**
+ * The build of the newest version
+ */
+export interface FlowBuildFacts1 {
+  /**
+   * The results of the build's checks, one for each (check, subject) pair the build expected
+   */
+  checks: FlowCheckResult[];
+}
+/**
+ * The requirements. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list
+ */
+export interface FlowRequirementResults1 {
+  items: FlowRequirementResult[];
+}
+/**
+ * The decisions. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list
+ */
+export interface FlowDecisions1 {
+  items: FlowDecisionResult[];
+}
+/**
+ * The output of each rule list, by name, each rendered as text. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map. A condition reads one as rules.outputs.<name>
+ */
+export interface FlowRuleOutputs1 {
+  outputs: {
+    [k: string]: string;
+  };
 }

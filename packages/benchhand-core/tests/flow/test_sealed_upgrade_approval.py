@@ -18,8 +18,8 @@ from pathlib import Path
 import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.transition import transition
+from benchhand_core.gateflow.definition import LoadedFlow
 from record.evidence.conftest import build_legacy, seal
 
 from .test_transition import (

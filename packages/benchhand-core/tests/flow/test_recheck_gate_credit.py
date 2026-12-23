@@ -26,13 +26,12 @@ from benchhand_contracts.models.record.policy_schema import Mode
 from benchhand_core.flow.activation import frozen_sealed, open_profile_findings, record_facts
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
-from benchhand_core.flow.definition import Flow, LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.flow.findings import RELAXATION_NOT_APPROVING
-from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.policy import POLICY, GateModeChange, PolicyService, Source
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.flow.transition import transition
+from benchhand_core.gateflow.definition import Flow, LoadedFlow
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import save_decision
 from record.evidence.conftest import build as build_sealed
@@ -40,6 +39,8 @@ from record.evidence.conftest import build_legacy as build
 from record.selection.test_confirm import SELECTION, confirm, publish
 from record.selection.test_confirm import ready as ready  # a fixture
 from record.test_record_commitments import set_flow, write_freeze_decision
+
+from flow.legacy_loader import load_flow
 
 from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
 from .test_decision_citations import _gated

@@ -10,13 +10,14 @@ from benchhand_contracts.base import ContractModel
 from typing_extensions import TypeAliasType
 from ..record import (
     common_schema,
-    decision_schema,
+    decision_schema as decision_schema_1,
     manufacturing_findings_schema,
     part_schema,
     policy_schema,
     product_schema,
 )
 from . import flow_schema
+from ..project import decision_schema, requirements_schema
 
 
 class Activation(RootModel[Any]):
@@ -85,6 +86,13 @@ class Activation(RootModel[Any]):
                             },
                         }
                     }
+                },
+                {
+                    "stage": {"id": "specify", "index": 2},
+                    "record": {"requirements": ["REQ-101"], "interfaces": ["INT-001"], "parts": ["LMP-0001"]},
+                    "requirements": {"items": [{"id": "REQ-101", "priority": "must", "outcome": "unknown"}]},
+                    "decisions": {"items": [{"id": "DR-001", "status": "proposed"}]},
+                    "rules": {"outputs": {"fidelity": "F1"}},
                 },
             ],
             title="benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional",
@@ -378,6 +386,40 @@ class StaleFacts(ContractModel):
     """
     A changed part made it stale
     """
+
+
+class FlowCheckStatus(Enum):
+    """
+    A check result's status. not_applicable counts only where the registry declares the check inapplicable to its subject
+    """
+
+    pass_ = "pass"
+    fail = "fail"
+    warn = "warn"
+    unknown = "unknown"
+    not_applicable = "not_applicable"
+
+
+class FlowRequirementOutcome(Enum):
+    """
+    Whether a requirement is met, as the release reads it
+    """
+
+    met = "met"
+    not_met = "not_met"
+    unknown = "unknown"
+
+
+class FlowRuleOutputs(ContractModel):
+    """
+    The output of each rule list, by name, each rendered as text. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map. A condition reads one as rules.outputs.<name>
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    outputs: dict[str, str]
 
 
 class CheckId(RootModel[str]):
@@ -943,6 +985,103 @@ class RigorPolicy(ContractModel):
     """
 
 
+class FlowStageFacts(ContractModel):
+    """
+    The current stage: its id, and its place in the flow's order from 0
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A stage id or rule-list name
+    """
+    index: Annotated[int, Field(ge=0, le=2147483647)]
+
+
+class FlowRecordFacts(ContractModel):
+    """
+    What the current capture holds, by entity kind
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    requirements: list[Annotated[str, StringConstraints(pattern=r"^REQ-[0-9]{3}$")]]
+    """
+    The ids of the requirements in requirements.toml
+    """
+    interfaces: list[str]
+    """
+    The ids of the interfaces in interfaces.toml
+    """
+    parts: list[str]
+    """
+    The part numbers of the parts under parts/
+    """
+
+
+class FlowCheckResult(ContractModel):
+    """
+    One check result (design-v8.7 §2 Check results)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    check: Annotated[
+        str, Field(examples=["fea.stale_cases"], pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")
+    ]
+    """
+    The registry's check id, such as readback or fdm.enclosure
+    """
+    subject: str
+    """
+    What the check judged, such as a part number
+    """
+    status: FlowCheckStatus
+
+
+class FlowRequirementResult(ContractModel):
+    """
+    One requirement and whether the build meets it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^REQ-[0-9]{3}$")]
+    """
+    A requirement id, REQ- and three digits
+    """
+    priority: requirements_schema.ProjectRequirementPriority
+    outcome: FlowRequirementOutcome
+    """
+    What requirements_met reads: met, not_met, or unknown when no check measured it
+    """
+
+
+class FlowDecisionResult(ContractModel):
+    """
+    One decision, with the status it reads as
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision id, DR- and three digits
+    """
+    status: decision_schema.ProjectDecisionStatus
+
+
 class DecisionRecords(ContractModel):
     """
     The decision records. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
@@ -976,7 +1115,7 @@ class CommitmentFacts(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    kind: decision_schema.CommitmentKind
+    kind: decision_schema_1.CommitmentKind
     version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
     """
     A built version label
@@ -1164,6 +1303,64 @@ class DesignParameterFacts(ContractModel):
         populate_by_name=True,
     )
     parameters: dict[str, part_schema.ParameterSpec]
+
+
+class FlowVersionFacts(ContractModel):
+    """
+    The newest version on the line
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: str
+    """
+    The version's name, such as v1.2.0
+    """
+    save_checks: list[FlowCheckResult]
+    """
+    The results of the save's checks, one for each (check, subject) pair the save expected
+    """
+
+
+class FlowBuildFacts(ContractModel):
+    """
+    The build of the newest version
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    checks: list[FlowCheckResult]
+    """
+    The results of the build's checks, one for each (check, subject) pair the build expected
+    """
+
+
+class FlowRequirementResults(ContractModel):
+    """
+    The requirements. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    items: list[FlowRequirementResult]
+
+
+class FlowDecisions(ContractModel):
+    """
+    The decisions. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    items: list[FlowDecisionResult]
 
 
 class CommitmentStates(ContractModel):
@@ -1377,6 +1574,45 @@ class DesignParametersActivation(ContractModel):
         populate_by_name=True,
     )
     part: DesignParameterFacts
+
+
+class FlowConditionActivation(ContractModel):
+    """
+    What a condition of flow.toml sees (design-v8.7 §5 Flow graph). The loader checks each `[[transitions.when]]` cel against it, and the advisory engine builds one for each evaluation from the current capture, the newest version on the line and its build. version and build are left out of the activation until they exist, and a condition that reads one then evaluates to unknown, never true (constitution V): the host gives no value, and a caller reads none as unmet. A list is a field of a message, never a scope variable, and a map sits in a message too (spec 002, cel.profile.unknown_type)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: FlowStageFacts
+    """
+    The flow's current stage
+    """
+    record: FlowRecordFacts
+    """
+    The entities of the current capture
+    """
+    version: FlowVersionFacts | None = None
+    """
+    The newest version on the line and its save checks. Absent before the first named save
+    """
+    build: FlowBuildFacts | None = None
+    """
+    That version's build checks. Absent until a build of it exists
+    """
+    requirements: FlowRequirementResults
+    """
+    Each requirement, as the release reads it
+    """
+    decisions: FlowDecisions
+    """
+    The decisions, each with its status as read (design-v8.7 §5 Decisions): an accepted or rejected decision without its matching approval reads as proposed
+    """
+    rules: FlowRuleOutputs
+    """
+    The output of each rule list that flow.toml names under [rules], by the list's name
+    """
 
 
 class GateActivation(ContractModel):

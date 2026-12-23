@@ -14,7 +14,7 @@ namespace Cel.Scope;
 /** Provisional: the rule-scope file, contracts/cel/scopes.yaml (ADR-0020). It declares every rule scope: the variables a CEL expression of the scope sees, each typed by one node of a published schema, and the fields the scope leaves out. The generator validates the file against this contract before it reads any scope, and writes each scope's descriptor set and environment profile manifest from it. profile holds the settings every scope shares. Each scope name appears once */
 @summary("benchhand CEL rule-scope file, provisional")
 @id("https://benchhand.dev/contracts/cel/scope.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model RuleScopeFile {
   profile: ProfileSettings;
@@ -73,7 +73,7 @@ model OmittedField {
   path: string;
 }
 
-/** The slot a scope types. Each standalone slot's output type is bool. Each rule-list slot, checks_by_iteration, dispatch, fidelity and rigor, has its kind's output type (flow/rules) */
+/** The slot a scope types. Each standalone slot's output type is bool, flow_condition (a condition of flow.toml) included. Each rule-list slot, checks_by_iteration, dispatch, fidelity and rigor, has its kind's output type (flow/rules) */
 union ScopeSlot {
   "gate_requirement",
   "edge_guard",
@@ -85,6 +85,7 @@ union ScopeSlot {
   "fidelity",
   "rigor",
   "design_parameters",
+  "flow_condition",
 }
 
 @@example(

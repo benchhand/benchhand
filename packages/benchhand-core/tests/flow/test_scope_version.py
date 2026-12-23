@@ -26,9 +26,9 @@ import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.flow.approval_scope import item_scope, side_scope
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.snapshot import Sealed, mismatched_paths, read_sealed
 from benchhand_core.flow.transition import FlowResult, transition
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.record.evidence.reader import file_state
 from benchhand_core.record.impact.sides import current_side
 from benchhand_core.record.store import load_record

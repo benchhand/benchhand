@@ -26,8 +26,8 @@ from benchhand_core.flow.decision_request import (
     IntervalFacts,
     RequestContext,
 )
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.policy import GateMode, Source
+from benchhand_core.gateflow.definition import Flow
 
 from .test_decision_request import (
     APPROVAL,

@@ -29,9 +29,9 @@ from benchhand_core.flow.activation import (
     record_facts,
 )
 from benchhand_core.flow.activation import open_profile_findings as profile_findings
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.flow.sealed_basis import sealed_history
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.record.model import as_json, cites_approval
 from benchhand_core.record.profile.questions import applicable
 from benchhand_core.record.profile.recorder import Recording, record_profile

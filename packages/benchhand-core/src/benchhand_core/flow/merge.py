@@ -38,7 +38,7 @@ from typing import NamedTuple, Protocol
 from benchhand_contracts import Finding
 
 from benchhand_core.cel.findings import DISPATCH_UNKNOWN as _CEL_DISPATCH_UNKNOWN
-from benchhand_core.flow.definition import GateRequirement, LoadedFlow, RuleListKind
+from benchhand_core.flow.definition import RuleListKind
 from benchhand_core.flow.findings import (
     DISPATCH_NO_HANDLER,
     DISPATCH_UNKNOWN,
@@ -47,7 +47,7 @@ from benchhand_core.flow.findings import (
     NO_VALUE,
     OUTPUT_TYPE,
 )
-from benchhand_core.flow.loader import provider_file
+from benchhand_core.gateflow.definition import GateRequirement, LoadedFlow, provider_file
 from benchhand_core.record.finding import Severity
 
 __all__ = [

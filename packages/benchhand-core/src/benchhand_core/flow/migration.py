@@ -102,7 +102,6 @@ from benchhand_core.flow.boundary import (
     WriteOutcome,
     WriteSession,
 )
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.files import (
     FlowFileError,
     ProjectAnchor,
@@ -121,6 +120,7 @@ from benchhand_core.flow.findings import (
 )
 from benchhand_core.flow.phase import phase_of
 from benchhand_core.flow.records import error_findings, read_evaluation_record
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError, RecordReadError, RecordTooLargeError

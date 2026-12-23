@@ -62,6 +62,7 @@ def test_host_reproduces_the_jcs_vector_digest_from_the_manifest_bytes() -> None
         "flow.edge",
         "flow.void_scope",
         "flow.stage_check",
+        "flow.condition",
         "rule_list.checks_by_iteration",
         "rule_list.dispatch",
         "rule_list.fidelity",

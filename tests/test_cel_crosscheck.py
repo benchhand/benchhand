@@ -35,6 +35,7 @@ from cel_crosscheck.run import (
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FLOW = REPO_ROOT / "packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml"
+FLOW_TOML = REPO_ROOT / "packages/benchhand-core/src/benchhand_core/flow/data/flow.toml"
 SLOTS_FILE = REPO_ROOT / "tests/fixtures/cel/slot-expressions.yaml"
 
 pytestmark = pytest.mark.skipif(shutil.which("go") is None, reason="needs go (mise install)")
@@ -75,7 +76,9 @@ def test_task_check_runs_the_cross_check_on_the_shipped_flow_and_the_slot_file()
     script = taskfile_support.commands("cel-crosscheck")[-1]
     flows = re.search(r"^\s*if \[ \$# -eq 0 \]; then\n\s*set -- ([^\n]*)\n", script, flags=re.MULTILINE)
     assert flows is not None
-    assert flows[1].split() == [path.relative_to(REPO_ROOT).as_posix() for path in (FLOW, SLOTS_FILE)]
+    assert flows[1].split() == [
+        path.relative_to(REPO_ROOT).as_posix() for path in (FLOW, FLOW_TOML, SLOTS_FILE)
+    ]
 
 
 def test_the_cases_cover_each_standalone_slot_that_has_a_scope() -> None:
@@ -90,8 +93,9 @@ def test_the_cases_cover_each_standalone_slot_that_has_a_scope() -> None:
         ScopeSlot.void_scope,
         ScopeSlot.stage_check,
         ScopeSlot.approval_scope_selector,
+        ScopeSlot.flow_condition,
     }
-    assert {case.slot for case in [*cases(FLOW), *cases(SLOTS_FILE)]} == scoped
+    assert {case.slot for case in [*cases(FLOW), *cases(FLOW_TOML), *cases(SLOTS_FILE)]} == scoped
 
 
 def test_the_slot_file_passes_both_checkers(celcheck: Path, capsys: pytest.CaptureFixture[str]) -> None:

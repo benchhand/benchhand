@@ -69,10 +69,8 @@ from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.decision_writer import FlowDecisionWriter, declared_edges
 from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWriter, update_decision
-from benchhand_core.flow.definition import FlowLoad, LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.gates import DerivedGate, previous_human_gate
-from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.flow.sealed_basis import sealed_history
@@ -83,6 +81,7 @@ from benchhand_core.flow.transition import (
     transition,
     unapproved_edges,
 )
+from benchhand_core.gateflow.definition import FlowLoad, LoadedFlow
 from benchhand_core.record.errors import RecordReadError, WorkLimit
 from benchhand_core.record.evidence.built import BundleKind
 from benchhand_core.record.evidence.obligations import required_checks
@@ -100,6 +99,8 @@ from record.evidence.conftest import build, host_seal, seal, seal_check, stage_r
 from record.selection.test_confirm import confirm, publish
 from record.selection.test_confirm import ready as ready  # a fixture
 from record.test_assembly_budget import nest_a_deep_chain
+
+from flow.legacy_loader import load_flow
 
 from .conftest import SyntaxOnlyCel, flow_source, shipped_rule_lists, verified_bundles
 
