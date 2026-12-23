@@ -77,6 +77,7 @@ logs its length at ``INFO``, for the lock-cost measurement (design-v8.7 §21). N
 from __future__ import annotations
 
 import errno
+import os
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -232,8 +233,8 @@ MESSAGE_CAP_BYTES = 64 * 1024
 """The most bytes of a save's message: it goes into the manifest and the version commit's message."""
 MAINLINE = "main"
 PROJECT = "."
-_SIGNATURE = ("benchhand", "benchhand@localhost")  # when the repository's config names no user at all
-_IDENTITY_KEYS = ("user.name", "user.email")
+_SIGNATURE = ("benchhand", "benchhand@localhost")  # when no source names a name or an email for a role
+_FIELDS = ("name", "email")
 IDENTITY_INCOMPLETE = "save.identity_incomplete"
 
 
@@ -387,8 +388,16 @@ class _Save:
         self.token = token(site.project_id, request.op_id)
         self.settled: tuple[Finding, ...] = ()
         self.findings: list[Finding] = []
+        self.identity: _Identity | None = None
 
     def run(self) -> Saved | SaveStopped:
+        """An incomplete identity refuses first, reading only: before the admission's settlement, ``HEAD.lock`` and the
+        capture, since each of them writes. A retry of a save already published, or recorded by an earlier run, is the
+        one exception: it settles that run's save and replies from what the run wrote, which needs no identity, and
+        a retry that must make a new version after all refuses before ``HEAD.lock``."""
+        identity = _identity(self.repo)
+        if isinstance(identity, Finding) and not self._resumes():
+            return self._stopped(identity)
         admitted = admit(self.site)
         if isinstance(admitted, Finding):
             return self._stopped(admitted)
@@ -402,6 +411,9 @@ class _Save:
             return self._retried(retried)
         if saved.elsewhere:
             return self._elsewhere(saved.elsewhere)
+        if isinstance(identity, Finding):
+            return self._stopped(identity)
+        self.identity = identity
         try:
             if not take_lock(self.store.git_dir, HEAD_LOCK, self.token):
                 return SaveStopped(_busy(HEAD_LOCK), self.settled)
@@ -413,6 +425,11 @@ class _Save:
         """A refusal before step 1: ``published`` says whether a tag of this ``op_id`` is in place, so a retry of a
         save whose settlement keeps failing never reads as no version."""
         return SaveStopped(finding, self.settled, published=self._visible())
+
+    def _resumes(self) -> bool:
+        """Whether this ``op_id`` has a save in place or recorded, which needs no identity to finish or reply."""
+        pending = read_pending(self.site)
+        return self._visible() or (isinstance(pending, tuple) and pending[1].op_id == self.request.op_id)
 
     def _visible(self) -> bool:
         op_id = self.request.op_id
@@ -739,7 +756,6 @@ class _Save:
         if len(manifest) > MANIFEST_CAP:
             raise _Refused(_too_large("manifest", len(manifest), MANIFEST_CAP))
         _check_documents(derived.documents)
-        signature = _signature(self.repo)
         documents = {
             **derived.documents,
             **snapshot_documents(named.machines),
@@ -750,7 +766,11 @@ class _Save:
         tree = version_tree(self.repo, base, captured, self.prefix, documents)
         message = f"benchhand: {named.tag}: {self.request.message.strip()}\n"
         parents = [] if pin.old_tip is None else [pin.old_tip]
-        commit = self.repo.create_commit(None, signature, signature, message, tree.tree, parents)
+        identity = self.identity
+        assert identity is not None  # a save that runs past the admission holds a complete identity
+        commit = self.repo.create_commit(
+            None, identity.author, identity.committer, message, tree.tree, parents
+        )
         tag_message = VersionTagMessage(
             op_id=self.request.op_id,
             author=self.request.author,
@@ -759,7 +779,9 @@ class _Save:
         )
         text = canonical_json(tag_message.model_dump(mode="json")).decode()
         try:
-            tag_object = write_tag(self.store, name=named.tag, target=commit, tagger=signature, message=text)
+            tag_object = write_tag(
+                self.store, name=named.tag, target=commit, tagger=identity.committer, message=text
+            )
         except TagTooLarge as large:
             raise _Refused(_too_large(large.what, large.size, large.cap)) from large
         return tree, commit, tag_object
@@ -916,19 +938,62 @@ def _checks_bytes(checks: tuple[CheckResult, ...]) -> bytes:
     )
 
 
-def _signature(repo: pygit2.Repository) -> pygit2.Signature:
-    """The identity of the version commit and its tag: the repository's ``user.name`` and ``user.email``, or
-    ``benchhand`` when the config names neither. A config that names one, or a blank one, is a mistake the user can
-    fix in a line, and signing as ``benchhand`` would drop the name they set: the save refuses and names the key."""
+@dataclass(frozen=True)
+class _Identity:
+    """Who a version is signed by, as git resolves the two roles apart: the author of the commit, and the committer of
+    the commit and the tagger of its tag."""
+
+    author: pygit2.Signature
+    committer: pygit2.Signature
+
+
+def _identity(repo: pygit2.Repository) -> _Identity | Finding:
+    """The identity of the version commit and its tag, read as git reads it and never guessed. Each role takes its
+    name and its email from the first source that sets one: ``GIT_AUTHOR_*`` or ``GIT_COMMITTER_*``, then
+    ``author.*`` or ``committer.*``, then ``user.*``. A role no source names at all signs as ``benchhand``. A role
+    with a name and no email, or the reverse, or a blank one, is a mistake the user can fix in a line, and signing as
+    ``benchhand`` would drop what they set: the save refuses and names the source."""
     config = repo.config
-    try:
-        return repo.default_signature
-    except (KeyError, pygit2.InvalidError):
-        pass
-    blank = [key for key in _IDENTITY_KEYS if not _config_value(config, key)]
-    if len(blank) == len(_IDENTITY_KEYS) and not any(key in config for key in _IDENTITY_KEYS):
+    roles = [_role(config, "author", "AUTHOR"), _role(config, "committer", "COMMITTER")]
+    for role in roles:
+        if isinstance(role, Finding):
+            return role
+    author, committer = roles
+    assert isinstance(author, pygit2.Signature) and isinstance(committer, pygit2.Signature)
+    return _Identity(author, committer)
+
+
+def _role(config: pygit2.Config, role: str, env: str) -> pygit2.Signature | Finding:
+    found = {field_: _first_source(config, role, env, field_) for field_ in _FIELDS}
+    if all(source is None for source in found.values()):
         return pygit2.Signature(*_SIGNATURE)
-    raise _Refused(_identity_incomplete(blank or list(_IDENTITY_KEYS)))
+    blank = [
+        f"user.{field_}" if source is None else source[0]
+        for field_, source in found.items()
+        if source is None or not _usable(source[1])
+    ]
+    if blank:
+        return _identity_incomplete(blank)
+    name, email = (found[field_] for field_ in _FIELDS)
+    assert name is not None and email is not None  # no source was blank
+    return pygit2.Signature(name[1], email[1])
+
+
+def _usable(value: str) -> bool:
+    """A value a signature holds: not blank, and with no angle bracket or control character, which git drops from
+    an identity and a commit's header can't carry."""
+    return bool(value) and not any(char in "<>" or ord(char) < 0x20 or ord(char) == 0x7F for char in value)
+
+
+def _first_source(config: pygit2.Config, role: str, env: str, field_: str) -> tuple[str, str] | None:
+    """The label and the stripped value of the first source that sets ``field_`` for the role, blank or not."""
+    variable = f"GIT_{env}_{field_.upper()}"
+    if variable in os.environ:
+        return variable, os.environ[variable].strip()
+    for key in (f"{role}.{field_}", f"user.{field_}"):
+        if key in config:
+            return key, _config_value(config, key)
+    return None
 
 
 def _config_value(config: pygit2.Config, key: str) -> str:
@@ -940,9 +1005,14 @@ def _config_value(config: pygit2.Config, key: str) -> str:
 
 def _identity_incomplete(blank: list[str]) -> Finding:
     keys = " and ".join(blank)
+    hint = (
+        f"`git config {blank[0]} <value>`"
+        if "." in blank[0]
+        else f"a value for {blank[0]} in the environment"
+    )
     message = (
-        f"the repository's git config has no usable {keys}, and a version is signed with both a name and an email or "
-        f"with neither, so no version was made; set it with `git config {blank[0]} <value>`, or unset both"
+        f"the git identity has no usable {keys} (a name and an email are not blank and hold no angle bracket or control character), and a version is signed with both a name and an email or "
+        f"with neither, so no version was made; set it with {hint}, or unset both"
     )
     return error(IDENTITY_INCOMPLETE, PROJECT, message, subject=blank[0])
 
