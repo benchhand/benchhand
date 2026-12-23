@@ -62,11 +62,19 @@ scalar ResultFilePath extends string;
 @pattern("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)Z$")
 scalar ResultTimestamp extends string;
 
-@@example(ResultRecord, #{
-  format: "benchhand.result/1",
-  op_id: "01JH0000000000000000000001",
-  kind: "restore",
-  plan_id: "01JH0000000000000000000002",
-  at: "2026-12-22T10:00:00Z",
-  reply: #{ direction: "resume", to: "2222222222222222222222222222222222222222", recovered: #[], recovered_omitted: 0 },
-});
+@@example(
+  ResultRecord,
+  #{
+    format: "benchhand.result/1",
+    op_id: "01JH0000000000000000000001",
+    kind: "restore",
+    plan_id: "01JH0000000000000000000002",
+    at: "2026-12-22T10:00:00Z",
+    reply: #{
+      direction: "resume",
+      to: "2222222222222222222222222222222222222222",
+      recovered: #[],
+      recovered_omitted: 0,
+    },
+  }
+);

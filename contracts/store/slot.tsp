@@ -65,13 +65,16 @@ scalar SlotMode extends int32;
 @pattern("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)Z$")
 scalar SlotTimestamp extends string;
 
-@@example(SlotRecord, #{
-  format: "benchhand.slot/1",
-  path: "parts/base.toml",
-  plan_kind: "restore",
-  direction: "resume",
-  start: "4444444444444444444444444444444444444444",
-  start_mode: 420,
-  start_held_by: "1111111111111111111111111111111111111111",
-  at: "2026-12-22T10:00:00Z",
-});
+@@example(
+  SlotRecord,
+  #{
+    format: "benchhand.slot/1",
+    path: "parts/base.toml",
+    plan_kind: "restore",
+    direction: "resume",
+    start: "4444444444444444444444444444444444444444",
+    start_mode: 420,
+    start_held_by: "1111111111111111111111111111111111111111",
+    at: "2026-12-22T10:00:00Z",
+  }
+);

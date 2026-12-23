@@ -30,9 +30,12 @@ model SlotCheckRecord {
   put_back: "linked" | "path_taken" | "none";
 }
 
-@@example(SlotCheckRecord, #{
-  format: "benchhand.slot-check/1",
-  sha256: "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
-  equals_start: true,
-  put_back: "none",
-});
+@@example(
+  SlotCheckRecord,
+  #{
+    format: "benchhand.slot-check/1",
+    sha256: "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+    equals_start: true,
+    put_back: "none",
+  }
+);

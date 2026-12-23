@@ -87,29 +87,35 @@ model GitHead {
   oid: ObjectId | null;
 }
 
-@@example(IntentRecord, #{
-  format: "benchhand.intent/1",
-  kind: "restore",
-  op_id: "01JH0000000000000000000001",
-  plan_id: "01JH0000000000000000000002",
-  project_path: "hw/lamp",
-  from: "1111111111111111111111111111111111111111",
-  to: "2222222222222222222222222222222222222222",
-  git_head: #{ ref: "refs/heads/main", oid: "3333333333333333333333333333333333333333" },
-  plan: #[
-    #{
-      path: "parts/base.toml",
-      expect: "4444444444444444444444444444444444444444",
-      target: "5555555555555555555555555555555555555555",
-      expect_mode: 420,
-      target_mode: 420,
+@@example(
+  IntentRecord,
+  #{
+    format: "benchhand.intent/1",
+    kind: "restore",
+    op_id: "01JH0000000000000000000001",
+    plan_id: "01JH0000000000000000000002",
+    project_path: "hw/lamp",
+    from: "1111111111111111111111111111111111111111",
+    to: "2222222222222222222222222222222222222222",
+    git_head: #{
+      ref: "refs/heads/main",
+      oid: "3333333333333333333333333333333333333333",
     },
-    #{
-      path: "parts/new.toml",
-      expect: "absent",
-      target: "6666666666666666666666666666666666666666",
-      expect_mode: null,
-      target_mode: 493,
-    }
-  ],
-});
+    plan: #[
+      #{
+        path: "parts/base.toml",
+        expect: "4444444444444444444444444444444444444444",
+        target: "5555555555555555555555555555555555555555",
+        expect_mode: 420,
+        target_mode: 420,
+      },
+      #{
+        path: "parts/new.toml",
+        expect: "absent",
+        target: "6666666666666666666666666666666666666666",
+        expect_mode: null,
+        target_mode: 493,
+      }
+    ],
+  }
+);

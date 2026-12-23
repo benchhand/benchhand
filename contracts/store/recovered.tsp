@@ -126,26 +126,32 @@ scalar SlotSize extends integer;
 @extension("not", #{ pattern: "(^|/)\\.{1,2}(/|$)" })
 scalar ReportFilePath extends string;
 
-@@example(RecoveredSlots, #{
-  slots: #[
-    #{
-      plan_id: "01JH0000000000000000000002",
-      attempt: "01JH0000000000000000000003",
-      path: "parts/base.toml",
-      slot: ".benchhand/recovered/01JH0000000000000000000002/01JH0000000000000000000003/base.toml",
-      plan_kind: "restore",
-      direction: "resume",
-      start: "4444444444444444444444444444444444444444",
-      start_held_by: "1111111111111111111111111111111111111111",
-      at: "2026-12-22T10:00:00Z",
-      size: 12,
-      equals_start: true,
-      only_copy: false,
-    }
-  ],
-  total_bytes: 12,
-});
+@@example(
+  RecoveredSlots,
+  #{
+    slots: #[
+      #{
+        plan_id: "01JH0000000000000000000002",
+        attempt: "01JH0000000000000000000003",
+        path: "parts/base.toml",
+        slot: ".benchhand/recovered/01JH0000000000000000000002/01JH0000000000000000000003/base.toml",
+        plan_kind: "restore",
+        direction: "resume",
+        start: "4444444444444444444444444444444444444444",
+        start_held_by: "1111111111111111111111111111111111111111",
+        at: "2026-12-22T10:00:00Z",
+        size: 12,
+        equals_start: true,
+        only_copy: false,
+      }
+    ],
+    total_bytes: 12,
+  }
+);
 
 @@example(RecoveredListInput, #{ folder: "/home/ada/hw/lamp" });
-@@example(RecoveredClearInput, #{ folder: "/home/ada/hw/lamp", plan_id: "01JH0000000000000000000002" });
+@@example(
+  RecoveredClearInput,
+  #{ folder: "/home/ada/hw/lamp", plan_id: "01JH0000000000000000000002" }
+);
 @@example(RecoveredClearInput, #{ folder: "/home/ada/hw/lamp", all: true });
