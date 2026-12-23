@@ -117,6 +117,8 @@ A part's [hints.fdm] table in part.toml: how it should be printed. Every field i
 | `infill_pct` | `number` | no | The infill, in percent from 0 to 100 |
 | `orientation` | `FdmOrientation` | no |  |
 | `supports` | `FdmSupports = none\|auto\|tree` | no | The support style: none, auto or tree |
+| `protect` | `FdmFeatureId[1..*]` | no | Feature ids of faces to keep free of supports, or cosmetic. print/hints.json gives them to the person who slices as an instruction, and no check reads them (design-v8.7 §6 Outputs; C-38) |
+| `note` | `string` | no | A note to the person who slices. print/hints.json gives it as an instruction, and no check reads it (design-v8.7 §6 Outputs; C-38) |
 
 ### `FdmCalibration`
 

@@ -12,7 +12,11 @@
       "walls": 3,
       "infill_pct": 25,
       "orientation": "as-modelled",
-      "supports": "auto"
+      "supports": "auto",
+      "protect": [
+        "seat_bore"
+      ],
+      "note": "Print the shade down"
     }
   ],
   "$defs": {
@@ -456,8 +460,27 @@
         "supports": {
           "description": "The support style: none, auto or tree",
           "$ref": "#/$defs/FdmSupports"
+        },
+        "protect": {
+          "description": "Feature ids of faces to keep free of supports, or cosmetic. print/hints.json gives them to the person who slices as an instruction, and no check reads them (design-v8.7 §6 Outputs; C-38)",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/FdmFeatureId"
+          }
+        },
+        "note": {
+          "description": "A note to the person who slices. print/hints.json gives it as an instruction, and no check reads it (design-v8.7 §6 Outputs; C-38)",
+          "type": "string",
+          "minLength": 1
         }
       }
+    },
+    "FdmFeatureId": {
+      "description": "A feature id, as the part's drawing_features emits it",
+      "type": "string",
+      "minLength": 1
     },
     "FdmSupports": {
       "description": "The support style: none, auto or tree",

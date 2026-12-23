@@ -54,6 +54,9 @@ class StubFdm:
     def expected(self, part: Part) -> Sequence[str]:
         return ["fdm.stub_wall"]
 
+    def inapplicable(self, part: Part, material: BaseModel | None) -> Mapping[str, str]:
+        return {}
+
     def required_outputs(self, part: Part, hints: BaseModel | None) -> Sequence[str]:
         self.seen_hints[part.pn] = hints
         return [f"print/{part.pn}.3mf", f"print/{part.pn}.stl"]
@@ -405,6 +408,22 @@ class Foreign(StubFdm):
 def test_a_plugin_that_expects_a_check_outside_its_family_is_refused() -> None:
     registry = ProcessRegistry.of(Foreign())
     with pytest.raises(ValueError, match="isn't of its family fdm"):
+        expected_set(registry.check_registry(), lamp_record(), build_list("fdm.*"))
+
+
+@dataclass
+class StrayExemption(StubFdm):
+    """A stub that declares a check it doesn't expect inapplicable."""
+
+    def inapplicable(self, part: Part, material: BaseModel | None) -> Mapping[str, str]:
+        return {"fdm.enclosure": "enclosure.not_required"}
+
+
+def test_a_plugin_that_exempts_a_check_it_does_not_expect_is_refused() -> None:
+    registry = ProcessRegistry.of(StrayExemption())
+    with pytest.raises(
+        ValueError, match="declares fdm.enclosure inapplicable to LMP-0001, which it doesn't expect"
+    ):
         expected_set(registry.check_registry(), lamp_record(), build_list("fdm.*"))
 
 
