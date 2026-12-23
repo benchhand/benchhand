@@ -35,11 +35,11 @@ def test_the_merge_queue_squashes_and_batches_up_to_five() -> None:
     assert queue == {
         "merge_method": "SQUASH",
         "grouping_strategy": "ALLGREEN",
-        "max_entries_to_build": 4,
+        "max_entries_to_build": 3,
         "max_entries_to_merge": 5,
         "min_entries_to_merge": 1,
         "min_entries_to_merge_wait_minutes": 2,
-        "check_response_timeout_minutes": 75,
+        "check_response_timeout_minutes": 120,
     }
 
 
