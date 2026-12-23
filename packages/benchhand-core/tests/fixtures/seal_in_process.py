@@ -9,7 +9,7 @@ boundary of research R6's publish table, so the next seal meets what a crash the
 
 - ``during_assembly``: step 7 wrote the version's text files in its assembly folder, before its binaries and its
   ``manifest.json``;
-- ``during_intent``: step 8 synced the intent's temporary file and hasn't linked it into place;
+- ``during_intent``: step 8 synced the intent's temporary file and hasn't renamed it into place;
 - ``before_intent``: step 7 is done, the assembly stands, step 8 hasn't written the intent;
 - ``after_intent``: the intent stands, the version isn't published (step 9 not begun);
 - ``after_publish``: the version is published, its claim not written (step 10 not begun);
@@ -139,13 +139,13 @@ def _killed_during_removal(real: Callable[..., None]) -> Callable[..., None]:
     return rmtree
 
 
-def _killed_at_intent_link(real: Callable[[Any, Any], None]) -> Callable[[Any, Any], None]:
-    def link(source: Any, target: Any) -> None:
+def _killed_at_intent_publish(real: Callable[[Path, Path], bool]) -> Callable[[Path, Path], bool]:
+    def rename_new(source: Path, target: Path) -> bool:
         if Path(target).name == "seal.json":
             _kill()
-        real(source, target)
+        return real(source, target)
 
-    return link
+    return rename_new
 
 
 def _failing_versions_sync(layout: ProjectLayout, real: Callable[[Path], None]) -> Callable[[Path], None]:
@@ -163,9 +163,7 @@ def _arm(layout: ProjectLayout, kill_at: str) -> None:
     if point == "during_assembly":
         bundles._link_binaries = _killed_before(bundles._link_binaries)
     elif point == "during_intent":
-        atomic.os.link = _killed_at_intent_link(
-            atomic.os.link
-        )  # the process ends here, so os.link is its own
+        atomic.rename_new = _killed_at_intent_publish(atomic.rename_new)  # write_new's publication
     elif point == "before_intent":
         seal._write_intent = _killed_before(seal._write_intent)
     elif point == "after_intent":

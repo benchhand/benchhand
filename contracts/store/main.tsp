@@ -6,9 +6,12 @@
 
 import "./entities.tsp";
 import "./features.tsp";
+import "./intent.tsp";
 import "./location.tsp";
 import "./machine-snapshot.tsp";
 import "./manifest.tsp";
 import "./one-path-plan.tsp";
+import "./recovered.tsp";
+import "./result.tsp";
 import "./slot-check.tsp";
 import "./slot.tsp";

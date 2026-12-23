@@ -4,8 +4,11 @@
 
 """Open and init a project folder (design-v8.7 §§1, 5 Open; bead bhn-yxm1r.6).
 
-:func:`open_project` runs Open's first two steps; the recovery of step 3 onward lands with the beads that write
-what it recovers (M2.2b, M2.8, M2.10). Each step below runs under the folder lock
+:func:`open_project` runs Open's first two steps and, of step 3, the report of ``<W>/intent``: an interrupted write
+plan is ``write.interrupted``, a warning of the open, and an intent whose format this benchhand doesn't read refuses
+the open with ``store.format_unknown``, before anything is written (bead bhn-gp6tx.2) [C-40]; then each one-path write
+that a kill left is recovered (bead bhn-gp6tx.3). The rest of step 3 lands with the beads that write what it
+recovers (M2.8, M2.10). Each step below runs under the folder lock
 (:func:`~benchhand_core.storage.lock.hold_folder_lock`), a ``flock`` on the folder itself that writes nothing, so two
 opens of one folder that start before it has an id or a repository settle on one id.
 
@@ -64,7 +67,10 @@ from benchhand_core.project.onepath import (
     sha256_of,
     write_one_path,
 )
+from benchhand_core.project.plan import interrupted
+from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.read import read_text
+from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.settings import CONFIG_FILE, load_project_settings
 from benchhand_core.project.store import Store
 from benchhand_core.storage.lock import (
@@ -467,6 +473,10 @@ def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()
             return Refused(recorded)
         if recorded is not None and recorded != examined.project_path:
             return _moved(store, recorded, examined.folder)
+        site = PlanSite(store, WorktreeState(project_id, worktree_id), examined.folder, examined.project_path)
+        pending = interrupted(site)
+        if pending is not None and pending.severity == Severity.error:
+            return Refused(pending)
         locked = _locked_settings(examined)
         if isinstance(locked, Refused):
             return locked
@@ -484,7 +494,7 @@ def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()
         current.stage,
         created_repo=created_repo,
         initialised=examined.project_id is None,
-        findings=(*findings, *recovered, *edited),
+        findings=(*findings, *(() if pending is None else (pending,)), *recovered, *edited),
     )
 
 

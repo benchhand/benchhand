@@ -9,8 +9,8 @@ name: macos
 # The macOS job of design-v8.7 §14. It runs only the suites whose code takes a macOS-specific path; every other suite,
 # and the installed-wheel acceptance, runs on Linux only (the wheels are pure Python):
 # - storage/atomic.py: durability is F_FULLFSYNC on macOS (B1 and B2), and project/refs.py flushes refs through it;
-# - project/noreplace.py and storage/bundles.py: the no-replace rename is renameatx_np(RENAME_EXCL) on macOS, not
-#   renameat2, and project/onepath.py installs every one-path write with it;
+# - storage/atomic.py and storage/bundles.py: the no-replace rename (atomic.rename_new) is renameatx_np(RENAME_EXCL) on
+#   macOS, not renameat2, and project/onepath.py installs every one-path write with it;
 # - storage/lock.py: the store lock's flock on macOS;
 # - jobs/identity.py: a process's start identity comes from `ps` on macOS, not /proc.
 # The M4.1 report suite is not here: Typst runs with its embedded fonts only and system fonts off
@@ -28,14 +28,13 @@ on:
       - packages/benchhand-core/src/benchhand_core/storage/atomic.py
       - packages/benchhand-core/src/benchhand_core/storage/bundles.py
       - packages/benchhand-core/src/benchhand_core/storage/lock.py
-      - packages/benchhand-core/src/benchhand_core/project/noreplace.py
       - packages/benchhand-core/src/benchhand_core/project/onepath.py
       - packages/benchhand-core/src/benchhand_core/project/refs.py
       - packages/benchhand-core/src/benchhand_core/jobs/identity.py
       - packages/benchhand-core/tests/storage/test_atomic.py
       - packages/benchhand-core/tests/storage/test_bundles.py
       - packages/benchhand-core/tests/storage/test_project_lock.py
-      - packages/benchhand-core/tests/project/test_noreplace.py
+      - packages/benchhand-core/tests/storage/test_rename_new.py
       - packages/benchhand-core/tests/project/test_one_path.py
       - packages/benchhand-core/tests/project/test_refs.py
       - packages/benchhand-core/tests/test_job_recovery.py
@@ -69,7 +68,7 @@ jobs:
           packages/benchhand-core/tests/storage/test_atomic.py
           packages/benchhand-core/tests/storage/test_bundles.py
           packages/benchhand-core/tests/storage/test_project_lock.py
-          packages/benchhand-core/tests/project/test_noreplace.py
+          packages/benchhand-core/tests/storage/test_rename_new.py
           packages/benchhand-core/tests/project/test_one_path.py
           packages/benchhand-core/tests/project/test_refs.py
           packages/benchhand-core/tests/test_job_recovery.py
