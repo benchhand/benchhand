@@ -24,13 +24,13 @@ from pathlib import Path
 
 import pytest
 from _rc_wheels import UV, host_wheels, ok
-from release_gate.dist import FLATMAT_FOLDER, check_flatmat_dist, flatmat_version, stamp, workspace_packages
+from release_gate.dist import FLATMAT, check_own_dist, own_version, stamp, workspace_packages
 
 pytestmark = [pytest.mark.wheel, pytest.mark.skipif(UV is None, reason="needs uv")]
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "0.3.0rc1"
-BRACKET = ROOT / FLATMAT_FOLDER / "tests" / "fixtures" / "BRK-0001.step"
+BRACKET = ROOT / FLATMAT.folder / "tests" / "fixtures" / "BRK-0001.step"
 """sheet-bracket's BRK-0001: a 40 mm U of 2 mm DC01, 30 mm deep. At a K of 0.42 its flat length is
 32 + 2 * 16 + 2 * (pi / 2) * (2 + 0.42 * 2) = 72.922123 mm (packages/benchhand-core/tests/api/test_sheet_flatmat_host.py)."""
 UNFOLD = """
@@ -69,7 +69,7 @@ def _copy_sources(target: Path) -> None:
     root's pyproject.toml: what the release's stamp and builds read."""
     members = [path.parent.relative_to(ROOT) for path in workspace_packages(ROOT).values()]
     listed = subprocess.run(
-        ["git", "-C", str(ROOT), "ls-files", "-z", *map(str, [*members, FLATMAT_FOLDER])],
+        ["git", "-C", str(ROOT), "ls-files", "-z", *map(str, [*members, FLATMAT.folder])],
         check=True,
         capture_output=True,
     ).stdout.decode()
@@ -84,7 +84,7 @@ def _release(root: Path, dist: Path) -> None:
     assert UV is not None
     stamp(root, VERSION)
     ok(root, UV, "build", "--all-packages", "--wheel", "--quiet", "--out-dir", dist, timeout=1800)
-    ok(root, UV, "build", root / FLATMAT_FOLDER, "--wheel", "--quiet", "--out-dir", dist, timeout=600)
+    ok(root, UV, "build", root / FLATMAT.folder, "--wheel", "--quiet", "--out-dir", dist, timeout=600)
     (dist / ".gitignore").unlink(missing_ok=True)
 
 
@@ -97,8 +97,8 @@ def test_an_installed_candidate_builds_sheet_flatmat_from_its_wheel_folder_and_u
     root.mkdir()
     _copy_sources(root)
     _release(root, dist)
-    own = flatmat_version(root)
-    assert check_flatmat_dist(dist, VERSION, own) == []
+    own = own_version(root, FLATMAT)
+    assert check_own_dist(dist, VERSION, own, FLATMAT) == []
 
     caches = {name: tmp_path / name for name in ("uv-cache", "benchhand-cache", "config", "state")}
     env = {

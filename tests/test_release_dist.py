@@ -21,14 +21,14 @@ from benchhand_core.freecad.lock import WORKSPACE_DISTRIBUTIONS
 from contracts_gen.breaking import last_release_tag
 from release_gate.dist import (
     CORE_SOURCE,
-    FLATMAT_BUILTIN,
-    FLATMAT_FOLDER,
-    FLATMAT_PINS,
+    FLATMAT,
     FREECAD_BUILTIN,
     FREECAD_PINS,
+    OWN_PROVIDERS,
+    OwnProvider,
     check_dist,
-    check_flatmat_dist,
     check_freecad_dist,
+    check_own_dist,
     stamp,
     stamp_text,
     workspace_packages,
@@ -139,10 +139,16 @@ def test_the_workspace_stamps_every_package_and_nothing_else(tmp_path: Path) -> 
 
 
 BUILTIN = CORE_SOURCE / FREECAD_BUILTIN
-FLATMAT = CORE_SOURCE / FLATMAT_BUILTIN
-FLATMAT_VERSION = tomllib.loads((ROOT / FLATMAT_FOLDER / "pyproject.toml").read_text(encoding="utf-8"))[
-    "project"
-]["version"]
+FLATMAT_BUILTIN = FLATMAT.builtin
+
+
+def _own_version(provider: OwnProvider) -> str:
+    return tomllib.loads((ROOT / provider.folder / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "version"
+    ]
+
+
+FLATMAT_VERSION = _own_version(FLATMAT)
 
 
 def test_the_release_checks_the_workspace_packages_the_runtime_replaces() -> None:
@@ -154,12 +160,12 @@ def test_the_release_checks_the_workspace_packages_the_runtime_replaces() -> Non
 
 
 def _copy_workspace(target: Path, *, sources: bool = False) -> None:
-    """The workspace's pyproject.toml files, the sheet-flatmat project's and the FreeCAD and sheet-flatmat manifests
-    and locks under `target`; with `sources`, every tracked file of each member and of providers/sheet-flatmat, from
-    the working tree, so the copy builds."""
+    """The workspace's pyproject.toml files, those of each provider of ``OWN_PROVIDERS`` and the built-in manifests
+    and locks of FreeCAD and of those providers under `target`; with `sources`, every tracked file of each member and
+    of each of those providers' folders, from the working tree, so the copy builds."""
     shutil.copy(ROOT / "pyproject.toml", target / "pyproject.toml")
     members = [path.parent.relative_to(ROOT) for path in workspace_packages(ROOT).values()]
-    members.append(FLATMAT_FOLDER)
+    members += [provider.folder for provider in OWN_PROVIDERS]
     if sources:
         listed = subprocess.run(
             ["git", "-C", str(ROOT), "ls-files", "-z", *map(str, members)], check=True, capture_output=True
@@ -168,7 +174,9 @@ def _copy_workspace(target: Path, *, sources: bool = False) -> None:
     else:
         files = [member / "pyproject.toml" for member in members]
         files += [BUILTIN / "benchhand-provider.toml", BUILTIN / "requirements.lock"]
-        files += [FLATMAT / "benchhand-provider.toml", FLATMAT / "requirements.txt"]
+        for provider in OWN_PROVIDERS:
+            builtin = CORE_SOURCE / provider.builtin
+            files += [builtin / "benchhand-provider.toml", builtin / "requirements.txt"]
     for name in files:
         (target / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / name, target / name)
@@ -196,29 +204,44 @@ def test_stamping_sets_the_freecad_manifests_version_with_its_provider_projects_
     }
 
 
-def test_stamping_pins_the_sheet_flatmat_locks_wheels_and_keeps_benchhand_flatmats_own_version(
-    tmp_path: Path,
+@pytest.mark.parametrize("provider", OWN_PROVIDERS, ids=lambda provider: provider.name)
+def test_stamping_pins_each_own_providers_lock_to_the_wheels_and_keeps_its_distributions_own_version(
+    tmp_path: Path, provider: OwnProvider
 ) -> None:
-    """C-15: the release lock pins benchhand-contracts and benchhand-provider at the release and benchhand-flatmat
-    at its own version, each at its wheel's sha256, so a wheelhouse of the release installs it as it is."""
+    """C-15, bhn-mlgww: the release lock pins benchhand-contracts and benchhand-provider at the release and the
+    provider's own distribution at its own version, each at its wheel's sha256, so a wheelhouse of the release
+    installs it as it is."""
     _copy_workspace(tmp_path)
     written = stamp(tmp_path, "0.3.0rc1", wheel_sha256=_fake_sha256)
-    manifest = tomllib.loads((tmp_path / FLATMAT / "benchhand-provider.toml").read_text(encoding="utf-8"))
-    lock = (tmp_path / FLATMAT / "requirements.txt").read_text(encoding="utf-8")
+    builtin = CORE_SOURCE / provider.builtin
+    manifest = tomllib.loads((tmp_path / builtin / "benchhand-provider.toml").read_text(encoding="utf-8"))
+    lock = (tmp_path / builtin / "requirements.txt").read_text(encoding="utf-8")
     assert manifest["environment"]["lock"]["sha256"] == hashlib.sha256(lock.encode()).hexdigest()
-    assert manifest["version"] == FLATMAT_VERSION
+    own = _own_version(provider)
+    assert manifest["version"] == own
     pins = [line for line in lock.splitlines() if line.startswith("benchhand-")]
     assert pins == [
-        f"benchhand-contracts==0.3.0rc1 --hash=sha256:{_fake_sha256(tmp_path, 'benchhand-contracts')}",
-        f"benchhand-flatmat=={FLATMAT_VERSION} --hash=sha256:{_fake_sha256(tmp_path, 'benchhand-flatmat')}",
-        f"benchhand-provider==0.3.0rc1 --hash=sha256:{_fake_sha256(tmp_path, 'benchhand-provider')}",
+        f"{name}=={own if name == provider.project else '0.3.0rc1'} --hash=sha256:{_fake_sha256(tmp_path, name)}"
+        for name in provider.pins
     ]
     assert hashlib.sha256(b"").hexdigest() not in lock
-    assert (tmp_path / FLATMAT_FOLDER / "pyproject.toml").read_bytes() == (
-        ROOT / FLATMAT_FOLDER / "pyproject.toml"
+    assert (tmp_path / provider.folder / "pyproject.toml").read_bytes() == (
+        ROOT / provider.folder / "pyproject.toml"
     ).read_bytes()
-    assert {FLATMAT / "benchhand-provider.toml", FLATMAT / "requirements.txt"} <= {
+    assert {builtin / "benchhand-provider.toml", builtin / "requirements.txt"} <= {
         path.relative_to(tmp_path) for path in written
+    }
+
+
+def test_the_own_providers_pin_benchhands_distributions_at_these_versions() -> None:
+    """The literal pins of each stamped lock: what the release builds from each folder, at its own version."""
+    assert {provider.name: (provider.pins, _own_version(provider)) for provider in OWN_PROVIDERS} == {
+        "sheet-flatmat": (("benchhand-contracts", "benchhand-flatmat", "benchhand-provider"), "1.1.0"),
+        "solver-calculix": (
+            ("benchhand-contracts", "benchhand-provider", "benchhand-solver-calculix"),
+            "0.1.0",
+        ),
+        "topopt-scikit": (("benchhand-contracts", "benchhand-provider", "benchhand-topopt-scikit"), "1.0.0"),
     }
 
 
@@ -226,7 +249,7 @@ def test_stamping_refuses_a_sheet_flatmat_lock_that_no_longer_hashes_to_its_mani
     tmp_path: Path,
 ) -> None:
     _copy_workspace(tmp_path)
-    lock = tmp_path / FLATMAT / "requirements.txt"
+    lock = tmp_path / CORE_SOURCE / FLATMAT_BUILTIN / "requirements.txt"
     lock.write_text(lock.read_text(encoding="utf-8").replace("flatmat==0.2.1", "flatmat==0.2.2", 1))
     before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     with pytest.raises(ValueError, match="the sheet-flatmat lock has sha256 .*; nothing was stamped"):
@@ -287,29 +310,31 @@ def test_the_stamped_artifacts_carry_one_freecad_version_and_the_lock_pins_the_b
 
 @pytest.mark.wheel
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
-def test_the_stamped_release_builds_benchhand_flatmat_and_the_lock_pins_the_built_wheels(
+def test_the_stamped_release_builds_each_own_provider_and_its_lock_pins_the_built_wheels(
     tmp_path: Path,
 ) -> None:
     """The release's own steps on a copy of the checkout, as release-candidate.yml runs them: stamp, ``uv build`` of
-    benchhand-core and the two packages the provider needs, and of providers/sheet-flatmat by path. The dist check
-    takes benchhand-flatmat at its own version, and the built benchhand-core wheel's sheet-flatmat lock pins each
-    built wheel by its sha256."""
+    benchhand-core and the two packages the providers need, and of each folder of ``OWN_PROVIDERS`` by path. The dist
+    check takes each provider's distribution at its own version, and the built benchhand-core wheel's lock of each
+    pins each built wheel by its sha256."""
     root, dist = tmp_path / "root", tmp_path / "dist"
     root.mkdir()
     _copy_workspace(root, sources=True)
     stamp(root, "0.3.0rc1")
-    for target in (["--package", "benchhand-core"], ["--package", "benchhand-contracts"]):
-        subprocess.run(
-            ["uv", "build", *target, "--quiet", "--out-dir", str(dist)], cwd=root, check=True, timeout=600
-        )
-    for target in (["--package", "benchhand-provider"], [str(root / FLATMAT_FOLDER)]):
+    targets = [
+        ["--package", name] for name in ("benchhand-core", "benchhand-contracts", "benchhand-provider")
+    ]
+    targets += [[str(root / provider.folder)] for provider in OWN_PROVIDERS]
+    for target in targets:
         subprocess.run(
             ["uv", "build", *target, "--quiet", "--out-dir", str(dist)], cwd=root, check=True, timeout=600
         )
     (dist / ".gitignore").unlink(missing_ok=True)
     packages = {"benchhand-core", "benchhand-contracts", "benchhand-provider"}
-    assert check_dist(dist, "0.3.0rc1", packages, {"benchhand-flatmat": FLATMAT_VERSION}) == []
-    assert check_flatmat_dist(dist, "0.3.0rc1", FLATMAT_VERSION) == []
+    own = {provider.project: _own_version(provider) for provider in OWN_PROVIDERS}
+    assert check_dist(dist, "0.3.0rc1", packages, own) == []
+    for provider in OWN_PROVIDERS:
+        assert check_own_dist(dist, "0.3.0rc1", own[provider.project], provider) == [], provider.name
 
 
 def _core_wheel(dist: Path, manifest: str, lock: str) -> None:
@@ -499,7 +524,7 @@ def _flatmat_dist(dist: Path, manifest_version: str, edit: Callable[[str], str] 
 
 def test_the_flatmat_dist_check_passes_a_manifest_and_lock_that_agree_with_the_wheels(tmp_path: Path) -> None:
     _flatmat_dist(tmp_path, "1.1.0")
-    assert check_flatmat_dist(tmp_path, "0.3.0rc1", "1.1.0") == []
+    assert check_own_dist(tmp_path, "0.3.0rc1", "1.1.0", FLATMAT) == []
 
 
 def test_the_flatmat_dist_check_fails_an_unstamped_pin_and_a_manifest_at_another_version(
@@ -512,7 +537,7 @@ def test_the_flatmat_dist_check_fails_an_unstamped_pin_and_a_manifest_at_another
         return f"{head}benchhand-provider==0.0.0 --hash=sha256:{empty}\n"
 
     _flatmat_dist(tmp_path, "1.0.0", unstamped)
-    assert check_flatmat_dist(tmp_path, "0.3.0rc1", "1.1.0") == [
+    assert check_own_dist(tmp_path, "0.3.0rc1", "1.1.0", FLATMAT) == [
         "the sheet-flatmat manifest is at 1.0.0, benchhand_flatmat-1.1.0-py3-none-any.whl at 1.1.0, its project at "
         "1.1.0",
         "the sheet-flatmat lock pins benchhand-provider==0.0.0, not benchhand_provider-0.3.0rc1-py3-none-any.whl",
@@ -520,7 +545,12 @@ def test_the_flatmat_dist_check_fails_an_unstamped_pin_and_a_manifest_at_another
 
 
 def test_the_release_checks_the_distributions_the_runtime_builds_from_the_checkout() -> None:
-    from benchhand_core.freecad.workspace import FLATMAT_MEMBERS
+    """Each provider the release stamps is one a checkout builds the same three distributions for, from the same
+    folders: the runtime's ``CHECKOUT_PROVIDERS`` and the stamp's ``OWN_PROVIDERS`` name one set."""
+    from benchhand_core.freecad.workspace import CHECKOUT_PROVIDERS
 
-    assert tuple(FLATMAT_MEMBERS) == FLATMAT_PINS
-    assert FLATMAT_MEMBERS["benchhand-flatmat"] == FLATMAT_FOLDER
+    assert {
+        name: (tuple(entry.members), entry.manifest.parent.name) for name, entry in CHECKOUT_PROVIDERS.items()
+    } == {provider.name: (provider.pins, provider.name) for provider in OWN_PROVIDERS}
+    for provider in OWN_PROVIDERS:
+        assert CHECKOUT_PROVIDERS[provider.name].members[provider.project] == provider.folder

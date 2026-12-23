@@ -6,7 +6,7 @@
 (design-v8.7 §6 Sheet metal, C-15; M3.24).
 
 The release's own steps, outside the checkout: the wheels of the provider and the two packages it needs go to a
-wheelhouse, the release stamp (``tools/release/release_gate/dist.py``, ``stamp_flatmat_lock``) pins each by its
+wheelhouse, the release stamp (``tools/release/release_gate/dist.py``, ``stamp_own_lock``) pins each by its
 sha256 in a copy of the shipped lock, and ``uv pip sync --require-hashes`` installs that lock into a fresh venv in an
 empty folder, with benchhand's wheels from the wheelhouse and the rest from the index. The provider then runs from
 that venv, as the host starts it, and unfolds BRK-0001. It builds three wheels and an environment with OCP, so it runs
@@ -28,7 +28,7 @@ from benchhand_provider.conformance.session import provider_environment
 from lock import BUILTIN, FOLDER, MANIFEST, ROOT
 
 sys.path.insert(0, str(ROOT / "tools" / "release"))
-from release_gate.dist import FLATMAT_FOLDER, FLATMAT_LOCK_FILE, MANIFEST_FILE, stamp_flatmat_lock  # noqa: E402
+from release_gate.dist import FLATMAT, MANIFEST_FILE, OWN_LOCK_FILE, stamp_own_lock  # noqa: E402
 
 UV = shutil.which("uv")
 pytestmark = pytest.mark.skipif(UV is None, reason="needs uv")
@@ -64,11 +64,11 @@ def _stamped_lock(scratch: Path, digests: dict[str, str]) -> Path:
     builtin = scratch / "builtin"
     builtin.mkdir(parents=True)
     shutil.copy(MANIFEST, builtin / MANIFEST_FILE)
-    shutil.copy(BUILTIN / FLATMAT_LOCK_FILE, builtin / FLATMAT_LOCK_FILE)
-    (scratch / FLATMAT_FOLDER).mkdir(parents=True)
-    shutil.copy(FOLDER / "pyproject.toml", scratch / FLATMAT_FOLDER / "pyproject.toml")
-    stamp_flatmat_lock(scratch, builtin, "0.0.0", lambda _root, name: digests[name])
-    return builtin / FLATMAT_LOCK_FILE
+    shutil.copy(BUILTIN / OWN_LOCK_FILE, builtin / OWN_LOCK_FILE)
+    (scratch / FLATMAT.folder).mkdir(parents=True)
+    shutil.copy(FOLDER / "pyproject.toml", scratch / FLATMAT.folder / "pyproject.toml")
+    stamp_own_lock(scratch, builtin, "0.0.0", lambda _root, name: digests[name], FLATMAT)
+    return builtin / OWN_LOCK_FILE
 
 
 def test_benchhand_flatmat_installs_from_a_wheelhouse_in_an_empty_folder_and_unfolds_sheet_bracket(
