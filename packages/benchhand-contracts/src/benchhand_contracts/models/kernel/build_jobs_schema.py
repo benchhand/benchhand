@@ -155,20 +155,6 @@ class BuildJobPartsOutput(ContractModel):
     """
 
 
-class PartsJobInput(ContractModel):
-    """
-    A parts child's arguments: its parent build job, its provider and the parts stage's params, which name the parts that provider builds (FR-057, FR-061). The coordinator checks before the start that the parent is running and this server's, and that the provider is a kernel provider, and refuses a mismatch with kernel.build_job_mismatch
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    parent_job_id: Annotated[str, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
-    provider: KernelProvider
-    params: protocol_schema.KernelBuildPartsInput
-
-
 class BuildJobResult(ContractModel):
     """
     Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's `kernel/build` output without any path, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor
@@ -188,6 +174,20 @@ class BuildJobResult(ContractModel):
     """
     Each verified artifact, at most 32,000: four per model of the largest assemble request
     """
+
+
+class PartsJobInput(ContractModel):
+    """
+    A parts child's arguments: its parent build job, its provider and the parts stage's params, which name the parts that provider builds (FR-057, FR-061). The coordinator checks before the start that the parent is running and this server's, and that the provider is a kernel provider, and refuses a mismatch with kernel.build_job_mismatch
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    parent_job_id: Annotated[str, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    provider: KernelProvider
+    params: protocol_schema.KernelBuildPartsInput
 
 
 class AssembleJobInput(ContractModel):

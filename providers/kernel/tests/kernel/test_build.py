@@ -30,7 +30,7 @@ import pytest
 from _builds import build, model_source, part
 from _font import write_font
 from benchhand_kernel import adapters, fonts, glb, step
-from benchhand_kernel.model import ModelError
+from benchhand_kernel.model import ModelError, ParameterMissing
 from provider_driver import Result, provider
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
@@ -62,12 +62,11 @@ HEADERS = {
 }
 BODIES = {
     "cadquery": (
-        "import cadquery as cq\n\nPARAMS = {'width': 20.0}\n\n\n"
+        "import cadquery as cq\n\n\n"
         "def build(params):\n    return cq.Workplane('XY').box(params['width'], 10.0, 5.0)\n"
     ),
     "build123d": (
-        "from build123d import Box\n\nPARAMS = {'width': 20.0}\n\n\n"
-        "def build(params):\n    return Box(params['width'], 10.0, 5.0)\n"
+        "from build123d import Box\n\n\ndef build(params):\n    return Box(params['width'], 10.0, 5.0)\n"
     ),
 }
 
@@ -93,19 +92,22 @@ def test_the_environment_holds_its_own_kernel_and_not_the_other() -> None:
 
 
 def test_the_adapter_loads_a_model_calls_its_build_and_returns_the_kernels_shape(tmp_path: Path) -> None:
-    shape = _adapter().load_shape(_model(tmp_path, SUITE))
+    shape = _adapter().load_shape(_model(tmp_path, SUITE), {"width": 20.0})
 
     assert round(_volume(shape), 6) == 1000.0
 
 
-def test_a_parameter_the_call_overrides_reaches_build_and_one_the_model_lacks_is_refused(
+def test_build_gets_exactly_the_parameters_given_and_one_it_reads_but_lacks_is_parameters_missing(
     tmp_path: Path,
 ) -> None:
-    path = _model(tmp_path, SUITE)
+    """TOML is authoritative (design-v8.7 §2): no ``PARAMS`` default sits under the parameters, so a model that
+    declares one still fails when the call leaves it out."""
+    path = _model(tmp_path, SUITE, BODIES[SUITE].replace("\n\n\ndef", "\nPARAMS = {'width': 20.0}\n\n\ndef"))
 
     assert round(_volume(_adapter().load_shape(path, {"width": 30.0})), 6) == 1500.0
-    with pytest.raises(ModelError, match=r"PARAMS has no depth"):
+    with pytest.raises(ParameterMissing) as missing:
         _adapter().load_shape(path, {"depth": 3.0})
+    assert (missing.value.code, missing.value.name) == ("parameters.missing", "width")
 
 
 @pytest.mark.parametrize(
@@ -113,7 +115,6 @@ def test_a_parameter_the_call_overrides_reaches_build_and_one_the_model_lacks_is
     [
         ("PARAMS = {}\n", "it has no build(params) function"),
         ("PARAMS = {}\nbuild = 3\n", "it has no build(params) function"),
-        ("PARAMS = 3\n\n\ndef build(params):\n    return None\n", "PARAMS isn't a dict"),
         ("PARAMS = {}\n\n\ndef build(params):\n    return 'a box'\n", "build returned a str, not a "),
     ],
 )
@@ -178,7 +179,7 @@ def test_mixed_default_a_new_part_with_the_default_header_builds_beside_a_part_o
     with pytest.raises(adapters.KernelRefused) as refused:
         adapters.refuse_foreign(parts)
 
-    assert round(_volume(_adapter().load_shape(path)), 6) == 1000.0
+    assert round(_volume(_adapter().load_shape(path, {"width": 20.0})), 6) == 1000.0
     assert str(refused.value) == f"{MANIFEST['name']} builds {SUITE} and not {next(iter(left_out))} ({OTHER})"
 
 
@@ -391,14 +392,14 @@ def test_a_curved_part_has_one_primitive_per_face_too(tmp_path: Path) -> None:
 
 TEXT_PARTS = {
     "cadquery": (
-        "import cadquery as cq\n\nPARAMS = {'text': 'LMP'}\n\n\ndef build(params):\n"
+        "import cadquery as cq\n\n\ndef build(params):\n"
         "    body = cq.Workplane('XY').box(20, 30, 3, centered=(True, True, False))\n"
         "    text = cq.Workplane('XY').workplane(offset=3).text(\n"
         "        params['text'], 8, -0.6, combine=False, fontPath=params['font_path']\n    )\n"
         "    return body.cut(text)\n"
     ),
     "build123d": (
-        "from build123d import Align, Box, Pos, Text, extrude\n\nPARAMS = {'text': 'LMP'}\n\n\ndef build(params):\n"
+        "from build123d import Align, Box, Pos, Text, extrude\n\n\ndef build(params):\n"
         "    body = Box(20, 30, 3, align=(Align.CENTER, Align.CENTER, Align.MIN))\n"
         "    text = Text(params['text'], 8, font_path=params['font_path'])\n"
         "    return body - extrude(Pos(0, 0, 3) * text, amount=-0.6)\n"
@@ -413,8 +414,8 @@ lettering cuts another volume."""
 def _text_run(
     tmp_path: Path, sources: str | dict[str, str], label: str, workers: int = 1
 ) -> tuple[Path, Result]:
-    """Build the text part ``TXT-0001`` of ``sources``, or each part of it, with the test font pinned beneath the
-    project root."""
+    """Build the text part ``TXT-0001`` of ``sources``, or each part of it, with the parameter ``text`` and the
+    test font pinned beneath the project root."""
     parts = {"TXT-0001": sources} if isinstance(sources, str) else sources
     base = tmp_path / label
     project, out, scratch = base / "project", base / "out", base / "tmp"
@@ -423,7 +424,9 @@ def _text_run(
     font = write_font(project / "fonts" / "font.ttf")
     pinned = {"path": str(font), "sha256": hashlib.sha256(font.read_bytes()).hexdigest()}
     with provider(project, scratch) as host:
-        requests = [_part(project, out, pn, text) for pn, text in parts.items()]
+        requests = [
+            {**_part(project, out, pn, text), "parameters": {"text": "LMP"}} for pn, text in parts.items()
+        ]
         built = host.build(out, requests, workers=workers, font=pinned)
     return out, built
 

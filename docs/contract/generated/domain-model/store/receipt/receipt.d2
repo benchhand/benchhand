@@ -1,0 +1,22 @@
+...@../../classes
+direction: right
+
+"aggregate__store_receipt": {
+  class: aggregate
+  label: "receipt"
+  "store_receipt": {
+    class: document
+    label: "receipt  «document»"
+    shape: sql_table
+    "recipe": "BuildRecipe" { constraint: "req" }
+  }
+  "store_receipt__BuildRecipe": {
+    class: owned
+    label: "BuildRecipe  «type»"
+    shape: sql_table
+    "version_commit": "CommitId" { constraint: "req" }
+    "inputs": "Sha256 by key" { constraint: "req" }
+  }
+}
+
+"aggregate__store_receipt"."store_receipt"."recipe" -> "aggregate__store_receipt"."store_receipt__BuildRecipe": "recipe [1]" { class: composition }

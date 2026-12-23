@@ -89,12 +89,14 @@ class Built:
     features: Path
 
 
-def _build(base: Path, source: str) -> Built:
+def _build(base: Path, source: str, **changed: float) -> Built:
+    """BRK-0001 built from ``source`` at its part.toml's parameters, with ``changed`` in place of any of them."""
     project, out, scratch = base / "project", base / "out", base / "tmp"
     for folder in (project, scratch):
         folder.mkdir(parents=True)
     with provider(project, scratch) as host:
-        request = part(project, out, "BRK-0001", source)
+        parameters = tomllib.loads((PROJECT / "parts" / "BRK-0001" / "part.toml").read_text(encoding="utf-8"))
+        request = {**part(project, out, "BRK-0001", source), "parameters": parameters["parameters"] | changed}
         request["outputs"]["features"] = str(Path(request["outputs"]["record"]).with_name("features.json"))
         built = host.build(out, [request])
     assert [(each["pn"], each["status"]) for each in built.parts] == [("BRK-0001", "pass")]
@@ -791,8 +793,7 @@ def test_a_witness_normal_is_compared_by_its_direction_not_its_length(
 
 def test_bend_radius_note_tracks_the_built_step(tmp_path: Path) -> None:
     """BRK-0001 built with a 3 mm bend: the painted radii are the STEP's, the drawing table unchanged."""
-    assert SOURCE.count('"bend_radius": 2.0') == 1
-    built = _build(tmp_path / "build", SOURCE.replace('"bend_radius": 2.0', '"bend_radius": 3.0'))
+    built = _build(tmp_path / "build", SOURCE, bend_radius=3.0)
     result = draw(tmp_path / "draw", "BRK-0001", built)
     assert result["coverage"]["status"] == "pass"
     items = result["output"]["values"]["sheet"]["items"]

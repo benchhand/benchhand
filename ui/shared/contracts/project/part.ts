@@ -189,6 +189,7 @@ export interface PartFile {
   parameters?: {
     [k: string]: PartParameter;
   };
+  manufacture?: PartManufacture;
   /**
    * The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml
    */
@@ -525,6 +526,31 @@ export interface PartParameterRange {
   max?: number;
 }
 /**
+ * How the part is made relative to its installed shape. Omitted, it is made as installed (design-v8.7 §2, C-22)
+ */
+export interface PartManufacture {
+  /**
+   * same: made in its installed shape; different: build_manufacture(params) defines the manufacturing state
+   */
+  relationship: "same" | "different";
+  /**
+   * The manufacturing state's name, such as flat
+   */
+  state?: string;
+  /**
+   * Why the states differ, such as elastic_bending
+   */
+  reason?: string;
+  /**
+   * The allowed |V_manufactured - V_installed| / V_installed
+   */
+  volume_rel_tolerance?: number;
+  /**
+   * The absolute floor of the allowed volume difference, in mm³
+   */
+  volume_abs_tolerance_mm3?: number;
+}
+/**
  * The part's process hints, one table per process plugin and typed by it. A table for a process that has no plugin is kept as it is (design-v8.3 §§2, 6)
  */
 export interface PartHints {
@@ -647,6 +673,31 @@ export interface PartSourcing1 {
    * The requirement the part serves, if any
    */
   requirement?: string;
+}
+/**
+ * How a made part is manufactured relative to its installed shape: the same, or a different state that the model's build_manufacture(params) builds, such as a strap printed flat and installed bent. A different state names the state, why it differs and the volume tolerance its read-back is held to: the larger of the relative one of the installed volume and the absolute floor. A same table holds nothing else (design-v8.7 §2, C-22)
+ */
+export interface PartManufacture1 {
+  /**
+   * same: made in its installed shape; different: build_manufacture(params) defines the manufacturing state
+   */
+  relationship: "same" | "different";
+  /**
+   * The manufacturing state's name, such as flat
+   */
+  state?: string;
+  /**
+   * Why the states differ, such as elastic_bending
+   */
+  reason?: string;
+  /**
+   * The allowed |V_manufactured - V_installed| / V_installed
+   */
+  volume_rel_tolerance?: number;
+  /**
+   * The absolute floor of the allowed volume difference, in mm³
+   */
+  volume_abs_tolerance_mm3?: number;
 }
 /**
  * The equipment a customer furnishes for an existing part, with the ranges the product is modelled over. The ranges are authored and never checked (design-v8.7 §2)

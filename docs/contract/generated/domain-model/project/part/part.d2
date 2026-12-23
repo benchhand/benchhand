@@ -26,6 +26,7 @@ direction: right
     "furnished": "PartFurnished"
     "drawing": "ProjectPartDrawing"
     "parameters": "PartParameter by key"
+    "manufacture": "PartManufacture"
     "inputs": "PartInputName by key"
     "hints": "PartHints"
     "load_case": "LoadCase[0..64]"
@@ -62,6 +63,16 @@ direction: right
     "value": "number" { constraint: "req" }
     "min": "number"
     "max": "number"
+  }
+  "project_part__PartManufacture": {
+    class: owned
+    label: "PartManufacture  «type»"
+    shape: sql_table
+    "relationship": "enum same|different" { constraint: "req" }
+    "state": "string"
+    "reason": "string"
+    "volume_rel_tolerance": "number"
+    "volume_abs_tolerance_mm3": "number"
   }
   "project_part__PartHints": {
     class: owned
@@ -109,6 +120,7 @@ direction: right
 "aggregate__project_part"."project_part"."furnished" -> "aggregate__project_part"."project_part__PartFurnished": "furnished [0..1]" { class: composition }
 "aggregate__project_part"."project_part"."drawing" -> "stub__project_drawing__ProjectPartDrawing": "drawing [0..1]" { class: association }
 "aggregate__project_part"."project_part"."parameters" -> "aggregate__project_part"."project_part__PartParameterRange": "parameters [0..*]" { class: composition }
+"aggregate__project_part"."project_part"."manufacture" -> "aggregate__project_part"."project_part__PartManufacture": "manufacture [0..1]" { class: composition }
 "aggregate__project_part"."project_part__PartHints"."fdm" -> "stub__process_fdm__FdmHints": "fdm [0..1]" { class: association }
 "aggregate__project_part"."project_part__PartHints"."sheet" -> "stub__process_sheet__SheetHints": "sheet [0..1]" { class: association }
 "aggregate__project_part"."project_part"."hints" -> "aggregate__project_part"."project_part__PartHints": "hints [0..1]" { class: composition }

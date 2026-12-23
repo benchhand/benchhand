@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The finding codes of kernel: the kernel tools and their reuse keys (spec 016).
+"""The finding codes of kernel: the kernel tools and their reuse keys (spec 016), a build's job directory and its
+part requests (design-v8.7 §5 Build), and the parameters a kernel reads (design-v8.7 §2).
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 
@@ -11,6 +12,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
+    "build.font_conflict": "a part binds font_path to another font than the first its kernel's stage pins, so the part isn't sent",
+    "build.input_mismatch": "a [build.inputs] file isn't staged as the version's source with the sha256 its manifest lists, or isn't a bounded regular file, so no job is made from it",
+    "build.input_unbound": "a part binds a model parameter to an input that its job doesn't stage below its source from the version's [build.inputs], so the part isn't sent",
+    "build.kernel_unknown": "a part builds on a kernel no kernel provider builds, so the part isn't sent",
+    "build.link_skipped": "a version holds a link, which a job never materialises, so a model that opens it fails",
+    "build.path_refused": "a job's .benchhand or tmp folder is a link, its directory was replaced, a tree entry names no file of its folder, a model is outside its part's folder or the source passes the job's bounds, so nothing is written through it",
+    "build.recipe_invalid": "a version's [build.inputs] can't be recorded in a build's receipt, such as more inputs than a recipe holds, so no job is made",
+    "build.request_invalid": "a part's request passes the kernel protocol's bounds, such as its count of parameters, so the part isn't sent",
+    "build.version_unknown": "a build names a version this project's named saves didn't write, so no job is made",
     "kernel.agreement_unknown": "the check of a part's GLB against its STEP read-back couldn't judge it, so the part passed with agreement unknown",
     "kernel.assembly_failed": "a model's product or scene file couldn't be written, or doesn't read back as its tree, so the assemble request wrote nothing",
     "kernel.coverage_unknown": "a kernel hook judged only part of a request, so its coverage is unknown and the result carries the reason",
@@ -29,7 +39,9 @@ CODES: Mapping[str, str] = {
     "kernel.glb_invalid": "a GLB a kernel provider wrote or read has a node, a mesh or an accessor that doesn't hold, so it isn't used",
     "kernel.header_incompatible": "a part's inline header asks for a Python or a pin that the chosen provider's lock doesn't satisfy",
     "kernel.header_invalid": "a part's model.py has no single inline script header that names one kernel",
+    "kernel.input_alias_conflict": "a part binds two inputs whose names differ only in case, so their verified copies would share a folder and the part isn't built",
     "kernel.input_missing": "an input file of a kernel request is missing, so nothing that needs it could be judged",
+    "kernel.input_outside_project": "a part's bound input file doesn't resolve beneath the request's project root, so the part isn't built from it",
     "kernel.input_too_large": "an input file of a kernel request is over the 1 GiB bound, so it isn't read",
     "kernel.input_unreadable": "an input file of a kernel request isn't a regular file, can't be read or doesn't read as the shape it should be",
     "kernel.inventory_refused": "the record's assembly inventory is refused with no finding that names why, so the build checks no completeness and dispatches nothing",
@@ -49,6 +61,8 @@ CODES: Mapping[str, str] = {
     "kernel.step_unreadable": "the STEP file a model.inspect query names can't be opened or is over 1 GiB, so it isn't sent to the provider",
     "kernel.version_unknown": "a staged build has no complete build.json, or a sealed version's record snapshot doesn't read, so a kernel tool has no version to read",
     "kernel.worker_died": "the kernel worker running a part died, so that part failed and its siblings ran on a new worker",
+    "parameters.missing": "a part's model reads a parameter that its part.toml's [parameters] and [inputs] don't hold, so the part failed",
+    "parameters.unused": "a part's [parameters] holds a parameter that no hook of its model read",
 }
 
 UNEMITTED: frozenset[str] = frozenset(
@@ -62,7 +76,9 @@ UNEMITTED: frozenset[str] = frozenset(
         "kernel.geometry_mismatch",
         "kernel.glb_disagrees",
         "kernel.glb_invalid",
+        "kernel.input_alias_conflict",
         "kernel.input_missing",
+        "kernel.input_outside_project",
         "kernel.input_too_large",
         "kernel.input_unreadable",
         "kernel.manufacture_failed",
@@ -73,5 +89,7 @@ UNEMITTED: frozenset[str] = frozenset(
         "kernel.scratch_failed",
         "kernel.step_invalid",
         "kernel.worker_died",
+        "parameters.missing",
+        "parameters.unused",
     }
 )

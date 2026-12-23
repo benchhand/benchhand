@@ -3,3 +3,8 @@ supply = "make"
 material = "petg"
 process = "fdm"
 model = "model.py"
+
+[parameters]
+length = 20.0
+side = 16.0
+hole = 9.98

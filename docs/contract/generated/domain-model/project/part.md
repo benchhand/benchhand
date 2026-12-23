@@ -19,6 +19,7 @@ Relationships in diagram 1:
 | part | composition via `furnished` | PartFurnished | 0..1 |
 | part | association via `drawing` | ProjectPartDrawing (project/drawing) | 0..1 |
 | part | composition via `parameters` | PartParameterRange | 0..* |
+| part | composition via `manufacture` | PartManufacture | 0..1 |
 | PartHints | association via `fdm` | FdmHints (process/fdm) | 0..1 |
 | PartHints | association via `sheet` | SheetHints (process/sheet) | 0..1 |
 | part | composition via `hints` | PartHints | 0..1 |
@@ -51,6 +52,7 @@ Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md), [`
 | `furnished` | `PartFurnished` | no | The customer-furnished ranges of an existing part: authored, never checked (design-v8.7 §2, Q3 (c)) |
 | `drawing` | `ProjectPartDrawing` | no | The part's drawing table, from which the build draws its part sheet (design-v8.7 §10 Part sheets). The save checks also read whether it is there, as a to_drawing part needs it |
 | `parameters` | `PartParameter by key` | no | The build parameters, by the name the model reads; TOML is authoritative (design-v8.3 §2) |
+| `manufacture` | `PartManufacture` | no | How the part is made relative to its installed shape. Omitted, it is made as installed (design-v8.7 §2, C-22) |
 | `inputs` | `PartInputName by key` | no | The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml |
 | `hints` | `PartHints` | no |  |
 | `load_case` | `LoadCase[0..64]` | no | The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis). At most 64: each is a solve, and each gives two expected pairs |
@@ -95,6 +97,18 @@ A number with the range the schema save check reads: a value above max or below 
 | `value` | `number` | yes |  |
 | `min` | `number` | no |  |
 | `max` | `number` | no |  |
+
+### `PartManufacture`
+
+How a made part is manufactured relative to its installed shape: the same, or a different state that the model's build_manufacture(params) builds, such as a strap printed flat and installed bent. A different state names the state, why it differs and the volume tolerance its read-back is held to: the larger of the relative one of the installed volume and the absolute floor. A same table holds nothing else (design-v8.7 §2, C-22)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `relationship` | `enum same\|different` | yes | same: made in its installed shape; different: build_manufacture(params) defines the manufacturing state |
+| `state` | `string` | no | The manufacturing state's name, such as flat |
+| `reason` | `string` | no | Why the states differ, such as elastic_bending |
+| `volume_rel_tolerance` | `number` | no | The allowed \|V_manufactured - V_installed\| / V_installed |
+| `volume_abs_tolerance_mm3` | `number` | no | The absolute floor of the allowed volume difference, in mm³ |
 
 ### `PartHints`
 

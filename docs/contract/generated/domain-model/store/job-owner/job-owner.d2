@@ -1,0 +1,13 @@
+...@../../classes
+direction: right
+
+"store_job_owner": {
+  class: document
+  label: "job-owner  «document»"
+  shape: sql_table
+  "format": "const benchhand.job-owner/1" { constraint: "req" }
+  "pid": "integer" { constraint: "req" }
+  "start_time": "string" { constraint: "req" }
+  "host": "string" { constraint: "req" }
+}
+
