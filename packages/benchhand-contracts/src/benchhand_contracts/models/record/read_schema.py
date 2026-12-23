@@ -31,7 +31,7 @@ class RecordReadInput(ContractModel):
 
 class RecordReadPayload(ContractModel):
     """
-    What record.read returns: the file's path as the call named it, its text as written and the sha256 of its bytes
+    What record.read returns: the file's path as the call named it, its text as written and the sha256 of its bytes, the start a write of the file names. A decision file under decisions/ that reads as a decision also gives decision_sha256, the digest of its content that record.approve_decision binds (design-v8.7 §5 Decisions; bead bhn-gp6tx.13)
     """
 
     model_config = ConfigDict(
@@ -54,4 +54,8 @@ class RecordReadPayload(ContractModel):
     sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     """
     The sha256 of the file's bytes, the text as UTF-8: an edit with record.edit starts from it
+    """
+    decision_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    For a decision: the sha256 of the RFC 8785 bytes of its entity without status and approval
     """

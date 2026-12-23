@@ -2,186 +2,125 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The ``record.write_decision`` tool body (spec 012, FR-013 and FR-050; bead ``bhn-qnui``).
+"""The ``record.write_decision`` tool body on the v8 layout (design-v8.7 §5 Decisions; O18; bead bhn-gp6tx.13)
+[INV-1].
 
-It writes a new design decision through spec 001's write boundary, or updates one that exists with spec 012's
-``update_decision``: a retitle, a status change, a supersede, a slug rename and a new body. Either way the call
-reads the decision back from disk and returns what it read as the payload. A refusal of the writer is
-``refused`` with its findings, and nothing is written. A lock another holder keeps, a journal that can't be
-settled, a work limit, a commit not known to be on disk, a read-back that differs, or a call with no project
-is an ``error``. The tool writes design decisions only: a gate decision is ``flow.transition``'s.
-
-A new decision with ``confirm`` also confirms a selection candidate: ``selection_confirmation`` writes the decision
-and the confirmed ``selection.yaml`` in one commit (spec 013, FR-046, FR-049 and FR-051; bead ``bhn-zqzeo``)."""
+It creates ``decisions/DR-nnn-<slug>.md`` (:func:`~benchhand_core.project.decision_write.create_decision`), or
+updates and retitles the decision ``decision_id`` names
+(:func:`~benchhand_core.project.decision_rename.update_decision`), and returns the decision as it wrote it. It
+writes only ``proposed``: a call that sets ``accepted`` or ``rejected`` is refused with
+``decision.approval_missing`` before anything is read, since only ``record.approve_decision`` sets those. A retry
+with the same ``op_id`` returns the first reply. A refusal of the arguments or of the file on disk is ``refused``
+with its findings and the call to make again; a held lock, a record benchhand can't read, or a call with no
+project is an ``error``. Nothing is written by either."""
 
 from __future__ import annotations
 
 import datetime
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
-from benchhand_contracts.models.record.common_schema import Decision as CommonDecision
-from benchhand_contracts.models.record.write_decision_schema import (
-    DesignDecisionStatus,
-    RecordWriteDecisionPayload,
-)
-from benchhand_contracts.models.record.write_decision_schema import (
-    RecordWriteDecisionArguments as Arguments,
-)
+from benchhand_contracts.models.record.write_decision_schema import RecordWriteDecisionArguments as Arguments
 
 from benchhand_core.envelope.builder import ResultParts, build
-from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteOutcome
-from benchhand_core.flow.decision_writer import FlowDecisionWriter
-from benchhand_core.flow.decisions import DecisionUpdate, UpdateOutcome, slug_of, update_decision
-from benchhand_core.flow.files import FlowFileError
-from benchhand_core.flow.findings import NO_PROJECT, READ_BACK
 from benchhand_core.middleware import CallState, Envelope, ToolBody
-from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordError
-from benchhand_core.record.finding import error
-from benchhand_core.record.formats import join_front_matter
-from benchhand_core.record.model import Decision, as_json
-from benchhand_core.record.store import (
-    COMMIT_UNCONFIRMED,
-    decision_from_text,
-    read_decision,
+from benchhand_core.project.decision_rename import update_decision
+from benchhand_core.project.decision_write import (
+    DecisionChange,
+    DecisionSite,
+    NewDecision,
+    Written,
+    create_decision,
 )
-from benchhand_core.tools.selection_confirmation import confirm_and_commit
+from benchhand_core.project.decisions import APPROVAL_MISSING, APPROVED
+from benchhand_core.project.load import DECISIONS_DIR
+from benchhand_core.project.open import Opened, inspect_project
+from benchhand_core.project.plan_records import PlanSite
+from benchhand_core.project.refs import WorktreeState
+from benchhand_core.project.store import Store, find_store
+from benchhand_core.record.finding import error
 
-__all__ = ["NOT_DESIGN", "TOOL", "record_write_decision_body"]
+__all__ = ["NO_PROJECT", "TOOL", "answer", "decision_site", "record_write_decision_body"]
 
 TOOL = "record.write_decision"
-NOT_DESIGN = "decision.not_design"
-"""The code of the refusal to update a gate decision, which only ``flow.transition`` writes."""
+NO_PROJECT = "decision.no_project"
 
-_NO_PROJECT = "the call names no project, so there is no decision folder to write"
-_NOT_DESIGN = "this is a gate decision, and only flow.transition writes a gate decision; nothing was written"
-_READ_BACK = "the decision was committed, but the file read back after it differs from what the call wrote"
+_NO_PROJECT = "the call names no open project, so there is no decisions/ folder to write"
 _REFUSED = "The decision wasn't written; the finding says why"
-_AGAIN = "Call again once the finding is resolved: change the arguments, or fix the decision file it names"
-_GATE = "A gate decision is written by the flow engine, through a transition"
+_AGAIN = "Call again once the finding is resolved: change the arguments, or read the decision file again"
+_APPROVAL = (
+    "record.write_decision writes only proposed; accepted and rejected need the user's approval through "
+    "record.approve_decision, so nothing was written"
+)
+_APPROVE = "Ask the user, then record their answer with record.approve_decision"
 _ERROR_CODES = frozenset(
     {
         "storage.busy",
-        "record.too_large",
-        "record.transaction_too_large",
-        "record.transaction_unrecoverable",
-        COMMIT_UNCONFIRMED,
-        READ_BACK,
+        "store.format_unknown",
+        "write.record_invalid",
+        "write.cross_device",
+        "record.unreadable",
+        NO_PROJECT,
     }
 )
-"""The codes of a result that is no refusal of the arguments: the call can't say what is on disk, or it can't
-run. Every other finding of the writer is a refusal."""
+"""The codes of a result that is no refusal of the call: it can't run, or benchhand can't read its own record."""
 
 
-def _fail(findings: tuple[Finding, ...]) -> Envelope:
+def decision_site(root: Path | None) -> DecisionSite | Finding:
+    """The open project in ``root``, read without writing; the finding of a call with none."""
+    opened = None if root is None else inspect_project(root)
+    if not isinstance(opened, Opened):
+        return error(NO_PROJECT, DECISIONS_DIR, _NO_PROJECT)
+    store = find_store(opened.folder)
+    if not isinstance(store, Store):
+        return error(NO_PROJECT, DECISIONS_DIR, _NO_PROJECT)
+    state = WorktreeState(opened.project_id, opened.worktree_id)
+    return DecisionSite(opened, PlanSite(store, state, opened.folder, opened.project_path))
+
+
+def answer(written: Written, tool: str, again: str = _AGAIN) -> Envelope:
+    """The envelope of a decision write: ``ok`` with the reply, else ``refused`` or ``error``."""
+    if written.reply is not None:
+        payload = written.reply.model_dump(mode="json")
+        return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=written.findings))
+    return _failed(written.findings, tool, again)
+
+
+def _failed(findings: Sequence[Finding], tool: str, again: str) -> Envelope:
     if any(finding.code in _ERROR_CODES for finding in findings):
         return build(ResultParts(status=EnvelopeStatus.error, findings=findings))
-    if any(finding.code == NOT_DESIGN for finding in findings):
-        again = EnvelopeNextAction(tool="flow.transition", reason=_GATE, needs_user=False)
-    else:
-        again = EnvelopeNextAction(tool=TOOL, reason=_AGAIN, needs_user=False)
+    action = EnvelopeNextAction(tool=tool, reason=again, needs_user=False)
     return build(
-        ResultParts(status=EnvelopeStatus.refused, findings=findings, reason=_REFUSED, next_actions=[again])
+        ResultParts(status=EnvelopeStatus.refused, findings=findings, reason=_REFUSED, next_actions=[action])
     )
 
 
-def _payload(decision: Decision, *, created: bool, rewritten: tuple[str, ...]) -> dict[str, Any]:
-    """The payload of the contract's model, which checks every field of it, as the wire carries it."""
-    front = as_json(decision.front)
-    replaced = front.get("superseded_by")
-    payload = RecordWriteDecisionPayload(
-        decision=decision.id,
-        path=documents.decision_path(decision.file_name),
-        title=front["title"],
-        status=DesignDecisionStatus(front["status"]),
-        superseded_by=None if replaced is None else [CommonDecision(root=found) for found in replaced],
-        created=created,
-        rewritten=sorted(rewritten),
-    )
-    return payload.model_dump(mode="json", exclude_none=True)
-
-
-def _gate_refusal(decision: Decision) -> Finding | None:
-    """The refusal of an update of a gate decision, which the update reads under the lock; None for any other."""
-    if as_json(decision.front)["kind"] != "gate":
-        return None
-    return error(NOT_DESIGN, documents.decision_path(decision.file_name), _NOT_DESIGN)
-
-
-def _update(boundary: WriteBoundary, arguments: Arguments) -> Envelope:
-    decision_id = arguments.decision_id
-    if decision_id is None:
-        raise TypeError("an update names the decision it changes")
-    update = DecisionUpdate(
-        decision_id,
+def _change(arguments: Arguments, decision_id: str) -> DecisionChange:
+    return DecisionChange(
+        op_id=arguments.op_id,
+        decision_id=decision_id,
+        sha256=arguments.sha256 or "",
         title=arguments.title,
-        status=None if arguments.status is None else arguments.status.value,
-        superseded_by=None
-        if arguments.superseded_by is None
-        else tuple(i.root for i in arguments.superseded_by),
-        slug=arguments.slug,
         body=arguments.body,
+        supersedes=arguments.supersedes,
+        affects=arguments.affects,
+        slug=arguments.slug,
     )
-    return _answered(update_decision(boundary, update, refuse=_gate_refusal), created=False)
 
 
-def _answered(outcome: UpdateOutcome, *, created: bool, notes: tuple[Finding, ...] = ()) -> Envelope:
-    if outcome.decision is None or outcome.findings:
-        return _fail(outcome.findings)
-    payload = _payload(outcome.decision, created=created, rewritten=outcome.rewritten)
-    return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=notes))
-
-
-def _new(boundary: WriteBoundary, root: Path, arguments: Arguments, today: datetime.date) -> Envelope:
-    data: dict[str, Any] = {
-        "id": "DR-001",  # the boundary replaces it with the number it allocates
-        "kind": "design",
-        "title": arguments.title,
-        "date": today.isoformat(),
-        "status": None if arguments.status is None else arguments.status.value,
-    }
-    body = arguments.body or ""
-    try:
-        slug = slug_of(arguments.title or "")
-        decision = decision_from_text(f"DR-001-{slug}.md", join_front_matter(data, body))
-        written = _commit(boundary, root, decision, arguments, today)
-    except JournalRefusedError as refusal:
-        return _fail(tuple(refusal.findings()))
-    except RecordError as refusal:
-        return _fail(tuple(refusal.findings()))
-    except FlowFileError as refusal:
-        return _fail((refusal.finding(),))
-    if written.decision_id is None:
-        return _fail(written.findings)
-    return _answered(_read_back(root, decision, written.decision_id), created=True, notes=written.findings)
-
-
-def _commit(
-    boundary: WriteBoundary, root: Path, decision: Decision, arguments: Arguments, today: datetime.date
-) -> WriteOutcome:
-    """The one commit of a new decision: alone, or with the selection it confirms (spec 013, FR-051)."""
-    confirm = arguments.confirm
-    if confirm is None:
-        with boundary.write([]) as session:
-            return session.commit(decision, {})
-    return confirm_and_commit(boundary, root, decision, confirm, today)
-
-
-def _read_back(root: Path, written: Decision, decision_id: str) -> UpdateOutcome:
-    """The decision as its file reads now, when it is what the call wrote under the number it was given."""
-    try:
-        read = read_decision(root, f"{decision_id}-{written.slug}.md")
-    except (RecordError, FlowFileError, OSError):
-        read = None
-    expected = as_json(written.front) | {"id": decision_id}
-    if read is None or as_json(read.front) != expected or read.body != written.body:
-        path = documents.decision_path(f"{decision_id}-{written.slug}.md")
-        return UpdateOutcome(None, (error(READ_BACK, path, _READ_BACK),))
-    return UpdateOutcome(read)
+def _new(arguments: Arguments, today: datetime.date) -> NewDecision:
+    if arguments.title is None:
+        raise TypeError("a new decision has the title its contract requires")
+    return NewDecision(
+        op_id=arguments.op_id,
+        title=arguments.title,
+        today=today,
+        body=arguments.body or "",
+        supersedes=arguments.supersedes or (),
+        affects=arguments.affects or (),
+    )
 
 
 def record_write_decision_body(today: Callable[[], datetime.date] = datetime.date.today) -> ToolBody:
@@ -191,13 +130,14 @@ def record_write_decision_body(today: Callable[[], datetime.date] = datetime.dat
         arguments = call.input
         if not isinstance(arguments, Arguments):
             raise TypeError("record.write_decision runs only on its validated arguments")
-        root = call.context.project_root
-        if root is None:
-            finding = error(NO_PROJECT, documents.DECISIONS_DIR, _NO_PROJECT)
-            return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
-        boundary = WriteBoundary(root, FlowDecisionWriter())
-        if arguments.decision_id is not None:
-            return _update(boundary, arguments)
-        return _new(boundary, root, arguments, today())
+        if arguments.status is not None and arguments.status.value in APPROVED:
+            refusal = error(APPROVAL_MISSING, DECISIONS_DIR, _APPROVAL, pointer="/status")
+            return _failed([refusal], "record.approve_decision", _APPROVE)
+        site = decision_site(call.context.project_root)
+        if isinstance(site, Finding):
+            return _failed([site], TOOL, _AGAIN)
+        if arguments.decision_id is None:
+            return answer(create_decision(site, _new(arguments, today())), TOOL)
+        return answer(update_decision(site, _change(arguments, arguments.decision_id)), TOOL)
 
     return body

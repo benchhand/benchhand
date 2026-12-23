@@ -238,6 +238,65 @@ def write_new(
     return kept
 
 
+def write_new_at(
+    folder_fd: int, name: str, data: bytes, *, keep: Callable[[], Path], mode: int | None = None
+) -> Path | None:
+    """`write_new` of `name` in the open folder `folder_fd`: the temporary file, its rename and the link that
+    publishes it where there is no no-replace rename all go through the descriptor, so a folder replaced by a link
+    after the caller opened it can't redirect the write. The second name of a link publication is the one `keep`
+    makes, and is returned; otherwise None. `FileExistsError` for a name that anything holds, and
+    `PublishedSyncError` for a folder sync that fails once the file is in place, as `write_new` gives."""
+    temporary = f".{name}.{secrets.token_hex(8)}.tmp"
+    fd = os.open(temporary, _TEMPORARY, _NEW_FILE_MODE, dir_fd=folder_fd)
+    try:
+        if mode is not None:
+            os.fchmod(fd, mode)
+        _write_all(fd, data)
+        _sync(fd)
+    except BaseException:
+        os.close(fd)
+        _unlink_at(folder_fd, temporary)
+        raise
+    os.close(fd)
+    try:
+        published = rename_new_at(folder_fd, temporary, folder_fd, name)
+    except BaseException:
+        _unlink_at(folder_fd, temporary)  # never published: benchhand's own name, and the file's only one
+        raise
+    kept = None if published else _link_keeping_at(folder_fd, temporary, name, keep())
+    try:
+        sync_fd(folder_fd)
+    except OSError as error:
+        raise PublishedSyncError(error.errno, error.strerror) from error
+    return kept
+
+
+def _unlink_at(folder_fd: int, name: str) -> None:
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(name, dir_fd=folder_fd)
+
+
+def _link_keeping_at(folder_fd: int, temporary: str, name: str, kept: Path) -> Path:
+    """`_link_keeping` through the descriptor of the folder that holds `temporary` and `name`."""
+    kept_fd = os.open(kept.parent, _FOLDER)
+    try:
+        try:
+            os.link(temporary, kept.name, src_dir_fd=folder_fd, dst_dir_fd=kept_fd, follow_symlinks=False)
+        finally:
+            _unlink_at(
+                folder_fd, temporary
+            )  # never published: the kept name, when made, is the file's other one
+        try:
+            sync_fd(kept_fd)
+            os.link(kept.name, name, src_dir_fd=kept_fd, dst_dir_fd=folder_fd, follow_symlinks=False)
+        except OSError:
+            _unlink_at(kept_fd, kept.name)  # the link was refused, so the file was never published
+            raise
+    finally:
+        os.close(kept_fd)
+    return kept
+
+
 def kept_names(path: Path) -> list[Path]:
     """The second names `write_new` left beside `path` where it published by a link, for a caller that removes the
     file itself, such as a record it is done with: they name the same file, and nothing else."""

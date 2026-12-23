@@ -51,7 +51,6 @@ modules = [
   "benchhand_core.tools.recheck_stamp",
   "benchhand_core.tools.recheck_verify",
   "benchhand_core.tools.flow_migrate",
-  "benchhand_core.tools.selection_confirmation",
 ]
 
 [[deleted]]

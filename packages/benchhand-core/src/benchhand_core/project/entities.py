@@ -42,6 +42,7 @@ from benchhand_contracts import Finding
 
 from benchhand_core.config.lines import MAX_DEPTH, KeyPath, depth_over, key_positions, locate
 from benchhand_core.project.assembly import is_assembly_file, load_assembly
+from benchhand_core.project.decisions import read_status
 from benchhand_core.project.entity_documents import (
     KINDS,
     Collector,
@@ -398,7 +399,12 @@ def _derive_decision(collector: Collector, path: str, document: dict[str, Any], 
     if not isinstance(decision_id, str):
         collector.refuse(path, ("id",), f"{path} names no decision id, so its decision can't be keyed")
         return
-    built = envelope("decision", decision_id, document, body=body)
+    status, unbound = read_status(
+        document, body
+    )  # an approval that doesn't bind the file reads as proposed (O18)
+    built = envelope(
+        "decision", decision_id, document if unbound is None else document | {"status": status}, body=body
+    )
     collector.add(Entity("decision", decision_id, built), path, ("id",))
 
 

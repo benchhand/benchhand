@@ -1,0 +1,29 @@
+...@../../classes
+direction: right
+
+"record_approve_decision": {
+  class: document
+  label: "approve-decision  «document»"
+  shape: sql_table
+  "op_id": "OpUlid" { constraint: "req" }
+  "id": "ProjectDecisionId" { constraint: "req" }
+  "decision_sha256": "string" { constraint: "req" }
+  "status": "ProjectApprovedStatus = accepted|rejected" { constraint: "req" }
+  "by": "ProjectApprovalBy" { constraint: "req" }
+  "channel": "ProjectApprovalChannel = chat|app" { constraint: "req" }
+  "quote": "ProjectApprovalQuote" { constraint: "req" }
+}
+"record_approve_decision__RecordApproveDecisionPayload": {
+  class: owned
+  label: "RecordApproveDecisionPayload  «type»"
+  shape: sql_table
+  "decision": "ProjectDecisionId" { constraint: "req" }
+  "path": "ResultFilePath" { constraint: "req" }
+  "title": "ProjectNonblankText" { constraint: "req" }
+  "status": "ProjectDecisionStatus = proposed|accepted|rejected" { constraint: "req" }
+  "created": "boolean" { constraint: "req" }
+  "rewritten": "ResultFilePath[]" { constraint: "req" }
+  "sha256": "string" { constraint: "req" }
+  "decision_sha256": "string" { constraint: "req" }
+}
+

@@ -22,7 +22,7 @@ names only the recovered slots that fit, with ``recovered_omitted`` counting the
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,7 +33,7 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.intent_schema import IntentRecord
-from benchhand_contracts.models.store.result_schema import RecoveredSlot, ResultRecord
+from benchhand_contracts.models.store.result_schema import PlanReply, RecoveredSlot, ResultRecord
 from benchhand_contracts.validation import violations
 
 from benchhand_core.middleware.digest import canonical_json
@@ -50,6 +50,7 @@ __all__ = [
     "read_intent",
     "read_result",
     "result_ref",
+    "result_too_large",
     "utc_now",
     "write_intent",
     "write_result",
@@ -122,6 +123,11 @@ def _dump(model: pydantic.BaseModel) -> bytes:
     return canonical_json(model.model_dump(mode="json", by_alias=True))
 
 
+def _dump_result(model: pydantic.BaseModel) -> bytes:
+    """A result's bytes: an optional field left out, never written as null, which its schema refuses."""
+    return canonical_json(model.model_dump(mode="json", by_alias=True, exclude_none=True))
+
+
 def _signature() -> pygit2.Signature:
     return pygit2.Signature(*_SIGNATURE)
 
@@ -129,9 +135,18 @@ def _signature() -> pygit2.Signature:
 # The intent
 
 
-def write_intent(site: PlanSite, intent: IntentRecord) -> pygit2.Oid | Finding:
+def write_intent(
+    site: PlanSite,
+    intent: IntentRecord,
+    *,
+    written: Sequence[pygit2.Oid] = (),
+    kept: Sequence[pygit2.Oid] = (),
+) -> pygit2.Oid | Finding:
     """Create ``<W>/intent``, create-only, naming a new commit whose tree holds ``intent.json`` and whose parents
-    are the plan's ``from`` and ``to``; returns the commit. An intent larger than :func:`read_intent` reads is
+    are the plan's ``from`` and ``to``; returns the commit. B1 covers ``written``, the objects the caller made for
+    ``to`` (its commit, trees and blobs), as well as the intent's own. ``kept`` are blobs of the plan that neither
+    tree holds, such as a file that isn't source; the intent's tree names each as ``blob-<id>``, so it stays
+    reachable while the plan runs. An intent larger than :func:`read_intent` reads is
     ``write.plan_too_large``, and nothing is written; one that breaks its schema raises ``ValueError``, as it is the
     caller's bug. An intent that is there raises ``pygit2.AlreadyExistsError``."""
     data = _dump(intent)
@@ -148,11 +163,13 @@ def write_intent(site: PlanSite, intent: IntentRecord) -> pygit2.Oid | Finding:
     blob = repo.create_blob(data)
     builder = repo.TreeBuilder()
     builder.insert(INTENT_FILE, blob, pygit2.enums.FileMode.BLOB)
+    for oid in dict.fromkeys(kept):
+        builder.insert(f"blob-{oid}", oid, pygit2.enums.FileMode.BLOB)
     tree = builder.write()
     parents = [pygit2.Oid(hex=intent.from_), pygit2.Oid(hex=intent.to)]
     message = f"benchhand: {intent.kind.value} intent {intent.op_id}\n"
     commit = repo.create_commit(None, _signature(), _signature(), message, tree, parents)
-    create_ref(site.store, site.state.ref("intent"), commit, written=[blob, tree])
+    create_ref(site.store, site.state.ref("intent"), commit, written=[blob, tree, *written, *kept])
     return commit
 
 
@@ -202,17 +219,34 @@ def read_result(site: PlanSite, op_id: str) -> ResultRecord | Finding | None:
     return _parse(name, blob.data, _RESULT, "result", ResultRecord)
 
 
+def result_too_large(result: ResultRecord) -> Finding | None:
+    """``write.plan_too_large`` for a result that :func:`read_result` couldn't read back, checked before anything
+    is written, so no write publishes a reply it can't replay; None when it fits. Recovered slots are left out,
+    as :func:`_bounded` may drop them."""
+    reply = result.reply
+    if isinstance(reply, PlanReply):
+        reply = reply.model_copy(update={"recovered": [], "recovered_omitted": 0})
+    size = len(_dump_result(result.model_copy(update={"reply": reply})))
+    if size <= _RESULT_CAP:
+        return None
+    message = (
+        f"the reply of this write would be {size} bytes, more than the {_RESULT_CAP} benchhand reads back as its "
+        "result, so nothing was written; rewrite fewer files at once, or give the decision a shorter title"
+    )
+    return Finding(code=PLAN_TOO_LARGE, severity=Severity.error, subject="project", message=message)
+
+
 def _bounded(result: ResultRecord) -> bytes:
     """``result`` as its blob, within the read cap: when its recovered slots don't all fit, the first ones that do,
     with ``recovered_omitted`` counting the rest. A slot left out is still listed by ``recovered list``."""
-    data = _dump(result)
-    if len(data) <= _RESULT_CAP:
-        return data
+    data = _dump_result(result)
+    if len(data) <= _RESULT_CAP or not isinstance(result.reply, PlanReply):
+        return data  # a decision's reply holds no slots and is bounded by its fields
     kept: list[RecoveredSlot] = []
     reply = result.reply.model_copy(
         update={"recovered": kept, "recovered_omitted": len(result.reply.recovered)}
     )
-    room = _RESULT_CAP - len(_dump(result.model_copy(update={"reply": reply})))
+    room = _RESULT_CAP - len(_dump_result(result.model_copy(update={"reply": reply})))
     for slot in result.reply.recovered:
         room -= len(_dump(slot)) + 1  # the slot and its comma
         if room < 0:
@@ -220,7 +254,7 @@ def _bounded(result: ResultRecord) -> bytes:
         kept.append(slot)
     omitted = len(result.reply.recovered) - len(kept)
     reply = reply.model_copy(update={"recovered": kept, "recovered_omitted": omitted})
-    data = _dump(result.model_copy(update={"reply": reply}))
+    data = _dump_result(result.model_copy(update={"reply": reply}))
     assert len(data) <= _RESULT_CAP  # the count only shrinks, and the room was measured with the largest
     return data
 

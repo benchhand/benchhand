@@ -26,8 +26,10 @@ under the project's store lock, which its caller holds:
    it, on the next open included, makes such a folder either.
 3. Complete: the slot stays where it is. A slot whose bytes differ from start means an editor wrote through a
    descriptor it opened before the write, and the reply names it as ``write.recovered``. Then the
-   ``tmp/write-<ulid>/`` folder is removed: a goal file still in it was never installed, and it goes before
-   ``plan.json``, so a kill between the two leaves a plan the next open finishes.
+   ``tmp/write-<ulid>/`` folder is removed: a goal file still in it was never installed. A write that installed its
+   goal removes the goal file before ``plan.json``, so a kill between the two leaves a plan the next open finishes;
+   one that didn't, a refusal, removes ``plan.json`` first, so no kill leaves a plan whose goal file is gone, which
+   would read as installed.
 
 Every step works through folder descriptors, each folder opened from the one above it with no link followed
 (:func:`~benchhand_core.project.slots.contained`): the staging in ``.benchhand/tmp/``, the reads of the path, the
@@ -43,16 +45,19 @@ A system or file system without a no-replace rename installs the goal with ``lin
 either. The goal's staged name is first moved to ``recovered/<plan-ulid>/kept-<ulid>/<path>``, so the installed file
 never has a name that benchhand removes, and the reply names it as ``write.goal_kept``. Once the goal is installed,
 by either, an ``installed`` marker is created in ``tmp/write-<ulid>/``, synced, before the reply. A link that fails
-gives the goal its staged name back first, so a staged goal always means that nothing was installed.
+gives the goal its staged name back first, so a staged goal always means that nothing was installed; a goal that
+can't be staged again keeps its kept name.
 
 :func:`recover_one_path_writes` runs on open, under the same lock, for each ``plan.json`` that a kill left. The
 caller never got a reply, so an incomplete edit is rolled back: a displaced file is linked back to an empty path and
 its slot keeps its name. Only a plan whose goal is still staged is known not to be installed, so only its path is
 filled again. A plan with the ``installed`` marker, or whose goal the rename moved (no staged goal and no kept one),
-finished its install, so a path found empty was emptied after it, as by the user's deletion, and stays empty. A
-plan whose goal has only its kept name was killed around the link of a link install, so whether the link happened
-and the user deleted the file since can't be told: the path stays empty too, and ``write.not_restored`` names the
-slot that keeps the bytes it held. So does a path whose folder is gone, which a write of an ``existing`` file
+finished its install, so a path found empty was emptied after it, as by the user's deletion or a move, and stays
+empty. A plan whose goal has only its kept name was killed around the link of a link install: a kept file with a
+second name was linked, as the link gives it and a move keeps it, so the install finished; otherwise whether the link
+happened and the user deleted the file since can't be told, the path stays empty too, and ``write.not_restored``
+names the slot that keeps the bytes it held. A plan whose install finished, or whose path holds its goal, gets its
+caller's ``installed`` step, such as a decision's result [C-17]; no other plan does. So does a path whose folder is gone, which a write of an ``existing`` file
 doesn't make again. A slot whose record names another path
 or start than its plan is ``write.record_invalid``, and nothing moves. Each folder the rollback relies on is synced
 before the plan goes. No step deletes a slot, a slot record or a kept goal [V7-1, FI-1]."""
@@ -71,6 +76,7 @@ from pathlib import Path, PurePosixPath
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.one_path_plan_schema import OnePathPlan
+from benchhand_contracts.models.store.result_schema import DecisionReply
 from benchhand_contracts.models.store.slot_check_schema import PutBack
 
 from benchhand_core.middleware.digest import canonical_json
@@ -78,6 +84,7 @@ from benchhand_core.project.faults import fault_point
 from benchhand_core.project.slots import (
     PATH_OUTSIDE,
     PROJECT,
+    KeptGoal,
     Layout,
     Observed,
     PathOutsideError,
@@ -143,7 +150,10 @@ class OnePathWrite:
     than start are. ``recheck`` runs under the lock once the path is classified as start or absent, before anything
     moves: a finding it returns refuses the write, and nothing at the path is touched. ``existing`` says the write
     replaces a file that exists: nothing at the path, when it is classified or when the displacement's rename
-    finds it gone, refuses the write as ``missing``, and no file is created."""
+    finds it gone, refuses the write as ``missing``, and no file is created. ``finish`` runs once the path holds the
+    goal, with the plan's id, before ``plan.json`` goes, such as to store the call's result [C-17]: a finding it
+    returns keeps the plan, so the next open's recovery finishes it (:data:`Installed`). ``reply`` is a decision
+    write's reply, kept in ``plan.json`` for that recovery [C-17]."""
 
     path: str
     start: str | None
@@ -153,6 +163,8 @@ class OnePathWrite:
     limit: int | None = None
     recheck: Callable[[], Finding | None] | None = None
     existing: bool = False
+    finish: Callable[[str], Finding | None] | None = None
+    reply: DecisionReply | None = None
 
 
 @dataclass(frozen=True)
@@ -165,6 +177,13 @@ class OnePathResult:
     written: bool
     findings: tuple[Finding, ...] = ()
     missing: bool = False
+    plan_id: str | None = None
+
+
+Installed = Callable[[str, OnePathPlan], Finding | None]
+"""What a recovery runs for a plan whose install finished, or whose path holds its goal, before the plan goes: given
+the plan's id and the plan, it can finish what the write's caller had left to do, such as a decision's result
+[C-17]; a finding stops the recovery with the plan kept."""
 
 
 def sha256_of(data: bytes) -> str:
@@ -188,6 +207,7 @@ def write_one_path(folder: Path, write: OnePathWrite, layout: Layout = PROJECT) 
         allocated=write.allocated,
         limit=write.limit,
         existing=True if write.existing else None,
+        reply=write.reply,
     )
     staged = _Staged(folder, layout, plan_id)
     try:
@@ -196,9 +216,12 @@ def write_one_path(folder: Path, write: OnePathWrite, layout: Layout = PROJECT) 
         return OnePathResult(False, (path_outside(layout.tmp),))
     fault_point("plan.synced")
     result, done = _apply(staged, plan, write)
+    result = replace(result, plan_id=plan_id)
     if not done:  # a displaced entry stays in its slot, and the next open settles it from the plan
         return result
-    _finish(staged.tmp)
+    if result.written and write.finish is not None and (refused := write.finish(plan_id)) is not None:
+        return replace(result, written=False, findings=(refused,))  # the plan stays for the next open
+    _finish(staged.tmp, installed=result.written)
     return result
 
 
@@ -463,22 +486,35 @@ def _link_install(staged: _Staged, tmp_fd: int, target_fd: int, path: str) -> li
             os.link(name, name, src_dir_fd=kept_fd, dst_dir_fd=target_fd, follow_symlinks=False)
             fault_point("goal.linked")
         except OSError:
-            _restage(kept_fd, name, tmp_fd)
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(name, dir_fd=kept_fd)
-            sync_folder(discard_goal(kept, path))
+            if _restage(kept_fd, name, tmp_fd):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(name, dir_fd=kept_fd)
+                sync_folder(discard_goal(kept, path))
             raise
     sync_fd(target_fd)
     return [goal_kept(folder, path, kept)]
 
 
-def _restage(kept_fd: int, name: str, tmp_fd: int) -> None:
+def _restage(kept_fd: int, name: str, tmp_fd: int) -> bool:
     """Give the goal whose link failed its staged name again, synced, before its kept name goes: a staged goal is
-    how the next open knows that nothing was installed. Nothing happens when it still has that name, or has neither,
-    and a link that fails leaves the next open to say it can't tell, as after a kill here."""
-    with contextlib.suppress(OSError):
+    how the next open knows that nothing was installed. Whether the goal has its staged name now: a link that fails
+    keeps the kept name, the next open's evidence, as after a kill here."""
+    if _staged_at(tmp_fd):
+        return True
+    try:
         os.link(name, GOAL_NAME, src_dir_fd=kept_fd, dst_dir_fd=tmp_fd, follow_symlinks=False)
-        sync_fd(tmp_fd)
+    except OSError:
+        return False
+    sync_fd(tmp_fd)
+    return True
+
+
+def _staged_at(tmp_fd: int) -> bool:
+    try:
+        os.stat(GOAL_NAME, dir_fd=tmp_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def goal_kept(folder: Path, path: str | None, kept: Path) -> Finding:
@@ -540,19 +576,29 @@ def conflict(path: str, slots: Sequence[Slot], severity: Severity = Severity.err
     return Finding(code=CONFLICT, severity=severity, path=path, message=message)
 
 
-def _finish(tmp: Path) -> None:
-    """Remove ``tmp/write-<ulid>/``. A goal file still in it was never installed, since the install moves it away,
-    and it goes first, synced, so a kill before ``plan.json`` goes leaves a plan that the next open finishes."""
+def _finish(tmp: Path, *, installed: bool) -> None:
+    """Remove ``tmp/write-<ulid>/``. A goal file still in it was never installed, since the install moves it away.
+    For a write that ``installed`` its goal, the goal file goes first, synced, so a kill before ``plan.json`` goes
+    leaves a plan that the next open finishes. For one that didn't, ``plan.json`` goes first, synced, so a kill never
+    leaves a plan whose goal file is gone, which would read as installed."""
+    if not installed:
+        _remove_plan(tmp)
+        fault_point("plan.removed")
     (tmp / GOAL_NAME).unlink(missing_ok=True)
     sync_folder(tmp)
     fault_point("goal.removed")
-    (tmp / PLAN_NAME).unlink(missing_ok=True)
-    for kept in kept_names(tmp / PLAN_NAME):  # plan.json's second name, where an older write linked it
-        kept.unlink(missing_ok=True)
+    _remove_plan(tmp)
     (tmp / INSTALLED_NAME).unlink(missing_ok=True)  # once the plan is gone, nothing reads it
     with contextlib.suppress(OSError):  # a name benchhand didn't write keeps the folder; nothing reads it
         tmp.rmdir()
     sync_folder(tmp.parent)
+
+
+def _remove_plan(tmp: Path) -> None:
+    (tmp / PLAN_NAME).unlink(missing_ok=True)
+    for kept in kept_names(tmp / PLAN_NAME):  # plan.json's second name, where an older write linked it
+        kept.unlink(missing_ok=True)
+    sync_folder(tmp)
 
 
 def _plan_folders(folder: Path, layout: Layout) -> list[str]:
@@ -605,39 +651,47 @@ def pending_path(folder: Path, plan_id: str, layout: Layout = PROJECT) -> str | 
     return None if isinstance(plan, Finding) else plan.path
 
 
-def recover_one_path_writes(folder: Path, layout: Layout = PROJECT) -> list[Finding] | Finding:
+def recover_one_path_writes(
+    folder: Path, layout: Layout = PROJECT, installed: Installed | None = None
+) -> list[Finding] | Finding:
     """Recover each one-path write that a kill left in the project folder ``folder``, under the store lock that the
     caller holds: roll back an incomplete edit, keep every slot, and remove its ``tmp/write-<ulid>/``. Returns the
     open's warnings (``write.conflict`` where an editor's bytes hold the path, ``write.recovered`` for a slot an
     editor wrote into, ``write.goal_kept`` for each goal name a link install kept), or the refusal of a ``plan.json``
     or slot record it can't read, ``store.format_unknown`` or ``write.record_invalid``, or of a folder on the way to
     the path or its slot that is a link or not a folder, ``write.path_outside``, with nothing moved and the plan kept
-    for the next open."""
+    for the next open. ``installed`` runs for each plan whose install finished, or whose path holds its goal, once
+    the plan is settled and before it goes."""
     root = folder / layout.tmp
     found: list[Finding] = []
     for name in _plan_folders(folder, layout):
         plan_id = name.removeprefix(WRITE_PREFIX)
-        recovered = _recover_plan(folder, plan_id, root / name, layout)
+        recovered = _recover_plan(folder, plan_id, root / name, layout, installed)
         if isinstance(recovered, Finding):
             return recovered
         found.extend(recovered)
     return found
 
 
-def _recover_plan(folder: Path, plan_id: str, tmp: Path, layout: Layout) -> list[Finding] | Finding:
+def _recover_plan(
+    folder: Path, plan_id: str, tmp: Path, layout: Layout, installed: Installed | None
+) -> list[Finding] | Finding:
     try:
         plan = read_record(tmp / PLAN_NAME, folder, (PLAN_FORMAT, PLAN_SCHEMA, OnePathPlan))
     except FileNotFoundError:  # a kill came before it was written
         plan = None
     if isinstance(plan, Finding):
         return plan
-    found: list[Finding] = []
-    if plan is not None:
-        settled = _recover_paths(folder, plan, plan_id, layout, tmp)
-        if isinstance(settled, Finding):
-            return settled
-        found = settled
-    _finish(tmp)
+    if plan is None:
+        _finish(tmp, installed=False)
+        return []
+    settled = _recover_paths(folder, plan, plan_id, layout, tmp)
+    if isinstance(settled, Finding):
+        return settled
+    found, done = settled
+    if done and installed is not None and (refused := installed(plan_id, plan)) is not None:
+        return refused
+    _finish(tmp, installed=done)
     return found
 
 
@@ -646,36 +700,44 @@ _STAGED = "staged"
 _UNKNOWN = "unknown"
 
 
-def _install_state(tmp: Path, kept: bool) -> str:
-    """How far the killed write's install got, from what its ``tmp/write-<ulid>/`` holds and whether a link install
-    kept a name of its goal: ``installed`` with the marker, or with no staged goal and no kept one, which only the
-    rename of the goal to the path leaves; ``staged`` while the goal is staged, so nothing was installed; otherwise
-    ``unknown``, a kill around the link of a link install, whose outcome a later deletion of the path hides."""
+def _install_state(tmp: Path, kept: Sequence[KeptGoal]) -> str:
+    """How far the killed write's install got, from what its ``tmp/write-<ulid>/`` holds and the goals a link install
+    kept: ``installed`` with the marker, or with no staged goal and no kept one, which only the rename of the goal to
+    the path leaves, since a refusal removes ``plan.json`` before its goal; ``staged`` while the goal is staged, so
+    nothing was installed; ``installed`` for a kept goal whose file has a second name, which the link to the path gave
+    it and a move of the path keeps; otherwise ``unknown``, a kill around the link of a link install, whose outcome a
+    later deletion of the path hides."""
     if os.path.lexists(tmp / INSTALLED_NAME):
         return _INSTALLED
     if os.path.lexists(tmp / GOAL_NAME):
         return _STAGED
-    return _UNKNOWN if kept else _INSTALLED
+    if not kept or any(goal.links > 1 for goal in kept):
+        return _INSTALLED
+    return _UNKNOWN
 
 
 def _recover_paths(
     folder: Path, plan: OnePathPlan, plan_id: str, layout: Layout, tmp: Path
-) -> list[Finding] | Finding:
-    """The rollback of one plan, its kept goals named, and every folder it relied on synced."""
+) -> tuple[list[Finding], bool] | Finding:
+    """The rollback of one plan, its kept goals named, and every folder it relied on synced; and whether its install
+    finished or its path holds its goal, as the caller's ``installed`` step needs."""
     slots = read_slots(folder, plan_id, layout)
     if isinstance(slots, Finding):
         return slots
     if (mismatched := _mismatched(plan, slots)) is not None:
         return mismatched
     goals = retained_goals(folder, plan_id, layout, (plan.path,))
+    state = _install_state(tmp, goals.kept)
     try:
-        rolled = _roll_back(folder, plan, slots, _install_state(tmp, bool(goals.kept)))
+        rolled = _roll_back(folder, plan, slots, state)
+        done = state == _INSTALLED or observe_below(folder, plan.path, plan.limit).sha256 == plan.goal
     except PathOutsideError:
         return path_outside(plan.path)
     if isinstance(rolled, Finding):
         return rolled
     _sync_settled(folder, plan, slots)
-    return [*rolled, *(goal_kept(folder, plan.path, kept.file) for kept in goals.kept), *goals.skipped]
+    found = [*rolled, *(goal_kept(folder, plan.path, kept.file) for kept in goals.kept), *goals.skipped]
+    return found, done
 
 
 def _mismatched(plan: OnePathPlan, slots: Sequence[Slot]) -> Finding | None:

@@ -11,7 +11,7 @@ export interface RecordReadInput {
   path: string;
 }
 /**
- * What record.read returns: the file's path as the call named it, its text as written and the sha256 of its bytes
+ * What record.read returns: the file's path as the call named it, its text as written and the sha256 of its bytes, the start a write of the file names. A decision file under decisions/ that reads as a decision also gives decision_sha256, the digest of its content that record.approve_decision binds (design-v8.7 §5 Decisions; bead bhn-gp6tx.13)
  */
 export interface RecordReadPayload {
   /**
@@ -26,4 +26,8 @@ export interface RecordReadPayload {
    * The sha256 of the file's bytes, the text as UTF-8: an edit with record.edit starts from it
    */
   sha256: string;
+  /**
+   * For a decision: the sha256 of the RFC 8785 bytes of its entity without status and approval
+   */
+  decision_sha256?: string;
 }

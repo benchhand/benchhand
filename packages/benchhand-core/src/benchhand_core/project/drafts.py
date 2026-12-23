@@ -59,7 +59,15 @@ from benchhand_core.project.store import Store, find_store, location_ref, read_l
 from benchhand_core.project.ulid import is_project_id, new_ulid
 from benchhand_core.storage.lock import hold_store_lock
 
-__all__ = ["DRAFT_MESSAGE", "STALE_OPEN", "Drafted", "captured_project_id", "draft_captured", "take_draft"]
+__all__ = [
+    "DRAFT_MESSAGE",
+    "STALE_OPEN",
+    "Drafted",
+    "captured_project_id",
+    "draft_captured",
+    "take_draft",
+    "take_draft_held",
+]
 
 DRAFT_MESSAGE = "benchhand: draft\n"
 _SIGNATURE = ("benchhand", "benchhand@localhost")  # when the repository's config names no user
@@ -69,12 +77,14 @@ _SIGNATURE = ("benchhand", "benchhand@localhost")  # when the repository's confi
 class Drafted:
     """A draft taken, or skipped: ``draft`` is the new commit, or None when the source was H's; ``head`` is what
     ``<W>/head`` names now; ``findings`` are the capture's warnings and retention's ``gc.root_unreadable``;
-    ``pruned`` names the draft refs retention deleted."""
+    ``pruned`` names the draft refs retention deleted; ``captured`` is the capture it was taken from, with each
+    file's permission bits."""
 
     draft: pygit2.Oid | None
     head: pygit2.Oid
     findings: tuple[Finding, ...] = ()
     pruned: tuple[str, ...] = ()
+    captured: Captured | None = None
 
 
 def take_draft(opened: Opened) -> Drafted | Finding:
@@ -85,18 +95,25 @@ def take_draft(opened: Opened) -> Drafted | Finding:
     found = find_store(opened.folder)
     if not isinstance(found, Store):
         return _stale(opened, "is no longer in a git repository")
-    state = WorktreeState(opened.project_id, opened.worktree_id)
     with hold_store_lock(found.common_dir, opened.project_id):
-        store = _found_again(opened, found)
-        if isinstance(store, Finding):
-            return store
-        settled = admit(PlanSite(store, state, opened.folder, opened.project_path))
-        if isinstance(settled, Finding):
-            return settled
-        drafted = _draft(store, state, opened)
-        if isinstance(drafted, Finding):
-            return drafted
-        pruned = prune_drafts(store, opened.project_id, opened.worktree_id)
+        return take_draft_held(found, opened)
+
+
+def take_draft_held(held: Store, opened: Opened) -> Drafted | Finding:
+    """:func:`take_draft` for a caller that holds the project's store lock in ``held``, such as a decision retitle,
+    which drafts and plans under one lock (design-v8.7 §5 Decisions, step 4). It admits the mutator first
+    (:func:`~benchhand_core.project.admission.admit`)."""
+    store = _found_again(opened, held)
+    if isinstance(store, Finding):
+        return store
+    state = WorktreeState(opened.project_id, opened.worktree_id)
+    settled = admit(PlanSite(store, state, opened.folder, opened.project_path))
+    if isinstance(settled, Finding):
+        return settled
+    drafted = _draft(store, state, opened)
+    if isinstance(drafted, Finding):
+        return drafted
+    pruned = prune_drafts(store, opened.project_id, opened.worktree_id)
     findings = (*settled, *drafted.findings, *(() if pruned.finding is None else (pruned.finding,)))
     return replace(drafted, findings=findings, pruned=pruned.names)
 
@@ -171,13 +188,13 @@ def _draft(store: Store, state: WorktreeState, opened: Opened) -> Drafted | Find
         return _stale(opened, "now holds another project")
     tree = _tree(store.repo, captured)
     if head is not None and _unchanged(captured, tree, head):
-        return Drafted(None, head.id, captured.findings)
+        return Drafted(None, head.id, captured.findings, captured=captured)
     draft, written = _commit(store.repo, captured, tree)
     moved = _found_again(opened, store)
     if isinstance(moved, Finding):
         return moved
     _publish(store, state, head, draft, written)
-    return Drafted(draft, draft, captured.findings)
+    return Drafted(draft, draft, captured.findings, captured=captured)
 
 
 def draft_captured(

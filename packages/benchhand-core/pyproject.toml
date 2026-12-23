@@ -22,6 +22,9 @@ dependencies = [
   # A part's script header (spec 016, FR-008, FR-072): its specifiers, requirements and markers, read as pip reads them.
   "packaging>=24",
   "pygit2==1.21.1",
+  # The CommonMark block structure a decision retitle's link rewrite reads, so it leaves code blocks alone
+  # (design-v8.7 §5 Decisions, step 4). typer already brings it into the installed benchhand, through rich.
+  "markdown-it-py>=4.4,<5",
   "typst==0.15.2",
 ]
 

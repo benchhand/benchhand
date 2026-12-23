@@ -60,6 +60,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.project import store as stores
+from benchhand_core.project.decision_write import decision_recovery
 from benchhand_core.project.edit import set_key
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.onepath import (
@@ -555,7 +556,7 @@ def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()
         unreadable = _unreadable(site, pending)
         if unreadable is not None:
             return unreadable
-        locked = _locked_settings(examined)
+        locked = _locked_settings(examined, site)
         if isinstance(locked, Refused):
             return locked
         current, recovered = locked
@@ -589,14 +590,15 @@ def _unreadable(site: PlanSite, pending: Finding | None) -> Refused | None:
     return Refused(record) if isinstance(record, Finding) else None
 
 
-def _locked_settings(examined: _Examined) -> tuple[_Examined, tuple[Finding, ...]] | Refused:
+def _locked_settings(examined: _Examined, site: PlanSite) -> tuple[_Examined, tuple[Finding, ...]] | Refused:
     """Under the store lock: a named project's recovery, then ``benchhand.toml`` read again, since a write of the
     project that finished while this open waited for the lock can have changed it. A folder with no id was
     recovered under the right lock before (:func:`_recover_unnamed`). A project id other than the one locked is
-    ``project.changed``."""
+    ``project.changed``. A decision write that a kill left installed and without its result gets the result from
+    its plan (:func:`~benchhand_core.project.decision_write.decision_recovery`) [C-17]."""
     recovered: list[Finding] = []
     if examined.project_id is not None:
-        found = recover_one_path_writes(examined.folder)
+        found = recover_one_path_writes(examined.folder, installed=decision_recovery(site))
         if isinstance(found, Finding):
             return Refused(found)
         recovered = found
