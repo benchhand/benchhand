@@ -1,0 +1,132 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelPartDiagnostics": {
+  class: aggregate
+  label: "KernelPartDiagnostics"
+  "provider_protocol__KernelPartDiagnostics": {
+    class: owned
+    label: "KernelPartDiagnostics  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "status": "KernelPartStatus = pass|fail" { constraint: "req" }
+    "seconds": "number"
+    "error": "object"
+    "warnings": "KernelText[0..64]" { constraint: "req" }
+  }
+  "provider_protocol__KernelPartDiagnostics__error": {
+    class: owned
+    label: "KernelPartDiagnostics.error  «type»"
+    shape: sql_table
+    "code": "KernelCode" { constraint: "req" }
+    "message": "KernelText" { constraint: "req" }
+    "file": "string"
+    "line": "integer"
+  }
+}
+"aggregate__provider_protocol__SolverMeshInput": {
+  class: aggregate
+  label: "SolverMeshInput"
+  "provider_protocol__SolverMeshInput": {
+    class: owned
+    label: "SolverMeshInput  «type»"
+    shape: sql_table
+    "step": "AbsPath" { constraint: "req" }
+    "features": "AbsPath" { constraint: "req" }
+    "sizeMm": "number" { constraint: "req" }
+    "order": "integer" { constraint: "req" }
+    "groups": "SolverGroupRequest[1..64]" { constraint: "req" }
+    "mesh": "AbsPath" { constraint: "req" }
+    "groupMap": "AbsPath" { constraint: "req" }
+  }
+  "provider_protocol__SolverGroupRequest": {
+    class: owned
+    label: "SolverGroupRequest  «type»"
+    shape: sql_table
+    "id": "SolverGroupId" { constraint: "req" }
+    "role": "SolverGroupRole = held|loaded|keep" { constraint: "req" }
+    "feature": "SolverFeatureId" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__SolverMeshOutput": {
+  class: aggregate
+  label: "SolverMeshOutput"
+  "provider_protocol__SolverMeshOutput": {
+    class: owned
+    label: "SolverMeshOutput  «type»"
+    shape: sql_table
+    "gmshVersion": "string" { constraint: "req" }
+    "order": "integer" { constraint: "req" }
+    "nodes": "integer" { constraint: "req" }
+    "elements": "integer" { constraint: "req" }
+    "groups": "SolverGroupCount[1..64]" { constraint: "req" }
+  }
+  "provider_protocol__SolverGroupCount": {
+    class: owned
+    label: "SolverGroupCount  «type»"
+    shape: sql_table
+    "id": "SolverGroupId" { constraint: "req" }
+    "nodes": "integer" { constraint: "req" }
+    "elements": "integer" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__SolverGroupMap": {
+  class: aggregate
+  label: "SolverGroupMap"
+  "provider_protocol__SolverGroupMap": {
+    class: owned
+    label: "SolverGroupMap  «type»"
+    shape: sql_table
+    "meshSha256": "Sha256" { constraint: "req" }
+    "groups": "SolverGroup[1..64]" { constraint: "req" }
+  }
+  "provider_protocol__SolverGroup": {
+    class: owned
+    label: "SolverGroup  «type»"
+    shape: sql_table
+    "id": "SolverGroupId" { constraint: "req" }
+    "role": "SolverGroupRole = held|loaded|keep" { constraint: "req" }
+    "feature": "SolverFeatureId" { constraint: "req" }
+    "nodes": "SolverMeshId[]" { constraint: "req" }
+    "elements": "SolverMeshId[]" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__CliRunParams": {
+  class: aggregate
+  label: "CliRunParams"
+  "provider_protocol__CliRunInput": {
+    class: owned
+    label: "CliRunInput  «type»"
+    shape: sql_table
+    "command": "CliCommandName" { constraint: "req" }
+    "args": "string[]" { constraint: "req" }
+  }
+  "provider_protocol__CliRunParams": {
+    class: owned
+    label: "CliRunParams  «type»"
+    shape: sql_table
+    "projectRoot": "AbsPath" { constraint: "req" }
+    "outDir": "AbsPath" { constraint: "req" }
+    "input": "CliRunInput" { constraint: "req" }
+  }
+}
+"provider_protocol__HookParamsBase": {
+  class: owned
+  label: "HookParamsBase  «type»"
+  shape: sql_table
+  "projectRoot": "AbsPath" { constraint: "req" }
+  "outDir": "AbsPath" { constraint: "req" }
+  "input": "object" { constraint: "req" }
+}
+"provider_protocol__CancelParams": {
+  class: owned
+  label: "CancelParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+}
+
+"aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics"."error" -> "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics__error": "error [0..1]" { class: composition }
+"aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverMeshInput"."groups" -> "aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverGroupRequest": "groups [1..64]" { class: composition }
+"aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverMeshOutput"."groups" -> "aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverGroupCount": "groups [1..64]" { class: composition }
+"aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroupMap"."groups" -> "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroup": "groups [1..64]" { class: composition }
+"aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

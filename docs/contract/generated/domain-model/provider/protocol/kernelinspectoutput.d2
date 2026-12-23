@@ -111,10 +111,15 @@ direction: right
   label: "KernelInterferenceOutput"
   link: "./kernelinterferenceoutput.svg"
 }
+"stub__provider_protocol__KernelJointSweepOutput": {
+  class: stub
+  label: "KernelJointSweepOutput"
+  link: "./kerneljointsweepoutput.svg"
+}
 "stub__provider_protocol__KernelMassPropsOutput": {
   class: stub
   label: "KernelMassPropsOutput"
-  link: "./kernelmasspropsoutput.svg"
+  link: "./kernelinterferenceinput.svg"
 }
 "stub__provider_protocol__KernelStepQueryOutput": {
   class: stub
@@ -128,6 +133,7 @@ direction: right
 "stub__provider_protocol__KernelInterferenceOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "stub__provider_protocol__KernelInspectPartsOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelWallThicknessOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"stub__provider_protocol__KernelJointSweepOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "stub__provider_protocol__KernelStepQueryOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }

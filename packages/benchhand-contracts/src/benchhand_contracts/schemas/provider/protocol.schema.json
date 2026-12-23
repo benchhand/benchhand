@@ -2416,6 +2416,9 @@
           "$ref": "#/$defs/KernelWallThicknessInput"
         },
         {
+          "$ref": "#/$defs/KernelJointSweepInput"
+        },
+        {
           "$ref": "#/$defs/KernelStepQueryInput"
         },
         {
@@ -3053,6 +3056,370 @@
         }
       ]
     },
+    "KernelJointSweepInput": {
+      "description": "The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037)",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "joint_sweep"
+        },
+        "geometry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartGeometry"
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        },
+        "occurrences": {
+          "description": "The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelInterferenceOccurrence"
+          },
+          "maxItems": 5000,
+          "minItems": 2
+        },
+        "joints": {
+          "description": "The joint table, by joint id: every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelSweepJoint"
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        },
+        "fits": {
+          "description": "The fit and contact interfaces of the scene, each as the pair of occurrences it names: one entry for each pair of instance paths an interface stands for. An interface's region is a box in the frame of its end's occurrence",
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/KernelSweepFit"
+          }
+        }
+      },
+      "required": [
+        "operation",
+        "geometry",
+        "occurrences",
+        "joints"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "joint_sweep",
+          "geometry": [
+            {
+              "pn": "HSW-0001",
+              "step": {
+                "path": "/work/hinge/.benchhand/objects/3a/3a7b.step",
+                "sha256": "3a7bd3e2360a3d29eea436fcfd7e7c35b9d1b8a6c0f1b4a6f1e8b1a1e2f9c001"
+              },
+              "glb": {
+                "path": "/work/hinge/.benchhand/objects/c4/c4d2.glb",
+                "sha256": "c4d2b9a1f0e8d7c6b5a4938271605f4e3d2c1b0a99887766554433221100aabb"
+              },
+              "source": "reused"
+            },
+            {
+              "pn": "HSW-0002",
+              "step": {
+                "path": "/work/hinge/.benchhand/objects/5e/5e91.step",
+                "sha256": "5e91c0ffee0123456789abcdef0123456789abcdef0123456789abcdef012345"
+              },
+              "glb": {
+                "path": "/work/hinge/.benchhand/objects/71/7140.glb",
+                "sha256": "7140aabbccddeeff00112233445566778899aabbccddeeff0011223344556677"
+              },
+              "source": "built"
+            }
+          ],
+          "occurrences": [
+            {
+              "occurrence": "fixed",
+              "pn": "HSW-0001",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "occurrence": "moving",
+              "pn": "HSW-0002",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ],
+          "joints": [
+            {
+              "joint": "j-001",
+              "type": "revolute",
+              "parent": "fixed",
+              "child": "moving",
+              "axis": [
+                1,
+                0,
+                0
+              ],
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "nominal": 0,
+              "range": [
+                -45,
+                90
+              ]
+            }
+          ],
+          "fits": [
+            {
+              "id": "IF-001",
+              "kind": "fit",
+              "a": "moving",
+              "b": "fixed",
+              "a_region": {
+                "min": [
+                  -15,
+                  -4.5,
+                  -4.5
+                ],
+                "max": [
+                  15,
+                  4.5,
+                  4.5
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "KernelSweepJoint": {
+      "description": "One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm",
+      "type": "object",
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "type": {
+          "$ref": "#/$defs/KernelSweepJointType"
+        },
+        "parent": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "child": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "nominal": {
+          "type": "number"
+        },
+        "range": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "required": [
+        "joint",
+        "type",
+        "parent",
+        "child",
+        "axis",
+        "origin",
+        "nominal",
+        "range"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "joint": "j-001",
+          "type": "revolute",
+          "parent": "fixed",
+          "child": "moving",
+          "axis": [
+            1,
+            0,
+            0
+          ],
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "nominal": 0,
+          "range": [
+            -45,
+            90
+          ]
+        }
+      ]
+    },
+    "KernelSweepJointType": {
+      "description": "A joint's kind: revolute, prismatic or fixed",
+      "enum": [
+        "revolute",
+        "prismatic",
+        "fixed"
+      ]
+    },
+    "KernelSweepFit": {
+      "description": "A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The interface's id, as the record has it",
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "kind": {
+          "$ref": "#/$defs/KernelSweepFitKind"
+        },
+        "a": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "b": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "a_region": {
+          "description": "Axis-aligned bounds, in mm",
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "max": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
+        },
+        "b_region": {
+          "description": "Axis-aligned bounds, in mm",
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "max": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "a",
+        "b"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "IF-001",
+          "kind": "fit",
+          "a": "moving",
+          "b": "fixed",
+          "a_region": {
+            "min": [
+              -15,
+              -4.5,
+              -4.5
+            ],
+            "max": [
+              15,
+              4.5,
+              4.5
+            ]
+          }
+        }
+      ]
+    },
+    "KernelSweepFitKind": {
+      "description": "An interface's kind that can touch by design: fit or contact",
+      "enum": [
+        "fit",
+        "contact"
+      ]
+    },
     "KernelStepQueryInput": {
       "description": "A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid",
       "type": "object",
@@ -3380,6 +3747,9 @@
         },
         {
           "$ref": "#/$defs/KernelWallThicknessOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelJointSweepOutput"
         },
         {
           "$ref": "#/$defs/KernelStepQueryOutput"
@@ -4028,6 +4398,703 @@
         }
       ]
     },
+    "KernelJointSweepOutput": {
+      "description": "What a `joint_sweep` result carries in `values`: one subject for each side of each revolute or prismatic joint, `low` before `high`, and one for each fixed joint, in the request's joint order. A subject is a measurement of the joint's travel and never a verdict over the record: the host reads it (design-v8.7 §6 Motion sweeps)",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "joint_sweep"
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelIdentity"
+        },
+        "values": {
+          "type": "object",
+          "properties": {
+            "subjects": {
+              "type": "array",
+              "maxItems": 10000,
+              "items": {
+                "$ref": "#/$defs/KernelSweepSubject"
+              }
+            }
+          },
+          "required": [
+            "subjects"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "kernel",
+        "values"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "joint_sweep",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.14.0"
+          },
+          "values": {
+            "subjects": [
+              {
+                "joint": "j-001",
+                "side": "low",
+                "unit": "deg",
+                "deflection_mm": 0.05,
+                "samples": 46,
+                "left_out": [
+                  {
+                    "id": "IF-001",
+                    "kind": "fit",
+                    "a": "moving",
+                    "b": "fixed",
+                    "a_region": {
+                      "min": [
+                        -15,
+                        -4.5,
+                        -4.5
+                      ],
+                      "max": [
+                        15,
+                        4.5,
+                        4.5
+                      ]
+                    }
+                  }
+                ],
+                "status": "pass",
+                "measured": 45
+              },
+              {
+                "joint": "j-002",
+                "status": "not_applicable",
+                "reason": "fixed_joint"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "KernelSweepSubject": {
+      "description": "One side of a joint, or a fixed joint: `pass` when every interval from `nominal` to the range's end is certified clear, `fail` with `sweep.collision` at a pose with an unintended overlap, `unknown` with `sweep.fit_boundary` when, with no collision, an overlap at a sample reaches a fit region's face, `unknown` with `sweep.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `not_applicable` with `fixed_joint` for a fixed joint",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/KernelSweepPass"
+        },
+        {
+          "$ref": "#/$defs/KernelSweepFail"
+        },
+        {
+          "$ref": "#/$defs/KernelSweepBoundary"
+        },
+        {
+          "$ref": "#/$defs/KernelSweepUnknown"
+        },
+        {
+          "$ref": "#/$defs/KernelSweepFixed"
+        }
+      ]
+    },
+    "KernelSweepRun": {
+      "description": "What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one",
+      "type": "object",
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "side": {
+          "$ref": "#/$defs/KernelSweepSide"
+        },
+        "unit": {
+          "$ref": "#/$defs/KernelSweepUnit"
+        },
+        "deflection_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "samples": {
+          "description": "The poses whose interference the kernel took, the halved ones included",
+          "type": "integer",
+          "minimum": 1
+        },
+        "left_out": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/KernelSweepFit"
+          }
+        }
+      },
+      "required": [
+        "joint",
+        "side",
+        "unit",
+        "deflection_mm",
+        "samples",
+        "left_out"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "joint": "j-001",
+          "side": "low",
+          "unit": "deg",
+          "deflection_mm": 0.05,
+          "samples": 46,
+          "left_out": [
+            {
+              "id": "IF-001",
+              "kind": "fit",
+              "a": "moving",
+              "b": "fixed",
+              "a_region": {
+                "min": [
+                  -15,
+                  -4.5,
+                  -4.5
+                ],
+                "max": [
+                  15,
+                  4.5,
+                  4.5
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "KernelSweepSide": {
+      "description": "The side of `nominal` a sweep covers: `low` toward the range's minimum, `high` toward its maximum",
+      "enum": [
+        "low",
+        "high"
+      ]
+    },
+    "KernelSweepUnit": {
+      "description": "The unit of a travel: degrees for a revolute joint, mm for a prismatic one",
+      "enum": [
+        "deg",
+        "mm"
+      ]
+    },
+    "KernelSweepPass": {
+      "type": "object",
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "side": {
+          "$ref": "#/$defs/KernelSweepSide"
+        },
+        "unit": {
+          "$ref": "#/$defs/KernelSweepUnit"
+        },
+        "deflection_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "samples": {
+          "description": "The poses whose interference the kernel took, the halved ones included",
+          "type": "integer",
+          "minimum": 1
+        },
+        "left_out": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/KernelSweepFit"
+          }
+        },
+        "status": {
+          "const": "pass"
+        },
+        "measured": {
+          "description": "The authored travel, |end of the range - nominal|",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "joint",
+        "side",
+        "unit",
+        "deflection_mm",
+        "samples",
+        "left_out",
+        "status",
+        "measured"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "joint": "j-001",
+          "side": "low",
+          "unit": "deg",
+          "deflection_mm": 0.05,
+          "samples": 46,
+          "left_out": [
+            {
+              "id": "IF-001",
+              "kind": "fit",
+              "a": "moving",
+              "b": "fixed",
+              "a_region": {
+                "min": [
+                  -15,
+                  -4.5,
+                  -4.5
+                ],
+                "max": [
+                  15,
+                  4.5,
+                  4.5
+                ]
+              }
+            }
+          ],
+          "status": "pass",
+          "measured": 45
+        }
+      ]
+    },
+    "KernelSweepFail": {
+      "type": "object",
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "side": {
+          "$ref": "#/$defs/KernelSweepSide"
+        },
+        "unit": {
+          "$ref": "#/$defs/KernelSweepUnit"
+        },
+        "deflection_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "samples": {
+          "description": "The poses whose interference the kernel took, the halved ones included",
+          "type": "integer",
+          "minimum": 1
+        },
+        "left_out": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/KernelSweepFit"
+          }
+        },
+        "status": {
+          "const": "fail"
+        },
+        "reason": {
+          "const": "sweep.collision"
+        },
+        "measured": {
+          "description": "The travel of the last first-step sample up to which every interval is certified clear",
+          "type": "number",
+          "minimum": 0
+        },
+        "collision": {
+          "type": "object",
+          "properties": {
+            "pose": {
+              "description": "The travel, from `nominal`, of the pose with an unintended overlap",
+              "type": "number",
+              "minimum": 0
+            },
+            "a": {
+              "description": "The pair of occurrences that overlap, the moving one first",
+              "$ref": "#/$defs/KernelInstancePath"
+            },
+            "b": {
+              "$ref": "#/$defs/KernelInstancePath"
+            },
+            "overlap_mm3": {
+              "description": "The volume of the pair's unintended components together",
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "pose",
+            "a",
+            "b",
+            "overlap_mm3"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "joint",
+        "side",
+        "unit",
+        "deflection_mm",
+        "samples",
+        "left_out",
+        "status",
+        "reason",
+        "measured",
+        "collision"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "joint": "j-001",
+          "side": "high",
+          "unit": "deg",
+          "deflection_mm": 0.05,
+          "samples": 62,
+          "left_out": [
+            {
+              "id": "IF-001",
+              "kind": "fit",
+              "a": "moving",
+              "b": "fixed",
+              "a_region": {
+                "min": [
+                  -15,
+                  -4.5,
+                  -4.5
+                ],
+                "max": [
+                  15,
+                  4.5,
+                  4.5
+                ]
+              }
+            }
+          ],
+          "status": "fail",
+          "reason": "sweep.collision",
+          "measured": 59,
+          "collision": {
+            "pose": 61,
+            "a": "moving",
+            "b": "stop-block",
+            "overlap_mm3": 2.873294
+          }
+        }
+      ]
+    },
+    "KernelSweepUnknown": {
+      "type": "object",
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "side": {
+          "$ref": "#/$defs/KernelSweepSide"
+        },
+        "unit": {
+          "$ref": "#/$defs/KernelSweepUnit"
+        },
+        "deflection_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "samples": {
+          "description": "The poses whose interference the kernel took, the halved ones included",
+          "type": "integer",
+          "minimum": 1
+        },
+        "left_out": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/KernelSweepFit"
+          }
+        },
+        "status": {
+          "const": "unknown"
+        },
+        "reason": {
+          "const": "sweep.clearance_unbounded"
+        },
+        "unbounded": {
+          "description": "The pairs and travel intervals that no clearance bound covers, nearest `nominal` first, at most 64; no `measured` is set",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "a": {
+                "$ref": "#/$defs/KernelInstancePath"
+              },
+              "b": {
+                "$ref": "#/$defs/KernelInstancePath"
+              },
+              "from": {
+                "description": "The interval's travel from `nominal`",
+                "type": "number",
+                "minimum": 0
+              },
+              "to": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "a",
+              "b",
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 64,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "joint",
+        "side",
+        "unit",
+        "deflection_mm",
+        "samples",
+        "left_out",
+        "status",
+        "reason",
+        "unbounded"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "joint": "j-001",
+          "side": "high",
+          "unit": "deg",
+          "deflection_mm": 0.05,
+          "samples": 130,
+          "left_out": [
+            {
+              "id": "IF-001",
+              "kind": "fit",
+              "a": "moving",
+              "b": "fixed",
+              "a_region": {
+                "min": [
+                  -15,
+                  -4.5,
+                  -4.5
+                ],
+                "max": [
+                  15,
+                  4.5,
+                  4.5
+                ]
+              }
+            }
+          ],
+          "status": "unknown",
+          "reason": "sweep.clearance_unbounded",
+          "unbounded": [
+            {
+              "a": "moving",
+              "b": "stop-block",
+              "from": 59.984375,
+              "to": 60
+            }
+          ]
+        }
+      ]
+    },
+    "KernelSweepBoundary": {
+      "description": "A side with no collision where an overlap at a sample reaches the face of a fit region, or comes within 1e-6 mm of it, the rounding of the kernel's bounds: it can't be told inside the region, so it is neither intended nor a collision, as `no_interference` reads it (design-v8.7 §2, `interference.fit_boundary`). No `measured` is set",
+      "type": "object",
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "side": {
+          "$ref": "#/$defs/KernelSweepSide"
+        },
+        "unit": {
+          "$ref": "#/$defs/KernelSweepUnit"
+        },
+        "deflection_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "samples": {
+          "description": "The poses whose interference the kernel took, the halved ones included",
+          "type": "integer",
+          "minimum": 1
+        },
+        "left_out": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/KernelSweepFit"
+          }
+        },
+        "status": {
+          "const": "unknown"
+        },
+        "reason": {
+          "const": "sweep.fit_boundary"
+        },
+        "boundary": {
+          "description": "The samples with an overlap on a fit region's boundary, nearest `nominal` first, at most 64: each sample's first pair, the pairs nearest first, and the first interface whose region the overlap is on the boundary of",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pose": {
+                "description": "The travel, from `nominal`, of the sample",
+                "type": "number",
+                "minimum": 0
+              },
+              "a": {
+                "description": "The pair of occurrences that overlap, the moving one first",
+                "$ref": "#/$defs/KernelInstancePath"
+              },
+              "b": {
+                "$ref": "#/$defs/KernelInstancePath"
+              },
+              "interface": {
+                "$ref": "#/$defs/KernelLabel"
+              }
+            },
+            "required": [
+              "pose",
+              "a",
+              "b",
+              "interface"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 64,
+          "minItems": 1
+        },
+        "unbounded": {
+          "description": "Any intervals that no clearance bound covers as well, as `sweep.clearance_unbounded` lists them",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "a": {
+                "$ref": "#/$defs/KernelInstancePath"
+              },
+              "b": {
+                "$ref": "#/$defs/KernelInstancePath"
+              },
+              "from": {
+                "description": "The interval's travel from `nominal`",
+                "type": "number",
+                "minimum": 0
+              },
+              "to": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "a",
+              "b",
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "joint",
+        "side",
+        "unit",
+        "deflection_mm",
+        "samples",
+        "left_out",
+        "status",
+        "reason",
+        "boundary"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "joint": "j-001",
+          "side": "low",
+          "unit": "mm",
+          "deflection_mm": 0.05,
+          "samples": 41,
+          "left_out": [
+            {
+              "id": "IF-001",
+              "kind": "fit",
+              "a": "carriage",
+              "b": "rail",
+              "a_region": {
+                "min": [
+                  -10,
+                  -5.5,
+                  -5.5
+                ],
+                "max": [
+                  10,
+                  5.5,
+                  5.5
+                ]
+              }
+            }
+          ],
+          "status": "unknown",
+          "reason": "sweep.fit_boundary",
+          "boundary": [
+            {
+              "pose": 0,
+              "a": "carriage",
+              "b": "rail",
+              "interface": "IF-001"
+            },
+            {
+              "pose": 0.5,
+              "a": "carriage",
+              "b": "rail",
+              "interface": "IF-001"
+            },
+            {
+              "pose": 1,
+              "a": "carriage",
+              "b": "rail",
+              "interface": "IF-001"
+            }
+          ]
+        }
+      ]
+    },
+    "KernelSweepFixed": {
+      "type": "object",
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "status": {
+          "const": "not_applicable"
+        },
+        "reason": {
+          "const": "fixed_joint"
+        }
+      },
+      "required": [
+        "joint",
+        "status",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "joint": "j-002",
+          "status": "not_applicable",
+          "reason": "fixed_joint"
+        }
+      ]
+    },
     "KernelStepQueryOutput": {
       "type": "object",
       "properties": {
@@ -4256,6 +5323,7 @@
             "interference",
             "inspect",
             "wall_thickness",
+            "joint_sweep",
             "step_query",
             "diff"
           ]

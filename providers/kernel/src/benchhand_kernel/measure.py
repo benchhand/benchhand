@@ -28,7 +28,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 Vector = tuple[float, float, float]
@@ -225,10 +225,12 @@ def placed(shape: Any, matrix: Sequence[float]) -> Any:
 
 @dataclass(frozen=True)
 class Component:
-    """One disjoint solid of an overlap: its volume and its tight axis-aligned bounds, in the shapes' own frame."""
+    """One disjoint solid of an overlap: its volume and its tight axis-aligned bounds, in the shapes' own frame, and
+    the solid itself, for a caller that reads it in another frame."""
 
     volume_mm3: float
     bounds: Bounds
+    solid: Any = field(default=None, compare=False, repr=False)
 
 
 def box(shape: Any) -> Any:
@@ -256,10 +258,33 @@ def overlap_components(one: Any, other: Any) -> list[Component]:
         raise MeasureError("OCCT couldn't intersect the two shapes")
     solids = _sub_shapes(common.Shape(), TopAbs_SOLID)
     found = [
-        Component(mass_of(solid).volume_mm3, bounds_of(solid))
+        Component(mass_of(solid).volume_mm3, bounds_of(solid), solid)
         for solid in (solids.FindKey(index) for index in range(1, int(solids.Extent()) + 1))
     ]
     return sorted(found, key=lambda each: -each.volume_mm3)
+
+
+def cut_box(shape: Any, low: Sequence[float], high: Sequence[float]) -> Any | None:
+    """``shape`` less the box from ``low`` to ``high``, in its own frame: None when nothing of it is left.
+    ``MeasureError`` when the box has no volume, or OCCT's Boolean fails or gives an invalid shape."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut  # noqa: PLC0415
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox  # noqa: PLC0415
+    from OCP.gp import gp_Pnt  # noqa: PLC0415
+
+    if not all(math.isfinite(each) for each in (*low, *high)) or any(
+        top <= bottom for bottom, top in zip(low, high, strict=True)
+    ):
+        raise MeasureError("the box to cut has no volume")
+    tool = BRepPrimAPI_MakeBox(gp_Pnt(*low), gp_Pnt(*high)).Shape()
+    operation = BRepAlgoAPI_Cut(shape, tool)
+    if not operation.IsDone():
+        raise MeasureError("OCCT couldn't cut the box from the shape")
+    result = operation.Shape()
+    if not count_solids(result):
+        return None
+    if not is_valid(result):
+        raise MeasureError("OCCT gave the cut an invalid shape")
+    return result
 
 
 def _boolean_volume(kind: str, one: Any, other: Any) -> float:

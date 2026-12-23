@@ -1834,7 +1834,7 @@ Example:
 
 What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
 
-Type: [`KernelMeasureInput`](#kernelmeasureinput) or [`KernelSectionInput`](#kernelsectioninput) or [`KernelMassPropsInput`](#kernelmasspropsinput) or [`KernelInterferenceInput`](#kernelinterferenceinput) or [`KernelInspectPartsInput`](#kernelinspectpartsinput) or [`KernelWallThicknessInput`](#kernelwallthicknessinput) or [`KernelStepQueryInput`](#kernelstepqueryinput) or [`KernelDiffInput`](#kerneldiffinput)
+Type: [`KernelMeasureInput`](#kernelmeasureinput) or [`KernelSectionInput`](#kernelsectioninput) or [`KernelMassPropsInput`](#kernelmasspropsinput) or [`KernelInterferenceInput`](#kernelinterferenceinput) or [`KernelInspectPartsInput`](#kernelinspectpartsinput) or [`KernelWallThicknessInput`](#kernelwallthicknessinput) or [`KernelJointSweepInput`](#kerneljointsweepinput) or [`KernelStepQueryInput`](#kernelstepqueryinput) or [`KernelDiffInput`](#kerneldiffinput)
 
 Example:
 
@@ -2303,6 +2303,246 @@ Example:
 }
 ```
 
+### `KernelJointSweepInput`
+
+The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037)
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `"joint_sweep"` | yes |  |
+| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
+| `occurrences` | array of [`KernelInterferenceOccurrence`](#kernelinterferenceoccurrence) | yes | The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them `minItems: 2`, `maxItems: 5000` |
+| `joints` | array of [`KernelSweepJoint`](#kernelsweepjoint) | yes | The joint table, by joint id: every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent `minItems: 1`, `maxItems: 5000` |
+| `fits` | array of [`KernelSweepFit`](#kernelsweepfit) | no | The fit and contact interfaces of the scene, each as the pair of occurrences it names: one entry for each pair of instance paths an interface stands for. An interface's region is a box in the frame of its end's occurrence `maxItems: 10000` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "operation": "joint_sweep",
+  "geometry": [
+    {
+      "pn": "HSW-0001",
+      "step": {
+        "path": "/work/hinge/.benchhand/objects/3a/3a7b.step",
+        "sha256": "3a7bd3e2360a3d29eea436fcfd7e7c35b9d1b8a6c0f1b4a6f1e8b1a1e2f9c001"
+      },
+      "glb": {
+        "path": "/work/hinge/.benchhand/objects/c4/c4d2.glb",
+        "sha256": "c4d2b9a1f0e8d7c6b5a4938271605f4e3d2c1b0a99887766554433221100aabb"
+      },
+      "source": "reused"
+    },
+    {
+      "pn": "HSW-0002",
+      "step": {
+        "path": "/work/hinge/.benchhand/objects/5e/5e91.step",
+        "sha256": "5e91c0ffee0123456789abcdef0123456789abcdef0123456789abcdef012345"
+      },
+      "glb": {
+        "path": "/work/hinge/.benchhand/objects/71/7140.glb",
+        "sha256": "7140aabbccddeeff00112233445566778899aabbccddeeff0011223344556677"
+      },
+      "source": "built"
+    }
+  ],
+  "occurrences": [
+    {
+      "occurrence": "fixed",
+      "pn": "HSW-0001",
+      "placement": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "occurrence": "moving",
+      "pn": "HSW-0002",
+      "placement": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    }
+  ],
+  "joints": [
+    {
+      "joint": "j-001",
+      "type": "revolute",
+      "parent": "fixed",
+      "child": "moving",
+      "axis": [
+        1,
+        0,
+        0
+      ],
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "nominal": 0,
+      "range": [
+        -45,
+        90
+      ]
+    }
+  ],
+  "fits": [
+    {
+      "id": "IF-001",
+      "kind": "fit",
+      "a": "moving",
+      "b": "fixed",
+      "a_region": {
+        "min": [
+          -15,
+          -4.5,
+          -4.5
+        ],
+        "max": [
+          15,
+          4.5,
+          4.5
+        ]
+      }
+    }
+  ]
+}
+```
+
+### `KernelSweepJoint`
+
+One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `joint` | [`KernelSlug`](#kernelslug) | yes |  |
+| `type` | [`KernelSweepJointType`](#kernelsweepjointtype) | yes |  |
+| `parent` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `child` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `axis` | array of number | yes | `minItems: 3`, `maxItems: 3` |
+| `origin` | array of number | yes | `minItems: 3`, `maxItems: 3` |
+| `nominal` | number | yes |  |
+| `range` | array of number | yes | `minItems: 2`, `maxItems: 2` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "joint": "j-001",
+  "type": "revolute",
+  "parent": "fixed",
+  "child": "moving",
+  "axis": [
+    1,
+    0,
+    0
+  ],
+  "origin": [
+    0,
+    0,
+    0
+  ],
+  "nominal": 0,
+  "range": [
+    -45,
+    90
+  ]
+}
+```
+
+### `KernelSweepJointType`
+
+A joint's kind: revolute, prismatic or fixed
+
+Type: one of `"revolute"`, `"prismatic"`, `"fixed"`
+
+### `KernelSweepFit`
+
+A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `id` | [`KernelLabel`](#kernellabel) | yes | The interface's id, as the record has it |
+| `kind` | [`KernelSweepFitKind`](#kernelsweepfitkind) | yes |  |
+| `a` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `b` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `a_region` | object | no | Axis-aligned bounds, in mm |
+| `a_region.min` | array of number | yes | `minItems: 3`, `maxItems: 3` |
+| `a_region.max` | array of number | yes | `minItems: 3`, `maxItems: 3` |
+| `b_region` | object | no | Axis-aligned bounds, in mm |
+| `b_region.min` | array of number | yes | `minItems: 3`, `maxItems: 3` |
+| `b_region.max` | array of number | yes | `minItems: 3`, `maxItems: 3` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "id": "IF-001",
+  "kind": "fit",
+  "a": "moving",
+  "b": "fixed",
+  "a_region": {
+    "min": [
+      -15,
+      -4.5,
+      -4.5
+    ],
+    "max": [
+      15,
+      4.5,
+      4.5
+    ]
+  }
+}
+```
+
+### `KernelSweepFitKind`
+
+An interface's kind that can touch by design: fit or contact
+
+Type: one of `"fit"`, `"contact"`
+
 ### `KernelStepQueryInput`
 
 A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
@@ -2572,7 +2812,7 @@ Type: one of `"pass"`, `"fail"`, `"not_run"`
 
 What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
 
-Type: [`KernelMeasureOutput`](#kernelmeasureoutput) or [`KernelSectionOutput`](#kernelsectionoutput) or [`KernelMassPropsOutput`](#kernelmasspropsoutput) or [`KernelInterferenceOutput`](#kernelinterferenceoutput) or [`KernelInspectPartsOutput`](#kernelinspectpartsoutput) or [`KernelWallThicknessOutput`](#kernelwallthicknessoutput) or [`KernelStepQueryOutput`](#kernelstepqueryoutput) or [`KernelDiffOutput`](#kerneldiffoutput) or [`KernelQueryInvalidOutput`](#kernelqueryinvalidoutput)
+Type: [`KernelMeasureOutput`](#kernelmeasureoutput) or [`KernelSectionOutput`](#kernelsectionoutput) or [`KernelMassPropsOutput`](#kernelmasspropsoutput) or [`KernelInterferenceOutput`](#kernelinterferenceoutput) or [`KernelInspectPartsOutput`](#kernelinspectpartsoutput) or [`KernelWallThicknessOutput`](#kernelwallthicknessoutput) or [`KernelJointSweepOutput`](#kerneljointsweepoutput) or [`KernelStepQueryOutput`](#kernelstepqueryoutput) or [`KernelDiffOutput`](#kerneldiffoutput) or [`KernelQueryInvalidOutput`](#kernelqueryinvalidoutput)
 
 ### `KernelMeasureOutput`
 
@@ -2941,6 +3181,422 @@ Example:
 }
 ```
 
+### `KernelJointSweepOutput`
+
+What a `joint_sweep` result carries in `values`: one subject for each side of each revolute or prismatic joint, `low` before `high`, and one for each fixed joint, in the request's joint order. A subject is a measurement of the joint's travel and never a verdict over the record: the host reads it (design-v8.7 §6 Motion sweeps)
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `"joint_sweep"` | yes |  |
+| `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
+| `values` | object | yes |  |
+| `values.subjects` | array of [`KernelSweepSubject`](#kernelsweepsubject) | yes | `maxItems: 10000` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "operation": "joint_sweep",
+  "kernel": {
+    "name": "build123d",
+    "version": "0.14.0"
+  },
+  "values": {
+    "subjects": [
+      {
+        "joint": "j-001",
+        "side": "low",
+        "unit": "deg",
+        "deflection_mm": 0.05,
+        "samples": 46,
+        "left_out": [
+          {
+            "id": "IF-001",
+            "kind": "fit",
+            "a": "moving",
+            "b": "fixed",
+            "a_region": {
+              "min": [
+                -15,
+                -4.5,
+                -4.5
+              ],
+              "max": [
+                15,
+                4.5,
+                4.5
+              ]
+            }
+          }
+        ],
+        "status": "pass",
+        "measured": 45
+      },
+      {
+        "joint": "j-002",
+        "status": "not_applicable",
+        "reason": "fixed_joint"
+      }
+    ]
+  }
+}
+```
+
+### `KernelSweepSubject`
+
+One side of a joint, or a fixed joint: `pass` when every interval from `nominal` to the range's end is certified clear, `fail` with `sweep.collision` at a pose with an unintended overlap, `unknown` with `sweep.fit_boundary` when, with no collision, an overlap at a sample reaches a fit region's face, `unknown` with `sweep.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `not_applicable` with `fixed_joint` for a fixed joint
+
+Type: [`KernelSweepPass`](#kernelsweeppass) or [`KernelSweepFail`](#kernelsweepfail) or [`KernelSweepBoundary`](#kernelsweepboundary) or [`KernelSweepUnknown`](#kernelsweepunknown) or [`KernelSweepFixed`](#kernelsweepfixed)
+
+### `KernelSweepRun`
+
+What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `joint` | [`KernelSlug`](#kernelslug) | yes |  |
+| `side` | [`KernelSweepSide`](#kernelsweepside) | yes |  |
+| `unit` | [`KernelSweepUnit`](#kernelsweepunit) | yes |  |
+| `deflection_mm` | number | yes | `exclusiveMinimum: 0` |
+| `samples` | integer | yes | The poses whose interference the kernel took, the halved ones included `minimum: 1` |
+| `left_out` | array of [`KernelSweepFit`](#kernelsweepfit) | yes | `maxItems: 10000` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "joint": "j-001",
+  "side": "low",
+  "unit": "deg",
+  "deflection_mm": 0.05,
+  "samples": 46,
+  "left_out": [
+    {
+      "id": "IF-001",
+      "kind": "fit",
+      "a": "moving",
+      "b": "fixed",
+      "a_region": {
+        "min": [
+          -15,
+          -4.5,
+          -4.5
+        ],
+        "max": [
+          15,
+          4.5,
+          4.5
+        ]
+      }
+    }
+  ]
+}
+```
+
+### `KernelSweepSide`
+
+The side of `nominal` a sweep covers: `low` toward the range's minimum, `high` toward its maximum
+
+Type: one of `"low"`, `"high"`
+
+### `KernelSweepUnit`
+
+The unit of a travel: degrees for a revolute joint, mm for a prismatic one
+
+Type: one of `"deg"`, `"mm"`
+
+### `KernelSweepPass`
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `joint` | [`KernelSlug`](#kernelslug) | yes |  |
+| `side` | [`KernelSweepSide`](#kernelsweepside) | yes |  |
+| `unit` | [`KernelSweepUnit`](#kernelsweepunit) | yes |  |
+| `deflection_mm` | number | yes | `exclusiveMinimum: 0` |
+| `samples` | integer | yes | The poses whose interference the kernel took, the halved ones included `minimum: 1` |
+| `left_out` | array of [`KernelSweepFit`](#kernelsweepfit) | yes | `maxItems: 10000` |
+| `status` | `"pass"` | yes |  |
+| `measured` | number | yes | The authored travel, \|end of the range - nominal\| `minimum: 0` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "joint": "j-001",
+  "side": "low",
+  "unit": "deg",
+  "deflection_mm": 0.05,
+  "samples": 46,
+  "left_out": [
+    {
+      "id": "IF-001",
+      "kind": "fit",
+      "a": "moving",
+      "b": "fixed",
+      "a_region": {
+        "min": [
+          -15,
+          -4.5,
+          -4.5
+        ],
+        "max": [
+          15,
+          4.5,
+          4.5
+        ]
+      }
+    }
+  ],
+  "status": "pass",
+  "measured": 45
+}
+```
+
+### `KernelSweepFail`
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `joint` | [`KernelSlug`](#kernelslug) | yes |  |
+| `side` | [`KernelSweepSide`](#kernelsweepside) | yes |  |
+| `unit` | [`KernelSweepUnit`](#kernelsweepunit) | yes |  |
+| `deflection_mm` | number | yes | `exclusiveMinimum: 0` |
+| `samples` | integer | yes | The poses whose interference the kernel took, the halved ones included `minimum: 1` |
+| `left_out` | array of [`KernelSweepFit`](#kernelsweepfit) | yes | `maxItems: 10000` |
+| `status` | `"fail"` | yes |  |
+| `reason` | `"sweep.collision"` | yes |  |
+| `measured` | number | yes | The travel of the last first-step sample up to which every interval is certified clear `minimum: 0` |
+| `collision` | object | yes |  |
+| `collision.pose` | number | yes | The travel, from `nominal`, of the pose with an unintended overlap `minimum: 0` |
+| `collision.a` | [`KernelInstancePath`](#kernelinstancepath) | yes | The pair of occurrences that overlap, the moving one first |
+| `collision.b` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `collision.overlap_mm3` | number | yes | The volume of the pair's unintended components together `minimum: 0` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "joint": "j-001",
+  "side": "high",
+  "unit": "deg",
+  "deflection_mm": 0.05,
+  "samples": 62,
+  "left_out": [
+    {
+      "id": "IF-001",
+      "kind": "fit",
+      "a": "moving",
+      "b": "fixed",
+      "a_region": {
+        "min": [
+          -15,
+          -4.5,
+          -4.5
+        ],
+        "max": [
+          15,
+          4.5,
+          4.5
+        ]
+      }
+    }
+  ],
+  "status": "fail",
+  "reason": "sweep.collision",
+  "measured": 59,
+  "collision": {
+    "pose": 61,
+    "a": "moving",
+    "b": "stop-block",
+    "overlap_mm3": 2.873294
+  }
+}
+```
+
+### `KernelSweepUnknown`
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `joint` | [`KernelSlug`](#kernelslug) | yes |  |
+| `side` | [`KernelSweepSide`](#kernelsweepside) | yes |  |
+| `unit` | [`KernelSweepUnit`](#kernelsweepunit) | yes |  |
+| `deflection_mm` | number | yes | `exclusiveMinimum: 0` |
+| `samples` | integer | yes | The poses whose interference the kernel took, the halved ones included `minimum: 1` |
+| `left_out` | array of [`KernelSweepFit`](#kernelsweepfit) | yes | `maxItems: 10000` |
+| `status` | `"unknown"` | yes |  |
+| `reason` | `"sweep.clearance_unbounded"` | yes |  |
+| `unbounded` | array of object | yes | The pairs and travel intervals that no clearance bound covers, nearest `nominal` first, at most 64; no `measured` is set `minItems: 1`, `maxItems: 64` |
+| `unbounded[].a` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `unbounded[].b` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `unbounded[].from` | number | yes | The interval's travel from `nominal` `minimum: 0` |
+| `unbounded[].to` | number | yes | `minimum: 0` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "joint": "j-001",
+  "side": "high",
+  "unit": "deg",
+  "deflection_mm": 0.05,
+  "samples": 130,
+  "left_out": [
+    {
+      "id": "IF-001",
+      "kind": "fit",
+      "a": "moving",
+      "b": "fixed",
+      "a_region": {
+        "min": [
+          -15,
+          -4.5,
+          -4.5
+        ],
+        "max": [
+          15,
+          4.5,
+          4.5
+        ]
+      }
+    }
+  ],
+  "status": "unknown",
+  "reason": "sweep.clearance_unbounded",
+  "unbounded": [
+    {
+      "a": "moving",
+      "b": "stop-block",
+      "from": 59.984375,
+      "to": 60
+    }
+  ]
+}
+```
+
+### `KernelSweepBoundary`
+
+A side with no collision where an overlap at a sample reaches the face of a fit region, or comes within 1e-6 mm of it, the rounding of the kernel's bounds: it can't be told inside the region, so it is neither intended nor a collision, as `no_interference` reads it (design-v8.7 §2, `interference.fit_boundary`). No `measured` is set
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `joint` | [`KernelSlug`](#kernelslug) | yes |  |
+| `side` | [`KernelSweepSide`](#kernelsweepside) | yes |  |
+| `unit` | [`KernelSweepUnit`](#kernelsweepunit) | yes |  |
+| `deflection_mm` | number | yes | `exclusiveMinimum: 0` |
+| `samples` | integer | yes | The poses whose interference the kernel took, the halved ones included `minimum: 1` |
+| `left_out` | array of [`KernelSweepFit`](#kernelsweepfit) | yes | `maxItems: 10000` |
+| `status` | `"unknown"` | yes |  |
+| `reason` | `"sweep.fit_boundary"` | yes |  |
+| `boundary` | array of object | yes | The samples with an overlap on a fit region's boundary, nearest `nominal` first, at most 64: each sample's first pair, the pairs nearest first, and the first interface whose region the overlap is on the boundary of `minItems: 1`, `maxItems: 64` |
+| `boundary[].pose` | number | yes | The travel, from `nominal`, of the sample `minimum: 0` |
+| `boundary[].a` | [`KernelInstancePath`](#kernelinstancepath) | yes | The pair of occurrences that overlap, the moving one first |
+| `boundary[].b` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `boundary[].interface` | [`KernelLabel`](#kernellabel) | yes |  |
+| `unbounded` | array of object | no | Any intervals that no clearance bound covers as well, as `sweep.clearance_unbounded` lists them `maxItems: 64` |
+| `unbounded[].a` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `unbounded[].b` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `unbounded[].from` | number | yes | The interval's travel from `nominal` `minimum: 0` |
+| `unbounded[].to` | number | yes | `minimum: 0` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "joint": "j-001",
+  "side": "low",
+  "unit": "mm",
+  "deflection_mm": 0.05,
+  "samples": 41,
+  "left_out": [
+    {
+      "id": "IF-001",
+      "kind": "fit",
+      "a": "carriage",
+      "b": "rail",
+      "a_region": {
+        "min": [
+          -10,
+          -5.5,
+          -5.5
+        ],
+        "max": [
+          10,
+          5.5,
+          5.5
+        ]
+      }
+    }
+  ],
+  "status": "unknown",
+  "reason": "sweep.fit_boundary",
+  "boundary": [
+    {
+      "pose": 0,
+      "a": "carriage",
+      "b": "rail",
+      "interface": "IF-001"
+    },
+    {
+      "pose": 0.5,
+      "a": "carriage",
+      "b": "rail",
+      "interface": "IF-001"
+    },
+    {
+      "pose": 1,
+      "a": "carriage",
+      "b": "rail",
+      "interface": "IF-001"
+    }
+  ]
+}
+```
+
+### `KernelSweepFixed`
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `joint` | [`KernelSlug`](#kernelslug) | yes |  |
+| `status` | `"not_applicable"` | yes |  |
+| `reason` | `"fixed_joint"` | yes |  |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "joint": "j-002",
+  "status": "not_applicable",
+  "reason": "fixed_joint"
+}
+```
+
 ### `KernelStepQueryOutput`
 
 Type: object
@@ -3123,7 +3779,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `operation` | one of `"measure"`, `"section"`, `"mass_props"`, `"interference"`, `"inspect"`, `"wall_thickness"`, `"step_query"`, `"diff"` | yes |  |
+| `operation` | one of `"measure"`, `"section"`, `"mass_props"`, `"interference"`, `"inspect"`, `"wall_thickness"`, `"joint_sweep"`, `"step_query"`, `"diff"` | yes |  |
 | `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
 | `invalid` | object | yes |  |
 | `invalid.code` | [`KernelRefusalCode`](#kernelrefusalcode) | yes |  |
