@@ -100,3 +100,26 @@ def test_the_parameters_no_hook_read_are_unused(tmp_path: Path) -> None:
 
     assert call(module, "build", params) == 3.0
     assert params.unused(given) == ["engraving", "height"]
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        "params.get('width', 10)",
+        "params.get('width')",
+        "params.setdefault('width', 10)",
+        "params.pop('width', 10)",
+    ],
+)
+def test_a_read_with_a_fallback_of_a_parameter_not_given_is_parameters_missing(
+    tmp_path: Path, read: str
+) -> None:
+    """A model never supplies its own default for what TOML lacks (design-v8.7 §2 Parameters); ``in`` stays a
+    question of presence."""
+    path = _model(tmp_path, f"def build(params):\n    assert 'depth' not in params\n    return {read}\n")
+
+    with pytest.raises(ParameterMissing) as missing:
+        build_result(path, {"height": 3.0})
+    given = build_result(path, {"width": 12.0})
+
+    assert (missing.value.code, missing.value.name, given) == ("parameters.missing", "width", 12.0)

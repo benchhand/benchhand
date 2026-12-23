@@ -152,10 +152,12 @@ def test_a_build_manufacture_hook_without_a_declaration_is_manufacture_refused(t
     assert (part["status"], part["error"]["code"]) == ("fail", "kernel.manufacture_refused")
 
 
-def _project(tmp_path: Path, part_toml: str, model: str, files: dict[str, bytes] | None = None) -> Path:
-    """A one-part project, ``BOX-0001``, with ``part_toml``'s fields, the model ``model`` and the ``files``
-    ``[build.inputs]`` names, each by its file name's stem."""
-    source = tmp_path / "source"
+def _project(
+    tmp_path: Path, part_toml: str, model: str, files: dict[str, bytes] | None = None, name: str = "source"
+) -> Path:
+    """A one-part project, ``BOX-0001``, in ``tmp_path/name``, with ``part_toml``'s fields, the model ``model`` and
+    the ``files`` ``[build.inputs]`` names, each by its file name's stem."""
+    source = tmp_path / name
     folder = source / "parts" / "BOX-0001"
     folder.mkdir(parents=True)
     inputs = "".join(f'{Path(name).stem} = "{name}"\n' for name in files or {})
@@ -233,3 +235,115 @@ def test_a_part_that_binds_another_font_than_the_stage_pins_is_font_unusable(tmp
 
     (built,) = result.parts
     assert (built["status"], built["error"]["code"]) == ("fail", "kernel.font_unusable")
+
+
+WIDE = {"cadquery": "cq.Workplane('XY').box(width, 10, 10)", "build123d": "bd.Box(width, 10, 10)"}[SUITE]
+PROFILE_MODEL = (
+    "def build(params):\n"
+    "    with open(params['profile'], 'rb') as stream:\n"
+    "        width = float(len(stream.read()))\n"
+    f"    return {WIDE}\n"
+)
+"""A box whose width in mm is the byte count of its bound ``profile``."""
+
+
+def _outputs(scratch: Path, pn: str) -> list[str]:
+    folder = scratch / "out" / "parts" / pn
+    return sorted(each.name for each in folder.iterdir()) if folder.is_dir() else []
+
+
+def test_the_provider_builds_no_part_from_another_jobs_bound_input(tmp_path: Path) -> None:
+    """Two jobs bind the same input name to other bytes. The provider, sent B's ref with A as its project root,
+    builds no part from it, though its digest matches B's bytes; A's own ref builds A's box. The planner's own
+    refusal of that ref is ``tests/project/test_job.py::test_a_part_cannot_consume_another_jobs_bound_input``."""
+    binding = '\n[inputs]\nprofile = "profile"\n'
+    own = _project(tmp_path, binding, PROFILE_MODEL, {"lib/profile.dat": b"x" * 7}, name="a")
+    other = _project(tmp_path, binding, PROFILE_MODEL, {"lib/profile.dat": b"y" * 11}, name="b")
+    mine, theirs = _staged(own, ["lib/profile.dat"]), _staged(other, ["lib/profile.dat"])
+
+    stage = part_stages(own, mine, tmp_path / "run" / "out").stages[KernelName(SUITE)]
+    (request,) = stage.model_dump(mode="json", by_alias=True, exclude_none=True)["parts"]
+    assert request["inputs"]["profile"]["sha256"] == mine["profile"].sha256
+    mixed = {
+        **request,
+        "inputs": {"profile": {"path": str(theirs["profile"].path), "sha256": theirs["profile"].sha256}},
+    }
+    with provider(own, tmp_path / "run") as host:
+        refused = host.build(tmp_path / "run" / "out", [mixed])
+        left = _outputs(tmp_path / "run", "BOX-0001")
+        built = host.build(tmp_path / "run" / "out", [request])
+
+    assert (refused.parts[0]["status"], refused.parts[0]["error"]["code"]) == (
+        "fail",
+        "kernel.input_outside_project",
+    )
+    assert left == []
+    assert built.parts[0]["status"] == "pass", built.parts
+    assert _record(tmp_path / "run", "BOX-0001")["metrics"]["volume_mm3"] == pytest.approx(700.0, abs=1e-6)
+
+
+def test_a_missing_parameter_read_through_get_fails_the_part(tmp_path: Path) -> None:
+    """``params.get(name, default)`` of a name TOML lacks is a read of a missing parameter: the model never supplies
+    its own default."""
+    model = f"def build(params):\n    width = params.get('width', 10)\n    return {WIDE}\n"
+    missing = _project(tmp_path, "", model, name="missing")
+    given = _project(tmp_path, "\n[parameters]\nwidth = 12.0\n", model, name="given")
+
+    (failed,) = _build(missing, tmp_path / "missing-run")
+    (passed,) = _build(given, tmp_path / "given-run")
+
+    (part,) = failed.parts
+    assert (part["status"], part["error"]["code"]) == ("fail", "parameters.missing")
+    assert "'width'" in part["error"]["message"]
+    assert _outputs(tmp_path / "missing-run", "BOX-0001") == []
+    assert passed.parts[0]["status"] == "pass", passed.parts
+    assert _record(tmp_path / "given-run", "BOX-0001")["metrics"]["volume_mm3"] == pytest.approx(
+        1200.0, abs=1e-6
+    )
+
+
+FACE_HOOK = (
+    "\n\ndef drawing_features(params, shape):\n"
+    "    face = {'support_type': 'plane', 'point_mm': (-5, 0, 0), 'normal': [-1, 0, 0]}\n"
+    "    return {'left_end': {'kind': 'plane_face', 'frame': 'assembly_zero', 'patches': [face]}}\n"
+)
+BAD_HOOK = "\n\ndef drawing_features(params, shape):\n    return {'left_end': {'kind': 'no_such_kind'}}\n"
+
+
+def test_a_planned_part_runs_and_validates_its_drawing_features_hook(tmp_path: Path) -> None:
+    """The planner's request names the part's features file, so the kernel runs the model's hook: a good one
+    writes the ``features`` artifact, and a bad one fails the part with ``kernel.features_invalid``."""
+    block = f"def build(params):\n    return {BLOCK}\n"
+    good = _project(tmp_path, "", block + FACE_HOOK, name="good")
+    bad = _project(tmp_path, "", block + BAD_HOOK, name="bad")
+
+    (written,) = _build(good, tmp_path / "good-run")
+    (refused,) = _build(bad, tmp_path / "bad-run")
+
+    assert written.parts[0]["status"] == "pass", written.parts
+    assert "features" in [each["role"] for each in written.result["artifacts"]]
+    features = json.loads(
+        (tmp_path / "good-run" / "out" / "parts" / "BOX-0001" / "features.json").read_bytes()
+    )
+    assert list(features["parts"]["BOX-0001"]["features"]) == ["left_end"]
+    (part,) = refused.parts
+    assert (part["status"], part["error"]["code"]) == ("fail", "kernel.features_invalid")
+    assert _outputs(tmp_path / "bad-run", "BOX-0001") == []
+
+
+def test_the_unused_parameter_warning_keeps_its_room_past_the_warning_bound(tmp_path: Path) -> None:
+    """A model that records as many warnings as a record holds still gets its ``parameters.unused``."""
+    model = (
+        "from benchhand_sdk import warnings\n\n\n"
+        "def build(params):\n"
+        "    warnings.record([f'the model warns {index}' for index in range(64)])\n"
+        f"    return {BLOCK}\n"
+    )
+    source = _project(tmp_path, "\n[parameters]\nleftover = 3.0\n", model)
+
+    (result,) = _build(source, tmp_path / "run")
+
+    assert result.parts[0]["status"] == "pass", result.parts
+    warned = _record(tmp_path / "run", "BOX-0001")["warnings"]
+    assert len(warned) == 64
+    assert warned[-1] == "parameters.unused: no hook read leftover"

@@ -11,8 +11,10 @@ verified bytes into the request's scratch folder and the library reads that copy
 
 The outcomes are named findings, not exceptions of the file system: ``kernel.input_missing``,
 ``kernel.input_unreadable`` (not a regular file, or the read failed), ``kernel.input_too_large`` and
-``kernel.geometry_mismatch`` (the bytes hash to something else). This is a guard against an honest mistake, a
-file replaced mid-build or a stale path, and not against a hostile user (ADR-0026): there is no inode check."""
+``kernel.geometry_mismatch`` (the bytes hash to something else), and, for a part's bound input,
+``kernel.input_outside_project`` (``refuse_outside``: it doesn't resolve beneath the request's project root). This
+is a guard against an honest mistake, a file replaced mid-build or a stale path, and not against a hostile user
+(ADR-0026): there is no inode check."""
 
 from __future__ import annotations
 
@@ -27,6 +29,7 @@ INPUT_MISSING = "kernel.input_missing"
 INPUT_UNREADABLE = "kernel.input_unreadable"
 INPUT_TOO_LARGE = "kernel.input_too_large"
 GEOMETRY_MISMATCH = "kernel.geometry_mismatch"
+INPUT_OUTSIDE = "kernel.input_outside_project"
 
 
 class InputError(Exception):
@@ -49,6 +52,15 @@ def _open(path: Path, label: str) -> int:
         raise InputError(INPUT_MISSING, f"{label} is missing") from None
     except OSError as error:
         raise InputError(INPUT_UNREADABLE, f"{label} can't be read: {error.strerror or error}") from None
+
+
+def refuse_outside(path: str | Path, project_root: str | Path, what: str) -> None:
+    """``InputError`` (``kernel.input_outside_project``) when ``path`` doesn't resolve beneath ``project_root``, so
+    a part reads no file of another job or project however its digest matches."""
+    try:
+        Path(path).resolve().relative_to(Path(project_root).resolve())
+    except (ValueError, OSError, RuntimeError):
+        raise InputError(INPUT_OUTSIDE, f"{what} isn't beneath the project root") from None
 
 
 def read_verified(path: str | Path, sha256: str, what: str = "") -> bytes:

@@ -2,27 +2,41 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""A build's job directory: the version a build reads, materialised from its commit (design-v8.7 §§3, 5 Build, 9;
-M3.1, bead bhn-ni4ib.1).
+"""A build's job directory: the version a build reads, materialised from its commit (design-v8.7 §§1, 3, 5 Build,
+9; M3.1, bead bhn-ni4ib.1).
 
-:func:`open_job` resolves the version to its commit V once, from the tag a named save wrote for this project. Under
-the project's store lock it creates ``tmp/job-<ulid>/`` in the project folder and writes ``owner.json``
-(``store/job-owner``: the process's pid, its start identity and the host), then releases the lock. Outside the lock
-it materialises V's tree of the project folder into ``source/`` below the job directory: every file is written from
-its git blob, never read from the working tree, so an edit saved after the version, of a part, of a ``[build.inputs]``
-file or of the machine library, changes nothing the build reads. ``.benchhand/version/`` comes with it, so the
-machine is the version's snapshot (``.benchhand/version/machines/<process>.json``), never the live library's.
+:func:`open_job` checks the handle's site again (:func:`~benchhand_core.project.open.handle_site`), so a handle of a
+worktree moved away never builds in the worktree added at its old path, and resolves the version to its commit V
+once, from the tag a named save wrote for this project. Under the project's store lock it checks the site once more,
+creates ``.benchhand/tmp/job-<ulid>/`` in the project folder, local state that git ignores and no capture takes
+(design-v8.7 §1), with a ``.gitignore`` of its own so git lists none of it as untracked, and publishes
+``owner.json`` (``store/job-owner``: the process's pid, its start identity and the host), then releases the lock. Outside the lock it materialises V's source into ``source/`` below the job directory:
+the files the version's manifest lists as source and the version's own documents, ``.benchhand/version/``, each
+written from its git blob, never read from the working tree, so an edit saved after the version, of a part, of a
+``[build.inputs]`` file or of the machine library, changes nothing the build reads. The machine is the version's
+snapshot (``.benchhand/version/machines/<process>.json``), never the live library's. A tracked file the manifest
+doesn't list as source isn't materialised and counts toward no bound but the entries visited.
 
-Each ``[build.inputs]`` file the version's manifest lists is hashed as staged, and a staged file whose sha256 isn't
-the manifest's is ``build.input_mismatch``: never a build of other bytes than the version's. :func:`write_receipt`
-records the version commit and those hashes as the receipt's recipe (``store/receipt``), so they equal the version
-tree's.
+Each ``[build.inputs]`` file the manifest lists must name a project-relative path (``config/benchhand``'s
+``ProjectRelativePath``) that the manifest lists as source with the same sha256; it is read back from the job's
+source as a regular file, bounded and with no link followed, and a staged file whose sha256 isn't the manifest's is
+``build.input_mismatch``: never a build of other bytes than the version's. A manifest whose inputs no receipt can
+record, such as more than its recipe holds, is ``build.recipe_invalid``, before any job is made.
+:func:`write_receipt` publishes the version commit and those hashes as the receipt's recipe (``store/receipt``), so
+they equal the version tree's.
+
+Every record is published whole or not at all: written to a temporary name in the job directory, synced, then moved
+to its name by a rename that never replaces, and the folder synced. A failed write leaves no record under its name,
+and a retry publishes the whole record.
 
 Containment: every folder is created and opened from the one above it with no link followed, starting at the
-project folder, so a ``tmp`` that is a link is ``build.path_refused`` and nothing is written through it. A tree entry
-whose name could leave its folder is refused the same way. A link in V's tree is not materialised: the job holds no
-link, and the warning ``build.link_skipped`` names it; a model that opens it fails on its own. A materialisation that
-fails removes the job directory it made, which holds only benchhand's own files."""
+project folder, so a ``.benchhand`` or ``tmp`` that is a link is ``build.path_refused`` and nothing is written
+through it. The materialisation and the staged inputs go through descriptors of the job directory, and the receipt
+through the job directory opened again from the project folder and checked to be the same directory, so a folder
+replaced after the job was made is never written through. A tree entry whose name could leave its folder is refused
+the same way. A link among V's source is not materialised: the job holds no link, and the warning
+``build.link_skipped`` names it; a model that opens it fails on its own. A materialisation that fails removes the
+job directory it made, which holds only benchhand's own files."""
 
 from __future__ import annotations
 
@@ -30,6 +44,7 @@ import errno
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import socket
 from collections.abc import Mapping
@@ -37,18 +52,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pygit2
-from benchhand_contracts import Finding
+from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.job_owner_schema import JobOwnerRecord
+from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from benchhand_contracts.models.store.receipt_schema import BuildReceipt
 from pygit2.enums import FileMode
 
 from benchhand_core.jobs.identity import process_identity
-from benchhand_core.project.open import Opened
-from benchhand_core.project.store import Store, find_store
+from benchhand_core.project import source_read
+from benchhand_core.project.open import Opened, handle_site, recheck_site
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.project.versions import read_manifest, saved_versions, tree_prefix
 from benchhand_core.record.finding import error
+from benchhand_core.storage.atomic import rename_new_at
 from benchhand_core.storage.lock import hold_store_lock
 
 __all__ = [
@@ -57,6 +74,7 @@ __all__ = [
     "OWNER_FILE",
     "PATH_REFUSED",
     "RECEIPT_FILE",
+    "RECIPE_INVALID",
     "SOURCE_DIR",
     "VERSION_UNKNOWN",
     "Job",
@@ -65,20 +83,34 @@ __all__ = [
     "write_receipt",
 ]
 
+STATE_DIR = ".benchhand"
 TMP_DIR = "tmp"
+JOBS_AT = f"{STATE_DIR}/{TMP_DIR}"
+"""Where the job directories are, below the project folder: local state, git-ignored (design-v8.7 §1)."""
 JOB_PREFIX = "job-"
 OWNER_FILE = "owner.json"
 SOURCE_DIR = "source"
 RECEIPT_FILE = "receipt.json"
+GITIGNORE = ".gitignore"
+VERSION_DOCS = ".benchhand/version"
+"""The version's own documents, materialised with its source: the manifest, the machine snapshots, the entities."""
 VERSION_UNKNOWN = "build.version_unknown"
 INPUT_MISMATCH = "build.input_mismatch"
 PATH_REFUSED = "build.path_refused"
 LINK_SKIPPED = "build.link_skipped"
+RECIPE_INVALID = "build.recipe_invalid"
 MAX_FILES = 100_000
 """The most files one job materialises."""
+MAX_ENTRIES = 400_000
+"""The most tree entries, of every kind, one job visits while it materialises."""
 MAX_BYTES = 4 << 30
 """The most bytes one job materialises: 4 GiB."""
+MAX_INPUT_BYTES = 1 << 30
+"""The most bytes of one staged input read back: 1 GiB, the kernel's bound of an input file."""
+_RELATIVE_PATH = "https://benchhand.dev/contracts/config/benchhand.schema.json#/$defs/ProjectRelativePath"
+_RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+_ROOT = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0)
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
 _MODES = {FileMode.BLOB: 0o644, FileMode.BLOB_EXECUTABLE: 0o755}
 
@@ -94,7 +126,8 @@ class StagedInput:
 @dataclass(frozen=True)
 class Job:
     """A job directory with V's source materialised in it: the job's id and folder, the version's name and commit,
-    the staged source folder, each staged input by name, and the warnings of the materialisation."""
+    the staged source folder, each staged input by name, the job directory's identity (device and inode), by which
+    a later write finds the same directory, and the warnings of the materialisation."""
 
     job_id: str
     folder: Path
@@ -102,6 +135,7 @@ class Job:
     version_commit: pygit2.Oid
     source: Path
     inputs: Mapping[str, StagedInput]
+    identity: tuple[int, int]
     findings: tuple[Finding, ...] = ()
 
 
@@ -111,44 +145,104 @@ class _Refused(Exception):
         self.finding = finding
 
 
+@dataclass
+class _Folders:
+    """The open descriptors of a new job directory and of the ``tmp`` folder that holds it."""
+
+    tmp: int
+    job: int
+    name: str
+
+    def close(self) -> None:
+        os.close(self.job)
+        os.close(self.tmp)
+
+    def remove(self) -> None:
+        """Remove the job directory, by its name in the ``tmp`` folder it was made in, then close both."""
+        try:
+            shutil.rmtree(self.name, dir_fd=self.tmp, ignore_errors=True)
+        finally:
+            self.close()
+
+
 def open_job(opened: Opened, version: str) -> Job | Finding:
     """The job directory of a build of ``version`` (its name, or its tag's name) of the project ``opened``, with V's
-    source materialised in it. A version this project didn't save is ``build.version_unknown``; a ``tmp`` folder
-    that is a link or a tree entry that names no file of its folder is ``build.path_refused``; a staged input whose
-    bytes aren't the manifest's is ``build.input_mismatch``. A store lock held past its wait raises
-    ``StorageBusyError``."""
-    store = find_store(opened.folder)
-    if not isinstance(store, Store):
-        return _version_unknown(version, "the project folder is in no git repository")
-    commit = _version_commit(store.repo, opened, version)
+    source materialised in it. A handle whose folder is now another worktree's is ``project.stale_open``; a version
+    this project didn't save is ``build.version_unknown``; a ``.benchhand`` or ``tmp`` folder that is a link or a
+    tree entry that names no file of its folder is ``build.path_refused``; a staged input whose bytes aren't the
+    manifest's is ``build.input_mismatch``. A store lock held past its wait raises ``StorageBusyError``."""
+    site = handle_site(opened)
+    if isinstance(site, Finding):
+        return site
+    repo = site.store.repo
+    commit = _version_commit(repo, opened, version)
     if isinstance(commit, Finding):
         return commit
-    manifest = read_manifest(store.repo, commit, opened.project_path)
+    manifest = read_manifest(repo, commit, opened.project_path)
     if manifest is None:
         return _version_unknown(version, "its commit holds no manifest a named save writes")
+    refused = _recipe_refusal(manifest, commit)
+    if refused is not None:
+        return refused
     job_id = new_ulid()
-    with hold_store_lock(store.common_dir, opened.project_id):
+    with hold_store_lock(site.store.common_dir, opened.project_id):
+        again = _site_again(opened)
+        if again is not None:
+            return again
         try:
-            folder = _create_job_folder(opened.folder, job_id)
-        except _Refused as refused:
-            return refused.finding
+            folders = _create_job_folder(opened.folder, job_id)
+        except _Refused as stopped:
+            return stopped.finding
+    return _stage(folders, repo, commit, manifest, opened)
+
+
+def _site_again(opened: Opened) -> Finding | None:
+    """The handle's site checked again under the store lock, since a worktree may have moved while the job waited
+    for it: still this worktree, at this path, and still opened here."""
+    site = handle_site(opened)
+    if isinstance(site, Finding):
+        return site
+    return recheck_site(site.store, opened)
+
+
+def _stage(
+    folders: _Folders, repo: pygit2.Repository, commit: pygit2.Oid, manifest: VersionManifest, opened: Opened
+) -> Job | Finding:
+    """Materialise V's source in the new job directory and stage its inputs; on any failure the directory goes."""
     try:
-        skipped = _materialise(store.repo, commit, opened.project_path, folder / SOURCE_DIR)
-        staged = _staged_inputs(
-            folder / SOURCE_DIR, {name: (entry.path, entry.sha256) for name, entry in manifest.inputs.items()}
-        )
-    except _Refused as refused:
-        shutil.rmtree(folder, ignore_errors=True)
-        return refused.finding
+        source = _source_folder(folders.job)
+        try:
+            skipped = _materialise(repo, commit, opened.project_path, source, manifest)
+            staged = _staged_inputs(source, manifest)
+        finally:
+            os.close(source)
+        info = os.fstat(folders.job)
+    except _Refused as stopped:
+        folders.remove()
+        return stopped.finding
     except BaseException:
-        shutil.rmtree(folder, ignore_errors=True)
+        folders.remove()
         raise
-    return Job(job_id, folder, manifest.version, commit, folder / SOURCE_DIR, staged, skipped)
+    folders.close()
+    folder = opened.folder / JOBS_AT / folders.name
+    inputs = {name: StagedInput(folder / SOURCE_DIR / path, sha) for name, (path, sha) in staged.items()}
+    return Job(
+        folders.name.removeprefix(JOB_PREFIX),
+        folder,
+        manifest.version,
+        commit,
+        folder / SOURCE_DIR,
+        inputs,
+        (info.st_dev, info.st_ino),
+        skipped,
+    )
 
 
-def write_receipt(job: Job) -> Path:
-    """Write ``receipt.json`` in the job directory, create-only: the recipe's version commit and the sha256 of each
-    staged input by name (``store/receipt``). Gives its path."""
+def write_receipt(job: Job) -> Path | Finding:
+    """Publish ``receipt.json`` in the job directory, create-only: the recipe's version commit and the sha256 of
+    each staged input by name (``store/receipt``). Gives its path, or ``build.path_refused`` when the job's folder
+    is no longer the directory the job made, so nothing is written through a replacement. A receipt the job holds
+    already raises ``FileExistsError``."""
     receipt = BuildReceipt.model_validate(
         {
             "recipe": {
@@ -158,9 +252,37 @@ def write_receipt(job: Job) -> Path:
         }
     )
     data = json.dumps(receipt.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode() + b"\n"
-    path = job.folder / RECEIPT_FILE
-    _write_in(job.folder, RECEIPT_FILE, data, 0o644)
-    return path
+    try:
+        fd = _job_folder_again(job)
+    except _Refused as stopped:
+        return stopped.finding
+    try:
+        _publish(fd, RECEIPT_FILE, data)
+    finally:
+        os.close(fd)
+    return job.folder / RECEIPT_FILE
+
+
+def _job_folder_again(job: Job) -> int:
+    """A descriptor of the job's directory, opened from its project folder with no link followed, when it is the
+    very directory the job made."""
+    project = job.folder.parent.parent.parent
+    names = [*JOBS_AT.split("/"), job.folder.name]
+    fd = os.open(project, _ROOT)
+    try:
+        for name in names:
+            child = _folder_in(fd, name, f"{JOBS_AT}/{job.folder.name}", create=False)
+            os.close(fd)
+            fd = child
+        info = os.fstat(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    if (info.st_dev, info.st_ino) != job.identity:
+        os.close(fd)
+        shown = f"{JOBS_AT}/{job.folder.name}"
+        raise _Refused(_path_refused(shown, "isn't the job directory this job made any more"))
+    return fd
 
 
 def _version_unknown(version: str, why: str) -> Finding:
@@ -183,25 +305,58 @@ def _version_commit(repo: pygit2.Repository, opened: Opened, version: str) -> py
     return found[0].commit
 
 
-def _create_job_folder(project: Path, job_id: str) -> Path:
-    """Create ``tmp/job-<job_id>/`` below ``project`` with its ``owner.json``, each folder opened from the one above
-    it with no link followed."""
-    top = os.open(project, _FOLDER)
+def _recipe_refusal(manifest: VersionManifest, commit: pygit2.Oid) -> Finding | None:
+    """``build.recipe_invalid`` when the receipt couldn't record the manifest's inputs, such as more of them than a
+    recipe holds, so no job is made that could never get its receipt."""
+    recipe = {
+        "recipe": {"version_commit": str(commit), "inputs": {n: e.sha256 for n, e in manifest.inputs.items()}}
+    }
+    found = violations(_RECEIPT, recipe)
+    if not found:
+        return None
+    message = f"the version's [build.inputs] can't be recorded in a build's receipt: {found[0].message}"[
+        :2000
+    ]
+    return error(RECIPE_INVALID, ".benchhand/version/manifest.json", message)
+
+
+def _create_job_folder(project: Path, job_id: str) -> _Folders:
+    """Create ``.benchhand/tmp/job-<job_id>/`` below ``project`` with its ``owner.json``, each folder opened from
+    the one above it with no link followed. A failure to publish the owner removes the new folder."""
+    top = os.open(project, _ROOT)
     try:
-        tmp = _folder_in(top, TMP_DIR, TMP_DIR, exist_ok=True)
+        state = _folder_in(top, STATE_DIR, STATE_DIR, create=True)
         try:
-            name = f"{JOB_PREFIX}{job_id}"
-            job = _folder_in(tmp, name, f"{TMP_DIR}/{name}", exist_ok=False)
-            try:
-                _write_owner(job)
-            finally:
-                os.close(job)
-            os.fsync(tmp)
+            tmp = _folder_in(state, TMP_DIR, JOBS_AT, create=True)
         finally:
-            os.close(tmp)
+            os.close(state)
     finally:
         os.close(top)
-    return project / TMP_DIR / f"{JOB_PREFIX}{job_id}"
+    name = f"{JOB_PREFIX}{job_id}"
+    try:
+        _ignore_all(tmp)
+        os.mkdir(name, 0o755, dir_fd=tmp)
+        job = _folder_in(tmp, name, f"{JOBS_AT}/{name}", create=False)
+    except BaseException:
+        os.close(tmp)
+        raise
+    folders = _Folders(tmp, job, name)
+    try:
+        _write_owner(job)
+        os.fsync(tmp)
+    except BaseException:
+        folders.remove()
+        raise
+    return folders
+
+
+def _ignore_all(tmp: int) -> None:
+    """Give the jobs' folder a ``.gitignore`` that ignores all of it, when it has none, so git lists no job file
+    as untracked even in a worktree whose own ``.gitignore`` lacks a save's rules."""
+    try:
+        _publish(tmp, GITIGNORE, b"*\n")
+    except FileExistsError:
+        pass
 
 
 def _write_owner(job: int) -> None:
@@ -215,23 +370,22 @@ def _write_owner(job: int) -> None:
         }
     )
     data = json.dumps(owner.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode() + b"\n"
-    _write_at(job, OWNER_FILE, data, 0o644, sync=True)
-    os.fsync(job)
+    _publish(job, OWNER_FILE, data)
 
 
-def _folder_in(parent: int, name: str, shown: str, *, exist_ok: bool) -> int:
-    """A descriptor of the folder ``name`` in ``parent``, made when missing (or always, without ``exist_ok``);
-    ``build.path_refused`` when ``name`` is a link or no folder."""
-    try:
-        os.mkdir(name, 0o755, dir_fd=parent)
-    except FileExistsError:
-        if not exist_ok:
-            raise
+def _folder_in(parent: int, name: str, shown: str, *, create: bool) -> int:
+    """A descriptor of the folder ``name`` in ``parent``, made when missing with ``create``; ``build.path_refused``
+    when ``name`` is a link or no folder."""
+    if create:
+        try:
+            os.mkdir(name, 0o755, dir_fd=parent)
+        except FileExistsError:
+            pass
     try:
         return os.open(name, _FOLDER, dir_fd=parent)
     except OSError as failure:
-        if failure.errno in (errno.ELOOP, errno.ENOTDIR):
-            raise _Refused(_path_refused(shown, "is a link or no folder")) from None
+        if failure.errno in (errno.ELOOP, errno.ENOTDIR, errno.ENOENT):
+            raise _Refused(_path_refused(shown, "is a link, missing or no folder")) from None
         raise
 
 
@@ -239,42 +393,64 @@ def _path_refused(path: str, why: str) -> Finding:
     return error(PATH_REFUSED, path, f"{path} {why}, so the job writes nothing through it")
 
 
-def _write_at(folder: int, name: str, data: bytes, mode: int, *, sync: bool = False) -> None:
+def _write_at(folder: int, name: str, data: bytes, mode: int) -> None:
     fd = os.open(name, _CREATE, mode, dir_fd=folder)
     try:
         view = memoryview(data)
         while view:
             view = view[os.write(fd, view) :]
-        if sync:
-            os.fsync(fd)
     finally:
         os.close(fd)
 
 
-def _write_in(folder: Path, name: str, data: bytes, mode: int) -> None:
-    fd = os.open(folder, _FOLDER)
+def _publish(folder: int, name: str, data: bytes) -> None:
+    """Publish ``data`` as ``name`` in the open ``folder``, whole or not at all and never over anything there: a
+    synced temporary file, renamed to ``name`` with no replace, then the folder synced. A failed write unlinks its
+    own temporary file, never published. Where the file system has no no-replace rename, the file is published by a
+    link and keeps its temporary name too, which the job's removal takes with it. ``FileExistsError`` when
+    ``name`` is taken."""
+    temporary = f".{name}.{secrets.token_hex(8)}.tmp"
     try:
-        _write_at(fd, name, data, mode, sync=True)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+        fd = os.open(temporary, _CREATE, 0o644, dir_fd=folder)
+        try:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view) :]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        renamed = rename_new_at(folder, temporary, folder, name)
+    except BaseException:
+        _unlink_own(folder, temporary)
+        raise
+    if not renamed:
+        os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+    os.fsync(folder)
+
+
+def _unlink_own(folder: int, name: str) -> None:
+    try:
+        os.unlink(name, dir_fd=folder)
+    except FileNotFoundError:
+        pass
+
+
+def _source_folder(job: int) -> int:
+    os.mkdir(SOURCE_DIR, 0o755, dir_fd=job)
+    return os.open(SOURCE_DIR, _FOLDER, dir_fd=job)
 
 
 def _materialise(
-    repo: pygit2.Repository, commit: pygit2.Oid, project_path: str, target: Path
+    repo: pygit2.Repository, commit: pygit2.Oid, project_path: str, target: int, manifest: VersionManifest
 ) -> tuple[Finding, ...]:
-    """Write V's tree of the project folder into ``target``, which it creates; the warnings of the links skipped."""
+    """Write V's source of the project folder, and its version documents, into the open folder ``target``; the
+    warnings of the links skipped."""
     tree = repo[commit].peel(pygit2.Tree)
     prefix = tree_prefix(project_path).rstrip("/")
     if prefix:
         tree = repo[tree[prefix].id].peel(pygit2.Tree)
-    os.mkdir(target, 0o755)
-    fd = os.open(target, _FOLDER)
-    writer = _Writer(repo)
-    try:
-        writer.tree(tree, fd, "")
-    finally:
-        os.close(fd)
+    writer = _Writer(repo, frozenset(manifest.source))
+    writer.tree(tree, target, "")
     return tuple(writer.skipped)
 
 
@@ -284,60 +460,99 @@ def _entry_name(name: str, path: str) -> str:
     return name
 
 
-class _Writer:
-    """Writes one tree's files below a folder, within the job's bounds, and keeps the links it skipped."""
+def _folders_of(paths: frozenset[str]) -> frozenset[str]:
+    """Every folder that holds one of ``paths``, as a project-relative path."""
+    found: set[str] = set()
+    for path in paths:
+        parts = path.split("/")
+        found.update("/".join(parts[:depth]) for depth in range(1, len(parts)))
+    return frozenset(found)
 
-    def __init__(self, repo: pygit2.Repository) -> None:
+
+class _Writer:
+    """Writes the wanted files of one tree below a folder, within the job's bounds, and keeps the links it
+    skipped: the manifest's source files and everything below the version's documents."""
+
+    def __init__(self, repo: pygit2.Repository, source: frozenset[str]) -> None:
         self.repo = repo
+        self.source = source
+        self.folders = _folders_of(source) | {STATE_DIR, VERSION_DOCS}
+        self.entries = 0
         self.files = 0
         self.size = 0
         self.skipped: list[Finding] = []
 
+    def _wanted(self, path: str) -> bool:
+        return path in self.source or path.startswith(f"{VERSION_DOCS}/")
+
+    def _visit(self, path: str) -> None:
+        self.entries += 1
+        if self.entries > MAX_ENTRIES:
+            message = f"the version's tree passes the job's bound of {MAX_ENTRIES:,} entries at {path}"
+            raise _Refused(error(PATH_REFUSED, path, message))
+
     def tree(self, tree: pygit2.Tree, folder: int, at: str) -> None:
         for entry in tree:
-            name = _entry_name(str(entry.name), f"{at}{entry.name}")
-            path = f"{at}{name}"
+            path = f"{at}{entry.name}"
+            self._visit(path)
             mode = FileMode(entry.filemode)
             if mode == FileMode.TREE:
-                os.mkdir(name, 0o755, dir_fd=folder)
-                child = os.open(name, _FOLDER, dir_fd=folder)
-                try:
-                    self.tree(self.repo[entry.id].peel(pygit2.Tree), child, f"{path}/")
-                finally:
-                    os.close(child)
+                if path in self.folders or self._wanted(path):
+                    self._folder(entry.id, folder, _entry_name(str(entry.name), path), path)
+            elif not self._wanted(path):
+                continue
             elif mode in _MODES:
-                self.blob(entry.id, folder, path, _MODES[mode])
+                self.blob(entry.id, folder, _entry_name(str(entry.name), path), path, _MODES[mode])
             elif mode == FileMode.LINK:
                 message = f"{path} is a link in the version, and the job materialises no link"
                 self.skipped.append(
                     Finding(code=LINK_SKIPPED, severity=Severity.warning, path=path, message=message)
                 )
 
-    def blob(self, oid: pygit2.Oid, folder: int, path: str, mode: int) -> None:
+    def _folder(self, oid: pygit2.Oid, folder: int, name: str, path: str) -> None:
+        os.mkdir(name, 0o755, dir_fd=folder)
+        child = os.open(name, _FOLDER, dir_fd=folder)
+        try:
+            self.tree(self.repo[oid].peel(pygit2.Tree), child, f"{path}/")
+        finally:
+            os.close(child)
+
+    def blob(self, oid: pygit2.Oid, folder: int, name: str, path: str, mode: int) -> None:
         _, size = self.repo.odb.read_header(oid)
         self.files += 1
         self.size += size
         if self.files > MAX_FILES or self.size > MAX_BYTES:
             message = f"the version's source passes the job's bound of {MAX_FILES:,} files or {MAX_BYTES:,} bytes at {path}"
             raise _Refused(error(PATH_REFUSED, path, message))
-        _write_at(folder, path.rsplit("/", 1)[-1], self.repo[oid].peel(pygit2.Blob).data, mode)
+        _write_at(folder, name, self.repo[oid].peel(pygit2.Blob).data, mode)
 
 
-def _staged_inputs(source: Path, listed: Mapping[str, tuple[str, str]]) -> dict[str, StagedInput]:
-    """Each input the manifest lists, by name, hashed from the bytes the job staged; ``build.input_mismatch`` for
-    one whose bytes aren't the manifest's or that the job holds no regular file for."""
-    staged: dict[str, StagedInput] = {}
-    for name, (relative, expected) in sorted(listed.items()):
-        path = source / relative
-        try:
-            digest = hashlib.sha256(path.read_bytes()).hexdigest() if not path.is_symlink() else None
-        except OSError:
-            digest = None
-        if digest != expected:
+def _staged_inputs(source: int, manifest: VersionManifest) -> dict[str, tuple[str, str]]:
+    """Each input the manifest lists, by name, as its project-relative path and the sha256 of the bytes the job
+    staged; ``build.input_mismatch`` for one whose path isn't a project-relative path the manifest lists as source
+    with the same sha256, or whose staged copy isn't a regular file within the bound with the manifest's bytes."""
+    staged: dict[str, tuple[str, str]] = {}
+    for name, entry in sorted(manifest.inputs.items()):
+        relative, expected = entry.path, entry.sha256
+        listed = not violations(_RELATIVE_PATH, relative) and manifest.source.get(relative) == expected
+        if not listed or _staged_digest(source, relative) != expected:
             message = (
-                f"the input {name}, {relative}, isn't staged with the sha256 {expected} the version's manifest lists, "
-                "so the job builds nothing from other bytes"
+                f"the input {name}, {relative}, isn't staged as the version's source with the sha256 {expected} "
+                "the version's manifest lists, so the job builds nothing from other bytes"
             )
-            raise _Refused(error(INPUT_MISMATCH, relative, message, subject=name))
-        staged[name] = StagedInput(path, expected)
+            shown = relative if listed else ".benchhand/version/manifest.json"
+            raise _Refused(error(INPUT_MISMATCH, shown, message, subject=name))
+        staged[name] = (relative, expected)
     return staged
+
+
+def _staged_digest(source: int, relative: str) -> str | None:
+    """The sha256 of the regular file at ``relative`` below the job's source, read once within the bound with no
+    link followed; None for anything else."""
+    try:
+        found = source_read.load(source, relative, MAX_INPUT_BYTES)
+    except (source_read.LinkedFolder, source_read.Moved, source_read.TooLarge, source_read.Unreadable):
+        return None
+    if found is None or found.kind != "file" or not found.steady:
+        return None
+    return hashlib.sha256(found.data).hexdigest()

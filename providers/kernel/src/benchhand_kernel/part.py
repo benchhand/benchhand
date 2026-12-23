@@ -109,11 +109,15 @@ def _record(
     step_path, glb_path = Path(request["step"]), Path(request["glb"])
     pn = request["pn"]
     low, high = read.bounds_mm
-    warned = _kept_warnings()
-    if verdict.status == readback.UNKNOWN:
-        warned = [*warned, f"kernel.agreement_unknown: {verdict.reason}"[:MAX_TEXT]][:MAX_WARNINGS]
-    if unused:
-        warned = [*warned, f"{model.UNUSED}: no hook read {', '.join(unused)}"[:MAX_TEXT]][:MAX_WARNINGS]
+    named = [
+        *(
+            [f"kernel.agreement_unknown: {verdict.reason}"[:MAX_TEXT]]
+            if verdict.status == readback.UNKNOWN
+            else []
+        ),
+        *([f"{model.UNUSED}: no hook read {', '.join(unused)}"[:MAX_TEXT]] if unused else []),
+    ]
+    warned = [*_kept_warnings()[: MAX_WARNINGS - len(named)], *named]  # the named diagnostics keep their room
     record: dict[str, Any] = {
         "pn": pn,
         "kernel": {"name": request["kernel"], "version": request["kernel_version"]},
@@ -178,10 +182,13 @@ def _features(module: Any, shape: Any, params: model.Parameters, wanted: bool) -
 def _parameters(request: dict[str, Any], font: str | None) -> model.Parameters:
     """What every hook of the part gets: exactly the request's parameters, the path of a verified copy of each bound
     input, written below the part's scratch folder (``benchhand_kernel.inputs``), and the pinned font's copy when the
-    part binds ``font_path`` (design-v8.7 §2 Parameters and Input bindings)."""
+    part binds ``font_path``. An input that doesn't resolve beneath the project root is
+    ``kernel.input_outside_project``, before it is read (design-v8.7 §2 Parameters and Input bindings)."""
     values = dict(request.get("parameters") or {})
     for name, ref in sorted((request.get("inputs") or {}).items()):
-        data = inputs.read_verified(ref["path"], ref["sha256"], f"the input {name} of {request['pn']}")
+        what = f"the input {name} of {request['pn']}"
+        inputs.refuse_outside(ref["path"], request["project_root"], what)
+        data = inputs.read_verified(ref["path"], ref["sha256"], what)
         values[name] = str(
             inputs.materialize(data, Path.cwd() / "inputs" / name, Path(ref["path"]).name).resolve()
         )

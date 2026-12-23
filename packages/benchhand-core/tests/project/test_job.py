@@ -10,11 +10,14 @@ it. The request tests read a copy of the fixture as a job's staged source, which
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import json
 import os
 import shutil
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -22,14 +25,20 @@ import pygit2
 import pytest
 from benchhand_contracts.models.provider.protocol_schema import KernelName
 from benchhand_contracts.models.store.job_owner_schema import JobOwnerRecord
+from benchhand_contracts.models.store.manifest_schema import VersionInput
 from benchhand_core.kernel.part_plan import PartStages, StagedFile, part_stages
+from benchhand_core.project import job as job_module
 from benchhand_core.project.job import Job, open_job, write_receipt
+from benchhand_core.project.named_save import SaveRequest, save_version
+from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.ulid import new_ulid
 from benchhand_core.project.versions import read_manifest
 from git_support import LAMP_FDM
 
 from .save_support import H2D_TOML, World, saved, world
 
 BASE = "parts/LMP-0001"
+JOBS = ".benchhand/tmp"
 FONT = "assets/fonts/base-engraving.ttf"
 MACHINE = ".benchhand/version/machines/fdm.json"
 
@@ -53,6 +62,11 @@ def _job(project: World, version: str) -> Job:
     job = open_job(project.open(), version)
     assert isinstance(job, Job), job
     return job
+
+
+def _jobs(folder: Path) -> list[Path]:
+    """Every job directory below the project folder ``folder``, wherever it is."""
+    return sorted(path for path in folder.glob("**/job-*") if path.is_dir())
 
 
 def _blob(project: World, commit: pygit2.Oid, path: str) -> bytes:
@@ -103,14 +117,16 @@ def test_after_the_save_the_working_file_the_font_and_the_live_machine_change_an
     assert b'engraving = "LMP"' in (job.source / BASE / "part.toml").read_bytes()
     assert (project.folder / FONT).read_bytes() != (job.source / FONT).read_bytes()
     assert b'"nozzle_mm":[0.4]' in (job.source / MACHINE).read_bytes()
-    assert (job.version, job.version_commit, job.folder.parent) == (version, commit, project.folder / "tmp")
+    assert (job.version, job.version_commit, job.folder.parent) == (version, commit, project.folder / JOBS)
 
 
 def test_the_receipt_s_hashes_are_the_version_tree_s(lamp: tuple[World, str, pygit2.Oid]) -> None:
     project, version, commit = lamp
     job = _job(project, version)
 
-    receipt = json.loads(write_receipt(job).read_bytes())
+    written = write_receipt(job)
+    assert isinstance(written, Path), written
+    receipt = json.loads(written.read_bytes())
 
     tree_sha = hashlib.sha256(_blob(project, commit, FONT)).hexdigest()
     manifest = read_manifest(pygit2.Repository(str(project.root)), commit, ".")
@@ -173,18 +189,22 @@ def test_a_version_the_project_never_saved_is_version_unknown_and_makes_no_job(
 
     assert not isinstance(refused, Job)
     assert (refused.code, refused.subject) == ("build.version_unknown", "9.9.9")
-    assert list((project.folder / "tmp").glob("job-*")) == []
+    assert _jobs(project.folder) == []
 
 
 def test_a_tmp_folder_that_is_a_link_is_refused_and_nothing_is_written_through_it(
     bracket: tuple[World, str], tmp_path: Path
 ) -> None:
     project, version = bracket
-    (project.folder / "tmp").symlink_to(tmp_path)
+    link = project.folder / JOBS
+    link.parent.mkdir(exist_ok=True)
+    if link.is_dir():
+        shutil.rmtree(link)
+    link.symlink_to(tmp_path)
     try:
         refused = open_job(project.open(), version)
     finally:
-        (project.folder / "tmp").unlink()
+        link.unlink()
 
     assert not isinstance(refused, Job)
     assert refused.code == "build.path_refused"
@@ -262,3 +282,326 @@ def test_a_part_past_the_protocol_s_bound_of_parameters_is_refused_alone(tmp_pat
 
     assert [(each.code, each.subject) for each in stages.findings] == [("build.request_invalid", "LMP-0008")]
     assert "LMP-0001" in [part.pn for stage in stages.stages.values() for part in stage.parts]
+
+
+def _bracket_with_input(tmp_path: Path, extra: str = "") -> World:
+    """A fresh one-part project whose ``[build.inputs]`` names ``lib/profile.dat``, with ``extra`` appended to its
+    ``benchhand.toml``, committed."""
+    project = world(tmp_path)
+    (project.folder / "lib").mkdir()
+    (project.folder / PROFILE).write_bytes(b"profile bytes\n")
+    settings = project.folder / "benchhand.toml"
+    settings.write_text(f'{settings.read_text()}\n[build.inputs]\nprofile = "{PROFILE}"\n{extra}')
+    return project
+
+
+PROFILE = "lib/profile.dat"
+
+
+def _saved_version(project: World) -> str:
+    return saved(project.save("with its input")).version
+
+
+def test_open_job_refuses_a_replaced_linked_worktree(tmp_path: Path) -> None:
+    """A handle outlives ``git worktree move``: with a new worktree B at A's old path, A's handle sees B's folder,
+    whose worktree id isn't the handle's, so no job is made in B."""
+    project = world(tmp_path)
+    linked = tmp_path / "linked"
+    project.git("worktree", "add", "-q", "-b", "side", str(linked))
+    handle = open_project(linked)
+    assert isinstance(handle, Opened)
+    version = saved(save_version(handle, SaveRequest("in A", new_ulid(), library=project.library))).version
+    project.git("worktree", "move", str(linked), str(tmp_path / "moved"))
+    project.git("worktree", "add", "-q", "-b", "other", str(linked))
+    assert isinstance(open_project(linked), Opened)
+
+    refused = open_job(handle, version)
+
+    assert not isinstance(refused, Job)
+    assert refused.code == "project.stale_open"
+    assert _jobs(linked) == []
+
+
+def test_open_job_refuses_a_worktree_replaced_while_it_waits_for_the_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The site is checked again under the store lock: a worktree moved and replaced while the job waited for the
+    lock makes no job in the replacement."""
+    project = world(tmp_path)
+    linked = tmp_path / "linked"
+    project.git("worktree", "add", "-q", "-b", "side", str(linked))
+    handle = open_project(linked)
+    assert isinstance(handle, Opened)
+    version = saved(save_version(handle, SaveRequest("in A", new_ulid(), library=project.library))).version
+    real = job_module.hold_store_lock
+
+    @contextlib.contextmanager
+    def replaced_then_held(common_dir: Path, project_id: str) -> Iterator[Path]:
+        project.git("worktree", "move", str(linked), str(tmp_path / "moved"))
+        project.git("worktree", "add", "-q", "-b", "other", str(linked))
+        assert isinstance(open_project(linked), Opened)
+        with real(common_dir, project_id) as held:
+            yield held
+
+    monkeypatch.setattr(job_module, "hold_store_lock", replaced_then_held)
+    refused = open_job(handle, version)
+
+    assert not isinstance(refused, Job)
+    assert refused.code == "project.stale_open"
+    assert _jobs(linked) == []
+    assert _jobs(tmp_path / "moved") == []
+
+
+def _replace_jobs_folder(project: Path, job: Path) -> Path:
+    """Move the folder that holds the job directory ``job`` away, and put an empty folder of the job's name at its
+    old path; the replacement."""
+    holder = job.parent
+    holder.rename(project / "moved-away")
+    replacement = holder / job.name
+    replacement.mkdir(parents=True)
+    return replacement
+
+
+def test_a_job_s_materialisation_writes_nothing_through_a_folder_replaced_after_it_was_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = world(tmp_path)
+    version = saved(project.save("first")).version
+    real = job_module._create_job_folder
+    replaced: list[Path] = []
+
+    def made_then_replaced(*args: Any) -> Any:
+        made = real(*args)
+        (job,) = _jobs(project.folder)
+        replaced.append(_replace_jobs_folder(project.folder, job))
+        return made
+
+    monkeypatch.setattr(job_module, "_create_job_folder", made_then_replaced)
+    made = open_job(project.open(), version)
+
+    assert isinstance(made, Job), made
+    assert [list(each.iterdir()) for each in replaced] == [[]]
+    assert (
+        project.folder / "moved-away" / made.folder.name / "source" / "parts" / "P-0001" / "model.py"
+    ).is_file()
+
+
+def test_a_receipt_is_never_written_through_a_folder_replaced_after_the_job_was_made(tmp_path: Path) -> None:
+    project = world(tmp_path)
+    job = _job(project, saved(project.save("first")).version)
+    replacement = _replace_jobs_folder(project.folder, job.folder)
+
+    refused = write_receipt(job)
+
+    assert not isinstance(refused, Path)
+    assert refused.code == "build.path_refused"
+    assert list(replacement.iterdir()) == []
+
+
+def test_a_second_save_never_captures_the_first_jobs_records(tmp_path: Path) -> None:
+    """Job state is local state below ``.benchhand/tmp``, which no capture takes, even with a ``[source] extra``
+    glob of ``tmp/**``."""
+    project = world(tmp_path)
+    settings = project.folder / "benchhand.toml"
+    settings.write_text(f'{settings.read_text()}\n[source]\nextra = ["tmp/**"]\n')
+    first = _job(project, saved(project.save("first")).version)
+    assert isinstance(write_receipt(first), Path)
+    (project.folder / "parts" / "P-0001" / "model.py").write_text("# the bracket's model, edited\n")
+
+    second = saved(project.save("second"))
+
+    manifest = read_manifest(pygit2.Repository(str(project.root)), second.version_commit, ".")
+    assert manifest is not None
+    assert [
+        path for path in manifest.source if "job-" in path or path.endswith(("owner.json", "receipt.json"))
+    ] == []
+    job = _job(project, second.version)
+    assert [path.relative_to(job.source) for path in job.source.rglob("job-*")] == []
+    untracked = project.git("status", "--porcelain", "--untracked-files=all").splitlines()
+    assert [line for line in untracked if "job-" in line] == []
+
+
+def _fifo_in_place(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replace the staged ``lib/profile.dat`` by a FIFO just before the job reads its inputs back."""
+    real = job_module._staged_inputs
+
+    def replaced(*args: Any) -> Any:
+        for staged in project.glob(f"**/job-*/source/{PROFILE}"):
+            staged.unlink()
+            os.mkfifo(staged)
+        return real(*args)
+
+    monkeypatch.setattr(job_module, "_staged_inputs", replaced)
+
+
+def _with_inputs(monkeypatch: pytest.MonkeyPatch, inputs: dict[str, Any], source: dict[str, str]) -> None:
+    """Have the job read a manifest that is schema-valid but lists ``inputs`` and adds ``source``."""
+    real = job_module.read_manifest
+
+    def changed(*args: Any) -> Any:
+        manifest = real(*args)
+        assert manifest is not None
+        return manifest.model_copy(
+            update={
+                "inputs": {name: VersionInput.model_validate(each) for name, each in inputs.items()},
+                "source": {**manifest.source, **source},
+            }
+        )
+
+    monkeypatch.setattr(job_module, "read_manifest", changed)
+
+
+@pytest.mark.parametrize("case", ["outside", "absent", "fifo", "too_large"])
+def test_a_manifest_input_must_name_a_bounded_regular_file_in_the_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """An input's path must be one the manifest lists as the version's source, read back as a regular file within
+    the bound; a file outside the job with the stated digest, an absent entry, a FIFO and a file past the bound are
+    each ``build.input_mismatch``, and no job is left."""
+    project = _bracket_with_input(tmp_path)
+    version = _saved_version(project)
+    digest = hashlib.sha256((project.folder / PROFILE).read_bytes()).hexdigest()
+    if case == "outside":
+        sandbox = tmp_path / "sandbox.dat"
+        sandbox.write_bytes(b"profile bytes\n")
+        _with_inputs(monkeypatch, {"profile": {"path": str(sandbox), "sha256": digest}}, {})
+    elif case == "absent":
+        missing = "0" * 64
+        _with_inputs(
+            monkeypatch,
+            {"profile": {"path": "lib/absent.dat", "sha256": missing}},
+            {"lib/absent.dat": missing},
+        )
+    elif case == "fifo":
+        _fifo_in_place(project.folder, monkeypatch)
+    else:
+        monkeypatch.setattr(job_module, "MAX_INPUT_BYTES", 4, raising=False)
+
+    refused = open_job(project.open(), version)
+
+    assert not isinstance(refused, Job)
+    assert (refused.code, refused.subject) == ("build.input_mismatch", "profile")
+    assert _jobs(project.folder) == []
+
+
+class _ShortWrites:
+    """``os.write`` that writes half of the first write to a file whose name ends in ``name`` (or its temporary
+    file), then fails the next with ENOSPC, once."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.calls = 0
+        self.real = os.write
+
+    def _target(self, fd: int) -> bool:
+        try:
+            shown = os.path.basename(os.readlink(f"/proc/self/fd/{fd}"))
+        except OSError:
+            return False
+        return shown == self.name or shown.startswith(f".{self.name}.")
+
+    def __call__(self, fd: int, data: Any) -> int:
+        if self.calls >= 2 or not self._target(fd):
+            return self.real(fd, data)
+        self.calls += 1
+        if self.calls == 1:
+            return self.real(fd, bytes(data)[: max(1, len(data) // 2)])
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+
+def _whole_or_absent(folder: Path, name: str) -> None:
+    for path in folder.glob(f"**/job-*/{name}"):
+        json.loads(path.read_bytes())
+
+
+def test_an_owner_record_is_whole_or_absent_after_a_short_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = world(tmp_path)
+    version = saved(project.save("first")).version
+    opened = project.open()
+    short = _ShortWrites("owner.json")
+    monkeypatch.setattr(os, "write", short)
+
+    with pytest.raises(OSError, match="No space"):
+        open_job(opened, version)
+
+    monkeypatch.undo()
+    assert short.calls == 2
+    _whole_or_absent(project.folder, "owner.json")
+    assert _jobs(project.folder) == []
+
+
+def test_a_receipt_is_whole_or_absent_after_a_short_write_and_a_retry_publishes_it_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = world(tmp_path)
+    job = _job(project, saved(project.save("first")).version)
+    short = _ShortWrites("receipt.json")
+    monkeypatch.setattr(os, "write", short)
+
+    with pytest.raises(OSError, match="No space"):
+        write_receipt(job)
+
+    monkeypatch.undo()
+    assert short.calls == 2
+    assert not (job.folder / "receipt.json").exists()
+    written = write_receipt(job)
+    assert isinstance(written, Path), written
+    expected = {"recipe": {"version_commit": str(job.version_commit), "inputs": {}}}
+    assert json.loads(written.read_bytes()) == expected
+    with pytest.raises(FileExistsError):
+        write_receipt(job)
+    assert json.loads(written.read_bytes()) == expected
+
+
+def test_a_part_cannot_consume_another_jobs_bound_input(tmp_path: Path) -> None:
+    """The planner binds each part to its own job's staging: a ref of another job's staged font, under the same
+    input name, is ``build.input_unbound``, and the part isn't sent."""
+    own = _source(tmp_path / "a")
+    other = _source(tmp_path / "b")
+    (other / FONT).write_bytes(b"another job's font")
+
+    mixed = part_stages(own, _inputs(other), tmp_path / "out-mixed")
+    mine = part_stages(own, _inputs(own), tmp_path / "out-own")
+
+    assert [(each.code, each.subject) for each in mixed.findings] == [("build.input_unbound", "LMP-0001")]
+    assert "LMP-0001" not in [part.pn for stage in mixed.stages.values() for part in stage.parts]
+    assert _request(mine, "LMP-0001")["inputs"]["font_path"]["path"] == str(own / FONT)
+
+
+def test_a_job_materialises_the_version_s_source_and_documents_alone(tmp_path: Path) -> None:
+    """A tracked file the manifest doesn't list as source, such as the README beside the project, isn't staged."""
+    project = world(tmp_path)
+    job = _job(project, saved(project.save("first")).version)
+
+    assert (project.folder / "README.txt").is_file()
+    assert not (job.source / "README.txt").exists()
+    assert (job.source / "parts" / "P-0001" / "model.py").is_file()
+    assert (job.source / ".benchhand" / "version" / "manifest.json").is_file()
+
+
+def test_a_version_with_more_inputs_than_a_receipt_holds_is_refused_before_any_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _bracket_with_input(tmp_path)
+    version = _saved_version(project)
+    digest = hashlib.sha256((project.folder / PROFILE).read_bytes()).hexdigest()
+    many = {f"p{index}": {"path": PROFILE, "sha256": digest} for index in range(1001)}
+    _with_inputs(monkeypatch, many, {})
+
+    refused = open_job(project.open(), version)
+
+    assert not isinstance(refused, Job)
+    assert refused.code == "build.recipe_invalid"
+    assert _jobs(project.folder) == []
+
+
+def test_a_stage_past_the_protocol_s_bounds_refuses_its_parts_alone(tmp_path: Path) -> None:
+    source = _source(tmp_path)
+
+    stages = part_stages(source, _inputs(source), tmp_path / "out", workers=65)
+
+    assert stages.stages == {}
+    assert {each.code for each in stages.findings} == {"build.request_invalid"}
+    assert {each.subject for each in stages.findings} >= {"LMP-0001", "LMP-0008"}

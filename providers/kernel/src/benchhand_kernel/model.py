@@ -9,7 +9,9 @@ A model is a Python file with ``build(params)``, which returns the part. TOML is
 the parameters the request carries, those of the part's ``[parameters]``, and the paths of its bound inputs, as one
 :class:`Parameters`. A model's own ``PARAMS`` dict is never merged under them. A hook that reads a name the
 parameters lack fails the part with ``parameters.missing``, even when the hook catches the ``KeyError``: the first
-missing name is kept and raised once the hooks return. A parameter no hook read is reported by
+missing name is kept and raised once the hooks return. A read with a fallback, ``params.get(name, default)``,
+``setdefault`` or ``pop``, of a name the parameters lack is such a read too: a model never supplies its own default
+for what TOML doesn't hold. ``name in params`` stays a question of presence. A parameter no hook read is reported by
 :meth:`Parameters.unused`, which the part's record lists as a ``parameters.unused`` warning.
 
 This module imports no kernel: the adapter of each kernel (``benchhand_kernel.adapters``) passes in what ``build``
@@ -65,9 +67,26 @@ class Parameters(dict[str, Any]):
         self.read.add(key)
         return super().__getitem__(key)
 
-    def get(self, key: str, default: Any = None) -> Any:
+    def _absent(self, key: str) -> bool:
+        """Record a read of ``key``, and of a missing one, whether it is there."""
         self.read.add(key)
-        return super().get(key, default)
+        absent = not super().__contains__(key)
+        if absent and self.missing is None:
+            self.missing = key
+        return absent
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if self._absent(key):
+            return default
+        return super().__getitem__(key)
+
+    def setdefault(self, key: str, default: Any = None) -> Any:
+        self._absent(key)
+        return super().setdefault(key, default)
+
+    def pop(self, key: str, *default: Any) -> Any:
+        self._absent(key)
+        return super().pop(key, *default)
 
     def __contains__(self, key: object) -> bool:
         if isinstance(key, str):

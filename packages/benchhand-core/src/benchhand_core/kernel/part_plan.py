@@ -14,24 +14,29 @@ Each request carries:
   form ``{value, min, max}`` by its value. Nothing of the model's own ``PARAMS`` is added; the kernel fails a part
   whose hooks read a name the request lacks with ``parameters.missing``;
 - **the bound inputs**: each ``[inputs]`` binding by the model parameter, as the staged copy's path and the sha256
-  the job hashed. A binding of ``font_path`` is the stage's pinned font, so the font's text calls are bound to that
-  copy (``benchhand_kernel.fonts``). One stage pins one font: a part that binds another than the stage's first is
+  the job hashed. The staged copy must be the file ``[build.inputs]`` names below this job's ``source``, so a ref
+  of another job's staging is never sent under this job's recipe. A binding of ``font_path`` is the stage's pinned
+  font, so the font's text calls are bound to that copy (``benchhand_kernel.fonts``). One stage pins one font: a part that binds another than the stage's first is
   ``build.font_conflict``;
 - **the manufactured state** a ``manufacture = { relationship = "different", … }`` declares, with its tolerance, so
   the kernel builds both states, and refuses a ``build_manufacture`` hook the part doesn't declare
   (``kernel.manufacture_refused``) [C-22];
-- its outputs below ``out_dir/parts/<pn>/``, each folder made before dispatch.
+- its outputs below ``out_dir/parts/<pn>/``, each folder made before dispatch, its features document among them,
+  so the kernel runs and validates the model's ``drawing_features`` hook whenever it has one (design-v8.7 §2
+  Features).
 
 A part that can't be asked is refused before dispatch, alone, with a named finding: its ``part.toml`` doesn't
 validate (its own findings), it names a kernel no provider builds (``build.kernel_unknown``), it binds a name that
-isn't in ``[build.inputs]`` or that the job didn't stage (``build.input_unbound``), or its model would be outside
-its folder (``build.path_refused``), or its request passes the protocol's bounds, such as more than 1,000
-parameters (``build.request_invalid``). A ``benchhand.toml`` that doesn't validate refuses every part. A part is never
-built from a guess. This module reads files only, so it runs where no git is installed, such as a kernel's test
+isn't in ``[build.inputs]`` or that the job didn't stage below its ``source`` (``build.input_unbound``), or its
+model would be outside its folder (``build.path_refused``), or its request passes the protocol's bounds, such as
+more than 1,000 parameters (``build.request_invalid``). A kernel's stage that passes the protocol's bounds, such as
+its count of parts, refuses each of its parts with ``build.request_invalid``. A ``benchhand.toml`` that doesn't
+validate refuses every part. A part is never built from a guess. This module reads files only, so it runs where no git is installed, such as a kernel's test
 environment."""
 
 from __future__ import annotations
 
+import os
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -115,16 +120,29 @@ def part_stages(
     if settings.model is None:
         return PartStages({}, tuple(each for each in settings.findings if each.severity == Severity.error))
     default = _default_kernel(settings.model)
+    declared = _declared(source, settings.model)
+    staged = {name: each for name, each in inputs.items() if declared.get(name) == _absolute(each.path)}
     asked: list[_Asked] = []
     refused: list[Finding] = []
     for pn in _part_numbers(source, parts):
-        found = _ask(source, pn, default, inputs, out_dir)
+        found = _ask(source, pn, default, staged, out_dir)
         if isinstance(found, _Asked):
             asked.append(found)
         elif found is not None:
             refused.extend(found)
     stages, conflicts = _stages(asked, workers)
     return PartStages(stages, (*refused, *conflicts))
+
+
+def _absolute(path: Path) -> Path:
+    return Path(os.path.abspath(path))
+
+
+def _declared(source: Path, settings: BenchhandConfig) -> dict[str, Path]:
+    """Where each ``[build.inputs]`` file is staged: its path below ``source``, by input name."""
+    build = settings.build
+    named = (build.inputs if build is not None else None) or {}
+    return {name: _absolute(source / path) for name, path in named.items()}
 
 
 def _default_kernel(settings: BenchhandConfig) -> str:
@@ -205,7 +223,10 @@ def _bound(pn: str, part: PartFile, inputs: Mapping[str, StagedFile]) -> dict[st
     for parameter, name in sorted((part.inputs or {}).items()):
         staged = inputs.get(name)
         if staged is None:
-            message = f"{pn} binds {parameter} to the input {name!r}, which the version's [build.inputs] doesn't stage"
+            message = (
+                f"{pn} binds {parameter} to the input {name!r}, which this job doesn't stage below its source "
+                "from the version's [build.inputs]"
+            )
             bound[parameter] = error(INPUT_UNBOUND, part_file(pn), message, subject=pn)
         else:
             bound[parameter] = KernelFileRef(path=str(staged.path), sha256=staged.sha256)
@@ -224,6 +245,7 @@ def _outputs(out_dir: Path, pn: str, manufacture: PartManufacture | None) -> dic
         "step": str(folder / "part.step"),
         "glb": str(folder / "part.glb"),
         "record": str(folder / "build.json"),
+        "features": str(folder / "features.json"),
     }
     if _different(manufacture):
         outputs["manufactureStep"] = str(folder / "manufacture.step")
@@ -268,8 +290,16 @@ def _stages(
         }
         if font is not None:
             value["font"] = font.model_dump(mode="json")
-        stages[kernel] = KernelBuildPartsInput.model_validate(value)
+        try:
+            stages[kernel] = KernelBuildPartsInput.model_validate(value)
+        except ValidationError as failure:
+            refused.extend(_stage_invalid(each.request.pn, kernel, failure) for each in kept)
     return stages, refused
+
+
+def _stage_invalid(pn: str, kernel: KernelName, failure: ValidationError) -> Finding:
+    message = f"{pn} can't be sent: its {kernel.value} stage passes the protocol's bounds: {failure.errors()[0]['msg']}"
+    return error(REQUEST_INVALID, part_file(pn), message, subject=pn)
 
 
 def _font_conflict(pn: str, font: KernelFileRef | None) -> Finding:
