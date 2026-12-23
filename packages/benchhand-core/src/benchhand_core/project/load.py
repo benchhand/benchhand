@@ -154,7 +154,7 @@ def judge[T: BaseModel](
     if isinstance(parsed, Finding):
         return Loaded(path, None, None, (parsed,), body)
     if depth_over(parsed, MAX_DEPTH) > MAX_DEPTH:
-        return Loaded(path, parsed, None, (_too_deep(path),), body)
+        return Loaded(path, parsed, None, (too_deep_finding(path),), body)
     breaks = _contract_violations(path, kind, parsed)
     if breaks:
         positions = key_positions(text)
@@ -173,7 +173,7 @@ def judge[T: BaseModel](
     return Loaded(path, parsed, model, (), body)
 
 
-def _too_deep(path: str) -> Finding:
+def too_deep_finding(path: str) -> Finding:
     """The one finding of a document nested past ``MAX_DEPTH``. It is judged no further and its keys aren't indexed
     for lines: the index of a deep header grows with the square of its depth, which the cap on size doesn't bound."""
     return error(

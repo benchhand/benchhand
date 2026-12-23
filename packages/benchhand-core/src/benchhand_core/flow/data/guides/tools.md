@@ -40,6 +40,10 @@ Use it to check that the profile is settled before a build, and when validation 
 
 Use it to read a file of the project by its path in the project folder: `spec.md`, `benchhand.toml`, `requirements.toml`, `assembly.toml`, `interfaces.toml`, `materials.toml`, a part's `parts/<PN>/part.toml` and `model.py`, and a decision under `decisions/`. Read before you write, so that you add to what is there and don't repeat it. To create a file the project doesn't have yet, such as a new part's `part.toml`, write it with your own editor: `record.edit` changes only a file that exists.
 
+## record.edit
+
+Use it to change a project file that exists and has a contract: `benchhand.toml`, `requirements.toml`, `assembly.toml`, `interfaces.toml`, `materials.toml`, `machines.toml`, `flow.toml` or a part's `parts/<PN>/part.toml`. Read the file with `record.read` first, and pass the `sha256` it returned as `start`, with the whole new text. Pass the `sha256` the edit returns as the next edit's `start`. When it gives `write.conflict`, someone saved the file after your read: read it again and make your change on what it holds now. Your own editor creates a new file, such as a new part's `part.toml`, since `record.edit` changes only a file that exists. Your editor also changes `spec.md` and a part's `model.py`, and `record.write_decision` writes a decision.
+
 ## record.validate
 
 Use it after you change the record, and before you ask for a gate, to find every error and fix it.

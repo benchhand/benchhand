@@ -98,6 +98,7 @@ __all__ = [
     "is_regular",
     "observe",
     "observe_at",
+    "observe_below",
     "path_outside",
     "plan_ids",
     "put_back_other",
@@ -195,9 +196,18 @@ def observe(path: Path, limit: int | None = None) -> Observed:
     return _observed(lambda: os.open(path, _READ), limit)
 
 
-def observe_at(folder_fd: int, name: str) -> Observed:
+def observe_at(folder_fd: int, name: str, limit: int | None = None) -> Observed:
     """:func:`observe` of ``name`` in the open folder ``folder_fd``."""
-    return _observed(lambda: os.open(name, _READ, dir_fd=folder_fd))
+    return _observed(lambda: os.open(name, _READ, dir_fd=folder_fd), limit)
+
+
+def observe_below(folder: Path, path: str, limit: int | None = None) -> Observed:
+    """:func:`observe` of the project path ``path`` below ``folder``, through its folder's descriptor, each folder
+    opened with no link followed: nothing when a folder above it is missing, and ``PathOutsideError`` when one is a
+    link or not a folder, so a read never follows a folder swapped for a link."""
+    parts = PurePosixPath(path).parts
+    with contained(folder, parts[:-1], path) as fd:
+        return Observed(None) if fd is None else observe_at(fd, parts[-1], limit)
 
 
 def _observed(opener: Callable[[], int], limit: int | None = None) -> Observed:
@@ -413,15 +423,17 @@ def remove_unfilled(slot: Slot, *, empty_folder: bool = False) -> None:
     sync_folder(slot.plan_dir)
 
 
-def put_back_other(slot: Slot) -> bool:
+def put_back_other(slot: Slot, *, create: bool = True) -> bool:
     """Put a displaced entry that isn't a regular file back at its path, never over anything there: a folder is
     moved back by the no-replace rename, which leaves its slot folder empty, and anything else is linked back, so its
     slot keeps a name. False when the path is taken, or a folder has no no-replace rename on this file system, and
-    the entry stays in its slot. ``PathOutsideError`` when a folder on the way is a link or not a folder."""
+    the entry stays in its slot; and without ``create``, a write's that only replaces a file that exists, when a
+    folder of the path is gone, which it doesn't make again. ``PathOutsideError`` when a folder on the way is a link
+    or not a folder."""
     parts = PurePosixPath(slot.record.path).parts
     with (
         contained(slot.folder, slot.parts, slot.record.path) as slot_fd,
-        contained(slot.folder, parts[:-1], slot.record.path, create=True) as target_fd,
+        contained(slot.folder, parts[:-1], slot.record.path, create=create) as target_fd,
     ):
         if slot_fd is None or target_fd is None:
             return False
@@ -606,28 +618,34 @@ def retained_goals(folder: Path, plan_id: str, layout: Layout = PROJECT, known: 
         return Goals([], [], [path_outside(layout.recovered)])
 
 
-def check(slot: Slot) -> SlotCheck | None:
+def check(slot: Slot, limit: int | None = None, *, create: bool = True) -> SlotCheck | None:
     """Step 3 of a plan: hash the displaced file and, when it differs from start, link it back to its path, which
-    never replaces a file there; then write the check record, synced. None, with no record written, when the slot
-    holds no regular file any more, which only a hand edit of ``recovered/`` makes. ``PathOutsideError`` when a
-    folder on the way to the path or to the slot is a link or not a folder, and nothing is linked."""
+    never replaces a file there; then write the check record, synced. With ``limit``, the write's bound, a file
+    past it is read no further: it differs from start, and the record names it ``oversize``. Without ``create``, a
+    write's that only replaces a file that exists, a folder of the path that is gone isn't made again, and the file
+    stays in its slot, ``put_back`` none. None, with no record written, when the slot holds no regular file any
+    more, which only a hand edit of ``recovered/`` makes.
+    ``PathOutsideError`` when a folder on the way to the path or to the slot is a link or not a folder, and nothing
+    is linked."""
     parts = PurePosixPath(slot.record.path).parts
     with contained(slot.folder, slot.parts, slot.record.path) as slot_fd:
-        held = Observed(None) if slot_fd is None else observe_at(slot_fd, parts[-1])
+        held = Observed(None) if slot_fd is None else observe_at(slot_fd, parts[-1], limit)
         if slot_fd is None or held.sha256 is None or held.sha256 == OTHER:
             return None
         equal = held.sha256 == slot.record.start
-        put_back = PutBack.none if equal else _link_back(slot, slot_fd, parts)
+        put_back = PutBack.none if equal else _link_back(slot, slot_fd, parts, create=create)
     checked = SlotCheck(format=CHECK_FORMAT, sha256=held.sha256, equals_start=equal, put_back=put_back)
     write_new(slot.check_path, canonical_json(checked.model_dump(mode="json")))
     fault_point("checked")
     return checked
 
 
-def _link_back(slot: Slot, slot_fd: int, parts: tuple[str, ...]) -> PutBack:
-    """Link the slot's file back to its path, making each missing folder above it, never over a file there."""
-    with contained(slot.folder, parts[:-1], slot.record.path, create=True) as target_fd:
-        assert target_fd is not None  # each missing folder was made
+def _link_back(slot: Slot, slot_fd: int, parts: tuple[str, ...], *, create: bool) -> PutBack:
+    """Link the slot's file back to its path, making each missing folder above it with ``create``, never over a
+    file there; ``none`` when a folder of the path is gone and ``create`` is off."""
+    with contained(slot.folder, parts[:-1], slot.record.path, create=create) as target_fd:
+        if target_fd is None:
+            return PutBack.none
         try:
             os.link(parts[-1], parts[-1], src_dir_fd=slot_fd, dst_dir_fd=target_fd, follow_symlinks=False)
         except FileExistsError:

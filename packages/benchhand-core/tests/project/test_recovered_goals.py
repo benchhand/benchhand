@@ -110,20 +110,17 @@ def test_a_goal_folder_holding_anything_but_its_one_file_is_skipped_by_list_and_
 
 def _killed_before_the_link(folder: Path, path: str, start: bytes) -> None:
     """A one-path write of NEW over ``start`` at ``path`` with no no-replace rename, in a forked child that stops
-    itself with SIGKILL as it links the kept goal to ``path``."""
+    itself with SIGKILL once the goal's kept name is made, as it is about to link it to ``path``."""
     site = site_at(folder)
     pid = os.fork()
     if pid == 0:
-        real = os.link
 
-        def link(source: object, target: object, *args: object, **kwargs: object) -> None:
-            if Path(str(target)) == folder / path:
+        def kill(point: str) -> None:
+            if point == "goal.retired":
                 os.kill(os.getpid(), signal.SIGKILL)
-            real(source, target, *args, **kwargs)  # type: ignore[arg-type]
 
         try:
-            os.link = link  # type: ignore[assignment]
-            with hold_store_lock(site.store.common_dir, site.project_id):
+            with fault_hook(kill), hold_store_lock(site.store.common_dir, site.project_id):
                 write_one_path(folder, OnePathWrite(path, sha256_of(start), NEW))
         finally:
             os._exit(1)
@@ -134,22 +131,23 @@ def _killed_before_the_link(folder: Path, path: str, start: bytes) -> None:
 def test_a_goal_a_kill_stopped_before_its_link_is_staged_and_one_its_path_holds_is_installed(
     linked: tuple[Path, str],
 ) -> None:
+    """The open can't tell whether the killed link happened, so it leaves the path empty: each goal of it stays
+    staged, and the one whose path holds it, B's, installed."""
     folder, _ = linked
     _killed_before_the_link(folder, A, (folder / A).read_bytes())
 
     pending = _listed(folder).slots.goals_kept
-    assert isinstance(open_project(folder), Opened)  # the open rolls the killed write back
+    opened = open_project(folder)
     reopened = _listed(folder).slots.goals_kept
 
-    # While the write is pending its path is empty, so the first plan's goal of it isn't there either.
-    assert sorted((goal.path, goal.state.value) for goal in pending) == sorted(
-        [(A, "staged"), (A, "staged"), (B, "installed")]
-    )
-    assert sorted((goal.path, goal.state.value) for goal in reopened) == sorted(
-        [(A, "installed"), (A, "staged"), (B, "installed")]
-    )
-    (staged,) = [goal for goal in reopened if goal.state.value == "staged"]
-    assert ((folder / staged.file).read_bytes(), staged.size) == (NEW, len(NEW))
+    assert isinstance(opened, Opened)
+    assert [finding.code for finding in opened.findings if finding.path == A] == ["write.not_restored"]
+    assert not (folder / A).exists()
+    # While the path is empty, the first plan's goal of it isn't there either.
+    states = sorted([(A, "staged"), (A, "staged"), (B, "installed")])
+    assert sorted((goal.path, goal.state.value) for goal in pending) == states
+    assert sorted((goal.path, goal.state.value) for goal in reopened) == states
+    assert NEW in {(folder / goal.file).read_bytes() for goal in reopened if goal.path == A}
 
 
 def test_a_legacy_goal_takes_its_path_from_its_plan_s_slot_records_and_is_unknown_without_them(

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/record.edit.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/record/edit.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand record.edit arguments, provisional",
+  "description": "Provisional: the arguments of record.edit (design-v8.7 §5, One-path writes; bead bhn-gp6tx.17). The root carries the recordEditTool descriptor, and the payload is RecordEditPayload. That the path names a project file with a contract, other than a decision, and that the file exists and holds the bytes start names, are tool rules: a call that breaks one is an error, and nothing is written",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "path",
+    "start",
+    "text"
+  ],
+  "properties": {
+    "path": {
+      "description": "The file to edit, such as parts/LMP-0001/part.toml",
+      "type": "string",
+      "maxLength": 4096,
+      "pattern": "^([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$"
+    },
+    "start": {
+      "description": "The sha256 of the bytes the edit starts from, as record.read returned it",
+      "$ref": "#/$defs/record.common.sha256"
+    },
+    "text": {
+      "description": "The file's new text, in full: at most 4 MiB as UTF-8, a project file's bound",
+      "type": "string",
+      "maxLength": 4194304
+    }
+  },
+  "examples": [
+    {
+      "path": "requirements.toml",
+      "start": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "text": "[REQ-001]\ntext = \"The lamp stands on a desk.\"\npriority = \"must\"\n"
+    }
+  ],
+  "$defs": {
+    "record.common.sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

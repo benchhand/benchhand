@@ -6,7 +6,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated, Literal
 from benchhand_contracts.base import ContractModel
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, StringConstraints
 
 
 class PutBack(Enum):
@@ -17,7 +17,7 @@ class PutBack(Enum):
 
 class SlotCheck(ContractModel):
     """
-    Provisional: what the check of a displaced file found. sha256 is the hash of the file in the slot when it was checked; equals_start is whether it equals the start its slot record names; put_back is linked when the file was linked back to its path and the path and the slot name one file, path_taken when the path already held another file, and none when nothing was put back. A slot with a record but no check record is settled by the next replay before its path is classified [FI-2]. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §5, Write plans)
+    Provisional: what the check of a displaced file found. sha256 is the hash of the file in the slot when it was checked, or oversize for a file past the bound of the write that checked it, which was read no further; equals_start is whether it equals the start its slot record names; put_back is linked when the file was linked back to its path and the path and the slot name one file, path_taken when the path already held another file, and none when nothing was put back. A slot with a record but no check record is settled by the next replay before its path is classified [FI-2]. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §5, Write plans)
     """
 
     model_config = ConfigDict(
@@ -26,9 +26,6 @@ class SlotCheck(ContractModel):
         populate_by_name=True,
     )
     format: Literal["benchhand.slot-check/1"]
-    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
-    """
-    The sha256 of a file's bytes, in lowercase hex
-    """
+    sha256: Literal["oversize"] | Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
     equals_start: bool
     put_back: PutBack

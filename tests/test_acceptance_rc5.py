@@ -25,6 +25,7 @@ tests/test_gate_m1.py.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -89,7 +90,12 @@ def test_the_installed_server_lists_the_tools_and_opens_a_copy_of_lamp_fdm(tmp_p
     assert (project / ".git").is_dir()
     assert guide["payload"]["stage"] == "ground"
     assert [action["tool"] for action in guide["next_actions"]] == ["env.doctor"]
-    assert part["payload"] == {"path": PART, "text": (project / PART).read_text(encoding="utf-8")}
+    data = (project / PART).read_bytes()
+    assert part["payload"] == {
+        "path": PART,
+        "text": data.decode("utf-8"),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
     assert doctor["status"] == "ok"
     assert doctor["payload"]["benchhand_version"] != ""
     assert [finding["code"] for finding in old_layout["findings"]] == ["chain.dispatch.unknown_tool"]

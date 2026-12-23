@@ -994,9 +994,37 @@
     },
     {
       "descriptor": {
+        "name": "record.edit",
+        "title": "Edit a record file",
+        "description": "Replaces the text of one project file that exists, named by its path relative to the project folder, such as benchhand.toml, requirements.toml or parts/LMP-0001/part.toml. start is the sha256 that record.read returned with the text the edit starts from. The new text is checked against the file's contract first, with the rest of the assembly for an assembly file and with the files its [build.inputs] name for benchhand.toml, and an edit that leaves the file invalid, or a value no saved version can hold, is refused with the findings and writes nothing. Takes the project lock, refuses while a restore or another multi-file write is interrupted, and writes through the one-path write: when the file no longer holds the bytes start names, as after an editor's save, the call gives write.conflict and those bytes stay where they are; the bytes the edit replaces are kept under .benchhand/recovered/. A retry whose text is already there succeeds. It edits only a file that exists: create a new file with your own editor. A decision goes through record.write_decision, and a file with no contract, such as spec.md or a part's model.py, through your own editor. An edit of benchhand.toml can't change its [project] id.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/record/edit.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/record/edit.schema.json#/$defs/RecordEditPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "record.edit.input.schema.json",
+      "output_schema": "record.edit.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "record.read",
         "title": "Read a record file",
-        "description": "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written and doesn't check it against its contract. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
+        "description": "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written, with the sha256 of its bytes, which record.edit takes as start, and doesn't check it against its contract. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1011,11 +1039,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/record/read.schema.json",
-        "version": "0.3.0"
+        "version": "0.4.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
-        "version": "0.3.0"
+        "version": "0.4.0"
       },
       "input_schema": "record.read.input.schema.json",
       "output_schema": "record.read.output.schema.json"

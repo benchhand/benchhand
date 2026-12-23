@@ -704,6 +704,19 @@ tools:
     note: The tool behind the record resources, which Claude Desktop
       and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014
       clarify Q5), typed record operations spec (bhn-32ac).
+  - name: record.edit
+    capability: record-store
+    access: write
+    input: record/edit.schema.json
+    output: record/edit.schema.json#/$defs/RecordEditPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/record/edit.tsp#recordEditTool
+    note: Replaces the text of one project file that exists through the one-path write under the project lock, after the new text passes the file's contract; an editor's save since the read is write.conflict, and the agent's own editor creates a new file (design-v8.7 §5, C-29).
   - name: record.validate
     capability: record-validate
     access: read

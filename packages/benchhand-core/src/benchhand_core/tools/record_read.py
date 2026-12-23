@@ -22,7 +22,8 @@ same cap (``TOML_CAP_BYTES``), so its refusals are the loaders' and name the pat
 Text that isn't UTF-8 is ``record.unreadable`` too, since a file the agent reads need not be TOML. Each is an
 ``error`` with its finding and no payload, and a call with no project is one too.
 
-The text is returned as written, an empty file as the empty text: the body doesn't parse it or check it against its
+The text is returned as written, an empty file as the empty text, with the sha256 of its bytes, which ``record.edit``
+takes as the start of an edit: the body doesn't parse it or check it against its
 contract, so the agent can read a file it is about to repair. It holds no lock and changes nothing. It reads only a
 file that exists: the agent's own editor creates a new one (C-29). The file read is reported through the call's
 ``ToolReport`` by the path it resolves to, with the digest of the bytes returned, so the stamp names them (spec
@@ -150,7 +151,9 @@ def record_read_body() -> ToolBody:
         if isinstance(text, Finding):
             return _error([text])
         _report(call, top, file, text)
-        payload = RecordReadPayload(path=path, text=text)
+        payload = RecordReadPayload(
+            path=path, text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest()
+        )
         return build(ResultParts(status=EnvelopeStatus.ok, payload=payload.model_dump(mode="json")))
 
     return body
