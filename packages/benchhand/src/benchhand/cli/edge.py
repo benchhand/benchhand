@@ -55,6 +55,7 @@ from benchhand_core.config.load import (
     LoadedConfig,
     load_config,
 )
+from benchhand_core.freecad.workspace import checkout_builtins
 from benchhand_core.middleware import (
     CallContext,
     CallState,
@@ -78,7 +79,7 @@ from benchhand_core.middleware.parse import ArgumentBounds
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import InputRoots, ProviderHost, builtin, discovery
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
-from benchhand_core.providers.environments.store import CacheDirRefused, cache_root
+from benchhand_core.providers.environments.store import CacheDirRefused, cache_root, wheelhouse_root
 from benchhand_core.record.finding import error as finding_error
 from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
@@ -190,6 +191,12 @@ class Host:
     builtin_dir: Path = field(default_factory=lambda: Path(builtin.__file__).parent)
     """The built-in providers' folder, ``benchhand_core.providers.builtin``: discovery's built-in folder, and a folder
     of the ``package`` root, so a built-in manifest is named under ``package`` (spec 010, FR-066)."""
+    checkout_manifests: tuple[Path, ...] = field(default_factory=checkout_builtins)
+    """The manifests discovery reads as built-in besides those of ``builtin_dir``: from a source checkout, the
+    canonical manifests of the ``uv`` providers ``CHECKOUT_PROVIDERS`` names (``checkout_builtins``). The folder that
+    holds their folders, the checkout's ``providers/``, is a folder of the ``package`` root too, so a manifest or lock
+    of one is named by a path that starts with its folder's name, which no two of them share. Empty for an installed
+    release."""
     profiles_dir: Path = field(default_factory=lambda: Path(str(PACKAGED_PROFILES)))
     """The packaged CEL profiles, ``benchhand_contracts/cel``, which ``rules.compile`` reports: a folder of the
     ``package`` root (spec 002, FR-046)."""
@@ -207,7 +214,7 @@ class Host:
         """This process's host: the working directory, the platform's folders, the shipped flags file, the process
         environment, the server environment's site-packages, where discovery looks for an installed provider's
         package (``purelib`` and, when it differs, ``platlib``), the built-in providers' and the CEL profiles'
-        folders, and the ``uv`` on ``PATH``, made absolute."""
+        folders, a source checkout's other built-in manifests, and the ``uv`` on ``PATH``, made absolute."""
         return cls(
             cwd=Path.cwd(),
             user_config_dir=user_config_path(APP_NAME),
@@ -217,6 +224,7 @@ class Host:
             environ=os.environ,
             provider_dirs=discovery.provider_roots(),
             builtin_dir=Path(builtin.__file__).parent,
+            checkout_manifests=checkout_builtins(),
             profiles_dir=Path(str(PACKAGED_PROFILES)),
             uv=_absolute(shutil.which("uv", path=os.environ.get("PATH"))),
         )
@@ -550,7 +558,15 @@ def build_edge(
     loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
     limits = resolve_limits(loaded.layers, cli_limits)
     package_roots = tuple(
-        dict.fromkeys(_resolved(each) for each in (host.package_dir, host.builtin_dir, host.profiles_dir))
+        dict.fromkeys(
+            _resolved(each)
+            for each in (
+                host.package_dir,
+                host.builtin_dir,
+                *(manifest.parent.parent for manifest in host.checkout_manifests),
+                host.profiles_dir,
+            )
+        )
     )
     roots = InputRoots(project=project, user_config=user_config_root, package=package_roots)
     providers = _provider_host(loaded, roots, host, limits)
@@ -601,7 +617,8 @@ def _provider_host(
     roots of the call's context, or None outside a project: a provider runs in the project folder (FR-052), so a run
     with none mounts no provider subcommand. Discovery searches the host's site-packages folders for an installed
     provider's package, and the host gives the package folders it verified as the ``provider`` root; it reads the
-    built-in providers from the host's built-in folder, a folder of the ``package`` root. The host's
+    built-in providers from the host's built-in folder, a folder of the ``package`` root, and a source checkout's
+    other built-in manifests (``Host.checkout_manifests``). The host's
     environment builder (``_builder``) builds a ``uv`` provider's environment. Discovery runs when the host is first
     asked, and starts nothing (FR-074)."""
     if roots.project is None:
@@ -610,6 +627,7 @@ def _provider_host(
         loaded,
         project_root=roots.project,
         builtin_root=_resolved(host.builtin_dir),
+        builtin_manifests=host.checkout_manifests,
         roots=[_resolved(each) for each in host.provider_dirs],
         builder=_builder(host, limits),
         input_roots=roots,
@@ -619,7 +637,9 @@ def _provider_host(
 def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
     """The environment builder of the run's provider host: the host's ``uv``, the user cache folder of
     ``BENCHHAND_CACHE_DIR`` or the platform's with its links resolved, which the tool body checks before any build,
-    and the limits the run resolved. None when the host has no ``uv``, or when ``BENCHHAND_CACHE_DIR`` can't name the
+    the limits the run resolved, and ``BENCHHAND_WHEELHOUSE`` relative to the working directory, with its links
+    resolved: the folder of a release candidate's wheels, which a locked build installs benchhand's own pins from
+    (docs/release/candidates.md). None when the host has no ``uv``, or when ``BENCHHAND_CACHE_DIR`` can't name the
     cache: no ``uv`` provider is started then, and the tool body refuses the call with the cache's own finding first
     (spec 010, FR-030, FR-075; A-3)."""
     if host.uv is None:
@@ -632,9 +652,11 @@ def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
     def value(name: str) -> int:
         return limits.values[name].value
 
+    wheelhouse = wheelhouse_root(host.environ)
     return EnvironmentBuilder(
         host.uv,
         cache,
+        wheelhouse=None if wheelhouse is None else _resolved(host.cwd / wheelhouse),
         build_timeout_s=value("providers.build_timeout_s"),
         lock_wait_s=value("providers.build_lock_wait_s"),
         download_timeout_s=value("providers.download_timeout_s"),

@@ -31,6 +31,9 @@ from benchhand_core.record.migrate import MigrationStatus, migrate
 from platformdirs import user_config_path
 from provider_world import manifest_text
 
+CHECKOUT_PROVIDERS_FOLDER = Path(__file__).resolve().parents[3] / "providers"
+"""This checkout's ``providers/``, whose solver-calculix and topopt-scikit manifests the edge reads as built-in."""
+
 MakeEdge = Callable[..., Edge]
 
 TEMPLATE_HW = Path(__file__).resolve().parents[3] / "reference/skills/cad-record/assets/project-template/hw"
@@ -350,7 +353,8 @@ def test_doctor_stamp_inputs(
     (user_config_dir / CONFIG_FILE).write_bytes(user)
     project = _project(tmp_path / "project", FEA_OFF_PROFILE)
     product = (project / "design" / "product.yaml").read_bytes()
-    # the built-in providers ship with the package, so their manifests are provider check's input as well
+    # the built-in providers ship with the package, so their manifests are provider check's input as well, and so are
+    # the ones this checkout's providers/ holds, which a checkout reads as built-in (checkout_builtins)
     shipped = (Path(builtin_providers.__file__).parent / "freecad" / "benchhand-provider.toml").read_bytes()
     shipped_sheet = (
         Path(builtin_providers.__file__).parent / "sheet-flatmat" / "benchhand-provider.toml"
@@ -375,6 +379,14 @@ def test_doctor_stamp_inputs(
             "path": "providers/builtin/sheet-flatmat/benchhand-provider.toml",
             "sha256": _sha(shipped_sheet),
         },
+        *(
+            {
+                "root": "package",
+                "path": f"{name}/benchhand-provider.toml",
+                "sha256": _sha((CHECKOUT_PROVIDERS_FOLDER / name / "benchhand-provider.toml").read_bytes()),
+            }
+            for name in ("solver-calculix", "topopt-scikit")
+        ),
         {
             "root": "provider",
             "path": "installed/benchhand-provider.toml",

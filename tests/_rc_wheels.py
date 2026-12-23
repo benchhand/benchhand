@@ -8,6 +8,8 @@ wheel, and the subprocess helpers that drive it from outside this checkout.
 With BENCHHAND_RC_DIST set to a directory of release wheels, `install_wheels` installs those: the candidate workflow
 runs the acceptance tests against the wheels it is about to publish. Without it the wheels are built from this
 checkout. Either way every workspace wheel is installed by path, so no package of that name can come from an index.
+A release's ``benchhand-flatmat`` wheel, the sheet-flatmat provider, isn't a workspace wheel and isn't installed: the
+host builds that provider's own environment from its lock, so flatmat and OCP stay out of the host's.
 """
 
 from __future__ import annotations
@@ -75,13 +77,18 @@ def install_wheels(root: Path) -> Path:
     dist = Path(given) if given else root / "dist"
     if not given:
         ok(root, UV, "build", "--all-packages", "--wheel", "--quiet", "--out-dir", dist, ROOT)
-    # A provider built from a folder of its own (release_gate.pypi, kind own) runs in an environment the host builds
-    # for it, so it stays out of this one, as the smoke install leaves it out.
-    own = {source.project.replace("-", "_") for source in inventory(ROOT) if source.kind == OWN}
-    wheels = sorted(wheel for wheel in dist.glob("*.whl") if wheel.name.split("-")[0] not in own)
+    wheels = host_wheels(dist)
     missing = workspace_distributions() - {wheel.name.split("-")[0] for wheel in wheels}
     assert not missing, f"{dist} has no wheel for workspace distribution(s) {sorted(missing)}"
     venv = root / "venv"
     ok(root, UV, "venv", "--quiet", "--python", sys.executable, venv)
     ok(root, UV, "pip", "install", "--quiet", "--python", venv / "bin" / "python", *wheels)
     return venv
+
+
+def host_wheels(dist: Path) -> list[Path]:
+    """The wheels of ``dist`` the host installs. A provider built from a folder of its own (release_gate.pypi, kind
+    own), benchhand-flatmat among them, runs in an environment the host builds for it, so it stays out of the host's,
+    as the smoke install leaves it out."""
+    own = {source.project.replace("-", "_") for source in inventory(ROOT) if source.kind == OWN}
+    return sorted(wheel for wheel in dist.glob("*.whl") if wheel.name.split("-")[0] not in own)

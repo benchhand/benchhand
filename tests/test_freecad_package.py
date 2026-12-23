@@ -104,7 +104,7 @@ def test_the_root_workspace_lists_providers_freecad_and_leaves_the_own_project_p
     assert package["source"] == {"editable": "providers/freecad"}
     assert package["dependencies"] == [{"name": "benchhand-provider"}]
     assert (REPO / "providers" / "sheet-flatmat" / "pyproject.toml").is_file()
-    assert all(entry["name"] != "benchhand-sheet-flatmat" for entry in locked["package"])  # type: ignore[union-attr]
+    assert all(entry["name"] != "benchhand-flatmat" for entry in locked["package"])  # type: ignore[union-attr]
     assert (REPO / "providers" / "topopt-scikit" / "pyproject.toml").is_file()
     assert all(entry["name"] != "benchhand-topopt-scikit" for entry in locked["package"])  # type: ignore[union-attr]
 

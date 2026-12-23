@@ -284,7 +284,11 @@ def send_hook(
     verified against; with `reply_headroom`, the host adds the send budget as it sends (`Connection.call`), which
     names no artifact."""
     sent = replace(request, params=snapshot_params(request.params))
-    refusal = unfold.input_refusal(sent) or density.input_refusal(sent)
+    refusal = (
+        unfold.input_refusal(sent)
+        or unfold.outdated_refusal(sent, connection.negotiated.features)
+        or density.input_refusal(sent)
+    )
     if refusal is not None:
         raise refusal
     return connection.call(

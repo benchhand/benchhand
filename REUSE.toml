@@ -121,6 +121,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
+# The sheet-flatmat provider's STEP fixtures (providers/sheet-flatmat/tests/fixtures/): sheet-bracket's BRK-0001 as
+# CadQuery builds it from its model.py, which the provider unfolds from installed wheels. A STEP takes no header.
+[[annotations]]
+path = "providers/sheet-flatmat/tests/fixtures/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "MPL-2.0"
+
 # The showcase assets: images, a GIF and drawing PDFs copied from a design's record for the docs site
 # (site/src/content/docs/showcases/). They cannot carry a comment. Add each showcase's folder here with its licence.
 [[annotations]]

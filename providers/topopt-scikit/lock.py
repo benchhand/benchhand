@@ -11,7 +11,7 @@ with a pin of each at its own version and the empty file's sha256, the unpublish
 provider's lock too. No wheel has that sha256, so these placeholders block installing the lock as written: until a
 release stamps the wheels' own sha256s, no installer can install it. Only from a source checkout does the host
 install it, since it replaces each placeholder with a wheel built from the workspace member and that wheel's sha256
-(``benchhand_core.freecad.workspace``).
+(``benchhand_core.freecad.workspace``, for the distributions its ``CHECKOUT_PROVIDERS`` entry lists).
 
 ``uv run --project providers/topopt-scikit python providers/topopt-scikit/lock.py`` writes both. A test checks that
 both are current, and one starts the provider from the lock through the host (``host_tests/``).

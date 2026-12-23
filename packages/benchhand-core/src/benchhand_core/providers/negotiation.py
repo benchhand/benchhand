@@ -30,9 +30,14 @@ from benchhand_core.providers.diagnostics import (
 
 HOST_NAME = "benchhand"
 MIN_PROTOCOL_VERSION = 1
-HOST_FEATURES: tuple[str, ...] = ("project-root", "progress", "cancel", "artifacts")
+HOST_FEATURES: tuple[str, ...] = ("project-root", "progress", "cancel", "artifacts", "rich-unfold")
 """The features the connection implements (protocol section 3). `artifacts` is honoured by `calls.outcome_of`, which
-copies and verifies every listed file and refuses one under `outDir` that isn't listed (`artifacts.py`)."""
+copies and verifies every listed file and refuses one under `outDir` that isn't listed (`artifacts.py`).
+`rich-unfold` says the host may send `cad-app/unfold` the K table, DIN 6935 and the check block, and reads the
+output's bend ids, check and readback (`unfold.py`)."""
+RICH_UNFOLD = "rich-unfold"
+"""The feature a provider lists, required or optional, when its `cad-app/unfold` takes the richer input: a provider
+that doesn't list it gets only scalar-K calls (design-v8.7 §6 Sheet metal, C-24)."""
 MAX_IN_FLIGHT_CAP = 16  # protocol section 8
 
 
@@ -47,6 +52,8 @@ class Negotiated:
     hooks: frozenset[tuple[str, str]]
     max_message_bytes: int
     max_in_flight: int
+    features: frozenset[str] = frozenset()
+    """The features both sides use: those the host offered that the provider listed, required or optional."""
 
 
 def initialize_params(
@@ -165,4 +172,9 @@ def accept_reply(manifest: ProviderManifest, reply: dict[str, Any], proposed_byt
         hooks=_declared(reply),
         max_message_bytes=message_bytes,
         max_in_flight=min(limits.get("maxInFlight", 1), MAX_IN_FLIGHT_CAP),
+        features=frozenset(
+            name
+            for name in (*reply["features"]["required"], *reply["features"]["optional"])
+            if name in HOST_FEATURES
+        ),
     )

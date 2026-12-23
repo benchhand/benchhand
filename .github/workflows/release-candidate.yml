@@ -177,9 +177,12 @@ jobs:
         with:
           enable-cache: false
       # The stamp changes this checkout only; no commit carries a release version. release.yml's build job is this
-      # one, step for step. check-dist checks the workspace packages. Then each PyPI project that is a uv project of
-      # its own (pypi-inventory, kind `own`: a provider outside the workspace) is built from its folder at its own
-      # version, and check-pypi refuses a file of a project with no benchhand PyPI project before any release.
+      # one, step for step. Each PyPI project that is a uv project of its own (pypi-inventory, kind `own`: a provider
+      # outside the workspace, such as benchhand-flatmat) is built from its folder at its own version; the stamp
+      # pinned benchhand-flatmat's wheel, and the two it needs, in the sheet-flatmat built-in lock (design-v8.7 §6,
+      # C-15). check-dist then checks the workspace packages at the release version, each own project at its own
+      # and the sheet-flatmat lock against the built wheels, and check-pypi refuses a file of a project with no
+      # benchhand PyPI project before any release.
       - name: Stamp ${{ needs.validate.outputs.version }} and build every wheel and sdist
         env:
           VERSION: ${{ needs.validate.outputs.version }}
@@ -188,13 +191,12 @@ jobs:
           set -euo pipefail
           python3 -m release_gate stamp "${VERSION}"
           uv build --all-packages --out-dir dist
-          rm -f dist/.gitignore
-          python3 -m release_gate check-dist dist "${VERSION}"
           own="$(python3 -m release_gate pypi-inventory | awk '$2 == "own" { print $3 }')"
           while read -r folder; do
             if [ -n "${folder}" ]; then uv build "${folder}" --out-dir dist; fi
           done <<< "${own}"
           rm -f dist/.gitignore
+          python3 -m release_gate check-dist dist "${VERSION}"
           python3 -m release_gate check-pypi dist "${VERSION}"
       # The ci job has checked that the committed schemas are the generated ones (contracts-check), so they are
       # packed from this checkout of the same commit. The archive lays them out as the site serves them, under

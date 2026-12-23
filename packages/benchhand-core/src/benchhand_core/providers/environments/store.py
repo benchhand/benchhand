@@ -38,6 +38,8 @@ from benchhand_core.storage.state import user_folders
 
 CACHE_DIR_VARIABLE = "BENCHHAND_CACHE_DIR"
 PREBUILT_VARIABLE = "BENCHHAND_PREBUILT_ENVS"
+WHEELHOUSE_VARIABLE = "BENCHHAND_WHEELHOUSE"
+"""The folder of a release candidate's downloaded wheels, which a locked build may install a pinned wheel from."""
 MARKER_FILE = "benchhand-environment.json"
 """The marker, the last file a build writes: it records the complete key of the folder that holds it."""
 FILES_FOLDER = "files"
@@ -98,6 +100,13 @@ def environments_folder(cache: Path) -> Path:
 def prebuilt_root(environ: Mapping[str, str] | None = None) -> Path | None:
     """The folder of prebuilt environments, ``BENCHHAND_PREBUILT_ENVS``, or None when it is unset or empty."""
     value = _value(environ, PREBUILT_VARIABLE)
+    return Path(value) if value else None
+
+
+def wheelhouse_root(environ: Mapping[str, str] | None = None) -> Path | None:
+    """The folder of wheels a locked build may take its pinned wheels from, ``BENCHHAND_WHEELHOUSE``, or None when it
+    is unset or empty (docs/release/candidates.md, Install a candidate)."""
+    value = _value(environ, WHEELHOUSE_VARIABLE)
     return Path(value) if value else None
 
 

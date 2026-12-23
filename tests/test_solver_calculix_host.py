@@ -5,33 +5,30 @@
 """The solver-calculix provider, started by the real provider host from its shipped manifest (bead bhn-ni4ib.30).
 
 The provider's own suite starts the already-installed provider under the conformance kit, so it never reads the
-manifest's lock. Here the host does what it does for a user: it reads ``providers/solver-calculix/benchhand-provider.toml``
-and its lock as shipped, builds the environment with the real ``uv`` (the provider and benchhand's two packages it needs
-from wheels built from this checkout, the rest from the lock's hashed pins), starts ``python -m benchhand_solver_calculix``
-from it and calls its ``probe`` entry. Stand-in ``gmsh`` and ``ccx`` programs on PATH are the only fakes, except in the last test, which has none: it runs
-the real tools of a real FreeCAD install.
+manifest's lock. Here a user runs ``benchhand solver-calculix probe`` in a project of theirs, with this checkout's
+``benchhand``: the CLI's edge (``Host.current()``, given no built-in folder) finds
+``providers/solver-calculix/benchhand-provider.toml`` built-in, at the path its ``CHECKOUT_PROVIDERS`` entry names
+(``checkout_builtins``), reads it and its lock as shipped, builds the environment with the real ``uv`` (the provider
+and benchhand's two packages it needs from wheels built from this checkout, the rest from the lock's hashed pins),
+starts ``python -m benchhand_solver_calculix`` from it and calls its ``probe`` entry. Stand-in ``gmsh`` and ``ccx``
+programs on PATH are the only fakes, except in the last test, which has none: it runs the real tools of a real
+FreeCAD install.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import stat
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
-from benchhand_core.config import ConfigPaths, load_config
+from benchhand.cli import main
 from benchhand_core.env.solvers import pinned_installs
 from benchhand_core.freecad.host import Host
-from benchhand_core.middleware.step import CallContext, Surface, ToolReport
-from benchhand_core.providers import InputRoots, ProviderHost
-from benchhand_core.providers.environments.builder import EnvironmentBuilder
-from benchhand_core.providers.environments.warmer import EnvironmentWarmer
-
-REPO = Path(__file__).resolve().parents[1]
-PROVIDERS = REPO / "providers"
-WAIT_SECONDS = 600
 
 
 def _stand_in(folder: Path, name: str, output: str) -> None:
@@ -40,82 +37,60 @@ def _stand_in(folder: Path, name: str, output: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
-def _host(tmp_path: Path) -> ProviderHost:
-    uv = shutil.which("uv")
-    assert uv is not None, "the host test needs uv on PATH"
-    project = tmp_path / "project"
-    project.mkdir()
-    loaded = load_config(
-        ConfigPaths(user_file=tmp_path / "user.toml", project_file=project / "benchhand.toml", home=tmp_path)
-    )
-    builder = EnvironmentBuilder(uv, tmp_path / "cache")
-    return ProviderHost(
-        loaded,
-        project_root=project,
-        builtin_root=PROVIDERS,
-        roots=[],
-        builder=builder,
-        warmer=EnvironmentWarmer(builder, lambda _provider: None),
-        input_roots=InputRoots(project=project, user_config=tmp_path, package=(PROVIDERS,)),
-    )
+def _user(root: Path, monkeypatch: pytest.MonkeyPatch, freecad: Path) -> Path:
+    """A project of the user's, the working folder, with their folders and the environment cache in ``root``, all
+    fresh, and ``freecad`` as the folder of the FreeCAD installs. The user's file is left as it is, so nothing lists
+    the manifest."""
+    project = root / "project"
+    (project / "design").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(root / "home"))
+    for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"):
+        monkeypatch.setenv(name, str(root / "home" / name.lower()))
+    monkeypatch.setenv("BENCHHAND_CACHE_DIR", str(root / "cache"))
+    monkeypatch.setenv("BENCHHAND_FREECAD_ROOT", str(freecad))
+    for name in ("BENCHHAND_STATE_DIR", "BENCHHAND_WHEELHOUSE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(project)
+    return project
 
 
-def _report(host: ProviderHost) -> ToolReport:
-    roots = host.input_roots
-    context = CallContext(
-        project_root=roots.project,
-        session_id="session",
-        call_id="call",
-        benchhand_version="0.0.0",
-        surface=Surface.cli,
-        user_config_root=roots.user_config,
-        package_roots=roots.package,
-        provider_roots=roots.provider,
-    )
-    return ToolReport(context)
-
-
-def _probe(tmp_path: Path) -> dict[str, object]:
-    """``probe`` of the provider, started by the real host from its shipped manifest and lock: its coverage reason and
-    its ``output``."""
-    host = _host(tmp_path)
-    out_dir = tmp_path / "out"
-    out_dir.mkdir()
+def _probe(capsys: pytest.CaptureFixture[str]) -> Any:
+    """The JSON envelope of ``benchhand solver-calculix probe``, run through the CLI as the user runs it."""
+    assert shutil.which("uv") is not None, "the host test needs uv on PATH"
+    code = 0
     try:
-        report = _report(host)
-        opened = host.open_inputs(report, ["solver-calculix"])
-        lease = host.lease("solver-calculix", report=report, inputs=opened)
-        assert lease.failure is None, lease.failure
-        params = {
-            "projectRoot": str(host.project_root),
-            "outDir": str(out_dir),
-            "input": {"command": "probe", "args": []},
-        }
-        outcome = lease.call("cli/run", params).result(WAIT_SECONDS)
-    finally:
-        host.close()
-    assert outcome.failure is None, outcome.failure
-    assert outcome.coverage == "unknown"
-    assert outcome.result is not None
-    return {"reason": outcome.reason or "", "output": outcome.result["output"]}
+        main(["solver-calculix", "probe", "--json"])
+    except SystemExit as leave:
+        code = leave.code if isinstance(leave.code, int) else 1
+    envelope = json.loads(capsys.readouterr().out)
+    # A probe's coverage is unknown, so the run exits 1 (exit_codes.py): what matters is that it got that far.
+    assert (code, envelope["status"], envelope["verdict"]) == (1, "ok", "unknown"), envelope["findings"]
+    assert envelope["payload"]["coverage"]["reason"].startswith("fea.solver_unverified")
+    inputs = {(each.get("root"), each["path"]) for each in envelope["provenance"]["inputs"]}
+    assert {
+        ("package", "solver-calculix/benchhand-provider.toml"),
+        ("package", "solver-calculix/locks/requirements.txt"),
+    } <= inputs
+    return envelope
 
 
-def test_the_host_starts_the_provider_from_its_shipped_manifest_and_lock_and_probe_answers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_the_checkout_cli_starts_the_provider_from_its_shipped_manifest_and_lock_and_probe_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     tools = tmp_path / "tools"
     tools.mkdir()
     _stand_in(tools, "gmsh", "5.0.0\n")
     _stand_in(tools, "ccx", "\n  This is Version 2.24\n")
     monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("BENCHHAND_FREECAD_ROOT", str(tmp_path / "freecad"))
-    probed = _probe(tmp_path)
-    assert str(probed["reason"]).startswith("fea.solver_unverified")
-    tools_seen = probed["output"]["tools"]  # type: ignore[index]
+    _user(tmp_path, monkeypatch, tmp_path / "freecad")
+    envelope = _probe(capsys)
+    tools_seen = envelope["payload"]["output"]["tools"]
     assert {name: tool["reportedVersion"] for name, tool in tools_seen.items()} == {
         "gmsh": "5.0.0",
         "ccx": "2.24",
     }
+    kept = {path.name.split("-")[0] for path in (tmp_path / "cache" / "workspace-wheels").rglob("*.whl")}
+    assert kept == {"benchhand_contracts", "benchhand_provider", "benchhand_solver_calculix"}
 
 
 @pytest.mark.wheel
@@ -123,17 +98,16 @@ def test_the_host_starts_the_provider_from_its_shipped_manifest_and_lock_and_pro
     not pinned_installs(Host.current())[0],
     reason="needs a managed FreeCAD install, which has gmsh and ccx",
 )
-def test_the_host_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_of_the_managed_freecad(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_the_checkout_cli_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_of_the_managed_freecad(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """FreeCAD 1.1.4's own gmsh 4.15.0 and ccx 2.23: whatever PATH holds, the provider takes them first, from beside
     the install's ``freecadcmd``, with no library path set, since each finds the bundle's libraries through its
     RPATH. ``freecad-qualification.yml`` runs it on each platform, after it installs FreeCAD to the managed folder
     (the ``wheel`` mark keeps it out of the pull request)."""
-    managed = Host.current().managed_root
-    monkeypatch.setenv("BENCHHAND_FREECAD_ROOT", str(managed))
-    output = _probe(tmp_path)["output"]
-    seen = output["tools"]  # type: ignore[index]
+    managed = Host.current().managed_root  # before _user moves HOME
+    _user(tmp_path, monkeypatch, managed)
+    seen = _probe(capsys)["payload"]["output"]["tools"]
     assert {name: (tool["reportedVersion"], tool["place"]) for name, tool in seen.items()} == {
         "gmsh": ("4.15.0", "freecad"),
         "ccx": ("2.23", "freecad"),

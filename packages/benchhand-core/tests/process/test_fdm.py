@@ -156,6 +156,30 @@ def test_lamp_fdm_gets_one_result_per_expected_pair(tmp_path: Path) -> None:
     assert [settled[("fdm.enclosure", pn)].status.value for pn in ("LMP-0001", PN)] == ["not_applicable"] * 2
 
 
+def test_a_lamp_fdm_run_names_no_provider_so_it_leases_no_sheet_flatmat(tmp_path: Path) -> None:
+    """M3.24: the host builds a provider's environment only when a lease starts it, and a run leases the provider a
+    request names, else the kernel provider. Every measure and output request of lamp-fdm's FDM parts names none, so
+    a plain lamp-fdm build never creates a sheet-flatmat environment."""
+    named: list[str | None] = []
+    found = measured()
+
+    def measure(part: Part, requests: Sequence[MeasureRequest]) -> PartMeasurements:
+        named.extend(request.provider for request in requests)
+        return {request.key: found[request.key] for request in requests if request.key in found}
+
+    def produce(part: Part, request: OutputRequest) -> bytes:
+        named.append(request.provider)
+        return json.dumps({"operation": request.operation, **request.arguments}).encode()
+
+    parts = lamp_parts()
+    registry = ProcessRegistry.of(PLUGIN)
+    plan = DispatchPlan(expect(parts), planned_outputs(registry, parts))
+    done = run_processes(registry, parts, BuildContext(measure, produce, {"fdm": machine()}), tmp_path, plan)
+    assert sorted(done.bom) == ["LMP-0001", PN]
+    assert named
+    assert set(named) == {None}
+
+
 def test_an_asa_part_on_an_open_machine_fails_fdm_enclosure(tmp_path: Path) -> None:
     found = one(tmp_path, part_file("asa"), measured(), machine(enclosed=False))
     assert (found["fdm.enclosure"].status.value, found["fdm.enclosure"].message) == (

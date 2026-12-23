@@ -15,6 +15,13 @@ under FreeCAD, each set to the version and the sha256 of its wheel, built from t
 reproducible, so ``uv build --all-packages`` gives the same bytes, and ``check_freecad_dist`` checks that the built
 ``benchhand-core`` wheel's manifest and lock agree with the built wheels.
 
+The sheet-flatmat provider's built-in manifest and lock are stamped too (design-v8.7 §6 Sheet metal, C-15). Its
+distribution, ``benchhand-flatmat``, is a uv project of its own outside the workspace, at a version of its own that
+the stamp leaves as it is; the lock's pins of ``benchhand-contracts`` and ``benchhand-provider`` are set to the
+release version, and each of the three pins to the sha256 of its wheel. ``check_flatmat_dist`` checks the built
+``benchhand-core`` wheel's sheet-flatmat manifest and lock against the built wheels, and ``check_dist`` takes the
+``benchhand-flatmat`` wheel and sdist at that version, as it takes each PyPI project built from a folder of its own.
+
 Before it writes anything, ``stamp`` refuses a lock whose bytes don't hash to the sha256 the manifest's
 ``[environment.lock]`` declares, so a changed lock is never blessed with a new digest. ``check_freecad_dist`` reads
 the lock with the runtime's own parser (``benchhand_core.freecad.lock.read_lock``), so it needs ``benchhand-core``
@@ -47,6 +54,13 @@ CORE_SOURCE = Path("packages/benchhand-core/src")
 MANIFEST_FILE = "benchhand-provider.toml"
 LOCK_FILE = "requirements.lock"
 WHEEL_BUILD_TIMEOUT_S = 600
+FLATMAT_PROJECT = "benchhand-flatmat"
+FLATMAT_FOLDER = Path("providers/sheet-flatmat")
+FLATMAT_BUILTIN = "benchhand_core/providers/builtin/sheet-flatmat"
+"""The sheet-flatmat provider's built-in folder, inside the ``benchhand-core`` package and its wheel."""
+FLATMAT_LOCK_FILE = "requirements.txt"
+FLATMAT_PINS = ("benchhand-contracts", "benchhand-flatmat", "benchhand-provider")
+"""benchhand's own distributions the sheet-flatmat lock pins, as ``benchhand_core.freecad.workspace`` names them."""
 _LOCK_PIN = re.compile(
     r"^(?P<name>[a-z][a-z0-9-]*)==(?P<version>\S+) --hash=sha256:(?P<sha256>[0-9a-f]{64})$", re.M
 )
@@ -107,16 +121,24 @@ def stamp(root: Path, version: str, *, wheel_sha256: WheelSha256 | None = None) 
     }
     builtin = root / CORE_SOURCE / FREECAD_BUILTIN
     manifest = builtin / MANIFEST_FILE
+    flatmat = root / CORE_SOURCE / FLATMAT_BUILTIN
     if manifest.is_file():
         texts[manifest] = stamp_manifest_version(manifest.read_text(encoding="utf-8"), version)
         declared_lock_sha256(builtin)  # refused before any file is written
         lock_pins(_read(builtin / LOCK_FILE), internal)
+    if (flatmat / MANIFEST_FILE).is_file():
+        declared_lock_sha256(flatmat, FLATMAT_LOCK_FILE, "sheet-flatmat")
+        flatmat_lock_lines(_read(flatmat / FLATMAT_LOCK_FILE), flatmat_version(root), PLACEHOLDER)
     for path, text in texts.items():  # every file is checked before any is written
         path.write_text(text, encoding="utf-8")
-    if not manifest.is_file():
-        return list(texts)
-    stamp_freecad_lock(root, builtin, version, wheel_sha256 or built_wheel_sha256)
-    return [*texts, builtin / LOCK_FILE]
+    written = list(texts)
+    if manifest.is_file():
+        stamp_freecad_lock(root, builtin, version, wheel_sha256 or built_wheel_sha256)
+        written.append(builtin / LOCK_FILE)
+    if (flatmat / MANIFEST_FILE).is_file():
+        stamp_flatmat_lock(root, flatmat, version, wheel_sha256 or built_wheel_sha256)
+        written += [flatmat / MANIFEST_FILE, flatmat / FLATMAT_LOCK_FILE]
+    return written
 
 
 def _read(path: Path) -> str:
@@ -136,16 +158,16 @@ def stamp_manifest_version(text: str, version: str) -> str:
     return stamped
 
 
-def declared_lock_sha256(builtin: Path) -> str:
-    """The sha256 the FreeCAD manifest's ``[environment.lock]`` declares. Refuses a lock path other than
-    ``requirements.lock``, and a lock whose bytes have another sha256: stamping never blesses a changed lock."""
+def declared_lock_sha256(builtin: Path, lock_file: str = LOCK_FILE, what: str = "FreeCAD") -> str:
+    """The sha256 the ``what`` manifest's ``[environment.lock]`` declares. Refuses a lock path other than
+    ``lock_file``, and a lock whose bytes have another sha256: stamping never blesses a changed lock."""
     declared = tomllib.loads(_read(builtin / MANIFEST_FILE)).get("environment", {}).get("lock", {})
-    if declared.get("path") != LOCK_FILE:
-        raise ValueError(f"the FreeCAD manifest's lock path is {declared.get('path')!r}, not {LOCK_FILE!r}")
-    actual = hashlib.sha256((builtin / LOCK_FILE).read_bytes()).hexdigest()
+    if declared.get("path") != lock_file:
+        raise ValueError(f"the {what} manifest's lock path is {declared.get('path')!r}, not {lock_file!r}")
+    actual = hashlib.sha256((builtin / lock_file).read_bytes()).hexdigest()
     if actual != declared.get("sha256"):
         raise ValueError(
-            f"the FreeCAD lock has sha256 {actual}, but its manifest declares {declared.get('sha256')}; "
+            f"the {what} lock has sha256 {actual}, but its manifest declares {declared.get('sha256')}; "
             "nothing was stamped"
         )
     return actual
@@ -190,15 +212,60 @@ def stamp_freecad_lock(root: Path, builtin: Path, version: str, wheel_sha256: Wh
     manifest.write_text(stamped, encoding="utf-8")
 
 
+def flatmat_version(root: Path) -> str:
+    """benchhand-flatmat's own version, from its ``pyproject.toml`` under `root`."""
+    return tomllib.loads(_read(root / FLATMAT_FOLDER / "pyproject.toml"))["project"]["version"]
+
+
+def flatmat_lock_lines(text: str, own: str, shared: str) -> dict[str, re.Match[str]]:
+    """The sheet-flatmat lock's one pin of each of ``FLATMAT_PINS``: benchhand-flatmat at its `own` version, the
+    other two at `shared`. Refuses a lock that pins one of them at another version, twice or not at all."""
+    found: dict[str, list[re.Match[str]]] = {}
+    for pin in _LOCK_PIN.finditer(text):
+        if pin["name"] in FLATMAT_PINS:
+            found.setdefault(pin["name"], []).append(pin)
+    wrong = [
+        name
+        for name in FLATMAT_PINS
+        if [pin["version"] for pin in found.get(name, [])] != [own if name == FLATMAT_PROJECT else shared]
+    ]
+    if wrong:
+        raise ValueError(
+            f"the sheet-flatmat lock doesn't pin {', '.join(wrong)} once, at {FLATMAT_PROJECT} {own} and the "
+            f"others at {shared}"
+        )
+    return {name: pins[0] for name, pins in found.items()}
+
+
+def stamp_flatmat_lock(root: Path, builtin: Path, version: str, wheel_sha256: WheelSha256) -> None:
+    """Pin benchhand-contracts and benchhand-provider of the sheet-flatmat lock at `version`, benchhand-flatmat at
+    its own version, each at its wheel's sha256, and set the manifest's lock sha256 to the stamped lock's."""
+    lock = builtin / FLATMAT_LOCK_FILE
+    old = declared_lock_sha256(builtin, FLATMAT_LOCK_FILE, "sheet-flatmat")
+    text = _read(lock)
+    own = flatmat_version(root)
+    for name, pin in sorted(
+        flatmat_lock_lines(text, own, PLACEHOLDER).items(), key=lambda item: -item[1].start()
+    ):
+        after = own if name == FLATMAT_PROJECT else version
+        line = f"{name}=={after} --hash=sha256:{wheel_sha256(root, name)}"
+        text = text[: pin.start()] + line + text[pin.end() :]
+    manifest = builtin / MANIFEST_FILE
+    stamped = set_lock_sha256(_read(manifest), old, hashlib.sha256(text.encode()).hexdigest())
+    lock.write_text(text, encoding="utf-8")
+    manifest.write_text(stamped, encoding="utf-8")
+
+
 def built_wheel_sha256(root: Path, name: str) -> str:
-    """The sha256 of the wheel of `name` that ``uv build`` makes from `root`, as the release's build does."""
+    """The sha256 of the wheel of `name` that ``uv build`` makes from `root`, as the release's build does.
+    benchhand-flatmat is outside the workspace, so its folder is built by path."""
     uv = shutil.which("uv")
     if uv is None:
         raise ValueError("uv isn't on PATH, so the FreeCAD lock's wheels can't be hashed")
     with tempfile.TemporaryDirectory(prefix="release-gate-wheel-") as scratch:
         try:
             done = subprocess.run(  # noqa: S603 - a fixed argument list
-                [uv, "build", "--package", name, "--quiet", "--out-dir", scratch],
+                [uv, "build", *_build_target(root, name), "--quiet", "--out-dir", scratch],
                 cwd=root,
                 capture_output=True,
                 text=True,
@@ -211,6 +278,11 @@ def built_wheel_sha256(root: Path, name: str) -> str:
         if done.returncode != 0 or len(wheels) != 1:
             raise ValueError(f"the wheel of {name} didn't build: {done.stderr.strip()[-2000:]}")
         return hashlib.sha256(wheels[0].read_bytes()).hexdigest()
+
+
+def _build_target(root: Path, name: str) -> list[str]:
+    """What ``uv build`` names to build `name` from `root`: the folder of benchhand-flatmat, or a workspace package."""
+    return [str(root / FLATMAT_FOLDER), "--wheel"] if name == FLATMAT_PROJECT else ["--package", name]
 
 
 def _metadata(raw: bytes, what: str) -> tuple[str, str, list[str]]:
@@ -253,22 +325,32 @@ def _pin_problems(what: str, requires: list[str], version: str, internal: set[st
     return problems
 
 
-def _artifact_problems(path: Path, version: str, internal: set[str]) -> tuple[str | None, list[str]]:
-    """The project an artifact is of, and what is wrong with it."""
+def _artifact_problems(
+    path: Path, version: str, internal: set[str], own: dict[str, str]
+) -> tuple[str | None, list[str]]:
+    """The project an artifact is of, and what is wrong with it. A project of `own`, built from a folder of its own, is
+    checked at its own version alone: benchhand-flatmat's dependencies are pinned by the sheet-flatmat lock."""
     try:
         reader = wheel_metadata if path.suffix == ".whl" else sdist_metadata
         name, found, requires = reader(path)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, tarfile.TarError) as err:
         return None, [f"{path.name}: unreadable ({err})"]
+    if _normalise(name) in own:
+        expected = own[_normalise(name)]
+        return _normalise(name), [] if found == expected else [
+            f"{path.name}: version {found}, not {expected}"
+        ]
     problems = [] if found == version else [f"{path.name}: version {found}, not {version}"]
     if _normalise(name) not in internal:
         problems.append(f"{path.name}: {name} is not a workspace package")
     return _normalise(name), problems + _pin_problems(path.name, requires, version, internal)
 
 
-def check_dist(dist: Path, version: str, packages: set[str]) -> list[str]:
+def check_dist(dist: Path, version: str, packages: set[str], own: dict[str, str] | None = None) -> list[str]:
     """What is wrong with `dist`: it must hold exactly one wheel and one sdist of each package, nothing else, each
-    at `version` and pinning the other packages to it. An empty list means the directory is right."""
+    at `version` and pinning the other packages to it, and of each project of `own` (built from a folder of its own,
+    such as benchhand-flatmat), at its own version there. An empty list means the directory is right."""
+    own = {_normalise(name): found for name, found in (own or {}).items()}
     internal = {_normalise(name) for name in packages}
     problems: list[str] = []
     seen: dict[str, list[str]] = {}
@@ -278,11 +360,11 @@ def check_dist(dist: Path, version: str, packages: set[str]) -> list[str]:
         if path.suffix != ".whl" and not path.name.endswith(".tar.gz"):
             problems.append(f"{path.name}: neither a wheel nor an sdist")
             continue
-        name, found = _artifact_problems(path, version, internal)
+        name, found = _artifact_problems(path, version, internal, own)
         problems += found
         if name is not None:
             seen.setdefault(name, []).append("wheel" if path.suffix == ".whl" else "sdist")
-    for name in sorted(internal):
+    for name in sorted(internal | set(own)):
         if sorted(seen.get(name, [])) != ["sdist", "wheel"]:
             problems.append(f"{name}: expected one wheel and one sdist, found {sorted(seen.get(name, []))}")
     return problems
@@ -292,25 +374,25 @@ def _wheels_by_name(dist: Path) -> dict[str, Path]:
     return {_normalise(path.name.split("-", 1)[0]): path for path in sorted(dist.glob("*.whl"))}
 
 
-def _core_member(wheel: Path, name: str) -> str:
+def _core_member(wheel: Path, name: str, folder: str = FREECAD_BUILTIN) -> str:
     with zipfile.ZipFile(wheel) as archive:
-        member = f"{FREECAD_BUILTIN}/{name}"
+        member = f"{folder}/{name}"
         if member not in archive.namelist() or archive.getinfo(member).file_size > _METADATA_CAP:
             raise ValueError(f"{wheel.name}: no {member} of at most {_METADATA_CAP} bytes")
         return archive.read(member).decode("utf-8")
 
 
 def _pin_problem(
-    name: str, entries: list[ResolvedDistribution], version: str, wheel: Path | None
+    name: str, entries: list[ResolvedDistribution], version: str, wheel: Path | None, what: str = "FreeCAD"
 ) -> str | None:
     """What is wrong with the lock's `entries` of the workspace package `name`: there must be one, an exact pin
     from the index at `version`, with the sha256 of the built `wheel` alone, no marker and no extras."""
     from benchhand_core.providers.environments.key import IndexSource
 
     if wheel is None:
-        return f"dist: no {name} wheel for the FreeCAD lock to pin"
+        return f"dist: no {name} wheel for the {what} lock to pin"
     if not entries:
-        return f"the FreeCAD lock doesn't pin {name}"
+        return f"the {what} lock doesn't pin {name}"
     expected = (version, (hashlib.sha256(wheel.read_bytes()).hexdigest(),), "", (), True)
     found = [
         (entry.version, entry.sha256, entry.marker, entry.extras, isinstance(entry.source, IndexSource))
@@ -321,7 +403,7 @@ def _pin_problem(
     pins = ", ".join(
         f"{name}=={entry.version}" if entry.version else f"{name} @ {entry.source}" for entry in entries
     )
-    return f"the FreeCAD lock pins {pins}, not {wheel.name}"
+    return f"the {what} lock pins {pins}, not {wheel.name}"
 
 
 def _lock_problems(lock: bytes, declared: object, version: str, wheels: dict[str, Path]) -> list[str]:
@@ -371,3 +453,44 @@ def check_freecad_dist(dist: Path, version: str) -> list[str]:
     if declared.get("path") != LOCK_FILE:
         problems.append(f"the FreeCAD manifest's lock path is {declared.get('path')!r}, not {LOCK_FILE!r}")
     return problems + _lock_problems(lock, declared.get("sha256"), version, wheels)
+
+
+def check_flatmat_dist(dist: Path, version: str, own: str) -> list[str]:
+    """What is wrong with the sheet-flatmat provider in `dist` (C-15): the built ``benchhand-core`` wheel's manifest
+    must be at the built ``benchhand-flatmat`` wheel's version, `own`, and name ``requirements.txt``; that lock, read
+    by the runtime's parser, must hash to the manifest's lock sha256 and pin each of ``FLATMAT_PINS`` once, from the
+    index, at the sha256 of its wheel in `dist`: benchhand-flatmat at `own`, the other two at `version`. An empty list
+    means they agree."""
+    from benchhand_core.freecad.lock import read_lock  # the runtime's parser: needs the workspace
+    from benchhand_core.providers.environments.builder import EnvironmentBuildFailure
+
+    wheels = _wheels_by_name(dist)
+    if "benchhand-core" not in wheels or FLATMAT_PROJECT not in wheels:
+        return [f"dist: no benchhand-core or {FLATMAT_PROJECT} wheel"]
+    try:
+        manifest = tomllib.loads(_core_member(wheels["benchhand-core"], MANIFEST_FILE, FLATMAT_BUILTIN))
+        lock = _core_member(wheels["benchhand-core"], FLATMAT_LOCK_FILE, FLATMAT_BUILTIN).encode()
+        _, provider_version, _ = wheel_metadata(wheels[FLATMAT_PROJECT])
+    except _UNREADABLE as err:
+        return [f"the sheet-flatmat manifest or lock is unreadable ({err})"]
+    problems = []
+    if not manifest.get("version") == provider_version == own:
+        problems.append(
+            f"the sheet-flatmat manifest is at {manifest.get('version')}, {wheels[FLATMAT_PROJECT].name} at "
+            f"{provider_version}, its project at {own}"
+        )
+    declared = manifest.get("environment", {}).get("lock", {})
+    if declared.get("path") != FLATMAT_LOCK_FILE:
+        problems.append(
+            f"the sheet-flatmat manifest's lock path is {declared.get('path')!r}, not {FLATMAT_LOCK_FILE!r}"
+        )
+    try:
+        packages = read_lock(lock, expected_sha256=str(declared.get("sha256"))).packages
+    except EnvironmentBuildFailure as err:
+        return [*problems, f"the sheet-flatmat lock is refused as the runtime reads it: {err}"]
+    for name in FLATMAT_PINS:
+        entries = [package for package in packages if package.name == name]
+        expected = own if name == FLATMAT_PROJECT else version
+        problem = _pin_problem(name, entries, expected, wheels.get(name), "sheet-flatmat")
+        problems += [problem] if problem else []
+    return problems

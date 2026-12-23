@@ -84,6 +84,7 @@ from benchhand_core.providers.diagnostics import (
 from benchhand_core.providers.discovery import (
     DiscoveredProvider,
     Discovery,
+    Source,
     check_launch,
     discover,
     select_fix,
@@ -171,8 +172,8 @@ class ProviderHost:
     """The discovered providers of one server session, their processes and the environment warmer.
 
     ``loaded`` is spec 009's loader output, ``project_root`` the folder a provider runs in. ``warmer`` gives the
-    environment states the inspection reports; without one every environment reads ``missing``. ``builtin_root``
-    and ``roots`` go to ``discover()``. ``freecad`` finds the interpreter of a ``freecad`` provider, and ``builder``
+    environment states the inspection reports; without one every environment reads ``missing``. ``builtin_root``,
+    ``builtin_manifests`` and ``roots`` go to ``discover()``. ``freecad`` finds the interpreter of a ``freecad`` provider, and ``builder``
     builds its files-only environment; without a builder a ``freecad`` provider that lists files isn't started, and
     a ``uv`` provider isn't started. ``input_roots`` are the folders of the named roots the call's context names, which
     place the files of ``input_files``. One lock guards the discovery, the managed providers and the close."""
@@ -184,6 +185,7 @@ class ProviderHost:
         project_root: Path,
         warmer: EnvironmentWarmer | None = None,
         builtin_root: Path | None = None,
+        builtin_manifests: Sequence[Path] = (),
         roots: Sequence[Path] | None = None,
         freecad: FreeCADPython | None = None,
         builder: EnvironmentBuilder | None = None,
@@ -198,6 +200,7 @@ class ProviderHost:
         self._project_root = project_root
         self._warmer = warmer
         self._builtin_root = builtin_root
+        self._builtin_manifests = tuple(builtin_manifests)
         self._roots = roots
         limits = resolve_limits(loaded.layers)
         self._policy = DeadlinePolicy.from_config(loaded.layers, limits, loaded.unusable)
@@ -212,7 +215,12 @@ class ProviderHost:
         """The session's discovery, run on the first call. Starts nothing (FR-074)."""
         with self._lock:
             if self._discovery is None:
-                self._discovery = discover(self._loaded, builtin_root=self._builtin_root, roots=self._roots)
+                self._discovery = discover(
+                    self._loaded,
+                    builtin_root=self._builtin_root,
+                    builtin_manifests=self._builtin_manifests,
+                    roots=self._roots,
+                )
             return self._discovery
 
     def inspect(self) -> Inspection:
@@ -652,7 +660,7 @@ def _uv_environment(
     if isinstance(lock, ProviderFailure):
         return lock
     try:
-        request = _uv_request(provider, _workspace_locked(builder, lock, preparation))
+        request = _uv_request(provider, _workspace_locked(provider, builder, lock, preparation))
         return builder.build(request, cancel=preparation.closing)
     except EnvironmentBuildFailure as failure:
         return failure
@@ -664,19 +672,35 @@ def _uv_environment(
         )
 
 
-def _workspace_locked(builder: EnvironmentBuilder, lock: str | None, preparation: _Preparation) -> str | None:
-    """``lock`` with each of its unpublished pins of benchhand's own distributions replaced by a wheel built from
-    the source checkout's workspace member (``freecad/workspace.py``), as for a ``freecad`` provider; a lock with
-    none, and an installed release's lock, go to the builder as they are."""
-    if lock is None:
-        return None
+def _workspace_locked(
+    provider: DiscoveredProvider, builder: EnvironmentBuilder, lock: str | None, preparation: _Preparation
+) -> str | None:
+    """The lock text a ``uv`` provider is built from. From a source checkout, a built-in provider that
+    ``CHECKOUT_PROVIDERS`` names, at the manifest that entry names in the checkout, has its unpublished pins of the
+    entry's distributions replaced with wheels built from the checkout, pinned by their sha256
+    (``freecad/workspace.py``, ``uv_lock_with_workspace_wheels``), after its lock is checked against the manifest's
+    sha256. Every other lock reaches the builder as it is: a listed or installed provider's pins are its own, whatever
+    they name, and no checkout wheel takes their place. The provider's close cancels the build."""
     from benchhand_core.freecad.workspace import (  # noqa: PLC0415 - it imports this package
+        CHECKOUT_PROVIDERS,
         source_checkout,
         uv_lock_with_workspace_wheels,
     )
 
+    entry = CHECKOUT_PROVIDERS.get(provider.name)
+    pinned = getattr(provider.manifest.environment, "lock", None)
+    if lock is None or pinned is None or entry is None or provider.source is not Source.BUILTIN:
+        return lock
+    checkout = source_checkout(members=entry.members)
+    if checkout is not None and provider.path != (checkout / entry.manifest).resolve():
+        return lock
     return uv_lock_with_workspace_wheels(
-        builder, lock, cancel=preparation.closing, checkout=source_checkout()
+        builder,
+        lock,
+        pinned.sha256,
+        members=entry.members,
+        cancel=preparation.closing,
+        checkout=checkout,
     )
 
 

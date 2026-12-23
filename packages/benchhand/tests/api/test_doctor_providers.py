@@ -8,6 +8,7 @@ providers installed."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping
 from pathlib import Path
@@ -19,7 +20,7 @@ from benchhand.cli import main
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.providers.environments import builder as builder_module
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
-from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
+from benchhand_core.providers.environments.lock import parse_resolved_set
 
 
 @pytest.fixture
@@ -80,7 +81,18 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
     report: dict[str, Any],
 ) -> None:
     manifests = _checks(report, "provider.manifest.")
-    assert list(manifests) == ["provider.manifest.freecad", "provider.manifest.sheet_flatmat"]
+    # From a checkout, the solver and topopt providers' manifests in providers/ are built-in too (checkout_builtins).
+    assert list(manifests) == [
+        "provider.manifest.freecad",
+        "provider.manifest.sheet_flatmat",
+        "provider.manifest.solver_calculix",
+        "provider.manifest.topopt_scikit",
+    ]
+    for name in ("solver_calculix", "topopt_scikit"):
+        assert (
+            manifests[f"provider.manifest.{name}"]["status"],
+            _facts(manifests[f"provider.manifest.{name}"])["source"],
+        ) == ("pass", "builtin")
     check = manifests["provider.manifest.freecad"]
     assert check["title"] == "freecad manifest"
     assert check["status"] == "pass"
@@ -93,7 +105,7 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
     sheet = manifests["provider.manifest.sheet_flatmat"]
     assert (sheet["title"], sheet["status"]) == ("sheet-flatmat manifest", "pass")
     assert _facts(sheet) == {
-        "version": "1.0.0",
+        "version": "1.1.0",
         "source": "builtin",
         "kinds": "cad-app",
         "hooks": "cad-app/unfold",
@@ -103,7 +115,12 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
 
 def test_doctor_json_lists_the_environment_state_of_each_built_in_provider(report: dict[str, Any]) -> None:
     environments = _checks(report, "provider.environment.")
-    assert list(environments) == ["provider.environment.freecad", "provider.environment.sheet_flatmat"]
+    assert list(environments) == [
+        "provider.environment.freecad",
+        "provider.environment.sheet_flatmat",
+        "provider.environment.solver_calculix",
+        "provider.environment.topopt_scikit",
+    ]
     check = environments["provider.environment.freecad"]
     assert check["title"] == "freecad environment"
     assert check["status"] == "skip"
@@ -113,16 +130,22 @@ def test_doctor_json_lists_the_environment_state_of_each_built_in_provider(repor
     assert _facts(sheet) == {"warm_up": "missing", "availability": "unavailable"}
 
 
-def test_the_sheet_flatmat_built_in_is_discovered_but_its_lock_cant_be_built_by_the_host_yet() -> None:
-    """Discovery isn't launchability: the built-in lock names the provider and its two packages by source paths in
-    the checkout, which the host's lock reader refuses, so a build of its environment fails with this reason until
-    M3.24 packages it as a wheel with a release lock (providers/sheet-flatmat/README.md, Not built yet)."""
+def test_the_sheet_flatmat_built_in_lock_is_exact_hashed_pins_with_benchhands_own_three_unpublished() -> None:
+    """C-15: the lock the host builds the environment from holds no source path, only exact pins with hashes, and
+    pins benchhand's own three distributions at the empty file's sha256 until a release stamps them."""
     lock = Path(builtin_providers.__file__).parent / "sheet-flatmat" / "requirements.txt"
-    with pytest.raises(ResolvedSetError) as refused:
-        parse_resolved_set(lock.read_text(encoding="utf-8"), default_index="https://pypi.org/simple")
-    assert str(refused.value) == (
-        "a lock line isn't an exact pin or a direct URL: ../../../../../../../providers/sheet-flatmat"
-    )
+    resolved = parse_resolved_set(lock.read_text(encoding="utf-8"), default_index="https://pypi.org/simple")
+    assert all(entry.version and entry.sha256 for entry in resolved)
+    own = {
+        (entry.name, entry.version, entry.sha256) for entry in resolved if entry.name.startswith("benchhand-")
+    }
+    empty = (hashlib.sha256(b"").hexdigest(),)
+    assert own == {
+        ("benchhand-contracts", "0.0.0", empty),
+        ("benchhand-flatmat", "1.1.0", empty),
+        ("benchhand-provider", "0.0.0", empty),
+    }
+    assert ("flatmat", "0.2.1") in {(entry.name, entry.version) for entry in resolved}
 
 
 def test_doctor_json_starts_no_provider_process_and_builds_no_environment(
