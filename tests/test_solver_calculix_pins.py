@@ -37,7 +37,9 @@ def _catalogue():  # noqa: ANN202
     return module
 
 
-def test_each_pinned_download_is_the_one_version_the_provider_accepts_with_the_same_licence_and_source() -> None:
+def test_each_pinned_download_is_the_one_version_the_provider_accepts_with_the_same_licence_and_source() -> (
+    None
+):
     accepted = {tool.name: tool for tool in _catalogue().TOOLS}
     pinned = {pin.name: pin for pin in load_pins()}
     assert sorted(pinned) == sorted(accepted)

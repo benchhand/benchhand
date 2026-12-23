@@ -43,9 +43,7 @@ from benchhand_solver_calculix.notice import NOTICE
 
 NAME = "solver-calculix"
 PROBE = "probe"
-NOT_BUILT = (
-    "the static solve isn't built in this provider yet: it has no meshing, deck or results, so no value is given"
-)
+NOT_BUILT = "the static solve isn't built in this provider yet: it has no meshing, deck or results, so no value is given"
 
 provider = Provider(
     NAME,

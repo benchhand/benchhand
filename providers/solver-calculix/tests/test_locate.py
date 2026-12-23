@@ -27,16 +27,16 @@ def test_stand_ins_on_path_at_the_accepted_versions_are_selected_with_no_downloa
     assert located.found[0].sha256 == hashlib.sha256((path / "gmsh").read_bytes()).hexdigest()
 
 
-def test_a_tool_of_an_unlisted_version_is_refused_and_the_reason_names_both_versions(folders: Folders) -> None:
+def test_a_tool_of_an_unlisted_version_is_refused_and_the_reason_names_both_versions(
+    folders: Folders,
+) -> None:
     path, root, work = folders
     put_tools(path, gmsh="4.13.1\n")
     located = locate(environment(path, root), work)
     assert not located.ready
     gmsh, ccx = located.results
     assert isinstance(ccx, Found)
-    assert gmsh == NotFound(
-        gmsh.tool, "the gmsh on PATH is version 4.13.1, and the provider accepts 5.0.0"
-    )
+    assert gmsh == NotFound(gmsh.tool, "the gmsh on PATH is version 4.13.1, and the provider accepts 5.0.0")
     assert located.reason() == (
         "fea.solver_missing: the gmsh on PATH is version 4.13.1, and the provider accepts 5.0.0"
     )

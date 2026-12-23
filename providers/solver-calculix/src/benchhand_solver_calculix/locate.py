@@ -135,7 +135,8 @@ class _Reader:
 
 def _candidates(tool: Tool, root: Path, environ: Mapping[str, str]) -> list[tuple[Path, Place]]:
     managed = [
-        (root / f"{tool.name}-{version}" / "bin" / tool.executable, Place.managed) for version in tool.versions
+        (root / f"{tool.name}-{version}" / "bin" / tool.executable, Place.managed)
+        for version in tool.versions
     ]
     managed = [item for item in managed if item[0].is_file()]
     on_path = shutil.which(tool.executable, path=environ.get("PATH", ""))

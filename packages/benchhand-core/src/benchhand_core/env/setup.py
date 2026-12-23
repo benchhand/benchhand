@@ -121,9 +121,8 @@ _FREECAD_FIXES = (
 
 def installed_sources() -> tuple[StepSource, ...]:
     """The step sources this install has, in plan order, for the ``env.setup`` body."""
-    from benchhand_core.env.steps import StorageSource, SystemLibrariesSource  # noqa: PLC0415 - steps imports this module.
-
     from benchhand_core.env.solvers import SolverSource  # noqa: PLC0415 - solvers imports this module.
+    from benchhand_core.env.steps import StorageSource, SystemLibrariesSource  # noqa: PLC0415 - steps imports this module.
 
     # STUB(bhn-unr7): spec 28's managed FreeCAD download source joins here, planning FREECAD_DOWNLOAD_STEP.
     return (StorageSource(), SystemLibrariesSource(), SolverSource())
@@ -268,7 +267,9 @@ class SetupPlanner:
         plan = self._plan(root)
         if plan.refusal is not None:
             return SetupOutcome(plan.result(), plan.findings, plan.refusal)
-        if (arguments.apply or arguments.download_freecad or arguments.download_solver) and not arguments.consent:
+        if (
+            arguments.apply or arguments.download_freecad or arguments.download_solver
+        ) and not arguments.consent:
             message = "Setup changes nothing without consent to the plan."
             return _refused(
                 plan, CONSENT_MISSING, message, "Run benchhand setup --yes, or answer yes at its prompt."

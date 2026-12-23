@@ -277,7 +277,9 @@ class SolverSource:
         managed = self._host.executable(pin)
         on_path = shutil.which(pin.name, path=_absolute_path(self._host.environ))
         programs = [*([managed] if managed.is_file() else []), *([on_path] if on_path else [])]
-        return any(reported_version(pin.name, program, self._host.environ) == pin.version for program in programs)
+        return any(
+            reported_version(pin.name, program, self._host.environ) == pin.version for program in programs
+        )
 
     def _step(self, pin: Pin, context: SetupContext) -> SetupStep:
         archive = self._archive(pin)
@@ -341,7 +343,9 @@ class SolverSource:
         file = downloads / archive.name
         if _sha256(file) != archive.sha256:
             raise _Mismatch
-        extract_tar(file, unpacked, sha256=archive.sha256, deadline=time.monotonic() + limits.DOWNLOAD_TIMEOUT_S)
+        extract_tar(
+            file, unpacked, sha256=archive.sha256, deadline=time.monotonic() + limits.DOWNLOAD_TIMEOUT_S
+        )
         member = unpacked / archive.member
         if member.is_symlink() or not member.is_file():
             raise _NotTheTool

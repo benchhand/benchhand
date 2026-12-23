@@ -26,13 +26,17 @@ from conftest import stand_in
 BOUNDS = RunBounds(timeout_s=0.3, max_output_bytes=1024)
 
 
-def _run(work: Path, program: Path, *args: str, bounds: RunBounds = BOUNDS, environ: dict[str, str] | None = None):
+def _run(
+    work: Path, program: Path, *args: str, bounds: RunBounds = BOUNDS, environ: dict[str, str] | None = None
+):
     return run_tool([str(program), *args], cwd=work, environ=environ or {}, bounds=bounds)
 
 
 def test_a_run_gives_its_exit_code_and_its_output_with_standard_error_after_it(tmp_path: Path) -> None:
     program = stand_in(
-        tmp_path / "bin", "tool", "import sys\nprint('out', flush=True)\nprint('err', file=sys.stderr, flush=True)\nsys.exit(3)\n"
+        tmp_path / "bin",
+        "tool",
+        "import sys\nprint('out', flush=True)\nprint('err', file=sys.stderr, flush=True)\nsys.exit(3)\n",
     )
     finished = _run(tmp_path, program)
     assert (finished.returncode, finished.output) == (3, b"out\nerr\n")
@@ -71,7 +75,9 @@ def _alive(pid: int) -> bool:
 
 def test_a_run_that_writes_past_its_output_bound_is_ended_with_fea_solver_failed(tmp_path: Path) -> None:
     program = stand_in(
-        tmp_path / "bin", "tool", "import sys, time\nsys.stdout.write('x' * 5000)\nsys.stdout.flush()\ntime.sleep(60)\n"
+        tmp_path / "bin",
+        "tool",
+        "import sys, time\nsys.stdout.write('x' * 5000)\nsys.stdout.flush()\ntime.sleep(60)\n",
     )
     with pytest.raises(ToolOutputOverflow) as refused:
         _run(tmp_path, program, bounds=RunBounds(timeout_s=30, max_output_bytes=1024))
@@ -105,7 +111,12 @@ def test_what_the_caller_raises_while_the_run_goes_on_ends_it(tmp_path: Path) ->
 
 
 def test_the_program_sees_exactly_the_environment_it_is_given_with_one_thread(tmp_path: Path) -> None:
-    program = stand_in(tmp_path / "bin", "tool", "import json, os\nprint(json.dumps(dict(os.environ), sort_keys=True))\n")
+    program = stand_in(
+        tmp_path / "bin", "tool", "import json, os\nprint(json.dumps(dict(os.environ), sort_keys=True))\n"
+    )
     finished = _run(tmp_path, program, environ=single_thread_environment({"LANG": "C"}))
     seen = json.loads(finished.output)
-    assert {name: value for name, value in seen.items() if name not in {"PWD", "LC_CTYPE"}} == {"LANG": "C", **SINGLE_THREAD}
+    assert {name: value for name, value in seen.items() if name not in {"PWD", "LC_CTYPE"}} == {
+        "LANG": "C",
+        **SINGLE_THREAD,
+    }

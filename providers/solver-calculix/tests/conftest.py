@@ -75,5 +75,3 @@ def provider_kit(tmp_path: Path, path: Path, root: Path) -> Kit:
     scratch.mkdir()
     env = {**provider_environment([]), **environment(path, root), "HOME": str(tmp_path)}
     return Kit(command=COMMAND, scratch=scratch, env=env, manifest=load_manifest(MANIFEST))
-
-

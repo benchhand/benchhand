@@ -66,7 +66,10 @@ def test_probe_with_both_stand_ins_on_path_passes_and_reports_both_versions_and_
     result = _cli(provider_kit(tmp_path, path, root), "probe")
     assert result["coverage"] == {"status": "pass"}
     output = result["output"]
-    assert {name: tool["version"] for name, tool in output["tools"].items()} == {"gmsh": "5.0.0", "ccx": "2.24"}
+    assert {name: tool["version"] for name, tool in output["tools"].items()} == {
+        "gmsh": "5.0.0",
+        "ccx": "2.24",
+    }
     assert output["tools"]["gmsh"]["sha256"] == hashlib.sha256((path / "gmsh").read_bytes()).hexdigest()
     assert output["tools"]["gmsh"]["place"] == "path"
     assert len(output["environmentKey"]) == 64

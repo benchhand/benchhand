@@ -80,7 +80,9 @@ def _pins(*, with_host: bool = True, member: dict[str, str] | None = None) -> tu
             member=(member or MEMBERS)[name],
         )
         hosts = {"linux-x86_64": archive} if with_host else {}
-        pins.append(Pin(name, name.upper(), VERSIONS[name], "GPL-2.0", f"https://example.invalid/{name}/", hosts))
+        pins.append(
+            Pin(name, name.upper(), VERSIONS[name], "GPL-2.0", f"https://example.invalid/{name}/", hosts)
+        )
     return tuple(pins)
 
 
@@ -121,7 +123,9 @@ class Machine:
 
     def apply(self, *, download_solver: bool, consent: bool = True):  # noqa: ANN201
         digest = self.plan().result.plan_sha256
-        arguments = SetupInput(apply=True, consent=consent, download_solver=download_solver, plan_sha256=digest)
+        arguments = SetupInput(
+            apply=True, consent=consent, download_solver=download_solver, plan_sha256=digest
+        )
         return self.planner.call(self.project, arguments)
 
     def tool_on_path(self, name: str, output: str) -> None:
@@ -217,7 +221,9 @@ def test_the_download_is_capped_at_the_size_the_pin_gives(machine: Machine) -> N
     assert [asked[2] for asked in machine.upstream.asked] == [len(ARCHIVES["gmsh"]), len(ARCHIVES["ccx"])]
 
 
-def test_a_download_whose_sha256_differs_is_refused_and_nothing_is_kept_under_its_name(machine: Machine) -> None:
+def test_a_download_whose_sha256_differs_is_refused_and_nothing_is_kept_under_its_name(
+    machine: Machine,
+) -> None:
     machine.upstream.bodies["gmsh"] = ARCHIVES["gmsh"] + b"x"
     outcome = machine.apply(download_solver=True)
     gmsh, ccx = outcome.result.steps
