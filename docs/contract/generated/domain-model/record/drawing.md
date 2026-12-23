@@ -14,6 +14,7 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| sheet | inheritance (the source is the parent) | ProjectProductDrawing.default_sheet (project/drawing) | — |
 | sheet | inheritance (the source is the parent) | product_drawing.default_sheet | — |
 | part_drawing | composition via `datum_features` | part_drawing.datum_features | 0..* |
 | part_drawing | composition via `coordinate_frame` | part_drawing.coordinate_frame | 0..1 |
@@ -70,6 +71,8 @@ Relationships in diagram 4:
 | feature_intent | composition via `thread` | thread | 0..1 |
 | feature_intent | composition via `surface_texture` | texture_requirement | 0..1 |
 | feature_intent | composition via `edges` | edges | 0..1 |
+| ProjectPartDrawing.surface_texture (project/drawing) | inheritance (the source is the parent) | texture_requirement | — |
+| edges | inheritance (the source is the parent) | ProjectPartDrawing.edges (project/drawing) | — |
 | edges | inheritance (the source is the parent) | part_drawing.edges | — |
 | part_drawing.surface_texture | inheritance (the source is the parent) | texture_requirement | — |
 
@@ -108,6 +111,8 @@ Relationships in diagram 7:
 | fit | composition via `hole` | fit_endpoint | 0..1 |
 | fit | composition via `shaft` | fit_endpoint | 0..1 |
 | fit | composition via `axial_retainer` | axial_retainer | 0..1 |
+
+Types of other contracts, drawn as stubs: [`project/drawing`](../project/drawing.md).
 
 ## Types
 
@@ -377,6 +382,24 @@ Edges of undefined shape: the external and internal edge size limits; on a featu
 | `external` | `edge_limits` | no |  |
 | `internal` | `edge_limits` | no |  |
 
+### `dimension_request`
+
+In diagram 5.
+
+An additional measured dimension; its value always comes from the model, so there is no value field
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `semantic_id` | yes |  |
+| `operation` | `enum` | yes |  |
+| `features` | `semantic_id[1..*]` | yes |  |
+| `at` | `semantic_id` | no | A plane feature a width, thickness or separation is stated at: between two planes that are not parallel (a drafted wall, inclined flanks), the distance between the lines where they meet this plane |
+| `instance` | `integer` | no | A distance from a plane_face to a bore's or shaft's centres: which of their distances from that plane it states, 1 the nearest; centres at one distance share the dimension. Required when the centres lie at several distances |
+| `datum_frame` | `datum_label[1..3]` | no |  |
+| `tolerance` | `tolerance` | no |  |
+| `presentation` | `enum auto\|visible\|section\|detail` | no |  |
+| `reference` | `boolean` | no |  |
+
 ### `tolerance` «union»
 
 In diagram 5.
@@ -398,24 +421,6 @@ In diagram 5.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `deviation_mm` | `number[2]` | yes |  |
-
-### `dimension_request`
-
-In diagram 5.
-
-An additional measured dimension; its value always comes from the model, so there is no value field
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `id` | `semantic_id` | yes |  |
-| `operation` | `enum` | yes |  |
-| `features` | `semantic_id[1..*]` | yes |  |
-| `at` | `semantic_id` | no | A plane feature a width, thickness or separation is stated at: between two planes that are not parallel (a drafted wall, inclined flanks), the distance between the lines where they meet this plane |
-| `instance` | `integer` | no | A distance from a plane_face to a bore's or shaft's centres: which of their distances from that plane it states, 1 the nearest; centres at one distance share the dimension. Required when the centres lie at several distances |
-| `datum_frame` | `datum_label[1..3]` | no |  |
-| `tolerance` | `tolerance` | no |  |
-| `presentation` | `enum auto\|visible\|section\|detail` | no |  |
-| `reference` | `boolean` | no |  |
 
 ### `procurement`
 
@@ -530,6 +535,6 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | Enum | Values | Description |
 |---|---|---|
 | `sheet_size` | `A4`, `A3`, `A2`, `A1`, `A0`, `ANSI A`, `ANSI B`, `ANSI C`, `ANSI D`, `ANSI E` |  |
-| `geometric_tolerance.characteristic` | `position`, `coaxiality`, `perpendicularity`, `parallelism`, `flatness`, `cylindricity`, `circular_runout`, `total_runout`, `profile_surface` |  |
 | `dimension_request.operation` | `diameter`, `radius`, `distance`, `plane_separation`, `axis_distance`, `location`, `axis_location`, `angle`, `depth`, `width`, `length`, `thickness`, `chamfer` |  |
+| `geometric_tolerance.characteristic` | `position`, `coaxiality`, `perpendicularity`, `parallelism`, `flatness`, `cylindricity`, `circular_runout`, `total_runout`, `profile_surface` |  |
 | `axial_retainer.type` | `shoulder`, `circlip`, `set_screw`, `nut`, `pin`, `cap`, `captured`, `press_fit`, `adhesive` |  |

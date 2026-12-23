@@ -25,6 +25,7 @@ from ajv_support import ajv_calls, run_ajv
 from benchhand_contracts import ContractViolation, validate, validation, violations
 from benchhand_contracts.models.jobs.job_schema import JobSettings
 from benchhand_contracts.validation import ContractValidator
+from contracts_gen import keep_file_roots
 from contracts_gen.docs import type_expr, write_docs
 from contracts_gen.emit import TSP, TypeSpecError, read_source, write_published_schemas
 from contracts_gen.examples import ExampleError, contract_registry, write_examples
@@ -48,6 +49,7 @@ from contracts_gen.sources import (
 )
 from contracts_gen.typescript import write_typescript
 from contracts_gen.versions import render_history_page, render_versions_index
+from datamodel_code_generator import _paths as datamodel_paths
 from pydantic import RootModel
 
 NODE_READY = (
@@ -687,6 +689,28 @@ def test_python_models_keep_a_contract_root_that_another_contract_references(
     finally:
         for name in [name for name in sys.modules if name.startswith("generated_models")]:
             del sys.modules[name]
+
+
+def test_python_models_read_same_named_inputs_in_path_order_whatever_the_file_system_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The generator sorts its inputs by file name and keeps files of one name in the file system's order; the
+    runner orders them by path, so ``project/drawing`` and ``record/drawing`` number their shared classes the same
+    way in every scratch directory (a fresh generation on CI once numbered them the other way round)."""
+    for folder in ("record", "project"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "drawing.schema.json").write_text("{}")
+    (tmp_path / "project" / "aaa.schema.json").write_text("{}")
+    listed = [tmp_path / "record/drawing.schema.json", tmp_path / "project/aaa.schema.json"]
+    listed.append(tmp_path / "project/drawing.schema.json")
+    monkeypatch.setattr(keep_file_roots, "_iter_input_files", lambda *_: iter(listed))
+    monkeypatch.setattr(datamodel_paths, "iter_input_files", keep_file_roots._input_files_in_path_order)
+    ordered = datamodel_paths.input_files_under(tmp_path, order="name")
+    assert [path.relative_to(tmp_path).as_posix() for path in ordered] == [
+        "project/aaa.schema.json",
+        "project/drawing.schema.json",
+        "record/drawing.schema.json",
+    ]
 
 
 def test_fixtures_hold_valid_examples_and_rejected_mutations(schemas_dir: Path, tmp_path: Path) -> None:

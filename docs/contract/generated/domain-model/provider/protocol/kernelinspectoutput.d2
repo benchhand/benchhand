@@ -101,6 +101,11 @@ direction: right
   label: "DiffRow\n(model/diff)"
   link: "../../model/diff/diff.svg"
 }
+"stub__provider_protocol__KernelDrawSheetOutput": {
+  class: stub
+  label: "KernelDrawSheetOutput"
+  link: "./kerneldrawsheetoutput.svg"
+}
 "stub__provider_protocol__KernelInspectPartsOutput": {
   class: stub
   label: "KernelInspectPartsOutput"
@@ -137,6 +142,7 @@ direction: right
 "stub__provider_protocol__KernelStepQueryOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"stub__provider_protocol__KernelDrawSheetOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput"."values" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput__values": "values [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }

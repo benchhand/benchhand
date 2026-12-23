@@ -107,6 +107,11 @@ direction: right
   label: "product_drawing.default_sheet  «type»"
   shape: sql_table
 }
+"stub__project_drawing__ProjectProductDrawing__default_sheet": {
+  class: stub
+  label: "ProjectProductDrawing.default_sheet\n(project/drawing)"
+  link: "../../project/drawing/projectproductdrawing.svg"
+}
 "stub__record_drawing__dimension_request": {
   class: stub
   label: "dimension_request"
@@ -138,6 +143,7 @@ direction: right
   link: "./feature-intent.svg"
 }
 
+"stub__project_drawing__ProjectProductDrawing__default_sheet" -> "aggregate__record_drawing__part_drawing"."record_drawing__sheet": { class: inheritance }
 "record_drawing__product_drawing__default_sheet" -> "aggregate__record_drawing__part_drawing"."record_drawing__sheet": { class: inheritance }
 "aggregate__record_drawing__part_drawing"."record_drawing__part_drawing__edges" -> "stub__record_drawing__edges": { class: inheritance }
 "stub__record_drawing__texture_requirement" -> "aggregate__record_drawing__part_drawing"."record_drawing__part_drawing__surface_texture": { class: inheritance }

@@ -1,0 +1,172 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// A part sheet's annotation model (design-v8.7 §10 Part sheets; ADR-0029 consequences; bead bhn-hdcaj.11, M4.11):
+// what the part's [drawing] table asks the sheet to show, with every value measured on the part's STEP. draw_sheet
+// returns it beside the painted list, and the reconciliation check holds the list to it.
+
+import "@typespec/json-schema";
+import "./sheet.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/drawing/annotations/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `drawing/annotations.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §10 Part sheets; M4.11, bead `bhn-hdcaj.11`). Its root, `DrawingAnnotations`, is a part sheet's annotation model: the `dimensions`, each with the value measured on the part's STEP and whether it is basic, a diameter or a radius among them, the tolerance `frames`, the `datums`, the optional general `texture`, the optional `edges` (the record's ISO 13715 limits and the indication painted from them) and the `notes`. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
+namespace Drawing.Annotations;
+
+/** Provisional: the annotations of one part sheet. Each dimension's value is measured on the part's STEP, never stated by the record; a basic dimension locates a position-toleranced feature from a datum of its frame and is drawn boxed. The object is closed (design-v8.7 §10 Part sheets) */
+@summary("DrawingAnnotations")
+@id("https://benchhand.dev/contracts/drawing/annotations.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+model DrawingAnnotations {
+  format: "benchhand.annotations/1";
+
+  @maxItems(1000)
+  dimensions: AnnotationDimension[];
+
+  @maxItems(1000)
+  frames: AnnotationFrame[];
+
+  @maxItems(26)
+  datums: AnnotationDatum[];
+
+  /** The general surface texture, when the record states one */
+  texture?: AnnotationTexture;
+
+  /** The general indication of the edges of undefined shape (ISO 13715), when the record states one */
+  edges?: AnnotationEdges;
+
+  /** The record's notes, in order; the sheet numbers them after "Dimensions in mm." */
+  @maxItems(100)
+  notes: AnnotationNote[];
+}
+
+model AnnotationDimension {
+  id: Drawing.Sheet.SheetSlug;
+  operation:
+    | "plane_separation"
+    | "thickness"
+    | "width"
+    | "length"
+    | "axis_distance"
+    | "diameter"
+    | "radius";
+
+  @minItems(1)
+  @maxItems(2)
+  features: Drawing.Sheet.SheetSlug[];
+
+  /** The value measured on the part's STEP, in mm */
+  @minValue(0)
+  value_mm: float64;
+
+  basic: boolean;
+
+  /** The value as painted, such as 40, ⌀6 or R2 */
+  @minLength(1)
+  @maxLength(32)
+  text: string;
+}
+
+model AnnotationFrame {
+  id: Drawing.Sheet.SheetSlug;
+  characteristic: "position" | "flatness";
+  feature: Drawing.Sheet.SheetSlug;
+
+  @minValueExclusive(0)
+  zone_mm: float64;
+
+  /** The zone as painted, with ⌀ for a cylindrical zone */
+  @minLength(1)
+  @maxLength(32)
+  zone: string;
+
+  /** The datum reference frame, in order; none on a form tolerance */
+  @maxItems(3)
+  datums: AnnotationDatumLabel[];
+}
+
+model AnnotationDatum {
+  label: AnnotationDatumLabel;
+  feature: Drawing.Sheet.SheetSlug;
+}
+
+@pattern("^[A-HJ-NPR-Z]{1,2}$")
+scalar AnnotationDatumLabel extends string;
+
+model AnnotationTexture {
+  parameter: "Ra" | "Rz";
+
+  @minValueExclusive(0)
+  limit_um: float64;
+
+  process: "any" | "removal_required" | "removal_prohibited";
+}
+
+@minLength(1)
+@maxLength(500)
+scalar AnnotationNote extends string;
+
+/** ISO 13715 edge size limits [lower, upper] in mm, as the record states them */
+@minItems(2)
+@maxItems(2)
+model AnnotationEdgeLimits is float64[];
+
+/** The edges' general indication: the record's external and internal limits, and the note that paints them */
+model AnnotationEdges {
+  external: AnnotationEdgeLimits;
+  internal: AnnotationEdgeLimits;
+
+  /** The indication as painted, such as Edges of undefined shape ISO 13715: external −0.3, internal +0.3. */
+  @minLength(1)
+  @maxLength(200)
+  text: string;
+}
+
+@@example(
+  DrawingAnnotations,
+  #{
+    format: "benchhand.annotations/1",
+    dimensions: #[
+      #{
+        id: "hole_location_x",
+        operation: "axis_distance",
+        features: #["upright_outer_face", "hole"],
+        value_mm: 25.0,
+        basic: true,
+        text: "25",
+      }
+    ],
+    frames: #[
+      #{
+        id: "hole_position",
+        characteristic: "position",
+        feature: "hole",
+        zone_mm: 0.1,
+        zone: "⌀0.1",
+        datums: #["A", "B", "C"],
+      }
+    ],
+    datums: #[#{ label: "A", feature: "base_bottom_face" }],
+    texture: #{ parameter: "Ra", limit_um: 3.2, process: "removal_required" },
+    edges: #{
+      external: #[-0.3, 0.0],
+      internal: #[0.0, 0.3],
+      text: "Edges of undefined shape ISO 13715: external −0.3, internal +0.3.",
+    },
+    notes: #["Remove burrs; edges per ISO 13715."],
+  }
+);

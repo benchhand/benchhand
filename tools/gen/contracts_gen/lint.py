@@ -46,6 +46,11 @@ ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
         "/$defs/Rule/properties/match/anyOf/0/items/required/0": ("explanation", CONDITION),
         "/$defs/Rule/properties/match/anyOf/1/items/not/required/0": ("explanation", CONDITION),
     },
+    "project/drawing.schema.json": {
+        "/$defs/ProjectPartDrawing/properties/edges/allOf/1/required/0": ("external", BESIDE_REF),
+        "/$defs/ProjectPartDrawing/properties/edges/allOf/1/required/1": ("internal", BESIDE_REF),
+        "/$defs/ProjectProductDrawing/properties/default_sheet/allOf/1/required/0": ("sizes", BESIDE_REF),
+    },
     "record/drawing.schema.json": {
         "/$defs/part_drawing/properties/edges/allOf/1/required/0": ("external", BESIDE_REF),
         "/$defs/part_drawing/properties/edges/allOf/1/required/1": ("internal", BESIDE_REF),

@@ -48,6 +48,7 @@ export interface BenchhandConfig {
   source?: SourceSettings;
   build?: BuildSettings;
   git?: GitSettings;
+  drawing?: ProjectProductDrawing;
 }
 /**
  * The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
@@ -419,6 +420,119 @@ export interface GitSettings {
    * The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version
    */
   tag_prefix?: string;
+}
+/**
+ * The drawing table: the product's part-sheet defaults, its projection, standards, default sheet sizes and tolerance policies (design-v8.7 §10 Part sheets)
+ */
+export interface ProjectProductDrawing {
+  definition: "model_and_drawing";
+  projection: "first_angle" | "third_angle";
+  standards: {
+    [k: string]: string;
+  };
+  tolerance_policies: {
+    [k: string]:
+      | {
+          kind: "standard";
+          standard: "ISO 2768-1:1989";
+          class: "f" | "m" | "c" | "v";
+          /**
+           * @minItems 1
+           *
+           * Items: The scalar label of a part's primary process, used by BOM, drawings, outputs and release. The part's intent.route is the authority for its operations; other names a primary process Benchhand has no output or check contract for, which makes manufacturing coverage unknown
+           */
+          applies_to: [
+            (
+              | "fdm"
+              | "resin"
+              | "cnc"
+              | "laser"
+              | "waterjet"
+              | "plasma"
+              | "sheet_forming"
+              | "casting"
+              | "moulding"
+              | "extrusion"
+              | "purchased"
+              | "other"
+            ),
+            ...(
+              | "fdm"
+              | "resin"
+              | "cnc"
+              | "laser"
+              | "waterjet"
+              | "plasma"
+              | "sheet_forming"
+              | "casting"
+              | "moulding"
+              | "extrusion"
+              | "purchased"
+              | "other"
+            )[]
+          ];
+        }
+      | {
+          kind: "limits";
+          linear_mm: number;
+          angular_deg?: number;
+          /**
+           * @minItems 1
+           *
+           * Items: The scalar label of a part's primary process, used by BOM, drawings, outputs and release. The part's intent.route is the authority for its operations; other names a primary process Benchhand has no output or check contract for, which makes manufacturing coverage unknown
+           */
+          applies_to: [
+            (
+              | "fdm"
+              | "resin"
+              | "cnc"
+              | "laser"
+              | "waterjet"
+              | "plasma"
+              | "sheet_forming"
+              | "casting"
+              | "moulding"
+              | "extrusion"
+              | "purchased"
+              | "other"
+            ),
+            ...(
+              | "fdm"
+              | "resin"
+              | "cnc"
+              | "laser"
+              | "waterjet"
+              | "plasma"
+              | "sheet_forming"
+              | "casting"
+              | "moulding"
+              | "extrusion"
+              | "purchased"
+              | "other"
+            )[]
+          ];
+          reference: string;
+        };
+  };
+  general_tolerance_policy: string;
+  /**
+   * The sheet sizes, orientation and scale a part's [drawing] takes when its own sheet table leaves them out
+   */
+  default_sheet: Sheet & {
+    [k: string]: unknown;
+  };
+}
+export interface Sheet {
+  /**
+   * @minItems 1
+   */
+  sizes?: [
+    "A4" | "A3" | "A2" | "A1" | "A0" | "ANSI A" | "ANSI B" | "ANSI C" | "ANSI D" | "ANSI E",
+    ...("A4" | "A3" | "A2" | "A1" | "A0" | "ANSI A" | "ANSI B" | "ANSI C" | "ANSI D" | "ANSI E")[]
+  ];
+  orientation?: "landscape" | "portrait";
+  scale?: "auto" | string;
+  multi_sheet?: boolean;
 }
 /**
  * The project table of benchhand.toml. project.open(init=true) writes id; a blank identity field counts as unknown, and the reader never gives a placeholder (design-v8.3 §§1, 2)

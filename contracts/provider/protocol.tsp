@@ -45,6 +45,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.2.0",
+      note: """
+        `provider/protocol.schema.json` 2.2.0 adds the `draw_sheet` operation of `kernel/inspect`, which kernel-build123d serves (design-v8.7 §10 Part sheets; M4.11, bead `bhn-hdcaj.11`). `KernelDrawSheetInput` names the part's `pn`, its `step` and a `features` file, each a `KernelFileRef` with its sha256, the part's `[drawing]` table (`project/drawing`'s `ProjectPartDrawing`), `benchhand.toml`'s `[drawing]` defaults (`ProjectProductDrawing`) and the `title_block` fields the version and the part give: `title`, `material`, an optional `finish`, the `revision` (the version name) and the `date`. `KernelDrawSheetOutput` carries its `kernel` and `values`, `KernelDrawSheetValues`: a drawn sheet's `sheet`, the painted list (`drawing/sheet`'s `DrawingSheet`), and `annotations`, the annotation model (`drawing/annotations`' `DrawingAnnotations`), or `KernelSheetRefused`, 1 to 1,000 `SheetFinding`s and no sheet. `KernelQueryInvalidOutput`'s `operation` gains `draw_sheet`, for an input file the provider can't use. kernel-cadquery answers the operation `unknown`. A new operation is a minor change. Migration note: none, because the operation is new.
+        """,
+    },
+    #{
       version: "2.1.0",
       note: """
         `provider/protocol.schema.json` 2.1.0 adds the `cad-app/document-export` method, with `CadAppDocumentExportParams` and `CadAppDocumentExportResult`, the hook-base unions, and the bodies `CadAppDocumentExportInput` and `CadAppDocumentExportOutput` (design-v8.7 §22, O26, C-63; bead bhn-hdcaj.17). The id is `document-export`, not the design plan's `document.export`, because a `HookId` has no dot. The input is one version's scene: the `project` name, the `version` name and commit, and the `parts`, `subassemblies`, `occurrences` and `joints`, each with a maximum. The output is the document's object tree as a second FreeCAD job reads it back: its `label` and each object's `label`, `typeId`, `parent` and `properties`. The provider writes the document at `outDir/cad/<project>.FCStd`, and refuses with `unknown`, writing and deleting nothing, when that destination is already taken. The `project` name is one path segment used verbatim, as `store/location`'s project path is made of: it holds no `/` or control character and isn't `.` or `..`, so `lamp:rev-b` is valid. A new hook is a minor change (provider protocol, section 9), so the protocol version stays 1.\n
@@ -127,7 +133,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.1.0")
+@extension("x-version", "2.2.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
