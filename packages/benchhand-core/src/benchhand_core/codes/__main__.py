@@ -8,4 +8,5 @@ import sys
 
 from benchhand_core.codes import main
 
-main(sys.argv[1:])
+if __name__ == "__main__":
+    main(sys.argv[1:])
