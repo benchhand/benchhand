@@ -862,8 +862,8 @@ tasks:
           set -euo pipefail
           # Every directory `task contracts` writes, and the TypeSpec import indexes it writes in contracts/. The
           # indexes are a quoted Git pathspec, not a shell glob, so an index that the regeneration deleted is seen.
-          generated="packages/benchhand-contracts/src/benchhand_contracts/schemas packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/internal_tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated tools/celcheck/internal/contracts contracts/main.tsp"
-          changed=$(git status --porcelain --untracked-files=all -- $generated ':(glob)contracts/*/main.tsp')
+          generated="packages/benchhand-contracts/src/benchhand_contracts/schemas packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/internal_tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated tools/celcheck/internal/contracts"
+          changed=$(git status --porcelain --untracked-files=all -- $generated contracts/main.tsp ':(glob)contracts/*/main.tsp')
           if [ -n "$changed" ]; then
               echo "contracts: generated files are out of date; run \`task contracts\` and commit:" >&2
               echo "$changed" >&2
@@ -888,9 +888,9 @@ tasks:
           set -euo pipefail
           # Every directory `task contracts` writes, and the TypeSpec import indexes it writes in contracts/, as a
           # quoted Git pathspec.
-          generated="packages/benchhand-contracts/src/benchhand_contracts/schemas packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/internal_tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated tools/celcheck/internal/contracts contracts/main.tsp"
+          generated="packages/benchhand-contracts/src/benchhand_contracts/schemas packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/internal_tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated tools/celcheck/internal/contracts"
           # What is pushed is what is committed: an uncommitted correction mustn't stand in for a stale commit.
-          dirty=$(git status --porcelain --untracked-files=all -- $generated ':(glob)contracts/*/main.tsp')
+          dirty=$(git status --porcelain --untracked-files=all -- $generated contracts/main.tsp ':(glob)contracts/*/main.tsp')
           if [ -n "$dirty" ]; then
               echo "contracts: commit or stash these generated files, then push again:" >&2
               echo "$dirty" >&2

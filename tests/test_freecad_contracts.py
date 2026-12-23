@@ -266,7 +266,7 @@ def test_the_probe_has_no_absent_verdict_and_reuses_doctors_facts() -> None:
 
 
 def test_versioning_lists_the_three_contracts_at_0_1_0_provisional() -> None:
-    versions = Path(__file__).resolve().parents[1] / "docs" / "contract" / "versions" / "env"
+    versions = Path(__file__).resolve().parents[1] / "docs" / "contract" / "generated" / "versions" / "env"
     for contract in ("freecad-versions", "freecad-install", "freecad-probe"):
         text = (versions / f"{contract}.md").read_text(encoding="utf-8")
         assert f"`env/{contract}.schema.json` (version `0.2.0`) is provisional" in text, contract

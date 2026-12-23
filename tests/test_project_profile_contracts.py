@@ -581,7 +581,7 @@ def test_spec_011s_catalogue_check_passes_with_the_three_entries_in_the_descript
 
 
 def test_versioning_lists_project_profile_at_0_1_0_provisional() -> None:
-    text = (REPO_ROOT / "docs" / "contract" / "versions" / "project" / "profile.md").read_text(
+    text = (REPO_ROOT / "docs" / "contract" / "generated" / "versions" / "project" / "profile.md").read_text(
         encoding="utf-8"
     )
 
