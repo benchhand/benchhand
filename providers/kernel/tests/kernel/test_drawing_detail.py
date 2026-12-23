@@ -730,3 +730,17 @@ def test_a_reply_past_the_negotiated_message_limit_is_refused_as_over_budget(tmp
     assert match is not None
     assert LEAST_MESSAGE_BYTES < int(match.group(1)) < framing.DEFAULT_MAX_MESSAGE_BYTES - 4096
     assert int(match.group(2)) == LEAST_MESSAGE_BYTES - 4096
+
+
+@pytest.mark.parametrize("role", ["detail", "label"])
+def test_a_detail_s_letter_or_label_over_a_text_of_a_dimension_of_the_same_id_is_an_overlap(
+    sheet: Sheet, role: str
+) -> None:
+    """A drawing keeps its view ids and its dimension ids apart, so a dimension may be named ``detail_hole`` as the
+    detail view is: the detail's letter and label are still another annotation's, for the lint and the placer."""
+    [own] = [
+        p for p in sheet.annotations if isinstance(p, Text) and p.role == role and p.owner == "detail_hole"
+    ]
+    value = dataclasses.replace(own, role="value")
+    findings = checks.lint_overlaps(_tampered(sheet, annotations=[*sheet.annotations, value]))
+    assert "overlap.annotation" in [f.code for f in findings]

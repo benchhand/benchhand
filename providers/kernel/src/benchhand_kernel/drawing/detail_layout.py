@@ -108,8 +108,8 @@ def _across(
         spot = tuple(p + sign * feature.radius * r for p, r in zip(feature.point, right, strict=True))
         point = (spot[0], spot[1], spot[2])
         planes[name] = PlaneFeature(
-            name, (sign * right[0], sign * right[1], sign * right[2]), point, (point,)
-        )
+            name, (sign * right[0], sign * right[1], sign * right[2]), point, (point,), point
+        )  # the plane touches the circle at one point, which is its centre too
     return replace(dimension, features=names), planes
 
 

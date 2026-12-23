@@ -753,3 +753,24 @@ def test_the_worker_reads_no_more_than_the_sheet_bound() -> None:
     )
     assert done.returncode == 0, done.stderr
     assert [f["code"] for f in json.loads(done.stdout)["findings"]] == ["sheet.over_budget"]
+
+
+def test_a_section_s_letter_over_a_dimension_s_value_of_the_same_id_refuses_the_sheet(
+    sheet: dict[str, Any],
+) -> None:
+    """A drawing keeps its view ids and its dimension ids apart, so a section may be named ``length`` as a dimension
+    is: its letter over the dimension's value is still another annotation's, while the dimension's own text is not."""
+    value = _text(sheet, "length")
+    letter = {**copy.deepcopy(value), "role": "section"}
+    assert [f.code for f in preflight(_insert_annotation(sheet, letter))] == ["overlap.annotation"]
+    assert preflight(_insert_annotation(sheet, {**letter, "role": "value"})) == []
+
+
+def test_a_detail_s_letter_over_a_dimension_s_value_of_the_same_id_refuses_the_sheet(
+    sheet: dict[str, Any],
+) -> None:
+    """A detail view may be named ``length`` as a dimension is: its letter, of role ``detail``, over the dimension's
+    value is still another annotation's, as a section's is."""
+    value = _text(sheet, "length")
+    letter = {**copy.deepcopy(value), "role": "detail"}
+    assert [f.code for f in preflight(_insert_annotation(sheet, letter))] == ["overlap.annotation"]

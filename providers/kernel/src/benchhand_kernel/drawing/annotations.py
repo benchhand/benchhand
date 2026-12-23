@@ -33,6 +33,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 from benchhand_contracts.models.record.drawing_schema import (
@@ -417,12 +418,23 @@ def annotations_from_record(drawing: ProjectPartDrawing, features: dict[str, Fea
 
 
 def named_features(drawing: ProjectPartDrawing) -> set[str]:
-    """Every feature id the table names: its datums, its dimensions' and tolerances' features, its views' normal_to and a detail's feature,
-    and each feature it states an intent for."""
+    """Every feature id the table names: its datums, its dimensions' and tolerances' features, its views' normal_to
+    and through, a detail's feature, and each feature it states an intent for."""
     names = {d.feature for d in (drawing.datum_features or {}).values()}
     names |= set(drawing.features or {})
     names |= {f for d in drawing.dimensions or () for f in d.features}
     names |= {f for t in drawing.geometric_tolerances or () for f in t.features}
     names |= {v.normal_to for v in drawing.views or () if isinstance(v.normal_to, str)}
     names |= {v.feature for v in drawing.views or () if v.feature}
+    datums = drawing.datum_features or {}
+    for view in drawing.views or ():
+        names |= {datums[r].feature if r in datums else r for r in through(view)}
     return names
+
+
+def through(view: Any) -> list[str]:
+    """The references a view's ``through`` names, as a list."""
+    held = getattr(view.through, "root", view.through)
+    if held is None:
+        return []
+    return [held] if isinstance(held, str) else list(held)
