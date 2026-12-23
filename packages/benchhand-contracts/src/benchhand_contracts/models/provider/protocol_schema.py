@@ -688,7 +688,7 @@ class KernelReadbackField(StrEnum):
 
     field_3mf_read = "3mf.read"
     """
-    The 3MF doesn't open, or isn't a mesh lib3mf reads
+    The 3MF doesn't open, isn't a mesh lib3mf reads, or is past the readback's limits on bytes, entries, build items or triangles
     """
     field_3mf_unit = "3mf.unit"
     """
@@ -700,15 +700,19 @@ class KernelReadbackField(StrEnum):
     """
     field_3mf_transform = "3mf.transform"
     """
-    The build item's transform isn't the part's rotation
+    The build item's transform isn't the part's rotation as the export writes it, at six decimals, with no shift
     """
     field_3mf_volume = "3mf.volume"
     """
     The 3MF's volume differs from the STEP's by more than the tolerance
     """
+    field_3mf_bodies = "3mf.bodies"
+    """
+    The 3MF's mesh, as modelled, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds
+    """
     stl_read = "stl.read"
     """
-    The STL doesn't open, or isn't a mesh trimesh reads
+    The STL isn't the binary STL the export writes, is past the readback's limits, has a corner that isn't a finite number, or isn't a mesh trimesh reads
     """
     stl_closed = "stl.closed"
     """
@@ -724,7 +728,7 @@ class KernelReadbackField(StrEnum):
     """
     stl_bounds = "stl.bounds"
     """
-    The STL's bounding box is more than 0.001 mm from the placed 3MF's
+    The STL's bounding box is more than 0.001 mm from that of the 3MF's mesh placed by the transform the 3MF carries
     """
     stl_triangles = "stl.triangles"
     """
@@ -733,6 +737,10 @@ class KernelReadbackField(StrEnum):
     stl_volume = "stl.volume"
     """
     The STL's signed volume isn't positive
+    """
+    stl_bodies = "stl.bodies"
+    """
+    The STL, turned back by the part's rotation, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds
     """
 
 
@@ -761,7 +769,7 @@ class KernelReadbackFailure(ContractModel):
 
 class KernelPrintReadback(ContractModel):
     """
-    One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL. `pass` with no failure, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64)
+    One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL, and each file is held against the request's STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64). A `pass` with a `reason` is no pass
     """
 
     model_config = ConfigDict(
@@ -773,7 +781,7 @@ class KernelPrintReadback(ContractModel):
     A part number, as `KernelBuildPart` has it
     """
     status: KernelReadbackStatus
-    failures: Annotated[list[KernelReadbackFailure], Field(max_length=12)]
+    failures: Annotated[list[KernelReadbackFailure], Field(max_length=14)]
     reason: Annotated[str | None, Field(max_length=128, pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")] = None
     """
     A finding or error code, such as kernel.glb_disagrees
@@ -833,7 +841,7 @@ class KernelExportOutput(ContractModel):
     checks: Annotated[list[Check], Field(max_length=10000)]
     readback: Annotated[list[KernelPrintReadback] | None, Field(max_length=5000)] = None
     """
-    One per exported part, when the provider reads its print files back; a provider before 2.4.0 sends none
+    One per part exported in both formats whose two files were written, when the provider reads its print files back; a part exported in one format has none, and a provider before 2.4.0 sends none
     """
 
 

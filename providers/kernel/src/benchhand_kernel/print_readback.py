@@ -8,172 +8,300 @@
 The export writes the 3MF with ``benchhand_kernel.threemf`` and the STL with ``export.stl_bytes``. ``read_back``
 opens both again: lib3mf reads the 3MF, trimesh the STL. Each field found wrong is one failure, named for the field:
 
-- ``3mf.read``: lib3mf can't open the package, or its build item isn't a mesh;
+- ``3mf.read``: lib3mf can't open the package, its build item isn't a mesh, a corner isn't a finite number, or the
+  package, what it unpacks to or its mesh is past the readback's ``Limits``;
 - ``3mf.unit``: the model's unit isn't the millimetre;
 - ``3mf.build_items``: the model has other than one build item (the first is read on);
-- ``3mf.transform``: the build item's transform isn't the part's rotation, within ``TRANSFORM_TOLERANCE`` an entry;
-- ``3mf.volume``: the mesh's volume is farther from the STEP's than ``Expected.volume_tolerance_mm3``;
-- ``stl.read``: trimesh can't read the STL, it holds no triangle, or a corner isn't a finite number (and
-  ``3mf.read`` likewise for the 3MF);
+- ``3mf.transform``: the build item's transform isn't the part's rotation as the export writes it, at six decimals,
+  within ``TRANSFORM_TOLERANCE`` an entry, with no shift;
+- ``3mf.volume``: the mesh's volume is farther from the STEP's than ``print_bodies.volume_tolerance`` allows;
+- ``3mf.bodies``: the mesh, as modelled, doesn't hold the STEP's shells, each with its volume, centre and bounds
+  (``print_bodies``);
+- ``stl.read``: the STL isn't the binary STL the export writes, it is past the ``Limits``, a corner isn't a finite
+  number, or trimesh can't read a mesh from it;
 - ``stl.closed``, ``stl.winding``, ``stl.degenerate``: the STL is open, wound inconsistently, or has a face of no area;
 - ``stl.volume``: the STL's signed volume isn't positive, so its faces are wound inward;
-- ``stl.bounds``: a side of its bounding box is more than ``BOUNDS_TOLERANCE_MM`` from the 3MF mesh's, turned by
-  the part's rotation;
-- ``stl.triangles``: the STL and that turned 3MF mesh don't hold the same triangles (spec 016 FR-033).
+- ``stl.bodies``: the STL, turned back by the part's rotation, doesn't hold the STEP's shells;
+- ``stl.bounds``: a side of its bounding box is more than ``BOUNDS_TOLERANCE_MM`` from that of the 3MF mesh placed
+  by the transform the 3MF carries;
+- ``stl.triangles``: the STL and that placed 3MF mesh don't hold the same triangles (spec 016 FR-033).
 
-The STL is held against the 3MF mesh turned by the rotation the request names, not by the transform the 3MF
-carries, so a wrong transform fails ``3mf.transform`` alone and a wrongly turned STL fails on its own fields.
+Each file is held against the STEP the request named, so two files that agree with each other and are both wrong
+fail, and the STL against the 3MF as the 3MF places it, so a transform that is a little off moves the 3MF away from
+the STL.
 
-The volume tolerance [E]: design-v8.7 gives 0.1 % of the STEP's volume, but a mesh lies up to its deflection from
-the surface, so its volume can differ from the B-rep's by up to the surface area times the deflection: a 10 mm
-cylinder's mesh holds 0.114 % less. The tolerance is the larger of the two, which still fails a mesh of another
-part, another unit or a missing shell.
-
-When lib3mf or trimesh isn't installed, as lib3mf isn't on Linux arm64, the readback is ``unknown`` with
-``readback.oracle_missing`` and no failure: never a pass."""
+The oracles. lib3mf is the official ``lib3mf`` distribution; Linux arm64 has no wheel of it, and build123d installs
+``py-lib3mf`` there, which has a module of the same name and another interface. So on Linux arm64, or wherever the
+``lib3mf`` or ``trimesh`` distribution isn't installed or doesn't load, the readback is ``unknown`` with
+``readback.oracle_missing`` and no failure, and the files are still written: never a pass."""
 
 from __future__ import annotations
 
-import functools
+import importlib.metadata
 import io
+import platform
+import struct
+import sys
+import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from benchhand_kernel import mesh
+from benchhand_kernel import mesh, print_bodies
 from benchhand_kernel.rotation import Matrix
 
 ORACLE_MISSING = "readback.oracle_missing"
-TRANSFORM_TOLERANCE = 1e-6
-"""How far an entry of the 3MF's transform may be from the rotation's: past the six decimals it is written with."""
+ORACLES = ("lib3mf", "trimesh")
+"""The distributions the readback needs, by their own names, not their modules'."""
+TRANSFORM_TOLERANCE = 1e-7
+"""How far an entry of the 3MF's transform, as lib3mf's 32-bit floats give it, may be from the rotation at the six
+decimals it is written with: a 32-bit float lies within 6e-8 of a number up to 1."""
 BOUNDS_TOLERANCE_MM = 0.001
-VOLUME_SHARE = 0.001
 MESSAGE_CHARS = 500
+STL_HEADER = 84
+STL_RECORD = 50
 
 Failure = tuple[str, str]
 
 
 @dataclass(frozen=True)
+class Limits:
+    """The most the readback reads [E]: the bytes of each file and what the 3MF unpacks to (1 GiB, the bound on a
+    provider's file), the 3MF's entries and build items, the triangles and corners of a mesh, and the bodies one is
+    split into. A file past one fails on its read field, so nothing past them is allocated."""
+
+    file_bytes: int = 1 << 30
+    unpacked_bytes: int = 1 << 30
+    entries: int = 64
+    build_items: int = 64
+    triangles: int = 20_000_000
+    bodies: int = 1024
+
+
+LIMITS = Limits()
+
+
+@dataclass(frozen=True)
 class Expected:
-    """What the part's files must hold: its ``rotation``, the STEP's ``volume_mm3``, and how far the 3MF mesh's
-    volume may be from it."""
+    """What the part's files must hold: the ``rotation`` as the export writes it (``rotation.rounded``), the STEP's
+    shells, and the deflection the export meshed it at."""
 
     rotation: Matrix
-    volume_mm3: float
-    volume_tolerance_mm3: float
+    bodies: tuple[print_bodies.Body, ...]
+    deflection_mm: float
+
+    @property
+    def whole(self) -> print_bodies.Body:
+        """The STEP as one body: its volume and areas summed, for the 3MF's whole volume."""
+        total = sum(each.volume_mm3 for each in self.bodies)
+        area = sum(each.area_mm2 for each in self.bodies)
+        curved = sum(each.curved_area_mm2 for each in self.bodies)
+        return print_bodies.Body(total, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), area, curved)
 
 
-def volume_tolerance(volume_mm3: float, area_mm2: float, deflection_mm: float) -> float:
-    """The larger of ``VOLUME_SHARE`` of the volume and the area times the mesh's deflection."""
-    return max(VOLUME_SHARE * abs(volume_mm3), area_mm2 * deflection_mm)
+class _Unreadable(Exception):
+    """A file the readback doesn't read on, with the sentence that says why."""
 
 
-@functools.cache
-def _wrapper() -> Any:
-    import lib3mf  # noqa: PLC0415 - optional: Linux arm64 has no wheel
-
-    return lib3mf.get_wrapper()
+def oracle_available() -> bool:
+    """Whether lib3mf and trimesh can read the files here: never on Linux arm64, whose ``lib3mf`` module, if any, is
+    ``py-lib3mf``'s, and only where both distributions are installed."""
+    if sys.platform == "linux" and platform.machine().lower() in {"aarch64", "arm64"}:
+        return False
+    try:
+        for name in ORACLES:
+            importlib.metadata.distribution(name)
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    return True
 
 
 def _oracles() -> tuple[Any, Any, Any]:
-    """lib3mf's module and wrapper, and trimesh; ``ImportError`` or ``OSError`` when one isn't installed."""
-    import lib3mf  # noqa: PLC0415
+    """lib3mf's module and wrapper, and trimesh; ``ImportError``, ``OSError`` or ``AttributeError`` when one doesn't
+    load."""
+    import lib3mf  # noqa: PLC0415 - optional: not on Linux arm64
     import trimesh  # noqa: PLC0415
 
-    return lib3mf, _wrapper(), trimesh
+    return lib3mf, lib3mf.get_wrapper(), trimesh
 
 
-def _build_items(model: Any) -> list[Any]:
+def _package_size(package: bytes, limits: Limits) -> None:
+    if len(package) > limits.file_bytes:
+        raise _Unreadable(f"the 3MF is {len(package)} bytes, past the readback's {limits.file_bytes}")
+    try:
+        with zipfile.ZipFile(io.BytesIO(package)) as archive:
+            entries = archive.infolist()
+    except zipfile.BadZipFile as failure:
+        raise _Unreadable(f"the 3MF isn't a zip archive: {failure}") from None
+    if len(entries) > limits.entries:
+        raise _Unreadable(f"the 3MF holds {len(entries)} entries, past the readback's {limits.entries}")
+    unpacked = sum(each.file_size for each in entries)
+    if unpacked > limits.unpacked_bytes:
+        raise _Unreadable(f"the 3MF unpacks to {unpacked} bytes, past the readback's {limits.unpacked_bytes}")
+
+
+def _build_items(model: Any, limits: Limits) -> list[Any]:
     found = model.GetBuildItems()
+    if found.Count() > limits.build_items:
+        raise _Unreadable(
+            f"the 3MF has {found.Count()} build items, past the readback's {limits.build_items}"
+        )
     items = []
     while found.MoveNext():
         items.append(found.GetCurrent())
     return items
 
 
-def _transform(item: Any) -> list[list[float]]:
-    """The build item's transform as four rows of three, the identity when it has none."""
-    if not item.HasObjectTransform():
-        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0]]
-    fields = item.GetObjectTransform().Fields
-    return [[float(fields[row][column]) for column in range(3)] for row in range(4)]
-
-
-def _transform_failure(item: Any, expected: Matrix) -> Failure | None:
-    """The 3MF multiplies a row vector by its transform, so its rows are the rotation's columns."""
-    written = _transform(item)
-    wanted = [[expected[column][row] for column in range(3)] for row in range(3)] + [[0.0, 0.0, 0.0]]
-    pairs = (pair for got, want in zip(written, wanted, strict=True) for pair in zip(got, want, strict=True))
-    if all(abs(a - b) <= TRANSFORM_TOLERANCE for a, b in pairs):  # a NaN entry is never within it
-        return None
-    return ("3mf.transform", f"the build item's transform {written} isn't the part's rotation {wanted}")
-
-
-def _signed_volume(vertices: Any, faces: Any) -> float:
+def _transform(item: Any) -> Any:
+    """The build item's transform as four rows of three, the identity when it has none. It is read whatever
+    ``HasObjectTransform`` says, which is false for a transform within lib3mf's own tolerance of the identity."""
     import numpy  # noqa: PLC0415
 
-    corners = vertices[faces]
-    return float(numpy.einsum("ij,ij->i", corners[:, 0], numpy.cross(corners[:, 1], corners[:, 2])).sum() / 6)
+    fields = item.GetObjectTransform().Fields
+    return numpy.array([[float(fields[row][column]) for column in range(3)] for row in range(4)])
 
 
-def _mesh_of(model: Any, item: Any) -> tuple[Any, Any]:
+def written_transform(rotation: Matrix) -> Any:
+    """The four rows of three of a 3MF transform that places a mesh as ``rotation`` turns it: a row vector times the
+    rows, which are the rotation's columns, then no shift."""
+    import numpy  # noqa: PLC0415
+
+    return numpy.vstack([numpy.array(rotation, dtype=float).T, numpy.zeros(3)])
+
+
+def _transform_failure(written: Any, expected: Matrix) -> Failure | None:
+    import numpy  # noqa: PLC0415
+
+    wanted = written_transform(expected)
+    if bool((numpy.abs(written - wanted) <= TRANSFORM_TOLERANCE).all()):  # a NaN entry is never within it
+        return None
+    return (
+        "3mf.transform",
+        f"the build item's transform {written.tolist()} isn't the part's rotation {wanted.tolist()}",
+    )
+
+
+def _mesh_of(model: Any, item: Any, limits: Limits) -> tuple[Any, Any]:
     import numpy  # noqa: PLC0415
 
     found = model.GetMeshObjectByID(item.GetObjectResourceID())
+    triangles, corners = found.GetTriangleCount(), found.GetVertexCount()
+    if max(triangles, corners) > limits.triangles:
+        raise _Unreadable(
+            f"the 3MF's mesh has {triangles} triangles and {corners} corners, past {limits.triangles}"
+        )
     vertices = numpy.array([list(each.Coordinates) for each in found.GetVertices()], dtype=float)
     faces = numpy.array([list(each.Indices) for each in found.GetTriangleIndices()], dtype=int)
     if vertices.ndim != 2 or faces.ndim != 2 or len(faces) == 0:
-        raise ValueError("the build item's mesh has no triangle")
+        raise _Unreadable("the build item's mesh has no triangle")
     if not numpy.isfinite(vertices).all():
-        raise ValueError("the build item's mesh has a corner that isn't a finite number")
+        raise _Unreadable("the build item's mesh has a corner that isn't a finite number")
     return vertices, faces
 
 
-def _model_checks(model: Any, lib3mf: Any) -> tuple[list[Failure], Any | None]:
+def _model_checks(model: Any, lib3mf: Any, limits: Limits) -> tuple[list[Failure], Any | None]:
     """The unit and build item failures, and the one build item read on, None when there is none."""
     failures: list[Failure] = []
     unit = model.GetUnit()
     if unit != lib3mf.ModelUnit.MilliMeter:
         failures.append(("3mf.unit", f"the 3MF's unit is {unit.name}, not the millimetre"))
-    items = _build_items(model)
+    items = _build_items(model, limits)
     if len(items) != 1:
         failures.append(("3mf.build_items", f"the 3MF has {len(items)} build items, not one"))
     return failures, items[0] if items else None
 
 
-def _read_3mf(package: bytes, expected: Expected, oracles: tuple[Any, Any, Any]) -> tuple[list[Failure], Any]:
-    """The 3MF's failures, and its mesh turned by the part's rotation, or None when it can't be read."""
+def _bodies_failure(
+    field: str, pieces: Sequence[print_bodies.Body], expected: Expected, limits: Limits
+) -> Failure | None:
+    """The failure of a file whose mesh, as modelled, doesn't hold the STEP's shells."""
+    if len(pieces) > limits.bodies:
+        return (field, f"the file holds {len(pieces)} bodies, past the readback's {limits.bodies}")
+    difference = print_bodies.mismatch(expected.bodies, pieces, expected.deflection_mm)
+    return None if difference is None else (field, f"the file isn't the STEP's geometry: {difference}")
+
+
+def _volume_failure(pieces: Sequence[print_bodies.Body], expected: Expected) -> Failure | None:
+    whole = expected.whole
+    volume = sum(each.volume_mm3 for each in pieces)
+    tolerance = print_bodies.volume_tolerance(
+        whole, expected.deflection_mm, print_bodies.quantum(expected.bodies)
+    )
+    if abs(volume - whole.volume_mm3) <= tolerance:  # NaN is never within it
+        return None
+    return ("3mf.volume", f"the 3MF's volume is {volume:.6g} mm3 and the STEP's {whole.volume_mm3:.6g} mm3")
+
+
+def _read_model(
+    package: bytes, oracles: tuple[Any, Any, Any], limits: Limits
+) -> tuple[list[Failure], Any, Any]:
+    """The 3MF's unit and build item failures, its one build item and its model; ``_Unreadable`` when it can't be
+    read on."""
     lib3mf, wrapper, _ = oracles
+    _package_size(package, limits)
     model = wrapper.CreateModel()
     try:
         model.QueryReader("3mf").ReadFromBuffer(package)
-        failures, item = _model_checks(model, lib3mf)
+        failures, item = _model_checks(model, lib3mf, limits)
+    except lib3mf.ELib3MFException as failure:
+        raise _Unreadable(f"lib3mf can't read the 3MF: {failure}") from None
+    return failures, item, model
+
+
+def _read_3mf(
+    package: bytes, expected: Expected, oracles: tuple[Any, Any, Any], limits: Limits
+) -> tuple[list[Failure], tuple[Any, Any] | None]:
+    """The 3MF's failures, and its mesh placed by the transform it carries, or None when it can't be placed."""
+    import numpy  # noqa: PLC0415
+
+    try:
+        failures, item, model = _read_model(package, oracles, limits)
         if item is None:
             return failures, None
-        vertices, faces = _mesh_of(model, item)
-    except (lib3mf.ELib3MFException, ValueError) as failure:
+        vertices, faces = _mesh_of(model, item, limits)
+    except (_Unreadable, oracles[0].ELib3MFException) as failure:
         return [("3mf.read", f"lib3mf can't read the 3MF's mesh: {failure}")], None
-    wrong = _transform_failure(item, expected.rotation)
-    failures += [wrong] if wrong is not None else []
-    volume = _signed_volume(vertices, faces)
-    if not abs(volume - expected.volume_mm3) <= expected.volume_tolerance_mm3:  # NaN is never within it
-        failures.append(
-            (
-                "3mf.volume",
-                f"the 3MF's volume is {volume:.6g} mm3 and the STEP's {expected.volume_mm3:.6g} mm3",
-            )
+    written, pieces = _transform(item), print_bodies.mesh_bodies(vertices, faces)
+    found = [
+        _transform_failure(written, expected.rotation),
+        _volume_failure(pieces, expected),
+        _bodies_failure("3mf.bodies", pieces, expected, limits),
+    ]
+    failures += [each for each in found if each is not None]
+    if not numpy.isfinite(written).all():
+        return failures, None
+    return failures, (vertices @ written[:3] + written[3], faces)
+
+
+def _stl_corners(stl: bytes, limits: Limits) -> None:
+    """Refuse an STL that isn't the binary STL the export writes, or is past the limits, or has a corner that isn't
+    a finite number, before trimesh allocates its mesh."""
+    import numpy  # noqa: PLC0415
+
+    if len(stl) > limits.file_bytes:
+        raise _Unreadable(f"the STL is {len(stl)} bytes, past the readback's {limits.file_bytes}")
+    if len(stl) < STL_HEADER:
+        raise _Unreadable("the STL is shorter than a binary STL's header")
+    (count,) = struct.unpack_from("<I", stl, STL_HEADER - 4)
+    if count > limits.triangles:
+        raise _Unreadable(f"the STL has {count} triangles, past the readback's {limits.triangles}")
+    if len(stl) != STL_HEADER + STL_RECORD * count:
+        raise _Unreadable(
+            f"the STL is {len(stl)} bytes, and a binary STL of {count} triangles is another size"
         )
-    turned = vertices @ [[row[column] for row in expected.rotation] for column in range(3)]
-    return failures, (turned, faces)
+    records = numpy.frombuffer(stl, dtype=numpy.uint8, offset=STL_HEADER).reshape(count, STL_RECORD)
+    if not numpy.isfinite(records[:, 12:48].copy().view("<f4")).all():
+        raise _Unreadable("the STL has a corner that isn't a finite number")
 
 
-def _load_stl(stl: bytes, trimesh: Any) -> Any | None:
+def _load_stl(stl: bytes, trimesh: Any, limits: Limits) -> Any:
+    _stl_corners(stl, limits)
     try:
         found = trimesh.load(io.BytesIO(stl), file_type="stl", process=False)
-    except Exception:  # noqa: BLE001 - any failure to parse bytes is a file trimesh can't read
-        return None
+    except Exception as failure:  # noqa: BLE001 - any failure to parse bytes is a file trimesh can't read
+        raise _Unreadable(f"trimesh can't read a mesh from the STL: {failure}") from None
     if not isinstance(found, trimesh.Trimesh) or len(found.faces) == 0:
-        return None
+        raise _Unreadable("trimesh can't read a mesh from the STL")
     found.merge_vertices()
     return found
 
@@ -199,24 +327,42 @@ def _against_3mf(found: Any, placed: tuple[Any, Any]) -> list[Failure]:
     low, high = vertices.min(axis=0), vertices.max(axis=0)
     off = float(max(abs(found.bounds[0] - low).max(), abs(found.bounds[1] - high).max()))
     if not off <= BOUNDS_TOLERANCE_MM:  # NaN is never within it
-        failures.append(("stl.bounds", f"the STL's bounding box is {off:.6g} mm from the 3MF's"))
+        failures.append(("stl.bounds", f"the STL's bounding box is {off:.6g} mm from the placed 3MF's"))
     difference = mesh.same_triangles(
         (found.vertices.tolist(), found.faces.tolist()), (vertices.tolist(), faces.tolist())
     )
     if difference is not None:
-        failures.append(("stl.triangles", f"the STL and the 3MF don't hold the same triangles: {difference}"))
+        failures.append(
+            ("stl.triangles", f"the STL and the placed 3MF don't hold the same triangles: {difference}")
+        )
     return failures
 
 
-def _read_stl(stl: bytes, placed: tuple[Any, Any] | None, trimesh: Any) -> list[Failure]:
+def _unplaced(found: Any, expected: Expected) -> Any:
+    """The STL's corners turned back by the part's rotation as written: row vectors times its inverse's columns."""
     import numpy  # noqa: PLC0415
 
-    found = _load_stl(stl, trimesh)
-    if found is None:
-        return [("stl.read", "trimesh can't read a mesh from the STL")]
-    if not numpy.isfinite(found.vertices).all():
-        return [("stl.read", "the STL has a corner that isn't a finite number")]
-    return _stl_shape(found) + (_against_3mf(found, placed) if placed is not None else [])
+    return numpy.asarray(found.vertices, dtype=float) @ numpy.linalg.inv(numpy.array(expected.rotation)).T
+
+
+def _read_stl(
+    stl: bytes, placed: tuple[Any, Any] | None, expected: Expected, trimesh: Any, limits: Limits
+) -> list[Failure]:
+    try:
+        found = _load_stl(stl, trimesh, limits)
+    except _Unreadable as failure:
+        return [("stl.read", str(failure))]
+    pieces = print_bodies.mesh_bodies(_unplaced(found, expected), _faces(found))
+    bodies = _bodies_failure("stl.bodies", pieces, expected, limits)
+    failures = _stl_shape(found) + ([bodies] if bodies is not None else [])
+    return failures + (_against_3mf(found, placed) if placed is not None else [])
+
+
+def _faces(found: Any) -> Any:
+    """A trimesh mesh's faces as an array of indices."""
+    import numpy  # noqa: PLC0415
+
+    return numpy.asarray(found.faces, dtype=int)
 
 
 def _row(pn: str, failures: Sequence[Failure]) -> dict[str, Any]:
@@ -227,11 +373,20 @@ def _row(pn: str, failures: Sequence[Failure]) -> dict[str, Any]:
     }
 
 
-def read_back(pn: str, stl: bytes, package: bytes, expected: Expected) -> dict[str, Any]:
+def missing(pn: str) -> dict[str, Any]:
+    """The readback of a part on a host without the oracles: unknown, and never a pass."""
+    return {"pn": pn, "status": "unknown", "failures": [], "reason": ORACLE_MISSING}
+
+
+def read_back(
+    pn: str, stl: bytes, package: bytes, expected: Expected, limits: Limits = LIMITS
+) -> dict[str, Any]:
     """The ``KernelPrintReadback`` of part ``pn``'s STL and 3MF."""
+    if not oracle_available():
+        return missing(pn)
     try:
         oracles = _oracles()
-    except (ImportError, OSError):
-        return {"pn": pn, "status": "unknown", "failures": [], "reason": ORACLE_MISSING}
-    failures, placed = _read_3mf(package, expected, oracles)
-    return _row(pn, failures + _read_stl(stl, placed, oracles[2]))
+    except (ImportError, OSError, AttributeError):
+        return missing(pn)
+    failures, placed = _read_3mf(package, expected, oracles, limits)
+    return _row(pn, failures + _read_stl(stl, placed, expected, oracles[2], limits))

@@ -131,13 +131,15 @@ export type KernelReadbackField =
   | "3mf.build_items"
   | "3mf.transform"
   | "3mf.volume"
+  | "3mf.bodies"
   | "stl.read"
   | "stl.closed"
   | "stl.winding"
   | "stl.degenerate"
   | "stl.bounds"
   | "stl.triangles"
-  | "stl.volume";
+  | "stl.volume"
+  | "stl.bodies";
 /**
  * What a print-file readback found
  */
@@ -1062,13 +1064,13 @@ export interface KernelReadbackFailure {
   message: string;
 }
 /**
- * One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL. `pass` with no failure, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64)
+ * One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL, and each file is held against the request's STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64). A `pass` with a `reason` is no pass
  */
 export interface KernelPrintReadback {
   pn: KernelPartNumber;
   status: KernelReadbackStatus;
   /**
-   * @maxItems 12
+   * @maxItems 14
    */
   failures:
     | []
@@ -1159,6 +1161,37 @@ export interface KernelPrintReadback {
         KernelReadbackFailure,
         KernelReadbackFailure,
         KernelReadbackFailure
+      ]
+    | [
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure
+      ]
+    | [
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure,
+        KernelReadbackFailure
       ];
   reason?: KernelCode;
 }
@@ -1191,7 +1224,7 @@ export interface KernelExportOutput {
     crack?: string;
   }[];
   /**
-   * One per exported part, when the provider reads its print files back; a provider before 2.4.0 sends none
+   * One per part exported in both formats whose two files were written, when the provider reads its print files back; a part exported in one format has none, and a provider before 2.4.0 sends none
    *
    * @maxItems 5000
    */

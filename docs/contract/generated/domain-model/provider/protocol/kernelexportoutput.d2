@@ -17,7 +17,7 @@ direction: right
     shape: sql_table
     "pn": "KernelPartNumber" { constraint: "req" }
     "status": "KernelReadbackStatus = pass|fail|unknown" { constraint: "req" }
-    "failures": "KernelReadbackFailure[0..12]" { constraint: "req" }
+    "failures": "KernelReadbackFailure[0..14]" { constraint: "req" }
     "reason": "KernelCode"
   }
   "provider_protocol__KernelExportOutput": {
@@ -56,7 +56,7 @@ direction: right
   link: "./kernelinspectoutput.svg"
 }
 
-"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelPrintReadback"."failures" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelReadbackFailure": "failures [0..12]" { class: composition }
+"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelPrintReadback"."failures" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelReadbackFailure": "failures [0..14]" { class: composition }
 "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."files" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput__files": "files [0..10000]" { class: composition }
 "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."checks" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput__checks": "checks [0..10000]" { class: composition }

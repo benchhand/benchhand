@@ -1778,22 +1778,24 @@ Example:
 
 A field of a print file that `fdm.print_readback` found wrong
 
-Type: `"3mf.read"` or `"3mf.unit"` or `"3mf.build_items"` or `"3mf.transform"` or `"3mf.volume"` or `"stl.read"` or `"stl.closed"` or `"stl.winding"` or `"stl.degenerate"` or `"stl.bounds"` or `"stl.triangles"` or `"stl.volume"`
+Type: `"3mf.read"` or `"3mf.unit"` or `"3mf.build_items"` or `"3mf.transform"` or `"3mf.volume"` or `"3mf.bodies"` or `"stl.read"` or `"stl.closed"` or `"stl.winding"` or `"stl.degenerate"` or `"stl.bounds"` or `"stl.triangles"` or `"stl.volume"` or `"stl.bodies"`
 
 Variants:
 
-- `"3mf.read"`: The 3MF doesn't open, or isn't a mesh lib3mf reads
+- `"3mf.read"`: The 3MF doesn't open, isn't a mesh lib3mf reads, or is past the readback's limits on bytes, entries, build items or triangles
 - `"3mf.unit"`: The 3MF's unit isn't the millimetre
 - `"3mf.build_items"`: The 3MF has other than one build item
-- `"3mf.transform"`: The build item's transform isn't the part's rotation
+- `"3mf.transform"`: The build item's transform isn't the part's rotation as the export writes it, at six decimals, with no shift
 - `"3mf.volume"`: The 3MF's volume differs from the STEP's by more than the tolerance
-- `"stl.read"`: The STL doesn't open, or isn't a mesh trimesh reads
+- `"3mf.bodies"`: The 3MF's mesh, as modelled, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds
+- `"stl.read"`: The STL isn't the binary STL the export writes, is past the readback's limits, has a corner that isn't a finite number, or isn't a mesh trimesh reads
 - `"stl.closed"`: The STL is open
 - `"stl.winding"`: The STL's faces aren't wound consistently
 - `"stl.degenerate"`: The STL has a face of no area
-- `"stl.bounds"`: The STL's bounding box is more than 0.001 mm from the placed 3MF's
+- `"stl.bounds"`: The STL's bounding box is more than 0.001 mm from that of the 3MF's mesh placed by the transform the 3MF carries
 - `"stl.triangles"`: The STL and the placed 3MF don't hold the same triangles
 - `"stl.volume"`: The STL's signed volume isn't positive
+- `"stl.bodies"`: The STL, turned back by the part's rotation, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds
 
 ### `KernelReadbackStatus`
 
@@ -1825,7 +1827,7 @@ Example:
 
 ### `KernelPrintReadback`
 
-One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL. `pass` with no failure, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64)
+One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL, and each file is held against the request's STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64). A `pass` with a `reason` is no pass
 
 Type: object
 
@@ -1833,7 +1835,7 @@ Type: object
 |---|---|---|---|
 | `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
 | `status` | [`KernelReadbackStatus`](#kernelreadbackstatus) | yes |  |
-| `failures` | array of [`KernelReadbackFailure`](#kernelreadbackfailure) | yes | `maxItems: 12` |
+| `failures` | array of [`KernelReadbackFailure`](#kernelreadbackfailure) | yes | `maxItems: 14` |
 | `reason` | [`KernelCode`](#kernelcode) | no |  |
 
 No other properties are allowed.
@@ -1870,7 +1872,7 @@ Type: object
 | `checks[].closed` | boolean | yes |  |
 | `checks[].outward` | boolean | yes |  |
 | `checks[].crack` | string | no | The crack found, when the mesh has one `minLength: 1`, `maxLength: 500` |
-| `readback` | array of [`KernelPrintReadback`](#kernelprintreadback) | no | One per exported part, when the provider reads its print files back; a provider before 2.4.0 sends none `maxItems: 5000` |
+| `readback` | array of [`KernelPrintReadback`](#kernelprintreadback) | no | One per part exported in both formats whose two files were written, when the provider reads its print files back; a part exported in one format has none, and a provider before 2.4.0 sends none `maxItems: 5000` |
 
 No other properties are allowed.
 

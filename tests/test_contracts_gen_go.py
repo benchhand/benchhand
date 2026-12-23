@@ -379,6 +379,7 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
         "schemas/drawing/sheet.schema.json",
         "schemas/model/diff.schema.json",
         "schemas/project/drawing.schema.json",
+        "schemas/project/shared.schema.json",  # kernel/export's print rotation (M3.20a)
         "schemas/provider/protocol.schema.json",
         "schemas/record/assembly.schema.json",
         "schemas/record/common.schema.json",

@@ -238,7 +238,7 @@ Relationships in diagram 11:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| KernelPrintReadback | composition via `failures` | KernelReadbackFailure | 0..12 |
+| KernelPrintReadback | composition via `failures` | KernelReadbackFailure | 0..14 |
 | KernelExportOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelExportOutput | composition via `files` | KernelExportOutput.files | 0..10000 |
 | KernelExportOutput | composition via `checks` | KernelExportOutput.checks | 0..10000 |
@@ -1457,13 +1457,13 @@ One field of a print file found wrong, and what was found
 
 In diagram 11.
 
-One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL. `pass` with no failure, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64)
+One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL, and each file is held against the request's STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64). A `pass` with a `reason` is no pass
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `pn` | `KernelPartNumber` | yes |  |
 | `status` | `KernelReadbackStatus = pass\|fail\|unknown` | yes |  |
-| `failures` | `KernelReadbackFailure[0..12]` | yes |  |
+| `failures` | `KernelReadbackFailure[0..14]` | yes |  |
 | `reason` | `KernelCode` | no |  |
 
 ### `KernelExportOutput`
@@ -1477,7 +1477,7 @@ What a `kernel/export` result carries in `output`: each file at its destination,
 | `kernel` | `KernelIdentity` | yes |  |
 | `files` | `object[0..10000]` | yes |  |
 | `checks` | `object[0..10000]` | yes |  |
-| `readback` | `KernelPrintReadback[0..5000]` | no | One per exported part, when the provider reads its print files back; a provider before 2.4.0 sends none |
+| `readback` | `KernelPrintReadback[0..5000]` | no | One per part exported in both formats whose two files were written, when the provider reads its print files back; a part exported in one format has none, and a provider before 2.4.0 sends none |
 
 ### `KernelExportOutput.files`
 

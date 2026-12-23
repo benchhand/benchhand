@@ -19,10 +19,11 @@ Whichever formats are asked for, both are made, read back and held against each 
 ``threemf.read`` gives them, placed by its build item's transform, and those of the STL as ``mesh.read_stl`` gives
 them must be the same, or the export fails with ``kernel.export_failed`` and writes nothing. A part with a
 ``rotation``, its print orientation (M3.20a), has its STL's corners turned by it about the origin, and its 3MF keeps
-the mesh as modelled with the rotation as its build item's transform (``benchhand_kernel.rotation``). Each part's
-files are then read back by lib3mf and trimesh (``benchhand_kernel.print_readback``), and ``output.readback`` gives
-what they found for ``fdm.print_readback``; it doesn't change the coverage. Each file asked for is then checked on
-its own (``mesh.measure``): a
+the mesh as modelled with the rotation as its build item's transform (``benchhand_kernel.rotation``). A part
+asked for in both formats has its files then read back by lib3mf and trimesh, each against the request's STEP
+(``benchhand_kernel.print_readback``), and ``output.readback`` gives what they found for ``fdm.print_readback`` once
+both files are written; a part asked for in one format has no readback, so no pair that wasn't delivered is
+credited. It doesn't change the coverage. Each file asked for is then checked on its own (``mesh.measure``): a
 mesh that is open, wound inward or cracked is listed in ``output.checks`` with the condition it breaks, and the
 coverage is ``fail`` with the first such file named. The files are still written and listed, so the host can see
 what the provider made and decide what to keep.
@@ -53,12 +54,14 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import glb, mesh, print_readback, rotation, threemf
+from benchhand_kernel import glb, mesh, print_bodies, print_readback, rotation, threemf
 from benchhand_kernel.inspection import Parts, Refusal, scratch
 
 EXPORT_FAILED = "kernel.export_failed"
 STL_FORMAT, THREEMF_FORMAT = "stl", "3mf"
 MEDIA_TYPES = {STL_FORMAT: "model/stl", THREEMF_FORMAT: "model/3mf"}
+PAIR = frozenset(MEDIA_TYPES)
+"""The formats of a print pair: a part's readback is sent only when both of its files were asked for and written."""
 
 
 def role_of(fmt: str) -> str:
@@ -200,15 +203,18 @@ def _turn_of(pn: str, declared: Mapping[str, Any]) -> rotation.Matrix:
 
 
 def readback_expected(shape: Any, turn: rotation.Matrix) -> print_readback.Expected:
-    """What the part's print files must hold: its rotation and the STEP's volume, from the B-rep."""
-    from OCP.BRepGProp import BRepGProp  # noqa: PLC0415
-    from OCP.GProp import GProp_GProps  # noqa: PLC0415
+    """What the part's print files must hold, from the request's STEP and not from the files: the rotation as the
+    export writes it, at six decimals, each shell of the B-rep, and the deflection the part is meshed at."""
+    return print_readback.Expected(
+        rotation.rounded(turn), print_bodies.step_bodies(shape), glb.deflection_mm(shape)
+    )
 
-    volume, area = GProp_GProps(), GProp_GProps()
-    BRepGProp.VolumeProperties_s(shape, volume)
-    BRepGProp.SurfaceProperties_s(shape, area)
-    tolerance = print_readback.volume_tolerance(volume.Mass(), area.Mass(), glb.deflection_mm(shape))
-    return print_readback.Expected(turn, volume.Mass(), tolerance)
+
+def _readback(pn: str, made: tuple[bytes, bytes], shape: Any, turn: rotation.Matrix) -> dict[str, Any]:
+    """The part's print-file readback, measuring its STEP only where the oracles can read the files."""
+    if not print_readback.oracle_available():
+        return print_readback.missing(pn)
+    return print_readback.read_back(pn, *made, readback_expected(shape, turn))
 
 
 def _both(pn: str, meshed: Mesh, declared: Mapping[str, Any], turn: rotation.Matrix) -> tuple[bytes, bytes]:
@@ -253,7 +259,8 @@ def _files(request: KernelExportInput, work: Path) -> tuple[list[Written], list[
         except glb.MeshError as failure:
             raise Refusal(EXPORT_FAILED, f"{pn} can't be meshed: {failure}") from None
         stl, package = _both(pn, meshed, declared[pn], turn)
-        readback.append(print_readback.read_back(pn, stl, package, readback_expected(shape, turn)))
+        if set(wanted.get(pn, {})) == PAIR:  # a part exported in one format has no print pair to credit
+            readback.append(_readback(pn, (stl, package), shape, turn))
         made = {STL_FORMAT: (stl, mesh.read_stl(stl)), THREEMF_FORMAT: (package, _package_mesh(package))}
         for fmt, path in sorted(wanted.get(pn, {}).items()):
             data, indexed = made[fmt]
@@ -354,5 +361,13 @@ def serve_export(
     return HookResultBase(
         coverage=coverage,
         artifacts=artifacts,
-        output=_output(kernel, files, [_check_row(each) for each in found], readback),
+        output=_output(kernel, files, [_check_row(each) for each in found], _delivered(readback, found)),
     )
+
+
+def _delivered(readback: Sequence[dict[str, Any]], found: Sequence[Written]) -> list[dict[str, Any]]:
+    """The readback of each part whose STL and 3MF were both written."""
+    formats: dict[str, set[str]] = {}
+    for each in found:
+        formats.setdefault(each.pn, set()).add(each.format)
+    return [row for row in readback if formats.get(row["pn"]) == PAIR]
