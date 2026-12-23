@@ -274,6 +274,9 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | Contract |
 |---|
 | [`store/location`](store/location.md) |
+| [`store/one-path-plan`](store/one-path-plan.md) |
+| [`store/slot-check`](store/slot-check.md) |
+| [`store/slot`](store/slot.md) |
 
 ### `tool`
 

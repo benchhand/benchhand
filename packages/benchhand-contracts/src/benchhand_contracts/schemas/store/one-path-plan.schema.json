@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/one-path-plan.schema.json",
+  "title": "OnePathPlan",
+  "description": "Provisional: a one-path write's plan, plan.json in .benchhand/tmp/write-<ulid>/, beside the goal's bytes in goal. path is the file the write replaces, relative to the project folder. start is the sha256 of the bytes the caller read there, or absent for a file the write creates; goal is the sha256 of the bytes it installs. op_id is the call's id, and allocated an id the write allocated, such as a new decision's number, when it allocated one [C-17]. A reader goes by format first, and refuses any other with store.format_unknown before it reads anything else [C-40]. The object is closed (design-v8.7 §5, One-path writes)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "kind",
+    "path",
+    "start",
+    "goal",
+    "op_id"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.plan/1"
+    },
+    "kind": {
+      "const": "single"
+    },
+    "path": {
+      "$ref": "#/$defs/ProjectFilePath"
+    },
+    "start": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FileSha256"
+        },
+        {
+          "const": "absent"
+        }
+      ]
+    },
+    "goal": {
+      "$ref": "#/$defs/FileSha256"
+    },
+    "op_id": {
+      "$ref": "#/$defs/OpUlid"
+    },
+    "allocated": {
+      "type": "string"
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.plan/1",
+      "kind": "single",
+      "path": "benchhand.toml",
+      "start": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "goal": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+      "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX"
+    },
+    {
+      "format": "benchhand.plan/1",
+      "kind": "single",
+      "path": "decisions/DR-004-hinge-pin.md",
+      "start": "absent",
+      "goal": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+      "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+      "allocated": "DR-004"
+    }
+  ],
+  "$defs": {
+    "ProjectFilePath": {
+      "description": "A file's path relative to the project folder, with / separators: not absolute, normalised (no empty, . or .. segment, and no trailing /), and no control character (U+0000 to U+001F, U+007F)",
+      "type": "string",
+      "pattern": "^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      }
+    },
+    "FileSha256": {
+      "description": "The sha256 of a file's bytes, in lowercase hex",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "OpUlid": {
+      "description": "A ULID as benchhand makes one: 26 characters of Crockford's base32, the first at most 7",
+      "type": "string",
+      "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    }
+  }
+}

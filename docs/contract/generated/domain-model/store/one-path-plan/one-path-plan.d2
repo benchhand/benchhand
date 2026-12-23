@@ -1,0 +1,16 @@
+...@../../classes
+direction: right
+
+"store_one_path_plan": {
+  class: document
+  label: "one-path-plan  «document»"
+  shape: sql_table
+  "format": "const benchhand.plan/1" { constraint: "req" }
+  "kind": "const single" { constraint: "req" }
+  "path": "ProjectFilePath" { constraint: "req" }
+  "start": "FileSha256 or const absent" { constraint: "req" }
+  "goal": "FileSha256" { constraint: "req" }
+  "op_id": "OpUlid" { constraint: "req" }
+  "allocated": "string"
+}
+
