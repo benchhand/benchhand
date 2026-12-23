@@ -9,9 +9,10 @@ that folder and binds the session to it when none is bound. A session holds one 
 bound one is refused with ``project.session_bound`` before anything is opened, and the session keeps its project.
 
 :func:`~benchhand_core.project.open.open_project` does the opening. A refusal it gives with a call that goes on,
-``project.not_found``'s ``init``, ``git.enclosing_repo``'s ``adopt_repository`` and ``project.pending_recovery``'s
-plain open, is the envelope's ``refused`` with that call as its next action; every other one is ``error`` with its
-finding. A refused open writes nothing.
+``project.not_found``'s ``init``, ``git.enclosing_repo``'s ``adopt_repository``, and the plain open of
+``project.pending_recovery`` and ``project.changed``, is the envelope's ``refused`` with that call as its next
+action; every other one is ``error`` with its finding. A refused open writes nothing. The warnings of an open's
+recovery and its own writes, ``write.conflict`` and ``write.recovered``, are the ok envelope's findings.
 
 A session that takes no binding after start, a run of one command, refuses another folder before anything is
 opened, as a bound session does. A refused open sets ``CallState.refused_folder``, so the call's audit entry and
@@ -95,8 +96,13 @@ def _payload(binding: ProjectBinding | None, opened: Opened | None) -> Envelope:
                 "read_only": False,
             }
         )
+    findings = [] if opened is None else list(opened.findings)
     return build(
-        ResultParts(status=EnvelopeStatus.ok, payload=payload.model_dump(mode="json", exclude_none=True))
+        ResultParts(
+            status=EnvelopeStatus.ok,
+            payload=payload.model_dump(mode="json", exclude_none=True),
+            findings=findings,
+        )
     )
 
 
