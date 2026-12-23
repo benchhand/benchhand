@@ -34,7 +34,7 @@ Relationships in diagram 1:
 | `args` | `object by key` | no | Each check's arguments, by check id, such as [args.mass_target] tolerance_pct |
 | `stages` | `FlowFileStage[1..*]` | no | The stages, in flow order; omitted, the shipped flow's |
 | `transitions` | `FlowFileTransition[]` | no | The transitions between stages |
-| `rules` | `FlowFileRuleList by key` | no | The CEL rule lists a condition may read as rules.\<name> |
+| `rules` | `FlowFileRuleList by key` | no | The CEL rule lists, by name; a condition reads a list's output as rules.outputs.\<name> |
 
 ### `FlowFileMilestone`
 

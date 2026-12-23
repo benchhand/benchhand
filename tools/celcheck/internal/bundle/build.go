@@ -40,7 +40,7 @@ type List struct {
 	Source []byte
 }
 
-// BundlePath is the path of a list's bundle beside it: the list's path with .celpolicy replaced by
+// BundlePath is the path of a list's bundle beside it: the list's path with .cel.toml replaced by
 // .celbundle.json (FR-013).
 func BundlePath(list string) (string, error) {
 	stem, ok := strings.CutSuffix(list, ListSuffix)
@@ -100,7 +100,7 @@ func Build(compiled *policy.Compiled, profileDigest string, checker contracts.Ch
 		ProfileSha256: contracts.Sha256(profileDigest),
 		Checker:       contracts.BundleChecker{Engine: string(checker.Engine), Version: checker.Version, CelGo: *checker.CelGo},
 		RuleList: contracts.CompiledRuleList{
-			File: contracts.RuleListFile(list.File), SourceSha256: digest(list.Source),
+			File: contracts.RuleListPath(list.File), SourceSha256: digest(list.Source),
 			Scope: contracts.ScopeName(list.Scope), Kind: list.Kind, OutputType: output,
 		},
 	}

@@ -15,14 +15,10 @@ import re
 import shutil
 import subprocess
 from collections.abc import Mapping
-from importlib.resources import files
 from pathlib import Path
 
 import pytest
 from benchhand_contracts import schema_at
-from benchhand_core.cel.bundle import Origin, RuleListSource
-from benchhand_core.cel.host import CelHost
-from benchhand_core.cel.rule_lists import load_rule_lists
 from benchhand_core.flow.cel import CelCheck, CelIssue, ScopeSlot
 from benchhand_core.flow.definition import RuleListKind, RulesBundle, VerifiedRuleList
 from benchhand_core.record import store
@@ -119,16 +115,18 @@ def verified_bundles(folder: Path) -> dict[RuleListKind, VerifiedRuleList]:
 
 
 def shipped_rule_lists() -> dict[RuleListKind, VerifiedRuleList]:
-    """The four rule lists benchhand ships beside flow.yaml (`flow/data/`), each judged by the real CEL host against
-    its shipped bundle, as spec 002's `load_rule_lists` does."""
-    folder = Path(str(files("benchhand_core.flow") / "data"))
+    """The four rule lists of the gate machinery's flow.yaml, frozen at the prototype in ``tests/fixtures/flow/
+    legacy-lists/`` with the bundles the compile tool made of them. They left the package data in M2.14 (design-v8.7
+    section 5: ``fidelity`` is a TOML list now, and the other three retired), and the gate machinery that reads them
+    goes in M5.7e. A list is judged by no host here: the bundle is read as a ``RulesBundle`` and bound to the list's
+    bytes, as ``verified_bundles`` binds one to a copy of the prototype's."""
+    folder = REPOSITORY / "tests" / "fixtures" / "flow" / "legacy-lists"
     verified = {}
     for kind in RuleListKind:
-        source = RuleListSource(Origin.benchhand, kind, f"{kind.value.replace('_', '-')}.celpolicy", folder)
-        report = load_rule_lists(CelHost({ScopeSlot(kind.value): f"rule_list.{kind.value}"}), [source])
-        assert not report.refused, report.findings
-        loaded = report.lists[0]
-        verified[kind] = VerifiedRuleList(kind, loaded.text, loaded.bundle)
+        stem = kind.value.replace("_", "-")
+        source = (folder / f"{stem}.celpolicy").read_bytes()
+        bundle = RulesBundle.model_validate_json((folder / f"{stem}.celbundle.json").read_bytes())
+        verified[kind] = VerifiedRuleList(kind, source, bundle)
     return verified
 
 

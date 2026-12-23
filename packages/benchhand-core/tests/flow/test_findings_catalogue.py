@@ -179,7 +179,6 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
         "PROVIDER_ROOT": "the fixed name of the provider root",
     },
     "benchhand-core/tests/flow/legacy_loader.py:_rule_lists": {"kind.value": _RULE_LIST_KIND},
-    "flow/merge.py:_dispatch": {"_list_name(kind, origin)": _LIST},
     "flow/merge.py:_failed": {"_list_name(kind, origin)": _LIST},
     "flow/merge.py:_fidelity": {
         "_list_name(kind, origin)": _LIST,

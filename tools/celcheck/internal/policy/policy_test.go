@@ -23,7 +23,7 @@ const (
 	celPackageData   = "../../../../packages/benchhand-contracts/src/benchhand_contracts/cel"
 	refusalFixtures  = "../../../../tests/fixtures/cel/policy-refusals"
 	explanationCases = "../../../../tests/fixtures/cel/explanations"
-	yamlRefusals     = "../../../../tests/fixtures/cel/yaml-refusals"
+	tomlRefusals     = "../../../../tests/fixtures/cel/toml-refusals"
 )
 
 type position struct {
@@ -77,7 +77,7 @@ func compileFixture(t *testing.T, dir string, c fixtureCase) (*Compiled, string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, c.File+".celpolicy")
+	path := filepath.Join(dir, c.File+".cel.toml")
 	compiled, err := Compile(built, scope, path, path, readFile(t, path), contracts.RuleListKind(c.Kind))
 	return compiled, path, err
 }
@@ -118,7 +118,7 @@ func TestEachRefusalFixtureIsRefusedWithItsCodeFileLineAndColumn(t *testing.T) {
 	cases := loadCases(t, refusalFixtures)
 	listed := map[string]bool{}
 	for _, c := range cases {
-		listed[c.File+".celpolicy"] = true
+		listed[c.File+".cel.toml"] = true
 		t.Run(c.File, func(t *testing.T) {
 			compiled, path, err := compileFixture(t, refusalFixtures, c)
 			if compiled != nil {
@@ -131,7 +131,7 @@ func TestEachRefusalFixtureIsRefusedWithItsCodeFileLineAndColumn(t *testing.T) {
 			assertFinding(t, refusal.Findings[0], path, "rule_list."+c.Kind, c.Code, position{c.Line, c.Column})
 		})
 	}
-	files, err := filepath.Glob(filepath.Join(refusalFixtures, "*.celpolicy"))
+	files, err := filepath.Glob(filepath.Join(refusalFixtures, "*.cel.toml"))
 	if err != nil || len(files) != len(cases) {
 		t.Fatalf("%d fixture files for %d cases: %v", len(files), len(cases), err)
 	}
@@ -253,7 +253,7 @@ func TestAListWithExplanationsOnSomeChoicesIsRefused(t *testing.T) {
 // The text of a refusal never repeats the list's own values (FR-049): a field name that isn't an identifier is
 // shown as "a cel-policy field".
 func TestRefusalsDoNotQuoteTheListsValues(t *testing.T) {
-	source := "name: dispatch\nrule:\n  match:\n    - output: '\"unknown\"'\n  \"secret value\": x\n"
+	source := "name = 'dispatch'\n\n[[rule.match]]\noutput = '\"unknown\"'\n\"secret value\" = 'x'\n"
 	c := fixtureCase{File: "unused", Kind: "dispatch"}
 	verified, err := profile.Load(filepath.Join(celPackageData, "rule_list.dispatch.profile.json"))
 	if err != nil {
@@ -263,7 +263,7 @@ func TestRefusalsDoNotQuoteTheListsValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Compile(built, "rule_list."+c.Kind, "list.celpolicy", "list.celpolicy", []byte(source), contracts.RuleListKindDispatch)
+	_, err = Compile(built, "rule_list."+c.Kind, "list.cel.toml", "list.cel.toml", []byte(source), contracts.RuleListKindDispatch)
 	refusal := refusalOf(t, err)
 	if len(refusal.Findings) != 1 || strings.Contains(refusal.Findings[0].Message, "secret") ||
 		refusal.Findings[0].Message != "a cel-policy field is outside the restricted profile" {
@@ -271,8 +271,8 @@ func TestRefusalsDoNotQuoteTheListsValues(t *testing.T) {
 	}
 }
 
-// A file that isn't YAML is refused, never compiled and never an infrastructure error that a caller might retry.
-func TestAListThatIsNotYAMLIsRefused(t *testing.T) {
+// A file that isn't TOML is refused, never compiled and never an infrastructure error that a caller might retry.
+func TestAListThatIsNotTOMLIsRefused(t *testing.T) {
 	verified, err := profile.Load(filepath.Join(celPackageData, "rule_list.dispatch.profile.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -281,8 +281,8 @@ func TestAListThatIsNotYAMLIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, source := range []string{"name: [", "", "- a\n- b\n"} {
-		compiled, err := Compile(built, "rule_list.dispatch", "list.celpolicy", "list.celpolicy", []byte(source), contracts.RuleListKindDispatch)
+	for _, source := range []string{"name = [", "", "- a\n- b\n"} {
+		compiled, err := Compile(built, "rule_list.dispatch", "list.cel.toml", "list.cel.toml", []byte(source), contracts.RuleListKindDispatch)
 		if compiled != nil {
 			t.Errorf("%q compiled", source)
 		}
@@ -290,12 +290,11 @@ func TestAListThatIsNotYAMLIsRefused(t *testing.T) {
 	}
 }
 
-// A list the YAML parser can't read is refused at the line the parser names, with no column, which it never
-// names; and with no line at all when the parser names none, never at an invented 1:1.
-func TestAListThatIsNotYAMLIsRefusedAtTheParsersLineOnly(t *testing.T) {
-	for _, c := range loadCases(t, yamlRefusals) {
+// A list the TOML parser can't read is refused at the line and column the parser names, never at an invented 1:1.
+func TestAListThatIsNotTOMLIsRefusedAtTheParsersPlace(t *testing.T) {
+	for _, c := range loadCases(t, tomlRefusals) {
 		t.Run(c.File, func(t *testing.T) {
-			_, path, err := compileFixture(t, yamlRefusals, c)
+			_, path, err := compileFixture(t, tomlRefusals, c)
 			refusal := refusalOf(t, err)
 			if len(refusal.Findings) != 1 {
 				t.Fatalf("findings %+v, want exactly one", refusal.Findings)
@@ -304,8 +303,8 @@ func TestAListThatIsNotYAMLIsRefusedAtTheParsersLineOnly(t *testing.T) {
 			if string(finding.Code) != c.Code || finding.HostPath == nil || *finding.HostPath != path {
 				t.Errorf("finding %s at %v, want %s at %s", finding.Code, finding.HostPath, c.Code, path)
 			}
-			if !atLine(finding, c.Line) || finding.Column != nil {
-				t.Errorf("position %s:%s, want line %d (0 for none) and no column", shown(finding.Line), shown(finding.Column), c.Line)
+			if !atLine(finding, c.Line) || finding.Column == nil || int(*finding.Column) != c.Column {
+				t.Errorf("position %s:%s, want %d:%d", shown(finding.Line), shown(finding.Column), c.Line, c.Column)
 			}
 		})
 	}
@@ -328,7 +327,7 @@ func shown(value *int64) string {
 }
 
 func TestAKindTheToolDoesNotKnowIsAnErrorNotARefusal(t *testing.T) {
-	_, err := Compile(nil, "x", "list.celpolicy", "list.celpolicy", nil, "nonsense")
+	_, err := Compile(nil, "x", "list.cel.toml", "list.cel.toml", nil, "nonsense")
 	var refusal *profile.Refusal
 	if err == nil || errors.As(err, &refusal) {
 		t.Fatalf("err = %v, want a plain error", err)

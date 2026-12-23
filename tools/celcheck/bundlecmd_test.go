@@ -24,15 +24,15 @@ import (
 const (
 	staleFixtures  = "../../tests/fixtures/cel/stale"
 	dispatchScope  = "rule_list.dispatch"
-	fixtureSource  = "59fcbc0691d04cb19e9973fa637ee1480626b87c0b8dbf8c570eefed33ea900f"
-	fixtureNewline = "f47d8df74a447f76b65e29efa6b762fc443f271dc15fb4febfb912bfd55381c5"
-	fixtureCRLF    = "821ed75a6b9ac41fd65431db144c31a686dda4577fa9b98d5e11b6e726114e6a"
+	fixtureSource  = "6751521ad410c2ccd8f986cc35a691f3889999d64914443b2e980b90d2b60728"
+	fixtureNewline = "21390043a5c68c29d62162a5eb0d0d4f9ebe0830b1a29bfc371195443f871d52"
+	fixtureCRLF    = "9ab265e5d65fb2d82ce106dcae6a7668b09653f6733dca4dca209c7e6c4503b2"
 )
 
 func dispatchManifest() string { return filepath.Join(celPackageData, dispatchScope+".profile.json") }
 
 func fixtureList(t *testing.T) []byte {
-	return mustRead(t, filepath.Join(staleFixtures, "dispatch.celpolicy"))
+	return mustRead(t, filepath.Join(staleFixtures, "dispatch.cel.toml"))
 }
 
 func writeFile(t *testing.T, path string, data []byte) string {
@@ -72,8 +72,8 @@ func readBundle(t *testing.T, path string) contracts.RulesBundle {
 // Each list gets its own bundle, named for the list, valid against the contract.
 func TestCompilingTwoListsWritesTwoBundlesNamedForTheirLists(t *testing.T) {
 	dir := t.TempDir()
-	explained := writeFile(t, filepath.Join(dir, "first.celpolicy"), fixtureList(t))
-	plain := writeFile(t, filepath.Join(dir, "second.celpolicy"), mustRead(t, filepath.Join(explanationCases, "dispatch-none-explained.celpolicy")))
+	explained := writeFile(t, filepath.Join(dir, "first.cel.toml"), fixtureList(t))
+	plain := writeFile(t, filepath.Join(dir, "second.cel.toml"), mustRead(t, filepath.Join(explanationCases, "dispatch-none-explained.cel.toml")))
 	compileOK(t, explained)
 	compileOK(t, plain)
 	entries, err := os.ReadDir(dir)
@@ -81,7 +81,7 @@ func TestCompilingTwoListsWritesTwoBundlesNamedForTheirLists(t *testing.T) {
 		t.Fatalf("the folder holds %v (%v), want two lists and two bundles", entries, err)
 	}
 	first, second := readBundle(t, filepath.Join(dir, "first.celbundle.json")), readBundle(t, filepath.Join(dir, "second.celbundle.json"))
-	if first.RuleList.File != "first.celpolicy" || second.RuleList.File != "second.celpolicy" {
+	if first.RuleList.File != "first.cel.toml" || second.RuleList.File != "second.cel.toml" {
 		t.Errorf("files %q and %q", first.RuleList.File, second.RuleList.File)
 	}
 	if first.Explanation == nil || second.Explanation != nil {
@@ -95,7 +95,7 @@ func TestCompilingTwoListsWritesTwoBundlesNamedForTheirLists(t *testing.T) {
 // The bundle names the tool and cel-go versions, and an explanation has a payload digest of its own, over its own bytes.
 func TestBundleNamesTheCheckerAndGivesTheExplanationItsOwnDigest(t *testing.T) {
 	dir := t.TempDir()
-	compileOK(t, writeFile(t, filepath.Join(dir, "d.celpolicy"), fixtureList(t)))
+	compileOK(t, writeFile(t, filepath.Join(dir, "d.cel.toml"), fixtureList(t)))
 	found := readBundle(t, filepath.Join(dir, "d.celbundle.json"))
 	want := contracts.BundleChecker{Engine: "benchhand-celcheck", Version: "0.1.0", CelGo: "v0.33.4"}
 	if found.Checker != want {
@@ -118,30 +118,30 @@ func TestBundleNamesTheCheckerAndGivesTheExplanationItsOwnDigest(t *testing.T) {
 // file is the list's path relative to its origin's root as the caller gives it, also for a bundle under .benchhand/rules/.
 func TestRuleListFileIsThePathRelativeToTheOriginsRootAlsoUnderBenchhandRules(t *testing.T) {
 	project := t.TempDir()
-	list := writeFile(t, filepath.Join(project, "design", "rules", "stage", "d.celpolicy"), fixtureList(t))
+	list := writeFile(t, filepath.Join(project, "rules", "stage", "d.cel.toml"), fixtureList(t))
 	out := filepath.Join(project, ".benchhand", "rules", "stage", "d.celbundle.json")
-	compileOK(t, "--root", project, "--file", "stage/d.celpolicy", "--out", out, list)
-	if found := readBundle(t, out); found.RuleList.File != "stage/d.celpolicy" {
-		t.Errorf("file %q, want stage/d.celpolicy", found.RuleList.File)
+	compileOK(t, "--root", project, "--file", "stage/d.cel.toml", "--out", out, list)
+	if found := readBundle(t, out); found.RuleList.File != "stage/d.cel.toml" {
+		t.Errorf("file %q, want stage/d.cel.toml", found.RuleList.File)
 	}
 	// Without --file, the path relative to --root is the origin's root.
-	compileOK(t, "--root", filepath.Join(project, "design", "rules"), list)
-	if found := readBundle(t, filepath.Join(filepath.Dir(list), "d.celbundle.json")); found.RuleList.File != "stage/d.celpolicy" {
-		t.Errorf("file %q, want stage/d.celpolicy", found.RuleList.File)
+	compileOK(t, "--root", filepath.Join(project, "rules"), list)
+	if found := readBundle(t, filepath.Join(filepath.Dir(list), "d.celbundle.json")); found.RuleList.File != "stage/d.cel.toml" {
+		t.Errorf("file %q, want stage/d.cel.toml", found.RuleList.File)
 	}
 }
 
 // --out under a .benchhand/rules/ folder writes there, and writes nothing beside the source.
 func TestOutUnderBenchhandRulesWritesThereAndNothingBesideTheSource(t *testing.T) {
 	project := t.TempDir()
-	list := writeFile(t, filepath.Join(project, "design", "rules", "d.celpolicy"), fixtureList(t))
+	list := writeFile(t, filepath.Join(project, "rules", "d.cel.toml"), fixtureList(t))
 	out := filepath.Join(project, ".benchhand", "rules", "d.celbundle.json")
-	compileOK(t, "--root", project, "--file", "d.celpolicy", "--out", out, list)
+	compileOK(t, "--root", project, "--file", "d.cel.toml", "--out", out, list)
 	if _, err := os.Stat(out); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(filepath.Dir(list))
-	if err != nil || len(entries) != 1 || entries[0].Name() != "d.celpolicy" {
+	if err != nil || len(entries) != 1 || entries[0].Name() != "d.cel.toml" {
 		t.Errorf("design/rules holds %v (%v), want only the list", entries, err)
 	}
 }
@@ -149,7 +149,7 @@ func TestOutUnderBenchhandRulesWritesThereAndNothingBesideTheSource(t *testing.T
 // Any source byte changes source_sha256, a whitespace-only edit included.
 func TestAWhitespaceOnlyEditChangesTheSourceDigest(t *testing.T) {
 	dir := t.TempDir()
-	list := writeFile(t, filepath.Join(dir, "d.celpolicy"), fixtureList(t))
+	list := writeFile(t, filepath.Join(dir, "d.cel.toml"), fixtureList(t))
 	compileOK(t, list)
 	before := readBundle(t, filepath.Join(dir, "d.celbundle.json"))
 	writeFile(t, list, append(fixtureList(t), '\n'))
@@ -166,7 +166,7 @@ func TestAWhitespaceOnlyEditChangesTheSourceDigest(t *testing.T) {
 // A changed profile gives another profile_sha256, with the source digest unchanged.
 func TestAChangedProfileChangesTheProfileDigest(t *testing.T) {
 	dir := t.TempDir()
-	list := writeFile(t, filepath.Join(dir, "d.celpolicy"), fixtureList(t))
+	list := writeFile(t, filepath.Join(dir, "d.cel.toml"), fixtureList(t))
 	compileOK(t, list)
 	before := readBundle(t, filepath.Join(dir, "d.celbundle.json"))
 
@@ -200,16 +200,16 @@ func TestASourceOnStandardInputIsHashedAsRead(t *testing.T) {
 	crlf := strings.ReplaceAll(string(fixtureList(t)), "\n", "\r\n")
 	out := filepath.Join(root, "rules", "d.celbundle.json")
 	code, stdout, stderr := runToolWithInput(crlf, "compile", "--scope", dispatchManifest(), "--kind", "dispatch",
-		"--root", root, "--file", "d.celpolicy", "--out", out, "-")
+		"--root", root, "--file", "d.cel.toml", "--out", out, "-")
 	if code != 0 || stdout != "" || stderr != "" {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 	found := readBundle(t, out)
-	if found.RuleList.SourceSha256 != fixtureCRLF || found.RuleList.File != "d.celpolicy" {
+	if found.RuleList.SourceSha256 != fixtureCRLF || found.RuleList.File != "d.cel.toml" {
 		t.Errorf("source digest %s, file %s; want %s of the bytes read", found.RuleList.SourceSha256, found.RuleList.File, fixtureCRLF)
 	}
 	// verify takes the same bytes the same way.
-	if code, stdout, _ := runToolWithInput(crlf, "verify", "--scope", dispatchManifest(), "--root", root, "--file", "d.celpolicy", "--bundle", out, "-"); code != 0 {
+	if code, stdout, _ := runToolWithInput(crlf, "verify", "--scope", dispatchManifest(), "--root", root, "--file", "d.cel.toml", "--bundle", out, "-"); code != 0 {
 		t.Errorf("verify: exit %d, stdout %q", code, stdout)
 	}
 }
@@ -219,7 +219,7 @@ func TestAListOnStandardInputNeedsItsFileAndItsBundlePath(t *testing.T) {
 	root := t.TempDir()
 	for _, args := range [][]string{
 		{"--root", root, "--out", filepath.Join(root, "d.celbundle.json"), "-"},
-		{"--file", "d.celpolicy", "-"},
+		{"--file", "d.cel.toml", "-"},
 	} {
 		code, stdout, _ := runToolWithInput(string(fixtureList(t)), append([]string{"compile", "--scope", dispatchManifest(), "--kind", "dispatch"}, args...)...)
 		if code != 2 || stdout != "" {
@@ -244,7 +244,7 @@ func requireOutsideRoot(t *testing.T, args ...string) {
 // writes nothing outside.
 func TestAnOutsideRootOrLinkedOutPathExitsOneWithOutsideRoot(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
-	list := writeFile(t, filepath.Join(root, "d.celpolicy"), fixtureList(t))
+	list := writeFile(t, filepath.Join(root, "d.cel.toml"), fixtureList(t))
 	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestAnOutsideRootOrLinkedOutPathExitsOneWithOutsideRoot(t *testing.T) {
 // --out without --root has no root to confine the bundle to.
 func TestOutNeedsARoot(t *testing.T) {
 	dir := t.TempDir()
-	list := writeFile(t, filepath.Join(dir, "d.celpolicy"), fixtureList(t))
+	list := writeFile(t, filepath.Join(dir, "d.cel.toml"), fixtureList(t))
 	code, stdout, _ := runTool("compile", "--scope", dispatchManifest(), "--kind", "dispatch", "--out", filepath.Join(dir, "d.celbundle.json"), list)
 	if code != 2 || stdout != "" {
 		t.Errorf("exit %d, stdout %q; want exit 2", code, stdout)
@@ -275,7 +275,7 @@ func TestOutNeedsARoot(t *testing.T) {
 func TestOversizedInputsExitOneWithTheLimitCode(t *testing.T) {
 	dir := t.TempDir()
 	big := append(fixtureList(t), bytes.Repeat([]byte("#"), 4_194_304)...)
-	list := writeFile(t, filepath.Join(dir, "d.celpolicy"), big)
+	list := writeFile(t, filepath.Join(dir, "d.cel.toml"), big)
 	copyScope := scopeCopy(t, unchanged, func(set []byte) []byte { return append(append([]byte{}, set...), make([]byte, 4_194_304)...) })
 	for name, run := range map[string]func() (int, string, string){
 		"a source file": func() (int, string, string) {
@@ -283,7 +283,7 @@ func TestOversizedInputsExitOneWithTheLimitCode(t *testing.T) {
 		},
 		"a source on standard input": func() (int, string, string) {
 			return runToolWithInput(string(big), "compile", "--scope", dispatchManifest(), "--kind", "dispatch",
-				"--root", dir, "--file", "d.celpolicy", "--out", filepath.Join(dir, "d.celbundle.json"), "-")
+				"--root", dir, "--file", "d.cel.toml", "--out", filepath.Join(dir, "d.celbundle.json"), "-")
 		},
 		"a descriptor set": func() (int, string, string) {
 			return runTool("compile", "--scope", copyScope, "--kind", "dispatch", list)
@@ -303,7 +303,7 @@ func TestOversizedInputsExitOneWithTheLimitCode(t *testing.T) {
 // A list the tool refuses writes no bundle, and leaves an old one as it was.
 func TestARefusedListLeavesTheOldBundle(t *testing.T) {
 	dir := t.TempDir()
-	list := writeFile(t, filepath.Join(dir, "d.celpolicy"), mustRead(t, filepath.Join(refusalFixtures, "imports.celpolicy")))
+	list := writeFile(t, filepath.Join(dir, "d.cel.toml"), mustRead(t, filepath.Join(refusalFixtures, "imports.cel.toml")))
 	old := writeFile(t, filepath.Join(dir, "d.celbundle.json"), []byte("old"))
 	code, _, _ := runTool("compile", "--scope", dispatchManifest(), "--kind", "dispatch", list)
 	if code != 1 || string(mustRead(t, old)) != "old" {
@@ -320,7 +320,7 @@ type staleCase struct {
 func verifyFixture(t *testing.T, bundleName string) (int, []contracts.Finding) {
 	t.Helper()
 	code, stdout, stderr := runTool("verify", "--scope", dispatchManifest(),
-		"--bundle", filepath.Join(staleFixtures, bundleName+".celbundle.json"), filepath.Join(staleFixtures, "dispatch.celpolicy"))
+		"--bundle", filepath.Join(staleFixtures, bundleName+".celbundle.json"), filepath.Join(staleFixtures, "dispatch.cel.toml"))
 	if stderr != "" {
 		t.Fatalf("stderr %q", stderr)
 	}
@@ -354,7 +354,7 @@ func TestVerifyReportsEachStaleFixtureWithItsReason(t *testing.T) {
 // A list whose bundle is absent, or whose source changed by one byte, is reported, not passed.
 func TestVerifyOfAMissingBundleAndOfAnEditedSource(t *testing.T) {
 	dir := t.TempDir()
-	list := writeFile(t, filepath.Join(dir, "d.celpolicy"), fixtureList(t))
+	list := writeFile(t, filepath.Join(dir, "d.cel.toml"), fixtureList(t))
 	args := []string{"verify", "--scope", dispatchManifest(), list}
 	if code, stdout, _ := runTool(args...); code != 1 || findingLines(t, stdout)[0].Code != "cel.bundle.missing" {
 		t.Errorf("missing: exit %d, stdout %q", code, stdout)
@@ -398,14 +398,14 @@ func requireStale(t *testing.T, what string, code int, stdout string) {
 // explanations: it is stale.
 func TestVerifyRefusesADeletedExplanation(t *testing.T) {
 	deleted := editedFixtureBundle(t, t.TempDir(), func(b map[string]any) { delete(b, "explanation") })
-	code, stdout, _ := runTool("verify", "--scope", dispatchManifest(), "--bundle", deleted, filepath.Join(staleFixtures, "dispatch.celpolicy"))
+	code, stdout, _ := runTool("verify", "--scope", dispatchManifest(), "--bundle", deleted, filepath.Join(staleFixtures, "dispatch.cel.toml"))
 	requireStale(t, "deleted explanation", code, stdout)
 }
 
 // A bundle with an explanation the list doesn't call for isn't the bundle of that list either.
 func TestVerifyRefusesAnExplanationTheListDoesNotCallFor(t *testing.T) {
 	dir := t.TempDir()
-	plain := writeFile(t, filepath.Join(dir, "plain.celpolicy"), mustRead(t, filepath.Join(explanationCases, "dispatch-none-explained.celpolicy")))
+	plain := writeFile(t, filepath.Join(dir, "plain.cel.toml"), mustRead(t, filepath.Join(explanationCases, "dispatch-none-explained.cel.toml")))
 	compileOK(t, plain)
 	bundlePath := filepath.Join(dir, "plain.celbundle.json")
 	var document map[string]any
@@ -427,9 +427,9 @@ func TestTheSameListCompiledUnderTwoRootsGivesTheSameBundleBytes(t *testing.T) {
 	var bundles [2][]byte
 	for i := range bundles {
 		root := t.TempDir()
-		list := writeFile(t, filepath.Join(root, "design", "rules", "d.celpolicy"), fixtureList(t))
+		list := writeFile(t, filepath.Join(root, "rules", "d.cel.toml"), fixtureList(t))
 		compileOK(t, "--root", root, list)
-		bundles[i] = mustRead(t, filepath.Join(root, "design", "rules", "d.celbundle.json"))
+		bundles[i] = mustRead(t, filepath.Join(root, "rules", "d.celbundle.json"))
 	}
 	if len(bundles[0]) == 0 || !bytes.Equal(bundles[0], bundles[1]) {
 		t.Errorf("the bundles differ (%d and %d bytes)", len(bundles[0]), len(bundles[1]))
@@ -439,7 +439,7 @@ func TestTheSameListCompiledUnderTwoRootsGivesTheSameBundleBytes(t *testing.T) {
 // An --out that is the list's own file is refused before anything is written; the source stays as it was.
 func TestOutNamingTheSourceIsRefusedAndTheSourceKept(t *testing.T) {
 	root := t.TempDir()
-	source := writeFile(t, filepath.Join(root, "x.celpolicy"), fixtureList(t))
+	source := writeFile(t, filepath.Join(root, "x.cel.toml"), fixtureList(t))
 	code, stdout, _ := runTool("compile", "--scope", dispatchManifest(), "--kind", "dispatch", "--root", root,
 		"--out", source, source)
 	findings := findingLines(t, stdout)
@@ -455,7 +455,7 @@ func TestOutNamingTheSourceIsRefusedAndTheSourceKept(t *testing.T) {
 	}
 }
 
-// A --file that isn't a .celpolicy name is refused, for compile and for verify.
+// A --file that isn't a .cel.toml name is refused, for compile and for verify.
 func TestAFileThatIsNotACelpolicyNameIsRefused(t *testing.T) {
 	root := t.TempDir()
 	source := writeFile(t, filepath.Join(root, "x.celbundle.json"), fixtureList(t))
@@ -467,8 +467,8 @@ func TestAFileThatIsNotACelpolicyNameIsRefused(t *testing.T) {
 			args = append(args, "--bundle", filepath.Join(root, "y.celbundle.json"))
 		}
 		code, stdout, stderr := runTool(append(args, source)...)
-		if code != 2 || stdout != "" || !strings.Contains(stderr, ".celpolicy") {
-			t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit 2 naming .celpolicy", command, code, stdout, stderr)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, ".cel.toml") {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit 2 naming .cel.toml", command, code, stdout, stderr)
 		}
 	}
 	if entries, _ := os.ReadDir(root); len(entries) != 1 {
@@ -476,21 +476,21 @@ func TestAFileThatIsNotACelpolicyNameIsRefused(t *testing.T) {
 	}
 }
 
-// A list file whose own name isn't .celpolicy is refused even when --file carries the right label, for compile
+// A list file whose own name isn't .cel.toml is refused even when --file carries the right label, for compile
 // and for verify, and nothing is written.
 func TestAListFileNotNamedCelpolicyIsRefusedDespiteAGoodFileLabel(t *testing.T) {
 	root := t.TempDir()
 	source := writeFile(t, filepath.Join(root, "dispatch.yaml"), fixtureList(t))
 	for _, command := range []string{"compile", "verify"} {
-		args := []string{command, "--scope", dispatchManifest(), "--root", root, "--file", "dispatch.celpolicy"}
+		args := []string{command, "--scope", dispatchManifest(), "--root", root, "--file", "dispatch.cel.toml"}
 		if command == "compile" {
 			args = append(args, "--kind", "dispatch", "--out", filepath.Join(root, "dispatch.celbundle.json"))
 		} else {
 			args = append(args, "--bundle", filepath.Join(root, "dispatch.celbundle.json"))
 		}
 		code, stdout, stderr := runTool(append(args, source)...)
-		if code != 2 || stdout != "" || !strings.Contains(stderr, ".celpolicy") {
-			t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit 2 naming .celpolicy", command, code, stdout, stderr)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, ".cel.toml") {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit 2 naming .cel.toml", command, code, stdout, stderr)
 		}
 	}
 	if entries, _ := os.ReadDir(root); len(entries) != 1 {

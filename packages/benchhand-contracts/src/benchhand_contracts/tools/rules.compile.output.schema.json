@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/rules.compile.output.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/rules/compile.schema.json#/$defs/RulesCompilePayload",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -202,15 +202,15 @@
       "properties": {
         "file": {
           "description": "The list compiled, relative to its origin's root, as CompiledRuleList.file",
-          "$ref": "#/$defs/flow.rules.RuleListFile"
+          "$ref": "#/$defs/cel.bundle.RuleListPath"
         },
         "reason": {
           "$ref": "#/$defs/cel.bundle.CompileReason"
         },
         "bundle": {
-          "description": "The bundle written: relative to the origin's root beside the list, or for a project's list relative to the project root under .benchhand/rules/",
+          "description": "The bundle written, beside the list: relative to the origin's root, or for a project's list relative to the project root, under rules/",
           "type": "string",
-          "pattern": "^(\\.benchhand/rules/)?([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celbundle\\.json$",
+          "pattern": "^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celbundle\\.json$",
           "not": {
             "pattern": "[\\u0000-\\u001f\\u007f]"
           }
@@ -218,16 +218,31 @@
         "sha256": {
           "description": "The SHA-256 of the bundle's bytes",
           "$ref": "#/$defs/provider.protocol.Sha256"
+        },
+        "findings": {
+          "description": "The warnings of the write that installed a project's bundle, such as write.recovered for bytes an editor wrote into the bundle it replaced, which name where they are kept. Absent when it gave none",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/common.finding"
+          }
         }
       },
       "examples": [
         {
-          "file": "fixture/dispatch.celpolicy",
+          "file": "fixture/dispatch.cel.toml",
           "reason": "source_changed",
-          "bundle": ".benchhand/rules/fixture/dispatch.celbundle.json",
+          "bundle": "rules/fixture/dispatch.celbundle.json",
           "sha256": "c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180f6e5d4c3b2a1908f7e6d5c"
         }
       ]
+    },
+    "cel.bundle.RuleListPath": {
+      "description": "A rule list's path: lowercase segments joined by slashes, ending in .cel.toml. The gate machinery's YAML lists, .celpolicy, still validate here until M5.7e deletes that machinery, and no host loads or compiles one. The not refuses a final newline, which a pattern's $ admits in some engines",
+      "type": "string",
+      "pattern": "^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.(cel\\.toml|celpolicy)$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
     },
     "common.finding": {
       "title": "benchhand finding",
@@ -973,14 +988,6 @@
         "not_assessed"
       ]
     },
-    "flow.rules.RuleListFile": {
-      "description": "A rule-list file's path: lowercase segments joined by slashes, ending in .celpolicy. The not refuses a final newline, which a pattern's $ admits in some engines",
-      "type": "string",
-      "pattern": "^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celpolicy$",
-      "not": {
-        "pattern": "[\\u0000-\\u001f\\u007f]"
-      }
-    },
     "jobs.job.IdempotencyKey": {
       "description": "The caller's key for one start. With the same tool and inputs digest, the key replays a queued, running or succeeded job, returning its handle, and starts a fresh run after a failed, cancelled or interrupted one. With another tool or digest it is refused.",
       "type": "string",
@@ -1247,13 +1254,13 @@
         {
           "bundles": [
             {
-              "file": "checks_by_iteration.celpolicy",
+              "file": "checks_by_iteration.cel.toml",
               "reason": "requested",
               "bundle": "checks_by_iteration.celbundle.json",
               "sha256": "c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180f6e5d4c3b2a1908f7e6d5c"
             },
             {
-              "file": "dispatch.celpolicy",
+              "file": "dispatch.cel.toml",
               "reason": "requested",
               "bundle": "dispatch.celbundle.json",
               "sha256": "7f6e5d4c3b2a1908f7e6d5c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180"

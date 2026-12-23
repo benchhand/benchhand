@@ -116,7 +116,7 @@ def test_the_rule_lists_each_task_names_are_the_ones_shipped() -> None:
         task: _script_value(task, "stems").split()
         for task in ("cel-bundles", "cel-bundles-check", "cel-bundles-recompile")
     }
-    shipped = sorted(path.name.removesuffix(".celpolicy") for path in (ROOT / DATA).glob("*.celpolicy"))
+    shipped = sorted(path.name.removesuffix(".cel.toml") for path in (ROOT / DATA).glob("*.cel.toml"))
     assert {task: sorted(found) for task, found in stems.items()} == dict.fromkeys(stems, shipped)
     assert _script_value("cel-bundles", "lists") == DATA
     assert (ROOT / DATA).is_dir()

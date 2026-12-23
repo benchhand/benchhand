@@ -6,14 +6,11 @@ package contracts
 // RulesBundle is cel/bundle.schema.json.
 //
 // Provisional: the rules bundle of one rule list, compiled by the pinned cel-go tool (ADR-0020). Every rule
-// list has its own bundle, and its file name is the list's with .celpolicy replaced by .celbundle.json. The
-// bundle of one of benchhand's own lists, or of a policy provider's, is <stem>.celbundle.json beside
-// <stem>.celpolicy. A project's own list lives under design/rules/, and the host writes its bundle under
-// .benchhand/rules/, at the list's path relative to design/rules/ with the bundle's file name, so no
-// generated output goes into design/. Beside a project bundle the host keeps <stem>.celbundle.mac, the
-// bundle's HMAC-SHA256 as a hex string under the per-user key, which isn't a contract shape. A bundle's
-// identity is profile_sha256, checker and each payload's sha256. explanation is present exactly when every
-// choice of the list has one
+// list has its own bundle, and its file name is the list's with .cel.toml replaced by .celbundle.json, and it
+// sits beside the list: <stem>.celbundle.json beside <stem>.cel.toml, for benchhand's own lists, a policy
+// provider's and a project's, whose lists live under rules/ (design-v8.7 section 5) A bundle's identity is
+// profile_sha256, checker and each payload's sha256. explanation is present exactly when every choice of the
+// list has one
 type RulesBundle struct {
 	// The profile digest the list was compiled against: the SHA-256 of the scope manifest's RFC 8785 bytes
 	ProfileSha256 Sha256 `json:"profile_sha256"`
@@ -84,8 +81,8 @@ type CompiledExpression struct {
 // list it is loading
 type CompiledRuleList struct {
 	// The list's path relative to its origin's root: benchhand's installed package data, the provider's
-	// package folder, or design/rules/ for a project's list, whose bundle is under .benchhand/rules/
-	File RuleListFile `json:"file"`
+	// package folder, or rules/ for a project's list. The bundle sits beside the list
+	File RuleListPath `json:"file"`
 	// The SHA-256 of the list's exact source bytes
 	SourceSha256 Sha256       `json:"source_sha256"`
 	Scope        ScopeName    `json:"scope"`
@@ -111,13 +108,16 @@ const (
 // (requested)
 type RuleListCompile struct {
 	// The list compiled, relative to its origin's root, as CompiledRuleList.file
-	File   RuleListFile  `json:"file"`
+	File   RuleListPath  `json:"file"`
 	Reason CompileReason `json:"reason"`
-	// The bundle written: relative to the origin's root beside the list, or for a project's list relative to
-	// the project root under .benchhand/rules/
+	// The bundle written, beside the list: relative to the origin's root, or for a project's list relative to
+	// the project root, under rules/
 	Bundle string `json:"bundle"`
 	// The SHA-256 of the bundle's bytes
 	Sha256 Sha256 `json:"sha256"`
+	// The warnings of the write that installed a project's bundle, such as write.recovered for bytes an
+	// editor wrote into the bundle it replaced, which name where they are kept. Absent when it gave none
+	Findings *[]Finding `json:"findings,omitempty"`
 }
 
 // RuleListKind is cel/bundle.schema.json#/$defs/RuleListKind.
@@ -132,3 +132,10 @@ const (
 	RuleListKindFidelity          RuleListKind = "fidelity"
 	RuleListKindRigor             RuleListKind = "rigor"
 )
+
+// RuleListPath is cel/bundle.schema.json#/$defs/RuleListPath.
+//
+// A rule list's path: lowercase segments joined by slashes, ending in .cel.toml. The gate machinery's YAML
+// lists, .celpolicy, still validate here until M5.7e deletes that machinery, and no host loads or compiles
+// one. The not refuses a final newline, which a pattern's $ admits in some engines
+type RuleListPath string

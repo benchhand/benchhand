@@ -10,7 +10,7 @@ The [flow contract](/reference/contracts/flow/) defines the rule-list format and
 ## What a rule list is
 
 A rule list is a decision table written in CEL.
-Each list is a file of its own, `<name>.celpolicy`, in the [cel-policy](https://github.com/cel-expr/cel-policy) format.
+Each list is a TOML file of its own, `<name>.cel.toml`, in the [cel-policy](https://github.com/cel-expr/cel-policy) format.
 benchhand accepts a restricted form of it:
 
 - The file has a `name` and a `rule`, and the `rule` has one `match` block of choices.
@@ -22,14 +22,18 @@ benchhand accepts a restricted form of it:
 
 For example, a list of the checks to run, where the checks of a commit in the PARTS and DETAIL stages are the form check and the changed-only static check:
 
-```yaml
-name: example.checks_by_iteration
-rule:
-  match:
-    - condition: 'stage in ["parts", "detail"] && iteration == "commit"'
-      output: '["form_check", "check_changed_only"]'
-    - output: "[]"
+```toml
+name = "example.checks_by_iteration"
+
+[[rule.match]]
+condition = 'stage in ["parts", "detail"] && iteration == "commit"'
+output = '["form_check", "check_changed_only"]'
+
+[[rule.match]]
+output = "[]"
 ```
+
+benchhand ships one list, `fidelity`. `rigor`, `dispatch` and `checks_by_iteration` are retired as shipped lists, and a project's own list sits in `rules/` with its compiled bundle beside it. The compile tool reads the TOML and reports each problem at the line of the TOML that has it.
 
 A check that runs only under its own condition is added with a CEL ternary, such as `cond ? ["id"] : []`.
 

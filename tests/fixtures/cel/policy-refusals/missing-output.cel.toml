@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+name = 'dispatch'
+
+[rule]
+
+[[rule.match]]
+condition = 'obligation.family == "process"'
+
+[[rule.match]]
+output = '"unknown"'

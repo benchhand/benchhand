@@ -69,7 +69,7 @@ COMPILE = "rules.compile"
 """A packaged tool whose input contract accepts a free string, ``root``; it is admin, so it runs on ``cli``."""
 GATED = gated_descriptor(StageGateClass.seal).name
 UNKNOWN = f"seeded.{SECRET}"
-PROJECT_INPUT = "rules/list.celpolicy"
+PROJECT_INPUT = "rules/list.cel.toml"
 CONFIG_INPUT = "profiles/default.toml"
 CONTENT = f"token = {SECRET}\n".encode()
 CREDENTIAL_WORDS = frozenset(

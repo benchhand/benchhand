@@ -70,9 +70,9 @@ def test_the_smoke_passes_on_a_synthetic_record(
     assert "project load 1: compiles 1 (['missing'])" in out
     assert "project load 2: compiles 0, bundle bytes unchanged True" in out
     assert "compile record SHA-256 matches True, mac False" in out
-    assert out.count("compiles 0, written 0") == 4
+    assert out.count("compiles 0, written 0") == 1
     assert not (folder / "project" / "design" / "versions").exists()
-    assert (folder / "project" / ".benchhand" / "rules" / "fidelity.celbundle.json").is_file()
+    assert (folder / "project" / "rules" / "fidelity.celbundle.json").is_file()
 
 
 def test_the_lists_are_evaluated_on_the_example_record(folder: Path, record: Path) -> None:
@@ -82,8 +82,7 @@ def test_the_lists_are_evaluated_on_the_example_record(folder: Path, record: Pat
     example = report.lines[start:]
     assert "read ok" in example[0]
     # the shipped fidelity list and the project's
-    assert sum("fidelity.celpolicy on 1" in line for line in example) == 2
-    assert any("dispatch.celpolicy on" in line and "a handler" in line for line in example)
+    assert sum("fidelity.cel.toml on 1" in line for line in example) == 2
     assert report.problems == []
 
 
@@ -96,7 +95,7 @@ def test_a_second_load_that_compiles_is_not_a_cache_hit(
     def stale_on_second(host: object, project: Path, *args: object, **kwargs: object) -> object:
         calls.append(project)
         if len(calls) == 2:
-            (project / ".benchhand" / "rules" / "fidelity.celbundle.json").unlink()
+            (project / "rules" / "fidelity.celbundle.json").unlink()
         return loader(host, project, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(run_module, "load_project_rule_lists", stale_on_second)

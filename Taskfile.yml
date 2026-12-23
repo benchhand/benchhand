@@ -201,17 +201,17 @@ tasks:
         vars: {tool: go}
       - cmd: |
           set -euo pipefail
-          # benchhand's own rule lists (spec 002, FR-032), the stems of the `*.celpolicy` files in the flow's package
+          # benchhand's own rule lists (spec 002, FR-032), the stems of the `*.cel.toml` files in the flow's package
           # data. A stem's kind is the stem with `-` read as `_`, and its scope is `rule_list.<kind>`.
           lists=packages/benchhand-core/src/benchhand_core/flow/data
-          stems="checks-by-iteration dispatch fidelity rigor"
+          stems="fidelity"
           tool=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-cel-bundles.XXXXXX")/benchhand-celcheck
           trap 'rm -rf "$(dirname "$tool")"' EXIT
           "{{.TASK_EXE}}" cel-tool -- "$tool"
           for stem in $stems; do
               kind="${stem//-/_}"
               "$tool" compile --scope "packages/benchhand-contracts/src/benchhand_contracts/cel/rule_list.$kind.profile.json" \
-                  --kind "$kind" "$lists/$stem.celpolicy"
+                  --kind "$kind" "$lists/$stem.cel.toml"
           done
         silent: true
 
@@ -230,10 +230,10 @@ tasks:
           set -- {{.CLI_ARGS}}
           [ $# -le 1 ] || { echo "cel-bundles-check takes at most one argument: task cel-bundles-check -- [DIR]" >&2; exit 1; }
           # The folder of benchhand's own rule lists (spec 002, FR-032) and their stems, as in `cel-bundles`. Only an
-          # omitted folder takes the default: an empty one would name `/<stem>.celpolicy`, so it is refused.
+          # omitted folder takes the default: an empty one would name `/<stem>.cel.toml`, so it is refused.
           dir=${1-packages/benchhand-core/src/benchhand_core/flow/data}
           [ -n "$dir" ] || { echo "cel-bundles-check: the folder is empty: name a folder, or give none for the shipped lists" >&2; exit 1; }
-          stems="checks-by-iteration dispatch fidelity rigor"
+          stems="fidelity"
           tool=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-cel-bundles.XXXXXX")/benchhand-celcheck
           trap 'rm -rf "$(dirname "$tool")"' EXIT
           "{{.TASK_EXE}}" cel-tool -- "$tool" || exit 1
@@ -241,7 +241,7 @@ tasks:
           for stem in $stems; do
               kind="${stem//-/_}"
               if ! "$tool" verify --scope "packages/benchhand-contracts/src/benchhand_contracts/cel/rule_list.$kind.profile.json" \
-                  "$dir/$stem.celpolicy"; then
+                  "$dir/$stem.cel.toml"; then
                   echo "stale bundle: $dir/$stem.celbundle.json (run \`task cel-bundles\`, then commit it)" >&2
                   status=1
               fi
@@ -265,10 +265,10 @@ tasks:
           set -- {{.CLI_ARGS}}
           [ $# -le 1 ] || { echo "cel-bundles-recompile takes at most one argument: task cel-bundles-recompile -- [DIR]" >&2; exit 1; }
           # The folder of benchhand's own rule lists (spec 002, FR-032) and their stems, as in `cel-bundles`. Only an
-          # omitted folder takes the default: an empty one would name `/<stem>.celpolicy`, so it is refused.
+          # omitted folder takes the default: an empty one would name `/<stem>.cel.toml`, so it is refused.
           dir=${1-packages/benchhand-core/src/benchhand_core/flow/data}
           [ -n "$dir" ] || { echo "cel-bundles-recompile: the folder is empty: name a folder, or give none for the shipped lists" >&2; exit 1; }
-          stems="checks-by-iteration dispatch fidelity rigor"
+          stems="fidelity"
           work=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-cel-bundles.XXXXXX")
           trap 'rm -rf "$work"' EXIT
           "{{.TASK_EXE}}" cel-tool -- "$work/benchhand-celcheck" || exit 1
@@ -276,9 +276,9 @@ tasks:
           for stem in $stems; do
               kind="${stem//-/_}"
               mkdir -p "$work/$stem"
-              if ! cp "$dir/$stem.celpolicy" "$work/$stem/" \
+              if ! cp "$dir/$stem.cel.toml" "$work/$stem/" \
                   || ! "$work/benchhand-celcheck" compile --scope "packages/benchhand-contracts/src/benchhand_contracts/cel/rule_list.$kind.profile.json" \
-                      --kind "$kind" "$work/$stem/$stem.celpolicy" \
+                      --kind "$kind" "$work/$stem/$stem.cel.toml" \
                   || ! cmp -s "$work/$stem/$stem.celbundle.json" "$dir/$stem.celbundle.json"; then
                   echo "bundle differs from a fresh compile: $dir/$stem.celbundle.json (run \`task cel-bundles\`, then commit it)" >&2
                   status=1
@@ -288,7 +288,7 @@ tasks:
         silent: true
 
   # The CEL rules pipeline's smoke (spec 002 Phase 2 review gate, bead bhn-b52q) in DIR, a fresh folder: a copy of
-  # the record under `DIR/project/design/` with one project rule list, benchhand's four lists loaded by their bundles,
+  # the record under `DIR/project/design/` with one project rule list, benchhand's list loaded by its bundle,
   # the project list compiled once and then a cache hit, the lists evaluated on the record migrated and on the example
   # record, and FR-048's sizes. It builds the compile tool into `DIR/celcheck/` and selects it with
   # BENCHHAND_CELCHECK. The arguments after DIR go to the tool (`--record`, `--example`):

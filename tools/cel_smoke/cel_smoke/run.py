@@ -4,11 +4,11 @@
 
 """The CEL rules smoke's steps, on a fresh folder (spec 002 Phase 2 review gate, bead bhn-b52q).
 
-1. Copy the record to `<dir>/project/design/`, write the project's rule list under `design/rules/`, and hash
+1. Copy the record to `<dir>/project/design/`, write the project's rule list under `rules/`, and hash
    `design/`.
 2. Build the environment of every packaged scope on a fresh host, timed.
-3. Load benchhand's four lists by their bundles: each loads with no compile and writes nothing.
-4. Load the project's list through spec 001's loader: one compile into `.benchhand/rules/`, whose compile record's
+3. Load benchhand's list by its bundle: it loads with no compile and writes nothing.
+4. Load the project's list through spec 001's loader: one compile into `rules/`, whose compile record's
    SHA-256 is the written bundle's, and a bundle with no `mac`. A second load is a cache hit: no compile, and the
    bundle's bytes unchanged.
 5. Evaluate every loaded list on activations built from the record, migrated and read, and from the example
@@ -28,12 +28,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_core.cel import CelHost
 from benchhand_core.cel.activation import EvalRefused
-from benchhand_core.cel.bundle import PROJECT_BUNDLES, PROJECT_LISTS, BundleRefused, LoadedBundle
+from benchhand_core.cel.bundle import PROJECT_LISTS, BundleRefused, LoadedBundle
 from benchhand_core.cel.rule_lists import evaluate_rule_list, load_rule_lists
-from benchhand_core.gateflow.project_lists import load_project_rule_lists
+from benchhand_core.flow.project_lists import load_project_rule_lists
 from benchhand_core.record import documents
 
 from .activations import Activation, record_activations
@@ -77,7 +76,7 @@ class _Smoke:
         self.report = Report()
         self.project = folder / "project"
         self.design = self.project / documents.DESIGN
-        self.bundle = self.project / PROJECT_BUNDLES / project_source(self.project).bundle_file
+        self.bundle = self.project / PROJECT_LISTS / project_source(self.project).bundle_file
         self.compiler = compiler
         self.host = CelHost(RULE_LIST_SCOPES)
         self.loaded: list[LoadedBundle] = []
@@ -93,10 +92,7 @@ class _Smoke:
             self.problem(f"{self.project} exists: give a fresh folder")
             return False
         copied = copy_record(record, self.design)
-        listed = self.design / "rules" / project_source(self.project).file
-        if listed.exists():
-            self.problem("the record holds its own design/rules list of the smoke's name")
-            return False
+        listed = self.project / PROJECT_LISTS / project_source(self.project).file
         listed.parent.mkdir(parents=True, exist_ok=True)
         listed.write_text(PROJECT_LIST, encoding="utf-8")
         self.say(
@@ -150,7 +146,7 @@ class _Smoke:
 
     def _published(self, record: object) -> bytes | None:
         if not self.bundle.is_file():
-            self.problem(f"no bundle at {PROJECT_BUNDLES}/{self.bundle.name}")
+            self.problem(f"no bundle at {PROJECT_LISTS}/{self.bundle.name}")
             return None
         data = self.bundle.read_bytes()
         sha = hashlib.sha256(data).hexdigest()
@@ -206,7 +202,7 @@ class _Smoke:
             except EvalRefused as refused:
                 codes.update(finding.code for finding in refused.findings)
                 continue
-            values[_shown(loaded.source.kind, result.value)] += 1
+            values[_shown(result.value)] += 1
             if result.unknown is not None:
                 codes[result.unknown.code] += 1
         origin = loaded.source.origin.value
@@ -226,7 +222,7 @@ class _Smoke:
     def measure(self) -> None:
         data = shipped_data()
         sources = [data / source.file for source in shipped_sources()]
-        sources.append(self.design / "rules" / project_source(self.project).file)
+        sources.append(self.project / PROJECT_LISTS / project_source(self.project).file)
         bundles = [data / source.bundle_file for source in shipped_sources()] + [self.bundle]
         outputs = self.compiler.outputs
         largest = (max(outputs), "compile tool run") if outputs else (0, "no compile ran")
@@ -236,12 +232,10 @@ class _Smoke:
                 self.problem(f"{found.name} {found.value} ({found.where}) is past its bound {found.bound}")
 
 
-def _shown(kind: RuleListKind, value: object) -> str:
-    """A value as counted: the fidelity and dispatch outcome as given, a list by its length."""
+def _shown(value: object) -> str:
+    """A value as counted: the fidelity as given, a list by its length."""
     if isinstance(value, tuple):
         return f"{len(value)} entries"
-    if kind is RuleListKind.dispatch and value != "unknown":
-        return "a handler"
     return str(value)
 
 

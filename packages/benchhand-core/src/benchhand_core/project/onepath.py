@@ -15,7 +15,9 @@ under the project's store lock, which its caller holds:
    slot (:mod:`~benchhand_core.project.slots`), checks it, and installs the goal by the no-replace rename of
    :mod:`~benchhand_core.project.noreplace`, which never replaces a name an editor recreated and leaves the installed
    file no second name in ``tmp/``. A displaced entry that isn't a regular file is put back, never replaced, and a
-   goal that can't be moved to the path (``EXDEV``) has the displaced file linked back first.
+   goal that can't be moved to the path (``EXDEV``) has the displaced file linked back first. A caller's ``recheck``
+   runs after the classification and before the displacement, so a change it finds elsewhere, such as a rule list
+   that a bundle is compiled from, refuses the write with nothing moved.
 3. Complete: the slot stays where it is. A slot whose bytes differ from start means an editor wrote through a
    descriptor it opened before the write, and the reply names it as ``write.recovered``. Then the
    ``tmp/write-<ulid>/`` folder is removed: a goal file still in it was never installed, and it goes before
@@ -37,7 +39,7 @@ import contextlib
 import errno
 import hashlib
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -100,13 +102,19 @@ _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
 @dataclass(frozen=True)
 class OnePathWrite:
     """One write: ``path`` relative to the project folder, the sha256 of the bytes the caller read there or None
-    for a file the write creates, the new bytes, the call's ``op_id``, and an id the write allocated [C-17]."""
+    for a file the write creates, the new bytes, the call's ``op_id``, and an id the write allocated [C-17].
+
+    ``limit`` bounds each read of the path: a file past it is ``write.conflict``, as bytes other than start are.
+    ``recheck`` runs under the lock once the path is classified as start or absent, before anything moves: a
+    finding it returns refuses the write, and nothing at the path is touched."""
 
     path: str
     start: str | None
     goal: bytes
     op_id: str | None = None
     allocated: str | None = None
+    limit: int | None = None
+    recheck: Callable[[], Finding | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -139,9 +147,9 @@ def write_one_path(folder: Path, write: OnePathWrite, layout: Layout = PROJECT) 
         op_id=write.op_id or new_ulid(),
         allocated=write.allocated,
     )
-    _write_plan(tmp, plan, write.goal, observe(folder / write.path).mode)
+    _write_plan(tmp, plan, write.goal, observe(folder / write.path, write.limit).mode)
     fault_point("plan.synced")
-    result, done = _apply(folder, plan, PlanRef(plan_id, layout), tmp / GOAL_NAME)
+    result, done = _apply(folder, plan, PlanRef(plan_id, layout), tmp / GOAL_NAME, write)
     if not done:  # a displaced entry stays in its slot, and the next open settles it from the plan
         return result
     _finish(tmp)
@@ -165,24 +173,25 @@ def _write_plan(tmp: Path, plan: OnePathPlan, goal: bytes, mode: int | None) -> 
     write_new(tmp / PLAN_NAME, canonical_json(plan.model_dump(mode="json", exclude_none=True)))
 
 
-def _apply(folder: Path, plan: OnePathPlan, ref: PlanRef, goal: Path) -> tuple[OnePathResult, bool]:
+def _apply(
+    folder: Path, plan: OnePathPlan, ref: PlanRef, goal: Path, write: OnePathWrite
+) -> tuple[OnePathResult, bool]:
     """Steps 2 and 3: classify, displace, check, install and complete. The flag says whether the write is done, so
     its ``tmp/write-<ulid>/`` goes; it is False only while a displaced entry the path held can't be put back."""
     target = folder / plan.path
-    seen = observe(target)
+    seen = observe(target, write.limit)
     if seen.sha256 == plan.goal:
         return OnePathResult(True), True
     if seen.sha256 is not None and seen.sha256 != plan.start:
         return OnePathResult(False, (conflict(plan.path, ()),)), True
     fault_point("classified")
+    if write.recheck is not None and (changed := write.recheck()) is not None:
+        return OnePathResult(False, (changed,)), True
     slots: tuple[Slot, ...] = ()
     if seen.sha256 is not None:
-        assert seen.mode is not None  # a regular file was hashed
-        displaced = displace(folder, plan.path, ref, start=plan.start, start_mode=seen.mode)
-        if isinstance(displaced, Finding):
-            return OnePathResult(False, (displaced,)), True
-        if displaced is not None and not is_regular(displaced.file):
-            return _displaced_other(displaced)
+        displaced = _displace(folder, plan, ref, seen)
+        if isinstance(displaced, tuple):
+            return displaced
         slots = () if displaced is None else (displaced,)
     if slots and not _checked_equal(slots[0]):
         return OnePathResult(False, (conflict(plan.path, slots),)), True
@@ -191,6 +200,20 @@ def _apply(folder: Path, plan: OnePathPlan, ref: PlanRef, goal: Path) -> tuple[O
         return OnePathResult(False, (installed,)), True
     fault_point("installed")
     return OnePathResult(True, (*installed, *_recovered(slots))), True
+
+
+def _displace(
+    folder: Path, plan: OnePathPlan, ref: PlanRef, seen: Observed
+) -> Slot | None | tuple[OnePathResult, bool]:
+    """Move the start the path holds into a slot: the slot, None when the path was empty by the rename, or the
+    write's result when the move refused or found something other than a regular file."""
+    assert seen.mode is not None  # a regular file was hashed
+    displaced = displace(folder, plan.path, ref, start=plan.start, start_mode=seen.mode)
+    if isinstance(displaced, Finding):
+        return OnePathResult(False, (displaced,)), True
+    if displaced is not None and not is_regular(displaced.file):
+        return _displaced_other(displaced)
+    return displaced
 
 
 def _displaced_other(slot: Slot) -> tuple[OnePathResult, bool]:

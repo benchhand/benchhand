@@ -29,7 +29,7 @@ const (
 	MaxJSONDepth = 64
 
 	// ListSuffix and BundleSuffix are the file-name endings of a rule list and of its bundle.
-	ListSuffix   = ".celpolicy"
+	ListSuffix   = ".cel.toml"
 	BundleSuffix = ".celbundle.json"
 
 	codeOutside = "cel.path.outside_root"
