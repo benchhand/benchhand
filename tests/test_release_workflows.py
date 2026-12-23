@@ -900,8 +900,6 @@ STABLE_TAG, STABLE_VERSION = "v0.3.0", "0.3.0"
 PUBLISH_IF = "needs.validate.outputs.publish == 'true' && needs.validate.outputs.kind == 'stable'"
 NOT_RECOVERED = "steps.lookup.outputs.recovered == 'false'"
 STABLE_TAG_REF = f"GET repos/{RUN_REPO}/git/ref/tags/{STABLE_TAG}"
-IMMUTABLE = f"GET repos/{RUN_REPO}/immutable-releases"
-IMMUTABLE_ON = {"enabled": True, "enforced_by_owner": False}
 CREATE = f"POST repos/{RUN_REPO}/releases"
 UPLOADS = f"POST https://uploads.github.com/repos/{RUN_REPO}/releases/{RUN_ID}/assets?name=*"
 UNRESERVED = "benchhand-gizmo"  # no PyPI project of benchhand has this name
@@ -1275,7 +1273,6 @@ def job_routes(assets: list[dict], patch: dict, published: dict | None = None) -
     return {
         "patched": False,
         "routes": {
-            IMMUTABLE: IMMUTABLE_ON,
             STABLE_TAG_REF: tag_at(RUN_SHA),
             LIST: listed(),
             CREATE: stable_release(draft=True),
@@ -1311,33 +1308,6 @@ def test_a_stable_release_with_every_project_is_published_and_its_id_reaches_pyp
 
 
 @needs_jq
-@pytest.mark.parametrize(
-    "setting",
-    [
-        {"enabled": False, "enforced_by_owner": False},
-        {"fail": True},
-        {},
-        {"enabled": None},
-        {"enabled": "true"},
-    ],
-)
-def test_a_repository_without_immutable_releases_gets_no_stable_release(
-    setting: dict, tmp_path: Path
-) -> None:
-    cwd = runner_dir(tmp_path, "run")
-    state = job_routes(job_assets(cwd), stable_release(draft=False))
-    state["routes"][IMMUTABLE] = setting
-    bin_dir = install_fake_gh(tmp_path, state)
-    failed, outputs, used = run_job(STABLE_RELEASE, cwd, bin_dir)
-    assert failed == "immutable"
-    log = (cwd / "log").read_text(encoding="utf-8")
-    assert "a stable release requires them, so nothing is created" in log
-    assert [call for call in logged_calls(bin_dir) if IMMUTABLE.split(" ")[1] not in call] == []
-    assert "actions/attest" not in used
-    assert job_output(STABLE_RELEASE, outputs) == ""
-
-
-@needs_jq
 @pytest.mark.parametrize("published", MUTABLE)
 def test_a_stable_release_that_is_not_immutable_after_publication_fails_the_job(
     published: dict, tmp_path: Path
@@ -1349,6 +1319,35 @@ def test_a_stable_release_that_is_not_immutable_after_publication_fails_the_job(
     assert failed == "publish"
     log = (cwd / "log").read_text(encoding="utf-8")
     assert "after publication" in log and "not the immutable release v0.3.0" in log
+    assert len(patches(logged_calls(bin_dir))) == 1
+    assert sleeps_of(bin_dir) == ["2"] * 4
+    assert len(release_reads(logged_calls(bin_dir))) == 5
+
+
+def release_reads(calls: list[list[str]]) -> list[list[str]]:
+    """The reads of the release by its id after the PATCH that published it."""
+    after = calls[next(n for n, call in enumerate(calls) if "PATCH" in call) + 1 :]
+    return [call for call in after if BY_RUN_ID in call and "-X" not in call]
+
+
+def sleeps_of(bin_dir: Path) -> list[str]:
+    log = bin_dir / "sleeps"
+    return log.read_text(encoding="utf-8").split() if log.exists() else []
+
+
+@needs_jq
+def test_a_stable_release_that_turns_immutable_on_the_second_read_is_published(tmp_path: Path) -> None:
+    # GitHub may set `immutable` a moment after it publishes; the job reads again, 2 s later.
+    cwd = runner_dir(tmp_path, "run")
+    state = job_routes(job_assets(cwd), stable_release(draft=False))
+    state["after"][f"GET {BY_RUN_ID}"] = {
+        "sequence": [stable_release(draft=False, immutable=False), stable_release(draft=False)]
+    }
+    bin_dir = install_fake_gh(tmp_path, state)
+    failed, outputs, _ = run_job(STABLE_RELEASE, cwd, bin_dir)
+    assert failed is None, (cwd / "log").read_text(encoding="utf-8")
+    assert job_output(STABLE_RELEASE, outputs) == RUN_ID
+    assert sleeps_of(bin_dir) == ["2"]
     assert len(patches(logged_calls(bin_dir))) == 1
 
 
@@ -1528,7 +1527,6 @@ def test_no_stable_job_hands_a_token_to_every_step() -> None:
 def test_the_stable_release_is_checked_created_filled_and_published_in_that_order() -> None:
     assert [s.get("id") for s in steps(STABLE_RELEASE) if s.get("id")] == [
         "inventory",
-        "immutable",
         "lookup",
         "draft",
         "assets",
@@ -1773,6 +1771,19 @@ def test_nothing_goes_to_pypi_from_a_release_that_is_not_immutable(record: dict,
     assert done.returncode == 1
     assert "not the immutable published release v0.3.0; nothing goes to PyPI" in done.stdout
     assert writes_of(calls) == []
+    assert sleeps_of(tmp_path / "bin") == ["2"] * 4
+
+
+@needs_jq
+def test_the_pypi_upload_waits_for_a_release_that_turns_immutable_on_the_second_read(tmp_path: Path) -> None:
+    sequence = {"sequence": [stable_release(draft=False, immutable=False), stable_release(draft=False)]}
+    local = release_files(STABLE_VERSION)
+    write_tree(tmp_path / "src")
+    routes = {f"GET {BY_RUN_ID}": sequence, f"GET {BY_RUN_ID}/assets": release_assets(local)}
+    done, calls = run_stable_step(tmp_path, step(PYPI, "verify")["run"], routes, files=local)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert sleeps_of(tmp_path / "bin") == ["2"]
+    assert len([c for c in calls if BY_RUN_ID in c and not any(a.endswith("/assets") for a in c)]) == 2
 
 
 @needs_jq

@@ -27,9 +27,10 @@
 # The draft. release-please runs in candidate mode (ADR-0027) and makes no draft for a stable tag, so the release job
 # creates it, once: a tag that already has a draft, or a published release this run didn't make, fails the job
 # before any write, and the job adopts none. From then on it uploads to, checks and publishes that id only.
-# Immutable releases are required: before the lookup and the draft, the job reads the repository's setting and stops
-# unless it is enabled, and the release read back after publication must say `immutable: true`, as the PyPI job
-# checks again. So every asset goes on the draft before publication. A run that fails after the draft exists leaves
+# Immutable releases are required. The job can't read the repository's setting (that takes admin access, which its
+# token lacks), so it checks the published release: the release read back after publication must say `immutable: true`
+# (re-read up to 5 times, 2 s apart, as GitHub may set it a moment late), and the PyPI job checks it again, so a
+# repository without the setting stops before PyPI. So every asset goes on the draft before publication. A run that fails after the draft exists leaves
 # it unpublished; the maintainer deletes that draft by hand (a draft is not yet immutable) and reruns the workflow.
 # A publication whose response was lost is the one exception: a rerun finds that release published, and takes its id
 # back, writing nothing, only when it is the immutable full release of the tag on the validated commit with exactly
@@ -306,21 +307,6 @@ jobs:
       - name: Every PyPI project is built, with nothing else
         id: inventory
         run: python3 -m release_gate check-pypi dist "${VERSION}" --root src --complete
-      # Immutable releases are required (docs/release/candidates.md, "Prerequisites"): with them, nobody can change a
-      # published release's assets after the PyPI job compared them. Read before the lookup and the draft, so a
-      # repository without the setting gets no release from this run. An answer that isn't `enabled: true`, a 404
-      # included, stops the job.
-      - name: Immutable releases are on
-        id: immutable
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          enabled="$(gh api "repos/${GH_REPO}/immutable-releases" --jq '.enabled == true')" || enabled="unreadable"
-          if [ "${enabled}" != true ]; then
-            echo "::error::immutable releases are not enabled for ${GH_REPO} (enabled: ${enabled:-?}); a stable release requires them, so nothing is created"
-            exit 1
-          fi
       # SHA256SUMS lists the wheels and sdists, and SCHEMAS-SHA256SUMS the schema archive, as on a candidate.
       - name: Checksums and the release notes
         run: |
@@ -473,7 +459,14 @@ jobs:
             echo "::error::publishing release ${RELEASE_ID} returned ${published}"
             exit 1
           fi
-          read -r tag draft prerelease immutable < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.draft) \(.prerelease) \(.immutable == true)"')
+          # GitHub may set `immutable` a moment after it publishes: read up to 5 times, 2 s apart, until it is true.
+          for attempt in 1 2 3 4 5; do
+            read -r tag draft prerelease immutable < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.draft) \(.prerelease) \(.immutable == true)"')
+            if [ "${immutable}" = true ] || [ "${attempt}" -eq 5 ]; then
+              break
+            fi
+            sleep 2
+          done
           assets > published-assets
           if [ "${tag} ${draft} ${prerelease} ${immutable}" != "${TAG} false false true" ] || ! diff expected-assets published-assets; then
             echo "::error::release ${RELEASE_ID} after publication is ${tag:-?} (draft ${draft:-?}, prerelease ${prerelease:-?}, immutable ${immutable:-?}), not the immutable release ${TAG} with the built assets; it is left as it is for the owner to inspect"
@@ -534,7 +527,14 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m release_gate check-pypi dist "${VERSION}" --root src --complete
-          read -r tag draft prerelease immutable < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.draft) \(.prerelease) \(.immutable == true)"')
+          # GitHub may set `immutable` a moment after it publishes: read up to 5 times, 2 s apart, until it is true.
+          for attempt in 1 2 3 4 5; do
+            read -r tag draft prerelease immutable < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.draft) \(.prerelease) \(.immutable == true)"')
+            if [ "${immutable}" = true ] || [ "${attempt}" -eq 5 ]; then
+              break
+            fi
+            sleep 2
+          done
           if [ "${tag} ${draft} ${prerelease} ${immutable}" != "${TAG} false false true" ]; then
             echo "::error::release ${RELEASE_ID} is ${tag:-?} (draft ${draft:-?}, prerelease ${prerelease:-?}, immutable ${immutable:-?}), not the immutable published release ${TAG}; nothing goes to PyPI"
             exit 1
