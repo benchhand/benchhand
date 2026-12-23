@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The topopt-scikit provider: its own uv project, outside the root workspace, so scikit-topt, numba and matplotlib
+# stay out of every other environment. `task provider-topopt-scikit` runs its tests. Python 3.13 only: scikit-topt
+# 0.3.15 needs a Python below 3.14, and on 3.12 it pulls in pyvista and VTK, which the provider doesn't use.
+[project]
+name = "benchhand-topopt-scikit"
+version = "1.0.0"
+license = "MPL-2.0"
+description = "The topology provider: solver/density with scikit-topt, pinned exactly."
+requires-python = ">=3.13,<3.14"
+dependencies = ["benchhand-provider", "scikit-topt==0.3.15"]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "pytest-xdist==3.8.0"]
+
+[tool.uv.sources]
+benchhand-provider = { path = "../../packages/benchhand-provider" }
+benchhand-contracts = { path = "../../packages/benchhand-contracts" }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/benchhand_topopt_scikit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests", "."]
+
+# An editor's type checker reads this project's own environment, which holds numpy and scikit-topt.
+[tool.pyright]
+venvPath = "."
+venv = ".venv"

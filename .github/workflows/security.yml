@@ -64,3 +64,4 @@ jobs:
         providers/kernel/locks/*
         providers/sheet-flatmat/*
         providers/solver-calculix/*
+        providers/topopt-scikit/*
