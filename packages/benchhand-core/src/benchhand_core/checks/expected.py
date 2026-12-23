@@ -27,7 +27,7 @@ register process plugins in ``processes``; the expected set needs no other chang
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
@@ -70,8 +70,8 @@ class Record:
 
 
 # What a process plugin expects of one made part, by its part number, before dispatch: its check ids (design-v8.7
-# §6, ``expected``).
-ProcessChecks = Callable[[str, PartFile], Sequence[str]]
+# §6, ``expected``), each with the reason the registry declares it inapplicable to the part, else None (C-09).
+ProcessChecks = Callable[[str, PartFile], Mapping[str, str | None]]
 # Why a pair can't get a result from this build: its check isn't built yet, or its part's process has no plugin.
 Gap = Literal["not_built", "unsupported"]
 
@@ -210,13 +210,15 @@ class CheckRegistry:
     deferred: tuple[Deferred, ...] = DEFERRED
 
     def pairs(self, parts: Parts) -> tuple[ExpectedPair, ...]:
-        """Every applicable pair of ``parts``, a pair declared twice kept once. A made part whose process has no
-        plugin gets one pair named after the process, with the gap ``unsupported``."""
+        """Every applicable pair of ``parts``, a pair declared twice kept once. A process check the plugin declares
+        inapplicable to a part carries the reason. A made part whose process has no plugin gets one pair named after
+        the process, with the gap ``unsupported``."""
         found = [pair for declare in self.core for pair in declare(parts)]
         for pn, part in made_parts(parts):
             expects = self.processes.get(part.process or "")
             if expects is not None:
-                found.extend(ExpectedPair(check, pn) for check in expects(pn, part))
+                declared = expects(pn, part).items()
+                found.extend(ExpectedPair(check, pn, inapplicable=reason) for check, reason in declared)
             elif part.process is not None:
                 found.append(ExpectedPair(part.process, pn, gap="unsupported"))
         return _unique(found)

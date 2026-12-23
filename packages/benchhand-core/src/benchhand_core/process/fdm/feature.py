@@ -82,8 +82,7 @@ def _below(figure_mm: float, limit: Limit | None) -> bool | Unknown:
 
 
 def _thin(wall_mm: float, fail: Limit | None, warn: Limit | None) -> Step | None:
-    """The fail or warn a sampled wall of ``wall_mm`` earns, else None. A thin sample is a real wall, whether or not
-    the sampling as a whole is trusted."""
+    """The fail or warn a sampled wall of ``wall_mm`` earns, else None."""
     for limit, status, word in (
         (fail, CheckResultStatus.fail, "under"),
         (warn, CheckResultStatus.warn, "under"),
@@ -97,42 +96,40 @@ def _thin(wall_mm: float, fail: Limit | None, warn: Limit | None) -> Step | None
     return None
 
 
-def _unproven(wall: measured.Wall) -> Step:
-    """The unknown for a wall no sample found thin: sampling bounds nothing, so it is never a pass."""
+def _lowest(wall: measured.Wall) -> str:
     count = f"{wall.samples} samples" if wall.samples is not None else "its samples"
-    low = (
-        f"the sampled minimum is {wall.min_mm:g} mm over {count}"
-        if wall.min_mm is not None
-        else f"no ray hit over {count}"
-    )
-    if wall.sampled:
-        return unknown(f"no sampled wall is thin, but sampling bounds nothing: {low}", WALL_SAMPLED)
-    return unknown(f"the wall measurement is indeterminate: {low}", WALL_INDETERMINATE)
+    if wall.min_mm is None:
+        return f"no ray hit over {count}"
+    return f"the sampled minimum is {wall.min_mm:g} mm over {count}"
 
 
 def min_feature(i: Inputs) -> CheckResult:
     """Fail on a sampled wall under the calibrated ``min_feature_mm`` or, without it, under one nozzle; warn under two
     nozzles; otherwise unknown, never pass: a sample is a lower-bound witness, and a region between samples can be
-    thinner than any of them."""
+    thinner than any of them. An indeterminate measurement is unknown with ``wall.indeterminate`` before any limit is
+    judged, so it blocks until waived; its report still holds the sample."""
     pn = i.part.pn
     wall = measured.wall(i.measured)
     if wall is None:
         return finish(pn, MIN_FEATURE, [unknown(f"{pn} has no wall measurement", MEASUREMENT_MISSING)])
-    fail, warn = _wall_limits(i)
-    if fail is None:
-        return finish(
-            pn,
-            MIN_FEATURE,
-            [unknown(f"no machine nozzle or calibration gives {pn} a wall limit", LIMIT_MISSING)],
-        )
-    step = _thin(wall.min_mm, fail, warn) if wall.min_mm is not None else None
     report = {
         "sampled_min_mm": wall.min_mm,
         "samples": wall.samples,
         "coverage": wall.coverage,
         "sampled": wall.sampled,
     }
-    return finish(pn, MIN_FEATURE, [step or _unproven(wall)], report)
+    if not wall.sampled:
+        message = f"the wall measurement is indeterminate, so no wall limit is judged: {_lowest(wall)}"
+        return finish(pn, MIN_FEATURE, [unknown(message, WALL_INDETERMINATE)], report)
+    fail, warn = _wall_limits(i)
+    if fail is None:
+        message = f"no machine nozzle or calibration gives {pn} a wall limit"
+        return finish(pn, MIN_FEATURE, [unknown(message, LIMIT_MISSING)], report)
+    step = _thin(wall.min_mm, fail, warn) if wall.min_mm is not None else None
+    if step is None:
+        message = f"no sampled wall is thin, but sampling bounds nothing: {_lowest(wall)}"
+        step = unknown(message, WALL_SAMPLED)
+    return finish(pn, MIN_FEATURE, [step], report)
 
 
 def _layer_end(machine: FdmMachine, name: str, nozzle: float | None) -> Limit | None:
@@ -160,14 +157,22 @@ def _end_step(layer: float, name: str, limit: Limit | None, bad: Ordering, word:
 
 def _range_steps(machine: FdmMachine, layer: float, nozzle: float | None) -> list[Step]:
     """The layer height against the machine's layer range, each end from the machine or else the generic rule, and
-    against the generic 0.75 of the nozzle where the machine's range lets it past."""
+    against the generic 0.75 of the nozzle where the machine's range lets it past. With no nozzle known, that last
+    limit has no source, so it is unknown; a layer outside the machine's range still fails."""
     steps = [
         _end_step(layer, "layer_min_mm", _layer_end(machine, "layer_min_mm", nozzle), Ordering.less, "below"),
         _end_step(
             layer, "layer_max_mm", _layer_end(machine, "layer_max_mm", nozzle), Ordering.greater, "above"
         ),
     ]
-    if machine.layer_max_mm is not None and nozzle is not None and layer > _LAYER_MAX * nozzle:
+    if machine.layer_max_mm is None:
+        return steps
+    if nozzle is None:
+        message = (
+            f"no nozzle hint or single machine nozzle gives the {_LAYER_MAX:g} of the nozzle limit a source"
+        )
+        steps.append(unknown(message, LIMIT_MISSING, _GENERIC))
+    elif layer > _LAYER_MAX * nozzle:
         message = f"the {layer:g} mm layer is over {_LAYER_MAX:g} of the {nozzle:g} mm nozzle"
         steps.append(Step(CheckResultStatus.warn, message, _GENERIC))
     return steps

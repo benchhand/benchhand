@@ -5,8 +5,10 @@
 """The extent a part has when it lies as its ``[hints.fdm]`` orientation says (design-v8.7 §6 FDM).
 
 The kernel measures the part's axis-aligned bounds in its modelled frame, and the plugin never receives a shape. A
-quarter turn about an axis gives the exact extent, a permutation of the sides. Any other rotation gives the extent of
-the rotated box, which is an upper bound on the part's true extent: it can't prove a part too big."""
+whole number of quarter turns about a coordinate axis gives the exact extent, a permutation of the sides. Any other
+rotation gives the extent of the rotated box, which is an upper bound on the part's true extent: it can prove a part
+fits, never that it is too big. A rotation no one can apply, about a zero or non-finite axis or by a non-finite
+angle, gives no extent at all."""
 
 from __future__ import annotations
 
@@ -19,7 +21,6 @@ from benchhand_contracts.models.project.shared_schema import ProjectRotation
 __all__ = ["Extent", "oriented_extent"]
 
 Box = tuple[tuple[float, float, float], tuple[float, float, float]]
-_TOLERANCE = 1e-9
 
 
 @dataclass(frozen=True)
@@ -36,10 +37,14 @@ def _size(box: Box) -> tuple[float, float, float]:
 
 
 def _unit(axis: list[float]) -> tuple[float, float, float] | None:
-    length = math.sqrt(sum(each * each for each in axis))
-    if not math.isfinite(length) or length == 0:
+    """``axis`` as a unit vector, None when it has no direction. It is scaled by its largest component before it is
+    normalised, so a tiny but valid axis such as ``[0, 0, 1e-200]`` doesn't underflow to zero."""
+    largest = max(abs(each) for each in axis)
+    if not math.isfinite(largest) or largest == 0:
         return None
-    return (axis[0] / length, axis[1] / length, axis[2] / length)
+    scaled = [each / largest for each in axis]
+    length = math.sqrt(sum(each * each for each in scaled))
+    return (scaled[0] / length, scaled[1] / length, scaled[2] / length)
 
 
 def _rotate(
@@ -59,11 +64,17 @@ def _rotate(
     )
 
 
-def _is_quarter_turn(axis: tuple[float, float, float], deg: float) -> bool:
-    """Whether the unit ``axis`` is a coordinate axis and ``deg`` a multiple of 90."""
-    off_axis = sorted(abs(each) for each in axis)[:2]
-    turns = deg / 90
-    return all(each < _TOLERANCE for each in off_axis) and abs(turns - round(turns)) < _TOLERANCE
+def _permuted(box: Box, axis: tuple[float, float, float], deg: float) -> tuple[float, float, float] | None:
+    """The exact extent when ``axis`` is a coordinate axis and ``deg`` a whole number of quarter turns, else None. An
+    odd number of quarter turns swaps the two sides across the axis; an even number keeps them."""
+    along = [index for index, each in enumerate(axis) if each != 0]
+    if len(along) != 1 or deg % 90 != 0:
+        return None
+    size = list(_size(box))
+    if (deg // 90) % 2:
+        first, second = (index for index in range(3) if index != along[0])
+        size[first], size[second] = size[second], size[first]
+    return (size[0], size[1], size[2])
 
 
 def _rotated_extent(box: Box, axis: tuple[float, float, float], deg: float) -> tuple[float, float, float]:
@@ -73,14 +84,15 @@ def _rotated_extent(box: Box, axis: tuple[float, float, float], deg: float) -> t
     return (spans[0], spans[1], spans[2])
 
 
-def oriented_extent(box: Box, orientation: str | ProjectRotation | None) -> Extent:
-    """The extent of ``box`` after ``orientation``: as modelled, or a rotation of the part. A rotation about no axis
-    (a zero vector) isn't a rotation anyone can apply, so it gives the largest extent any pose could."""
+def oriented_extent(box: Box, orientation: str | ProjectRotation | None) -> Extent | None:
+    """The extent of ``box`` after ``orientation``: as modelled, or a rotation of the part. None for a rotation no one
+    can apply: a zero or non-finite axis, or a non-finite angle."""
     if orientation is None or orientation == "as-modelled" or not isinstance(orientation, ProjectRotation):
         return Extent(_size(box), True)
     axis = _unit(orientation.axis)
-    if axis is None:
-        longest = max(_size(box))
-        return Extent((longest, longest, longest), False)
-    extent = _rotated_extent(box, axis, orientation.deg)
-    return Extent(extent, _is_quarter_turn(axis, orientation.deg))
+    if axis is None or not math.isfinite(orientation.deg):
+        return None
+    exact = _permuted(box, axis, orientation.deg)
+    if exact is not None:
+        return Extent(exact, True)
+    return Extent(_rotated_extent(box, axis, orientation.deg), False)

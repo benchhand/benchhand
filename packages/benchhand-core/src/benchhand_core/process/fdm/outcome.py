@@ -31,6 +31,8 @@ _WORST = (
     CheckResultStatus.unknown,
     CheckResultStatus.warn,
     CheckResultStatus.pass_,
+    # Only a check that doesn't apply records it, and as its one step.
+    CheckResultStatus.not_applicable,
 )
 
 

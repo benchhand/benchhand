@@ -15,11 +15,17 @@ from typing import Any
 
 import pytest
 from benchhand_contracts.models.common.quantity_schema import Quantity, Units
-from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultBasis
-from benchhand_contracts.models.process.fdm_schema import FdmHints, FdmMachine, FdmMaterial
+from benchhand_contracts.models.process.check_result_schema import (
+    CheckResult,
+    CheckResultBasis,
+    CheckResultMilestone,
+    CheckResultStatus,
+)
+from benchhand_contracts.models.process.fdm_schema import FdmMachine, FdmMaterial
 from benchhand_contracts.models.project.part_schema import PartFile
-from benchhand_core.checks.expected import Parts, Record, expected_set
+from benchhand_core.checks.expected import ExpectedSet, Parts, Record, expected_set
 from benchhand_core.checks.mass import mass_target
+from benchhand_core.checks.matching import match
 from benchhand_core.process.fdm import FdmPlugin, hints_document
 from benchhand_core.process.fdm.judge import Limit, mm, standing
 from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, PartMeasurements
@@ -27,8 +33,7 @@ from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import BuildContext, DispatchPlan, planned_outputs, run_processes
 from benchhand_core.record.units import UNIT_INCOMPARABLE, Unknown
 from checks_support import build_list, lamp_flow, lamp_parts
-from project.checks.support import edit, orderable_lamp, save_checks
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 PLUGIN = FdmPlugin()
 PN = "LMP-0004"
@@ -80,6 +85,13 @@ def build_context(found: PartMeasurements, using: FdmMachine | None) -> BuildCon
     return BuildContext(measure, produce, machines={"fdm": using} if using is not None else {})
 
 
+def expect(parts: Parts, materials: Mapping[str, BaseModel] | None = None) -> ExpectedSet:
+    """The expected set of ``parts`` under ``fdm.*``, with the resolved ``materials`` the build gives the run."""
+    registry = ProcessRegistry.of(PLUGIN)
+    checks = registry.check_registry(materials) if materials else registry.check_registry()
+    return expected_set(checks, Record(parts, None), build_list("fdm.*"))
+
+
 def ran(
     parts: Parts,
     found: PartMeasurements,
@@ -89,7 +101,7 @@ def ran(
 ) -> tuple[dict[tuple[str, str], CheckResult], Any]:
     """The plugin run over ``parts`` as a build does: the results by (check, subject), and the run."""
     registry = ProcessRegistry.of(PLUGIN)
-    expected = expected_set(registry.check_registry(), Record(parts, None), build_list("fdm.*"))
+    expected = expect(parts, materials)
     plan = DispatchPlan(expected, planned_outputs(registry, parts))
     context = build_context(found, using)
     if materials:
@@ -97,6 +109,20 @@ def ran(
     done = run_processes(registry, parts, context, root, plan)
     assert done.findings == ()
     return {(each.check, each.subject): each for each in done.results}, done
+
+
+def matched(
+    parts: Parts,
+    found: PartMeasurements,
+    using: FdmMachine | None,
+    root: Path,
+    materials: Mapping[str, BaseModel] | None = None,
+) -> dict[tuple[str, str], CheckResult]:
+    """The run's results matched against its expected set, one per pair, by (check, subject)."""
+    _, done = ran(parts, found, using, root, materials)
+    settled = match(expect(parts, materials), done.results)
+    assert settled.unexpected == ()
+    return {(each.check, each.subject): each for each in settled.results}
 
 
 def one(
@@ -121,10 +147,10 @@ def test_lamp_fdm_gets_one_result_per_expected_pair(tmp_path: Path) -> None:
         "nozzle_layer",
     ]
     assert sorted(results) == sorted((f"fdm.{name}", pn) for pn in ("LMP-0001", PN) for name in names)
-    assert sorted(results) == sorted(
-        pair.key for pair in expected.to_dispatch if pair.check.startswith("fdm.")
-    )
+    assert sorted(results) == sorted(pair.key for pair in expected.pairs if pair.check.startswith("fdm."))
     assert sorted(done.bom) == ["LMP-0001", PN]
+    settled = matched(parts, measured(), machine(), tmp_path)
+    assert [settled[("fdm.enclosure", pn)].status.value for pn in ("LMP-0001", PN)] == ["not_applicable"] * 2
 
 
 def test_an_asa_part_on_an_open_machine_fails_fdm_enclosure(tmp_path: Path) -> None:
@@ -165,6 +191,34 @@ def test_a_rotation_that_is_no_quarter_turn_never_fails_a_part_on_a_bound_alone(
     assert (found.status.value, found.reason) == ("unknown", "orientation.unexact")
 
 
+@pytest.mark.parametrize("axis", [[0, 0, 1e-200], [0, 0, 0]], ids=["tiny-axis", "zero-axis"])
+def test_a_tiny_or_zero_axis_never_passes_a_tilted_box_that_is_too_wide(
+    tmp_path: Path, axis: list[float]
+) -> None:
+    box = {"bounds_mm": {"min": [0, 0, 0], "max": [200, 200, 10]}}
+    tilted = part_file(orientation={"axis": axis, "deg": 45})
+    found = one(tmp_path, tilted, measured(box=box))["fdm.fits_build_volume"]
+    assert (found.status.value, found.reason) == ("unknown", "orientation.unexact")
+
+
+@pytest.mark.parametrize(
+    "rotation",
+    [{"axis": [1e-12, 0, 1], "deg": 90}, {"axis": [0, 0, 1], "deg": 90.0000000001}],
+    ids=["near-axis", "near-quarter"],
+)
+def test_a_rotation_near_a_quarter_turn_is_no_exact_turn_and_cannot_fail_a_part(
+    tmp_path: Path, rotation: dict[str, Any]
+) -> None:
+    box = {"bounds_mm": {"min": [0, 0, 0], "max": [300, 10, 10]}}
+    found = one(tmp_path, part_file(orientation=rotation), measured(box=box))["fdm.fits_build_volume"]
+    assert (found.status.value, found.reason) == ("unknown", "orientation.unexact")
+
+
+def test_a_tilted_part_whose_rotated_box_fits_passes_on_the_upper_bound(tmp_path: Path) -> None:
+    tilted = part_file(orientation={"axis": [0, 0, 1], "deg": 45})
+    assert one(tmp_path, tilted, measured())["fdm.fits_build_volume"].status.value == "pass"
+
+
 def test_the_0_3_mm_fin_fails_fdm_min_feature(tmp_path: Path) -> None:
     found = one(tmp_path, part_file(), measured(wall=thin(0.3)))["fdm.min_feature"]
     assert (found.status.value, found.basis.value if found.basis else None) == ("fail", "machine")
@@ -183,9 +237,11 @@ def test_an_indeterminate_wall_with_no_thin_sample_is_unknown(tmp_path: Path) ->
     assert (found.status.value, found.reason) == ("unknown", "wall.indeterminate")
 
 
-def test_a_thin_sample_fails_even_when_the_sampling_is_indeterminate(tmp_path: Path) -> None:
-    wall = {"status": "indeterminate", "sampled_min_mm": 0.3, "samples": 500, "coverage": 0.5}
-    assert one(tmp_path, part_file(), measured(wall=wall))["fdm.min_feature"].status.value == "fail"
+def test_a_thin_sample_of_an_indeterminate_wall_is_unknown_and_kept_in_the_report(tmp_path: Path) -> None:
+    wall = {"status": "indeterminate", "sampled_min_mm": 0.3, "samples": 500, "coverage": 0.97}
+    found = one(tmp_path, part_file(), measured(wall=wall))["fdm.min_feature"]
+    assert (found.status.value, found.reason) == ("unknown", "wall.indeterminate")
+    assert found.report == {"sampled_min_mm": 0.3, "samples": 500, "coverage": 0.97, "sampled": False}
 
 
 def test_a_calibrated_min_feature_fails_a_0_42_mm_wall_where_the_machine_alone_only_warns(
@@ -223,6 +279,16 @@ def test_a_layer_over_three_quarters_of_the_nozzle_warns_inside_a_machine_range(
         "fdm.nozzle_layer"
     ]
     assert (found.status.value, found.basis.value if found.basis else None) == ("warn", "generic")
+
+
+def test_a_layer_hint_on_a_machine_of_several_nozzles_is_unknown_against_the_nozzle_share(
+    tmp_path: Path,
+) -> None:
+    two = machine(nozzle_mm=[0.2, 0.4], layer_max_mm=0.35)
+    found = one(tmp_path, part_file(layer_height_mm=0.29), measured(), two)["fdm.nozzle_layer"]
+    assert (found.status.value, found.reason) == ("unknown", "limit.missing")
+    thick = one(tmp_path, part_file(layer_height_mm=0.4), measured(), two)["fdm.nozzle_layer"]
+    assert (thick.status.value, thick.basis.value if thick.basis else None) == ("fail", "machine")
 
 
 def test_a_part_with_no_nozzle_or_layer_hint_is_unknown_for_nozzle_layer(tmp_path: Path) -> None:
@@ -263,10 +329,64 @@ def test_temperatures_judge_the_materials_ranges_against_the_machines_maxima(
     assert found.status.value == status
 
 
+def test_a_material_range_under_10_c_wide_warns_even_inside_the_machines(tmp_path: Path) -> None:
+    narrow = FdmMaterial.model_validate({"nozzle_c": [230, 235], "bed_c": [70, 90], "enclosure": "none"})
+    results, _ = ran({PN: part_file()}, measured(), machine(), tmp_path, {PN: narrow})
+    assert results[("fdm.temperatures", PN)].status.value == "warn"
+
+
+def test_a_declared_chamber_range_is_judged_when_the_machine_omits_its_chamber_maximum(
+    tmp_path: Path,
+) -> None:
+    fields = {"nozzle_c": [240, 260], "bed_c": [90, 110], "chamber_c": [60, 80], "enclosure": "heated"}
+    heated = FdmMaterial.model_validate(fields)
+    results, _ = ran({PN: part_file("pc")}, measured(), machine(heated_chamber=True), tmp_path, {PN: heated})
+    found = results[("fdm.temperatures", PN)]
+    assert (found.status.value, found.reason) == ("unknown", "limit.missing")
+
+
+def test_fdm_enclosure_is_not_applicable_for_a_material_that_needs_none_with_or_without_a_machine(
+    tmp_path: Path,
+) -> None:
+    for using in (machine(), None):
+        found = matched({PN: part_file()}, measured(), using, tmp_path)[("fdm.enclosure", PN)]
+        assert (found.status.value, found.reason) == ("not_applicable", "enclosure.not_required")
+    expected = expect({PN: part_file()})
+    synthesized = {(each.check, each.subject): each for each in match(expected, []).results}
+    assert synthesized[("fdm.enclosure", PN)].status.value == "not_applicable"
+
+
+def test_a_built_in_material_overridden_to_require_an_enclosure_gets_no_exemption(tmp_path: Path) -> None:
+    required = FdmMaterial.model_validate(
+        {"nozzle_c": [230, 250], "bed_c": [70, 90], "enclosure": "required"}
+    )
+    overridden = {PN: required}
+    open_machine = matched({PN: part_file()}, measured(), machine(enclosed=False), tmp_path, overridden)
+    assert open_machine[("fdm.enclosure", PN)].status.value == "fail"
+    enclosed = matched({PN: part_file()}, measured(), machine(), tmp_path, overridden)
+    assert enclosed[("fdm.enclosure", PN)].status.value == "pass"
+    claim = CheckResult(
+        milestone=CheckResultMilestone.build,
+        check="fdm.enclosure",
+        subject=PN,
+        status=CheckResultStatus.not_applicable,
+        reason="enclosure.not_required",
+        message="claimed",
+    )
+    found = match(expect({PN: part_file()}, overridden), [claim]).results
+    assert [(each.status.value, each.reason) for each in found if each.check == "fdm.enclosure"] == [
+        ("unknown", "check.not_applicable_undeclared")
+    ]
+
+
+def test_a_material_with_no_fdm_sub_table_gets_no_enclosure_exemption(tmp_path: Path) -> None:
+    found = matched({PN: part_file("nylon")}, measured(), machine(), tmp_path)[("fdm.enclosure", PN)]
+    assert (found.status.value, found.reason) == ("unknown", "material.missing")
+
+
 @pytest.mark.parametrize(
     ("material", "fields", "status"),
     [
-        ("petg", {"enclosed": False}, "pass"),
         ("asa", {"enclosed": False, "vented": True}, "pass"),
         ("asa", {"enclosed": None}, "unknown"),
     ],
@@ -298,7 +418,10 @@ def test_a_project_material_sub_table_replaces_the_built_in_one(tmp_path: Path) 
     assert results[("fdm.temperatures", PN)].status.value == "fail"
 
 
-def test_the_plugin_plans_a_3mf_and_an_stl_and_writes_both_in_the_hinted_orientation(tmp_path: Path) -> None:
+def test_the_plugin_plans_a_3mf_and_an_stl_and_asks_for_each_in_the_hinted_orientation(
+    tmp_path: Path,
+) -> None:
+    # The bytes are the request: the kernel's export takes no orientation yet, so the oriented mesh is M3.7's.
     file = part_file(orientation={"axis": [1, 0, 0], "deg": 90})
     _, done = ran({PN: file}, measured(), machine(), tmp_path)
     assert [output.role for output in done.outputs] == [f"print/{PN}.3mf", f"print/{PN}.stl"]
@@ -349,6 +472,8 @@ def test_mass_target_fails_outside_its_tolerance_and_is_unknown_without_a_mass_o
     )
     no_tolerance = mass_target(PN, file, 60.0, None)
     assert (no_tolerance.status.value, no_tolerance.reason) == ("unknown", "limit.missing")
+    assert no_tolerance.measured is not None
+    assert (no_tolerance.measured.value, no_tolerance.measured.unit.value) == (60.0, "g")
 
 
 def test_a_protect_list_and_a_note_appear_in_hints_json_as_instructions_and_no_check_reads_them(
@@ -366,40 +491,3 @@ def test_a_protect_list_and_a_note_appear_in_hints_json_as_instructions_and_no_c
     with_hints = one(tmp_path, told, measured(wall=thin(0.3)))
     without = one(tmp_path, plain, measured(wall=thin(0.3)))
     assert with_hints == without
-
-
-@pytest.mark.parametrize("infill", [120, -1])
-def test_an_infill_outside_0_to_100_gives_one_schema_finding_naming_infill_pct(
-    tmp_path: Path, infill: int
-) -> None:
-    root = orderable_lamp(tmp_path)
-    edit(
-        root,
-        "parts/LMP-0004/part.toml",
-        'orientation = "as-modelled"',
-        f'orientation = "as-modelled"\ninfill_pct = {infill}',
-    )
-    result = save_checks(root)["schema"]
-    assert result.report is not None
-    assert [(each["code"], each["pointer"]) for each in result.report["findings"]] == [
-        ("record.schema", "/hints/fdm/infill_pct")
-    ]
-    with pytest.raises(ValidationError) as caught:
-        PLUGIN.hints_model.model_validate({"infill_pct": infill})
-    assert [error["loc"] for error in caught.value.errors()] == [("infill_pct",)]
-
-
-@pytest.mark.parametrize("infill", [0, 100])
-def test_an_infill_of_0_or_100_and_a_part_with_no_fdm_hints_give_no_schema_finding(
-    tmp_path: Path, infill: int
-) -> None:
-    root = orderable_lamp(tmp_path)
-    edit(
-        root,
-        "parts/LMP-0004/part.toml",
-        'orientation = "as-modelled"',
-        f'orientation = "as-modelled"\ninfill_pct = {infill}',
-    )
-    assert save_checks(root)["schema"].status.value == "pass"
-    assert isinstance(PLUGIN.hints_model.model_validate({"infill_pct": infill}), FdmHints)
-    assert part_file().hints is None

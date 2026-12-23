@@ -24,11 +24,13 @@ from benchhand_core.process.fdm.outcome import MACHINE_MISSING, Step, finish, ok
 
 __all__ = [
     "ENCLOSURE",
+    "ENCLOSURE_NOT_REQUIRED",
     "FITS_BUILD_VOLUME",
     "MATERIAL_MISSING",
     "MATERIAL_SUPPORTED",
     "TEMPERATURES",
     "enclosure",
+    "enclosure_applies",
     "fits_build_volume",
     "material_supported",
     "temperatures",
@@ -40,6 +42,7 @@ TEMPERATURES = "fdm.temperatures"
 ENCLOSURE = "fdm.enclosure"
 MATERIAL_MISSING = "material.missing"
 ORIENTATION_UNEXACT = "orientation.unexact"
+ENCLOSURE_NOT_REQUIRED = "enclosure.not_required"
 
 # Millimetres of float noise that never make a part too big.
 _EPSILON_MM = 1e-6
@@ -61,8 +64,9 @@ def _no_material(i: Inputs, check: str) -> CheckResult:
 
 def fits_build_volume(i: Inputs) -> CheckResult:
     """Pass when the part, lying as its orientation hint says, fits the build volume on each axis; fail when it
-    exceeds it. A rotation that isn't a quarter turn about an axis gives the bounds of the rotated box, an upper
-    bound: a part within it surely fits, and one outside it is unknown."""
+    exceeds it. A rotation that isn't a whole number of quarter turns about a coordinate axis gives the bounds of the
+    rotated box, an upper bound: a part within it surely fits, and one outside it is unknown. A rotation no one can
+    apply is unknown: no extent stands in for it."""
     machine = i.machine
     if machine is None:
         return _no_machine(i, FITS_BUILD_VOLUME)
@@ -71,6 +75,9 @@ def fits_build_volume(i: Inputs) -> CheckResult:
         message = f"{i.part.pn} has no measured bounds, so it isn't known to fit"
         return finish(i.part.pn, FITS_BUILD_VOLUME, [unknown(message, MEASUREMENT_MISSING)])
     extent = oriented_extent(box, i.hints.orientation if i.hints is not None else None)
+    if extent is None:
+        message = f"{i.part.pn}'s orientation is no rotation anyone can apply, so its extent is unknown"
+        return finish(i.part.pn, FITS_BUILD_VOLUME, [unknown(message, ORIENTATION_UNEXACT)])
     return finish(i.part.pn, FITS_BUILD_VOLUME, [_fit(i.part.pn, extent.mm, extent.exact, machine)])
 
 
@@ -117,8 +124,8 @@ def _celsius(found: Sequence[FdmCelsius]) -> tuple[float, float]:
 
 
 def _range_step(what: str, wanted: tuple[float, float], highest: float | None, machine_name: str) -> Step:
-    """One temperature: fail when the material's minimum is above the machine's maximum, warn when the machine cuts
-    its range to under 10 degrees (or to nothing of a narrower range), unknown when the machine omits the maximum."""
+    """One temperature: fail when the material's minimum is above the machine's maximum, warn when the two ranges
+    overlap by under 10 degrees, unknown when the machine omits the maximum."""
     low, high = wanted
     if highest is None:
         return unknown(f"the machine omits {machine_name}, so the {what} range is unchecked", LIMIT_MISSING)
@@ -128,15 +135,15 @@ def _range_step(what: str, wanted: tuple[float, float], highest: float | None, m
             f"the material needs at least {low:g} C for the {what}, over {highest:g} C",
         )
     usable = min(high, highest) - low
-    if usable < min(_OVERLAP_C, high - low):
+    if usable < _OVERLAP_C:
         message = f"the {what} range overlaps the machine's by only {usable:g} C"
         return Step(CheckResultStatus.warn, message)
     return ok(f"the {what} range {low:g} to {high:g} C meets the machine's maximum {highest:g} C")
 
 
 def temperatures(i: Inputs) -> CheckResult:
-    """Judge the material's nozzle, bed and chamber ranges against the machine's maxima. A chamber range is judged
-    only when the machine states a chamber maximum: ``fdm.enclosure`` answers for the need of a heated chamber."""
+    """Judge the material's nozzle, bed and chamber ranges against the machine's maxima. A material that declares a
+    chamber range has it judged, so a machine that omits ``chamber_max_c`` leaves the result unknown."""
     machine, material = i.machine, i.material
     if machine is None:
         return _no_machine(i, TEMPERATURES)
@@ -146,7 +153,7 @@ def temperatures(i: Inputs) -> CheckResult:
         _range_step("nozzle", _celsius(material.nozzle_c), machine.hotend_max_c, "hotend_max_c"),
         _range_step("bed", _celsius(material.bed_c), machine.bed_max_c, "bed_max_c"),
     ]
-    if material.chamber_c is not None and machine.chamber_max_c is not None:
+    if material.chamber_c is not None:
         steps.append(
             _range_step("chamber", _celsius(material.chamber_c), machine.chamber_max_c, "chamber_max_c")
         )
@@ -156,8 +163,6 @@ def temperatures(i: Inputs) -> CheckResult:
 def _need(material: FdmMaterial, machine: FdmMachine) -> Step:
     """The enclosure the material's ``enclosure`` asks of ``machine``."""
     need = material.enclosure.value
-    if need == "none":
-        return ok("the material needs no enclosure")
     if need == "heated":
         return _heated(machine)
     if need == "required":
@@ -194,9 +199,20 @@ def _recommended(machine: FdmMachine) -> Step:
     return Step(CheckResultStatus.warn, "the material recommends an enclosure and the machine is open")
 
 
+def enclosure_applies(material: FdmMaterial | None) -> bool:
+    """Whether ``fdm.enclosure`` applies to a part of ``material``: not when the resolved material needs no enclosure.
+    An unresolved material isn't known to need none, so the check applies."""
+    return material is None or material.enclosure.value != "none"
+
+
 def enclosure(i: Inputs) -> CheckResult:
-    """Judge the machine's enclosure against the material's need. A material that needs none passes: the registry
-    declares no pair inapplicable for a plugin, and a ``not_applicable`` it didn't declare would read unknown."""
+    """Judge the machine's enclosure against the material's need. A material that needs none is ``not_applicable``
+    with ``enclosure.not_required``, with a machine or without one: the plugin declares that pair inapplicable to the
+    check registry before dispatch, from the same resolved material (:meth:`FdmPlugin.inapplicable`)."""
+    if not enclosure_applies(i.material):
+        message = f"{i.part.pn}'s material needs no enclosure"
+        step = Step(CheckResultStatus.not_applicable, message, code=ENCLOSURE_NOT_REQUIRED)
+        return finish(i.part.pn, ENCLOSURE, [step])
     if i.machine is None:
         return _no_machine(i, ENCLOSURE)
     if i.material is None:

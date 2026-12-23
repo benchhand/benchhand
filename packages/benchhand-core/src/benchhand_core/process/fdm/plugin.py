@@ -60,6 +60,14 @@ class FdmPlugin:
     def expected(self, part: Part) -> Sequence[str]:
         return [name for name, _ in _CHECKS]
 
+    def inapplicable(self, part: Part, material: BaseModel | None) -> Mapping[str, str]:
+        """``fdm.enclosure`` for a part whose resolved material needs no enclosure; nothing else, and nothing for a
+        part whose material isn't resolved."""
+        found = _typed(material, FdmMaterial)
+        if found is None or checks.enclosure_applies(found):
+            return {}
+        return {checks.ENCLOSURE: checks.ENCLOSURE_NOT_REQUIRED}
+
     def required_outputs(self, part: Part, hints: BaseModel | None) -> Sequence[str]:
         return [f"print/{part.pn}.{each}" for each in _FORMATS]
 

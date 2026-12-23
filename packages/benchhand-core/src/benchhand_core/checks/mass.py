@@ -40,7 +40,13 @@ def mass_is_upper_bound(part: PartFile) -> bool:
     return (fdm.infill_pct if fdm is not None else None) != 100
 
 
-def _result(pn: str, status: CheckResultStatus, message: str, code: str | None = None) -> CheckResult:
+def _result(
+    pn: str,
+    status: CheckResultStatus,
+    message: str,
+    code: str | None = None,
+    mass_g: float | None = None,
+) -> CheckResult:
     return CheckResult(
         milestone=CheckResultMilestone.build,
         check=MASS_TARGET,
@@ -48,6 +54,9 @@ def _result(pn: str, status: CheckResultStatus, message: str, code: str | None =
         status=status,
         reason=code,
         message=message,
+        measured=CheckResultMeasured(quantity="mass", value=mass_g, unit=Units.g)
+        if mass_g is not None
+        else None,
     )
 
 
@@ -58,7 +67,8 @@ def _usable(value: float | None) -> TypeGuard[float]:
 def mass_target(pn: str, part: PartFile, mass_g: float | None, tolerance_pct: float | None) -> CheckResult:
     """The ``mass_target`` result of ``part``: ``mass_g`` is the nominal solid mass the kernel measured, None when it
     has none (a part with no density), and ``tolerance_pct`` the flow's ``[args.mass_target]`` figure, None when the
-    flow gives none. A part with no ``mass_target_g`` has no pair, so none is judged here."""
+    flow gives none. A part with no ``mass_target_g`` has no pair, so none is judged here. A usable mass is kept in
+    ``measured`` whatever the status, so a requirement with its own limit can still judge it."""
     target = part.mass_target_g
     if target is None:
         raise ValueError(f"{pn} has no mass_target_g, so mass_target has no pair for it")
@@ -68,11 +78,8 @@ def mass_target(pn: str, part: PartFile, mass_g: float | None, tolerance_pct: fl
     shown = f"{mass_g:g} g nominal solid mass{caveat}, target {target:g} g"
     if not _usable(tolerance_pct):
         message = f"{shown}, and the flow gives no tolerance_pct to judge it by"
-        return _result(pn, CheckResultStatus.unknown, message, LIMIT_MISSING)
+        return _result(pn, CheckResultStatus.unknown, message, LIMIT_MISSING, mass_g)
     within = abs(mass_g - target) <= target * tolerance_pct / 100
     status = CheckResultStatus.pass_ if within else CheckResultStatus.fail
     word = "within" if within else "outside"
-    found = _result(pn, status, f"{shown}, {word} {tolerance_pct:g} %")
-    return found.model_copy(
-        update={"measured": CheckResultMeasured(quantity="mass", value=mass_g, unit=Units.g)}
-    )
+    return _result(pn, status, f"{shown}, {word} {tolerance_pct:g} %", mass_g=mass_g)
