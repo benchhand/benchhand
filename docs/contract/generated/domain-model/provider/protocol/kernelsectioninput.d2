@@ -1,29 +1,6 @@
 ...@../../classes
 direction: right
 
-"aggregate__provider_protocol__KernelPartDiagnostics": {
-  class: aggregate
-  label: "KernelPartDiagnostics"
-  "provider_protocol__KernelPartDiagnostics": {
-    class: owned
-    label: "KernelPartDiagnostics  «type»"
-    shape: sql_table
-    "pn": "KernelPartNumber" { constraint: "req" }
-    "status": "KernelPartStatus = pass|fail" { constraint: "req" }
-    "seconds": "number"
-    "error": "object"
-    "warnings": "KernelText[0..64]" { constraint: "req" }
-  }
-  "provider_protocol__KernelPartDiagnostics__error": {
-    class: owned
-    label: "KernelPartDiagnostics.error  «type»"
-    shape: sql_table
-    "code": "KernelCode" { constraint: "req" }
-    "message": "KernelText" { constraint: "req" }
-    "file": "string"
-    "line": "integer"
-  }
-}
 "aggregate__provider_protocol__KernelSectionInput": {
   class: aggregate
   label: "KernelSectionInput"
@@ -131,6 +108,21 @@ direction: right
     "input": "CliRunInput" { constraint: "req" }
   }
 }
+"provider_protocol__CancelParams": {
+  class: owned
+  label: "CancelParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+}
+"provider_protocol__ProgressParams": {
+  class: owned
+  label: "ProgressParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+  "fraction": "number"
+  "message": "string"
+  "stage": "string"
+}
 "stub__provider_protocol__KernelInspectInput": {
   class: stub
   label: "KernelInspectInput"
@@ -143,7 +135,6 @@ direction: right
 }
 
 "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
-"aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics"."error" -> "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics__error": "error [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput"."plane" -> "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput__plane": "plane [1]" { class: composition }
 "aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverMeshInput"."groups" -> "aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverGroupRequest": "groups [1..64]" { class: composition }

@@ -13,6 +13,9 @@ What it answers:
 
 - an ``input`` that breaks ``CadAppDocumentExportInput`` is ``invalid-params``;
 - with no selected environment, or a host that didn't offer ``artifacts``, it is ``unknown`` and no job starts;
+- a scene that can't be built as a document (``document_scene.py``: a reference to a part or subassembly that the
+  scene doesn't list, a repeated id, a subassembly that contains itself, a rotation about no axis) is ``unknown``
+  naming it, and no job starts;
 - a part whose STEP isn't a regular file is outside its coverage: ``unknown``, and no job starts;
 - a destination that is already occupied, by a file of an earlier run or anything else, or a ``cad`` folder that
   isn't a plain directory, is ``unknown`` naming it, and no job starts: the hook never writes over or deletes
@@ -55,6 +58,7 @@ from benchhand_cad_app_freecad.hooks.document import (
     document_path,
     unknown,
 )
+from benchhand_cad_app_freecad.hooks.document_scene import scene_problem
 from benchhand_cad_app_freecad.runner import hook_result, run_job
 
 ID = "document-export"
@@ -84,7 +88,7 @@ def document_export(environment: Path | None) -> Hook:
             return unknown(NO_ENVIRONMENT)
         if not ctx.artifacts:
             return unknown(NO_ARTIFACTS)
-        if (problem := unreadable_step(scene)) is not None:
+        if (problem := scene_problem(scene) or unreadable_step(scene)) is not None:
             return unknown(problem)
         target = document_path(params.out_dir, scene["project"])
         if (problem := occupied(target)) is not None:

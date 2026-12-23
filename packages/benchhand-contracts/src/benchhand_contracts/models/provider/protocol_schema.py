@@ -1969,9 +1969,28 @@ class CadAppDocumentExportInput(ContractModel):
     joints: Annotated[list[CadAppDocumentJoint], Field(max_length=5000)]
 
 
+class ShapeType(Enum):
+    """
+    A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape
+    """
+
+    null = "Null"
+    compound = "Compound"
+    comp_solid = "CompSolid"
+    solid = "Solid"
+    shell = "Shell"
+    face = "Face"
+    wire = "Wire"
+    edge = "Edge"
+    vertex = "Vertex"
+
+
 class CadAppDocumentProperties(ContractModel):
     """
-    The properties of a read-back object that the readback reports
+    The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are
+    the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an
+    Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement` and its `ShapeType`, and the
+    solid of a part with a material has `Material`.
     """
 
     model_config = ConfigDict(
@@ -1982,6 +2001,40 @@ class CadAppDocumentProperties(ContractModel):
     """
     Whether the object is shown
     """
+    linked_object: Annotated[str | None, Field(alias="LinkedObject", max_length=265, min_length=1)] = None
+    """
+    An App::Link's linked object: its Label
+    """
+    placement: Annotated[list[float] | None, Field(alias="Placement", max_length=16, min_length=16)] = None
+    """
+    The Placement of an App::Link, an Assembly, an App::Part or a Part::Feature, as a matrix in its parent's frame: the document's own, so a shifted Assembly, or a solid moved inside its App::Part, reads as shifted
+    """
+    shape_type: Annotated[ShapeType | None, Field(alias="ShapeType")] = None
+    """
+    A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape
+    """
+    material: Annotated[CadAppDocumentMaterial | None, Field(alias="Material")] = None
+    """
+    A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own
+    """
+
+
+class CadAppDocumentMeta(ContractModel):
+    """
+    What the document says of itself, as the readback reads it: the version name and commit of `Meta`'s
+    `benchhand.version` and `benchhand.version_commit`, `benchhand.status` (DRAFT), the document's `CreatedBy` and its
+    `Comment`. The values are as read, so a document whose stamp was changed reads as it is.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version: Annotated[str, Field(max_length=64)]
+    version_commit: Annotated[str, Field(alias="versionCommit", max_length=64)]
+    status: Annotated[str, Field(max_length=64)]
+    created_by: Annotated[str, Field(alias="createdBy", max_length=64)]
+    comment: Annotated[str, Field(max_length=256)]
 
 
 class CadAppDocumentObject(ContractModel):
@@ -1993,9 +2046,9 @@ class CadAppDocumentObject(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    label: Annotated[str, Field(max_length=256, min_length=1)]
+    label: Annotated[str, Field(max_length=265, min_length=1)]
     """
-    An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit
+    An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit, and so does a subassembly's id (64), a space and its title (200), which is 265
     """
     type_id: Annotated[
         str, Field(alias="typeId", max_length=128, pattern="^[A-Za-z][A-Za-z0-9_]*::[A-Za-z][A-Za-z0-9_]*$")
@@ -2003,14 +2056,14 @@ class CadAppDocumentObject(ContractModel):
     """
     A FreeCAD type id, such as App::Part
     """
-    parent: Annotated[str, StringConstraints(min_length=1, max_length=256)] | None
+    parent: Annotated[str, StringConstraints(min_length=1, max_length=265)] | None
     properties: CadAppDocumentProperties
 
 
 class CadAppDocumentExportOutput(ContractModel):
     """
     What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job
-    read it back from the saved file. FreeCAD's own origin features of an App::Part, which it makes with the part,
+    read it back from the saved file. FreeCAD's own origin features of an App::Part or an Assembly, which it makes with the object,
     are left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role
     `document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the
     provider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.
@@ -2023,6 +2076,10 @@ class CadAppDocumentExportOutput(ContractModel):
     label: Annotated[str, Field(max_length=128, min_length=1, pattern="^[^/\\u0000-\\u001f\\u007f]+$")]
     """
     The document's Label
+    """
+    meta: CadAppDocumentMeta | None = None
+    """
+    What the document says of itself. The FreeCAD provider always reads it back; it is optional so that a result of 2.2.0, which had none, still validates, and the core's expected tree always has it, so a result without it doesn't match
     """
     objects: Annotated[list[CadAppDocumentObject], Field(max_length=100000)]
 

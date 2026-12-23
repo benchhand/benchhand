@@ -11240,6 +11240,56 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentMeta",
+      "valid": [
+        {
+          "version": "0.1.0",
+          "versionCommit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+          "status": "DRAFT",
+          "createdBy": "benchhand",
+          "comment": "DRAFT, NOT APPROVED"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/version",
+          "instance": {
+            "versionCommit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+            "status": "DRAFT",
+            "createdBy": "benchhand",
+            "comment": "DRAFT, NOT APPROVED"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "version": "0.1.0",
+            "versionCommit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+            "status": "DRAFT",
+            "createdBy": "benchhand",
+            "comment": "DRAFT, NOT APPROVED",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/version",
+          "instance": {
+            "version": 12345,
+            "versionCommit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+            "status": "DRAFT",
+            "createdBy": "benchhand",
+            "comment": "DRAFT, NOT APPROVED"
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentObject",
       "valid": [
         {
@@ -11247,7 +11297,26 @@
           "typeId": "Part::Feature",
           "parent": "LMP-0004 Lamp head",
           "properties": {
-            "Visibility": true
+            "Visibility": true,
+            "Placement": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1
+            ],
+            "ShapeType": "Solid"
           }
         }
       ],
@@ -11260,7 +11329,26 @@
             "typeId": "Part::Feature",
             "parent": "LMP-0004 Lamp head",
             "properties": {
-              "Visibility": true
+              "Visibility": true,
+              "Placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ],
+              "ShapeType": "Solid"
             }
           }
         },
@@ -11273,7 +11361,26 @@
             "typeId": "Part::Feature",
             "parent": "LMP-0004 Lamp head",
             "properties": {
-              "Visibility": true
+              "Visibility": true,
+              "Placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ],
+              "ShapeType": "Solid"
             },
             "x-conformance-unknown": true
           }
@@ -11287,7 +11394,26 @@
             "typeId": "Part::Feature",
             "parent": "LMP-0004 Lamp head",
             "properties": {
-              "Visibility": true
+              "Visibility": true,
+              "Placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ],
+              "ShapeType": "Solid"
             }
           }
         }
@@ -11298,13 +11424,64 @@
       "valid": [
         {
           "label": "lamp-fdm",
+          "meta": {
+            "version": "0.1.0",
+            "versionCommit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+            "status": "DRAFT",
+            "createdBy": "benchhand",
+            "comment": "DRAFT, NOT APPROVED"
+          },
           "objects": [
+            {
+              "label": "Assembly",
+              "typeId": "Assembly::AssemblyObject",
+              "parent": null,
+              "properties": {
+                "Visibility": true,
+                "Placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            },
             {
               "label": "LMP-0001 Base plate and pivot boss",
               "typeId": "App::Part",
               "parent": null,
               "properties": {
-                "Visibility": false
+                "Visibility": false,
+                "Placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
               }
             },
             {
@@ -11312,7 +11489,57 @@
               "typeId": "Part::Feature",
               "parent": "LMP-0001 Base plate and pivot boss",
               "properties": {
-                "Visibility": true
+                "Visibility": true,
+                "Placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "ShapeType": "Solid",
+                "Material": {
+                  "name": "PETG",
+                  "density_g_cm3": 1.27
+                }
+              }
+            },
+            {
+              "label": "base",
+              "typeId": "App::Link",
+              "parent": "Assembly",
+              "properties": {
+                "Visibility": true,
+                "LinkedObject": "LMP-0001 Base plate and pivot boss",
+                "Placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
               }
             }
           ]
@@ -11324,13 +11551,64 @@
           "mutation": "remove-property",
           "pointer": "/label",
           "instance": {
+            "meta": {
+              "version": "0.1.0",
+              "versionCommit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+              "status": "DRAFT",
+              "createdBy": "benchhand",
+              "comment": "DRAFT, NOT APPROVED"
+            },
             "objects": [
+              {
+                "label": "Assembly",
+                "typeId": "Assembly::AssemblyObject",
+                "parent": null,
+                "properties": {
+                  "Visibility": true,
+                  "Placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              },
               {
                 "label": "LMP-0001 Base plate and pivot boss",
                 "typeId": "App::Part",
                 "parent": null,
                 "properties": {
-                  "Visibility": false
+                  "Visibility": false,
+                  "Placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
                 }
               },
               {
@@ -11338,7 +11616,57 @@
                 "typeId": "Part::Feature",
                 "parent": "LMP-0001 Base plate and pivot boss",
                 "properties": {
-                  "Visibility": true
+                  "Visibility": true,
+                  "Placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ],
+                  "ShapeType": "Solid",
+                  "Material": {
+                    "name": "PETG",
+                    "density_g_cm3": 1.27
+                  }
+                }
+              },
+              {
+                "label": "base",
+                "typeId": "App::Link",
+                "parent": "Assembly",
+                "properties": {
+                  "Visibility": true,
+                  "LinkedObject": "LMP-0001 Base plate and pivot boss",
+                  "Placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
                 }
               }
             ]
@@ -11350,13 +11678,64 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "label": "lamp-fdm",
+            "meta": {
+              "version": "0.1.0",
+              "versionCommit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+              "status": "DRAFT",
+              "createdBy": "benchhand",
+              "comment": "DRAFT, NOT APPROVED"
+            },
             "objects": [
+              {
+                "label": "Assembly",
+                "typeId": "Assembly::AssemblyObject",
+                "parent": null,
+                "properties": {
+                  "Visibility": true,
+                  "Placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              },
               {
                 "label": "LMP-0001 Base plate and pivot boss",
                 "typeId": "App::Part",
                 "parent": null,
                 "properties": {
-                  "Visibility": false
+                  "Visibility": false,
+                  "Placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
                 }
               },
               {
@@ -11364,7 +11743,57 @@
                 "typeId": "Part::Feature",
                 "parent": "LMP-0001 Base plate and pivot boss",
                 "properties": {
-                  "Visibility": true
+                  "Visibility": true,
+                  "Placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ],
+                  "ShapeType": "Solid",
+                  "Material": {
+                    "name": "PETG",
+                    "density_g_cm3": 1.27
+                  }
+                }
+              },
+              {
+                "label": "base",
+                "typeId": "App::Link",
+                "parent": "Assembly",
+                "properties": {
+                  "Visibility": true,
+                  "LinkedObject": "LMP-0001 Base plate and pivot boss",
+                  "Placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
                 }
               }
             ],
@@ -11377,13 +11806,64 @@
           "pointer": "/label",
           "instance": {
             "label": 12345,
+            "meta": {
+              "version": "0.1.0",
+              "versionCommit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+              "status": "DRAFT",
+              "createdBy": "benchhand",
+              "comment": "DRAFT, NOT APPROVED"
+            },
             "objects": [
+              {
+                "label": "Assembly",
+                "typeId": "Assembly::AssemblyObject",
+                "parent": null,
+                "properties": {
+                  "Visibility": true,
+                  "Placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              },
               {
                 "label": "LMP-0001 Base plate and pivot boss",
                 "typeId": "App::Part",
                 "parent": null,
                 "properties": {
-                  "Visibility": false
+                  "Visibility": false,
+                  "Placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
                 }
               },
               {
@@ -11391,7 +11871,57 @@
                 "typeId": "Part::Feature",
                 "parent": "LMP-0001 Base plate and pivot boss",
                 "properties": {
-                  "Visibility": true
+                  "Visibility": true,
+                  "Placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ],
+                  "ShapeType": "Solid",
+                  "Material": {
+                    "name": "PETG",
+                    "density_g_cm3": 1.27
+                  }
+                }
+              },
+              {
+                "label": "base",
+                "typeId": "App::Link",
+                "parent": "Assembly",
+                "properties": {
+                  "Visibility": true,
+                  "LinkedObject": "LMP-0001 Base plate and pivot boss",
+                  "Placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
                 }
               }
             ]

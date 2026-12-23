@@ -18,13 +18,6 @@ direction: right
     "name": "CadAppVersionName" { constraint: "req" }
     "commit": "CadAppCommitId" { constraint: "req" }
   }
-  "provider_protocol__CadAppDocumentMaterial": {
-    class: owned
-    label: "CadAppDocumentMaterial  «type»"
-    shape: sql_table
-    "name": "KernelLabel" { constraint: "req" }
-    "density_g_cm3": "number" { constraint: "req" }
-  }
   "provider_protocol__CadAppDocumentPart": {
     class: owned
     label: "CadAppDocumentPart  «type»"
@@ -80,8 +73,15 @@ direction: right
     "joints": "CadAppDocumentJoint[0..5000]" { constraint: "req" }
   }
 }
+"provider_protocol__CadAppDocumentMaterial": {
+  class: owned
+  label: "CadAppDocumentMaterial  «type»"
+  shape: sql_table
+  "name": "KernelLabel" { constraint: "req" }
+  "density_g_cm3": "number" { constraint: "req" }
+}
 
-"aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentPart"."material" -> "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentMaterial": "material [0..1]" { class: composition }
+"aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentPart"."material" -> "provider_protocol__CadAppDocumentMaterial": "material [0..1]" { class: composition }
 "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentOccurrence"."rot" -> "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppRotation": "rot [1]" { class: composition }
 "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentExportInput"."version" -> "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentVersion": "version [1]" { class: composition }
 "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentExportInput"."parts" -> "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentPart": "parts [1..5000]" { class: composition }

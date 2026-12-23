@@ -56,32 +56,6 @@ direction: right
     "centre_mm": "number[3]" { constraint: "req" }
   }
 }
-"aggregate__provider_protocol__CadAppDocumentExportOutput": {
-  class: aggregate
-  label: "CadAppDocumentExportOutput"
-  "provider_protocol__CadAppDocumentProperties": {
-    class: owned
-    label: "CadAppDocumentProperties  «type»"
-    shape: sql_table
-    "Visibility": "boolean" { constraint: "req" }
-  }
-  "provider_protocol__CadAppDocumentObject": {
-    class: owned
-    label: "CadAppDocumentObject  «type»"
-    shape: sql_table
-    "label": "CadAppObjectLabel" { constraint: "req" }
-    "typeId": "CadAppTypeId" { constraint: "req" }
-    "parent": "CadAppObjectLabel or null" { constraint: "req" }
-    "properties": "CadAppDocumentProperties" { constraint: "req" }
-  }
-  "provider_protocol__CadAppDocumentExportOutput": {
-    class: owned
-    label: "CadAppDocumentExportOutput  «type»"
-    shape: sql_table
-    "label": "CadAppProjectName" { constraint: "req" }
-    "objects": "CadAppDocumentObject[0..100000]" { constraint: "req" }
-  }
-}
 "aggregate__provider_protocol__KernelSweepFit": {
   class: aggregate
   label: "KernelSweepFit"
@@ -111,6 +85,37 @@ direction: right
     "max": "number[3]" { constraint: "req" }
   }
 }
+"aggregate__provider_protocol__KernelPartDiagnostics": {
+  class: aggregate
+  label: "KernelPartDiagnostics"
+  "provider_protocol__KernelPartDiagnostics": {
+    class: owned
+    label: "KernelPartDiagnostics  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "status": "KernelPartStatus = pass|fail" { constraint: "req" }
+    "seconds": "number"
+    "error": "object"
+    "warnings": "KernelText[0..64]" { constraint: "req" }
+  }
+  "provider_protocol__KernelPartDiagnostics__error": {
+    class: owned
+    label: "KernelPartDiagnostics.error  «type»"
+    shape: sql_table
+    "code": "KernelCode" { constraint: "req" }
+    "message": "KernelText" { constraint: "req" }
+    "file": "string"
+    "line": "integer"
+  }
+}
+"provider_protocol__HookParamsBase": {
+  class: owned
+  label: "HookParamsBase  «type»"
+  shape: sql_table
+  "projectRoot": "AbsPath" { constraint: "req" }
+  "outDir": "AbsPath" { constraint: "req" }
+  "input": "object" { constraint: "req" }
+}
 "stub__provider_protocol__KernelIdentity": {
   class: stub
   label: "KernelIdentity"
@@ -134,6 +139,7 @@ direction: right
 
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics"."error" -> "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics__error": "error [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."occurrences" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceOccurrence": "occurrences [2..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."pairs" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput__pairs": "pairs [0..10000]" { class: composition }
@@ -142,5 +148,3 @@ direction: right
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values"."parts" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values__parts": "parts [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }
-"aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentObject"."properties" -> "aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentProperties": "properties [1]" { class: composition }
-"aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentExportOutput"."objects" -> "aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentObject": "objects [0..100000]" { class: composition }
