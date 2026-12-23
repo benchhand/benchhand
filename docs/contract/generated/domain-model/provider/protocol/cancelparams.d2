@@ -1,6 +1,21 @@
 ...@../../classes
 direction: right
 
+"provider_protocol__CancelParams": {
+  class: owned
+  label: "CancelParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+}
+"provider_protocol__ProgressParams": {
+  class: owned
+  label: "ProgressParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+  "fraction": "number"
+  "message": "string"
+  "stage": "string"
+}
 "provider_protocol__LogParams": {
   class: owned
   label: "LogParams  «type»"

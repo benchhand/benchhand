@@ -1003,6 +1003,32 @@ class KernelSweepFitKind(Enum):
     contact = "contact"
 
 
+class KernelMountPoint(ContractModel):
+    """
+    One mount: the joint that declares it, the occurrences of its two sides, and its point in the frame of the parent's placement, in mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    parent: Annotated[
+        str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+    ]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    child: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    point: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
 class KernelStepFaces(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1460,6 +1486,28 @@ class KernelSweepFixed(ContractModel):
     reason: Literal["fixed_joint"]
 
 
+class KernelMountSide(ContractModel):
+    """
+    The distance from a mount point to one side's placed occurrence: the exact distance to its nearest face, 0 where the point lies on a face, and positive both for a point in the open and for one inside the solid, which no face holds
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    occurrence: Annotated[
+        str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+    ]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    distance_mm: Annotated[float, Field(ge=0.0)]
+
+
 class KernelStepFacesValue(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1507,6 +1555,7 @@ class Operation(Enum):
     inspect = "inspect"
     wall_thickness = "wall_thickness"
     joint_sweep = "joint_sweep"
+    mount_distance = "mount_distance"
     step_query = "step_query"
     diff = "diff"
     draw_sheet = "draw_sheet"
@@ -2904,6 +2953,27 @@ class KernelSweepFit(ContractModel):
     """
 
 
+class KernelMountDistanceInput(ContractModel):
+    """
+    The mount distance of a scene's fixed joints (design-v8.7 §2 Assembly operations, §14 M4.22a; O28): for each declared mount, the exact distance from the mount point to the boundary of the parent's solid and to the boundary of the child's, each placed as the request places it. The boundary is the solid's faces, so a point inside a solid isn't on it. The kernel measures and never judges: whether the point lies on both within 0.01 mm is the host's. The provider reads no project file: the occurrences and mounts are the host's, from the version's snapshot (FR-037)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["mount_distance"]
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    occurrences: Annotated[list[KernelInterferenceOccurrence], Field(max_length=5000, min_length=2)]
+    """
+    The scene's occurrences, placed in the world frame as an interference request has them
+    """
+    mounts: Annotated[list[KernelMountPoint], Field(max_length=5000, min_length=1)]
+    """
+    The mounts to measure, one for each fixed joint that declares one, in the request's order; each joint at most once
+    """
+
+
 class KernelDiffInput(ContractModel):
     """
     The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13). It names no version and has no top-level geometry: each pair carries its resolved geometry, and the host keeps the version labels
@@ -3047,6 +3117,27 @@ class KernelSweepBoundary(ContractModel):
     """
     Any intervals that no clearance bound covers as well, as `sweep.clearance_unbounded` lists them
     """
+
+
+class KernelMountMeasure(ContractModel):
+    """
+    One mount's measurement: the point in the world frame, and its distance to each side
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    world_mm: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    The mount point in the world frame, mm: the request's point taken through the parent's placement
+    """
+    parent: KernelMountSide
+    child: KernelMountSide
 
 
 class KernelSheetRefused(ContractModel):
@@ -3371,6 +3462,28 @@ class KernelDrawSheetInput(ContractModel):
     title_block: KernelSheetTitle
 
 
+class Values7(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    mounts: Annotated[list[KernelMountMeasure], Field(max_length=5000)]
+
+
+class KernelMountDistanceOutput(ContractModel):
+    """
+    What a `mount_distance` result carries in `values`: one measurement for each requested mount, in the request's order. A measurement is a distance and never a verdict over the record: the host reads it (design-v8.7 §2, M4.22a)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["mount_distance"]
+    kernel: KernelIdentity
+    values: Values7
+
+
 class KernelStepQueryOutput(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -3595,6 +3708,7 @@ class KernelInspectInput(
         | KernelStepQueryInput
         | KernelDiffInput
         | KernelDrawSheetInput
+        | KernelMountDistanceInput
     ]
 ):
     root: Annotated[
@@ -3607,7 +3721,8 @@ class KernelInspectInput(
         | KernelJointSweepInput
         | KernelStepQueryInput
         | KernelDiffInput
-        | KernelDrawSheetInput,
+        | KernelDrawSheetInput
+        | KernelMountDistanceInput,
         Field(
             discriminator="operation",
             examples=[
@@ -3673,6 +3788,7 @@ class KernelInspectOutput(
         | KernelDiffOutput
         | KernelQueryInvalidOutput
         | KernelDrawSheetOutput
+        | KernelMountDistanceOutput
     ]
 ):
     root: (
@@ -3687,6 +3803,7 @@ class KernelInspectOutput(
         | KernelDiffOutput
         | KernelQueryInvalidOutput
         | KernelDrawSheetOutput
+        | KernelMountDistanceOutput
     )
     """
     What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
