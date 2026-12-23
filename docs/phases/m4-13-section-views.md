@@ -14,20 +14,26 @@ Bead bhn-hdcaj.13. Design-v8.7 §10 Part sheets (Section views, Section and deta
   - `contracts/drawing/section.tsp`, a file of its own in the namespace of `sheet.tsp`: `SheetSection` (the section's view and parent view ids, its letter, its cutting plane and its cut faces), `SheetPlane`, `SheetCutFace` and `SheetLoop`. The loops are the cut faces in sheet millimetres, so the checks can be run again from `sheet.json`.
   - `drawing/sheet` 0.2.0: `DrawingSheet.sections` (optional, so a sheet without a section is unchanged), the roles `hatch` and `section`, and `SheetView.beside` `section`. Each is one entry in a shared model.
 - **`benchhand_kernel.drawing`**: each new module is a file of its own, and `compose`, `checks`, `layout`, `intent`, `sheet`, `views` and `annotations` take a minimal registration each.
-  - `section` (build123d): the cutting plane, the split and the cut faces. The plane holds the axis of each `through` reference. A single axis leaves it free. The plane is then normal to `normal_axis` when that is given, and otherwise holds the model's x axis. Its sense is the principal view's when the plane is parallel to it, so the section reads as the principal view with its near half removed. The solid is split at the plane, the side behind it is kept and drawn along the normal without hidden edges. The cut faces are the kept side's planar faces in the plane, as loops of sheet points sampled to the view's own sagitta and rounded to 0.1 µm.
-  - `hatch` (kernel-free): the lining. One lining serves the part: lines at 45° to the main outline of the largest cut face, spaced a third of the typical width (twice the area over the length of every loop), between 0.7 and 3 mm, cut at each face's outline and holes. A part whose typical width is under 2.1 mm, where fewer than 3 lines of the least spacing would cross it, is solid: the faces are cut into trapezoids, so a face with a hole is filled exactly.
-  - `sectionview` (kernel-free): the `SectionView` record and what is painted for it: on the parent view the cutting-plane line (a thin chain line with a wide stroke at each end, 8 mm past the outline), an arrowhead at each end pointing the way the section is seen, and the letter beyond each; on the section view the lining or fill and the label "A-A". Letters run A, B, C in view order and skip I, O and Q.
+  - `section` (build123d): the cutting plane, the split and the cut faces. With `normal_axis`, the plane is normal to that axis and passes through the centre of the one `through` reference, as `record/drawing` states: the middle of an axis in the material, or the centre of the box round a plane's corners. Without it, the plane holds the axis of each `through` reference, and the model's x axis where a single axis leaves it free. Its sense is the principal view's when the plane is parallel to it, so the section reads as the principal view with its near half removed. Each solid is split at the plane, and the side behind it is kept and drawn along the normal without hidden edges, on one orthonormal basis: the view's up is square to the normal, as `drawing_view` projects it. The cut faces are the material the plane shares between the two sides of one solid, so a face that already lay in the plane, such as a shoulder, isn't hatched. They are counted against the bounds before any is sampled or the view is drawn, then sampled to the view's own sagitta as loops of sheet points rounded to 0.1 µm.
+  - `hatch` (kernel-free): the lining. One lining serves the part: lines at 45° to the main outline of the largest cut face, spaced a third of the typical width (twice the area over the length of every loop), between 0.7 and 3 mm, cut at each face's outline and holes. A part whose typical width is under 2.1 mm, where fewer than 3 lines of the least spacing would cross it, is solid: the faces are cut into trapezoids, so a face with a hole is filled exactly. Both are swept, so the work is what they return, and made one piece at a time against the items the sheet has left.
+  - `sectionview` (kernel-free): the `SectionView` record and what is painted for it: on the parent view the cutting-plane line (a thin chain line with a wide stroke at each end, the plane's trace clipped to the parent view's outline and 8 mm past it), an arrowhead at each end pointing the way the section is seen, and the letter beyond each; on the section view the lining or fill and the label "A-A". Letters run A, B, C in view order and skip I, O and Q.
   - `hatchcheck`, `sectioncheck` (kernel-free): the three checks, each fatal, read from the painted lines, polygons and texts:
     - `section.no_material`: the cut has no face with an area;
     - `section.hatch`, which holds each cut face to the painted lines and fills:
       - every face is lined or solid;
       - one part has one fill, so a part lined two ways, or lined beside a solid face, is refused;
       - the lining is 45° to the largest face's outline, with at least 3 lines across the typical width and at least 0.7 mm between lines;
-      - a thin part is solid and a wider one never is;
+      - a thin part is solid and a wider one never is, and every lining keeps the least spacing and density;
       - the lines over a face are exactly its lattice, so a line over a hole and a stripe left bare are both refused;
-    - `section.plane_marked`: each stroke, arrowhead and letter of the cutting-plane marks, and the label, is painted where the parent view and the plane put it.
-  - `compose` places a section view in a row to the right of everything else, centred on the principal view, after the annotations. The placer gets the marks on the parent view as fixed obstacles, so no annotation lands on them. ADR-0029's four checks read the section's primitives with the rest.
-- **`drawing.section_undefined`** refuses a section whose `through` references lie in no one plane, name no axis (a plane feature), leave the plane free along x, or conflict with `normal_axis`, and one whose plane shows edge-on in no view, so it has no parent. A plane that cuts no material is `section.no_material`. Cut faces past `drawing/sheet`'s bounds (64 faces, 16 loops, 2048 points a loop, 20,000 points in all) and a lining of more than 20,000 lines are `drawing.over_budget`.
+      - a solid fill covers its face exactly, measured slab by slab (`cover`): none of the face bare, none of the fill over a hole or past the outline, none painted twice;
+    - `section.plane_marked`: the section's painted marks are exactly the cutting-plane line, arrowheads, letters and label that the parent view and the plane put there, so a missing mark and an extra one, such as a third arrowhead, are both refused.
+  - `compose` places a section view in a row to the right of everything else, centred on the principal view, after the annotations. The placer gets the marks on the parent view as fixed obstacles, so no annotation lands on them, and it and the overlap lint keep text and frames off the filled arrowheads and solid fills. Marks that paint into a view other than their parent are `overlap.geometry`. The fills are made once, on the centred sheet. A view id the drawing names twice is refused before any view is drawn. ADR-0029's four checks read the section's primitives with the rest.
+- **`drawing.section_undefined`** refuses these sections:
+  - `through` references that lie in no one plane, that name no axis (a plane feature) without `normal_axis`, or that leave the plane free along x;
+  - a `normal_axis` with other than one reference;
+  - a plane that shows edge-on in no view, so it has no parent.
+
+  A plane that cuts no material is `section.no_material`. `drawing.over_budget` refuses cut faces past `drawing/sheet`'s bounds (64 faces, 16 loops, 2048 points a loop, 20,000 points in all), counted before any is sampled, and a fill past the sheet's 20,000 items, as soon as it passes them. It also refuses views whose SVG passes 8 MiB together and a reply past 12 MiB.
 - **`tests/fixtures/bracket-sheet-section`**: `bracket-sheet` with `{ id = "section_a", kind = "section", through = ["hole"] }`. It holds the two `part.toml` files only. The hole's axis runs along z, so the plane is y = 0, parallel to the front view, and its parent is the top view.
 - **Codes**: `drawing.section_undefined`, `section.hatch`, `section.no_material` and `section.plane_marked`.
 - **ADRs**: ADR-0029 decision 2 now reads "TechDraw keeps only `bind`", and ADR-0032 decision 41 says the zip holds the part sheets. `docs/design-plan.md` follows ADR-0029.
@@ -42,12 +48,33 @@ All of it ran against `bracket-sheet-section`, built by the real providers.
 - `task kernel-test -- build123d`'s `test_drawing.py`: 82 passed, unchanged. Both new test files ran three times in a row with the same result.
 - `task hooks`, `task contracts-check` and the unit and contract suites pass.
 
+### Review round 1 (PR #1060)
+
+Each P1 has its regression test, which fails on 908140c6 on an assertion, not on an import:
+
+- a tilted cut: a 20 mm cube cut along (0, 1, 1)/√2 has a 20 × 20√2 mm loop, the visible outline's, not 20/√2 × 20;
+- a shoulder in the plane: the fused bar and block give 200 mm² of cut, not 400, with no hatch over x > 0; a body that ends at the plane beside one past a gap is `section.no_material`;
+- the marks: a tilted trace on the right view stays clear of the front view, and marks over another view are `overlap.geometry`; a filled hatch polygon and a filled arrowhead over the dimension text are each `overlap.annotation`;
+- the solid fill: one rectangle over the hole that leaves a strip bare is `section.hatch`, and so is a fill painted twice. A fill edge that crosses the outline mid-slab has a case of its own on `cover`;
+- the lining: a 3 × 7 mm face lined at 0.69 mm and at 0.71 mm is `section.hatch` for the spacing and for the density;
+- the marks again: a third arrowhead pointing back is `section.plane_marked`;
+- the ids: `section_a` renamed `top` is refused.
+
+The P2 cases:
+
+- a 66-tooth comb and a plate with 17 holes are refused with no edge sampled and no view drawn;
+- a fill with a budget of 50 stops at the piece past it;
+- views stop at the first whose SVG passes the sheet's bound, and a reply past its bound is `drawing.over_budget`;
+- `normal_axis = "z"` draws the plane z = 1 through the hole's centre, and `normal_axis` with two references is refused.
+
+The hidden-edge case adds a blind bore behind the cut, whose raw projection has hidden edges. BRK-0002's equivalence samples five points along each segment, and two fresh providers give the same raw reply bytes.
+
 ## Known gaps
 
 - **Section views in one row.** They stand to the right of the drawing, not in projection with their parent. A sheet with a long row of sections can need a larger size.
 - **A dimension in a section.** `presentation = "section"` on a dimension or a feature still gives `drawing.unsupported`, so a section view carries no dimensions yet.
-- **Plane features.** A `through` reference to a plane or to a datum on one gives `drawing.section_undefined`: a plane has no axis, and the record's "centre" of a feature isn't resolved.
+- **Plane features without `normal_axis`.** A `through` reference to a plane, or to a datum on one, gives `drawing.section_undefined` unless `normal_axis` names the plane's direction: a plane has no axis to hold.
 - **The hatch angle.** It is read counter-clockwise as printed (y up), so a part with a horizontal main outline is lined "/". The prototype measured "from +x, Y down".
 - **Cut faces in a part of more than one solid.** A part sheet draws one part, so one lining serves them all; two touching solids would need the prototype's 45° and 135° alternation.
-- **A plane in a face of the part.** A plane that lies in an outer face removes either nothing or the whole part, so it is refused as `section.no_material`, though it touches material.
+- **A plane in a face of the part.** A plane that lies in an outer face shares no material between two sides, so it is refused as `section.no_material`, though it touches material.
 - **The painter.** The core's painter (M4.12) paints the section's items and views like any others. Its solid fill is filled polygons, which need nothing new.

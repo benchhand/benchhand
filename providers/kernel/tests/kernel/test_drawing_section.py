@@ -33,13 +33,29 @@ if SUITE != "build123d":
     pytest.skip("draw_sheet is kernel-build123d's", allow_module_level=True)
 
 import build123d as bd  # noqa: E402
-from benchhand_kernel.drawing import checks, hatch  # noqa: E402
+from benchhand_contracts.models.provider.protocol_schema import KernelDrawSheetInput  # noqa: E402
+from benchhand_kernel.drawing import checks, hatch, section, serve, views  # noqa: E402
+from benchhand_kernel.drawing import compose as compose_module  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.geometry import Point, Segment, distance_to_segment  # noqa: E402
-from benchhand_kernel.drawing.primitives import Line, Tag, Text, line  # noqa: E402
+from benchhand_kernel.drawing.plan import ViewPlan  # noqa: E402
+from benchhand_kernel.drawing.primitives import Line, Polygon, Tag, Text, line  # noqa: E402
 from benchhand_kernel.drawing.section import Cut, build_section, refuse_over_bounds  # noqa: E402
+from benchhand_kernel.drawing.sectionview import fill_primitives  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
-from test_drawing import BRK_0002, SOURCE, Built, _build, compose_sheet, draw, refusal  # noqa: E402
+from provider_driver import Result, provider  # noqa: E402
+from test_drawing import (  # noqa: E402
+    BRK_0002,
+    DEFAULTS,
+    SOURCE,
+    TITLE,
+    Built,
+    _build,
+    _ref,
+    compose_sheet,
+    draw,
+    refusal,
+)
 
 SECTION_PROJECT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "bracket-sheet-section"
 
@@ -153,11 +169,31 @@ def test_each_cut_face_has_one_45_degree_lining_and_none_runs_over_the_hole(draw
 
 
 def test_the_section_has_no_hidden_edges(sheet: Sheet, drawn: dict[str, Any]) -> None:
-    (section,) = sheet.sections
-    assert section.view.hidden == ()
-    assert section.view.visible
+    (cut,) = sheet.sections
+    assert cut.view.hidden == ()
+    assert cut.view.visible
     svg = _view(_painted(drawn), "section_a")["svg"]
     assert "stroke-dasharray" not in svg and 'class="hidden"' not in svg
+
+
+FRONT = ViewPlan("front", (0.0, -1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), "principal")
+TOP = ViewPlan("top", (0.0, 0.0, 1.0), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0), "below")
+
+
+def test_a_bore_behind_the_cut_is_hidden_in_the_kept_side_and_left_out_of_the_section() -> None:
+    """A block with a blind bore into its rear face, cut at y = 0 and seen from -y: the bore lies behind the material
+    the cut leaves, so the kept side's own projection has hidden edges, and the section draws none of them."""
+    block = bd.Box(40, 20, 20) - bd.Pos(10, 7.5, 0) * bd.Rot(90, 0, 0) * bd.Cylinder(3, 5)
+    cut = Cut((0.0, 0.0, 0.0), (0.0, -1.0, 0.0), TOP, FRONT)
+    plane = bd.Plane(origin=cut.origin, z_dir=cut.normal)
+    kept, _ = section.split(block, plane, "section_a", cut.normal)
+    plan = section.section_plan("section_a", cut.normal, FRONT)
+    raw = views.draw_view(kept, plan, 1.0)
+    assert raw.hidden, "the kept side's projection hides the bore"
+    drawn = build_section(block, _Record("section_a"), "A", cut, 1.0)
+    assert drawn.view.hidden == ()
+    assert len(drawn.view.visible) < len(raw.visible) + len(raw.hidden)
+    assert "stroke-dasharray" not in drawn.view.svg
 
 
 def test_brk_0002_s_section_equals_brk_0001_s_within_0_005_mm(sheet: Sheet, tmp_path: Path) -> None:
@@ -168,11 +204,14 @@ def test_brk_0002_s_section_equals_brk_0001_s_within_0_005_mm(sheet: Sheet, tmp_
     assert (b.id, b.letter, b.parent) == (a.id, a.letter, a.parent)
     assert len(a.faces) == len(b.faces) == 2
 
+    def along(segment: Segment) -> list[Point]:
+        return [segment.a + (segment.b - segment.a).scaled(t / 4) for t in range(5)]
+
     def apart(first: list[Segment], second: list[Segment]) -> float:
+        """The farthest that a point along a segment of ``first``, its ends and three between, lies from
+        ``second``."""
         return max(
-            min(distance_to_segment(p, s) for s in second)
-            for first_s in first
-            for p in (first_s.a, first_s.b)
+            min(distance_to_segment(p, s) for s in second) for first_s in first for p in along(first_s)
         )
 
     def loops(section: Any) -> list[Segment]:
@@ -205,11 +244,30 @@ def test_brk_0002_s_section_equals_brk_0001_s_within_0_005_mm(sheet: Sheet, tmp_
     assert len(lining(sheet, a.id)) == len(lining(other, b.id))
 
 
-def test_two_clean_draws_give_the_same_sheet_byte_for_byte(
-    brk_0001: Built, drawn: dict[str, Any], tmp_path: Path
-) -> None:
-    again = draw(tmp_path, "BRK-0001", brk_0001, _table("BRK-0001"))
-    assert json.dumps(again["output"], sort_keys=True) == json.dumps(drawn["output"], sort_keys=True)
+def _reply(tmp_path: Path, built: Built, table: dict[str, Any]) -> Result:
+    """One draw_sheet request through a fresh kernel-build123d, as ``test_drawing.draw`` sends it, with its raw
+    reply."""
+    (tmp_path / "project").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "tmp").mkdir(exist_ok=True)
+    request = {
+        "operation": "draw_sheet",
+        "pn": "BRK-0001",
+        "step": _ref(built.step),
+        "features": _ref(built.features),
+        "drawing": table,
+        "defaults": DEFAULTS,
+        "title_block": TITLE,
+    }
+    with provider(tmp_path / "project", tmp_path / "tmp") as host:
+        return host.inspect(tmp_path / "out", request)
+
+
+def test_two_clean_draws_give_the_same_reply_byte_for_byte(brk_0001: Built, tmp_path: Path) -> None:
+    """Two fresh providers' replies to the same request, as the bytes each wrote, not as re-serialised JSON."""
+    first = _reply(tmp_path / "first", brk_0001, _table("BRK-0001"))
+    again = _reply(tmp_path / "again", brk_0001, _table("BRK-0001"))
+    assert first.result["coverage"]["status"] == "pass"
+    assert first.body and again.body == first.body
 
 
 def test_the_section_s_primitives_pass_every_check_and_the_overlap_lint_reads_the_hatch(sheet: Sheet) -> None:
@@ -223,6 +281,27 @@ def test_the_section_s_primitives_pass_every_check_and_the_overlap_lint_reads_th
     found = [f for f in checks.lint_overlaps(over) if f.code == "overlap.line"]
     assert found and "text '" in found[0].message and "the hatch line of section_a" in found[0].message
     assert [f for f in checks.lint_overlaps(sheet) if f.code == "overlap.line"] == []
+
+
+@pytest.mark.parametrize(("role", "points"), [("hatch", 4), ("section", 3)], ids=["solid-hatch", "arrowhead"])
+def test_a_filled_hatch_or_arrowhead_over_a_dimension_text_is_an_overlap(
+    sheet: Sheet, role: str, points: int
+) -> None:
+    """A filled polygon, a solid fill's trapezoid or a section's arrowhead, over the middle of a dimension's text."""
+    text = next(
+        p for p in sheet.annotations if isinstance(p, Text) and p.role == "value" and p.owner == "length"
+    )
+    middle = Point((text.box.x0 + text.box.x1) / 2, (text.box.y0 + text.box.y1) / 2)
+    corners = [Point(-2.0, -2.0), Point(2.0, -2.0), Point(2.0, 2.0), Point(-2.0, 2.0)][:points]
+    fill = Polygon(
+        tuple(middle + c for c in corners), True, 0.05 if role == "hatch" else 0.25, role, "section_a"
+    )
+    over = dataclasses.replace(sheet, annotations=[*sheet.annotations, fill])
+    found = [f for f in checks.lint_overlaps(over) if f.code.startswith("overlap.")]
+    assert [(f.code, f.message) for f in found] == [
+        ("overlap.annotation", f"text {text.text!r} of length lies under the {role} fill of section_a")
+    ]
+    assert [f for f in checks.lint_overlaps(sheet) if f.code.startswith("overlap.")] == []
 
 
 def test_a_line_over_the_hole_a_bare_stripe_and_a_dropped_letter_refuse_the_sheet(sheet: Sheet) -> None:
@@ -266,11 +345,11 @@ def test_a_section_whose_through_references_lie_in_no_one_plane_is_section_undef
             "view section_a: through base_top_face is a plane, and the cutting plane holds axes",
         ),
         (
-            {"normal_axis": "z"},
-            "view section_a: its axis isn't in the plane normal to z",
+            {"through": ["hole", "bend_inner"], "normal_axis": "z"},
+            "view section_a: a section normal to z passes through the centre of one through reference, not 2",
         ),
     ],
-    ids=["a-plane", "normal-axis-along-the-axis"],
+    ids=["a-plane", "normal-axis-with-two-references"],
 )
 def test_a_section_the_plane_doesnt_fix_is_section_undefined(
     brk_0001: Built, tmp_path: Path, changes: dict[str, Any], message: str
@@ -292,14 +371,47 @@ def test_a_plane_that_shows_edge_on_in_no_view_has_no_parent_and_is_section_unde
     ]
 
 
-def test_a_normal_axis_picks_the_plane_a_single_axis_leaves_free(brk_0001: Built, tmp_path: Path) -> None:
-    """The plane normal to x through the hole's axis cuts the base across the hole, so its parent is the front view."""
+def test_a_normal_axis_picks_the_plane_through_the_centre_of_its_reference(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    """The plane normal to x through the hole's centre, the middle of its axis in the 2 mm base, cuts the base across
+    the hole, so its parent is the front view."""
     table = _section_view(_table("BRK-0001"), normal_axis="x")
     painted = _painted(draw(tmp_path, "BRK-0001", brk_0001, table))
-    (section,) = painted["sections"]
-    assert section["plane"] == {"origin_mm": [25.0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]}
-    assert section["parent"] == "front"
+    (cut,) = painted["sections"]
+    assert cut["plane"] == {"origin_mm": [25.0, 0.0, 1.0], "normal": [1.0, 0.0, 0.0]}
+    assert cut["parent"] == "front"
     assert {round(_angle(item), 2) for item in _items(painted, "hatch")} <= {45.0, 0.0, 90.0}
+
+
+def test_a_normal_axis_along_the_hole_cuts_through_its_centre(brk_0001: Built, tmp_path: Path) -> None:
+    """``record/drawing``: normal to the axis, through the centre of the one reference. Normal to z through the
+    hole's centre is the plane z = 1, half way through the base, seen from above, its cut face round the hole."""
+    table = _section_view(_table("BRK-0001"), normal_axis="z")
+    painted = _painted(draw(tmp_path, "BRK-0001", brk_0001, table))
+    (cut,) = painted["sections"]
+    assert cut["plane"] == {"origin_mm": [25.0, 0.0, 1.0], "normal": [0.0, 0.0, 1.0]}
+    assert cut["parent"] == "front"
+    assert [len(face["loops"]) for face in cut["faces"]] == [2], "the base's section, with the hole in it"
+
+
+def test_a_normal_axis_through_a_plane_cuts_through_the_centre_of_its_corners(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    table = _section_view(_table("BRK-0001"), through=["base_top_face"], normal_axis="x")
+    painted = _painted(draw(tmp_path, "BRK-0001", brk_0001, table))
+    (cut,) = painted["sections"]
+    corners = _corners(brk_0001, "base_top_face")
+    middle = [(min(c[i] for c in corners) + max(c[i] for c in corners)) / 2 for i in range(3)]
+    assert cut["plane"]["normal"] == [1.0, 0.0, 0.0]
+    assert cut["plane"]["origin_mm"] == pytest.approx(middle, abs=1e-9)
+
+
+def _corners(built: Built, name: str) -> list[tuple[float, float, float]]:
+    sheet = compose_sheet("BRK-0001", built, _table("BRK-0001"))
+    feature = sheet.features[name]
+    assert isinstance(feature, section.PlaneFeature)
+    return list(feature.vertices)
 
 
 def test_a_section_naming_a_selector_it_doesnt_own_is_refused(brk_0001: Built, tmp_path: Path) -> None:
@@ -346,9 +458,158 @@ def test_the_hatch_lattice_of_the_painted_list_is_the_kernels(sheet: Sheet) -> N
 
 
 def test_cut_faces_past_the_contract_s_bounds_are_over_budget_before_they_reach_the_painted_list() -> None:
-    square = tuple(Point(x, y) for x, y in ((0, 0), (1, 0), (1, 1), (0, 1)))
-    refuse_over_bounds("section_a", [(square,)] * 64)  # at the bounds
-    for faces in ([(square,)] * 65, [(square,) * 17], [(tuple(Point(i, i % 2) for i in range(2049)),)]):
+    refuse_over_bounds("section_a", [[4]] * 64)  # at the bounds
+    for counts in ([[4]] * 65, [[4] * 17], [[2049]], [[2000]] * 11):
         with pytest.raises(DrawingRefused) as raised:
-            refuse_over_bounds("section_a", faces)
+            refuse_over_bounds("section_a", counts)
         assert [f.code for f in raised.value.findings] == ["drawing.over_budget"]
+
+
+def test_a_tilted_section_draws_its_cut_faces_on_the_view_s_own_projection() -> None:
+    """A 20 mm cube cut through its centre with the normal (0, 1, 1)/sqrt 2, at 1:1: the cut is 20 x 20 sqrt 2 mm,
+    and its loop on the sheet is the visible outline ``drawing_view`` draws, not a square-on projection of it."""
+    normal = (0.0, math.sqrt(0.5), math.sqrt(0.5))
+    cut = Cut((0.0, 0.0, 0.0), normal, TOP, FRONT)
+    drawn = build_section(bd.Box(20, 20, 20), _Record("section_a"), "A", cut, 1.0)
+    ((loop,),) = drawn.faces
+    xs, ys = [p.x for p in loop], [p.y for p in loop]
+    assert (max(xs) - min(xs), max(ys) - min(ys)) == pytest.approx((20.0, 20 * math.sqrt(2)), abs=1e-3)
+    box = drawn.view.box
+    assert (min(xs), min(ys), max(xs), max(ys)) == pytest.approx((box.x0, box.y0, box.x1, box.y1), abs=1e-3)
+    plan = drawn.view.plan
+    assert [section.dot(plan.up, plan.up), section.dot(plan.right, plan.right)] == pytest.approx([1.0, 1.0])
+    assert [section.dot(plan.up, normal), section.dot(plan.right, normal)] == pytest.approx(
+        [0.0, 0.0], abs=1e-12
+    )
+
+
+def _box(low: tuple[float, float, float], high: tuple[float, float, float]) -> bd.Solid:
+    size = [h - lo for lo, h in zip(low, high, strict=True)]
+    return bd.Pos(*low) * bd.Box(*size, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+
+
+def test_a_shoulder_that_lay_in_the_plane_before_the_cut_is_not_hatched() -> None:
+    """A wide bar [-20, 20] x [-10, 0] with a block [-20, 0] x [0, 10] on half of it, cut at y = 0 and seen from +y:
+    the material cut is the block's foot, 200 mm\u00b2; the bar's top at x > 0 was already the part's surface."""
+    part = _box((-20, -10, -5), (20, 0, 5)).fuse(_box((-20, 0, -5), (0, 10, 5)))
+    cut = Cut((0.0, 0.0, 0.0), (0.0, 1.0, 0.0), TOP, FRONT)
+    drawn = build_section(part, _Record("section_a"), "A", cut, 1.0)
+    assert sum(hatch.face_area(face) for face in drawn.faces) == pytest.approx(200.0, abs=1e-6)
+    sides = sorted(drawn.view.to_sheet(p).x for p in ((0.0, 0.0, 0.0), (-20.0, 0.0, 0.0)))
+    points = [p for face in drawn.faces for loop in face for p in loop]
+    assert all(sides[0] - 1e-6 <= p.x <= sides[1] + 1e-6 for p in points)
+    lining = fill_primitives(drawn)
+    assert lining and all(
+        sides[0] - 1e-6 <= q.x <= sides[1] + 1e-6
+        for p in lining
+        if isinstance(p, Line)
+        for q in (p.segment.a, p.segment.b)
+    ), "no hatch on the shoulder at x > 0"
+
+
+def test_a_body_that_ends_at_the_plane_beside_one_past_it_cuts_no_material() -> None:
+    """Two bodies, one ending at y = 0 and one wholly at y > 0 past a gap: the plane at y = 0 cuts neither."""
+    part = bd.Compound(children=[_box((-20, -10, -5), (20, 0, 5)), _box((-20, 5, -5), (20, 15, 5))])
+    cut = Cut((0.0, 0.0, 0.0), (0.0, 1.0, 0.0), TOP, FRONT)
+    with pytest.raises(DrawingRefused) as raised:
+        build_section(part, _Record("section_a"), "A", cut, 1.0)
+    assert [(f.code, f.message) for f in raised.value.findings] == [
+        ("section.no_material", "section section_a: the cutting plane cuts no material")
+    ]
+
+
+def _spied(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    """Count the section's calls to ``samples`` and ``draw_view``."""
+    calls = {"samples": 0, "draw_view": 0}
+    for name in calls:
+        original = getattr(section, name)
+
+        def counted(*args: Any, _name: str = name, _original: Any = original, **kwargs: Any) -> Any:
+            calls[_name] += 1
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(section, name, counted)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("part", "message"),
+    [
+        (
+            _box((0, -5, 0), (262, 5, 2)).fuse(
+                *(_box((4 * k, -5, 2), (4 * k + 2, 5, 20)) for k in range(66))
+            ),
+            "section section_a: its cut faces pass 64 faces",
+        ),
+        (
+            _box((0, 0, 0), (200, 20, 4))
+            - [bd.Pos(10 + 11 * k, 10, 2) * bd.Cylinder(2, 10) for k in range(17)],
+            "section section_a: its cut faces pass 16 loops of a face",
+        ),
+    ],
+    ids=["a-66-tooth-comb", "a-plate-with-17-holes"],
+)
+def test_cut_faces_past_the_bounds_are_refused_before_any_is_sampled_or_drawn(
+    monkeypatch: pytest.MonkeyPatch, part: bd.Shape, message: str
+) -> None:
+    calls = _spied(monkeypatch)
+    cut = Cut((0.0, 0.0, 10.0 if "64" in message else 2.0), (0.0, 0.0, 1.0), FRONT, FRONT)
+    with pytest.raises(DrawingRefused) as raised:
+        build_section(part, _Record("section_a"), "A", cut, 1.0)
+    assert [f.code for f in raised.value.findings] == ["drawing.over_budget"]
+    assert raised.value.findings[0].message.startswith(message)
+    assert calls == {"samples": 0, "draw_view": 0}
+
+
+def test_a_section_id_that_repeats_another_view_s_is_refused(brk_0001: Built, tmp_path: Path) -> None:
+    """``section_a`` renamed ``top``, beside the orthographic ``top``: the section's view and parent would both name
+    ``top``."""
+    table = _section_view(_table("BRK-0001"), id="top")
+    assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [
+        (
+            "drawing.unsupported",
+            "view top: the drawing names this view id more than once; each view's id is its own",
+        )
+    ]
+
+
+def test_views_whose_svg_passes_what_one_sheet_carries_stop_at_the_view_that_passes_it(
+    brk_0001: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drawn = []
+    original = compose_module.draw_view
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        drawn.append(args[1].id)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(compose_module, "draw_view", counted)
+    monkeypatch.setattr(compose_module, "MAX_SHEET_SVG_BYTES", 1)
+    with pytest.raises(DrawingRefused) as raised:
+        compose_sheet("BRK-0001", brk_0001, _table("BRK-0001"))
+    assert [f.code for f in raised.value.findings] == ["drawing.over_budget"]
+    assert drawn == ["front"]
+
+
+def test_a_sheet_whose_reply_passes_the_reply_bound_is_over_budget(
+    brk_0001: Built, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = KernelDrawSheetInput.model_validate(
+        {
+            "operation": "draw_sheet",
+            "pn": "BRK-0001",
+            "step": _ref(brk_0001.step),
+            "features": _ref(brk_0001.features),
+            "drawing": _table("BRK-0001"),
+            "defaults": DEFAULTS,
+            "title_block": TITLE,
+        }
+    )
+    shape, features = bd.import_step(str(brk_0001.step)), serve._features(request)
+    values, coverage = serve._values(request, shape, features)
+    assert coverage.status.value == "pass"
+    size = len(json.dumps(values, separators=(",", ":")).encode())
+    monkeypatch.setattr(serve, "MAX_REPLY_BYTES", size - 1)
+    values, coverage = serve._values(request, shape, features)
+    assert coverage.status.value == "fail"
+    assert [f["code"] for f in values["findings"]] == ["drawing.over_budget"]

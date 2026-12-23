@@ -4,24 +4,31 @@
 
 """Section views, on build123d (design-v8.7 §10 Part sheets, Section views [O24]; ADR-0029 decision 2 as amended).
 
-A ``section`` view's cutting plane holds the axis of each ``through`` reference. Where that leaves the plane free, as
-a single axis does, the plane is normal to ``normal_axis`` when that is given, and otherwise holds the model's x axis.
-A plane still not fixed, references that no one plane holds, an axis the plane's ``normal_axis`` doesn't leave in it,
-a reference that isn't an axis, and a plane that shows edge-on in none of the sheet's views are refused with
-``drawing.section_undefined``. A plane that cuts no material is ``section.no_material``.
+A ``section`` view's cutting plane comes from its ``through`` references. With ``normal_axis`` it is normal to that
+frame axis and passes through the centre of the one reference it names (``record/drawing``): an axis feature's centre
+is the middle of its axis in the material, a plane feature's the centre of the box round its corners. Without it, the
+plane holds the axis of each ``through`` reference; where that leaves the plane free, as a single axis does, it also
+holds the model's x axis. ``normal_axis`` with other than one reference, references that no one plane holds, a
+reference that isn't an axis when no ``normal_axis`` is given, an axis along x that leaves the plane free, and a plane
+that shows edge-on in none of the sheet's views are refused with ``drawing.section_undefined``.
 
 The normal's sense is the principal view's, when the plane is parallel to it, so the section reads as that view with
-its near half removed; otherwise the sense whose first nonzero component is positive. The part is split at the plane
-and the side behind it is kept, drawn by ``drawing_view`` along the normal from the removed side without hidden
-edges. Its cut faces, the planar faces of the kept side that lie in the plane, come back as loops of sheet points,
-each edge sampled to the same sagitta as the view's own edges and every point rounded to 0.1 µm, so the painted
-list's loops are the ones the lining is made from. The parent view is the first one whose direction lies in the
-plane."""
+its near half removed; otherwise the sense whose first nonzero component is positive. Each solid of the part is split
+at the plane and the side behind it is kept, drawn by ``drawing_view`` along the normal from the removed side without
+hidden edges, on one orthonormal basis: the sheet's up is the model's +z (or the principal view's direction for a
+horizontal plane) made square to the normal, the basis ``drawing_view`` itself projects on. Its cut faces are the
+material the plane shares between the two sides of one solid: where a face of the kept side in the plane meets a face
+of the removed side in the plane, so a face of the part that already lay in the plane, such as a shoulder, is not cut,
+and a plane that only touches a solid cuts none of it. None is ``section.no_material``. The faces, their loops and
+their sampled points are counted against ``drawing/sheet``'s bounds before any is sampled and before the view is drawn,
+so a cut past them is ``drawing.over_budget`` without the work. Each loop comes back as sheet points, each edge sampled
+to the same sagitta as the view's own edges and every point rounded to 0.1 µm, so the painted list's loops are the
+ones the lining is made from. The parent view is the first one whose direction lies in the plane."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -38,7 +45,7 @@ from benchhand_kernel.drawing.findings import (
 from benchhand_kernel.drawing.geometry import Point
 from benchhand_kernel.drawing.hatch import Face, Loop
 from benchhand_kernel.drawing.plan import View, ViewPlan
-from benchhand_kernel.drawing.resolved import AxisFeature, Feature, Vector, cross, dot, neg
+from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, Vector, cross, dot, neg
 from benchhand_kernel.drawing.sectionview import SectionView
 from benchhand_kernel.drawing.views import draw_view, samples
 
@@ -48,7 +55,7 @@ UP: Vector = (0.0, 0.0, 1.0)
 FRAME_AXES: dict[str, Vector] = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 MAX_FACES, MAX_LOOPS, MAX_LOOP_POINTS = 64, 16, 2048  # drawing/sheet's bounds on a section's cut faces
 MAX_POINTS = 20_000  # the points of all a section's loops
-MIN_VOLUME_SHARE = 1e-9  # a cut that removes less of the part's volume than this cuts no material
+MIN_AREA_MM2 = 1e-6  # a shared face smaller than this is a touch, not a cut
 
 
 def _length(v: Vector) -> float:
@@ -64,22 +71,28 @@ def _sub(a: Vector, b: Vector) -> Vector:
     return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
 
+def _scaled(v: Vector, by: float) -> Vector:
+    return (v[0] * by, v[1] * by, v[2] * by)
+
+
 def _undefined(view: str, why: str) -> DrawingRefused:
     return refused(SECTION_UNDEFINED, f"view {view}: {why}")
 
 
-def _axes(view: Any, features: Mapping[str, Feature], datums: Mapping[str, Any]) -> list[AxisFeature]:
-    """The axis of each ``through`` reference; a reference that isn't an axis feature is refused."""
-    axes = []
-    for reference in through(view):
-        name = datums[reference].feature if reference in datums else reference
-        feature = features[name]
-        if not isinstance(feature, AxisFeature):
-            raise _undefined(view.id, f"through {reference} is a plane, and the cutting plane holds axes")
-        axes.append(feature)
-    if not axes:
+def _references(view: Any, features: Mapping[str, Feature], datums: Mapping[str, Any]) -> list[Feature]:
+    """The feature each ``through`` reference names, a datum by its feature."""
+    found = [features[datums[r].feature if r in datums else r] for r in through(view)]
+    if not found:
         raise _undefined(view.id, "a section names no through reference")
-    return axes
+    return found
+
+
+def _axes(view: str, references: Sequence[Feature]) -> list[AxisFeature]:
+    """The axis of each reference; a reference that isn't an axis feature is refused."""
+    for feature in references:
+        if not isinstance(feature, AxisFeature):
+            raise _undefined(view, f"through {feature.id} is a plane, and the cutting plane holds axes")
+    return [feature for feature in references if isinstance(feature, AxisFeature)]
 
 
 def _fixed_normal(view: str, axes: Sequence[AxisFeature]) -> Vector | None:
@@ -103,22 +116,27 @@ def _fixed_normal(view: str, axes: Sequence[AxisFeature]) -> Vector | None:
     return normal
 
 
-def _frame_normal(view: Any, axes: Sequence[AxisFeature], held: Vector | None) -> Vector:
-    """The cutting plane's normal before its sense is chosen."""
-    given = view.normal_axis.value if view.normal_axis is not None else None
+def _holding_normal(view: str, axes: Sequence[AxisFeature]) -> Vector:
+    """The normal of the plane that holds every axis, and the model's x axis when they leave it free."""
+    held = _fixed_normal(view, axes)
     if held is not None:
-        if given is not None and abs(dot(held, FRAME_AXES[given])) < 1 - PARALLEL:
-            raise _undefined(view.id, f"the plane through its references isn't normal to {given}")
         return held
-    if given is not None:
-        normal = FRAME_AXES[given]
-        if any(abs(dot(normal, a.direction)) > PARALLEL for a in axes):
-            raise _undefined(view.id, f"its axis isn't in the plane normal to {given}")
-        return normal
     along = cross(axes[0].direction, FRAME_AXES["x"])
     if _length(along) < PARALLEL:
-        raise _undefined(view.id, "its axis runs along x, so the plane that holds x and the axis isn't fixed")
+        raise _undefined(view, "its axis runs along x, so the plane that holds x and the axis isn't fixed")
     return _unit(along)
+
+
+def centre(feature: Feature) -> Vector:
+    """A reference's centre: the middle of an axis in the material, or the centre of the box round a plane's
+    corners."""
+    if isinstance(feature, AxisFeature):
+        (a, b) = feature.ends
+        return ((a[0] + b[0]) / 2 + 0.0, (a[1] + b[1]) / 2 + 0.0, (a[2] + b[2]) / 2 + 0.0)
+    corners = feature.vertices if isinstance(feature, PlaneFeature) and feature.vertices else (feature.point,)
+    low = [min(c[i] for c in corners) for i in range(3)]
+    high = [max(c[i] for c in corners) for i in range(3)]
+    return ((low[0] + high[0]) / 2 + 0.0, (low[1] + high[1]) / 2 + 0.0, (low[2] + high[2]) / 2 + 0.0)
 
 
 def _sensed(normal: Vector, principal: ViewPlan) -> Vector:
@@ -140,6 +158,18 @@ class Cut:
     principal: ViewPlan
 
 
+def _plane(view: Any, references: Sequence[Feature]) -> tuple[Vector, Vector]:
+    """A point on the cutting plane and its normal before its sense is chosen."""
+    if view.normal_axis is None:
+        axes = _axes(view.id, references)
+        return axes[0].point, _holding_normal(view.id, axes)
+    axis = view.normal_axis.value
+    if len(references) != 1:
+        message = f"a section normal to {axis} passes through the centre of one through reference, not {len(references)}"
+        raise _undefined(view.id, message)
+    return centre(references[0]), FRAME_AXES[axis]
+
+
 def cutting_plane(
     view: Any,
     features: Mapping[str, Feature],
@@ -148,9 +178,9 @@ def cutting_plane(
 ) -> Cut:
     """The view's cutting plane and its parent view. ``plans`` are the sheet's orthographic views, the principal
     first."""
-    axes = _axes(view, features, datums)
-    normal = _sensed(_frame_normal(view, axes, _fixed_normal(view.id, axes)), plans[0])
-    return Cut(axes[0].point, normal, parent_of(view.id, normal, plans), plans[0])
+    origin, normal = _plane(view, _references(view, features, datums))
+    normal = _sensed(normal, plans[0])
+    return Cut(origin, normal, parent_of(view.id, normal, plans), plans[0])
 
 
 def parent_of(view: str, normal: Vector, plans: Sequence[ViewPlan]) -> ViewPlan:
@@ -162,35 +192,114 @@ def parent_of(view: str, normal: Vector, plans: Sequence[ViewPlan]) -> ViewPlan:
 
 
 def section_plan(view_id: str, normal: Vector, principal: ViewPlan) -> ViewPlan:
-    """Where the section looks from: along the normal, with the model's +z up unless the plane is horizontal, when
-    it is drawn as the view from above or below the principal is."""
+    """Where the section looks from: along the normal, with the model's +z up, made square to the normal, unless the
+    plane is horizontal, when it is drawn as the view from above or below the principal is. ``up`` and ``right`` are
+    unit and square to each other and to the normal, as ``drawing_view`` projects."""
     up = UP
     if abs(dot(normal, UP)) > 1 - PARALLEL:
         up = neg(principal.direction) if dot(normal, UP) > 0 else principal.direction
-    return ViewPlan(view_id, normal, up, cross(neg(normal), up), "section")
+    up = _unit(_sub(up, _scaled(normal, dot(up, normal))))
+    return ViewPlan(view_id, normal, up, _unit(cross(neg(normal), up)), "section")
 
 
 def _vec(v: bd.Vector) -> Vector:
     return (v.X, v.Y, v.Z)
 
 
-def _kept(shape: bd.Shape, plane: bd.Plane, view: str) -> bd.Shape:
-    """The side of the part behind the plane; ``section.no_material`` when the plane takes nothing of it."""
-    kept = shape.split(plane, keep=bd.Keep.BOTTOM)
-    removed = shape.volume - (0.0 if kept.is_empty else kept.volume)
-    if kept.is_empty or not kept.faces() or removed <= MIN_VOLUME_SHARE * shape.volume or kept.volume <= 0:
-        raise refused(NO_MATERIAL, f"section {view}: the cutting plane cuts no material")
-    return kept
+def _pieces(side: Any) -> list[bd.Shape]:
+    """The non-empty shapes of one side of a split, which comes back as one shape or a list of them."""
+    shapes = list(side) if isinstance(side, list | tuple) else [side]
+    return [shape for shape in shapes if shape is not None and not shape.is_empty]
 
 
-def _cut_faces(kept: bd.Shape, plane: bd.Plane, normal: Vector) -> list[bd.Face]:
+def _in_plane(shapes: Sequence[bd.Shape], plane: bd.Plane, facing: Vector) -> list[bd.Face]:
+    """The planar faces of the shapes in the plane whose outward normal is ``facing``."""
     return [
         face
-        for face in kept.faces()
+        for shape in shapes
+        for face in shape.faces()
         if face.geom_type == bd.GeomType.PLANE
         and abs(plane.to_local_coords(face.center()).Z) <= PLANE_MM
-        and dot(_vec(face.normal_at()), normal) > 1 - PARALLEL
+        and dot(_vec(face.normal_at()), facing) > 1 - PARALLEL
     ]
+
+
+def _shared(
+    kept: Sequence[bd.Shape], removed: Sequence[bd.Shape], plane: bd.Plane, normal: Vector
+) -> Iterator[bd.Face]:
+    """The faces where the kept side of one solid meets its removed side in the plane: the material cut. A face the
+    split made is on both sides; otherwise the overlap of a kept face with a removed one is the cut."""
+    far = _in_plane(removed, plane, neg(normal))
+    for near in _in_plane(kept, plane, normal) if far else ():
+        if any(near.wrapped.IsPartner(other.wrapped) for other in far):
+            yield near
+            continue
+        for other in far:
+            for common in near.intersect(other) or ():
+                yield from (face for face in common.faces() if face.area > MIN_AREA_MM2)
+
+
+def _too_many(view: str, what: str) -> DrawingRefused:
+    message = (
+        f"section {view}: its cut faces pass {what}; a sheet holds {MAX_FACES} faces, {MAX_LOOPS} loops of a face, "
+        f"{MAX_LOOP_POINTS} points of a loop and {MAX_POINTS} points in all"
+    )
+    return refused(OVER_BUDGET, message)
+
+
+def split(shape: bd.Shape, plane: bd.Plane, view: str, normal: Vector) -> tuple[bd.Shape, list[bd.Face]]:
+    """The part's side behind the plane and its cut faces, at most ``MAX_FACES`` of them; ``section.no_material``
+    when the plane cuts none of its material."""
+    pieces: list[bd.Shape] = []
+    faces: list[bd.Face] = []
+    for solid in shape.solids():
+        removed, kept = (_pieces(side) for side in solid.split(plane, keep=bd.Keep.BOTH))
+        pieces += kept
+        for face in _shared(kept, removed, plane, normal):
+            faces.append(face)
+            if len(faces) > MAX_FACES:
+                raise _too_many(view, f"{MAX_FACES} faces")
+    if not faces:
+        raise refused(NO_MATERIAL, f"section {view}: the cutting plane cuts no material")
+    return (pieces[0] if len(pieces) == 1 else bd.Compound(children=pieces)), faces
+
+
+def _wires(face: bd.Face) -> list[bd.Wire]:
+    return [face.outer_wire(), *face.inner_wires()]
+
+
+def point_counts(view: str, faces: Sequence[bd.Face], scale: float) -> list[list[int]]:
+    """The points of each loop of each face, counted edge by edge before any is sampled; ``drawing.over_budget`` as
+    soon as a count passes ``drawing/sheet``'s bounds."""
+    if len(faces) > MAX_FACES:
+        raise _too_many(view, f"{MAX_FACES} faces")
+    counts: list[list[int]] = []
+    total = 0
+    for face in faces:
+        wires = _wires(face)
+        if len(wires) > MAX_LOOPS:
+            raise _too_many(view, f"{MAX_LOOPS} loops of a face")
+        counts.append([])
+        for wire in wires:
+            points = 0
+            for edge in wire.order_edges():
+                points += samples(edge, scale)
+                if points > MAX_LOOP_POINTS or total + points > MAX_POINTS:
+                    raise _too_many(view, f"{MAX_LOOP_POINTS} points of a loop or {MAX_POINTS} points in all")
+            counts[-1].append(points)
+            total += points
+    return counts
+
+
+def refuse_over_bounds(view: str, counts: Sequence[Sequence[int]]) -> None:
+    """``drawing.over_budget`` for cut faces past ``drawing/sheet``'s bounds, given the points of each loop of each
+    face, which the painted list would break."""
+    if len(counts) > MAX_FACES:
+        raise _too_many(view, f"{MAX_FACES} faces")
+    if any(len(face) > MAX_LOOPS for face in counts):
+        raise _too_many(view, f"{MAX_LOOPS} loops of a face")
+    if any(n > MAX_LOOP_POINTS for face in counts for n in face) or sum(map(sum, counts)) > MAX_POINTS:
+        raise _too_many(view, f"{MAX_LOOP_POINTS} points of a loop or {MAX_POINTS} points in all")
 
 
 def _round(v: float) -> float:
@@ -207,34 +316,16 @@ def _loop(wire: bd.Wire, view: View) -> Loop:
 
 
 def _face(face: bd.Face, view: View) -> Face:
-    return tuple(_loop(wire, view) for wire in (face.outer_wire(), *face.inner_wires()))
-
-
-def refuse_over_bounds(view: str, faces: Sequence[Face]) -> None:
-    """``drawing.over_budget`` for cut faces past ``drawing/sheet``'s bounds, which the painted list would break."""
-    loops = [loop for face in faces for loop in face]
-    over = (
-        len(faces) > MAX_FACES
-        or any(len(face) > MAX_LOOPS for face in faces)
-        or any(len(loop) > MAX_LOOP_POINTS for loop in loops)
-        or sum(len(loop) for loop in loops) > MAX_POINTS
-    )
-    if over:
-        message = (
-            f"section {view}: its cut faces pass {MAX_FACES} faces, {MAX_LOOPS} loops of a face, "
-            f"{MAX_LOOP_POINTS} points of a loop or {MAX_POINTS} points in all"
-        )
-        raise refused(OVER_BUDGET, message)
+    return tuple(_loop(wire, view) for wire in _wires(face))
 
 
 def build_section(shape: bd.Shape, record: Any, letter: str, cut: Cut, scale: float) -> SectionView:
     """The section view drawn with the model origin at sheet (0, 0), unplaced. ``DrawingRefused`` with
-    ``section.no_material`` when the plane cuts no material."""
+    ``section.no_material`` when the plane cuts no material, and ``drawing.over_budget`` for cut faces past the
+    bounds, before the view is drawn."""
     plane = bd.Plane(origin=cut.origin, z_dir=cut.normal)
-    kept = _kept(shape, plane, record.id)
+    kept, cut_faces = split(shape, plane, record.id, cut.normal)
+    refuse_over_bounds(record.id, point_counts(record.id, cut_faces, scale))
     view = draw_view(kept, section_plan(record.id, cut.normal, cut.principal), scale, hidden_edges=False)
-    faces = tuple(_face(f, view) for f in _cut_faces(kept, plane, cut.normal))
-    refuse_over_bounds(record.id, faces)
-    if not faces:
-        raise refused(NO_MATERIAL, f"section {record.id}: the cutting plane cuts no material")
+    faces = tuple(_face(f, view) for f in cut_faces)
     return SectionView(record.id, letter, cut.parent.id, cut.origin, cut.normal, view, faces)

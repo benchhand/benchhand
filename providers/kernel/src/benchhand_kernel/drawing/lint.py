@@ -7,18 +7,29 @@ automatic placer (``layout``), which keeps a placement only when it adds no over
 ported from ``research/drawing-layer/drawing_layer/checks.py``).
 
 The classes follow the prototype's layout check (``reference/skills/cad-drawings/tests/test_part_drawings.py``,
-``AnnotationClasses``): extension and leader lines may cross a view; text, frames and dimension lines may not. A
-text's painted extent is its box, a frame's its box with half its stroke outside it, and a line's its centreline
-with half its width on each side. Each extent shrinks by 0.05 mm before a test, so touching is not overlapping."""
+``AnnotationClasses``): extension and leader lines may cross a view; text, frames and dimension lines may not, and
+no text or frame may lie under a section's filled arrowheads or solid fill. A section's cutting-plane marks may cross
+their own parent view only (``sectioncheck``, with ``stroke_hits``). A text's painted extent is its box, a frame's
+its box with half its stroke outside it, a line's its centreline with half its width on each side, and a filled
+polygon's its inside with half its stroke outside it. Each extent shrinks by 0.05 mm before a test, so touching is not
+overlapping."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
 from benchhand_kernel.drawing.findings import Finding
-from benchhand_kernel.drawing.geometry import EPSILON_MM, Box, Segment, segment_box_distance, segments_cross
+from benchhand_kernel.drawing.geometry import (
+    EPSILON_MM,
+    Box,
+    Point,
+    Segment,
+    distance_to_segment,
+    segment_box_distance,
+    segments_cross,
+)
 from benchhand_kernel.drawing.plan import HIDDEN_MM, VISIBLE_MM, View
-from benchhand_kernel.drawing.primitives import Line, Primitive, Rect, Text
+from benchhand_kernel.drawing.primitives import Line, Polygon, Primitive, Rect, Text
 
 Stroke = tuple[Segment, float]
 
@@ -33,6 +44,43 @@ def solids(primitives: Iterable[Primitive]) -> list[Text | Rect]:
 def lines(primitives: Iterable[Primitive]) -> list[Line]:
     """The annotation lines, without a frame's own symbol strokes."""
     return [p for p in primitives if isinstance(p, Line) and p.role != "symbol"]
+
+
+FILLED_ROLES = {"section", "hatch"}
+
+
+def fills(primitives: Iterable[Primitive]) -> list[Polygon]:
+    """A section's filled polygons, its arrowheads and a solid fill: what no text or frame may lie on."""
+    return [p for p in primitives if isinstance(p, Polygon) and p.filled and p.role in FILLED_ROLES]
+
+
+def _inside(points: Sequence[Point], p: Point) -> bool:
+    inside = False
+    for a, b in zip(points, (*points[1:], points[0]), strict=True):
+        if (a.y > p.y) != (b.y > p.y) and p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y):
+            inside = not inside
+    return inside
+
+
+def fill_covers(polygon: Polygon, box: Box) -> bool:
+    """Whether a filled polygon paints into the box: its outline's stroke does, or the box lies inside it."""
+    points = polygon.points
+    if any(
+        covers(Segment(a, b), polygon.width, box)
+        for a, b in zip(points, (*points[1:], points[0]), strict=True)
+    ):
+        return True
+    return _inside(points, Point((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2))
+
+
+def filled_findings(solid: Text | Rect, polygons: Iterable[Polygon]) -> list[Finding]:
+    """Each filled polygon of another owner that paints into ``solid``."""
+    painted = painted_box(solid)
+    return [
+        Finding("overlap.annotation", f"{name(solid)} lies under the {p.role} fill of {p.owner}")
+        for p in polygons
+        if p.owner != solid.owner and p.box.grown(p.width).overlaps(painted) and fill_covers(p, painted)
+    ]
 
 
 def name(p: Primitive) -> str:
@@ -105,6 +153,25 @@ def box_findings(
         found += geometry_findings(first, painted)
         found += crossed_findings(first, crossing)
     return found
+
+
+def _distance(first: Segment, second: Segment) -> float:
+    """The least distance between two segments; 0 when they cross."""
+    if segments_cross(first, second, trim=0.0):
+        return 0.0
+    return min(
+        distance_to_segment(first.a, second),
+        distance_to_segment(first.b, second),
+        distance_to_segment(second.a, first),
+        distance_to_segment(second.b, first),
+    )
+
+
+def stroke_hits(segment: Segment, width: float, painted: Iterable[Stroke]) -> bool:
+    """Whether a stroke of ``width`` along ``segment`` paints into one of the ``painted`` strokes."""
+    return any(
+        _distance(segment, other) < (width + other_width) / 2 - EPSILON_MM for other, other_width in painted
+    )
 
 
 def dimension_line_findings(crossing: Iterable[Line], geometry: Sequence[Segment]) -> list[Finding]:

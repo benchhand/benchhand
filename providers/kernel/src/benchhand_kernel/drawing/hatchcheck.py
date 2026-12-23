@@ -12,11 +12,16 @@ role ``hatch`` and the cut faces' loops, never the layer's intention:
 - one part takes one lining or one solid fill in a view: every lined face has the same angle and spacing, and no face
   is lined beside another that is solid;
 - the lining runs at 45° to the largest face's main outline, spaced in proportion to the part's typical width, with at
-  least 3 lines across that width and at least 0.7 mm between lines; a part whose typical width is under 3 times the
-  least spacing is solid, and a wider one never;
+  least 3 lines across that width and at least 0.7 mm between lines, on every lined part; a part whose typical width
+  is under 3 times the least spacing is solid, and a wider one never;
 - the lining is on every cut face, round a face's own holes and never over them: the lines painted over a face are
   exactly the lines of its lattice, cut at its outline and its holes, and no line lies over a hole or outside every
-  face."""
+  face;
+- a solid fill covers its face exactly, measured slab by slab (``cover``): none of the face bare, none of the fill
+  over a hole or past the outline, and none painted twice.
+
+The painted lines and the lattice's pieces are filed on a grid by their midpoints, so matching one to the other reads a
+few cells, and a point is placed on a face by the edges of its own band (``hatch.Region``)."""
 
 from __future__ import annotations
 
@@ -24,7 +29,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from benchhand_kernel.drawing import hatch
+from benchhand_kernel.drawing import cover, hatch
 from benchhand_kernel.drawing.findings import NO_MATERIAL, SECTION_HATCH, Finding
 from benchhand_kernel.drawing.geometry import Point, Segment
 from benchhand_kernel.drawing.hatch import Face
@@ -66,8 +71,8 @@ def _midpoint(segment: Segment) -> Point:
     return (segment.a + segment.b).scaled(0.5)
 
 
-def _face_of(faces: Sequence[Face], p: Point) -> int | None:
-    return next((i for i, face in enumerate(faces) if hatch.contains(face, p)), None)
+def _face_of(regions: Sequence[hatch.Region], p: Point) -> int | None:
+    return next((i for i, region in enumerate(regions) if region.contains(p)), None)
 
 
 def _sort(
@@ -75,14 +80,15 @@ def _sort(
 ) -> tuple[list[_Covering], int]:
     """What is painted over each face, by where it lies, and the number of painted items over none."""
     held = [_Covering([], []) for _ in faces]
+    regions = [hatch.Region(face) for face in faces]
     stray = 0
     for painted in lines:
-        i = _face_of(faces, _midpoint(painted.segment))
+        i = _face_of(regions, _midpoint(painted.segment))
         stray += i is None
         if i is not None:
             held[i].lines.append(painted)
     for polygon in fills:
-        i = _face_of(faces, hatch.centroid(polygon.points))
+        i = _face_of(regions, hatch.centroid(polygon.points))
         stray += i is None
         if i is not None:
             held[i].polygons.append(polygon)
@@ -118,15 +124,39 @@ def derive(lines: Sequence[Line]) -> Lining | str:
     return Lining(angle, spacing, distinct[0])
 
 
-def _near(a: Point, b: Point) -> bool:
-    return (a - b).length() <= MATCH_MM
+EXACT_MM = 0.005  # a painted line whose ends are this near a lattice piece's is that piece, on the face
 
 
-def _painted(piece: Segment, lines: Sequence[Line]) -> bool:
-    return any(
-        (_near(piece.a, p.segment.a) and _near(piece.b, p.segment.b))
-        or (_near(piece.a, p.segment.b) and _near(piece.b, p.segment.a))
-        for p in lines
+class _Pieces:
+    """Segments filed by their midpoints on a grid of ``MATCH_MM`` cells, so finding the one whose ends lie near a
+    given segment's ends reads a few cells, not every segment."""
+
+    def __init__(self, segments: Sequence[Segment]) -> None:
+        self._cells: dict[tuple[int, int], list[Segment]] = {}
+        for segment in segments:
+            self._cells.setdefault(self._cell(_midpoint(segment)), []).append(segment)
+
+    @staticmethod
+    def _cell(p: Point) -> tuple[int, int]:
+        return math.floor(p.x / MATCH_MM), math.floor(p.y / MATCH_MM)
+
+    def near(self, piece: Segment, within: float) -> bool:
+        """Whether a filed segment has its ends within ``within`` (at most ``MATCH_MM``) of ``piece``'s."""
+        cx, cy = self._cell(_midpoint(piece))
+        return any(
+            _ends_near(piece, other, within)
+            for dx in (-1, 0, 1)
+            for dy in (-1, 0, 1)
+            for other in self._cells.get((cx + dx, cy + dy), ())
+        )
+
+
+def _ends_near(piece: Segment, other: Segment, within: float) -> bool:
+    def near(a: Point, b: Point) -> bool:
+        return (a - b).length() <= within
+
+    return (near(piece.a, other.a) and near(piece.b, other.b)) or (
+        near(piece.a, other.b) and near(piece.b, other.a)
     )
 
 
@@ -139,13 +169,17 @@ def _lattice(face: Face, lining: Lining) -> list[Segment]:
 def _coverage_findings(
     name: str, index: int, face: Face, lining: Lining, lines: Sequence[Line]
 ) -> list[Finding]:
-    """The lines over a face are its lattice: one that leaves the face, and a stripe left bare, are findings."""
+    """The lines over a face are its lattice: one that leaves the face, and a stripe left bare, are findings. A
+    painted line that is a lattice piece lies on the face; any other is followed along its length."""
     findings = []
-    over = sum(not hatch.lies_in(p.segment, face) for p in lines)
+    lattice = _lattice(face, lining)
+    pieces = _Pieces(lattice)
+    over = sum(not pieces.near(p.segment, EXACT_MM) and not hatch.lies_in(p.segment, face) for p in lines)
     if over:
         message = f"{name}: {over} lines of face {index} run over its own hole or past its outline"
         findings.append(Finding(SECTION_HATCH, message))
-    bare = sum(piece.length() >= SLIVER_MM and not _painted(piece, lines) for piece in _lattice(face, lining))
+    painted = _Pieces([p.segment for p in lines])
+    bare = sum(piece.length() >= SLIVER_MM and not painted.near(piece, MATCH_MM) for piece in lattice)
     if bare:
         findings.append(
             Finding(SECTION_HATCH, f"{name}: the lining of face {index} leaves {bare} stripes bare")
@@ -157,7 +191,7 @@ def _density_findings(name: str, width: float, lining: Lining) -> list[Finding]:
     findings = []
     across = width / lining.spacing
     if across < hatch.MIN_LINES - LIMIT_SLACK:
-        message = f"{name} gives {across:.1f} lines across its {width:.2f} mm typical width, under 3"
+        message = f"{name} gives {across:.2f} lines across its {width:.2f} mm typical width, under 3"
         findings.append(Finding(SECTION_HATCH, message))
     if lining.spacing < hatch.MIN_SPACING_MM - LIMIT_SLACK:
         message = f"{name} spaces its lines {lining.spacing:.2f} mm, under the 0.7 mm minimum"
@@ -198,15 +232,21 @@ def _ways(fills: Sequence[Lining | None]) -> int:
 
 
 def _solid_findings(name: str, index: int, face: Face, polygons: Sequence[Polygon]) -> list[Finding]:
-    area = sum(hatch.polygon_area(p.points) for p in polygons)
+    """The solid fill covers the face exactly: no part of it bare, none of the fill off it (over a hole or past its
+    outline), and none painted twice, each within a thousandth of the face's area."""
     expected = hatch.face_area(face)
-    if abs(area - expected) > COVER_SHARE * expected + COVER_SLACK_MM2:
+    measured = cover.cover(face, [p.points for p in polygons])
+    if measured is None:
         return [
-            Finding(
-                SECTION_HATCH,
-                f"{name}: the solid fill of face {index} covers {area:.2f} of its {expected:.2f} mm²",
-            )
+            Finding(SECTION_HATCH, f"{name}: the solid fill of face {index} has too many edges to measure")
         ]
+    allowed = COVER_SHARE * expected + COVER_SLACK_MM2
+    if max(measured.bare, measured.outside, measured.twice) > allowed:
+        message = (
+            f"{name}: the solid fill of face {index} covers {expected - measured.bare:.2f} of its {expected:.2f} mm², "
+            f"with {measured.outside:.2f} mm² off the face and {measured.twice:.2f} mm² painted twice"
+        )
+        return [Finding(SECTION_HATCH, message)]
     return []
 
 
@@ -263,5 +303,5 @@ def _part_findings(
             Finding(SECTION_HATCH, f"{name} is lined at a typical width of {width:.2f} mm, which is solid")
         )
     elif lining is not None:
-        findings += _proportion_findings(name, width, lining, faces)
+        findings += _density_findings(name, width, lining) + _proportion_findings(name, width, lining, faces)
     return findings

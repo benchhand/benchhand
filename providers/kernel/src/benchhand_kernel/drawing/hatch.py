@@ -18,14 +18,15 @@ lining serves every face of a part in a view:
 
 The lines of one part lie on one lattice, which ``anchor`` fixes. A solid fill is the face cut into trapezoids by
 vertical lines through its vertices, each a filled polygon of at most 4 points, so a face with holes is filled
-exactly."""
+exactly. Both sweep the face's edges (``sweep``), so a lattice line or a slab reads only the edges that cross it, and
+both come one piece at a time (``iter_hatch_lines``, ``iter_trapezoids``), so a caller stops at its budget."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 
-from benchhand_kernel.drawing.geometry import Point, Segment
+from benchhand_kernel.drawing.geometry import Box, Point, Segment
 
 Loop = tuple[Point, ...]
 Face = tuple[Loop, ...]
@@ -100,10 +101,11 @@ def _edges(face: Face) -> list[tuple[Point, Point]]:
     return [pair for loop in face for pair in zip(loop, (*loop[1:], loop[0]), strict=True)]
 
 
-def _stripe(face_edges: Sequence[tuple[Point, Point]], level: float, d: Point, n: Point) -> list[Segment]:
-    """The pieces of the line ``p . n = level`` inside the face, by the even-odd rule at its crossings."""
+def _stripe(crossing: Sequence[tuple[Point, Point]], level: float, d: Point, n: Point) -> list[Segment]:
+    """The pieces of the line ``p . n = level`` inside the face, by the even-odd rule at its crossings with the edges
+    that cross it."""
     along = []
-    for a, b in face_edges:
+    for a, b in crossing:
         fa, fb = _dot(a, n) - level, _dot(b, n) - level
         if (fa < 0) != (fb < 0):
             at = a + (b - a).scaled(fa / (fa - fb))
@@ -117,38 +119,87 @@ def _stripe(face_edges: Sequence[tuple[Point, Point]], level: float, d: Point, n
     ]
 
 
-def stripe_count(face: Face, angle_deg: float, spacing: float, anchor: Point) -> int:
-    """How many lines of the lattice cross the face's extent: the most ``hatch_lines`` can return for it."""
-    _, n = _directions(angle_deg)
+def _lattice_levels(face: Face, n: Point, spacing: float, anchor: Point) -> tuple[float, int, int]:
+    """The lattice's phase along ``n`` and the first and last of its lines strictly inside the face's extent."""
     levels = [_dot(p, n) for loop in face for p in loop]
     phase = _dot(anchor, n)
     first = math.floor((min(levels) - phase) / spacing) + 1
     last = math.ceil((max(levels) - phase) / spacing) - 1
-    return max(0, last - first + 1)
+    return phase, first, last
+
+
+def sweep[T](
+    spans: Sequence[tuple[float, float, T]], stops: Iterable[float]
+) -> Iterator[tuple[float, list[T]]]:
+    """For each stop, in rising order, the items whose span ``(low, high)`` has ``low < stop <= high``: a sweep that
+    keeps only the items a stop can meet, so its work is what it returns and not every item at every stop."""
+    ordered = sorted(spans, key=lambda span: span[0])
+    active: list[tuple[float, float, T]] = []
+    taken = 0
+    for stop in stops:
+        while taken < len(ordered) and ordered[taken][0] < stop:
+            active.append(ordered[taken])
+            taken += 1
+        active = [span for span in active if span[1] >= stop]
+        yield stop, [span[2] for span in active]
+
+
+def iter_hatch_lines(face: Face, angle_deg: float, spacing: float, anchor: Point) -> Iterator[Segment]:
+    """``hatch_lines`` one piece at a time, so a caller can stop at its budget."""
+    d, n = _directions(angle_deg)
+    phase, first, last = _lattice_levels(face, n, spacing, anchor)
+    spans = []
+    for a, b in _edges(face):
+        la, lb = _dot(a, n), _dot(b, n)
+        spans.append((min(la, lb), max(la, lb), (a, b)))
+    levels = (phase + k * spacing for k in range(first, last + 1))
+    for level, crossing in sweep(spans, levels):
+        yield from _stripe(crossing, level, d, n)
 
 
 def hatch_lines(face: Face, angle_deg: float, spacing: float, anchor: Point) -> list[Segment]:
     """The lining of one face: the lines of the lattice at ``angle_deg`` and ``spacing`` through ``anchor`` that run
     strictly inside the face's extent, cut at its outline and at its holes."""
-    d, n = _directions(angle_deg)
-    face_edges = _edges(face)
-    levels = [_dot(p, n) for loop in face for p in loop]
-    phase = _dot(anchor, n)
-    first = math.floor((min(levels) - phase) / spacing) + 1
-    last = math.ceil((max(levels) - phase) / spacing) - 1
-    pieces: list[Segment] = []
-    for k in range(first, last + 1):
-        pieces += _stripe(face_edges, phase + k * spacing, d, n)
-    return pieces
+    return list(iter_hatch_lines(face, angle_deg, spacing, anchor))
 
 
 def contains(face: Face, p: Point) -> bool:
     """Whether ``p`` is inside the face: inside an odd number of its loops."""
+    return _inside(_edges(face), p)
+
+
+def _inside(face_edges: Iterable[tuple[Point, Point]], p: Point) -> bool:
     inside = False
-    for a, b in _edges(face):
+    for a, b in face_edges:
         if (a.y > p.y) != (b.y > p.y) and p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y):
             inside = not inside
     return inside
+
+
+BANDS = 64
+
+
+class Region:
+    """A face with its edges filed in horizontal bands, for many point-in-face tests: a point is tested against the
+    edges of its own band, each edge that straddles the point's height being in it."""
+
+    def __init__(self, face: Face) -> None:
+        self.face = face
+        self.box = Box.around([p for loop in face for p in loop])
+        self._step = max(self.box.height / BANDS, ZERO)
+        self._bands: list[list[tuple[Point, Point]]] = [[] for _ in range(BANDS)]
+        for a, b in _edges(face):
+            for k in range(self._band(min(a.y, b.y)), self._band(max(a.y, b.y)) + 1):
+                self._bands[k].append((a, b))
+
+    def _band(self, y: float) -> int:
+        return min(BANDS - 1, max(0, int((y - self.box.y0) / self._step)))
+
+    def contains(self, p: Point) -> bool:
+        box = self.box
+        if not (box.x0 <= p.x <= box.x1 and box.y0 <= p.y <= box.y1):
+            return False
+        return _inside(self._bands[self._band(p.y)], p)
 
 
 def _crossings(segment: Segment, face: Face) -> list[float]:
@@ -181,25 +232,38 @@ def lies_in(segment: Segment, face: Face, tolerance: float = 0.01) -> bool:
     return True
 
 
+def slabs[T](
+    face_edges: Sequence[tuple[Point, Point, T]], xs: Sequence[float]
+) -> Iterator[tuple[float, float, list[T]]]:
+    """For each pair of consecutive ``xs`` wider than a sliver, the items of the edges, each ``a.x < b.x``, that span
+    it, by one sweep."""
+    gaps = [
+        (left, right) for left, right in zip(xs, xs[1:], strict=False) if right - left > MIN_SEGMENT_MM / 100
+    ]
+    spans = [(a.x, b.x, item) for a, b, item in face_edges]
+    mids = ((left + right) / 2 for left, right in gaps)
+    for (left, right), (_, active) in zip(gaps, sweep(spans, mids), strict=True):
+        yield left, right, active
+
+
+def iter_trapezoids(face: Face) -> Iterator[tuple[Point, ...]]:
+    """``trapezoids`` one at a time, so a caller can stop at its budget."""
+    face_edges = [(a, b) if a.x <= b.x else (b, a) for a, b in _edges(face)]
+    spanning = [(a, b, (a, b)) for a, b in face_edges if b.x - a.x > ZERO]
+    xs = sorted({p.x for loop in face for p in loop})
+    for left, right, active in slabs(spanning, xs):
+        mid = (left + right) / 2
+        rails = sorted(
+            (_y_at(a, b, mid), _y_at(a, b, left), _y_at(a, b, right)) for a, b in active if a.x < mid < b.x
+        )
+        for low, high in zip(rails[0::2], rails[1::2], strict=False):
+            yield _slab(left, right, low, high)
+
+
 def trapezoids(face: Face) -> list[tuple[Point, ...]]:
     """The face cut into trapezoids by vertical lines through its vertices: 3 or 4 points each, in the order of the
     slabs and of their lower edges."""
-    face_edges = [(a, b) if a.x <= b.x else (b, a) for a, b in _edges(face)]
-    face_edges = [(a, b) for a, b in face_edges if b.x - a.x > ZERO]
-    xs = sorted({p.x for loop in face for p in loop})
-    out: list[tuple[Point, ...]] = []
-    for left, right in zip(xs, xs[1:], strict=False):
-        if right - left <= MIN_SEGMENT_MM / 100:
-            continue
-        mid = (left + right) / 2
-        rails = sorted(
-            (_y_at(a, b, mid), _y_at(a, b, left), _y_at(a, b, right))
-            for a, b in face_edges
-            if a.x < mid < b.x
-        )
-        for low, high in zip(rails[0::2], rails[1::2], strict=False):
-            out.append(_slab(left, right, low, high))
-    return out
+    return list(iter_trapezoids(face))
 
 
 def _y_at(a: Point, b: Point, x: float) -> float:

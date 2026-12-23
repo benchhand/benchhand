@@ -13,17 +13,17 @@ a part sheet draws one part."""
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 
 import pytest
-from benchhand_kernel.drawing import hatch
+from benchhand_kernel.drawing import cover, hatch
 from benchhand_kernel.drawing.findings import NO_MATERIAL, PLANE_MARKED, SECTION_HATCH, DrawingRefused
 from benchhand_kernel.drawing.geometry import Box, Point, Segment
 from benchhand_kernel.drawing.hatch import Face
 from benchhand_kernel.drawing.hatchcheck import hatch_findings, no_material_findings
 from benchhand_kernel.drawing.plan import View, ViewPlan
 from benchhand_kernel.drawing.primitives import Line, Polygon, Tag, line
-from benchhand_kernel.drawing.sectioncheck import plane_marked_findings
+from benchhand_kernel.drawing.sectioncheck import mark_overlap_findings, plane_marked_findings
 from benchhand_kernel.drawing.sectionview import SectionView, fill_primitives, label, plane_marks
 
 OWNER = "cut"
@@ -166,7 +166,7 @@ def test_spacing_density_and_a_solid_fill_on_a_wide_part_are_each_refused() -> N
     strip: list[Face] = [(rectangle(0, 0, 40, 2),)]  # typical width 1.90 mm: solid
     assert messages(strip, [], solid(strip[0])) == []
     found = messages(strip, lined(strip, spacing=0.7))
-    assert any("gives 2.7 lines across its 1.90 mm typical width, under 3" in m for m in found)
+    assert any("gives 2.72 lines across its 1.90 mm typical width, under 3" in m for m in found)
     assert any("is lined at a typical width of 1.90 mm, which is solid" in m for m in found)
     narrow = messages(strip, lined(strip, spacing=0.5))
     assert any("under the 0.7 mm minimum" in m for m in narrow)
@@ -285,8 +285,29 @@ def test_marks_painted_on_another_view_and_a_missing_label_fail() -> None:
     section, parent = _section()
     elsewhere = _view(PARENT, Point(300.0, 150.0))
     found = plane_marked_findings(section, parent, plane_marks(elsewhere, section))
-    assert [f.code for f in found] == [PLANE_MARKED] * 4
-    assert "label" in found[-1].message
+    assert [f.code for f in found] == [PLANE_MARKED] * 5
+    assert "label" in found[3].message
+    assert "7 painted marks of it are not its cutting plane's" in found[4].message, (
+        "the marks painted elsewhere"
+    )
+
+
+def test_a_contradictory_arrowhead_beside_the_marks_fails() -> None:
+    """Every valid A-A mark is painted, and a third arrowhead at one end points back toward the removed half."""
+    section, parent = _section()
+    marks = plane_marks(parent, section)
+    arrow = next(m for m in marks if isinstance(m, Polygon))
+    tip, base = arrow.points[0], arrow.points[1:]
+    end = (base[0] + base[1]).scaled(0.5)
+    back = Polygon((end.scaled(2) - tip, *base), True, arrow.width, arrow.role, arrow.owner)
+    assert plane_marked_findings(section, parent, [*marks, label(section)]) == []
+    found = plane_marked_findings(section, parent, [*marks, back, label(section)])
+    assert [(f.code, f.message) for f in found] == [
+        (
+            PLANE_MARKED,
+            "section section_a: 1 painted marks of it are not its cutting plane's line, arrowheads, letters or label",
+        )
+    ]
 
 
 def test_a_lining_that_needs_more_lines_than_a_sheet_holds_is_over_budget() -> None:
@@ -303,3 +324,148 @@ def test_a_lining_that_needs_more_lines_than_a_sheet_holds_is_over_budget() -> N
     with pytest.raises(DrawingRefused) as raised:
         fill_primitives(section)
     assert [f.code for f in raised.value.findings] == ["drawing.over_budget"]
+
+
+def test_a_solid_fill_over_a_hole_that_leaves_a_strip_bare_fails() -> None:
+    """One rectangle over [0, 18] x [0, 2] has its centroid on material and the face's area, 36 mm\u00b2, but fills
+    the hole [4, 8] x [0.5, 1.5] and leaves [18, 20] bare."""
+    outer = tuple(Point(x, y) for x, y in ((0, 0), (20, 0), (20, 2), (0, 2)))
+    hole = tuple(Point(x, y) for x, y in ((4, 0.5), (4, 1.5), (8, 1.5), (8, 0.5)))
+    face: Face = (outer, hole)
+    assert hatch.face_area(face) == pytest.approx(36.0)
+    assert hatch.is_thin(hatch.typical_width([face]))
+    paint = Polygon(
+        tuple(Point(x, y) for x, y in ((0, 0), (18, 0), (18, 2), (0, 2))), True, 0.05, "hatch", OWNER
+    )
+    assert hatch.polygon_area(paint.points) == pytest.approx(36.0) and hatch.contains(
+        face, hatch.centroid(paint.points)
+    )
+    found = messages([face], [], [paint])
+    assert found == [
+        "section cut: the solid fill of face 0 covers 32.00 of its 36.00 mm², with 4.00 mm² off the face and "
+        "0.00 mm² painted twice"
+    ]
+    assert messages([face], [], solid(face)) == []
+
+
+def test_a_solid_fill_whose_edge_crosses_the_outline_mid_slab_fails() -> None:
+    """The fill's lower edge crosses the face's at x = 5, so it leaves a triangle bare on one side and paints one off
+    the face on the other; the face's area and the fill's agree, and so would the two at the slab's middle."""
+    face: Face = (tuple(Point(x, y) for x, y in ((0, 0), (10, 0), (10, 1.5), (0, 1.5))),)
+    tilted = Polygon(
+        tuple(Point(x, y) for x, y in ((0, -0.5), (10, 0.5), (10, 1.5), (0, 1.5))), True, 0.05, "hatch", OWNER
+    )
+    measured = cover.cover(face, [tilted.points])
+    assert measured is not None
+    assert (measured.bare, measured.outside, measured.twice) == pytest.approx((1.25, 1.25, 0.0))
+    assert any("1.25 mm² off the face" in m for m in messages([face], [], [tilted]))
+
+
+def test_a_solid_fill_painted_twice_over_part_of_a_face_fails() -> None:
+    face: Face = (rectangle(0, 0, 40, 1.5),)
+    twice = [*solid(face), Polygon(rectangle(0, 0, 10, 1.5), True, 0.05, "hatch", OWNER)]
+    assert any("15.00 mm² painted twice" in m for m in messages([face], [], twice))
+
+
+@pytest.mark.parametrize(
+    ("spacing", "message"),
+    [
+        (0.69, "section cut spaces its lines 0.69 mm, under the 0.7 mm minimum"),
+        (0.71, "section cut gives 2.96 lines across its 2.10 mm typical width, under 3"),
+    ],
+)
+def test_a_lined_part_below_the_least_spacing_or_density_fails(spacing: float, message: str) -> None:
+    """A 3 x 7 mm face is 2.1 mm wide, so it is lined, at 0.7 mm; a complete lattice at 0.69 mm is too close and one at
+    0.71 mm gives under 3 lines across it, though both are within the spacing's proportional tolerance."""
+    face: Face = (rectangle(0, 0, 7, 3),)
+    width = hatch.typical_width([face])
+    assert width == pytest.approx(2.1) and not hatch.is_thin(width)
+    assert messages([face], lined([face])) == []
+    lines = lined([face], spacing=spacing)
+    assert len(lines) > 5
+    assert messages([face], lines) == [message]
+
+
+def test_the_cutting_plane_line_is_clipped_to_its_parent_and_clears_the_view_beside_it() -> None:
+    """A tilted plane's trace on the right view, beside the front one: projecting the parent's corners onto the trace
+    ran its chain line back across both of the front view's outlines."""
+    front_plan = ViewPlan("front", (0.0, -1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), "principal")
+    right_plan = ViewPlan("right", (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 1.0, 0.0), "right")
+    front = _outline(front_plan, Point(0.0, 0.0), Box(-20, -100, 20, 100))
+    right = _outline(right_plan, Point(152.0, 0.0), Box(52, -100, 252, 100))
+    normal = (0.0, 0.5, math.sqrt(3) / 2)
+    section = SectionView(
+        "section_a",
+        "A",
+        "right",
+        (0.0, -95.0, -90.0),
+        normal,
+        _view(SECTION_PLAN, Point(400, 0)),
+        ((rectangle(0, 0, 10, 10),),),
+    )
+    marks = plane_marks(right, section)
+    clear = front.box.grown(2.0)
+    for mark in marks:
+        assert not mark.box.overlaps(clear), mark
+    assert mark_overlap_findings(section, [front, right], marks) == []
+    across = line(Point(-30.0, 0.0), Point(60.0, 0.0), 0.25, Tag("section", "section_a"))
+    found = mark_overlap_findings(section, [front, right], [*marks, across])
+    assert [(f.code, f.message) for f in found] == [
+        (
+            "overlap.geometry",
+            "the cutting-plane marks of section section_a lie over the geometry of view front",
+        )
+    ]
+
+
+def _outline(plan: ViewPlan, origin: Point, box: Box) -> View:
+    corners = (Point(box.x0, box.y0), Point(box.x1, box.y0), Point(box.x1, box.y1), Point(box.x0, box.y1))
+    edges = tuple(Segment(a, b) for a, b in zip(corners, (*corners[1:], corners[0]), strict=True))
+    return View(plan, 1.0, origin, edges, (), (), "<svg/>", box)
+
+
+def _counting(monkeypatch: pytest.MonkeyPatch, name: str) -> list[int]:
+    """Count the pieces ``hatch.<name>`` yields."""
+    made = [0]
+    original = getattr(hatch, name)
+
+    def counted(*args: object) -> Iterator[object]:
+        for piece in original(*args):
+            made[0] += 1
+            yield piece
+
+    monkeypatch.setattr(hatch, name, counted)
+    return made
+
+
+def _comb(teeth: int, thick: float) -> Face:
+    """A comb's outline: a spine 2 mm high and ``teeth`` teeth 30 mm long, each ``thick`` wide with a gap as wide."""
+    points = [Point(0.0, 0.0)]
+    for k in range(teeth):
+        x = 2 * k * thick
+        points += [Point(x, -30.0), Point(x + thick, -30.0), Point(x + thick, 0.0), Point(x + 2 * thick, 0.0)]
+    points += [Point(2 * teeth * thick, 2.0), Point(0.0, 2.0)]
+    return (tuple(points),)
+
+
+@pytest.mark.parametrize(("thick", "name"), [(12.0, "iter_hatch_lines"), (0.6, "iter_trapezoids")])
+def test_a_fill_past_its_budget_stops_as_soon_as_it_passes_it(
+    monkeypatch: pytest.MonkeyPatch, thick: float, name: str
+) -> None:
+    """A 400-tooth comb's lining and its solid fill each have far more pieces than the 50 items the sheet has left:
+    neither is made past them."""
+    made = _counting(monkeypatch, name)
+    section = SectionView(
+        "section_a",
+        "A",
+        "top",
+        (0.0, 0.0, 0.0),
+        (0.0, -1.0, 0.0),
+        _view(SECTION_PLAN, Point(0, 0)),
+        (_comb(400, thick),),
+    )
+    assert hatch.is_thin(hatch.typical_width(section.faces)) == (name == "iter_trapezoids")
+    with pytest.raises(DrawingRefused) as raised:
+        fill_primitives(section, budget=50)
+    assert [f.code for f in raised.value.findings] == ["drawing.over_budget"]
+    assert made[0] == 51

@@ -7,8 +7,8 @@ checks and Reconciliation; ported from ``research/drawing-layer/drawing_layer/ch
 primitives, never the layout's intentions: a placed record says only which annotation is expected and where its
 features are, and the painted list decides whether it is there and attached.
 
-- **The overlap lint**: text and frames over each other, over view geometry or crossed by an annotation line;
-  a dimension line across a view; anything outside the frame or on the title block; views closer than 5 mm.
+- **The overlap lint**: text and frames over each other, over view geometry, crossed by an annotation line or under
+  a section's filled arrowhead or solid fill; a dimension line across a view; anything outside the frame or on the title block; views closer than 5 mm.
 - **The extension lines**: a 1 mm gap, a 2 mm overshoot, square, across the painted dimension line, off the outline.
 - **The frame attachment**: a frame on a feature of size beneath that feature's size dimension and on its shoulder,
   with no leader of its own; a frame on a surface on its own leader to the surface's edge.
@@ -94,8 +94,13 @@ def _area_findings(sheet: Sheet) -> list[Finding]:
 def lint_overlaps(sheet: Sheet) -> list[Finding]:
     """Text and frames over each other, over view geometry or over any annotation line; dimension lines across the
     geometry; anything outside the frame or on the title block; views on one another."""
-    crossing = lint.lines(sheet.annotations)
-    findings = lint.box_findings(lint.solids(sheet.annotations), lint.strokes(sheet.drawn_views), crossing)
+    crossing, solids, fills = (
+        lint.lines(sheet.annotations),
+        lint.solids(sheet.annotations),
+        lint.fills(sheet.annotations),
+    )
+    findings = lint.box_findings(solids, lint.strokes(sheet.drawn_views), crossing)
+    findings += [f for solid in solids for f in lint.filled_findings(solid, fills)]
     geometry = [s for view in sheet.drawn_views for s in (*view.visible, *view.hidden)]
     return findings + lint.dimension_line_findings(crossing, geometry) + _area_findings(sheet)
 

@@ -8,21 +8,25 @@ views [O24]; ADR-0029 decision 2 as amended).
 The view itself is drawn by ``section`` (build123d). Here are its cut faces in sheet millimetres and the primitives
 painted for it:
 
-- on the **parent view**, the cutting-plane line: a thin chain line with a wide stroke at each end, running past the
-  part's outline on both sides, an arrowhead at each end pointing the way the section is seen, and the section's
-  letter beyond each arrowhead (ISO 128-40);
+- on the **parent view**, the cutting-plane line: a thin chain line with a wide stroke at each end, the plane's trace
+  across the parent view's outline, clipped to the box round it and running past it by 8 mm on both sides, an
+  arrowhead at each end pointing the way the section is seen, and the section's letter beyond each arrowhead
+  (ISO 128-40);
 - on the **section view**, each cut face's lining or solid fill (``hatch``), and the label "A-A" beneath it.
 
-The marks and the fills are functions of the final positions of the views, so they are drawn again after the sheet
-is centred; the checks hold the painted list to the same functions."""
+The marks and the fills are functions of the final positions of the views. The marks are drawn before the sheet is
+centred, for the placer and the sheet's extent, and again after it; the fills, which lie on the section view, only
+after it, each piece counted against the sheet's items as it is made, so a fill past the budget stops there. The checks
+hold the painted list to the same functions."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from benchhand_kernel.drawing import hatch
-from benchhand_kernel.drawing.findings import OVER_BUDGET, refused
+from benchhand_kernel.drawing.findings import OVER_BUDGET, DrawingRefused, refused
 from benchhand_kernel.drawing.geometry import Box, Point
 from benchhand_kernel.drawing.hatch import Face
 from benchhand_kernel.drawing.plan import View
@@ -72,12 +76,26 @@ def _plane_axes(parent: View, normal: Vector) -> tuple[Point, Point]:
     return Point(-u.y, u.x), Point(-u.x, -u.y)
 
 
+def _clip(here: Point, along: Point, box: Box) -> tuple[float, float]:
+    """Where the line through ``here`` along the unit ``along`` enters and leaves the box, as distances along it
+    (Liang-Barsky); both 0 when it misses the box."""
+    low, high = -math.inf, math.inf
+    for start, step, lo, hi in ((here.x, along.x, box.x0, box.x1), (here.y, along.y, box.y0, box.y1)):
+        if abs(step) < 1e-12:
+            if not lo <= start <= hi:
+                return 0.0, 0.0
+            continue
+        first, second = sorted(((lo - start) / step, (hi - start) / step))
+        low, high = max(low, first), min(high, second)
+    return (low, high) if low <= high else (0.0, 0.0)
+
+
 def _line_ends(parent: View, origin: Vector, along: Point) -> tuple[Point, Point]:
-    """The cutting-plane line's ends: the plane's trace on the parent view, past the part's outline on both sides."""
-    here, box = parent.to_sheet(origin), parent.box
-    corners = [Point(box.x0, box.y0), Point(box.x1, box.y0), Point(box.x0, box.y1), Point(box.x1, box.y1)]
-    reach = [(c.x - here.x) * along.x + (c.y - here.y) * along.y for c in corners]
-    return here + along.scaled(min(reach) - OVERSHOOT_MM), here + along.scaled(max(reach) + OVERSHOOT_MM)
+    """The cutting-plane line's ends: the plane's trace across the parent view's outline, clipped to the box round it,
+    and past it by the overshoot on both sides."""
+    here = parent.to_sheet(origin)
+    enter, leave = _clip(here, along, parent.box)
+    return here + along.scaled(enter - OVERSHOOT_MM), here + along.scaled(leave + OVERSHOOT_MM)
 
 
 def _arrow(end: Point, across: Point, seen: Point, owner: str) -> Polygon:
@@ -112,30 +130,36 @@ def plane_marks(parent: View, section: SectionView) -> list[Primitive]:
     return marks
 
 
-def fill_primitives(section: SectionView) -> list[Primitive]:
-    """The lining of the cut faces, or their solid fill when the part is thin, one lining for every face."""
+def _over_budget(section: SectionView, budget: int) -> DrawingRefused:
+    message = f"section {section.id}: its lining or solid fill needs more than the {budget} items the sheet has left"
+    return refused(OVER_BUDGET, message)
+
+
+def _fill_pieces(section: SectionView) -> Iterator[Primitive]:
     tag = Tag("hatch", section.id)
     faces = section.faces
     width = hatch.typical_width(faces)
     if hatch.is_thin(width):
-        return [
-            Polygon(points, True, SOLID_STROKE_MM, "hatch", section.id)
-            for face in faces
-            for points in hatch.trapezoids(face)
-        ]
+        for face in faces:
+            for points in hatch.iter_trapezoids(face):
+                yield Polygon(points, True, SOLID_STROKE_MM, "hatch", section.id)
+        return
     angle, spacing = hatch.lining_angle_deg(faces), hatch.spacing_for(width)
     anchor = section.view.origin
-    stripes = sum(hatch.stripe_count(face, angle, spacing, anchor) for face in faces)
-    if stripes > MAX_ITEMS:
-        message = (
-            f"section {section.id}: its lining needs up to {stripes} lines; a sheet holds {MAX_ITEMS} items"
-        )
-        raise refused(OVER_BUDGET, message)
-    return [
-        line(piece.a, piece.b, NARROW_MM, tag)
-        for face in faces
-        for piece in hatch.hatch_lines(face, angle, spacing, anchor)
-    ]
+    for face in faces:
+        for piece in hatch.iter_hatch_lines(face, angle, spacing, anchor):
+            yield line(piece.a, piece.b, NARROW_MM, tag)
+
+
+def fill_primitives(section: SectionView, budget: int = MAX_ITEMS) -> list[Primitive]:
+    """The lining of the cut faces, or their solid fill when the part is thin, one lining for every face.
+    ``drawing.over_budget`` as soon as it needs more than ``budget`` items, before the rest is made."""
+    out: list[Primitive] = []
+    for piece in _fill_pieces(section):
+        if len(out) >= budget:
+            raise _over_budget(section, budget)
+        out.append(piece)
+    return out
 
 
 def label(section: SectionView) -> Primitive:
@@ -146,20 +170,28 @@ def label(section: SectionView) -> Primitive:
     return text_at(section.label, LABEL_MM, at, Tag("section", section.id))
 
 
-def section_primitives(sections: Sequence[SectionView], views: dict[str, View]) -> list[Primitive]:
-    """Everything painted for the sections, in view order: the marks on each parent view, each section's fill and
-    its label."""
+def section_marks(sections: Sequence[SectionView], views: dict[str, View]) -> list[Primitive]:
+    """The marks painted for the sections, in view order: the marks on each parent view and each section's label."""
     out: list[Primitive] = []
     for section in sections:
         out += plane_marks(views[section.parent], section)
-        out += fill_primitives(section)
         out.append(label(section))
     return out
 
 
+def section_fills(sections: Sequence[SectionView], budget: int = MAX_ITEMS) -> list[Primitive]:
+    """Each section's fill, in view order, all of them within one ``budget`` of painted items."""
+    out: list[Primitive] = []
+    for section in sections:
+        out += fill_primitives(section, budget - len(out))
+    return out
+
+
 def extent(sections: Sequence[SectionView], primitives: Sequence[Primitive]) -> Box | None:
-    """The box round the section views and their painted primitives; None for no sections."""
+    """The box round the section views, their cut faces, which their fills lie on, and the painted primitives; None
+    for none of them."""
     boxes = [s.view.box for s in sections] + [p.box for p in primitives]
+    boxes += [Box.around([p for loop in face for p in loop]) for s in sections for face in s.faces]
     if not boxes:
         return None
     return Box(
