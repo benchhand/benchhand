@@ -126,6 +126,7 @@ import "./record/staged-build.tsp";
 import "./record/trial.tsp";
 import "./record/verification-row.tsp";
 import "./record/write-decision.tsp";
+import "./report/report.tsp";
 import "./rules/compile.tsp";
 import "./sdk/describe.tsp";
 import "./selection/assess.tsp";

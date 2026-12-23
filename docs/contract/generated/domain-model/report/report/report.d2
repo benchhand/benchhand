@@ -1,0 +1,65 @@
+...@../../classes
+direction: right
+
+"aggregate__report_report": {
+  class: aggregate
+  label: "report"
+  "report_report": {
+    class: document
+    label: "report  «document»"
+    shape: sql_table
+    "format": "const benchhand.report/1" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+    "identity": "ReportIdentity" { constraint: "req" }
+    "safety": "const safety not assessed" { constraint: "req" }
+    "bom": "ReportBomRow[0..5000]" { constraint: "req" }
+    "furnished": "ReportFurnishedPart[0..5000]" { constraint: "req" }
+    "analyses": "analysis[0..5000]" { constraint: "req" }
+  }
+  "report_report__ReportIdentity": {
+    class: owned
+    label: "ReportIdentity  «type»"
+    shape: sql_table
+    "title": "string"
+    "maker": "string"
+    "contact": "string"
+    "licensor": "string"
+  }
+  "report_report__ReportBomRow": {
+    class: owned
+    label: "ReportBomRow  «type»"
+    shape: sql_table
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "revision": "string" { constraint: "req" }
+    "title": "string" { constraint: "req" }
+    "quantity": "integer" { constraint: "req" }
+    "supply": "ReportSupply = make|buy" { constraint: "req" }
+    "order_identity": "string"
+    "sourcing": "ReportSourcing = made|orderable|to drawing|not orderable" { constraint: "req" }
+  }
+  "report_report__ReportFurnishedPart": {
+    class: owned
+    label: "ReportFurnishedPart  «type»"
+    shape: sql_table
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "title": "string" { constraint: "req" }
+    "description": "string"
+    "ranges": "PartFurnishedRange[0..64]" { constraint: "req" }
+  }
+}
+"stub__project_part__PartFurnishedRange": {
+  class: stub
+  label: "PartFurnishedRange\n(project/part)"
+  link: "../../project/part/part.svg"
+}
+"stub__solver_analysis": {
+  class: stub
+  label: "analysis\n(solver/analysis)"
+  link: "../../solver/analysis/analysis.svg"
+}
+
+"aggregate__report_report"."report_report"."identity" -> "aggregate__report_report"."report_report__ReportIdentity": "identity [1]" { class: composition }
+"aggregate__report_report"."report_report"."bom" -> "aggregate__report_report"."report_report__ReportBomRow": "bom [0..5000]" { class: composition }
+"aggregate__report_report"."report_report__ReportFurnishedPart"."ranges" -> "stub__project_part__PartFurnishedRange": "ranges [0..64]" { class: association }
+"aggregate__report_report"."report_report"."furnished" -> "aggregate__report_report"."report_report__ReportFurnishedPart": "furnished [0..5000]" { class: composition }
+"aggregate__report_report"."report_report"."analyses" -> "stub__solver_analysis": "analyses [0..5000]" { class: association }

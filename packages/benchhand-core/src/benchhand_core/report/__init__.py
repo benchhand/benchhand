@@ -1,0 +1,129 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The report of a build in its build tree (design-v8.7 §10 Reports and PDF, §14 M4.1).
+
+``write_report`` puts four files under ``report/``: ``report.json``, the contract's bytes; ``index.html``, one static
+page that embeds those bytes and renders them with plain JavaScript; ``report.pdf``, which Typst sets from the same
+bytes; and ``bom.csv``, the BOM roll-up's rows [C-30]. The PDF is set with Typst's embedded fonts only, system fonts
+off, no creation date, and any compiler warning refused, so two renders of one report give the same bytes. The
+template imports no package and reads no file, so the render needs no network. Every file is rendered before
+anything is written."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+from importlib.resources import files
+from pathlib import Path
+
+import typst
+from benchhand_contracts.models.report.report_schema import BuildReport
+
+from benchhand_core.report.build import ReportRefusedError, build_report
+from benchhand_core.storage.atomic import write_atomic
+
+__all__ = [
+    "BOM_COLUMNS",
+    "BOM_PATH",
+    "INDEX_PATH",
+    "JSON_PATH",
+    "PDF_PATH",
+    "RenderedReport",
+    "ReportRefusedError",
+    "build_report",
+    "render_report",
+    "report_compiler",
+    "write_report",
+]
+
+JSON_PATH = "report/report.json"
+INDEX_PATH = "report/index.html"
+PDF_PATH = "report/report.pdf"
+BOM_PATH = "report/bom.csv"
+BOM_COLUMNS = ("pn", "revision", "quantity", "supply", "order_identity", "sourcing")
+_REPORT_SLOT = "@@REPORT@@"
+_TEMPLATE = "report.typ"
+
+RenderedReport = dict[str, bytes]
+
+
+def _asset(name: str) -> str:
+    return files(__name__).joinpath(name).read_text(encoding="utf-8")
+
+
+def _json(report: BuildReport) -> str:
+    document = report.model_dump(mode="json", by_alias=True, exclude_none=True)
+    return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+
+
+def _page(text: str) -> bytes:
+    """The HTML page with ``text`` in its data script. ``<`` is escaped, so no string in the report can end the
+    script element; JSON reads the escape back as the same character."""
+    head, _, tail = _asset("page.html").partition(_REPORT_SLOT)
+    return (head + text.replace("<", "\\u003c") + tail).encode("utf-8")
+
+
+def report_compiler(report: BuildReport) -> typst.Compiler:
+    """The Typst compiler of ``report/report.pdf`` for ``report``: the template, rooted at its own folder, with
+    ``report.json``'s text as its one input and Typst's embedded fonts only."""
+    template = files(__name__).joinpath(_TEMPLATE)
+    return typst.Compiler(
+        input=template.read_bytes(),
+        root=Path(str(template)).parent,
+        ignore_system_fonts=True,
+        sys_inputs={"report": _json(report)},
+    )
+
+
+def _pdf(report: BuildReport) -> bytes:
+    try:
+        output, warnings = report_compiler(report).compile_with_warnings()
+    except typst.TypstError as error:
+        raise ReportRefusedError(f"Typst refused the report: {error.message}") from error
+    if warnings:
+        raise ReportRefusedError(f"Typst warned while setting the report: {warnings[0].message}")
+    if not isinstance(output, bytes):
+        raise ReportRefusedError("Typst gave no single PDF for the report")
+    return output
+
+
+def _bom(report: BuildReport) -> bytes:
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(BOM_COLUMNS)
+    for row in report.bom:
+        writer.writerow(
+            (
+                row.pn,
+                row.revision,
+                row.quantity,
+                row.supply.value,
+                row.order_identity or "",
+                row.sourcing.value,
+            )
+        )
+    return out.getvalue().encode("utf-8")
+
+
+def render_report(report: BuildReport) -> RenderedReport:
+    """The bytes of each report file by its path in the build tree. ``ReportRefusedError`` when Typst refuses or
+    warns."""
+    text = _json(report)
+    return {
+        JSON_PATH: text.encode("utf-8"),
+        INDEX_PATH: _page(text),
+        PDF_PATH: _pdf(report),
+        BOM_PATH: _bom(report),
+    }
+
+
+def write_report(build_root: Path, report: BuildReport) -> None:
+    """Render ``report`` and write its four files under ``build_root``. Nothing is written when a render fails; each
+    file goes to a temporary name and is renamed over its target."""
+    rendered = render_report(report)
+    (build_root / "report").mkdir(parents=True, exist_ok=True)
+    for path, data in rendered.items():
+        write_atomic(build_root / path, data)

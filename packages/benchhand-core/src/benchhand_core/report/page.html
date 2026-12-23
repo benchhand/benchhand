@@ -1,0 +1,103 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build report</title>
+<style>
+body { margin: 2rem auto; max-width: 64rem; padding: 0 1rem; font: 14px/1.45 system-ui, sans-serif; color: #1c2228; }
+table { border-collapse: collapse; margin: .5rem 0 1rem; }
+th, td { border: 1px solid #c9d1d9; padding: .25rem .5rem; text-align: left; vertical-align: top; }
+th { background: #f3f5f7; }
+caption { caption-side: bottom; text-align: left; font-style: italic; padding-top: .25rem; }
+</style>
+</head>
+<body>
+<main id="report"><p>This report needs JavaScript to show its data.</p></main>
+<script id="report-data" type="application/json">@@REPORT@@</script>
+<script>
+"use strict";
+const report = JSON.parse(document.getElementById("report-data").textContent);
+const main = document.getElementById("report");
+
+function el(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = String(text);
+  return node;
+}
+
+function add(tag, text) {
+  return main.appendChild(el(tag, text));
+}
+
+function table(head, rows, caption) {
+  const node = el("table");
+  if (caption !== undefined) node.appendChild(el("caption", caption));
+  const header = node.appendChild(el("thead")).appendChild(el("tr"));
+  for (const name of head) header.appendChild(el("th", name));
+  const body = node.appendChild(el("tbody"));
+  for (const row of rows) {
+    const line = body.appendChild(el("tr"));
+    for (const cell of row) line.appendChild(el("td", cell === undefined ? "" : cell));
+  }
+  return main.appendChild(node);
+}
+
+function known(key) {
+  return report.identity[key] === undefined ? "unknown" : report.identity[key];
+}
+
+function furnishedRows() {
+  const rows = [];
+  for (const part of report.furnished) {
+    if (part.ranges.length === 0) rows.push([part.pn, part.title, "no ranges stated", "", "", "", ""]);
+    for (const r of part.ranges) rows.push([part.pn, part.title, r.dimension, r.min, r.max, r.unit, r.basis]);
+  }
+  return rows;
+}
+
+function analysis(a) {
+  add("h3", a.part + " " + a.load_case);
+  add("p", "Status: " + a.status + (a.code === undefined ? "" : " " + a.code));
+  if (a.displacement_mm !== undefined) add("p", "Displacement: " + a.displacement_mm + " mm (" + a.label + ")");
+  if (a.safety_factor !== undefined) add("p", "Safety factor: " + a.safety_factor + " (" + a.label + ")");
+  table(
+    ["Level", "Size (mm)", "Nodes", "Max displacement (mm)", "Max von Mises (MPa)"],
+    a.levels.map((l) => [l.level, l.size_mm, l.nodes, l.max_displacement_mm, l.max_von_mises_mpa]),
+    "Values per mesh level: " + a.label,
+  );
+}
+
+main.replaceChildren();
+document.title = "Build report " + report.version;
+add("h1", "Build report");
+table(["Field", "Value"], [
+  ["Product", known("title")],
+  ["Version", report.version],
+  ["Maker", known("maker")],
+  ["Contact", known("contact")],
+  ["Licensor", known("licensor")],
+]);
+add("h2", "Safety");
+add("p", "benchhand v1 records no hazards, and no release waits on a safety assessment, so this report reads: " + report.safety + ".");
+add("h2", "Bill of materials");
+table(
+  ["PN", "Rev", "Title", "Qty", "Supply", "Order identity", "Sourcing"],
+  report.bom.map((r) => [r.pn, r.revision, r.title, r.quantity, r.supply, r.order_identity, r.sourcing]),
+);
+add("h2", "Customer-furnished equipment (not supplied)");
+add("p", "These parts are the customer's. Their ranges are authored and unchecked: every result is as modelled, and no check runs at either end of a range.");
+if (report.furnished.length === 0) add("p", "None.");
+else table(["PN", "Title", "Dimension", "Min", "Max", "Unit", "Basis"], furnishedRows());
+add("h2", "Static analysis");
+if (report.analyses.length === 0) add("p", "Not assessed: the build ran no static analysis.");
+for (const a of report.analyses) analysis(a);
+</script>
+</body>
+</html>

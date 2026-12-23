@@ -244,6 +244,12 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`record/verification-row`](record/verification-row.md) |
 | [`record/write-decision`](record/write-decision.md) |
 
+### `report`
+
+| Contract |
+|---|
+| [`report/report`](report/report.md) |
+
 ### `rules`
 
 | Contract |
