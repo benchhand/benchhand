@@ -9,7 +9,8 @@ Assembly operations; ADR-0021; M4.8, bead bhn-hdcaj.8). A project runs it by lis
 Each step is read by the one step normalizer, ``record/rules/steps/normalize.py``'s ``normalize_step``, with the
 per-kind rules that ``contracts/project/assembly.tsp``'s ``ProjectOperation`` states (``step_fields.read``): the fields
 each kind requires, the few a bench step may carry, those a place step must not (its joint facts and ``closes``),
-those only some kinds carry, and the shapes of the facts, vectors, paths, acceptance, cure and ``retained_by``. A
+those only some kinds carry, the shapes of the facts, vectors, paths, acceptance, cure and ``retained_by``, and
+``instructions``, a list of non-blank strings on any kind, which only the build guide reads. A
 step that breaks one is ``fail`` with ``operation.fields``, its message naming the field; every step is read, so a
 bad one hides no other. The sequence is the steps of ``assembly.toml`` and then of each ``assembly/<sub>.toml`` in
 name order, the order the loader reads the files.
@@ -147,13 +148,29 @@ def _steps(assembly: Loaded[Any], found: list[Issue]) -> Iterator[_Step]:
 def _step(path: str, index: int, sequence: int, entry: Any, found: list[Issue]) -> _Step:
     ident = entry.get("id") if isinstance(entry, Mapping) else None
     ident = ident if isinstance(ident, str) and ident else None
+    where = ident or f"{OPERATIONS}/{index}"
     try:
-        operation = normalize_step(entry, sequence, ident or f"{OPERATIONS}/{index}", RULES)
+        operation = normalize_step(entry, sequence, where, RULES)
+        _instructions(entry, where)
     except OperationsError as problem:
         at = pointer(OPERATIONS, index)
         found.append(issue(FAIL, "operation.fields", path, str(problem), pointer=at, subject=ident))
         return _Step(path, index, ident, None)
     return _Step(path, index, ident, operation)
+
+
+def _instructions(entry: Mapping[str, Any], where: str) -> None:
+    """A step's ``instructions``, which no check reads but the build guide prints: a list of at least one string
+    with a character that isn't whitespace. OperationsError for anything else, a number in the list among them."""
+    if "instructions" not in entry:
+        return
+    lines = entry["instructions"]
+    if (
+        not isinstance(lines, list)
+        or not lines
+        or not all(isinstance(line, str) and line.strip() for line in lines)
+    ):
+        raise OperationsError(f"{where}/instructions must be a list of non-blank strings")
 
 
 def _facts(project: LoadedProject, merged: Mapping[str, Any]) -> _Project:

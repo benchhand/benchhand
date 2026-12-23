@@ -568,7 +568,7 @@ ROWS: list[tuple[str, Edit, str, list[dict[str, Any]]]] = [
         "operation",
         append("assembly.toml", '\n[[operation]]\nid = "place-clip"\nkind = "place"\npart = "LMP-0011"\n'),
         "1.2.4",
-        [patch("semver.operation_changed", "operation")],
+        [patch("semver.operation_changed", "place-clip")],
     ),
     # v8.7: [flow] stage or flow.toml changed: patch
     (
