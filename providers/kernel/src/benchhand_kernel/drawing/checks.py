@@ -165,7 +165,7 @@ def check_title(sheet: Sheet) -> list[Finding]:
     painted = {p.owner: p for p in sheet.furniture if isinstance(p, Text) and p.role == "value"}
     values = {key: text.text for key, text in painted.items()}
     keys = [f.key for f in sheet.fields]
-    findings = [Finding(code, message) for code, message in check_title_block(values, keys, sheet.date)]
+    findings = check_title_block(values, keys, sheet.date)
     findings += _scale_findings(sheet, painted)
     for cell in sheet.cells:
         value = painted.get(cell.key)

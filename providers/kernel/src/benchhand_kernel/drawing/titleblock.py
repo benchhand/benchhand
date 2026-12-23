@@ -20,6 +20,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from benchhand_kernel.drawing.findings import Finding
+
 DRAFT, NOT_APPROVED = "DRAFT", "NOT APPROVED"
 CREATOR = "benchhand"
 DOCUMENT_TYPES = {
@@ -85,21 +87,21 @@ def _backed(date: str) -> dict[str, str]:
     }
 
 
-def _field_findings(key: str, value: str) -> list[tuple[str, str]]:
+def _field_findings(key: str, value: str) -> list[Finding]:
     if key == "legal_owner":
         return []
     if PLACEHOLDER.search(value):
-        return [("title.placeholder", f"{key} reads {value!r}, a placeholder")]
+        return [Finding("title.placeholder", f"{key} reads {value!r}, a placeholder")]
     if key not in {"document_status", "approval_person"} and APPROVAL_WORDS.search(value):
-        return [("title.unbacked", f"{key} reads {value!r}: a sheet in a build claims no approval")]
+        return [Finding("title.unbacked", f"{key} reads {value!r}: a sheet in a build claims no approval")]
     return []
 
 
-def check_title_block(values: dict[str, str], keys: list[str], date: str) -> list[tuple[str, str]]:
-    """The findings, as (code, message), of the painted values by key; ``keys`` is every field the sheet has."""
+def check_title_block(values: dict[str, str], keys: list[str], date: str) -> list[Finding]:
+    """The findings of the painted values by key; ``keys`` is every field the sheet has."""
     found = [f for key in keys for f in _field_findings(key, values.get(key, ""))]
     for key, value in _backed(date).items():
         if values.get(key, "") != value:
             message = f"{key} reads {values.get(key, '')!r}; a sheet in a build reads {value!r}"
-            found.append(("title.unbacked", message))
+            found.append(Finding("title.unbacked", message))
     return found
