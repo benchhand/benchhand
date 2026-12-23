@@ -26,18 +26,19 @@
 # and uploads to, checks and publishes that id only: it never looks the release up by its tag again, so another
 # release of the same tag can't take its place.
 #
-# A stable tag `vX.Y.Z` creates no release. validate fails on it: stable publication is tracked in the bead
-# bhn-bn3w.1, which ships it before 0.3.0 final. The `v[0-9]*` trigger stays so a pushed stable tag gets a
-# failed run that says so, instead of no run at all.
+# A stable tag `vX.Y.Z` is release.yml's: this workflow has no trigger for one, and validate fails on a stable tag
+# name given to a dispatch run. release.yml requires a passed push run of this workflow, on a candidate tag with the
+# stable tag's tree, before it publishes the stable release (release-provenance.yml).
 #
-# Nothing publishes to PyPI or GHCR yet (Phase 7). Those jobs will need `release` and run behind the same gate.
+# Nothing publishes to PyPI or GHCR from here: a candidate stays a GitHub prerelease. release.yml uploads a stable
+# release to PyPI once its GitHub release is published.
 #
 # A manual dispatch builds and checks a candidate version from any ref and publishes nothing.
 name: release-candidate
 
 on:
   push:
-    tags: ["rc/v[0-9]*", "v[0-9]*"]
+    tags: ["rc/v[0-9]*"]
   workflow_dispatch:
     inputs:
       tag:
@@ -96,9 +97,9 @@ jobs:
           set -euo pipefail
           if [ "${EVENT}" = push ]; then tag="${PUSHED}"; publish=true; else tag="${GIVEN}"; publish=false; fi
           parsed="$(python3 -m release_gate tag "${tag}")"
-          # Stable publication isn't built yet, so a stable tag stops here and no later job runs for it.
+          # A stable tag is release.yml's, so a stable tag stops here and no later job runs for it.
           if grep -qx 'kind=stable' <<< "${parsed}"; then
-            echo "::error::${tag} is a stable tag, and this workflow builds release candidates only. Stable publication is tracked in bhn-bn3w.1; until it lands a stable tag creates no release."
+            echo "::error::${tag} is a stable tag, and this workflow builds release candidates only. release.yml publishes a stable tag."
             exit 1
           fi
           echo "${parsed}" | tee -a "${GITHUB_OUTPUT}"
@@ -175,7 +176,8 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: false
-      # The stamp changes this checkout only; no commit carries a release version.
+      # The stamp changes this checkout only; no commit carries a release version. release.yml's build job is this
+      # one, step for step: check-pypi refuses a package that has no benchhand PyPI project before any release.
       - name: Stamp ${{ needs.validate.outputs.version }} and build every wheel and sdist
         env:
           VERSION: ${{ needs.validate.outputs.version }}
@@ -186,6 +188,7 @@ jobs:
           uv build --all-packages --out-dir dist
           rm -f dist/.gitignore
           python3 -m release_gate check-dist dist "${VERSION}"
+          python3 -m release_gate check-pypi dist "${VERSION}"
       # The ci job has checked that the committed schemas are the generated ones (contracts-check), so they are
       # packed from this checkout of the same commit. The archive lays them out as the site serves them, under
       # contracts/; sorted names, a fixed time and no owner make the bytes the same on every run.
@@ -334,7 +337,7 @@ jobs:
           fi
           kind="$(python3 -m release_gate tag "${TAG}" | sed -n 's/^kind=//p')"
           if [ "${kind}" != rc ]; then
-            echo "::error::${TAG} is not a candidate tag; only rc/vX.Y.Z-rc.N creates a release (stable: bhn-bn3w.1)"
+            echo "::error::${TAG} is not a candidate tag; only rc/vX.Y.Z-rc.N creates a release here (stable: release.yml)"
             exit 1
           fi
           python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"

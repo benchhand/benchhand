@@ -209,7 +209,8 @@ The release workflows run on `main` and on tags, not on pull requests ([docs/rel
 - `release-please.yml` runs on each push to `main`. It keeps the release PR up to date: the next candidate's `CHANGELOG.md` entry and its version in `.release-please-manifest.json`. It acts with the release app's token, so CI runs on that PR. Merging the PR makes release-please tag `rc/vX.Y.Z-rc.N` and create an unpublished prerelease.
 - `release-candidate.yml` runs on that tag. It builds and checks the candidate, adopts release-please's unpublished release, attaches the assets and publishes it.
 - `pr-title.yml` fails a pull request whose title isn't a Conventional Commit, because release-please reads only those subjects. A hold goes on a label.
-- `release-docs.yml` and `release-provenance.yml` are for stable releases (`bhn-bn3w.1`).
+- `release.yml` runs on a stable tag `vX.Y.Z`. It builds the release as a candidate is built, checks that a passed candidate has its tree (`release-provenance.yml`), creates and publishes the GitHub release, then uploads the wheels and sdists to PyPI through trusted publishing.
+- `release-docs.yml` deploys the site from a published stable release.
 
 ## Merge queue
 

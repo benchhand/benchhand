@@ -288,6 +288,47 @@ def check_dist(dist: Path, version: str, packages: set[str]) -> list[str]:
     return problems
 
 
+PYPI_PROJECTS = frozenset(
+    {
+        "benchhand",
+        "benchhand-celcheck",
+        "benchhand-contracts",
+        "benchhand-core",
+        "benchhand-flatmat",
+        "benchhand-freecad",
+        "benchhand-kernel",
+        "benchhand-provider",
+        "benchhand-sdk",
+    }
+)
+"""The PyPI projects the owner reserved, each with the pending trusted publisher of release.yml's `pypi` job. An
+upload of any other name fails at PyPI after the files before it went up, so release.yml refuses it first."""
+
+
+def _pypi_problems(path: Path, version: str) -> list[str]:
+    if path.suffix != ".whl" and not path.name.endswith(".tar.gz"):
+        return [f"{path.name}: neither a wheel nor an sdist"]
+    try:
+        name, found, _ = (wheel_metadata if path.suffix == ".whl" else sdist_metadata)(path)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, tarfile.TarError) as err:
+        return [f"{path.name}: unreadable ({err})"]
+    problems = [] if found == version else [f"{path.name}: version {found}, not {version}"]
+    if _normalise(name) not in PYPI_PROJECTS:
+        problems.append(
+            f"{path.name}: {name} is not a PyPI project of benchhand ({', '.join(sorted(PYPI_PROJECTS))})"
+        )
+    return problems
+
+
+def check_pypi(dist: Path, version: str) -> list[str]:
+    """What keeps `dist` from going to PyPI: every file must be a wheel or an sdist at `version` of a project in
+    PYPI_PROJECTS, and there must be at least one. An empty list means the upload may start."""
+    files = sorted(path for path in dist.iterdir() if path.name != ".gitignore")
+    if not files:
+        return [f"{dist}: no wheel or sdist to upload"]
+    return [problem for path in files for problem in _pypi_problems(path, version)]
+
+
 def _wheels_by_name(dist: Path) -> dict[str, Path]:
     return {_normalise(path.name.split("-", 1)[0]): path for path in sorted(dist.glob("*.whl"))}
 

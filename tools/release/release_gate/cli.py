@@ -98,6 +98,17 @@ def _check_dist(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+def _check_pypi(args: argparse.Namespace) -> int:
+    problems = dist.check_pypi(args.dist, args.version)
+    for problem in problems:
+        print(f"release-gate: {problem}", file=sys.stderr)
+    if not problems:
+        print(
+            f"pypi: every file in {args.dist} is a wheel or sdist at {args.version} of a benchhand PyPI project"
+        )
+    return 1 if problems else 0
+
+
 def _check_stable(args: argparse.Namespace) -> int:
     try:
         candidate = provenance.check_stable(args.tag, args.repo, args.sha)
@@ -153,6 +164,11 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("version")
     check.add_argument("--root", type=Path, default=gate.REPO_ROOT)
     check.set_defaults(handler=_check_dist)
+
+    pypi = commands.add_parser("check-pypi", help="every built file belongs to a benchhand PyPI project")
+    pypi.add_argument("dist", type=Path)
+    pypi.add_argument("version")
+    pypi.set_defaults(handler=_check_pypi)
 
     stable = commands.add_parser("check-stable", help="a stable tag needs a passed candidate with its tree")
     stable.add_argument("tag")

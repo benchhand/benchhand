@@ -8,8 +8,8 @@
 #
 # The provenance rule of a stable tag (docs/release/candidates.md, "Stable releases"): `vX.Y.Z` passes only
 # when a candidate `rc/vX.Y.Z-rc.N` has the same tree and release-candidate.yml's push run for that candidate
-# tag, at that commit, finished with success. release-docs.yml calls it before it deploys the site. Stable
-# publication (bhn-bn3w.1) will call it again before it builds a stable release.
+# tag, at that commit, finished with success. release-docs.yml calls it before it deploys the site, and release.yml
+# before it publishes a stable release.
 name: release-provenance
 
 on:
