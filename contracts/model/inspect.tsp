@@ -75,7 +75,7 @@ const ModelMassPropsTool: Tool.Descriptor.ToolDescriptor = #{
 const ModelInterferenceTool: Tool.Descriptor.ToolDescriptor = #{
   name: "model.interference",
   title: "Interference between occurrences",
-  description: "Returns the overlap volume in mm³ of each pair of placed occurrences of a built version, the pairs named or every pair. Measures only: the interference verdict belongs to the checks. Writes nothing.",
+  description: "Returns the overlap volume in mm³ of each pair of placed occurrences of a built version, the pairs named or every pair, and each disjoint component of an overlap with its world bounds. Measures only: the interference verdict belongs to the checks. Writes nothing.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync-or-job",
@@ -175,10 +175,10 @@ model InterferenceInput {
   pairs?: OccurrencePair[];
 }
 
-/** Two placed occurrences, by their occurrence ids */
+/** Two placed occurrences, by their instance paths */
 model OccurrencePair {
-  a: Provider.Protocol.KernelSlug;
-  b: Provider.Protocol.KernelSlug;
+  a: Provider.Protocol.KernelInstancePath;
+  b: Provider.Protocol.KernelInstancePath;
 }
 
 /** The arguments of model.inspect: a version and the parts to inspect (absent inspects every part), or a STEP file in the project with its select (FR-035). Exactly one of version and step: step needs select, select needs step, and parts needs version */
@@ -243,17 +243,27 @@ model MassPropsPayload {
   }[];
 }
 
-/** model.interference's payload: per pair its overlap volume, in mm³ */
+/** model.interference's payload: per pair its overlap volume, in mm³, and the pair's components, each disjoint overlap with its volume and world bounds */
 model InterferencePayload {
   operation: "interference";
 
   @maxItems(10000)
   pairs: {
-    a: Provider.Protocol.KernelSlug;
-    b: Provider.Protocol.KernelSlug;
+    a: Provider.Protocol.KernelInstancePath;
+    b: Provider.Protocol.KernelInstancePath;
 
+    /** The volume of every component together */
     @minValue(0)
     overlap_mm3: float64;
+
+    /** One entry for each disjoint solid of the pair's common part, largest volume first, empty when the pair doesn't overlap. A bbox is the component's axis-aligned bounds in world coordinates, in mm */
+    @maxItems(256)
+    components: {
+      @minValue(0)
+      volume_mm3: float64;
+
+      bbox: InspectBounds;
+    }[];
   }[];
 }
 
@@ -376,7 +386,19 @@ model InspectBounds {
   InterferencePayload,
   #{
     operation: "interference",
-    pairs: #[#{ a: "arm", b: "base", overlap_mm3: 0.0 }],
+    pairs: #[
+      #{
+        a: "arm",
+        b: "base",
+        overlap_mm3: 3.75,
+        components: #[
+          #{
+            volume_mm3: 3.75,
+            bbox: #{ min: #[9.0, -1.0, 118.0], max: #[11.0, 1.0, 120.0] },
+          }
+        ],
+      }
+    ],
   }
 );
 @@example(

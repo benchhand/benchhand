@@ -763,9 +763,9 @@ model KernelMassPropsInput {
   }[];
 }
 
-/** One placed occurrence to check for interference: an ExportTreeLeaf whose occurrence is a KernelSlug, as the pairs of the request and of its result name it. Instance paths reach interference with overlap components (design-v8 §14, M3.3b) */
+/** One placed occurrence to check for interference: an ExportTreeLeaf, whose occurrence is an instance path, as the pairs of the request and of its result name it. A subassembly placed twice gives each of its occurrences its own path, so no two occurrences of a request share a name (design-v8 §2, instance paths) */
 model KernelInterferenceOccurrence {
-  occurrence: KernelSlug;
+  occurrence: KernelInstancePath;
   pn: KernelPartNumber;
 
   /** A 4×4 row-major matrix, in mm */
@@ -786,8 +786,8 @@ model KernelInterferenceInput {
   /** The pairs to check, by occurrence; absent checks every pair */
   @maxItems(10000)
   pairs?: {
-    a: KernelSlug;
-    b: KernelSlug;
+    a: KernelInstancePath;
+    b: KernelInstancePath;
   }[];
 }
 
@@ -954,11 +954,21 @@ model KernelInterferenceOutput {
     /** Each requested pair, or each overlapping pair when the request named none; at most 10,000 */
     @maxItems(10000)
     pairs: {
-      a: KernelSlug;
-      b: KernelSlug;
+      a: KernelInstancePath;
+      b: KernelInstancePath;
 
+      /** The volume of every component together */
       @minValue(0)
       overlap_mm3: float64;
+
+      /** The pair's overlap, one entry for each disjoint solid of the common part, largest volume first, empty when the pair doesn't overlap; at most 256. A bbox is the component's axis-aligned bounds in world coordinates, in mm (design-v8 §14, M3.3b) */
+      @maxItems(256)
+      components: {
+        @minValue(0)
+        volume_mm3: float64;
+
+        bbox: KernelBounds;
+      }[];
     }[];
   };
 }
@@ -2766,7 +2776,19 @@ union ErrorCodes {
     operation: "interference",
     kernel: #{ name: "build123d", version: "0.9.1" },
     values: #{
-      pairs: #[#{ a: "arm-lower", b: "arm-upper", overlap_mm3: 3.75 }],
+      pairs: #[
+        #{
+          a: "arm-lower",
+          b: "arm-upper",
+          overlap_mm3: 3.75,
+          components: #[
+            #{
+              volume_mm3: 3.75,
+              bbox: #{ min: #[9.0, -1.0, 118.0], max: #[11.0, 1.0, 120.0] },
+            }
+          ],
+        }
+      ],
     },
   }
 );

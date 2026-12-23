@@ -169,14 +169,14 @@ Example:
 
 ### `OccurrencePair`
 
-Two placed occurrences, by their occurrence ids
+Two placed occurrences, by their instance paths
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `a` | [`KernelSlug`](../provider/protocol.md#kernelslug) | yes |  |
-| `b` | [`KernelSlug`](../provider/protocol.md#kernelslug) | yes |  |
+| `a` | [`KernelInstancePath`](../provider/protocol.md#kernelinstancepath) | yes |  |
+| `b` | [`KernelInstancePath`](../provider/protocol.md#kernelinstancepath) | yes |  |
 
 No other properties are allowed.
 
@@ -336,7 +336,7 @@ Example:
 
 ### `InterferencePayload`
 
-model.interference's payload: per pair its overlap volume, in mm³
+model.interference's payload: per pair its overlap volume, in mm³, and the pair's components, each disjoint overlap with its volume and world bounds
 
 Type: object
 
@@ -344,9 +344,12 @@ Type: object
 |---|---|---|---|
 | `operation` | `"interference"` | yes |  |
 | `pairs` | array of object | yes | `maxItems: 10000` |
-| `pairs[].a` | [`KernelSlug`](../provider/protocol.md#kernelslug) | yes |  |
-| `pairs[].b` | [`KernelSlug`](../provider/protocol.md#kernelslug) | yes |  |
-| `pairs[].overlap_mm3` | number | yes | `minimum: 0` |
+| `pairs[].a` | [`KernelInstancePath`](../provider/protocol.md#kernelinstancepath) | yes |  |
+| `pairs[].b` | [`KernelInstancePath`](../provider/protocol.md#kernelinstancepath) | yes |  |
+| `pairs[].overlap_mm3` | number | yes | The volume of every component together `minimum: 0` |
+| `pairs[].components` | array of object | yes | One entry for each disjoint solid of the pair's common part, largest volume first, empty when the pair doesn't overlap. A bbox is the component's axis-aligned bounds in world coordinates, in mm `maxItems: 256` |
+| `pairs[].components[].volume_mm3` | number | yes | `minimum: 0` |
+| `pairs[].components[].bbox` | [`InspectBounds`](#inspectbounds) | yes |  |
 
 No other properties are allowed.
 
@@ -359,7 +362,24 @@ Example:
     {
       "a": "arm",
       "b": "base",
-      "overlap_mm3": 0
+      "overlap_mm3": 3.75,
+      "components": [
+        {
+          "volume_mm3": 3.75,
+          "bbox": {
+            "min": [
+              9,
+              -1,
+              118
+            ],
+            "max": [
+              11,
+              1,
+              120
+            ]
+          }
+        }
+      ]
     }
   ]
 }

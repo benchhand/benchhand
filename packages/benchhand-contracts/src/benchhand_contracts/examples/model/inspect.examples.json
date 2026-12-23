@@ -730,7 +730,24 @@
             {
               "a": "arm",
               "b": "base",
-              "overlap_mm3": 0
+              "overlap_mm3": 3.75,
+              "components": [
+                {
+                  "volume_mm3": 3.75,
+                  "bbox": {
+                    "min": [
+                      9,
+                      -1,
+                      118
+                    ],
+                    "max": [
+                      11,
+                      1,
+                      120
+                    ]
+                  }
+                }
+              ]
             }
           ]
         }
@@ -745,7 +762,24 @@
               {
                 "a": "arm",
                 "b": "base",
-                "overlap_mm3": 0
+                "overlap_mm3": 3.75,
+                "components": [
+                  {
+                    "volume_mm3": 3.75,
+                    "bbox": {
+                      "min": [
+                        9,
+                        -1,
+                        118
+                      ],
+                      "max": [
+                        11,
+                        1,
+                        120
+                      ]
+                    }
+                  }
+                ]
               }
             ]
           }
@@ -760,7 +794,24 @@
               {
                 "a": "arm",
                 "b": "base",
-                "overlap_mm3": 0
+                "overlap_mm3": 3.75,
+                "components": [
+                  {
+                    "volume_mm3": 3.75,
+                    "bbox": {
+                      "min": [
+                        9,
+                        -1,
+                        118
+                      ],
+                      "max": [
+                        11,
+                        1,
+                        120
+                      ]
+                    }
+                  }
+                ]
               }
             ],
             "x-conformance-unknown": true
@@ -776,7 +827,24 @@
               {
                 "a": "arm",
                 "b": "base",
-                "overlap_mm3": 0
+                "overlap_mm3": 3.75,
+                "components": [
+                  {
+                    "volume_mm3": 3.75,
+                    "bbox": {
+                      "min": [
+                        9,
+                        -1,
+                        118
+                      ],
+                      "max": [
+                        11,
+                        1,
+                        120
+                      ]
+                    }
+                  }
+                ]
               }
             ]
           }

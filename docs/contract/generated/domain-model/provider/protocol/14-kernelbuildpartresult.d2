@@ -1,34 +1,6 @@
 ...@../../classes
 direction: right
 
-"provider_protocol__ProgressParams": {
-  class: owned
-  label: "ProgressParams  «type»"
-  shape: sql_table
-  "id": "RequestId" { constraint: "req" }
-  "fraction": "number"
-  "message": "string"
-  "stage": "string"
-}
-"provider_protocol__LogParams": {
-  class: owned
-  label: "LogParams  «type»"
-  shape: sql_table
-  "level": "enum debug|info|warning|error" { constraint: "req" }
-  "message": "string" { constraint: "req" }
-  "data": "any"
-}
-"provider_protocol__KernelBuildPart": {
-  class: owned
-  label: "KernelBuildPart  «type»"
-  shape: sql_table
-  "pn": "string" { constraint: "req" }
-  "name": "string"
-  "model": "AbsPath" { constraint: "req" }
-  "modelFrame": "string"
-  "step": "AbsPath" { constraint: "req" }
-  "manufactureStep": "AbsPath"
-}
 "provider_protocol__KernelBuildPartResult": {
   class: owned
   label: "KernelBuildPartResult  «type»"

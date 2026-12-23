@@ -2102,13 +2102,13 @@ Example:
 
 ### `KernelInterferenceOccurrence`
 
-One placed occurrence to check for interference: an ExportTreeLeaf whose occurrence is a KernelSlug, as the pairs of the request and of its result name it. Instance paths reach interference with overlap components (design-v8 §14, M3.3b)
+One placed occurrence to check for interference: an ExportTreeLeaf, whose occurrence is an instance path, as the pairs of the request and of its result name it. A subassembly placed twice gives each of its occurrences its own path, so no two occurrences of a request share a name (design-v8 §2, instance paths)
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `occurrence` | [`KernelSlug`](#kernelslug) | yes |  |
+| `occurrence` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
 | `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
 | `placement` | array of number | yes | A 4×4 row-major matrix, in mm `minItems: 16`, `maxItems: 16` |
 
@@ -2151,8 +2151,8 @@ Type: object
 | `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
 | `occurrences` | array of [`KernelInterferenceOccurrence`](#kernelinterferenceoccurrence) | yes | The placed occurrences to check `minItems: 2`, `maxItems: 5000` |
 | `pairs` | array of object | no | The pairs to check, by occurrence; absent checks every pair `maxItems: 10000` |
-| `pairs[].a` | [`KernelSlug`](#kernelslug) | yes |  |
-| `pairs[].b` | [`KernelSlug`](#kernelslug) | yes |  |
+| `pairs[].a` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `pairs[].b` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
 
 No other properties are allowed.
 
@@ -2698,9 +2698,14 @@ Type: object
 | `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
 | `values` | object | yes |  |
 | `values.pairs` | array of object | yes | Each requested pair, or each overlapping pair when the request named none; at most 10,000 `maxItems: 10000` |
-| `values.pairs[].a` | [`KernelSlug`](#kernelslug) | yes |  |
-| `values.pairs[].b` | [`KernelSlug`](#kernelslug) | yes |  |
-| `values.pairs[].overlap_mm3` | number | yes | `minimum: 0` |
+| `values.pairs[].a` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `values.pairs[].b` | [`KernelInstancePath`](#kernelinstancepath) | yes |  |
+| `values.pairs[].overlap_mm3` | number | yes | The volume of every component together `minimum: 0` |
+| `values.pairs[].components` | array of object | yes | The pair's overlap, one entry for each disjoint solid of the common part, largest volume first, empty when the pair doesn't overlap; at most 256. A bbox is the component's axis-aligned bounds in world coordinates, in mm (design-v8 §14, M3.3b) `maxItems: 256` |
+| `values.pairs[].components[].volume_mm3` | number | yes | `minimum: 0` |
+| `values.pairs[].components[].bbox` | object | yes | Axis-aligned bounds, in mm |
+| `values.pairs[].components[].bbox.min` | array of number | yes | `minItems: 3`, `maxItems: 3` |
+| `values.pairs[].components[].bbox.max` | array of number | yes | `minItems: 3`, `maxItems: 3` |
 
 No other properties are allowed.
 
@@ -2718,7 +2723,24 @@ Example:
       {
         "a": "arm-lower",
         "b": "arm-upper",
-        "overlap_mm3": 3.75
+        "overlap_mm3": 3.75,
+        "components": [
+          {
+            "volume_mm3": 3.75,
+            "bbox": {
+              "min": [
+                9,
+                -1,
+                118
+              ],
+              "max": [
+                11,
+                1,
+                120
+              ]
+            }
+          }
+        ]
       }
     ]
   }
