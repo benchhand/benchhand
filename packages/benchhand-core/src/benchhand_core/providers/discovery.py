@@ -361,15 +361,18 @@ class _Scan:
         if present is not None:
             self.looked.append(ManifestLook(path, present, label))
 
-    def builtin(self, root: Path) -> None:
+    def builtin(self, root: Path, shipped: Sequence[str] = ()) -> None:
+        """Read the manifest of each folder in ``root``. One of a ``shipped`` folder is looked for even when the
+        folder is missing, so a restored folder counts as a change and the provider found instead isn't run."""
         if not root.is_dir():
             self.probe("the built-in providers folder", root)
             return
-        for folder in sorted(root.iterdir()):
-            label = f"built-in {folder.name}"
+        folders = {folder.name: folder for folder in root.iterdir()} | {name: root / name for name in shipped}
+        for name, folder in sorted(folders.items()):
+            label = f"built-in {name}"
             if (folder / MANIFEST_FILE).is_file():
                 self.add(Source.BUILTIN, label, folder / MANIFEST_FILE)
-            elif folder.is_dir():
+            elif folder.is_dir() or name in shipped:
                 self.probe(label, folder / MANIFEST_FILE, by_file=True)
 
     def settings(self, authorized: Iterable[AuthorizedLocation]) -> None:
@@ -639,7 +642,7 @@ def discover(
     from benchhand_core.providers import builtin
 
     scan = _Scan()
-    scan.builtin(builtin_root or Path(builtin.__file__).parent)
+    scan.builtin(builtin_root or Path(builtin.__file__).parent, builtin.SHIPPED)
     scan.settings(loaded.providers.authorized)
     scan.unresolved(loaded.providers.unauthorized)
     scan.entry_points([root.resolve() for root in (roots if roots is not None else provider_roots())])
