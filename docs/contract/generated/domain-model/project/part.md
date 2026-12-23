@@ -20,11 +20,12 @@ Relationships in diagram 1:
 | part | association via `drawing` | ProjectPartDrawing (project/drawing) | 0..1 |
 | part | composition via `parameters` | PartParameterRange | 0..* |
 | PartHints | association via `fdm` | FdmHints (process/fdm) | 0..1 |
+| PartHints | association via `sheet` | SheetHints (process/sheet) | 0..1 |
 | part | composition via `hints` | PartHints | 0..1 |
 | LoadCase | composition via `forces` | LoadCaseForce | 1..64 |
 | part | composition via `load_case` | LoadCase | 0..64 |
 
-Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md), [`project/drawing`](drawing.md).
+Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md), [`process/sheet`](../process/sheet.md), [`project/drawing`](drawing.md).
 
 ## Types
 
@@ -102,6 +103,7 @@ The part's process hints, one table per process plugin and typed by it. A table 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `fdm` | `FdmHints` | no |  |
+| `sheet` | `SheetHints` | no |  |
 | `[key]` | `object` | no |  |
 
 ### `LoadCase`

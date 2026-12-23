@@ -22,6 +22,7 @@ damaged one is ``save.previous_damaged``; one whose bump would pass the version 
 
 from __future__ import annotations
 
+import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -651,6 +652,28 @@ def test_a_snapshot_only_difference_is_a_patch_with_machine_changed() -> None:
         ManifestBumpLevel.patch,
         [patch("machine.changed", "fdm", ambiguous=True)],
     )
+
+
+def test_a_bend_table_change_is_a_patch_with_machine_changed() -> None:
+    brake = tomllib.loads((LAMP_FDM.parent / "sheet-bracket" / "machines.toml").read_text())["brake-a"]
+    recut = brake | {"bends": [brake["bends"][0] | {"k": 0.8}]}
+    saved = {"fdm": MACHINES["fdm"], "sheet": _sheet_hash(brake)}
+    baseline = Baseline(BASELINE.version, BASELINE.source, BASELINE.inputs, saved, BASELINE.documents)
+
+    changed = suggest(_derived(dict(LAMP)), {**saved, "sheet": _sheet_hash(recut)}, baseline)
+
+    assert isinstance(changed, Suggestion)
+    assert (changed.suggested, changed.bump, reasons(changed)) == (
+        "1.2.4",
+        ManifestBumpLevel.patch,
+        [patch("machine.changed", "sheet", ambiguous=True)],
+    )
+
+
+def _sheet_hash(entry: dict[str, Any]) -> str:
+    machine = resolve("brake-a", entry, None)
+    assert isinstance(machine, ResolvedMachine), machine
+    return snapshot_hashes({"sheet": machine})["sheet"]
 
 
 def test_a_machine_added_after_a_save_without_one_is_a_patch_with_machine_changed() -> None:

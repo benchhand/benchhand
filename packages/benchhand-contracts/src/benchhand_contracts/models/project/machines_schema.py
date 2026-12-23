@@ -4,20 +4,22 @@
 from __future__ import annotations
 
 from pydantic import Field, RootModel, StringConstraints
+from ..process import fdm_schema, sheet_schema
 from typing import Annotated
-from ..process import fdm_schema
 
 
 class ProjectMachines(
     RootModel[
         dict[
-            Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")], fdm_schema.FdmMachineOverride
+            Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")],
+            fdm_schema.FdmMachineOverride | sheet_schema.SheetMachineOverride,
         ]
     ]
 ):
     root: Annotated[
         dict[
-            Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")], fdm_schema.FdmMachineOverride
+            Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")],
+            fdm_schema.FdmMachineOverride | sheet_schema.SheetMachineOverride,
         ],
         Field(examples=[{"h2d": {"nozzle_mm": [0.4, 0.6]}}], title="ProjectMachines"),
     ]

@@ -456,11 +456,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineEditInput",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineEditPayload",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "machine.edit.input.schema.json",
       "output_schema": "machine.edit.output.schema.json"
@@ -484,11 +484,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineListInput",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineListPayload",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "machine.list.input.schema.json",
       "output_schema": "machine.list.output.schema.json"
@@ -497,7 +497,7 @@
       "descriptor": {
         "name": "machine.new",
         "title": "Add a machine to the library",
-        "description": "Adds a machine to the user's machine library, ~/.config/benchhand/machines.toml, under the id given. Takes the process and the fields known so far. When a required field is missing it returns each missing field with its type, unit, help and an example, writes nothing, and the call is made again with the answers. Refuses an id that the library holds, and a machine that breaks its schema, naming each field. Takes the library lock and writes through the one-path write, so a save an editor made to the file meanwhile is never overwritten.",
+        "description": "Adds a machine to the user's machine library, ~/.config/benchhand/machines.toml, under the id given. Takes the process, fdm or sheet, and the fields known so far. A press brake needs at least one punch and one die. When a required field is missing it returns each missing field with its type, unit, help and an example, writes nothing, and the call is made again with the answers. Refuses an id that the library holds, and a machine that breaks its schema, naming each field. Takes the library lock and writes through the one-path write, so a save an editor made to the file meanwhile is never overwritten.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -512,11 +512,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineNewPayload",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "machine.new.input.schema.json",
       "output_schema": "machine.new.output.schema.json"
@@ -525,7 +525,7 @@
       "descriptor": {
         "name": "machine.show",
         "title": "Show a machine",
-        "description": "Shows a machine as the open project resolves it: the library entry with the project's overrides merged field by field, and where each field came from. Without an id it shows the machine the project uses for the process, fdm by default, and refuses with machine.missing and the next action machine.new when the project has none, or with machine.not_found and machine.new with the id when neither source holds it. Gives no machine while the project's machines.toml fails to load. Changes nothing.",
+        "description": "Shows a machine as the open project resolves it: the library entry with the project's overrides merged field by field, and where each field came from. Without an id it shows the machine the project uses for the process, fdm by default, or sheet, and refuses with machine.missing and the next action machine.new when the project has none, or with machine.not_found and machine.new with the id when neither source holds it. Gives no machine while the project's machines.toml fails to load. Changes nothing.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -540,11 +540,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineShowInput",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineShowPayload",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "machine.show.input.schema.json",
       "output_schema": "machine.show.output.schema.json"

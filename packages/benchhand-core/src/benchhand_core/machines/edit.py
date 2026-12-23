@@ -6,8 +6,14 @@
 bead bhn-gp6tx.6).
 
 Each plan edits the text of ``machines.toml`` with ``tomlkit``, which keeps the user's comments, key order and
-layout, and judges the whole result against the library contract before it gives the bytes. A plan that can't give
-valid bytes gives findings and no bytes, so nothing invalid is ever written. Writing the bytes is
+layout, and judges the whole result against the library contract and its byte cap before it gives the bytes. A plan
+that can't give valid bytes gives findings and no bytes, so nothing invalid is ever written. A table such as
+``calibrated`` or a press brake's ``rules`` is set field by field, and an edit of ``rules`` that gives another source
+while keeping a figure the entry holds is ``machine.rules_relabel``
+(:func:`~benchhand_core.machines.sheet_rules.relabel_findings`). An edit that gives a punch or a die another geometry
+under the same name while it keeps a bend row that names the tool is ``machine.bend_stale``
+(:func:`~benchhand_core.machines.sheet_rules.stale_bends`), and writes nothing until the edit restates or removes
+``bends``. Writing the bytes is
 :func:`~benchhand_core.machines.library.write_library`'s."""
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ from tomlkit.items import InlineTable, Table
 from benchhand_core.machines.library import Library, judge_library
 from benchhand_core.machines.resolve import NOT_FOUND
 from benchhand_core.machines.rules import rule_findings
+from benchhand_core.machines.sheet_rules import relabel_findings, stale_bends, stale_findings
 
 __all__ = ["EXISTS", "Planned", "plan_edit", "plan_new"]
 
@@ -86,6 +93,10 @@ def plan_edit(library: Library, machine_id: str, fields: Mapping[str, Any]) -> P
     table or an inline ``calibrated = { ... }``."""
     if machine_id not in library.entries:
         return _stop(NOT_FOUND, f"the machine library holds no machine {machine_id}", machine_id)
+    held = library.entries[machine_id]
+    stale = stale_findings(machine_id, stale_bends(held, fields), "the edit")
+    if refused := (*relabel_findings(machine_id, held, fields, "the edit"), *stale):
+        return Planned(findings=refused)
     document = _document(library)
     table = document[machine_id]
     assert isinstance(table, TABLES)  # the library contract makes each machine a table

@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Annotated, Any, Dict
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
-from ..process import fdm_schema
+from ..process import fdm_schema, sheet_schema
 
 
 class MaterialMechanical(ContractModel):
@@ -52,6 +52,7 @@ class ProjectMaterial(ContractModel):
     The density in g/cm3
     """
     fdm: fdm_schema.FdmMaterial | None = None
+    sheet: sheet_schema.SheetMaterial | None = None
     mechanical: MaterialMechanical | None = None
     """
     The elastic data of static analysis, the `[<id>.mechanical]` sub-table (design-v8.7 §6 Static analysis)
@@ -71,7 +72,22 @@ class MaterialsFile(
                         "density_g_cm3": 1.27,
                         "fdm": {"nozzle_c": [230, 250], "bed_c": [70, 90], "enclosure": "none"},
                         "mechanical": {"e_mpa": 2000, "nu": 0.35, "strength_mpa": 40},
-                    }
+                    },
+                    "dc01": {
+                        "name": "DC01",
+                        "density_g_cm3": 7.85,
+                        "sheet": {
+                            "rm_mpa": 410,
+                            "min_r_over_t": 0.5,
+                            "min_r_over_t_along_grain": 1,
+                            "hem_allowed": True,
+                            "source": {
+                                "kind": "standard",
+                                "ref": "EN 10130, DC01: Rm 270 to 410 MPa",
+                                "date": "2026-12-22",
+                            },
+                        },
+                    },
                 }
             ],
             title="MaterialsFile",

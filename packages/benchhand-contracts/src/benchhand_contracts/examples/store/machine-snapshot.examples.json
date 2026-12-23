@@ -29,6 +29,35 @@
             "hotend_max_c": "library",
             "bed_max_c": "library"
           }
+        },
+        {
+          "format": "benchhand.machine.sheet/1",
+          "id": "brake-a",
+          "process": "sheet",
+          "machine": {
+            "process": "sheet",
+            "punches": [
+              {
+                "name": "straight-88",
+                "height_mm": 100,
+                "tip_angle_deg": 88,
+                "tip_radius_mm": 0.8
+              }
+            ],
+            "dies": [
+              {
+                "name": "v12",
+                "v_mm": 12,
+                "angle_deg": 88,
+                "shoulder_radius_mm": 1.5
+              }
+            ]
+          },
+          "provenance": {
+            "process": "library",
+            "punches": "library",
+            "dies": "library"
+          }
         }
       ],
       "invalid": [
@@ -122,6 +151,108 @@
               "nozzle_mm": "project",
               "hotend_max_c": "library",
               "bed_max_c": "library"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/format",
+          "instance": {
+            "id": "brake-a",
+            "process": "sheet",
+            "machine": {
+              "process": "sheet",
+              "punches": [
+                {
+                  "name": "straight-88",
+                  "height_mm": 100,
+                  "tip_angle_deg": 88,
+                  "tip_radius_mm": 0.8
+                }
+              ],
+              "dies": [
+                {
+                  "name": "v12",
+                  "v_mm": 12,
+                  "angle_deg": 88,
+                  "shoulder_radius_mm": 1.5
+                }
+              ]
+            },
+            "provenance": {
+              "process": "library",
+              "punches": "library",
+              "dies": "library"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "format": "benchhand.machine.sheet/1",
+            "id": "brake-a",
+            "process": "sheet",
+            "machine": {
+              "process": "sheet",
+              "punches": [
+                {
+                  "name": "straight-88",
+                  "height_mm": 100,
+                  "tip_angle_deg": 88,
+                  "tip_radius_mm": 0.8
+                }
+              ],
+              "dies": [
+                {
+                  "name": "v12",
+                  "v_mm": 12,
+                  "angle_deg": 88,
+                  "shoulder_radius_mm": 1.5
+                }
+              ]
+            },
+            "provenance": {
+              "process": "library",
+              "punches": "library",
+              "dies": "library"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/format",
+          "instance": {
+            "format": 12345,
+            "id": "brake-a",
+            "process": "sheet",
+            "machine": {
+              "process": "sheet",
+              "punches": [
+                {
+                  "name": "straight-88",
+                  "height_mm": 100,
+                  "tip_angle_deg": 88,
+                  "tip_radius_mm": 0.8
+                }
+              ],
+              "dies": [
+                {
+                  "name": "v12",
+                  "v_mm": 12,
+                  "angle_deg": 88,
+                  "shoulder_radius_mm": 1.5
+                }
+              ]
+            },
+            "provenance": {
+              "process": "library",
+              "punches": "library",
+              "dies": "library"
             }
           }
         }

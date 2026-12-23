@@ -1,0 +1,169 @@
+...@../../classes
+direction: right
+
+"aggregate__process_sheet__SheetBend": {
+  class: aggregate
+  label: "SheetBend"
+  "process_sheet__SheetBend": {
+    class: owned
+    label: "SheetBend  «type»"
+    shape: sql_table
+    "material": "string" { constraint: "req" }
+    "thickness_mm": "number" { constraint: "req" }
+    "punch": "SheetToolName" { constraint: "req" }
+    "die": "SheetToolName" { constraint: "req" }
+    "convention": "SheetConvention = ansi|din" { constraint: "req" }
+    "k": "number"
+    "k_by_r_over_t": "SheetKPoint[1..*]"
+    "source": "SheetSource" { constraint: "req" }
+  }
+  "process_sheet__SheetKPoint": {
+    class: owned
+    label: "SheetKPoint  «type»"
+    shape: sql_table
+    "r_over_t": "number" { constraint: "req" }
+    "k": "number" { constraint: "req" }
+  }
+}
+"process_sheet__SheetMachine": {
+  class: owned
+  label: "SheetMachine  «type»"
+  shape: sql_table
+  "process": "const sheet" { constraint: "req" }
+  "max_force_kn": "number"
+  "bed_length_mm": "number"
+  "punches": "SheetPunch[1..*]" { constraint: "req" }
+  "dies": "SheetDie[1..*]" { constraint: "req" }
+  "rules": "SheetRules"
+  "bends": "SheetBend[]"
+  "notes": "string"
+}
+"process_sheet__SheetMachineFields": {
+  class: owned
+  label: "SheetMachineFields  «type»"
+  shape: sql_table
+  "max_force_kn": "number"
+  "bed_length_mm": "number"
+  "punches": "SheetPunch[1..*]" { constraint: "req" }
+  "dies": "SheetDie[1..*]" { constraint: "req" }
+  "rules": "SheetRules"
+  "bends": "SheetBend[]"
+  "notes": "string"
+}
+"process_sheet__SheetMachineOverride": {
+  class: owned
+  label: "SheetMachineOverride  «type»"
+  shape: sql_table
+  "process": "const sheet"
+  "max_force_kn": "number"
+  "bed_length_mm": "number"
+  "punches": "SheetPunch[1..*]"
+  "dies": "SheetDie[1..*]"
+  "rules": "SheetRules"
+  "bends": "SheetBend[]"
+  "notes": "string"
+}
+"process_sheet__SheetMaterial": {
+  class: owned
+  label: "SheetMaterial  «type»"
+  shape: sql_table
+  "rm_mpa": "number" { constraint: "req" }
+  "min_r_over_t": "number" { constraint: "req" }
+  "min_r_over_t_along_grain": "number" { constraint: "req" }
+  "hem_allowed": "boolean" { constraint: "req" }
+  "source": "SheetSource" { constraint: "req" }
+}
+"process_sheet__SheetHints": {
+  class: owned
+  label: "SheetHints  «type»"
+  shape: sql_table
+  "punch": "SheetToolName" { constraint: "req" }
+  "die": "SheetToolName" { constraint: "req" }
+  "rolling_direction_deg": "number"
+}
+"process_sheet__SheetPunch": {
+  class: owned
+  label: "SheetPunch  «type»"
+  shape: sql_table
+  "name": "SheetToolName" { constraint: "req" }
+  "height_mm": "number" { constraint: "req" }
+  "tip_angle_deg": "number" { constraint: "req" }
+  "tip_radius_mm": "number" { constraint: "req" }
+  "throat_depth_mm": "number"
+  "throat_bottom_mm": "number"
+  "throat_top_mm": "number"
+}
+"process_sheet__SheetDie": {
+  class: owned
+  label: "SheetDie  «type»"
+  shape: sql_table
+  "name": "SheetToolName" { constraint: "req" }
+  "v_mm": "number" { constraint: "req" }
+  "angle_deg": "number" { constraint: "req" }
+  "shoulder_radius_mm": "number" { constraint: "req" }
+}
+"process_sheet__SheetRules": {
+  class: owned
+  label: "SheetRules  «type»"
+  shape: sql_table
+  "min_flange_v": "number"
+  "min_flange_t": "number"
+  "flange_fraction": "number"
+  "hole_to_bend_t": "number"
+  "hole_to_bend_v": "number"
+  "relief_width_t": "number"
+  "relief_fill": "number"
+  "corner_relief_t": "number"
+  "corner_fill": "number"
+  "corner_gap": "number"
+  "source": "SheetSource" { constraint: "req" }
+}
+"process_sheet__SheetSource": {
+  class: owned
+  label: "SheetSource  «type»"
+  shape: sql_table
+  "kind": "SheetSourceKind = coupon|shop|vendor|standard" { constraint: "req" }
+  "ref": "string" { constraint: "req" }
+  "date": "SheetDate" { constraint: "req" }
+}
+"stub__config_machine_library__MachineLibraryEntry": {
+  class: stub
+  label: "MachineLibraryEntry\n(config/machine-library)"
+  link: "../../config/machine-library/machinelibraryentry.svg"
+}
+"stub__project_machines__ProjectMachineEntry": {
+  class: stub
+  label: "ProjectMachineEntry\n(project/machines)"
+  link: "../../project/machines/projectmachineentry.svg"
+}
+"stub__server_machine_tools__MachineFields": {
+  class: stub
+  label: "MachineFields\n(server/machine-tools)"
+  link: "../../server/machine-tools/machine-tools.svg"
+}
+"stub__store_machine_snapshot__SnapshotMachine": {
+  class: stub
+  label: "SnapshotMachine\n(store/machine-snapshot)"
+  link: "../../store/machine-snapshot/machine-snapshot.svg"
+}
+
+"process_sheet__SheetMachine" -> "stub__config_machine_library__MachineLibraryEntry": { class: inheritance }
+"process_sheet__SheetMachineOverride" -> "stub__project_machines__ProjectMachineEntry": { class: inheritance }
+"process_sheet__SheetMachineOverride" -> "stub__server_machine_tools__MachineFields": { class: inheritance }
+"process_sheet__SheetMachine" -> "stub__store_machine_snapshot__SnapshotMachine": { class: inheritance }
+"process_sheet__SheetMachine"."punches" -> "process_sheet__SheetPunch": "punches [1..*]" { class: composition }
+"process_sheet__SheetMachine"."dies" -> "process_sheet__SheetDie": "dies [1..*]" { class: composition }
+"process_sheet__SheetRules"."source" -> "process_sheet__SheetSource": "source [1]" { class: composition }
+"process_sheet__SheetMachine"."rules" -> "process_sheet__SheetRules": "rules [0..1]" { class: composition }
+"aggregate__process_sheet__SheetBend"."process_sheet__SheetBend"."k_by_r_over_t" -> "aggregate__process_sheet__SheetBend"."process_sheet__SheetKPoint": "k_by_r_over_t [0..*]" { class: composition }
+"aggregate__process_sheet__SheetBend"."process_sheet__SheetBend"."source" -> "process_sheet__SheetSource": "source [1]" { class: composition }
+"process_sheet__SheetMachine"."bends" -> "aggregate__process_sheet__SheetBend"."process_sheet__SheetBend": "bends [0..*]" { class: composition }
+"process_sheet__SheetMachineFields"."punches" -> "process_sheet__SheetPunch": "punches [1..*]" { class: composition }
+"process_sheet__SheetMachineFields"."dies" -> "process_sheet__SheetDie": "dies [1..*]" { class: composition }
+"process_sheet__SheetMachineFields"."rules" -> "process_sheet__SheetRules": "rules [0..1]" { class: composition }
+"process_sheet__SheetMachineFields"."bends" -> "aggregate__process_sheet__SheetBend"."process_sheet__SheetBend": "bends [0..*]" { class: composition }
+"process_sheet__SheetMachineOverride"."punches" -> "process_sheet__SheetPunch": "punches [0..*]" { class: composition }
+"process_sheet__SheetMachineOverride"."dies" -> "process_sheet__SheetDie": "dies [0..*]" { class: composition }
+"process_sheet__SheetMachineOverride"."rules" -> "process_sheet__SheetRules": "rules [0..1]" { class: composition }
+"process_sheet__SheetMachineOverride"."bends" -> "aggregate__process_sheet__SheetBend"."process_sheet__SheetBend": "bends [0..*]" { class: composition }
+"process_sheet__SheetMaterial"."source" -> "process_sheet__SheetSource": "source [1]" { class: composition }

@@ -22,6 +22,32 @@
         {
           "process": "fdm",
           "id": "h2d"
+        },
+        {
+          "process": "sheet",
+          "id": "brake-a",
+          "fields": {
+            "punches": [
+              {
+                "name": "straight-88",
+                "height_mm": 100,
+                "tip_angle_deg": 88,
+                "tip_radius_mm": 0.8
+              }
+            ],
+            "dies": [
+              {
+                "name": "v12",
+                "v_mm": 12,
+                "angle_deg": 88,
+                "shoulder_radius_mm": 1.5
+              }
+            ]
+          }
+        },
+        {
+          "process": "sheet",
+          "id": "brake-a"
         }
       ],
       "invalid": [
@@ -110,6 +136,114 @@
           "instance": {
             "process": 12345,
             "id": "h2d"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/process",
+          "instance": {
+            "id": "brake-a",
+            "fields": {
+              "punches": [
+                {
+                  "name": "straight-88",
+                  "height_mm": 100,
+                  "tip_angle_deg": 88,
+                  "tip_radius_mm": 0.8
+                }
+              ],
+              "dies": [
+                {
+                  "name": "v12",
+                  "v_mm": 12,
+                  "angle_deg": 88,
+                  "shoulder_radius_mm": 1.5
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "process": "sheet",
+            "id": "brake-a",
+            "fields": {
+              "punches": [
+                {
+                  "name": "straight-88",
+                  "height_mm": 100,
+                  "tip_angle_deg": 88,
+                  "tip_radius_mm": 0.8
+                }
+              ],
+              "dies": [
+                {
+                  "name": "v12",
+                  "v_mm": 12,
+                  "angle_deg": 88,
+                  "shoulder_radius_mm": 1.5
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/process",
+          "instance": {
+            "process": 12345,
+            "id": "brake-a",
+            "fields": {
+              "punches": [
+                {
+                  "name": "straight-88",
+                  "height_mm": 100,
+                  "tip_angle_deg": 88,
+                  "tip_radius_mm": 0.8
+                }
+              ],
+              "dies": [
+                {
+                  "name": "v12",
+                  "v_mm": 12,
+                  "angle_deg": 88,
+                  "shoulder_radius_mm": 1.5
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/process",
+          "instance": {
+            "id": "brake-a"
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "process": "sheet",
+            "id": "brake-a",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/process",
+          "instance": {
+            "process": 12345,
+            "id": "brake-a"
           }
         }
       ]
@@ -237,6 +371,19 @@
           "unit": "degC",
           "help": "The hotend's highest temperature, from the vendor's spec sheet",
           "example": 350
+        },
+        {
+          "field": "dies",
+          "type": "list of tables",
+          "help": "The dies of the press brake, each with name, v_mm, angle_deg and shoulder_radius_mm in millimetres and degrees, from the tool maker's catalogue",
+          "example": [
+            {
+              "name": "v12",
+              "v_mm": 12,
+              "angle_deg": 88,
+              "shoulder_radius_mm": 1.5
+            }
+          ]
         }
       ],
       "invalid": [
@@ -275,6 +422,60 @@
             "help": "The hotend's highest temperature, from the vendor's spec sheet",
             "example": 350
           }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/field",
+          "instance": {
+            "type": "list of tables",
+            "help": "The dies of the press brake, each with name, v_mm, angle_deg and shoulder_radius_mm in millimetres and degrees, from the tool maker's catalogue",
+            "example": [
+              {
+                "name": "v12",
+                "v_mm": 12,
+                "angle_deg": 88,
+                "shoulder_radius_mm": 1.5
+              }
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "field": "dies",
+            "type": "list of tables",
+            "help": "The dies of the press brake, each with name, v_mm, angle_deg and shoulder_radius_mm in millimetres and degrees, from the tool maker's catalogue",
+            "example": [
+              {
+                "name": "v12",
+                "v_mm": 12,
+                "angle_deg": 88,
+                "shoulder_radius_mm": 1.5
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/field",
+          "instance": {
+            "field": 12345,
+            "type": "list of tables",
+            "help": "The dies of the press brake, each with name, v_mm, angle_deg and shoulder_radius_mm in millimetres and degrees, from the tool maker's catalogue",
+            "example": [
+              {
+                "name": "v12",
+                "v_mm": 12,
+                "angle_deg": 88,
+                "shoulder_radius_mm": 1.5
+              }
+            ]
+          }
         }
       ]
     },
@@ -312,6 +513,26 @@
             "hotend_max_c": 350
           },
           "missing": []
+        },
+        {
+          "id": "brake-a",
+          "process": "sheet",
+          "written": false,
+          "missing": [
+            {
+              "field": "dies",
+              "type": "list of tables",
+              "help": "The dies of the press brake, each with name, v_mm, angle_deg and shoulder_radius_mm in millimetres and degrees, from the tool maker's catalogue",
+              "example": [
+                {
+                  "name": "v12",
+                  "v_mm": 12,
+                  "angle_deg": 88,
+                  "shoulder_radius_mm": 1.5
+                }
+              ]
+            }
+          ]
         }
       ],
       "invalid": [
@@ -440,6 +661,81 @@
             },
             "missing": []
           }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "process": "sheet",
+            "written": false,
+            "missing": [
+              {
+                "field": "dies",
+                "type": "list of tables",
+                "help": "The dies of the press brake, each with name, v_mm, angle_deg and shoulder_radius_mm in millimetres and degrees, from the tool maker's catalogue",
+                "example": [
+                  {
+                    "name": "v12",
+                    "v_mm": 12,
+                    "angle_deg": 88,
+                    "shoulder_radius_mm": 1.5
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "brake-a",
+            "process": "sheet",
+            "written": false,
+            "missing": [
+              {
+                "field": "dies",
+                "type": "list of tables",
+                "help": "The dies of the press brake, each with name, v_mm, angle_deg and shoulder_radius_mm in millimetres and degrees, from the tool maker's catalogue",
+                "example": [
+                  {
+                    "name": "v12",
+                    "v_mm": 12,
+                    "angle_deg": 88,
+                    "shoulder_radius_mm": 1.5
+                  }
+                ]
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "process": "sheet",
+            "written": false,
+            "missing": [
+              {
+                "field": "dies",
+                "type": "list of tables",
+                "help": "The dies of the press brake, each with name, v_mm, angle_deg and shoulder_radius_mm in millimetres and degrees, from the tool maker's catalogue",
+                "example": [
+                  {
+                    "name": "v12",
+                    "v_mm": 12,
+                    "angle_deg": 88,
+                    "shoulder_radius_mm": 1.5
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     },
@@ -552,6 +848,11 @@
           "id": "h2d",
           "process": "fdm",
           "calibrated": false
+        },
+        {
+          "id": "brake-a",
+          "process": "sheet",
+          "calibrated": true
         }
       ],
       "invalid": [
@@ -583,6 +884,36 @@
             "id": 12345,
             "process": "fdm",
             "calibrated": false
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "process": "sheet",
+            "calibrated": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "brake-a",
+            "process": "sheet",
+            "calibrated": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "process": "sheet",
+            "calibrated": true
           }
         }
       ]
