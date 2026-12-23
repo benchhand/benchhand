@@ -1,0 +1,47 @@
+...@../../classes
+direction: right
+
+"aggregate__store_recovered": {
+  class: aggregate
+  label: "recovered"
+  "store_recovered": {
+    class: document
+    label: "recovered  «document»"
+    shape: sql_table
+    "slots": "SlotReport[]" { constraint: "req" }
+    "total_bytes": "integer" { constraint: "req" }
+  }
+  "store_recovered__SlotReport": {
+    class: owned
+    label: "SlotReport  «type»"
+    shape: sql_table
+    "plan_id": "PlanUlid" { constraint: "req" }
+    "attempt": "PlanUlid" { constraint: "req" }
+    "path": "ReportFilePath" { constraint: "req" }
+    "slot": "ReportFilePath" { constraint: "req" }
+    "plan_kind": "SlotPlanKind = single|restore|decision.rename|flow.loop_back" { constraint: "req" }
+    "direction": "enum resume|abort" { constraint: "req" }
+    "start": "FileSha256" { constraint: "req" }
+    "start_held_by": "GitOid or const none" { constraint: "req" }
+    "at": "string" { constraint: "req" }
+    "size": "SlotSize or null" { constraint: "req" }
+    "equals_start": "boolean or null" { constraint: "req" }
+    "only_copy": "boolean" { constraint: "req" }
+  }
+}
+"store_recovered__RecoveredListInput": {
+  class: owned
+  label: "RecoveredListInput  «type»"
+  shape: sql_table
+  "folder": "ProjectFolder" { constraint: "req" }
+}
+"store_recovered__RecoveredClearInput": {
+  class: owned
+  label: "RecoveredClearInput  «type»"
+  shape: sql_table
+  "folder": "ProjectFolder" { constraint: "req" }
+  "plan_id": "PlanUlid"
+  "all": "boolean"
+}
+
+"aggregate__store_recovered"."store_recovered"."slots" -> "aggregate__store_recovered"."store_recovered__SlotReport": "slots [0..*]" { class: composition }

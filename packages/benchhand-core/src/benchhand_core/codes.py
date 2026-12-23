@@ -243,12 +243,19 @@ _OWN: Mapping[str, str] = {
     "requirement.check_unknown": "a requirement's verified_by names a check with no declared quantity",
     "requirement.no_limit": "a requirement measures a scalar quantity and states no limit to judge it by",
     "requirement.unit_mismatch": "a requirement's limit is in a unit of another dimension than its quantity",
-    # write: one-path writes and their slots (design-v8.7 §5, One-path writes and Write plans)
-    "write.conflict": "a path a write replaces holds bytes other than the ones the caller read, so they stay in place and nothing moves",
+    # write: one-path writes, multi-file write plans and their slots under .benchhand/recovered/ (design-v8.7 §5, One-path writes and Write plans)
+    "recovered.target_missing": "recovered clear names neither one plan nor --all, or both, so nothing is deleted",
+    "write.checkout_changed": "git's HEAD names another ref or commit than when the plan started, so --resume moves nothing; --abort still runs",
+    "write.conflict": "a path a write replaces holds bytes that are neither its start nor its goal, so they stay in place and nothing moves there",
     "write.cross_device": "a path a write replaces is on another file system than .benchhand/, so it can't be moved aside and nothing moves",
-    "write.goal_kept": "the file system has no no-replace rename, so a write installed its file by a hard link and keeps the file's other name under .benchhand/recovered/",
-    "write.record_invalid": "benchhand's record of an interrupted write, a plan.json or a slot record, can't be read, so nothing was changed",
+    "write.goal_kept": "the file system has no no-replace rename, so a write kept its new file under a second name under .benchhand/recovered/, which benchhand never removes",
+    "write.interrupted": "a write plan was interrupted in this worktree; it is finished with --resume or --abort, and nothing else writes until then",
+    "write.not_interrupted": "no write plan is interrupted in this worktree, so there is nothing to replay",
+    "write.path_outside": "a folder on the way to a path a write moves, .benchhand/recovered/ included, is a link or not a folder, so the write could leave the project, and nothing moved there",
+    "write.plan_too_large": "a write plan's intent would be larger than benchhand reads back, so it wasn't started, and nothing moved",
+    "write.record_invalid": "benchhand's record of a write, a plan.json, an intent, a stored reply or a slot record, can't be read or breaks its shape, so nothing was changed",
     "write.recovered": "an editor wrote through a file it held open while benchhand replaced it, and those bytes are kept in a slot under .benchhand/recovered/",
+    "write.result_recorded": "the interrupted plan already stored its reply, so it is only finished with --resume, and --abort changes nothing",
     # codes of other families
     "evidence.version_unbuilt": "a version is not built, or its manifest can't be read",
     "freecad.absent": "no supported FreeCAD is found: no override, no managed install and none on PATH",

@@ -1,0 +1,146 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The arguments and the payload of recovered.list and recovered.clear, which `benchhand recovered list` and
+// `benchhand recovered clear` run (design-v8.7 §5 Write plans, Completion; bead bhn-gp6tx.2) [FI-2]. Both are admin
+// tools: no MCP tool lists or clears the slots, so an agent working through the server can't clear them.
+
+import "@typespec/json-schema";
+import "../tool/descriptor.tsp";
+import "./one-path-plan.tsp";
+import "./slot.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/store/recovered/")
+namespace Store.Recovered;
+
+const recoveredListTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "recovered.list",
+  title: "List the recovered files",
+  description: "Reports every slot under the project's .benchhand/recovered/, from the slot records, so it works after the write plan and its intent are gone: each slot's path, direction, start, start_held_by, size, record time, whether its bytes equal the start, and whether it is the only copy of its bytes. Writes nothing.",
+  access: "admin",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  phase: 3,
+  v8_layout: true,
+  annotations: #{
+    read_only: true,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+  },
+};
+
+const recoveredClearTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "recovered.clear",
+  title: "Clear recovered files",
+  description: "Deletes the slots of one write plan, or with all every plan's, with their slot and check records, under the project lock. Refused while a write plan is interrupted in this worktree. Deletes nothing else.",
+  access: "admin",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  phase: 3,
+  v8_layout: true,
+  annotations: #{
+    read_only: false,
+    destructive: true,
+    idempotent: true,
+    open_world: false,
+  },
+};
+
+/** Provisional: the slots under the project's .benchhand/recovered/, the payload of recovered.list and recovered.clear. slots holds one report per slot, in plan and attempt order: for recovered.list every slot, for recovered.clear each slot it deleted. total_bytes is the sum of their sizes */
+@summary("benchhand recovered slots, provisional")
+@id("https://benchhand.dev/contracts/store/recovered.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+model RecoveredSlots {
+  slots: SlotReport[];
+
+  @minValue(0)
+  total_bytes: integer;
+}
+
+/** The arguments of recovered.list, which benchhand recovered list runs: folder is the project folder, the working directory or --project DIR, resolved */
+@extension("x-tool", recoveredListTool)
+@extension("x-tool-payload", RecoveredSlots)
+model RecoveredListInput {
+  folder: ProjectFolder;
+}
+
+/** The arguments of recovered.clear, which benchhand recovered clear runs: folder is the project folder, as for recovered.list; plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing */
+@extension("x-tool", recoveredClearTool)
+@extension("x-tool-payload", RecoveredSlots)
+model RecoveredClearInput {
+  folder: ProjectFolder;
+  plan_id?: PlanUlid;
+  all?: boolean;
+}
+
+/** One slot. plan_id and attempt name it, as .benchhand/recovered/<plan_id>/<attempt>/, and slot is its file, relative to the project folder. path, plan_kind, direction, start and start_held_by come from its slot record, a one-path write's or a write plan's, at is when that record was written. size is the slot file's size and equals_start whether its bytes are start, both null when the slot holds no file, because its rename never happened. only_copy is true when its bytes differ from start or no commit holds start: equal bytes alone don't prove that a draft or version holds them */
+model SlotReport {
+  plan_id: PlanUlid;
+  attempt: PlanUlid;
+  path: ReportFilePath;
+  slot: ReportFilePath;
+  plan_kind: Store.Slot.SlotPlanKind;
+  direction: "resume" | "abort";
+  start: Store.OnePathPlan.FileSha256;
+  start_held_by: Store.Slot.GitOid | "none";
+
+  @pattern("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)Z$")
+  at: string;
+
+  size: SlotSize | null;
+  equals_start: boolean | null;
+  only_copy: boolean;
+}
+
+/** An absolute path: a / or a drive letter with its separator first, and no control character (U+0000 to U+001F, U+007F) */
+@pattern("^(/|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f]*$")
+scalar ProjectFolder extends string;
+
+/** A ULID, 26 characters of Crockford's base 32 */
+@pattern("^[0-9A-HJKMNP-TV-Z]{26}$")
+scalar PlanUlid extends string;
+
+/** A slot file's size in bytes */
+@minValue(0)
+scalar SlotSize extends integer;
+
+/** A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F) */
+@pattern("^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$")
+@extension("not", #{ pattern: "(^|/)\\.{1,2}(/|$)" })
+scalar ReportFilePath extends string;
+
+@@example(
+  RecoveredSlots,
+  #{
+    slots: #[
+      #{
+        plan_id: "01JH0000000000000000000002",
+        attempt: "01JH0000000000000000000003",
+        path: "parts/base.toml",
+        slot: ".benchhand/recovered/01JH0000000000000000000002/01JH0000000000000000000003/base.toml",
+        plan_kind: "restore",
+        direction: "resume",
+        start: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+        start_held_by: "1111111111111111111111111111111111111111",
+        at: "2026-12-22T10:00:00Z",
+        size: 12,
+        equals_start: true,
+        only_copy: false,
+      }
+    ],
+    total_bytes: 12,
+  }
+);
+
+@@example(RecoveredListInput, #{ folder: "/home/ada/hw/lamp" });
+@@example(
+  RecoveredClearInput,
+  #{ folder: "/home/ada/hw/lamp", plan_id: "01JH0000000000000000000002" }
+);
+@@example(RecoveredClearInput, #{ folder: "/home/ada/hw/lamp", all: true });

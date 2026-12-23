@@ -2,6 +2,10 @@
 // Source: contracts/store/slot.tsp
 
 /**
+ * The write whose plan displaced the file: a one-path write, or a multi-file plan's restore, decision retitle or flow loop back
+ */
+export type SlotPlanKind = "single" | "restore" | "decision.rename" | "flow.loop_back";
+/**
  * A git object id, in lowercase hex: 40 characters for SHA-1, 64 for SHA-256
  */
 export type GitOid = string;
@@ -11,7 +15,7 @@ export type GitOid = string;
 export type UtcSecond = string;
 
 /**
- * Provisional: the record of one slot, written before the rename that fills it. path is the displaced file's path relative to the project folder; plan_kind and direction name the plan and the way it ran; start is the sha256 the plan expected at the path, and start_mode the permission bits the start file had; start_held_by is the commit that holds start at the path, or none when no commit does, as for a one-path write; at is when the record was written, in UTC to the second. A record with no slot folder names only benchhand's own file, from a kill before the rename. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §5, Write plans)
+ * Provisional: the record of one slot, written before the rename that fills it. path is the displaced file's path relative to the project folder; plan_kind and direction name the plan and the way it ran: single for a one-path write, which only resumes, or the operation of a multi-file write plan, whose abort displaces too; start is the sha256 the plan expected at the path, and start_mode the permission bits the start file had; start_held_by is the commit that holds start at the path, D for a plan's resume and T for its abort, or none when no commit does, as for a one-path write; at is when the record was written, in UTC to the second. A record with no slot folder names only benchhand's own file, from a kill before the rename. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §5, Write plans)
  */
 export interface SlotRecord {
   format: "benchhand.slot/1";
@@ -19,7 +23,7 @@ export interface SlotRecord {
    * A file's path relative to the project folder, with / separators: not absolute, normalised (no empty, . or .. segment, and no trailing /), and no control character (U+0000 to U+001F, U+007F)
    */
   path: string;
-  plan_kind: "single";
+  plan_kind: SlotPlanKind;
   direction: "resume" | "abort";
   /**
    * The sha256 of a file's bytes, in lowercase hex

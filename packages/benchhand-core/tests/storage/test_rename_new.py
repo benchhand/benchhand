@@ -2,15 +2,15 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The no-replace rename of a one-path write's install and a slot's put-back (bead bhn-gp6tx.3) [FI-1]."""
+"""The no-replace rename of write_new, a one-path write's install and a slot's put-back (beads bhn-gp6tx.2, bhn-gp6tx.3) [FI-1]."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
-from benchhand_core.project import noreplace
-from benchhand_core.project.noreplace import rename_new
+from benchhand_core.storage import atomic
+from benchhand_core.storage.atomic import rename_new
 
 
 @pytest.mark.parametrize("taken", ["file", "empty-folder"])
@@ -43,7 +43,7 @@ def test_a_system_without_the_call_moves_nothing_and_says_so(
 ) -> None:
     source = tmp_path / "goal"
     source.write_bytes(b"goal")
-    monkeypatch.setattr(noreplace, "_load", lambda: None)
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: None)
 
     assert rename_new(source, tmp_path / "spec.md") is False
     assert source.read_bytes() == b"goal"

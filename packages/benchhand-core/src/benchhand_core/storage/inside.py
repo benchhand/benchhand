@@ -14,7 +14,9 @@ folder, opening each component from the one before it with no link followed, so 
 after the resolution is refused rather than followed. Each folder is opened search-only where the OS has
 O_PATH (Linux), so a folder with search but no read permission still gives a readable leaf. `refuse_links_below`
 refuses a link at any folder of a path below a real folder, for the machine zone's own folders, which are never
-links (FR-063).
+links (FR-063). `open_folder_below` opens a folder below a real one the same way, making each missing folder with
+`create`, for a write that renames, links and removes names relative to the folder it opened, so a folder swapped
+for a link after the walk can't lead the write out (design-v8.7 §5, Write plans; bead bhn-gp6tx.2).
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ import stat
 from collections.abc import Sequence
 from pathlib import Path
 
+from benchhand_core.storage.atomic import sync_fd
 from benchhand_core.storage.observed import note_bytes, note_digest
 from benchhand_core.storage.served import Opener, served_opener
 
@@ -38,6 +41,11 @@ _FOLDER = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | 
 
 
 _CHUNK = 1 << 20
+# A folder a write works in: opened for reading, so it can also be synced, and never through a link.
+_WRITE_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+# What opening a link or a file as a folder with no link followed gives: ELOOP for a link (EMLINK on FreeBSD),
+# ENOTDIR for anything else that isn't a folder.
+_NOT_A_FOLDER = frozenset({errno.ELOOP, errno.EMLINK, errno.ENOTDIR})
 
 
 def resolve_refusing_loops(path: Path) -> Path:
@@ -192,6 +200,49 @@ def refuse_links_below(folder: Path, parts: Sequence[str]) -> None:
             fd = child
     finally:
         os.close(fd)
+
+
+def open_folder_below(root: Path, parts: Sequence[str], *, create: bool = False) -> int | None:
+    """A descriptor of the folder `root/parts`, which the caller closes: `root` is opened as it is, and each folder
+    of `parts` from the one before it with no link followed. `LinkedFolderError` when one is a link or not a folder,
+    perhaps swapped in since the caller looked, and nothing below it is opened; a name of `parts` that is empty,
+    `.` or `..` is refused the same way. None when one is missing; with `create` each missing one is made, and the
+    folder above it synced, so it is on disk before anything goes into it."""
+    fd = os.open(root, _WRITE_FOLDER & ~os.O_NOFOLLOW)
+    try:
+        for name in parts:
+            if name in ("", ".", "..") or "/" in name:
+                raise LinkedFolderError(f"{name!r}: not a folder name")
+            child = _open_child(fd, name, create=create)
+            if child is None:
+                os.close(fd)
+                return None
+            os.close(fd)
+            fd = child
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _open_child(fd: int, name: str, *, create: bool) -> int | None:
+    """The folder `name` in the open folder `fd`, opened with no link followed, and made first with `create`."""
+    for attempt in range(2):
+        try:
+            return os.open(name, _WRITE_FOLDER, dir_fd=fd)
+        except FileNotFoundError:
+            if not create or attempt:
+                return None
+        except OSError as failed:
+            if failed.errno in _NOT_A_FOLDER:
+                raise LinkedFolderError(f"{name}: a link or not a folder") from failed
+            raise
+        try:
+            os.mkdir(name, dir_fd=fd)
+        except FileExistsError:
+            continue  # made meanwhile: the open that follows refuses a link
+        sync_fd(fd)
+    return None
 
 
 def _sha256_served(opener: Opener, path: Path) -> str:

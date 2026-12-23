@@ -59,9 +59,14 @@ def crashing(real, at=1):
     return crashed
 
 os.rename, os.replace, os.link = crashing(os.rename), crashing(os.replace), crashing(os.link)
+
+from benchhand_core.storage import atomic
+
+atomic.rename_new = crashing(atomic.rename_new)
 """
-"""The head of a writer script that is killed by `os._exit` right after its first `os.rename`, `os.replace` or
-`os.link` onto the name `plan["crash"]` (a name ending in `-` is a prefix). It sets `root` and `plan` from its
+"""The head of a writer script that is killed by `os._exit` right after its first `os.rename`, `os.replace`,
+`os.link` or `atomic.rename_new` (`write_new`'s publication) onto the name `plan["crash"]` (a name ending in `-` is
+a prefix). It sets `root` and `plan` from its
 arguments; `crashing(real, at=0)` hooks another call, one that names its file in its first argument."""
 
 _CRASHER = (

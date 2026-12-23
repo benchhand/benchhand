@@ -177,6 +177,11 @@ SWEEP = [
     ),
     (["config", "set"], ["chain.no_such_limit", "5"], REFUSED, "error settings.limit_unknown"),
     (["config", "set"], ["chain.max_arguments_bytes", "0"], REFUSED, "error settings.limit_out_of_range"),
+    # The working directory holds the prototype's design/, which no v8 tool opens.
+    (["recovered", "list"], [], REFUSED, "error project.old_layout"),
+    (["recovered", "list"], ["--no-such-option"], USAGE, "No such option"),
+    (["recovered", "clear"], [], REFUSED, "error recovered.target_missing"),
+    (["recovered", "clear"], ["--all"], REFUSED, "error project.old_layout"),
 ]
 
 

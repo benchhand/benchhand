@@ -17,6 +17,7 @@ import ctypes
 import errno
 import json
 import os
+import shutil
 import signal
 import threading
 import time
@@ -25,11 +26,11 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 
 import pytest
-from benchhand_core.project import noreplace
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.onepath import OnePathResult, OnePathWrite, sha256_of, write_one_path
 from benchhand_core.project.open import Opened, Refused, open_project
 from benchhand_core.project.store import Store, find_store
+from benchhand_core.storage import atomic
 from benchhand_core.storage.lock import hold_store_lock
 from git_support import snapshot
 
@@ -219,7 +220,7 @@ def _without_id(folder: Path) -> None:
 def _install_exdev(monkeypatch: pytest.MonkeyPatch) -> None:
     """``.benchhand/tmp/`` on another file system than the path, ``.benchhand/recovered/`` on the same one: the
     goal's no-replace rename fails with ``EXDEV``."""
-    real = noreplace._load()
+    real = atomic._load_rename_new()
     assert real is not None
 
     def rename(src_fd: int, src: bytes, dst_fd: int, dst: bytes) -> int:
@@ -228,7 +229,7 @@ def _install_exdev(monkeypatch: pytest.MonkeyPatch) -> None:
             return -1
         return real(src_fd, src, dst_fd, dst)
 
-    monkeypatch.setattr(noreplace, "_load", lambda: rename)
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: rename)
 
 
 def _no_rename(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -238,7 +239,7 @@ def _no_rename(monkeypatch: pytest.MonkeyPatch) -> None:
         ctypes.set_errno(errno.EINVAL)
         return -1
 
-    monkeypatch.setattr(noreplace, "_load", lambda: rename)
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: rename)
 
 
 def _links(path: Path) -> int:
@@ -251,7 +252,7 @@ def _rename_exdev(monkeypatch: pytest.MonkeyPatch) -> None:
     real = os.rename
 
     def rename(src: object, dst: object, **kwargs: object) -> None:
-        if "/.benchhand/recovered/" in str(dst):
+        if kwargs.get("dst_dir_fd") is not None:  # only the rename into a slot goes by folder descriptors
             raise OSError(errno.EXDEV, "Invalid cross-device link")
         real(src, dst, **kwargs)  # type: ignore[arg-type]
 
@@ -537,6 +538,25 @@ def test_a_goal_that_cant_be_moved_to_the_path_links_the_displaced_file_back_and
     assert (result.written, _codes(result.findings)) == (False, [("write.cross_device", "error")])
     assert (folder / SPEC).read_bytes() == START
     assert os.path.samefile(folder / SPEC, slot)
+    assert _tmp_writes(folder) == []
+
+
+def test_a_linked_recovered_folder_is_path_outside_and_nothing_moves_through_it(tmp_path: Path) -> None:
+    """``.benchhand/recovered/`` a link to a folder outside the project, before the write: its slot would land
+    there, so the write refuses and moves nothing (bead bhn-gp6tx.2)."""
+    folder = _project(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    recovered = folder / ".benchhand" / "recovered"
+    if recovered.is_dir():
+        shutil.rmtree(recovered)
+    os.symlink(outside, recovered)
+
+    result = _write(folder)
+
+    assert (result.written, _codes(result.findings)) == (False, [("write.path_outside", "error")])
+    assert (folder / SPEC).read_bytes() == START
+    assert list(outside.iterdir()) == []
     assert _tmp_writes(folder) == []
 
 

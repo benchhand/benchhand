@@ -5123,6 +5123,30 @@ cli:
     source:
       kind: code
       ref: packages/benchhand/src/benchhand/cli/config.py#config_set
+  - name: recovered list
+    descriptor: recovered.list
+    capability: cli-app
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/recovered.py#recovered_list
+    phase: 3
+    access: admin
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/recovered.py#recovered_list
+  - name: recovered clear
+    descriptor: recovered.clear
+    capability: cli-app
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/recovered.py#recovered_clear
+    phase: 3
+    access: admin
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/recovered.py#recovered_clear
   - name: policy get
     capability: gate-policy
     status: planned
