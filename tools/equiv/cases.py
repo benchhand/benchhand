@@ -63,11 +63,14 @@ def _examples(node: Any, schema_id: str, pointer: str = "") -> Iterator[tuple[st
     if isinstance(node, list):
         for index, item in enumerate(node):
             yield from _examples(item, schema_id, f"{pointer}/{index}")
-        return
-    if not isinstance(node, dict):
-        return
-    for example in node.get("examples", []) if isinstance(node.get("examples"), list) else []:
-        yield (f"{schema_id}#{pointer}" if pointer else schema_id), example
+    elif isinstance(node, dict):
+        for example in node.get("examples", []) if isinstance(node.get("examples"), list) else []:
+            yield (f"{schema_id}#{pointer}" if pointer else schema_id), example
+        yield from _keyword_examples(node, schema_id, pointer)
+
+
+def _keyword_examples(node: dict[str, Any], schema_id: str, pointer: str) -> Iterator[tuple[str, Any]]:
+    """The examples below each schema keyword of `node`, a map of schemas by the name of each of its schemas."""
     for key, value in node.items():
         if key in DATA_KEYWORDS or key.startswith("x-"):
             continue

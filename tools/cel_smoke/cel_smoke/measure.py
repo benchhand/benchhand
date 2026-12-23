@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
@@ -66,12 +66,17 @@ def expression_depth(payload: bytes) -> int:
     while pending:
         node, depth = pending.pop()
         deepest = max(deepest, depth)
-        for field, value in node.ListFields():
-            if field.message_type is None:
-                continue
-            for child in [value] if isinstance(value, Message) else value:
-                pending.append((child, depth + 1 if child.DESCRIPTOR.full_name == EXPR else depth))
+        pending.extend(_expr_children(node, depth))
     return deepest
+
+
+def _expr_children(node: Message, depth: int) -> Iterator[tuple[Message, int]]:
+    """Each message child of `node` with its depth: one deeper for an `Expr`, the same for any other message."""
+    for field, value in node.ListFields():
+        if field.message_type is None:
+            continue
+        for child in [value] if isinstance(value, Message) else value:
+            yield child, depth + 1 if child.DESCRIPTOR.full_name == EXPR else depth
 
 
 def _largest(name: str, paths: Iterable[Path], bound: int) -> Measure:

@@ -282,6 +282,26 @@ class TwoSessionCell:
     def check(self, value: Any, _index: int) -> Judged:
         save = fresh_save(self.copies, self.seed.save_path)
         before = tree_snapshot(self.copies.work)
+        calls = self._race(save, value)
+        if calls is None:
+            hung = OracleResult(
+                OracleId.O2, Outcome.failed, "a session didn't return within its call's bound"
+            )
+            return first_failure({OracleId.O2: hung}, CaseSite(self.case_id, "F8", self.seed.tool))
+        after = tree_snapshot(self.copies.work)
+        runs = [run for run, _ in calls]
+        envelopes = [envelope for _, envelope in calls]
+        conflict = any(
+            code in self.seed.conflict_codes for envelope in envelopes for code in _codes(envelope)
+        )
+        problem = save_problem(save, read_final(self.copies, save), conflict)
+        tree = TreeChange(before, after, {save.path: _digest(save.saved)})
+        results = self._results(runs, envelopes, problem, tree)
+        return first_failure(results, CaseSite(self.case_id, "F8", self.seed.tool), runs[0] if runs else None)
+
+    def _race(self, save: EditorSave, value: Any) -> list[tuple[ContainedRun, dict[str, Any] | None]] | None:
+        """The calls of both sessions while the editor saves `value["delay"]` seconds in, or None when a thread
+        is still running after its bound. The delay is read after the arguments are serialised."""
         calls: list[tuple[ContainedRun, dict[str, Any] | None]] = []
         arguments = json.dumps(self.seed.arguments)
 
@@ -295,24 +315,23 @@ class TwoSessionCell:
             float(value["delay"]), (self.copies.work / save.path).write_bytes, (save.saved,)
         )
         editor.daemon = True
-        for thread in [*threads, editor]:
+        everyone = [*threads, editor]
+        for thread in everyone:
             thread.start()
-        for thread in [*threads, editor]:
+        for thread in everyone:
             thread.join(self.limit.seconds + JOIN_MARGIN_SECONDS)
-        if len(calls) != len(threads) or any(thread.is_alive() for thread in [*threads, editor]):
-            hung = OracleResult(
-                OracleId.O2, Outcome.failed, "a session didn't return within its call's bound"
-            )
-            return first_failure({OracleId.O2: hung}, CaseSite(self.case_id, "F8", self.seed.tool))
-        after = tree_snapshot(self.copies.work)
-        runs = [run for run, _ in calls]
-        envelopes = [envelope for _, envelope in calls]
-        conflict = any(
-            code in self.seed.conflict_codes for envelope in envelopes for code in _codes(envelope)
-        )
-        problem = save_problem(save, read_final(self.copies, save), conflict)
-        tree = TreeChange(before, after, {save.path: _digest(save.saved)})
-        results = {
+        if len(calls) != len(threads) or any(thread.is_alive() for thread in everyone):
+            return None
+        return calls
+
+    def _results(
+        self,
+        runs: list[ContainedRun],
+        envelopes: list[dict[str, Any] | None],
+        problem: str | None,
+        tree: TreeChange,
+    ) -> dict[OracleId, OracleResult]:
+        return {
             OracleId.O1: worst(*(no_crash(run, DOCUMENTED_EXIT_CODES) for run in runs)),
             OracleId.O2: worst(*(call_bounded(run, self.limit) for run in runs)),
             OracleId.O3: worst(*(contract(envelope, self.seed.tool) for envelope in envelopes)),
@@ -322,4 +341,3 @@ class TwoSessionCell:
             OracleId.O5: worst(*(refusal_leaves_no_trace(envelope, tree) for envelope in envelopes)),
             OracleId.O7: self.copies.sentinel.judge(runs),
         }
-        return first_failure(results, CaseSite(self.case_id, "F8", self.seed.tool), runs[0] if runs else None)

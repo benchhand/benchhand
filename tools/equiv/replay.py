@@ -122,13 +122,18 @@ def mutants(instance: Any) -> Iterator[Any]:
     for path in _paths(instance):
         value = _at(instance, path)
         if path:
-            if isinstance(_at(instance, path[:-1]), dict):
-                yield _removed(instance, path)
-            for replacement in (_other_type(value), None, 0, -1, 1e9, "", "Z", True, [], {}):
-                if replacement != value:
-                    yield _replaced(instance, path, replacement)
+            yield from _edited(instance, path, value)
         if isinstance(value, dict) or isinstance(value, list) and value:
             yield _grown(instance, path)
+
+
+def _edited(instance: Any, path: tuple[Any, ...], value: Any) -> Iterator[Any]:
+    """`instance` with the key at `path` dropped, then with its value replaced by each other type or edge value."""
+    if isinstance(_at(instance, path[:-1]), dict):
+        yield _removed(instance, path)
+    for replacement in (_other_type(value), None, 0, -1, 1e9, "", "Z", True, [], {}):
+        if replacement != value:
+            yield _replaced(instance, path, replacement)
 
 
 def _mutant_cases(case: dict[str, Any]) -> Iterator[dict[str, Any]]:

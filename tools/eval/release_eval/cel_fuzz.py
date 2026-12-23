@@ -139,10 +139,16 @@ def _node(reference: str, base: str) -> tuple[Any, str]:
     return schema_at(target), urldefrag(target).url
 
 
-def _string_reads(node: Any, base: str, value: Any, path: str, depth: int = 0) -> Iterator[tuple[str, str]]:
+def _resolved(node: Any, base: str, depth: int) -> tuple[Any, str, int]:
+    """`node` with each `$ref` at its head followed, up to `MAX_READ_DEPTH`, and the base and depth that reaches."""
     while isinstance(node, Mapping) and "$ref" in node and depth <= MAX_READ_DEPTH:
         node, base = _node(node["$ref"], base)
         depth += 1
+    return node, base, depth
+
+
+def _string_reads(node: Any, base: str, value: Any, path: str, depth: int = 0) -> Iterator[tuple[str, str]]:
+    node, base, depth = _resolved(node, base, depth)
     if not isinstance(node, Mapping) or depth > MAX_READ_DEPTH:
         return
     if node.get("type") == "string" and isinstance(value, str) and _PLAIN_TEXT.fullmatch(value):
@@ -154,6 +160,13 @@ def _string_reads(node: Any, base: str, value: Any, path: str, depth: int = 0) -
     if isinstance(entries, Mapping) and "properties" not in node:
         yield from _entry_reads(entries, base, value, path, depth)
         return
+    yield from _required_reads(node, base, value, path, depth)
+
+
+def _required_reads(
+    node: Mapping[str, Any], base: str, value: Mapping[str, Any], path: str, depth: int
+) -> Iterator[tuple[str, str]]:
+    """The reads of each required property of `node` that `value` holds, under a plain identifier."""
     properties = node.get("properties")
     if not isinstance(properties, Mapping):
         return

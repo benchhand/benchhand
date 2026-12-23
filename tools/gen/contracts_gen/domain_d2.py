@@ -359,20 +359,23 @@ def _aggregates(ids: list[str], parents: dict[str, list[str]], root: str | None)
 
 def _owners(ids: list[str], parents: dict[str, list[str]], root: str | None) -> dict[str, str]:
     """The root of each class's aggregate: that of its parents when they agree, else the class itself."""
-    owner: dict[str, str] = {}
-    for class_ in ids:
-        if class_ == root or not parents[class_]:
-            owner[class_] = class_
+    owner = {class_: class_ for class_ in ids if class_ == root or not parents[class_]}
     while len(owner) < len(ids):
-        pending = [class_ for class_ in ids if class_ not in owner]
-        ready = [class_ for class_ in pending if all(parent in owner for parent in parents[class_])]
-        if not ready:  # a cycle with no way in: take the first class that something already placed holds
-            held = [class_ for class_ in pending if any(parent in owner for parent in parents[class_])]
-            ready = held[:1] or pending[:1]
-        for class_ in ready:
+        for class_ in _ready(ids, parents, owner):
             heads = {owner[parent] for parent in parents[class_] if parent in owner}
             owner[class_] = heads.pop() if len(heads) == 1 else class_
     return owner
+
+
+def _ready(ids: list[str], parents: dict[str, list[str]], owner: dict[str, str]) -> list[str]:
+    """The classes without an owner whose parents all have one; with none, the first class of a cycle."""
+    pending = [class_ for class_ in ids if class_ not in owner]
+    ready = [class_ for class_ in pending if all(parent in owner for parent in parents[class_])]
+    if ready:
+        return ready
+    # a cycle with no way in: take the first class that something already placed holds
+    held = [class_ for class_ in pending if any(parent in owner for parent in parents[class_])]
+    return held[:1] or pending[:1]
 
 
 def _children(head: str, members: list[str], parents: dict[str, list[str]]) -> dict[str, list[str]]:

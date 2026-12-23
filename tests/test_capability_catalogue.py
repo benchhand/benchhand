@@ -16,6 +16,7 @@ import yaml
 from capability_catalogue import checks
 from capability_catalogue.catalogue import Catalogue, CatalogueError, load_catalogue
 from capability_catalogue.checks import (
+    _references,
     check_catalogue,
     check_registry,
     cli_named,
@@ -228,6 +229,21 @@ def test_an_mcp_surface_without_a_baseline_tool_must_say_so_and_is_a_gap(tmp_pat
     text = render_page(Catalogue(data))
     assert "| `jobs://` | – | – | **missing:** no tool lists the job resources. | P3 |" in text
     assert "### MCP surfaces with a missing baseline (1)\n\n- [jobs](#jobs): no tool lists" in text
+
+
+def test_the_references_read_each_field_when_they_reach_it_not_when_the_item_starts() -> None:
+    """The check yields as it goes, so a caller that consumes it step by step sees a field edited between steps."""
+    data = _catalogue()
+    jobs = data["capabilities"][0]
+    jobs["mcp"] = ["missing-list"]
+    references = _references(Catalogue(data))
+
+    assert next(references).startswith("capability jobs names the MCP tool missing-list")
+    jobs["mcp"] = _surface(baseline=["missing-baseline"])
+
+    remaining = list(references)
+    assert len(remaining) == 1
+    assert remaining[0].startswith("capability jobs names the baseline tool missing-baseline")
 
 
 def test_a_catalogue_whose_references_resolve_has_no_problems() -> None:

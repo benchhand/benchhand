@@ -73,7 +73,7 @@ max-complexity = 10
 # comprehensions, so this is the limit that holds them. Enforced outright, like the ruff limits: a function over
 # 15 is split, not listed. Tests and their fixtures are out of scope.
 [tool.complexipy]
-paths = ["packages", "providers"]
+paths = ["packages", "providers", "tools"]
 max-complexity-allowed = 15
 exclude = [
   "**/tests/**",
