@@ -1,0 +1,58 @@
+...@../../classes
+direction: right
+
+"aggregate__store_features": {
+  class: aggregate
+  label: "features"
+  "store_features": {
+    class: document
+    label: "features  «document»"
+    shape: sql_table
+    "format": "const benchhand.features/1" { constraint: "req" }
+    "parts": "PartFeatures by key" { constraint: "req" }
+  }
+  "store_features__PartFeatures": {
+    class: owned
+    label: "PartFeatures  «type»"
+    shape: sql_table
+    "features": "Feature by key" { constraint: "req" }
+  }
+  "store_features__Feature": {
+    class: owned
+    label: "Feature  «type»"
+    shape: sql_table
+    "kind": "FeatureSlug" { constraint: "req" }
+    "source": "FeatureSource = drawing_features" { constraint: "req" }
+    "locator": "FeatureLocator" { constraint: "req" }
+    "relations": "FeatureRelations"
+  }
+  "store_features__FeatureLocator": {
+    class: owned
+    label: "FeatureLocator  «type»"
+    shape: sql_table
+    "patches": "FeaturePatch[1..4096]" { constraint: "req" }
+    "anchors": "FeatureAnchors"
+  }
+}
+"store_features__FeaturePatch": {
+  class: owned
+  label: "FeaturePatch  «type»"
+  shape: sql_table
+  "support_type": "FeatureSupport" { constraint: "req" }
+  "point_mm": "ProjectVec3" { constraint: "req" }
+  "normal": "ProjectVec3" { constraint: "req" }
+  "region": "FeatureSlug"
+}
+"store_features__FeatureAnchor": {
+  class: owned
+  label: "FeatureAnchor  «type»"
+  shape: sql_table
+  "point_mm": "ProjectVec3" { constraint: "req" }
+  "direction": "ProjectVec3"
+}
+
+"aggregate__store_features"."store_features__FeatureLocator"."patches" -> "store_features__FeaturePatch": "patches [1..4096]" { class: composition }
+"aggregate__store_features"."store_features__FeatureLocator"."anchors" -> "store_features__FeatureAnchor": "anchors [0..64]" { class: composition }
+"aggregate__store_features"."store_features__Feature"."locator" -> "aggregate__store_features"."store_features__FeatureLocator": "locator [1]" { class: composition }
+"aggregate__store_features"."store_features__PartFeatures"."features" -> "aggregate__store_features"."store_features__Feature": "features [0..1024]" { class: composition }
+"aggregate__store_features"."store_features"."parts" -> "aggregate__store_features"."store_features__PartFeatures": "parts [0..5000]" { class: composition }
