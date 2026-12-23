@@ -15,7 +15,8 @@ start bytes, so a path is classified by the sha256 of its bytes against those of
 
 0. **Settle** each slot record of the path with no check record: run step 3 on it against its recorded start,
    whatever the direction. A record whose rename never happened names only benchhand's own file and is removed.
-1. **Classify** by the bytes X at the path: X = goal is done; X = start, or X absent, runs steps 2 to 4; anything
+1. **Classify** by the bytes X at the path: X = goal is done, once the path's folder is synced, since an earlier
+   run may have put it there and failed before its own sync; X = start, or X absent, runs steps 2 to 4; anything
    else is ``write.conflict``, and nothing moves.
 2. **Displace** (skipped when X is absent): the slot record, synced, then ``mkdir`` of a fresh slot folder, then the
    rename of the path into it. No slot is reused, and a slot is never deleted. A displaced entry that isn't a
@@ -407,6 +408,7 @@ def _steps(
     current = _current(site.folder, entry.path)
     fault_point("classified")
     if current.sha256 == sides.goal_sha256:
+        _sync_reached(site.folder, entry.path)
         return []
     if current.sha256 is not None and current.sha256 != sides.start_sha256:
         return [
@@ -430,6 +432,18 @@ def _current(folder: Path, path: str) -> Observed:
     parts = PurePosixPath(path).parts
     with contained(folder, parts[:-1], path) as fd:
         return Observed(None) if fd is None else observe_at(fd, parts[-1])
+
+
+def _sync_reached(folder: Path, path: str) -> None:
+    """Sync the nearest folder of a path found at its goal that exists, through descriptors. An earlier run may have
+    put the path there and then failed to sync its folder, so the change may still be in memory only; completion
+    retires the intent after this, and no power loss may bring the old entry back with no intent to undo it."""
+    parts = PurePosixPath(path).parts[:-1]
+    for depth in range(len(parts), -1, -1):
+        with contained(folder, parts[:depth], path) as fd:
+            if fd is not None:
+                sync_fd(fd)
+                return
 
 
 def _conflict(path: str, why: str, slot: Slot | None = None) -> Finding:
