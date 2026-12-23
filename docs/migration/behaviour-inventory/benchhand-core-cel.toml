@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "packages/benchhand-core/tests/cel/test_conformance.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the host's half of the CEL conformance run stays (cel/ is kept under O3 (c)); it reads the case files shared with the Go half and contracts/cel/scopes.yaml with PyYAML (:45, :52, :57), so M5.7g chooses its reader"
+
+[[module]]
+path = "packages/benchhand-core/tests/cel/test_eval.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "CelHost.eval stays; its scope declarations are read from contracts/cel/scopes.yaml with PyYAML (:77), so M5.7g chooses the reader"
+
+[[module]]
+path = "packages/benchhand-core/tests/cel/test_presence.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the presence lint of CelHost.check stays; it reads the shared tests/fixtures/cel/presence/cases.yaml with PyYAML (:106), so M5.7g chooses the reader"
+
+[[module]]
+path = "packages/benchhand-core/tests/cel/test_rule_lists.py"
+disposition = "port"
+bead = "M2.14"
+reason = "its project-list cases test the YAML rule-list loader that M2.13 moved to gateflow/project_lists.py; M2.14 ports them to the [rules.<name>] tables of flow.toml and moves the loader back"
+
+[[module]]
+path = "packages/benchhand-core/tests/cel/test_shipped_rule_lists.py"
+disposition = "port"
+bead = "M2.14"
+reason = "the four shipped rule lists stay with the flow graph (O3 (c)); they read the shipped .celpolicy lists and a prototype fixture with PyYAML (:72, :315, :591), which the flow.toml port replaces before M5.7g"

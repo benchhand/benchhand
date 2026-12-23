@@ -1,0 +1,421 @@
+capabilities:
+  - id: provider-runtime
+    title: Provider runtime and conformance kit
+    purpose: 'The package a provider is built on: framing, initialize
+      negotiation, hook dispatch, cancellation, progress, artifacts,
+      and the conformance kit that every built-in provider passes
+      in CI, generated from the contract''s valid and invalid examples.'
+    layer: providers
+    container: containers.md:providerRuntime
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    note: Built ahead on an unmerged branch (docs/phases/phase-0-1.md#built-ahead-waiting-for-their-gate);
+      not on main.
+    owner:
+      - packages/benchhand-provider
+    contracts:
+      - provider/protocol.schema.json
+      - provider/manifest.schema.json
+    prototype:
+      - skills/cad-model/scripts/cadmodel/runner.py
+    depends_on:
+      - provider-protocol-contract
+      - contract-validation
+    adrs:
+      - 6
+      - 13
+    no_tool_reason: Providers are reached through the host, not through
+      tools.
+  - id: provider-host
+    title: Provider host
+    purpose: 'The core side of the provider protocol: start each provider
+      in its own environment, negotiate, own the per-hook deadlines
+      and the cancel grace period, verify artifacts, and kill the
+      whole process group so no provider outlives the server. A missing
+      provider or hook gives UNKNOWN coverage, never PASS.'
+    layer: core
+    container: containers.md:providerHost
+    phase: 4
+    status: planned
+    scope: deferred
+    source:
+      kind: plan
+      ref: docs/design-plan.md#1-layered-architecture
+    note: The owner decided on 2026-11-28 that a long provider call
+      becomes a job of the job service whose work is one request on a
+      connection the host keeps open, not a command that starts its own
+      provider (specs/010-provider-runtime/spec.md). The request runs
+      through spec 004's JobWork seam, the lead's decision 004-Q2
+      (specs/004-jobs/plan.md).
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - provider/protocol.schema.json
+    depends_on:
+      - provider-runtime
+      - job-service
+    open_questions:
+      - artifact-placement
+    adrs:
+      - 4
+      - 6
+      - 13
+    no_tool_reason: Internal to the server.
+  - id: provider-environments
+    title: Provider environments
+    purpose: Build each provider's uv environment from its manifest,
+      keyed by dependency set, so CadQuery (OCP 7.9) and build123d
+      (OCP 8.0) never share a process; long-lived providers stay resident
+      with warm imports, which replaces the prototype's warm-up and
+      its per-script launcher.
+    layer: providers
+    container: containers.md:providerRuntime
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#6-provider-protocol-d13
+    owner:
+      - packages/benchhand-provider
+    contracts:
+      - provider/manifest.schema.json
+    prototype:
+      - skills/cad-flow/scripts/run.py
+      - skills/cad-flow/scripts/clean_envs.py
+      - skills/cad-model/scripts/cadmodel/scriptenv.py
+    depends_on:
+      - provider-runtime
+    adrs:
+      - 2
+      - 13
+    no_tool_reason: env.doctor reports on it; nothing else drives
+      it.
+  - id: provider-cli
+    title: Provider-declared CLI subcommands
+    purpose: A provider manifest may declare [cli] subcommands, mounted
+      as `benchhand <provider> <cmd>` and run through the provider
+      protocol, such as `benchhand freecad probe`; the benchhand.cli
+      entry point is the in-process alternative for core packages.
+    layer: cli
+    container: containers.md:cli
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand
+      - packages/benchhand-provider
+    contracts:
+      - provider/manifest.schema.json
+      - provider/protocol.schema.json#/$defs/CliRunParams
+      - provider/cli.schema.json
+    depends_on:
+      - provider-runtime
+      - provider-host
+    adrs:
+      - 1
+      - 13
+  - id: freecad-runtime
+    title: FreeCAD provider and supported versions
+    purpose: Find FreeCAD (FREECADCMD, which never falls back, then
+      the managed directory, PATH, the macOS bundle and an AppImage, taking
+      the first supported one), install a supported version with consent
+      from freecad-versions.toml into the user data folder, refuse a version
+      that isn't on the list with a fix, and run each hook call as its own
+      freecadcmd job. A compatibility suite qualifies each new FreeCAD release
+      in CI.
+    layer: providers
+    container: containers.md:freecadProvider
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    note: Built ahead on an unmerged branch (docs/phases/phase-0-1.md#built-ahead-waiting-for-their-gate);
+      not on main.
+    owner:
+      - packages/benchhand-core
+      - providers/freecad
+    contracts:
+      - provider/manifest.schema.json
+      - env/freecad-versions.schema.json
+      - env/freecad-install.schema.json
+      - env/freecad-probe.schema.json
+    prototype:
+      - skills/cad-drawings/scripts/freecad_runtime.py
+      - skills/cad-analysis/scripts/freecad_lookup.py
+    depends_on:
+      - provider-runtime
+    adrs:
+      - 5
+      - 6
+    no_tool_reason: env.doctor reports it and setup installs it; the
+      output tools use it.
+  - id: store-provider
+    title: Artifact store provider
+    purpose: Artifact storage behind the store provider kind (put,
+      get, list), filesystem first.
+    layer: providers
+    container: containers.md:store
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - providers/store-fs
+    contracts:
+      - provider/protocol.schema.json#/$defs/StorePutParams
+    depends_on:
+      - provider-host
+    open_questions:
+      - artifact-placement
+    adrs:
+      - 6
+    no_tool_reason: The host uses it to place artifacts.
+  - id: policy-provider
+    title: Default policy provider
+    purpose: The policy provider kind (evaluate) contributes rule
+      lists and gate requirements in CEL, which the flow engine combines
+      with the flow's own (docs/design-plan.md#5-flow-engine-and-rules-d14). The plan names its
+      default implementation, policy-default, in its provider tree.
+    layer: providers
+    container: containers.md:policy
+    phase: null
+    status: planned
+    scope: deferred
+    source:
+      kind: plan
+      ref: docs/design-plan.md#5-flow-engine-and-rules-d14
+    owner:
+      - providers/policy-default
+    contracts:
+      - provider/protocol.schema.json#/$defs/PolicyEvaluateParams
+      - policy/contribution.schema.json
+    depends_on:
+      - provider-host
+      - gate-policy
+    open_questions:
+      - no-phase
+    adrs:
+      - 6
+    no_tool_reason: The flow engine calls it.
+  - id: part-source-provider
+    title: Part sources
+    purpose: 'A part-source provider kind for standards-parts data and
+      for part generators run out of process, such as FreeCAD Fasteners
+      and FCGear. A generated STEP is frozen with its provenance: the
+      addon and its commit, the FreeCAD version, the call, its parameters
+      and the sha256. CC-BY-SA data ships as a separate package beside
+      the MPL core.'
+    layer: providers
+    container: containers.md:providers
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
+    owner:
+      - contracts
+      - providers/freecad
+    contracts_planned:
+      - the part-source hook kind and its hooks (provider protocol)
+    depends_on:
+      - standards-parts-data
+      - freecad-environment-pins
+    adrs:
+      - 6
+      - 13
+  - id: freecad-environment-pins
+    title: FreeCAD addon pins and Python lock
+    purpose: 'The provider manifest''s environment.freecad gains addons:
+      [{url, commit}] and a hashed lock of pure-Python dependencies,
+      so addon generators such as Fasteners and FCGear run pinned. The
+      SheetMetal unfolder, which needed networkx, left the production
+      manifest on 2026-12-16 (CAD-libraries D-45 as amended).'
+    layer: contracts
+    container: containers.md:freecadProvider
+    phase: 2
+    status: built
+    scope: baseline
+    evidence:
+      - contracts/provider/manifest.tsp
+    note: The contract is built (manifest schema 1.1.0), so contracts owns
+      it. Installing the addons, checking each commit after checkout and
+      installing the hashed lock are runtime work of the FreeCAD runtime
+      (spec 015, providers/freecad), in the freecad environment build under
+      spec 010's builder policy (owner, clarify 2026-12-03).
+    source:
+      kind: plan
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
+    owner:
+      - contracts
+    contracts:
+      - provider/manifest.schema.json
+    depends_on:
+      - provider-environments
+    adrs:
+      - 5
+      - 13
+  - id: resident-kernels
+    title: Resident kernel providers with a worker per job
+    purpose: 'Keep the kernel providers resident with OCP imported
+      once, fork a fresh worker per job before any boolean runs, kill
+      the worker''s process group when the job ends, and hold the decoded
+      shapes of the current and previous version. Every result says
+      whether it ran warm, and why not when it didn''t.'
+    layer: providers
+    container: containers.md:kernels
+    phase: 4
+    status: proposed
+    scope: deferred
+    source:
+      kind: design
+      ref: docs/design/edit-loop-performance.md#2-resident-kernels-with-a-worker-forked-per-job
+    note: The owner decided on 2026-11-27 that on Windows the resident
+      kernel takes a cold path and reports warm false, recorded in
+      the new resident-kernel ADR, and that spawn-based worker pools
+      stay a spike (Q1, docs/design/edit-loop-performance.md).
+      The envelope carries warm at its top level on every tool result
+      (Q5, docs/design/edit-loop-performance.md).
+    owner:
+      - providers/kernel-cadquery
+      - providers/kernel-build123d
+      - packages/benchhand-provider
+    contracts:
+      - provider/manifest.schema.json
+    contracts_planned:
+      - warm, with its reason, in the provider protocol's HookResultBase
+        and in the envelope (design note, gain 2)
+    depends_on:
+      - provider-runtime
+      - provider-host
+    adrs:
+      - 13
+      - 28
+    no_tool_reason: Providers are reached through the host, not through
+      tools.
+  - id: edit-loop
+    title: One edit-loop job
+    purpose: Build a version, then check and diff only the changed
+      parts from the shapes the resident kernel holds, in one job,
+      and return the changed parts, their shared, A-only and B-only
+      volumes and the blocking findings.
+    layer: providers
+    container: containers.md:kernels
+    phase: 4
+    status: proposed
+    scope: deferred
+    source:
+      kind: design
+      ref: docs/design/edit-loop-performance.md#3-one-edit-loop-job
+    owner:
+      - packages/benchhand-core
+      - providers/kernel-cadquery
+      - providers/kernel-build123d
+    contracts_planned:
+      - the model.edit_loop input and output, reusing the version-diff
+        result (design note, gain 3)
+    depends_on:
+      - model-build
+      - check-orchestration
+      - model-diff
+      - fact-cache
+      - resident-kernels
+      - job-service
+    adrs:
+      - 18
+
+tools:
+  - name: provider.cli
+    capability: provider-cli
+    access: read
+    input: provider/cli.schema.json#/$defs/ProviderCliReadInput
+    output: provider/protocol.schema.json#/$defs/CliRunResult
+    envelope: sync
+    gate: none
+    phase: 4
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/provider/cli.tsp#providerCliRead
+    note: Runs a provider's `cli` entry of access read, which `benchhand
+      <provider> <cmd>` mounts (spec 010, FR-051 to FR-053). The contract
+      is provisional at 0.1.0. The body is a stub until spec 010 builds it.
+  - name: model.edit_loop
+    capability: edit-loop
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: design
+      ref: docs/design/edit-loop-performance.md#3-one-edit-loop-job
+    note: Whether the loop is a tool of its own or a mode of model.build
+      is the contract's choice.
+    implied_by:
+      - docs/design/edit-loop-performance.md#3-one-edit-loop-job
+
+cli:
+  - name: <provider> <cmd>
+    capability: provider-cli
+    status: planned
+    phase: 4
+    access: read
+    role: provider
+    source:
+      kind: plan
+      ref: docs/design-plan.md#7-cli-d1
+    note: A provider's `read` entry, served by the `provider.cli`
+      descriptor. Stage-gate class `none`. It never writes the record
+      (spec 010 FR-053, FR-068).
+  - name: <provider> <admin-cmd>
+    descriptor: provider.cli_admin
+    capability: provider-cli
+    status: planned
+    phase: 4
+    access: admin
+    role: admin
+    source:
+      kind: plan
+      ref: docs/design-plan.md#7-cli-d1
+    note: A provider's `admin` entry, served by the
+      `provider.cli_admin` descriptor. It administers the provider's own
+      environment, so its role is admin. Stage-gate class `none`. It has
+      no MCP tool (spec 010 FR-053; spec 011 FR-007).
+  - name: freecad probe
+    capability: freecad-runtime
+    status: planned
+    phase: 4
+    access: read
+    role: provider
+    source:
+      kind: plan
+      ref: docs/design-plan.md#7-cli-d1
+
+prototype_commands:
+  - command: clean_envs.py
+    path: skills/cad-flow/scripts/clean_envs.py
+    capability: provider-environments
+    note: The provider host owns the environments; no tool lists or
+      deletes them.
+    replaced_without_tool: internal
+  - command: run.py
+    path: skills/cad-flow/scripts/run.py
+    capability: provider-environments
+    note: The launcher of every other command; D1 drops the per-skill
+      uv run --script commands.
+    replaced_without_tool: internal

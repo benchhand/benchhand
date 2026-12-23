@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# The beads a `port` or `keep` row of `behaviour-inventory.toml` may name, and the slice ids its `[[deleted]]` entries
+# The beads a `port` or `keep` row of `behaviour-inventory/` may name, and the slice ids its `[[deleted]]` entries
 # use. Kept apart from the inventory so that a row cannot name a bead only because the same table declares it
 # (design-v8.2 section 14, M1.2: a port row's bead must exist).
 #

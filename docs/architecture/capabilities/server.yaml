@@ -1,0 +1,527 @@
+capabilities:
+  - id: result-envelope
+    title: Result envelope and next actions
+    purpose: 'Every tool returns one envelope as structuredContent:
+      status (ok, refused, pending or error), a verdict for checks,
+      findings, artifacts by absolute path, guidance, and next_actions,
+      the tool calls that make sense next, so the agent rarely needs
+      flow.guide again.'
+    layer: mcp-surface
+    container: containers.md:surface
+    phase: 2
+    status: partial
+    scope: baseline
+    evidence:
+      - contracts/envelope/envelope.tsp
+      - docs/contract/envelope.md
+    note: The contract is on main at 0.3.0, provisional. Phase 2 builds
+      next_actions in the flow engine, and Phase 3 the tools that
+      return the envelope.
+    owner:
+      - packages/benchhand-core
+      - contracts
+    contracts:
+      - envelope/envelope.schema.json
+      - common/finding.schema.json
+      - provider/protocol.schema.json#/$defs/Artifact
+    prototype:
+      - skills/cad-record/scripts/emit.py
+    depends_on:
+      - contracts-pipeline
+      - flow-engine
+    open_questions:
+      - envelope-phase
+      - sarif-export
+    adrs:
+      - 11
+      - 17
+      - 18
+    no_tool_reason: The shape every tool returns.
+  - id: middleware-chain
+    title: Middleware chain
+    purpose: 'The chain every call passes through: validation, policy,
+      audit, provenance, cache and telemetry. The reference map homes
+      the prototype''s build store and provenance in it.'
+    layer: core
+    container: containers.md:middleware
+    phase: 2
+    status: planned
+    scope: deferred
+    source:
+      kind: plan
+      ref: docs/design-plan.md#1-layered-architecture
+    owner:
+      - packages/benchhand-core
+    prototype:
+      - skills/cad-record/scripts/store.py
+      - skills/cad-model/scripts/cadmodel/store.py
+      - skills/cad-model/scripts/cadmodel/provenance.py
+    depends_on:
+      - contract-validation
+      - gate-policy
+    adrs:
+      - 17
+    no_tool_reason: Runs inside every tool call.
+  - id: mcp-server
+    title: MCP server
+    purpose: '`benchhand mcp` on stdio by default, or loopback streamable
+      HTTP with --http, built on the MCP Python SDK v2. It registers
+      each tool''s input and output schema from the contracts, validates
+      inputs and its own outputs, and returns the envelope. The server
+      instructions tell the agent to call flow.guide. `debug call`
+      reaches a tool through the same code path.'
+    layer: mcp-surface
+    container: containers.md:surface
+    phase: 3
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand
+    contracts:
+      - envelope/envelope.schema.json
+    contracts_planned:
+      - MCP tool inputs and outputs
+    depends_on:
+      - result-envelope
+      - contract-validation
+      - guide-service
+    adrs:
+      - 1
+      - 4
+      - 10
+      - 11
+      - 17
+      - 18
+  - id: cli-app
+    title: The benchhand CLI
+    purpose: A thin Typer launcher and admin tool. On main it has
+      `version`, `doctor`, `debug call` and `config list|get|set`; Phase 3
+      adds the launcher and the other admin subcommands.
+    layer: cli
+    container: containers.md:cli
+    phase: 3
+    status: partial
+    scope: baseline
+    evidence:
+      - packages/benchhand/src/benchhand/cli/app.py
+    note: Only version, doctor, config and debug call are on main; the plan's other subcommands arrive in Phases 3 to 6.
+    owner:
+      - packages/benchhand
+    open_questions:
+      - read-only-cli
+    adrs:
+      - 1
+    no_tool_reason: The CLI is a launcher, not a workflow surface
+      (ADR-0001).
+  - id: project-session
+    title: Project session
+    purpose: 'Resolve the project the server works on: from the working
+      directory, from MCP roots when the client sends them, from --project,
+      or from a project.open call where the host starts the server
+      with no project directory (Claude Desktop). The server also
+      reads Codex''s sandbox state to report a read-only project.'
+    layer: mcp-surface
+    container: containers.md:surface
+    phase: 3
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand
+    prototype:
+      - skills/cad-record/assets/project-template/
+    depends_on:
+      - mcp-server
+      - record-store
+    note: Owner, 2026-12-03 (spec 014 clarify Q1), the GROUND stage
+      spec (list item 1, bhn-ayew) owns the tool that creates a new
+      project's record. Until it exists, project.open names flow.guide
+      as its next action.
+    adrs:
+      - 1
+      - 9
+  - id: env-doctor
+    title: Environment doctor
+    purpose: 'The checks of the prototype''s preflight: uv, the provider
+      environments, Chromium, the three.js vendor cache and FreeCAD,
+      plus the provider manifests, the MCP registration of each installed
+      harness and the startup-timeout settings. Each failed check
+      comes with an explicit fix; --json gives machine output, and
+      env.doctor returns the same report to the agent, including the
+      background warm-up''s progress.'
+    layer: cli
+    container: containers.md:cli
+    phase: 3
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand
+    contracts:
+      - provider/manifest.schema.json
+    prototype:
+      - skills/cad-flow/scripts/preflight.py
+    depends_on:
+      - provider-environments
+    adrs:
+      - 1
+      - 2
+      - 5
+  - id: setup
+    title: Setup and the managed FreeCAD install
+    purpose: '`benchhand setup [--yes]` replaces the prototype''s
+      setup: it plans and, with --yes, installs the prerequisites,
+      including the managed FreeCAD download from the supported list.'
+    layer: cli
+    container: containers.md:cli
+    phase: 3
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand
+    prototype:
+      - skills/cad-flow/scripts/setup.py
+    depends_on:
+      - freecad-runtime
+    adrs:
+      - 1
+      - 2
+      - 5
+    no_tool_reason: The plan makes setup a CLI command (section 7).
+  - id: interaction-chat-fallbacks
+    title: Interaction layer, chat baseline
+    purpose: 'Read the client''s capabilities and pick a channel per
+      interaction from an ordered chain whose last entry always works.
+      Phase 3 builds the baseline every workflow must complete on:
+      the agent asks at a gate in chat and records the reply with
+      channel chat; previews are loopback URLs and paths in the text
+      result; long work returns a job handle.'
+    layer: interaction
+    container: containers.md:interaction
+    phase: 3
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand
+    depends_on:
+      - mcp-server
+      - decision-records
+      - job-service
+    adrs:
+      - 8
+      - 9
+      - 18
+    no_tool_reason: It shapes how the other tools answer.
+  - id: skills-over-mcp
+    title: Skills over MCP
+    purpose: Serve the guide content as Skills over MCP where a host
+      supports it, from the same source as flow.guide.
+    layer: mcp-surface
+    container: containers.md:surface
+    phase: 6
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand
+    depends_on:
+      - guide-service
+    adrs:
+      - 11
+    no_tool_reason: Another publication of flow.guide's content.
+  - id: bounded-results
+    title: Bounded results with a retrieve handle
+    purpose: 'Bound large results: mark them truncated with an estimate,
+      save the full result, and return a handle to retrieve it; also
+      idempotency keys on model.build and jobs.start so a lost response
+      can be retried.'
+    layer: mcp-surface
+    container: containers.md:surface
+    phase: 3
+    status: planned
+    scope: deferred
+    source:
+      kind: contract
+      ref: contracts/envelope/envelope.tsp#Envelope
+    owner:
+      - packages/benchhand
+      - contracts
+    contracts:
+      - envelope/envelope.schema.json
+    depends_on:
+      - result-envelope
+      - job-service
+    note: Open question bounded-results resolved for this capability by
+      spec 008 (owner clarify and 008-Q3, 2026-11-28). The envelope
+      carries truncated with the left-out counts and the handle that
+      result.retrieve takes. The cut applies on the MCP surface only,
+      bound() keeps the outcome whole and shortens the findings and the
+      payload lists their contract marks x-bounded, and the whole result
+      stays in the session's result store.
+    adrs:
+      - 18
+  - id: docs-index
+    title: benchhand's own manual over MCP
+    purpose: An index-first, bounded docs tool generated from the
+      guides, the SDK, the contracts, the provider manifests and the
+      data tables, with docs:// resources.
+    layer: mcp-surface
+    container: containers.md:surface
+    phase: 3
+    status: proposed
+    scope: deferred
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 6, item 5
+    owner:
+      - packages/benchhand
+    mcp:
+      resources:
+        - docs://
+      phase: 3
+      sources:
+        - kind: study
+          ref: lane8-agentcad.md section 6, item 5
+      baseline:
+        - docs.get
+    note: Its FTS5 index is the search table of the state database
+      (docs/adr/0023-storage-layout.md).
+    depends_on:
+      - guide-service
+      - part-sdk
+    adrs:
+      - 18
+      - 23
+
+tools:
+  - name: project.open
+    capability: project-session
+    access: write
+    input: server/project-open.schema.json
+    output: server/project-open.schema.json#/$defs/ProjectOpenPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/server/project-open.tsp#ProjectOpenTool
+    note: Opens the session's project and binds the session to it; writes
+      the worktree id, the location ref and, with init, benchhand.toml
+      (design-v8.7 §5 Open).
+  - name: contracts.describe
+    capability: mcp-server
+    access: read
+    input: server/contracts-describe.schema.json
+    output: server/contracts-describe.schema.json#/$defs/DescribePayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/server/contracts-describe.tsp#ContractsDescribeTool
+    note: The baseline of the schemas and accepted-values resources
+      (owner, 2026-12-03, spec 014 clarify Q5).
+  - name: env.doctor
+    capability: env-doctor
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#8-prerequisites-freecad-and-the-container
+    replaces:
+      - preflight.py
+  - name: result.retrieve
+    capability: bounded-results
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: specs/011-tool-contract-middleware/spec.md#functional-requirements
+    note: Spec 008 owns its input contract, which holds the retrieve
+      handle, and its payload contract.
+  - name: docs.get
+    capability: docs-index
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: proposed
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 6, item 5
+
+cli:
+  - name: version
+    capability: cli-app
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/app.py#version
+    phase: 1
+    access: read
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/app.py#version
+  - name: mcp
+    capability: mcp-server
+    status: planned
+    phase: 3
+    access: write
+    role: launcher
+    source:
+      kind: plan
+      ref: docs/design-plan.md#7-cli-d1
+  - name: mcp --http
+    capability: mcp-server
+    status: planned
+    phase: 3
+    access: write
+    role: launcher
+    source:
+      kind: plan
+      ref: docs/design-plan.md#7-cli-d1
+  - name: doctor
+    capability: env-doctor
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/doctor.py#doctor
+    phase: 3
+    mcp:
+      - env.doctor
+    access: read
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/doctor.py#doctor
+  - name: doctor --warm
+    descriptor: env.warm
+    capability: env-doctor
+    status: planned
+    phase: 4
+    access: admin
+    role: admin
+    source:
+      kind: plan
+      ref: specs/009-cli-setup-doctor/spec.md#functional-requirements
+    note: Runs the descriptor env.warm (spec 009, FR-054), which phase 4
+      registers with the provider environments. Its body lands in
+      bhn-mol-rk7c.1; until then the call fails with tool.not_built.
+  - name: setup
+    descriptor: env.setup
+    capability: setup
+    status: planned
+    phase: 3
+    access: admin
+    role: admin
+    source:
+      kind: plan
+      ref: docs/design-plan.md#7-cli-d1
+  - name: config list
+    descriptor: config.list
+    capability: cli-app
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/config.py#config_list
+    phase: 3
+    access: admin
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/config.py#config_list
+  - name: config get
+    descriptor: config.get
+    capability: cli-app
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/config.py#config_get
+    phase: 3
+    access: admin
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/config.py#config_get
+  - name: config set
+    descriptor: config.set
+    capability: cli-app
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/config.py#config_set
+    phase: 3
+    access: admin
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/config.py#config_set
+  - name: debug call
+    capability: mcp-server
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/debug.py#debug_call
+    phase: 3
+    access: write
+    role: dev
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/debug.py#debug_call
+    note: Calls any tool of the debug surface through the same code path as
+      MCP. A job tool's wait for its final result is bhn-mol-rk7c.2.
+  - name: docs
+    capability: docs-index
+    status: proposed
+    phase: 3
+    mcp:
+      - docs.get
+    access: read
+    role: read-only-adapter
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 3
+    open_questions:
+      - read-only-cli
+
+prototype_commands:
+  - command: preflight.py
+    path: skills/cad-flow/scripts/preflight.py
+    capability: env-doctor
+  - command: setup.py
+    path: skills/cad-flow/scripts/setup.py
+    capability: setup
+    note: benchhand setup replaces it.
+    replaced_without_tool: cli
+  - command: emit.py --sarif
+    path: skills/cad-record/scripts/emit.py
+    capability: result-envelope
+    note: The pin's only command line, and it needs --sarif. It exported
+      a stored envelope's findings as SARIF 2.1.0 (--hw is optional).
+      Every tool's envelope replaces the producer-side printing, but
+      no source says what replaces this export; see the open question
+      sarif-export.

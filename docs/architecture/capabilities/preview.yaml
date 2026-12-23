@@ -1,0 +1,643 @@
+capabilities:
+  - id: preview-host
+    title: Preview host
+    purpose: A separate loopback HTTP listener in the server process,
+      with ephemeral ports, Host-header and DNS-rebinding checks and
+      a random path token. It hosts the viewer, concept, gallery,
+      gate page, flow view and prototype pages, and its URLs appear
+      in tool results. `benchhand serve` runs it without an agent.
+    layer: preview-host
+    container: containers.md:preview
+    phase: 5
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand
+    contracts_planned:
+      - the preview-host HTTP API
+    prototype:
+      - skills/cad-concept/scripts/serve.py
+      - skills/cad-viewer/scripts/viewer.py
+      - skills/cad-viewer/scripts/cadviewer/host.py
+      - skills/cad-viewer/scripts/cadviewer/session.py
+      - skills/cad-viewer/scripts/cadviewer/gallery.py
+    note: Each project's port and token sit in the preview table of the
+      state database, for stable viewer URLs
+      (docs/adr/0023-storage-layout.md).
+    depends_on:
+      - mcp-server
+      - job-service
+      - state-database
+    adrs:
+      - 4
+      - 10
+      - 23
+  - id: viewer
+    title: Viewer
+    purpose: Show a version, compare two side by side with a synced
+      camera, capture the displayed version into an immutable bundle,
+      and set the camera. Viewer layers from the annotation set add
+      callouts, a legend, group toggles and assembly-step playback.
+    layer: ui
+    container: containers.md:ui
+    phase: 5
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - ui/viewer
+      - packages/benchhand
+    contracts:
+      - provider/protocol.schema.json#/$defs/ViewerShowParams
+      - provider/protocol.schema.json#/$defs/ViewerCompareParams
+      - provider/protocol.schema.json#/$defs/ViewerCaptureParams
+    mcp:
+      apps:
+        - ui://benchhand/viewer
+      phase: 5
+      sources:
+        - kind: plan
+          ref: docs/design-plan.md#11-adaptive-interaction-layer-d8
+      baseline:
+        - viewer.show
+        - preview.serve
+    prototype:
+      - skills/cad-viewer/scripts/viewer.py
+      - skills/cad-viewer/scripts/cadviewer/__init__.py
+      - skills/cad-viewer/scripts/cadviewer/capture.py
+      - skills/cad-viewer/scripts/cadviewer/motion.py
+      - skills/cad-viewer/scripts/cadviewer/record.py
+      - skills/cad-viewer/assets/
+    depends_on:
+      - preview-host
+      - model-build
+      - model-inspect
+      - annotation-set
+    adrs:
+      - 4
+      - 7
+      - 8
+    note: 'CAD-libraries decision D-21: benchhand''s own three.js viewer,
+      with no viewer provider. STEP is parsed on the server only; the
+      viewer reads the kernel''s per-face GLB plus an edge layer, its
+      measurements are mesh based and labelled, and exact values come
+      from a kernel call (model-inspect). WCAG 2.2 AA. The ViewerPick
+      and payload contracts are drafted in Phase 5. The protocol''s
+      viewer hook contracts listed here stay until a contract decision
+      removes them.'
+  - id: concept-scene
+    title: Concept scenes
+    purpose: Edit a concept scene with tools (add a variant, set a
+      primitive, take a snapshot), check the scene contract after
+      each edit, and show it in the concept page.
+    layer: ui
+    container: containers.md:ui
+    phase: 5
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - ui/concept
+      - packages/benchhand
+    prototype:
+      - skills/cad-concept/scripts/concept.py
+      - skills/cad-concept/assets/
+      - skills/cad-concept/references/
+    depends_on:
+      - preview-host
+    adrs:
+      - 7
+  - id: draft-preview
+    title: Draft preview
+    purpose: Build a part or an assembly without making a version,
+      return snapshots, and update the live viewer.
+    layer: preview-host
+    container: containers.md:preview
+    phase: 5
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand
+    depends_on:
+      - model-build
+      - viewer
+    adrs:
+      - 7
+  - id: layout-skeleton
+    title: Layout skeleton from the concept
+    purpose: Write a layout draft from the concept, recording each
+      inferred value as a bounded assumption that must be accepted
+      or edited at LAYOUT freeze; the draft can never be frozen as
+      it is. It replaces the prototype's concept-to-CAD handoff manifest.
+    layer: core
+    container: containers.md:recordOps
+    phase: 5
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - record/interfaces.schema.json
+      - record/requirements.schema.json
+    prototype:
+      - skills/cad-concept/scripts/concept.py
+    depends_on:
+      - concept-scene
+      - record-ops
+    adrs:
+      - 7
+  - id: flow-view
+    title: Flow view
+    purpose: 'React Flow draws flow.yaml and the project''s live state
+      in the preview host and the gate card: the current stage, open
+      gates, provisional and void history, and the evidence for each
+      gate.'
+    layer: ui
+    container: containers.md:ui
+    phase: 5
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - ui/flow-view
+    contracts:
+      - flow/flow.schema.json
+    depends_on:
+      - flow-engine
+      - preview-host
+    adrs:
+      - 14
+    no_tool_reason: A page; preview.serve hosts it.
+  - id: rich-interactions
+    title: Apps, image results and tasks
+    purpose: 'The enhancements over the baseline, only where a host
+      declares them: the MCP App gate card and viewer shells embedding
+      the preview page, the structured-question App (a form over nested
+      schemas for the GROUND, INTENT and SPECIFY questions), image
+      content and resource links for the agent, and the tasks adapter
+      behind a flag. The App form is an MCP App; MCP form elicitation
+      isn''t used (ADR-0018).'
+    layer: interaction
+    container: containers.md:interaction
+    phase: 5
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand
+      - ui/gate-card
+    contracts_planned:
+      - the App postMessage payloads
+    mcp:
+      apps:
+        - gate card
+        - ui://benchhand/viewer
+        - structured-question form
+      phase: 5
+      sources:
+        - kind: plan
+          ref: docs/design-plan.md#steps-phased
+        - kind: plan
+          ref: docs/design-plan.md#11-adaptive-interaction-layer-d8
+      baseline:
+        - flow.gate_packet
+        - flow.transition
+        - viewer.show
+        - project.questions
+        - project.record_profile
+    depends_on:
+      - interaction-chat-fallbacks
+      - preview-host
+      - gate-packet
+    adrs:
+      - 8
+      - 18
+    no_tool_reason: It changes how the existing tools answer.
+  - id: viewer-ocp
+    title: The viewer-ocp provider
+    purpose: A viewer provider that hosted the prototype's ocp_viewer
+      servers. It is not carried over; benchhand's own viewer reads
+      the kernel's per-face GLB (see viewer).
+    layer: providers
+    container: containers.md:providers
+    phase: 5
+    status: dropped
+    scope: deferred
+    source:
+      kind: design
+      ref: docs/design/cad-libraries-2026-11-27.md
+    owner:
+      - providers/viewer-ocp
+    adrs:
+      - 6
+  - id: live-project-viewer
+    title: Live project viewer
+    purpose: One stable per-project viewer page through every stage,
+      with stage tabs (Concept, Model, Compare, Gate, Flow) driven
+      by the flow engine's events, keep-last-good with a failure banner,
+      and a self-contained export.
+    layer: ui
+    container: containers.md:ui
+    phase: 5
+    status: proposed
+    scope: deferred
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 6, items 9 and 10
+    owner:
+      - ui/viewer
+      - packages/benchhand
+    depends_on:
+      - viewer
+      - model-diff
+      - flow-view
+    adrs:
+      - 4
+  - id: concept-overlay
+    title: Concept overlay
+    purpose: Show a design alternative on a built version. Core applies
+      named edits (move or hide an occurrence, add a primitive or a
+      STEP solid) to the version's scene and writes a derived,
+      stamped overlay scene that the render tool and the viewer show.
+      It never stretches a real part, rebuilds nothing, writes no
+      version and never counts as record geometry or evidence.
+    layer: core
+    container: containers.md:record
+    phase: 5
+    status: proposed
+    scope: deferred
+    source:
+      kind: design
+      ref: docs/adr/0030-concept-overlay.md
+    owner:
+      - packages/benchhand-core
+      - providers/render-chromium
+      - ui/viewer
+    depends_on:
+      - model-build
+      - render-output
+      - viewer
+    note: 'ADR-0030 (proposed) decides that the overlay is a scene
+      transform in core, with render and viewer as consumers. Register
+      entry IR-213 and RULE-47 carry the acceptance; Spec 48 owns it.'
+    adrs:
+      - 30
+
+tools:
+  - name: preview.serve
+    capability: preview-host
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+    replaces:
+      - viewer.py serve
+      - viewer.py gallery
+      - serve.py
+  - name: preview.stop
+    capability: preview-host
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+    replaces:
+      - viewer.py stop
+  - name: preview.list
+    capability: preview-host
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+  - name: preview.part
+    capability: draft-preview
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 5
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+  - name: preview.assembly
+    capability: draft-preview
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 5
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+  - name: concept.add_variant
+    capability: concept-scene
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+  - name: concept.set_primitive
+    capability: concept-scene
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+  - name: concept.snapshot
+    capability: concept-scene
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+    note: 'Assumption: returns images and writes no record.'
+  - name: concept.check
+    capability: concept-scene
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: proposed
+    source:
+      kind: catalogue
+      ref: concept.py
+    replaces:
+      - concept.py check
+  - name: layout.from_concept
+    capability: layout-skeleton
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+    replaces:
+      - concept.py handoff
+  - name: viewer.show
+    capability: viewer
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+    replaces:
+      - viewer.py show
+  - name: viewer.compare
+    capability: viewer
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+    replaces:
+      - viewer.py compare
+  - name: viewer.capture
+    capability: viewer
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+    replaces:
+      - viewer.py capture
+    note: The prototype captures into an immutable bundle.
+  - name: viewer.camera
+    capability: viewer
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: planned
+    source:
+      kind: plan
+      ref: docs/design-plan.md#12-build-api-d7
+  - name: viewer.mode
+    capability: viewer
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: proposed
+    source:
+      kind: catalogue
+      ref: viewer.py
+    replaces:
+      - viewer.py mode
+  - name: viewer.parts
+    capability: viewer
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: proposed
+    source:
+      kind: catalogue
+      ref: viewer.py
+    replaces:
+      - viewer.py parts
+  - name: viewer.animate
+    capability: viewer
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: proposed
+    source:
+      kind: catalogue
+      ref: viewer.py
+    replaces:
+      - viewer.py animate
+  - name: viewer.studio
+    capability: viewer
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: proposed
+    source:
+      kind: catalogue
+      ref: viewer.py
+    replaces:
+      - viewer.py studio
+  - name: viewer.open
+    capability: live-project-viewer
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: proposed
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 3, CLI table
+  - name: viewer.export
+    capability: live-project-viewer
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 5
+    status: proposed
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 6, item 10
+
+# CLI commands: the subcommand after `benchhand`.
+
+cli:
+  - name: serve
+    capability: preview-host
+    status: planned
+    phase: 5
+    access: read
+    role: launcher
+    source:
+      kind: plan
+      ref: docs/design-plan.md#7-cli-d1
+  - name: view
+    capability: viewer
+    status: proposed
+    phase: 3
+    mcp:
+      - viewer.compare
+    access: read
+    role: read-only-adapter
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 3
+    open_questions:
+      - read-only-cli
+    note: Opens serve on two versions.
+
+prototype_commands:
+  - command: concept.py check
+    path: skills/cad-concept/scripts/concept.py
+    capability: concept-scene
+  - command: concept.py handoff
+    path: skills/cad-concept/scripts/concept.py
+    capability: layout-skeleton
+  - command: serve.py
+    path: skills/cad-concept/scripts/serve.py
+    capability: preview-host
+  - command: viewer.py serve
+    path: skills/cad-viewer/scripts/viewer.py
+    capability: preview-host
+  - command: viewer.py stop
+    path: skills/cad-viewer/scripts/viewer.py
+    capability: preview-host
+  - command: viewer.py gallery
+    path: skills/cad-viewer/scripts/viewer.py
+    capability: preview-host
+  - command: viewer.py host
+    path: skills/cad-viewer/scripts/viewer.py
+    capability: preview-host
+    note: The hidden subcommand the viewer host runs as; the preview
+      host replaces it.
+    replaced_without_tool: internal
+  - command: viewer.py show
+    path: skills/cad-viewer/scripts/viewer.py
+    capability: viewer
+  - command: viewer.py compare
+    path: skills/cad-viewer/scripts/viewer.py
+    capability: viewer
+  - command: viewer.py mode
+    path: skills/cad-viewer/scripts/viewer.py
+    capability: viewer
+  - command: viewer.py parts
+    path: skills/cad-viewer/scripts/viewer.py
+    capability: viewer
+  - command: viewer.py animate
+    path: skills/cad-viewer/scripts/viewer.py
+    capability: viewer
+  - command: viewer.py studio
+    path: skills/cad-viewer/scripts/viewer.py
+    capability: viewer
+  - command: viewer.py capture
+    path: skills/cad-viewer/scripts/viewer.py
+    capability: viewer

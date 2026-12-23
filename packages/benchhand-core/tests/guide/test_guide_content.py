@@ -23,6 +23,7 @@ import pytest
 from benchhand_contracts import UnknownSchemaError, schema_at, violations
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.record.formats import FormatError, parse_yaml
+from capability_catalogue.catalogue import load_catalogue
 from flow.conftest import SyntaxOnlyCel, shipped_rule_lists
 from flow.legacy_loader import load_flow
 
@@ -689,7 +690,7 @@ def test_every_role_the_flow_names_has_a_fragment(
 # --- the tool notes and the no-project guide (FR-020, FR-032, FR-018; research R15) ----------------------------------
 
 OPEN_PROJECT = SHIPPED / "guides" / "open-project.md"
-CATALOGUE = REPOSITORY / "docs" / "architecture" / "capabilities.yaml"
+CATALOGUE = REPOSITORY / "docs" / "architecture" / "capabilities"
 TOOL_NOTES = SHIPPED / "guides" / "tools.md"
 CHECKS_BY_ITERATION = SHIPPED / "checks-by-iteration.celpolicy"
 # What a rule's output holds besides check ids: a stage or a role compared with a literal, and a stage list.
@@ -698,7 +699,7 @@ NOT_CHECK_IDS = (
     re.compile(r'==\s*"[^"]*"'),
     re.compile(r"\bin \[[^\]]*\]"),
 )
-# The check ids the shipped checks-by-iteration list selects, by the catalogue tool that replaces each (capabilities.yaml,
+# The check ids the shipped checks-by-iteration list selects, by the catalogue tool that replaces each (docs/architecture/capabilities/,
 # `replaces`). An id that is no key is its own catalogue name, as fits.stackup and recheck.stamp are.
 CATALOGUE_NAME_OF_CHECK = {
     "validate": "record.validate",
@@ -733,7 +734,7 @@ LISTED_TOOL = re.compile(r"^- `([^`]+)`$", re.MULTILINE)
 @pytest.fixture(scope="module")
 def catalogue_tools() -> set[str]:
     """The names of the catalogue's tools that are not dropped."""
-    tools = parse_yaml(CATALOGUE.read_text(encoding="utf-8"))["tools"]
+    tools = load_catalogue(CATALOGUE).tools
     return {tool["name"] for tool in tools if tool["status"] != "dropped"}
 
 

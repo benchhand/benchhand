@@ -1,0 +1,441 @@
+capabilities:
+  - id: flow-engine
+    title: Flow engine
+    purpose: 'Load flow.yaml (stages, gates and edges as data, every
+      condition in CEL), check every standalone expression at load,
+      and run the state machine: refuse an out-of-order transition
+      with a reason and the next action, cascade a VOID to the later
+      stages, and be the normal writer of flow.stage. Gates steer;
+      they are not a security control (D3).'
+    layer: core
+    container: containers.md:flowEngine
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-core
+      - flow
+    contracts:
+      - flow/flow.schema.json
+      - record/product.schema.json
+      - common/cel.schema.json
+    prototype:
+      - skills/cad-record/scripts/stages.py
+      - skills/cad-flow/references/
+    depends_on:
+      - record-store
+      - cel-rule-pipeline
+    note: The owner decided on 2026-11-28 that only a tool that seals, freezes
+      or releases is checked against flow.stage, and that a freeze requires
+      evidence_sha256 and is refused when the assessment refuses
+      (docs/specs/flow-engine.md REQ-23 and REQ-24,
+      docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
+    adrs:
+      - 3
+      - 14
+      - 19
+      - 20
+  - id: cel-rule-pipeline
+    title: CEL rule pipeline
+    purpose: 'The CEL environment as data: a FileDescriptorSet and
+      a profile manifest per rule scope, generated from the published
+      schemas with a JCS digest; a pinned cel-go tool that compiles
+      rule lists into a rules bundle; and the host''s cel-expr-python
+      adapter, which verifies the bundle and refuses a missing or
+      stale entry, naming `benchhand rules compile`.'
+    layer: core
+    container: containers.md:celTypes
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-core
+      - tools/celcheck
+      - tools/gen
+    contracts:
+      - common/cel.schema.json
+      - flow/rules.schema.json
+    contracts_planned:
+      - the environment profile manifest
+      - the rules bundle
+    depends_on:
+      - contracts-pipeline
+    open_questions:
+      - user-bundle-location
+    adrs:
+      - 14
+      - 20
+    no_tool_reason: Load-time machinery; the CLI's rules compile is
+      its user surface.
+  - id: rule-lists
+    title: Rule lists
+    purpose: 'The ordered first-match CEL rule lists that replace
+      the prototype''s decision tables: checks by iteration, process-check
+      dispatch, fidelity per stage, and rigor. Dispatch ends in `unknown`,
+      recorded as UNKNOWN coverage and never PASS.'
+    layer: core
+    container: layers.md:flowDir
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - flow
+    contracts:
+      - flow/rules.schema.json
+    prototype:
+      - skills/cad-design/scripts/process_checks/dispatch.py
+      - skills/cad-record/scripts/fail_fast.py
+    depends_on:
+      - cel-rule-pipeline
+    adrs:
+      - 14
+      - 20
+    no_tool_reason: Data the flow engine and the check tools evaluate.
+    note: The owner admitted `explanation` on 2026-11-27, so dispatch
+      findings keep the prototype's "no handler for" text; every choice
+      of a list has one or none does, and its checked type is `string`
+      (docs/phases/phase-0-1.md,
+      docs/adr/0020-cel-rule-pipeline.md).
+  - id: gate-policy
+    title: Gate policy
+    purpose: Each project sets a mode per gate in design/policy.yaml (ask,
+      chat or auto) and names its rigor; every relaxation is recorded
+      in a DR. Policy providers contribute rule lists and gate requirements
+      in CEL, which hold as well as the flow's own.
+    layer: core
+    container: containers.md:flowEngine
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-core
+    contracts:
+      - record/policy.schema.json
+      - policy/contribution.schema.json
+    mcp:
+      resources:
+        - policy.*
+      phase: 3
+      sources:
+        - kind: plan
+          ref: docs/design-plan.md#decisions
+      baseline:
+        - policy.get
+    depends_on:
+      - flow-engine
+      - decision-records
+      - rule-lists
+    adrs:
+      - 3
+      - 6
+      - 20
+    note: The owner decided the composition on 2026-11-27. Contributed
+      lists run in ascending provider name, then the flow's list, which
+      is final; a list that gives its kind's no-match value falls through;
+      rigor is the union of every list's messages, and no list waives
+      one (docs/phases/phase-0-1.md#decided,
+      docs/adr/0020-cel-rule-pipeline.md).
+      The owner decided on 2026-11-28 that the design-freeze and release
+      gates are never auto, and that another gate may be auto when the
+      policy cites the decision that set it (docs/specs/flow-engine.md
+      REQ-27, docs/contract/policy.md#the-projects-policy-file).
+  - id: guide-service
+    title: Guidance from the server
+    purpose: flow.guide returns the current stage and its goal, the
+      steps for the stage and role from flow/guides/<stage>.md (the
+      prototype's SKILL.md and flow.md prose, cut per stage), the
+      tools relevant now, the open gates and what each needs, and
+      the next action. The same content is served as prompts and resources.
+    layer: core
+    container: containers.md:guide
+    phase: 2
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-core
+      - flow
+    contracts:
+      - flow/flow.schema.json#/$defs/FlowGuides
+    mcp:
+      resources:
+        - guide://stage/<stage>
+      prompts:
+        - /benchhand:stage
+      phase: 3
+      sources:
+        - kind: plan
+          ref: docs/design-plan.md#9-guidance-from-the-server-minimal-steering-d11
+      baseline:
+        - flow.guide
+    prototype:
+      - skills/cad-flow/SKILL.md
+      - skills/cad-analysis/SKILL.md
+      - skills/cad-bom/SKILL.md
+      - skills/cad-concept/SKILL.md
+      - skills/cad-design/SKILL.md
+      - skills/cad-drawings/SKILL.md
+      - skills/cad-fits/SKILL.md
+      - skills/cad-model/SKILL.md
+      - skills/cad-motion/SKILL.md
+      - skills/cad-recheck/SKILL.md
+      - skills/cad-record/SKILL.md
+      - skills/cad-render/SKILL.md
+      - skills/cad-review-dfm/SKILL.md
+      - skills/cad-review-mech/SKILL.md
+      - skills/cad-viewer/SKILL.md
+      - skills/cad-record/references/
+    depends_on:
+      - flow-engine
+    adrs:
+      - 11
+      - 18
+  - id: design-recheck
+    title: Design recheck record
+    purpose: Write or verify the recheck record for the staged index
+      before a commit of design/ changes, and show what changed since
+      it was stamped.
+    layer: core
+    container: containers.md:domain
+    phase: 2
+    status: planned
+    scope: deferred
+    source:
+      kind: plan
+      ref: docs/design-plan.md#behavioural-reference-map-from-benchhandbenchhand-into-benchhandbenchhand-next
+    owner:
+      - packages/benchhand-core
+    prototype:
+      - skills/cad-recheck/scripts/stamp.py
+    depends_on:
+      - evidence-assessment
+    note: Open question no-phase resolved for this capability by spec
+      013 (owner, 2026-12-03, clarify Q2). Phase 2 delivers the recheck
+      services and Phase 3 binds their tools; installing a git hook is
+      out of scope.
+    adrs:
+      - 3
+  - id: gate-packet
+    title: Gate packet
+    purpose: 'What the user approves at a human gate: the packet with
+      renders, the evidence for the gate, the flow view, and since
+      ADR-0019 a "changed since approval" section. On the baseline
+      the agent presents the packet and the gate-page URL in chat
+      and asks.'
+    layer: core
+    container: containers.md:flowEngine
+    phase: 3
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#11-adaptive-interaction-layer-d8
+    owner:
+      - packages/benchhand-core
+    depends_on:
+      - decision-records
+      - scoped-reapproval
+      - evidence-assessment
+    adrs:
+      - 8
+      - 18
+      - 19
+
+tools:
+  - name: flow.guide
+    capability: guide-service
+    access: read
+    input: flow/guide.schema.json
+    output: flow/guide.schema.json#/$defs/GuidePayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/flow/guide.tsp#flowGuideTool
+  - name: flow.advance
+    capability: flow-engine
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: dropped
+    source:
+      kind: catalogue
+      ref: c7q.2, the stage CLI
+    implied_by:
+      - docs/design-plan.md#5-flow-engine-and-rules-d14
+    note: The owner dropped it on 2026-11-27 for flow.transition
+      (docs/contract/flow.md#decided-2026-11-27-one-transition-tool). The interpreter is the normal writer of
+      flow.stage; the prototype agent wrote it by hand.
+  - name: flow.transition
+    capability: flow-engine
+    access: write
+    input: flow/flow.schema.json#/$defs/TransitionRequest
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: docs/contract/flow.md#decided-2026-11-27-one-transition-tool
+    note: The one tool that moves the flow, flow.transition {to?, version?,
+      decision?, approval?, listing_sha256?}. Its request is
+      TransitionRequest (flow/flow 0.5.0, spec 012 FR-001 and FR-003).
+  - name: flow.gate_packet
+    capability: gate-packet
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: proposed
+    source:
+      kind: catalogue
+      ref: the chat baseline of the human gate
+    implied_by:
+      - docs/design-plan.md#11-adaptive-interaction-layer-d8
+      - docs/adr/0019-scoped-reapproval.md
+  - name: flow.migrate
+    capability: flow-engine
+    access: write
+    input: flow/migration.schema.json
+    output: flow/migration.schema.json#/$defs/MigrationResult
+    envelope: sync
+    gate: none
+    phase: 3
+    flag: flow-migration
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/flow/migration.tsp#flowMigrateTool
+    note: The opt-in move to the hybrid flow profile (spec 001, FR-075).
+      A preview unless apply, which takes the preview's digest. Behind the
+      flow-migration feature flag, off by default. The contract and the
+      body exist; no edge binds the body yet (spec 011, FR-022), and the
+      body refuses until the hybrid profile loads (bhn-fl87).
+  - name: recheck.stamp
+    capability: design-recheck
+    access: write
+    input: recheck/stamp.schema.json
+    output: record/recheck-stamp.schema.json
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/recheck/stamp.tsp#recheckStampTool
+    replaces:
+      - stamp.py
+  - name: recheck.verify
+    capability: design-recheck
+    access: read
+    input: recheck/verify.schema.json#/$defs/RecheckVerifyArguments
+    output: recheck/verify.schema.json
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/recheck/verify.tsp#recheckVerifyTool
+    replaces:
+      - stamp.py --verify
+      - stamp.py --verify --committed
+  - name: recheck.diff
+    capability: design-recheck
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: null
+    status: dropped
+    source:
+      kind: catalogue
+      ref: stamp.py
+    note: Proposed for `stamp.py diff`, which doesn't exist at the pin;
+      stamp.py has flag-only modes, and `--verify --committed` goes
+      to recheck.verify.
+    open_questions:
+      - no-phase
+  - name: policy.get
+    capability: gate-policy
+    access: read
+    input: not yet defined
+    output: record/policy.schema.json
+    envelope: sync
+    gate: none
+    phase: 3
+    status: proposed
+    source:
+      kind: catalogue
+      ref: D3 policy.* resources
+    implied_by:
+      - docs/design-plan.md
+
+cli:
+  - name: policy get
+    capability: gate-policy
+    status: planned
+    phase: 3
+    mcp:
+      - policy.get
+    access: read
+    role: admin
+    source:
+      kind: plan
+      ref: docs/design-plan.md#7-cli-d1
+  - name: policy set
+    capability: gate-policy
+    status: planned
+    phase: 3
+    access: admin
+    role: admin
+    source:
+      kind: plan
+      ref: docs/design-plan.md#7-cli-d1
+    note: Records the relaxation in a DR (D3). No MCP tool changes the
+      gate policy (spec 011, FR-018).
+  - name: rules compile
+    capability: cel-rule-pipeline
+    status: planned
+    phase: 3
+    access: admin
+    role: admin
+    source:
+      kind: plan
+      ref: docs/design-plan.md#7-cli-d1
+    open_questions:
+      - user-bundle-location
+
+prototype_commands:
+  - command: stamp.py
+    path: skills/cad-recheck/scripts/stamp.py
+    capability: design-recheck
+  - command: stamp.py --verify
+    path: skills/cad-recheck/scripts/stamp.py
+    capability: design-recheck
+  - command: stamp.py --verify --committed
+    path: skills/cad-recheck/scripts/stamp.py
+    capability: design-recheck

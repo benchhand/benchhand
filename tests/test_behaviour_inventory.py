@@ -4,7 +4,7 @@
 
 """The M1.2 behaviour inventory (constitution VIII; design-v8.2 section 14, M1.2; bead bhn-yxm1r.2).
 
-`docs/migration/behaviour-inventory.toml` gives every test module of the migration one of three dispositions. The check
+`docs/migration/behaviour-inventory/` gives every test module of the migration one of three dispositions. The check
 derives the scope from the paths M1.2 names and from each module's imports (`behaviour_inventory_support`), and fails
 when the table and the tree disagree. The scratch-tree tests show that each way of disagreeing is reported, by its code.
 """
@@ -342,3 +342,42 @@ def test_a_row_names_the_slice_of_a_dependence_no_scan_sees(scratch: Path) -> No
 def test_a_row_that_names_a_slice_the_table_does_not_delete_is_reported(scratch: Path) -> None:
     table = _table(GOOD[0], GOOD[1], _row(BY_PATH, "retire", slice="M5.7z"))
     assert _check(scratch, table) == [Problem("row.bad_slice", BY_PATH, "M5.7z")]
+
+
+# --- the table is a folder of files, one per area ----------------------------------------------------------------------
+
+
+def test_a_table_folder_merges_the_deleted_entries_and_module_rows_of_all_its_files(tmp_path: Path) -> None:
+    (tmp_path / "deleted.toml").write_text(
+        '[[deleted]]\nslice = "M5.7a"\nmodules = ["pkg.old"]\n', encoding="utf-8"
+    )
+    (tmp_path / "area-a.toml").write_text(
+        '[[module]]\npath = "a/tests/test_a.py"\ndisposition = "retire"\nreason = "gone"\n', encoding="utf-8"
+    )
+    (tmp_path / "area-b.toml").write_text(
+        '[[module]]\npath = "b/tests/test_b.py"\ndisposition = "keep"\nreason = "stays"\n', encoding="utf-8"
+    )
+    (tmp_path / "notes.txt").write_text("not a table", encoding="utf-8")
+
+    assert load_table(tmp_path) == {
+        "deleted": [{"slice": "M5.7a", "modules": ["pkg.old"]}],
+        "module": [
+            {"path": "a/tests/test_a.py", "disposition": "retire", "reason": "gone"},
+            {"path": "b/tests/test_b.py", "disposition": "keep", "reason": "stays"},
+        ],
+    }
+
+
+def test_a_table_folder_file_with_another_top_level_key_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "area.toml").write_text('[[modules]]\npath = "a/tests/test_a.py"\n', encoding="utf-8")
+
+    with pytest.raises(
+        ValueError, match=r"area\.toml: `modules` is not a \[\[deleted\]\] or \[\[module\]\] table"
+    ):
+        load_table(tmp_path)
+
+
+def test_an_empty_table_folder_is_an_empty_table(
+    tmp_path: Path,
+) -> None:
+    assert load_table(tmp_path) == {"deleted": [], "module": []}

@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "packages/benchhand/tests/api/test_provider_cli.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "provider.cli and provider.cli_admin through the chain stay; the stamp assertions go"

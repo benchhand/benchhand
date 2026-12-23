@@ -1,0 +1,153 @@
+capabilities:
+  - id: harness-install
+    title: Harness install
+    purpose: '`benchhand install --harness X` writes, per host, the
+      MCP registration with its timeouts, the bootstrap skill, the
+      agent profiles generated from the neutral agents/*.md (keeping
+      the tier and model rendering and the CHEAP_ELIGIBLE allowlist),
+      and host extras such as the Pi package''s gate dialog.'
+    layer: harness-integration
+    container: layers.md:harnessDir
+    phase: 6
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - harness
+      - packages/benchhand
+    prototype:
+      - harness/generate.py
+      - harness/install.py
+      - harness/claude/agents/
+      - harness/codex/agents/
+      - harness/kiro/agents/
+      - harness/opencode/agents/
+      - harness/opencode/commands/cad-flow.md
+      - agents/cad-analyst.md
+      - agents/cad-clerk.md
+      - agents/cad-concept-designer.md
+      - agents/cad-dfm-reviewer.md
+      - agents/cad-mech-reviewer.md
+      - agents/cad-part-designer.md
+      - agents/cad-sourcing-researcher.md
+    depends_on:
+      - mcp-server
+      - guide-service
+    adrs:
+      - 2
+      - 9
+      - 11
+    no_tool_reason: An install-time CLI command.
+  - id: container-launcher
+    title: Container launcher
+    purpose: '`benchhand mcp --container` resolves the project, picks
+      a container runtime by profile (docker, podman, nerdctl), pulls
+      the pinned image, runs it with the project mounted at the same
+      path, pumps stdio, and cleans up on every exit path; with no
+      runtime it serves a one-tool error server whose env.doctor explains
+      the fix.'
+    layer: distribution
+    container: layers.md:containerDir
+    phase: null
+    status: planned
+    scope: deferred
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand
+      - container
+    depends_on:
+      - mcp-server
+      - env-doctor
+      - job-service
+    open_questions:
+      - container-launcher-phase
+    adrs:
+      - 2
+    no_tool_reason: A launcher mode of the CLI.
+  - id: distribution
+    title: Packaging and distribution
+    purpose: Publish benchhand and the benchhand-celcheck platform
+      wheels on PyPI, the OCI image on GHCR, the Claude Code plugin
+      and marketplace, the Claude Desktop .mcpb, the Codex plugin
+      and the Pi package, with the repo name read from release.toml.
+    layer: distribution
+    container: layers.md:containerDir
+    phase: 7
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand
+      - container
+      - harness
+    depends_on:
+      - harness-install
+      - container-launcher
+      - cel-rule-pipeline
+    adrs:
+      - 2
+      - 9
+      - 15
+      - 20
+    no_tool_reason: Release engineering.
+
+cli:
+  - name: mcp --container
+    capability: distribution
+    status: planned
+    phase: null
+    access: write
+    role: launcher
+    source:
+      kind: plan
+      ref: docs/design-plan.md#decisions
+    open_questions:
+      - container-launcher-phase
+  - name: install
+    capability: harness-install
+    status: planned
+    phase: 6
+    access: write
+    role: admin
+    source:
+      kind: plan
+      ref: docs/design-plan.md#7-cli-d1
+  - name: install --container
+    capability: distribution
+    status: planned
+    phase: 6
+    access: write
+    role: admin
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+  - name: doctor --clean
+    capability: distribution
+    status: planned
+    phase: null
+    access: write
+    role: admin
+    source:
+      kind: plan
+      ref: docs/design-plan.md#8-prerequisites-freecad-and-the-container
+    open_questions:
+      - container-launcher-phase
+    note: Removes containers whose launcher is gone.
+
+prototype_commands:
+  - command: generate.py
+    path: harness/generate.py
+    capability: harness-install
+    note: benchhand install writes the agent profiles it rendered.
+    replaced_without_tool: cli
+  - command: install.py
+    path: harness/install.py
+    capability: harness-install
+    note: benchhand install replaces it.
+    replaced_without_tool: cli

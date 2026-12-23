@@ -1,0 +1,21 @@
+# The capability catalogue: benchhand's features, the MCP tools and CLI
+# commands that expose them, and the prototype commands they replace. The
+# single source that the per-feature specs split into work blocks.
+#
+# `task capabilities` checks this file against
+# tools/catalogue/capability_catalogue/capabilities.schema.json and its cross
+# references (capabilities, tools, the reference map, the published contracts,
+# the ADRs and every pointer), checks prototype_commands against
+# docs/architecture/prototype-inventory.json, and `task capabilities -- --write`
+# regenerates docs/architecture/capabilities.md from it.
+#
+# Conventions:
+# - status, phase and every name come from a source; a pointer says which.
+#   A tool or command no source names is `proposed`, with source `catalogue`
+#   (this file's name for a prototype command the plan implies), `study`
+#   (the CAD-libraries study, lanes 8 and 8b, not in this repository) or
+#   `design` (a design note under docs/design/, pointed to as path#anchor).
+# - A capability's tools and CLI commands are the entries of `tools` and `cli`
+#   that name it; they are not repeated on the capability.
+# - Where sources disagree, both are recorded in an open question.
+contract_base: https://benchhand.dev/contracts/

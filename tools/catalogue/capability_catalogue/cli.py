@@ -17,7 +17,8 @@ from .coverage import INVENTORY_FILE, check_prototype_commands, load_inventory
 from .render import render_page
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-CATALOGUE_FILE = "docs/architecture/capabilities.yaml"
+CATALOGUE_FILE = "docs/architecture/capabilities"
+"""The catalogue: a folder of area files that `load_catalogue` merges (the name is from when it was one file)."""
 OUTPUT_FILE = "docs/architecture/capabilities.md"
 
 

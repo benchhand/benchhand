@@ -337,7 +337,7 @@ The dependency column lists only the beads that block each other. Work that has 
   - IR-212 is the mixed interference test, with the exceeded-fit and zero-overlap cases.
   - RULE-39 is the interference rule, as decided in Q3.
   - The register's source pattern now accepts "agentcad product test 2026-11-27, REPORT §section".
-- **Catalogue** (`docs/architecture/capabilities.yaml`), all `proposed`:
+- **Catalogue** (`docs/architecture/capabilities/`), all `proposed`:
   - the capabilities `fact-cache`, `resident-kernels` and `edit-loop`;
   - the tool `model.edit_loop`;
   - a note on `jobs.start` about the key semantics;

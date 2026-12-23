@@ -1,0 +1,671 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "tests/test_acceptance_rc1.py"
+disposition = "retire"
+reason = "§13 and INV-16: runs record migrate, removed in M5.7d; the M5.6 installed-wheel journey replaces it"
+
+[[module]]
+path = "tests/test_acceptance_rc2.py"
+disposition = "retire"
+reason = "§13 and INV-16: converts the lamp with migrate, validates the old record and uses the record transaction and the state database; the M5.6 journey replaces it"
+
+[[module]]
+path = "tests/test_acceptance_rc3.py"
+disposition = "port"
+bead = "M3.7"
+reason = "§13 and INV-16: the killed job service and the kept short result move to jobs.sqlite and the real jobs.* tools; the chain and envelope case stays"
+
+[[module]]
+path = "tests/test_acceptance_rc4.py"
+disposition = "port"
+bead = "M5.6"
+reason = "§13: replaced by the M5.6 installed-wheel journey; today it runs migrate and the seal service"
+
+[[module]]
+path = "tests/test_acceptance_rc5.py"
+disposition = "keep"
+bead = "M1.7"
+reason = "new v8 test module: the M1 gate's rc.5 acceptance, benchhand mcp from installed wheels listing the tools and opening a copy of lamp-fdm"
+
+[[module]]
+path = "tests/test_adr_resident_kernels.py"
+disposition = "keep"
+reason = "ADR index text; not touched by v8"
+
+[[module]]
+path = "tests/test_ajv_support.py"
+disposition = "keep"
+reason = "Ajv helper for the contract tests"
+
+[[module]]
+path = "tests/test_analysis_record.py"
+disposition = "keep"
+reason = "new v8 test module: the analysis record (load cases, mechanical data, the solver report and the topology handoff) against design-v8.7 §6"
+
+[[module]]
+path = "tests/test_annotations_contract.py"
+disposition = "retire"
+reason = "annotations.schema.json has no v8 entity (§2)"
+
+[[module]]
+path = "tests/test_architecture_d2.py"
+disposition = "keep"
+reason = "docs diagram render check; site/ changes with each milestone but the check stays"
+
+[[module]]
+path = "tests/test_architecture_diagrams.py"
+disposition = "keep"
+reason = "docs diagram render check"
+
+[[module]]
+path = "tests/test_assembly_contract.py"
+disposition = "port"
+bead = "M1.3"
+reason = "roles, context groups and nesting survive in the generated TOML models; M1.3 checks fixtures, not the role set"
+
+[[module]]
+path = "tests/test_behaviour_inventory.py"
+disposition = "keep"
+bead = "M1.2"
+reason = "the M1.2 check itself: it reads source text and the table, and imports no project module"
+
+[[module]]
+path = "tests/test_bounded_payloads.py"
+disposition = "keep"
+reason = "envelope bounding is kept (§13 envelope/)"
+
+[[module]]
+path = "tests/test_bundle_manifest_contract.py"
+disposition = "retire"
+reason = "bundle manifest is dropped; manifest v2 is new (M2.4)"
+
+[[module]]
+path = "tests/test_call_path_imports.py"
+disposition = "keep"
+reason = "chain-only call path; middleware kept"
+
+[[module]]
+path = "tests/test_capability_catalogue.py"
+disposition = "keep"
+reason = "tools/catalogue of prototype capabilities; not in §13"
+
+[[module]]
+path = "tests/test_capability_specs.py"
+disposition = "keep"
+reason = "tools/specs front-matter checks; not in §13"
+
+[[module]]
+path = "tests/test_cel_contracts.py"
+disposition = "keep"
+reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
+
+[[module]]
+path = "tests/test_cel_crosscheck.py"
+disposition = "keep"
+reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
+
+[[module]]
+path = "tests/test_cel_smoke.py"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "the CEL rules smoke runs the flow activation, item state and obligation modules, which go; it ports to the flow.toml conditions (O3 (c))"
+
+[[module]]
+path = "tests/test_cel_spec.py"
+disposition = "keep"
+reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
+
+[[module]]
+path = "tests/test_celcheck_findings.py"
+disposition = "port"
+bead = "M2.14"
+reason = "`tools/celcheck` reads `<name>.cel.toml`, so each finding of a bad rule list names its TOML line (O3, M2.14)"
+
+[[module]]
+path = "tests/test_chain_run.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "the real chain over installed packages with a read and a write tool stays; tools/chain_run reads the provenance stamp, which M5.7a drops"
+
+[[module]]
+path = "tests/test_change_impact_contract.py"
+disposition = "retire"
+reason = "change-impact contract; record/impact/ is dropped"
+
+[[module]]
+path = "tests/test_ci_runner_routing.py"
+disposition = "keep"
+reason = "ci.yml structure; M1.7 adds a macOS job and this check must follow"
+
+[[module]]
+path = "tests/test_config_contract.py"
+disposition = "port"
+bead = "M1.3"
+reason = "benchhand.toml shape gains tables in contracts/config (§13); M1.3 names the project and process files only"
+
+[[module]]
+path = "tests/test_config_limits_contract.py"
+disposition = "keep"
+reason = "limits contract and tools; kept (§13 config/)"
+
+[[module]]
+path = "tests/test_contract_merge.py"
+disposition = "keep"
+reason = "contract tooling (ADR-0017): two parallel contract changes merge with no conflict (bhn-3y56y)"
+
+[[module]]
+path = "tests/test_contracts.py"
+disposition = "port"
+bead = "M5.7f"
+reason = "every published contract is valid and its examples validate, whatever the set; its record/decision section loads the record store, which M5.7f removes"
+
+[[module]]
+path = "tests/test_contracts_class_names.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "a root keeps its class name when its title changes; the provenance root it names goes with the stamp"
+
+[[module]]
+path = "tests/test_contracts_gen.py"
+disposition = "keep"
+reason = "the contract generator end to end stays (ADR-0017); its bundle targets read the cel profile, which stays under O3 (c)"
+
+[[module]]
+path = "tests/test_contracts_gen_breaking.py"
+disposition = "keep"
+reason = "contract generator tooling (ADR-0017); M1.3 regenerates through it"
+
+[[module]]
+path = "tests/test_contracts_gen_bump.py"
+disposition = "keep"
+reason = "contract generator tooling (ADR-0017); M1.3 regenerates through it"
+
+[[module]]
+path = "tests/test_contracts_gen_bundles.py"
+disposition = "keep"
+reason = "the bundled input and output schemas of each tool stay (ADR-0017); cel stays under O3 (c)"
+
+[[module]]
+path = "tests/test_contracts_gen_cel.py"
+disposition = "keep"
+reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
+
+[[module]]
+path = "tests/test_contracts_gen_domain.py"
+disposition = "keep"
+reason = "contract generator tooling (ADR-0017); M1.3 regenerates through it"
+
+[[module]]
+path = "tests/test_contracts_gen_domain_d2.py"
+disposition = "keep"
+reason = "contract generator tooling (ADR-0017); M1.3 regenerates through it"
+
+[[module]]
+path = "tests/test_contracts_gen_domain_docs.py"
+disposition = "keep"
+reason = "contract generator tooling (ADR-0017); M1.3 regenerates through it"
+
+[[module]]
+path = "tests/test_contracts_gen_go.py"
+disposition = "keep"
+reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
+
+[[module]]
+path = "tests/test_contracts_gen_lint.py"
+disposition = "keep"
+reason = "contract generator tooling (ADR-0017); M1.3 regenerates through it"
+
+[[module]]
+path = "tests/test_contracts_gen_normalise.py"
+disposition = "keep"
+reason = "contract generator tooling (ADR-0017); M1.3 regenerates through it"
+
+[[module]]
+path = "tests/test_contracts_gen_tools.py"
+disposition = "keep"
+reason = "the tool registry target of the generator stays (ADR-0017); cel stays under O3 (c)"
+
+[[module]]
+path = "tests/test_contracts_job_handle_bounds.py"
+disposition = "keep"
+reason = "jobs contract bounds; kept"
+
+[[module]]
+path = "tests/test_decision_contract.py"
+disposition = "port"
+bead = "M1.3"
+reason = "the decision front matter shape stays in the generated models: port the owner approval rules (approver, channel and quote refused when blank or auto without a person), a gate decision unable to accept and a design decision unable to commit; the commitment scopes, provisional, void, bundle acceptance and migrated-decision cases retire"
+
+[[module]]
+path = "tests/test_decision_records.py"
+disposition = "port"
+bead = "M1.4"
+reason = "every committed decision file and example validates through the reader; v8 decisions are TOML front matter, so the reader is M1.4's loader and the set is found the same way"
+
+[[module]]
+path = "tests/test_env_contracts.py"
+disposition = "keep"
+reason = "env/doctor contracts; env/ is kept (§13)"
+
+[[module]]
+path = "tests/test_envelope_contract.py"
+disposition = "keep"
+reason = "envelope contract; envelope/ is kept"
+
+[[module]]
+path = "tests/test_envelope_retrieve_contract.py"
+disposition = "keep"
+reason = "envelope retrieve contract; kept"
+
+[[module]]
+path = "tests/test_equiv_decoded.py"
+disposition = "keep"
+reason = "ADR-0017 equivalence tooling"
+
+[[module]]
+path = "tests/test_file_hash_contract.py"
+disposition = "retire"
+reason = "file_hash.path names design/ or a seal; both gone"
+
+[[module]]
+path = "tests/test_file_symbols.py"
+disposition = "keep"
+reason = "tools/anchors helper"
+
+[[module]]
+path = "tests/test_finding_contract.py"
+disposition = "keep"
+reason = "common/finding contract; kept"
+
+[[module]]
+path = "tests/test_flow_activation_contract.py"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "flow/flow, flow/rules and flow/activation contracts stay for flow.toml under O3 (c); the stage and gate-mode cases are rewritten"
+
+[[module]]
+path = "tests/test_flow_citations.py"
+disposition = "keep"
+bead = "bhn-yxm1r.8"
+reason = "a docs check that no document cites docs/contract/flow.md by line; the flow contract page stays and is rewritten for flow.toml under O3 (c)"
+
+[[module]]
+path = "tests/test_flow_contract.py"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "flow/flow, flow/rules and flow/activation contracts stay for flow.toml under O3 (c); the stage and gate-mode cases are rewritten"
+
+[[module]]
+path = "tests/test_flow_gate_state_contract.py"
+disposition = "retire"
+reason = "the gate-state contract is deleted in M5.7h with the seal-based gate states (provisional, full_passed, void); the activation contract stays and is ported by test_flow_activation_contract"
+
+[[module]]
+path = "tests/test_flow_guide_contract.py"
+disposition = "port"
+bead = "M1.7"
+reason = "flow.guide request and payload survive (§13 'guide/ Change'); M1.7 lists the tool but names no contract case"
+
+[[module]]
+path = "tests/test_flow_guide_descriptor.py"
+disposition = "port"
+bead = "M1.7"
+reason = "flow.guide descriptor is among M1.7's generated descriptors"
+
+[[module]]
+path = "tests/test_flow_hybrid_contract.py"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "flow/flow, flow/rules and flow/activation contracts stay for flow.toml under O3 (c); the stage and gate-mode cases are rewritten"
+
+[[module]]
+path = "tests/test_flow_migration_contract.py"
+disposition = "retire"
+slice = "M5.7b"
+reason = "flow.migrate contract; removed with flow_migrate (M5.7b)"
+
+[[module]]
+path = "tests/test_flow_view_contract.py"
+disposition = "retire"
+reason = "the PhaseView contract (flow/view) is deleted in M5.7h; the phase stays a field of the stage graph and is ported from flow/test_phase.py"
+
+[[module]]
+path = "tests/test_freecad_contracts.py"
+disposition = "keep"
+reason = "FreeCAD runtime contracts; parked, kept (§13)"
+
+[[module]]
+path = "tests/test_freecad_evidence.py"
+disposition = "keep"
+reason = "FreeCAD qualification evidence record (spec 015 FR-049); kept"
+
+[[module]]
+path = "tests/test_freecad_job_contract.py"
+disposition = "keep"
+reason = "FreeCAD job contract; parked, kept"
+
+[[module]]
+path = "tests/test_freecad_package.py"
+disposition = "keep"
+reason = "FreeCAD provider package; parked, kept"
+
+[[module]]
+path = "tests/test_gate_m1.py"
+disposition = "keep"
+bead = "M1.7"
+reason = "new v8 test module: the M1 gate's owner scenario, benchhand mcp from installed wheels on a copy of the private gate-test record that BENCHHAND_GATE_TEST names"
+
+[[module]]
+path = "tests/test_hypothesis_cache_licensed.py"
+disposition = "keep"
+reason = "repo hygiene"
+
+[[module]]
+path = "tests/test_import_contracts.py"
+disposition = "keep"
+reason = "import-linter contracts; M5.7 slices update them"
+
+[[module]]
+path = "tests/test_installed_registry.py"
+disposition = "keep"
+reason = "registry loads from installed wheels; M1.7 relies on it"
+
+[[module]]
+path = "tests/test_issue_register.py"
+disposition = "keep"
+reason = "migration issue register tooling; not in §13"
+
+[[module]]
+path = "tests/test_jobs_smoke.py"
+disposition = "keep"
+bead = "M3.7"
+reason = "tools/jobs_smoke with a killed service; jobs are kept and the smoke reads .benchhand/state.sqlite, which moves to jobs.sqlite in M3.7"
+
+[[module]]
+path = "tests/test_jobs_tools_contract.py"
+disposition = "keep"
+reason = "jobs.* tool contract; kept, M3.7 gives the bodies"
+
+[[module]]
+path = "tests/test_kernel_contracts.py"
+disposition = "keep"
+reason = "kernel contracts; kept, M3.3b and M3.4 extend them"
+
+[[module]]
+path = "tests/test_kernel_package.py"
+disposition = "keep"
+reason = "kernel provider package; kept"
+
+[[module]]
+path = "tests/test_label_claim_contract.py"
+disposition = "retire"
+reason = "label claims are dropped (§13)"
+
+[[module]]
+path = "tests/test_lamp_fixtures.py"
+disposition = "keep"
+reason = "new v8 test module: the lamp-fdm and lamp-cnc-link fixtures load through the M1.4 loaders and agree with the reference lamp on the pinned values"
+
+[[module]]
+path = "tests/test_limit_measure.py"
+disposition = "port"
+bead = "M5.7c"
+reason = "the limit measurement stays for the registry; tools/limit_measure imports the recheck limit owner, which M5.7c drops"
+
+[[module]]
+path = "tests/test_limit_owners.py"
+disposition = "keep"
+reason = "limit registry rule; kept"
+
+[[module]]
+path = "tests/test_limit_stubs.py"
+disposition = "keep"
+reason = "limit registry rule; kept"
+
+[[module]]
+path = "tests/test_main_ruleset.py"
+disposition = "keep"
+reason = "merge queue ruleset"
+
+[[module]]
+path = "tests/test_manufacturing_findings_contract.py"
+disposition = "retire"
+reason = "the accepted_not_verified disposition names a sealed result bundle and its manifest sha256; seals and bundles are dropped"
+
+[[module]]
+path = "tests/test_mcp_pin.py"
+disposition = "keep"
+reason = "MCP SDK pin; M1.7 mounts the server"
+
+[[module]]
+path = "tests/test_md_anchors.py"
+disposition = "keep"
+reason = "tools/anchors helper"
+
+[[module]]
+path = "tests/test_package_licences.py"
+disposition = "keep"
+reason = "licence files in packages"
+
+[[module]]
+path = "tests/test_part_contract.py"
+disposition = "port"
+bead = "M1.3"
+reason = "a bought part by identity or designation survives in the generated part model; M1.3 names no purchase case"
+
+[[module]]
+path = "tests/test_phase_replay.py"
+disposition = "retire"
+reason = "tools/replay replays freezes and issues over sealed versions; both are dropped"
+
+[[module]]
+path = "tests/test_pins.py"
+disposition = "keep"
+reason = "pin and renovate checks"
+
+[[module]]
+path = "tests/test_policy_contract.py"
+disposition = "port"
+bead = "bhn-yxm1r.8"
+reason = "the policy service stays under O3 (c): port the rigor values, a default or gate of auto needing its decision and a contribution adding rule lists and gate requirements; a commitment gate set to auto retires with commitments"
+
+[[module]]
+path = "tests/test_product_contract.py"
+disposition = "retire"
+reason = "product storage block (sealed binaries, main line); seals and the recorded main line are gone"
+
+[[module]]
+path = "tests/test_project_contracts.py"
+disposition = "keep"
+reason = "new v8 test module: the project-file and check-result contracts against design-v8.3's own examples"
+
+[[module]]
+path = "tests/test_project_profile_contracts.py"
+disposition = "retire"
+reason = "three profile tools; M1.7 ships project.open, flow.guide, record.read and env.doctor, and start questions ride in flow.guide"
+
+[[module]]
+path = "tests/test_prototype_inventory.py"
+disposition = "keep"
+reason = "prototype inventory tooling; not in §13"
+
+[[module]]
+path = "tests/test_provider_conformance.py"
+disposition = "keep"
+reason = "provider conformance; providers kept (§13)"
+
+[[module]]
+path = "tests/test_provider_contracts.py"
+disposition = "keep"
+reason = "provider contracts; kept"
+
+[[module]]
+path = "tests/test_provider_limits_spec.py"
+disposition = "keep"
+reason = "provider limits; kept"
+
+[[module]]
+path = "tests/test_pytest_env_heavy.py"
+disposition = "keep"
+reason = "test tooling"
+
+[[module]]
+path = "tests/test_quantity_contract.py"
+disposition = "keep"
+reason = "common/quantity unit table; v8 limits and units use it"
+
+[[module]]
+path = "tests/test_quantity_pint_oracle.py"
+disposition = "keep"
+reason = "pint oracle for the unit table"
+
+[[module]]
+path = "tests/test_readonly_commands.py"
+disposition = "keep"
+reason = "drift check of read-only subcommands; v8 adds verify, diff, versions, machine and recovered list through the same table"
+
+[[module]]
+path = "tests/test_registry_merge.py"
+disposition = "keep"
+reason = "new v8 test module: two changes in different areas merge cleanly in the tool wiring, the capability catalogue and the behaviour inventory"
+
+[[module]]
+path = "tests/test_recheck_stamp_contract.py"
+disposition = "retire"
+reason = "recheck stamp; recheck/ dropped after M5"
+
+[[module]]
+path = "tests/test_record_contracts.py"
+disposition = "retire"
+reason = "service-scope contract; service class has no v8 entity"
+
+[[module]]
+path = "tests/test_record_model_compatibility.py"
+disposition = "retire"
+reason = "pre-change spec 005 fixtures against current schemas; the old record schemas are replaced"
+
+[[module]]
+path = "tests/test_reference_map.py"
+disposition = "keep"
+reason = "function map from prototype; not in §13"
+
+[[module]]
+path = "tests/test_release_dist.py"
+disposition = "keep"
+reason = "release tooling"
+
+[[module]]
+path = "tests/test_release_gate.py"
+disposition = "keep"
+reason = "release tooling"
+
+[[module]]
+path = "tests/test_release_please_config.py"
+disposition = "keep"
+reason = "release tooling"
+
+[[module]]
+path = "tests/test_release_provenance.py"
+disposition = "keep"
+reason = "release tooling; the release provenance rule of a stable tag, not the tool provenance stamp"
+
+[[module]]
+path = "tests/test_release_workflows.py"
+disposition = "keep"
+reason = "release workflow checks"
+
+[[module]]
+path = "tests/test_runtime_contract.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "RuntimeReport feeds kernel drift (M4.4); the case that nests it in the provenance stamp goes with the stamp"
+
+[[module]]
+path = "tests/test_seal_intent_contract.py"
+disposition = "retire"
+reason = "seal intent contract; dropped after M5 (§13)"
+
+[[module]]
+path = "tests/test_security_workflows.py"
+disposition = "keep"
+reason = "CI workflow parameters"
+
+[[module]]
+path = "tests/test_selection_assessment_contract.py"
+disposition = "retire"
+reason = "selection contract; record/selection dropped"
+
+[[module]]
+path = "tests/test_server_contracts.py"
+disposition = "port"
+bead = "M1.6"
+reason = "server/project-open and contracts-describe survive; project.open gains init, relocate and new_id (M1.6) and the test must follow"
+
+[[module]]
+path = "tests/test_spec013_tool_contracts.py"
+disposition = "retire"
+reason = "selection/assess, flow/impact and recheck tools; all dropped"
+
+[[module]]
+path = "tests/test_staged_build_contract.py"
+disposition = "retire"
+reason = "staged-build.json; the job directory replaces it (M3.1)"
+
+[[module]]
+path = "tests/test_stock_coating_contract.py"
+disposition = "retire"
+reason = "part setup.stock.coating has no v8 field (§2)"
+
+[[module]]
+path = "tests/test_storage_run.py"
+disposition = "retire"
+reason = "tools/storage_run seal quickstart; the seal is dropped"
+
+[[module]]
+path = "tests/test_storage_run_chain.py"
+disposition = "retire"
+reason = "tools/storage_run through the chain; the seal is dropped"
+
+[[module]]
+path = "tests/test_storage_run_collection.py"
+disposition = "retire"
+reason = "tools/storage_run --collect gate; object store dropped (M5.2 ports test_collect.py instead)"
+
+[[module]]
+path = "tests/test_taskfile_inline_values.py"
+disposition = "keep"
+reason = "Taskfile tooling: the CI-facing selections stay inline, whatever the environment sets (bhn-cj7tn)"
+
+[[module]]
+path = "tests/test_tool_contracts.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "tool descriptor and registry contracts stay; the tool/provenance cases go with the stamp"
+
+[[module]]
+path = "tests/test_tsp_install_guard.py"
+disposition = "keep"
+reason = "TypeSpec install guard; M1.3 relies on it"
+
+[[module]]
+path = "tests/test_validation_engine_agreement.py"
+disposition = "keep"
+reason = "Python and Ajv validators agree; M1.3 models rely on it"
+
+[[module]]
+path = "tests/test_validation_tool_contracts.py"
+disposition = "retire"
+reason = "spec 007's validation and evidence tools; dropped"
+
+[[module]]
+path = "tests/test_verification_row_contract.py"
+disposition = "retire"
+reason = "verification.csv row schema; verification.csv is removed (§2)"
+
+[[module]]
+path = "tests/test_warm_state_contract.py"
+disposition = "keep"
+reason = "provider warm state; providers kept"

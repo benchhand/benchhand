@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "packages/benchhand-core/tests/env/test_doctor.py"
+disposition = "port"
+bead = "M5.7d"
+reason = "DoctorService fold, source isolation and timing are kept (env/ keep, §13); its record migrate probe and provenance stamp cases go"
+
+[[module]]
+path = "packages/benchhand-core/tests/env/test_setup_storage.py"
+disposition = "retire"
+reason = "managed files and main-line setup steps through storage.setup; replaced by project init (M1.6) and §1"

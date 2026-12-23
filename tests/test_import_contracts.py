@@ -47,7 +47,7 @@ CLEAN = {
     "benchhand_core/middleware/__init__.py": "from benchhand_core.tools import wiring\n",
     "benchhand_core/middleware/build.py": "from benchhand_core.tools import wiring\n",
     "benchhand_core/tools/__init__.py": "",
-    "benchhand_core/tools/wiring.py": "",
+    "benchhand_core/tools/wiring/__init__.py": "",
     "benchhand_core/flow/__init__.py": "",
     "benchhand_core/record/__init__.py": "",
     "benchhand_core/record/evidence/__init__.py": "",
