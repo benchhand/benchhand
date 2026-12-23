@@ -504,8 +504,8 @@ def test_a_cold_start_that_hangs_in_initialize_doesnt_hold_up_the_cancel_of_a_ru
     bench: Bench,
 ) -> None:
     """SC-010: the second job's launch starts its provider outside the service's lock, so the first job's
-    cancel reaches its provider, and ends the job, within the cancel grace plus 1 s, while the second provider
-    hangs in `initialize` (its timer is 60 s)."""
+    cancel reaches its provider and ends the job as cancelled, without killing the provider, while the second
+    provider still hangs in `initialize` (its timer is 60 s)."""
     starter, managed = bench.starter_for(resident=True)
     job_id, _ = bench.start(managed, hold="held", on_cancel="cancelled")
     assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
@@ -526,13 +526,12 @@ def test_a_cold_start_that_hangs_in_initialize_doesnt_hold_up_the_cancel_of_a_ru
     try:
         starting.start()
         assert wait_until(lambda: "initialize" in cold_starter.methods(1), WAIT_SECONDS)
-        began = time.monotonic()
         cancelling.start()
-        cancelling.join(GRACE + 1)
+        cancelling.join(WAIT_SECONDS)
         assert "$/cancelRequest" in starter.methods(1), "the cancel never reached the provider"
         assert cancels == [JobStatus.cancelled]
-        assert time.monotonic() - began < GRACE + 1
-        assert starting.is_alive()  # the cold start still hangs
+        assert starting.is_alive()  # the cold start still hangs: the cancel didn't wait for it
+        assert running(starter.processes[0].pid)  # the provider answered the cancel: its group wasn't killed
     finally:
         cold.close()  # kills the stuck start, whose launch then fails
         starting.join(WAIT_SECONDS)
@@ -545,8 +544,8 @@ def test_a_cold_start_confirmed_late_during_a_cancel_doesnt_hold_the_cancel_of_a
     faulty: tuple[Bench, Faults],
 ) -> None:
     """SC-010: a start whose confirmation failed is confirmed by the catch-up of an unrelated job's cancel. Its
-    launch, which hangs in `initialize` (its timer is 60 s), runs on a thread of its own, so the cancel ends
-    its job within the cancel grace plus 1 s."""
+    launch, which hangs in `initialize` (its timer is 60 s), runs on a thread of its own, so the cancel reaches
+    its provider and ends its job as cancelled, without killing the provider."""
     jobs, faults = faulty
     starter, managed = jobs.starter_for(resident=True)
     job_id, _ = jobs.start(managed, hold="held", on_cancel="cancelled")
@@ -561,11 +560,11 @@ def test_a_cold_start_confirmed_late_during_a_cancel_doesnt_hold_the_cancel_of_a
         target=lambda: cancels.append(jobs.service.cancel(job_id).status), daemon=True
     )
     try:
-        began = time.monotonic()
         cancelling.start()
-        cancelling.join(GRACE + 1)
+        cancelling.join(WAIT_SECONDS)
+        assert "$/cancelRequest" in starter.methods(1), "the cancel never reached the provider"
         assert cancels == [JobStatus.cancelled]
-        assert time.monotonic() - began < GRACE + 1
+        assert running(starter.processes[0].pid)  # the provider answered the cancel: its group wasn't killed
         assert wait_until(lambda: "initialize" in cold_starter.methods(1), WAIT_SECONDS)  # it did launch
     finally:
         cold.close()  # kills the stuck start, whose launch then fails
