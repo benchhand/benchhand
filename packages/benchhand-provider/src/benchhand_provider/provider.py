@@ -529,7 +529,7 @@ class Provider:
     def _run_call(self, call: _Call, params: Any) -> None:
         _, fn = self._hooks[call.method]
         out_dir = Path(params.out_dir)
-        request = Request(call.request_id, out_dir, self._granted, call.cancelled)
+        request = Request(call.request_id, out_dir, self._granted, call.cancelled, self._limit)
         ctx = Context(request, lambda method, notification: self._notify_about(call, method, notification))
         try:
             result = contract.to_wire(fn(params, ctx))

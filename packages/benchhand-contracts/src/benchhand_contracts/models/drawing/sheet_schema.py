@@ -60,6 +60,7 @@ class Beside(Enum):
     below = "below"
     left = "left"
     right = "right"
+    detail = "detail"
 
 
 class SheetPoint(RootModel[list[float]]):
@@ -90,7 +91,7 @@ class SheetBox(ContractModel):
 
 class SheetRole(Enum):
     """
-    What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+    What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label
     """
 
     dimension = "dimension"
@@ -103,6 +104,7 @@ class SheetRole(Enum):
     value = "value"
     basic = "basic"
     datum = "datum"
+    detail = "detail"
     texture = "texture"
     note = "note"
     furniture = "furniture"
@@ -290,6 +292,37 @@ class SheetView(ContractModel):
     """
 
 
+class SheetDetail(ContractModel):
+    """
+    A detail view of the part sheet (design-v8.7 §10 Part sheets, Detail views): the region round `feature` in its `parent` view, drawn again at `scale` and clipped to the circle that the parent view paints with `letter`. The view's label reads `letter (scale)`, such as B (5:1)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    view: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    The id of the detail view in `views`
+    """
+    parent: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    The id of the view that holds the detail's circle
+    """
+    feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    The feature id of the part that the circle holds
+    """
+    letter: Annotated[str, Field(pattern="^[A-HJ-NP-PR-Z]$")]
+    """
+    The capital letter that names the detail, never I, O or Q
+    """
+    scale: Annotated[str, Field(pattern="^[1-9][0-9]*:[1-9][0-9]*$")]
+    """
+    The scale the detail view is drawn at, as n:d
+    """
+
+
 class DrawingSheet(ContractModel):
     """
     Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets)
@@ -308,7 +341,7 @@ class DrawingSheet(ContractModel):
     page: SheetPage
     scale: Annotated[str, Field(pattern="^[1-9][0-9]*:[1-9][0-9]*$")]
     """
-    The scale every view is drawn at, as n:d
+    The scale every view but a detail view is drawn at, as n:d
     """
     projection: Projection
     font: Literal["DejaVu Sans Mono"]
@@ -322,6 +355,10 @@ class DrawingSheet(ContractModel):
     views: Annotated[list[SheetView], Field(max_length=16, min_length=1)]
     """
     The views, the principal view first
+    """
+    details: Annotated[list[SheetDetail] | None, Field(max_length=15)] = None
+    """
+    One entry for each detail view in views, in view order; omitted when the sheet has none
     """
     items: Annotated[
         list[

@@ -18,6 +18,8 @@ SHEET_TOO_SMALL = "drawing.sheet_too_small"
 CHARACTERISTIC_MISSING = "drawing.characteristic_missing"
 LOCATION_UNDEFINED = "frame.location_undefined"
 OVER_BUDGET = "drawing.over_budget"
+DETAIL_BOUNDARY = "detail.boundary"
+DETAIL_LABEL = "detail.label"
 
 
 @dataclass(frozen=True)

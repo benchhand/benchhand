@@ -18,6 +18,7 @@ Relationships in diagram 1:
 | sheet | composition via `fields` | SheetField | 1..32 |
 | SheetView | composition via `box` | SheetBox | 1 |
 | sheet | composition via `views` | SheetView | 1..16 |
+| sheet | composition via `details` | SheetDetail | 0..15 |
 | SheetItem | inheritance (the source is the parent) | SheetLine | — |
 | SheetItem | inheritance (the source is the parent) | SheetPolygon | — |
 | SheetItem | inheritance (the source is the parent) | SheetCircle | — |
@@ -44,11 +45,12 @@ In diagram 1.
 | `format` | `const benchhand.sheet/1` | yes |  |
 | `pn` | `SheetPartNumber` | yes |  |
 | `page` | `SheetPage` | yes |  |
-| `scale` | `SheetScale` | yes | The scale every view is drawn at, as n:d |
+| `scale` | `SheetScale` | yes | The scale every view but a detail view is drawn at, as n:d |
 | `projection` | `enum first_angle\|third_angle` | yes |  |
 | `font` | `const DejaVu Sans Mono` | yes | The font every text is set in. Each glyph advances 1233/2048 em and a line is 1 em tall, so the layout knows every text box |
 | `fields` | `SheetField[1..32]` | yes | The ISO 7200 title block fields, in the order they are painted |
 | `views` | `SheetView[1..16]` | yes | The views, the principal view first |
+| `details` | `SheetDetail[0..15]` | no | One entry for each detail view in views, in view order; omitted when the sheet has none |
 | `items` | `SheetItem[0..20000]` | yes | What is painted over the views: annotations first, then the border and the title block |
 
 ### `SheetPage`
@@ -84,7 +86,7 @@ One orthographic view: its id, where it sits beside the principal view, the mode
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | `SheetSlug` | yes |  |
-| `beside` | `enum principal\|above\|below\|left\|right` | yes |  |
+| `beside` | `enum principal\|above\|below\|left\|right\|detail` | yes |  |
 | `direction` | `SheetVec3` | yes | From the part toward the viewer, a unit vector in the coordinates of the part's STEP |
 | `up` | `SheetVec3` | yes | The model direction that points up the sheet, a unit vector |
 | `origin_mm` | `SheetPoint` | yes |  |
@@ -103,6 +105,20 @@ A box on the sheet, in mm: x0 <= x1 and y0 <= y1
 | `y0` | `number` | yes |  |
 | `x1` | `number` | yes |  |
 | `y1` | `number` | yes |  |
+
+### `SheetDetail`
+
+In diagram 1.
+
+A detail view of the part sheet (design-v8.7 §10 Part sheets, Detail views): the region round `feature` in its `parent` view, drawn again at `scale` and clipped to the circle that the parent view paints with `letter`. The view's label reads `letter (scale)`, such as B (5:1)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `view` | `SheetSlug` | yes | The id of the detail view in `views` |
+| `parent` | `SheetSlug` | yes | The id of the view that holds the detail's circle |
+| `feature` | `SheetSlug` | yes | The feature id of the part that the circle holds |
+| `letter` | `SheetLetter` | yes | The capital letter that names the detail, never I, O or Q |
+| `scale` | `SheetScale` | yes | The scale the detail view is drawn at, as n:d |
 
 ### `SheetItem` «abstract»
 
@@ -200,4 +216,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | Enum | Values | Description |
 |---|---|---|
 | `SheetFieldKey` | `legal_owner`, `creator`, `approval_person`, `document_type`, `document_status`, `date_of_issue`, `title`, `identification_number`, `revision`, `material`, `finish`, `general_tolerances`, `language`, `sheet`, `scale` |  |
-| `SheetRole` | `dimension`, `extension`, `leader`, `centre`, `arrow`, `frame`, `symbol`, `value`, `basic`, `datum`, `texture`, `note`, `furniture`, `cell`, `label` | What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block |
+| `SheetRole` | `dimension`, `extension`, `leader`, `centre`, `arrow`, `frame`, `symbol`, `value`, `basic`, `datum`, `detail`, `texture`, `note`, `furniture`, `cell`, `label` | What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label |

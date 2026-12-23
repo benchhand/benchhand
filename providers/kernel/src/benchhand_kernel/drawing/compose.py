@@ -15,18 +15,21 @@ The title block names the part's own tolerance policy, or the product's general 
 the angular limit of a limits policy, each limit as the policy states it. A view's own scale must be the sheet's. The
 work is bounded before it is done: at most 16 views, the annotation model's own bounds on dimensions, frames, datums
 and notes, and scales from 1:100 to 100:1, before any view is drawn; each view's sampled points and SVG as it is
-drawn (``views``); and at most 20,000 painted items, as ``drawing/sheet`` bounds them, once the annotations are laid
-out and before any sheet size is tried, and again with the furniture. Past any of them the sheet is refused with
-``drawing.over_budget``."""
+drawn (``views``); every view's SVG together, as the reply carries them, once the views and the detail views are
+drawn and before any annotation is placed; and at most 20,000 painted items, as ``drawing/sheet`` bounds them, once
+the annotations are laid out and before any sheet size is tried, and again with the furniture. Past any of them the
+sheet is refused with ``drawing.over_budget``; ``serve`` holds the whole reply to the message budget."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
 import build123d as bd
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
 
+from benchhand_kernel.drawing import detail, detail_draw, detail_layout
 from benchhand_kernel.drawing.annotations import (
     Annotations,
     annotations_from_record,
@@ -97,6 +100,9 @@ TITLE_WIDTH, TITLE_HEIGHT = 180.0, 47.0
 BIG_FIELDS = {"title", "identification_number"}
 
 MAX_VIEWS, MAX_ITEMS = 16, 20000  # drawing/sheet's bounds; views.MAX_SVG_BYTES bounds a view's SVG
+MAX_SVG_JSON_BYTES = 10 * 1024 * 1024
+"""Every view's SVG together, JSON-escaped as the reply carries them. A reply is at most 16 MiB (the provider
+protocol's default maxMessageBytes), and this leaves 6 MiB for the painted items and the annotation model."""
 MAX_COUNTS = {"dimensions": 1000, "geometric_tolerances": 1000, "datum_features": 26, "notes": 100}
 """drawing/annotations' bounds on what the annotation model holds."""
 MAX_SCALE = 100  # neither side of n:d past 100:1 or 1:100
@@ -140,8 +146,8 @@ def _sheet_intent(
 def _view_scales(drawing: ProjectPartDrawing, scale: float) -> None:
     """A view's own scale must be the sheet's: the sheet draws every view at one scale."""
     for view in drawing.views or ():
-        if view.scale is None:
-            continue
+        if view.scale is None or detail.is_detail(view):
+            continue  # a detail view is drawn at its own scale, which detail_draw.plan_details bounds
         own = _text(view.scale)
         if own == "auto":
             raise refused(
@@ -312,6 +318,14 @@ def _holds(area: Box, frame: Box, block: Box, extent: Box, extra: list[Primitive
     return not any(t.shrunk().overlaps(n.shrunk()) for t in texture for n in notes)
 
 
+def _svg_budget(views: list[View]) -> None:
+    """The views' SVGs as the reply carries them, JSON-escaped, within ``MAX_SVG_JSON_BYTES``."""
+    size = sum(len(json.dumps(view.svg)) for view in views)
+    if size > MAX_SVG_JSON_BYTES:
+        message = f"the views' SVGs take {size} bytes of the reply; a sheet holds {MAX_SVG_JSON_BYTES}"
+        raise refused(OVER_BUDGET, message)
+
+
 def _item_budget(items: int) -> None:
     if items > MAX_ITEMS:
         raise refused(OVER_BUDGET, f"the sheet paints {items} items; a sheet holds {MAX_ITEMS}")
@@ -343,11 +357,17 @@ def compose(
     annotations = annotations_from_record(drawing, features)
     tolerance = general_tolerance(drawing, defaults)
     projection = _text(defaults.projection)
-    local = _placed_views(shape, plan_views(drawing.views or (), features, projection), scale)
-    chosen = place(annotations, local, features)
+    local = _placed_views(shape, plan_views(detail.ordinary_records(drawing), features, projection), scale)
+    drawn = detail_draw.draw_details(shape, drawing, local, features, _scale)
+    _svg_budget([*local.values(), *drawn])  # before any annotation is placed
+    circles = detail.circle_strokes(detail.callouts(drawn, local))
+    chosen = place(annotations, local, features, circles)
     laid_out = lay_out(annotations, local, features, chosen).primitives
+    details = detail_layout.place_details(drawn, local, annotations, features, laid_out)
+    every = {**local, **details.views}
+    laid_out = laid_out + details.lay_out(every, annotations, features).primitives
     _item_budget(len(laid_out))  # before any sheet size is tried
-    extent = _extent(local, laid_out)
+    extent = _extent(every, laid_out)
     fields = title_block_fields(title, _text(drawing.type), tolerance, scale_text)
     for size in sizes:
         (width, height, frame, area, block, cells), furniture, extra = _furniture(
@@ -359,8 +379,9 @@ def compose(
             round((area.x0 + area.x1 - extent.x0 - extent.x1) / 2, 3),
             round((area.y0 + area.y1 - extent.y0 - extent.y1) / 2, 3),
         )
-        views = {k: v.moved(shift) for k, v in local.items()}
-        laid = lay_out(annotations, views, features, chosen)
+        views = {k: v.moved(shift) for k, v in every.items()}
+        laid = lay_out(annotations, detail.ordinary(views), features, chosen)
+        laid.extend(details.lay_out(views, annotations, features))
         return _sheet_budget(Sheet(
             title.pn, size, width, height, scale_text, projection, frame, area, block, views,
             laid.primitives + extra, furniture, laid.dimensions, laid.frames, fields, cells, title.date,
