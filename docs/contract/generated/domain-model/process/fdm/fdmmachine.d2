@@ -98,12 +98,36 @@ direction: right
   "xy_accuracy_mm": "number"
   "z_accuracy_mm": "number"
 }
+"stub__config_machine_library__MachineLibraryEntry": {
+  class: stub
+  label: "MachineLibraryEntry\n(config/machine-library)"
+  link: "../../config/machine-library/machinelibraryentry.svg"
+}
+"stub__project_machines__ProjectMachineEntry": {
+  class: stub
+  label: "ProjectMachineEntry\n(project/machines)"
+  link: "../../project/machines/projectmachineentry.svg"
+}
 "stub__project_shared__ProjectRotation": {
   class: stub
   label: "ProjectRotation\n(project/shared)"
   link: "../../project/shared/projectrotation.svg"
 }
+"stub__server_machine_tools__MachineFields": {
+  class: stub
+  label: "MachineFields\n(server/machine-tools)"
+  link: "../../server/machine-tools/machine-tools.svg"
+}
+"stub__store_machine_snapshot__SnapshotMachine": {
+  class: stub
+  label: "SnapshotMachine\n(store/machine-snapshot)"
+  link: "../../store/machine-snapshot/machine-snapshot.svg"
+}
 
+"process_fdm__FdmMachine" -> "stub__config_machine_library__MachineLibraryEntry": { class: inheritance }
+"process_fdm__FdmMachineOverride" -> "stub__project_machines__ProjectMachineEntry": { class: inheritance }
+"process_fdm__FdmMachineOverride" -> "stub__server_machine_tools__MachineFields": { class: inheritance }
+"process_fdm__FdmMachine" -> "stub__store_machine_snapshot__SnapshotMachine": { class: inheritance }
 "process_fdm__FdmMachine"."calibrated" -> "process_fdm__FdmCalibration": "calibrated [0..1]" { class: composition }
 "process_fdm__FdmMachineOverride"."calibrated" -> "process_fdm__FdmCalibration": "calibrated [0..1]" { class: composition }
 "process_fdm__FdmMachineFields"."calibrated" -> "process_fdm__FdmCalibration": "calibrated [0..1]" { class: composition }

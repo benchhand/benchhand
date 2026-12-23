@@ -1,0 +1,22 @@
+...@../../classes
+direction: right
+
+"config_machine_library__MachineLibraryEntry": {
+  class: union
+  label: "MachineLibraryEntry  «abstract»"
+  shape: sql_table
+  "process": "discriminator" { constraint: "req" }
+}
+"stub__process_fdm__FdmMachine": {
+  class: stub
+  label: "FdmMachine\n(process/fdm)"
+  link: "../../process/fdm/fdmmachine.svg"
+}
+"stub__process_sheet__SheetMachine": {
+  class: stub
+  label: "SheetMachine\n(process/sheet)"
+  link: "../../process/sheet/sheetbend.svg"
+}
+
+"stub__process_fdm__FdmMachine" -> "config_machine_library__MachineLibraryEntry": { class: inheritance }
+"stub__process_sheet__SheetMachine" -> "config_machine_library__MachineLibraryEntry": { class: inheritance }

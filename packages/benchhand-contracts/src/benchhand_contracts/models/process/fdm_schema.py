@@ -139,11 +139,11 @@ class FdmMachine(ContractModel):
     """
     Whether the enclosure has an exhaust
     """
-    hotends: Annotated[int | None, Field(ge=1)] = None
+    hotends: Annotated[int | None, Field(ge=1, le=9007199254740991)] = None
     """
     How many hotends the machine has
     """
-    material_slots: Annotated[int | None, Field(ge=1)] = None
+    material_slots: Annotated[int | None, Field(ge=1, le=9007199254740991)] = None
     """
     How many filaments it can load at once, 1 without a material system
     """
@@ -215,11 +215,11 @@ class FdmMachineOverride(ContractModel):
     """
     Whether the enclosure has an exhaust
     """
-    hotends: Annotated[int | None, Field(ge=1)] = None
+    hotends: Annotated[int | None, Field(ge=1, le=9007199254740991)] = None
     """
     How many hotends the machine has
     """
-    material_slots: Annotated[int | None, Field(ge=1)] = None
+    material_slots: Annotated[int | None, Field(ge=1, le=9007199254740991)] = None
     """
     How many filaments it can load at once, 1 without a material system
     """
@@ -287,11 +287,11 @@ class FdmMachineFields(ContractModel):
     """
     Whether the enclosure has an exhaust
     """
-    hotends: Annotated[int | None, Field(ge=1)] = None
+    hotends: Annotated[int | None, Field(ge=1, le=9007199254740991)] = None
     """
     How many hotends the machine has
     """
-    material_slots: Annotated[int | None, Field(ge=1)] = None
+    material_slots: Annotated[int | None, Field(ge=1, le=9007199254740991)] = None
     """
     How many filaments it can load at once, 1 without a material system
     """

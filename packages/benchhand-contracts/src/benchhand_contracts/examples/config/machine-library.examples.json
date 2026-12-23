@@ -18,6 +18,42 @@
             "hotend_max_c": 350,
             "bed_max_c": 120,
             "notes": "Bambu Lab H2D; values from the vendor tech specs page, accessed 2026-11-18"
+          },
+          "brake-a": {
+            "process": "sheet",
+            "max_force_kn": 400,
+            "bed_length_mm": 1250,
+            "punches": [
+              {
+                "name": "straight-88",
+                "height_mm": 100,
+                "tip_angle_deg": 88,
+                "tip_radius_mm": 0.8
+              }
+            ],
+            "dies": [
+              {
+                "name": "v12",
+                "v_mm": 12,
+                "angle_deg": 88,
+                "shoulder_radius_mm": 1.5
+              }
+            ],
+            "bends": [
+              {
+                "material": "dc01",
+                "thickness_mm": 2,
+                "punch": "straight-88",
+                "die": "v12",
+                "convention": "din",
+                "k": 0.84,
+                "source": {
+                  "kind": "coupon",
+                  "ref": "three 90° coupons",
+                  "date": "2026-12-20"
+                }
+              }
+            ]
           }
         }
       ],
@@ -41,6 +77,42 @@
               "bed_max_c": 120,
               "notes": "Bambu Lab H2D; values from the vendor tech specs page, accessed 2026-11-18"
             },
+            "brake-a": {
+              "process": "sheet",
+              "max_force_kn": 400,
+              "bed_length_mm": 1250,
+              "punches": [
+                {
+                  "name": "straight-88",
+                  "height_mm": 100,
+                  "tip_angle_deg": 88,
+                  "tip_radius_mm": 0.8
+                }
+              ],
+              "dies": [
+                {
+                  "name": "v12",
+                  "v_mm": 12,
+                  "angle_deg": 88,
+                  "shoulder_radius_mm": 1.5
+                }
+              ],
+              "bends": [
+                {
+                  "material": "dc01",
+                  "thickness_mm": 2,
+                  "punch": "straight-88",
+                  "die": "v12",
+                  "convention": "din",
+                  "k": 0.84,
+                  "source": {
+                    "kind": "coupon",
+                    "ref": "three 90° coupons",
+                    "date": "2026-12-20"
+                  }
+                }
+              ]
+            },
             "x-conformance-unknown": true
           }
         },
@@ -51,7 +123,43 @@
           "instance": {
             "h2d": [
               "not-an-object"
-            ]
+            ],
+            "brake-a": {
+              "process": "sheet",
+              "max_force_kn": 400,
+              "bed_length_mm": 1250,
+              "punches": [
+                {
+                  "name": "straight-88",
+                  "height_mm": 100,
+                  "tip_angle_deg": 88,
+                  "tip_radius_mm": 0.8
+                }
+              ],
+              "dies": [
+                {
+                  "name": "v12",
+                  "v_mm": 12,
+                  "angle_deg": 88,
+                  "shoulder_radius_mm": 1.5
+                }
+              ],
+              "bends": [
+                {
+                  "material": "dc01",
+                  "thickness_mm": 2,
+                  "punch": "straight-88",
+                  "die": "v12",
+                  "convention": "din",
+                  "k": 0.84,
+                  "source": {
+                    "kind": "coupon",
+                    "ref": "three 90° coupons",
+                    "date": "2026-12-20"
+                  }
+                }
+              ]
+            }
           }
         }
       ]

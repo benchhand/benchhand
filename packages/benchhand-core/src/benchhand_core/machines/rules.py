@@ -18,6 +18,8 @@ from typing import Any
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
+from benchhand_core.machines.sheet_rules import sheet_rule_findings
+
 __all__ = ["LAYER_RANGE", "MATERIAL_SLOTS", "rule_findings"]
 
 LAYER_RANGE = "machine.layer_range"
@@ -36,7 +38,10 @@ def _finding(code: str, machine_id: str, where: str, rule: str) -> Finding:
 
 def rule_findings(machine_id: str, values: Mapping[str, Any], where: str) -> tuple[Finding, ...]:
     """Each sanity rule that ``values``, machine ``machine_id`` as the contract accepts it, breaks, as a finding
-    whose message starts with ``where``, the file or the call."""
+    whose message starts with ``where``, the file or the call. A press brake's rules are
+    :func:`~benchhand_core.machines.sheet_rules.sheet_rule_findings`."""
+    if values.get("process") == "sheet":
+        return sheet_rule_findings(machine_id, values, where)
     found: list[Finding] = []
     low, high = values.get("layer_min_mm"), values.get("layer_max_mm")
     if low is not None and high is not None and not low < high:

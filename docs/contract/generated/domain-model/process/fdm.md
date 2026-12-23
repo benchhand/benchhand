@@ -15,11 +15,15 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | FdmMachine | composition via `calibrated` | FdmCalibration | 0..1 |
+| MachineLibraryEntry (config/machine-library) | inheritance (the source is the parent) | FdmMachine | — |
 | FdmMachineOverride | composition via `calibrated` | FdmCalibration | 0..1 |
 | FdmMachineFields | composition via `calibrated` | FdmCalibration | 0..1 |
 | FdmHints | composition via `orientation` | ProjectRotation (project/shared) | 0..1 |
+| ProjectMachineEntry (project/machines) | inheritance (the source is the parent) | FdmMachineOverride | — |
+| MachineFields (server/machine-tools) | inheritance (the source is the parent) | FdmMachineOverride | — |
+| SnapshotMachine (store/machine-snapshot) | inheritance (the source is the parent) | FdmMachine | — |
 
-Types of other contracts, drawn as stubs: [`project/shared`](../project/shared.md).
+Types of other contracts, drawn as stubs: [`config/machine-library`](../config/machine-library.md), [`project/machines`](../project/machines.md), [`project/shared`](../project/shared.md), [`server/machine-tools`](../server/machine-tools.md), [`store/machine-snapshot`](../store/machine-snapshot.md).
 
 ## Types
 

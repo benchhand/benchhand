@@ -3,11 +3,29 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
-from pydantic import ConfigDict, Field
 from enum import Enum
+from typing import Annotated
+from pydantic import ConfigDict, Field
+from ..process import fdm_schema, sheet_schema
 from benchhand_contracts.base import ContractModel
-from ..process import fdm_schema
+
+
+class MachineFormat(Enum):
+    """
+    The format of a snapshot, by the process it holds: benchhand.machine.<process>/1
+    """
+
+    benchhand_machine_fdm_1 = "benchhand.machine.fdm/1"
+    benchhand_machine_sheet_1 = "benchhand.machine.sheet/1"
+
+
+class MachineProcess(Enum):
+    """
+    The process plugin a machine belongs to: fdm or sheet
+    """
+
+    fdm = "fdm"
+    sheet = "sheet"
 
 
 class MachineSource(Enum):
@@ -21,7 +39,7 @@ class MachineSource(Enum):
 
 class MachineSnapshot(ContractModel):
     """
-    Provisional: the resolved FDM machine of one version, benchhand.machine.fdm/1. id is the machine's id in the library and in machines.toml. machine holds the merged field values, a complete FdmMachine. provenance names where each field's value came from: the library entry or the project's machines.toml override. A key is a field's name, or for a field of the calibrated table calibrated.<field>, and a field the machine omits has no key. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §7)
+    Provisional: the resolved machine of one version for one process: an FDM machine, benchhand.machine.fdm/1, or a press brake, benchhand.machine.sheet/1. id is the machine's id in the library and in machines.toml. machine holds the merged field values, a complete FdmMachine or SheetMachine, the one that format and process name: an fdm snapshot has format benchhand.machine.fdm/1 and an FdmMachine, a sheet snapshot benchhand.machine.sheet/1 and a SheetMachine, and any other pairing is refused. provenance names where each field's value came from: the library entry or the project's machines.toml override. A key is a field's name, or for a field of a table such as calibrated or rules <table>.<field>, and a field the machine omits has no key. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §7)
     """
 
     model_config = ConfigDict(
@@ -29,11 +47,14 @@ class MachineSnapshot(ContractModel):
         title="MachineSnapshot",
         populate_by_name=True,
     )
-    format: Literal["benchhand.machine.fdm/1"]
+    format: MachineFormat
     id: Annotated[str, Field(pattern="^[a-z0-9][a-z0-9_-]*$")]
     """
     A machine's id: lower case letters, digits, _ and -, starting with a letter or digit
     """
-    process: Literal["fdm"]
-    machine: fdm_schema.FdmMachine
+    process: MachineProcess
+    machine: fdm_schema.FdmMachine | sheet_schema.SheetMachine
+    """
+    The machine a snapshot holds: an FdmMachine or a SheetMachine, told apart by its process
+    """
     provenance: dict[str, MachineSource]
