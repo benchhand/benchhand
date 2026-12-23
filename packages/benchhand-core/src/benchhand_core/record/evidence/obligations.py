@@ -12,7 +12,7 @@ unknown route kind gets process.<kind>.coverage, which no handler can pass.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -322,21 +322,30 @@ def _route_checks(pn: str, intent: JsonMap, components: tuple[str | None, ...], 
         checks = PROCESS_CHECKS.get(kind) if isinstance(kind, str) else None
         for component in targets if kind != "purchased" else [None]:
             subject = {"PN": pn, "component": component, "operation": op.get("id")}
-            if checks is None:
-                basis = f"{pn} {op.get('id')}: route kind {kind} has no check contract"
-                add(f"process.{kind}.coverage", subject, "process_planned", "parts", basis)
-                continue
-            prefix = "purchase" if kind == "purchased" else f"process.{kind}"
-            for family, level, stage in checks:
-                add(f"{prefix}.{family}", subject, level, stage, f"{pn} {op.get('id')}: {kind} operation")
-            if kind != "purchased":
-                add(
-                    "route.operation_plan",
-                    subject,
-                    "process_planned",
-                    "detail",
-                    f"{pn} {op.get('id')}: setup, orientation, supports, allowances and inspection",
-                )
+            _operation_checks(pn, op, subject, checks, add)
+
+
+def _operation_checks(
+    pn: str, op: JsonMap, subject: JsonMap, checks: Iterable[tuple[str, str, str]] | None, add: Add
+) -> None:
+    """The checks of route operation ``op`` for one component, or its missing-coverage check when its kind has no
+    check families (``checks`` is None)."""
+    kind = op.get("kind")
+    if checks is None:
+        basis = f"{pn} {op.get('id')}: route kind {kind} has no check contract"
+        add(f"process.{kind}.coverage", subject, "process_planned", "parts", basis)
+        return
+    prefix = "purchase" if kind == "purchased" else f"process.{kind}"
+    for family, level, stage in checks:
+        add(f"{prefix}.{family}", subject, level, stage, f"{pn} {op.get('id')}: {kind} operation")
+    if kind != "purchased":
+        add(
+            "route.operation_plan",
+            subject,
+            "process_planned",
+            "detail",
+            f"{pn} {op.get('id')}: setup, orientation, supports, allowances and inspection",
+        )
 
 
 def _optical_checks(pn: str, part: JsonMap, functions: tuple[str, ...], add: Add) -> None:

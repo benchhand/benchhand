@@ -165,13 +165,24 @@ def _pointer(path: tuple[Any, ...]) -> str:
     return "".join(f"/{part}" for part in reversed(parts)) or "/"
 
 
+def _holds_plain(value: Any) -> bool:
+    """Whether ``value`` is a scalar JSON holds exactly: a plain type, an integer within ±(2^53−1) or a finite
+    float."""
+    kind = type(value)
+    limit = framing.MAX_SAFE_INT
+    return (
+        kind in _PLAIN
+        or (kind is int and -limit <= value <= limit)
+        or (kind is float and math.isfinite(value))
+    )
+
+
 def _first_problem(value: dict[str, Any] | list[Any]) -> str | None:
     """What in `value` no JSON text can hold, and where: a key that isn't a string, a value that is no JSON
     type exactly (a tuple, a set, an enum or a subclass of `str` or `int` among them), NaN or Infinity, an
     integer outside ±(2^53−1), or nesting deeper than `framing.MAX_DEPTH`. None when there is nothing. One walk
     with its own stack; a scalar is judged where it is met."""
     stack: list[tuple[Any, int, tuple[Any, ...]]] = [(value, 1, ())]
-    limit, finite = framing.MAX_SAFE_INT, math.isfinite
     while stack:
         item, depth, path = stack.pop()
         if depth > framing.MAX_DEPTH:
@@ -180,14 +191,9 @@ def _first_problem(value: dict[str, Any] | list[Any]) -> str | None:
         if entries is None:
             return f"a key that isn't a string at {_pointer(path)}"
         for key, child in entries:
-            kind = type(child)
-            if (
-                kind in _PLAIN
-                or (kind is int and -limit <= child <= limit)
-                or (kind is float and finite(child))
-            ):
+            if _holds_plain(child):
                 continue
-            if kind not in _CONTAINERS:
+            if type(child) not in _CONTAINERS:
                 return f"{_what(child)} at {_pointer((path, key))}"
             stack.append((child, depth + 1, (path, key)))
     return None

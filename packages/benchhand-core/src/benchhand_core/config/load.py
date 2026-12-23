@@ -20,7 +20,7 @@ import os
 import re
 import stat
 import tomllib
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, overload
@@ -700,23 +700,35 @@ def _schema_node(location: str) -> dict[str, Any] | None:
     return node if isinstance(node, dict) else None
 
 
+def _expected_type(rule: object) -> str:
+    kinds = rule if isinstance(rule, list) else [rule]
+    return "must be " + " or ".join(_TYPE_NAMES.get(str(kind), str(kind)) for kind in kinds)
+
+
+def _expected_choice(keyword: str, rule: object) -> str:
+    allowed = rule if keyword == "enum" and isinstance(rule, list) else [rule]
+    return "must be one of " + ", ".join(json.dumps(choice) for choice in allowed)
+
+
+# The words of each keyword that needs more than its rule dropped into a sentence.
+_EXPECTED: dict[str, Callable[[str, Any], str]] = {
+    "type": lambda _keyword, rule: _expected_type(rule),
+    "pattern": lambda _keyword, rule: f"must match {rule}",
+    "enum": _expected_choice,
+    "const": _expected_choice,
+    "required": lambda _keyword, rule: "must set " + ", ".join(str(name) for name in rule or []),
+    "oneOf": lambda _keyword, _rule: "must take one of the forms the contract allows",
+    "anyOf": lambda _keyword, _rule: "must take one of the forms the contract allows",
+}
+
+
 def _expected(keyword: str, node: dict[str, Any] | None) -> str:
     """What the rule ``keyword`` of the schema ``node`` asks for, in words built from the schema alone."""
     rule = node.get(keyword) if node is not None else None
-    if keyword == "type":
-        kinds = rule if isinstance(rule, list) else [rule]
-        return "must be " + " or ".join(_TYPE_NAMES.get(str(kind), str(kind)) for kind in kinds)
+    if keyword in _EXPECTED:
+        return _EXPECTED[keyword](keyword, rule)
     if keyword in _BOUNDS:
         return f"must be {_BOUNDS[keyword]} {rule}"
-    if keyword == "pattern":
-        return f"must match {rule}"
-    if keyword in ("enum", "const"):
-        allowed = rule if keyword == "enum" and isinstance(rule, list) else [rule]
-        return "must be one of " + ", ".join(json.dumps(choice) for choice in allowed)
-    if keyword == "required":
-        return "must set " + ", ".join(str(name) for name in rule or [])
-    if keyword in ("oneOf", "anyOf"):
-        return "must take one of the forms the contract allows"
     if not keyword:
         return "must be a finite number"
     return f"must meet the contract's {keyword} rule"

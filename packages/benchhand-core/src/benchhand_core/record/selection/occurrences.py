@@ -218,6 +218,27 @@ def _interface_unresolved(context: _Context, subjects: Sequence[Subject] | None)
     return any(context.interfaces.get(subject.interface or "", (set(), []))[1] for subject in subjects or [])
 
 
+def _parts_of_requirement(
+    context: _Context, requirement: requirements_schema.Requirement, number: int
+) -> tuple[tuple[str, ...], list[Finding], bool]:
+    """The parts of requirement ``number``, its problems, and whether any reference of it, or of an interface it
+    names, is unresolved."""
+    where = ("requirements", number)
+    on, problems = _subjects_parts(context, requirement.subjects, where)
+    seen, more = _visibility_parts(context.placed, requirement, where)
+    unresolved = bool(problems or more or _interface_unresolved(context, requirement.subjects))
+    return tuple(sorted(on | seen)), problems + more, unresolved
+
+
+def _refused_parts(requirements: Requirements, placed: Placement) -> RequirementParts:
+    """A refused inventory maps no part: each row maps to none, every requirement is unresolved, and the
+    findings are the inventory's own."""
+    ids = [preference.id for preference in requirements.preferences or []]
+    ids += [requirement.id for requirement in requirements.requirements]
+    every = {requirement.id for requirement in requirements.requirements}
+    return RequirementParts({identifier: () for identifier in ids}, placed.findings, frozenset(every))
+
+
 def requirement_parts(
     requirements: Requirements, interfaces: Interfaces, placed: Placement
 ) -> RequirementParts:
@@ -226,11 +247,8 @@ def requirement_parts(
     `@occurrence` or PN resolves to. A refused inventory maps no part: its own findings are returned. An id two
     rows hold maps no part and gives one finding, and each row's own unresolved references are still reported;
     neither row is chosen by file order."""
-    ids = [preference.id for preference in requirements.preferences or []]
-    ids += [requirement.id for requirement in requirements.requirements]
     if placed.inventory.refused:
-        every = {requirement.id for requirement in requirements.requirements}
-        return RequirementParts({identifier: () for identifier in ids}, placed.findings, frozenset(every))
+        return _refused_parts(requirements, placed)
     repeated = _repeated_ids(requirements)
     context = _Context(placed.inventory, _interface_parts(placed.inventory, interfaces))
     parts: dict[str, tuple[str, ...]] = {identifier: () for identifier in repeated}
@@ -242,14 +260,12 @@ def requirement_parts(
             parts[preference.id] = tuple(sorted(on))
         findings.extend(problems)
     for number, requirement in enumerate(requirements.requirements):
-        where = ("requirements", number)
-        on, problems = _subjects_parts(context, requirement.subjects, where)
-        seen, more = _visibility_parts(context.placed, requirement, where)
+        on, problems, open_references = _parts_of_requirement(context, requirement, number)
         if requirement.id not in repeated:
-            parts[requirement.id] = tuple(sorted(on | seen))
-        if problems or more or _interface_unresolved(context, requirement.subjects):
+            parts[requirement.id] = on
+        if open_references:
             unresolved.add(requirement.id)
-        findings.extend(problems + more)
+        findings.extend(problems)
     for named in sorted(context.named):
         findings.extend(context.interfaces[named][1])
     return RequirementParts(parts, (*findings, *repeated.values()), frozenset(unresolved))

@@ -1734,18 +1734,7 @@ def _apply(
     of `expected` (its record path and bytes, by destination) whose bytes at the snapshot are other ones refuses
     with `RecordChangedError`, before that folder is made. A failure before that rename rolls every target the
     transaction reached back, then raises."""
-    # A new file's name is checked before any target is read, without following a link there, so a link at
-    # that name refuses as taken even when reading through it would fail (S13 final delta).
-    taken = [path for path in writes if path in created and os.path.lexists(_at(root, path))]
-    if taken:
-        raise RecordTargetExistsError(taken[0])
-    entries = [_journal_entry(root, path, text) for path, text in writes.items()]
-    taken = [entry.path for entry in entries if entry.path in created and entry.earlier is not None]
-    if taken:
-        raise RecordTargetExistsError(taken[0])
-    changed = [named for entry in entries if (named := _changed(entry, expected or {})) is not None]
-    if changed:
-        raise RecordChangedError(changed[0])
+    entries = _checked_entries(root, writes, created, expected or {})
     data = _journal_data(entries)
     folder = _transaction_folder(root)
     _write_journal(folder, data)
@@ -1753,10 +1742,7 @@ def _apply(
     try:
         for path, text in writes.items():
             attempted += 1
-            if path in created and text is not None:
-                _create_target(root, path, text)
-            else:
-                _write_target(root, path, text)
+            _install(root, path, text, created)
         _bump_generation(folder)
         discard = _rename_journal_away(folder)
     except RecordTargetExistsError:  # its link found the name taken: that target was never reached
@@ -1768,6 +1754,34 @@ def _apply(
         _roll_back(root, folder, entries[:attempted])
         raise
     _commit(folder, discard)
+
+
+def _checked_entries(
+    root: Path, writes: dict[str, str | None], created: set[str], expected: Mapping[str, tuple[str, bytes]]
+) -> list[Journalled]:
+    """The journal entry of every target of ``writes``, once none of ``created`` is taken and none of ``expected``
+    has other bytes than expected at the snapshot. Else the refusal."""
+    # A new file's name is checked before any target is read, without following a link there, so a link at
+    # that name refuses as taken even when reading through it would fail (S13 final delta).
+    taken = [path for path in writes if path in created and os.path.lexists(_at(root, path))]
+    if taken:
+        raise RecordTargetExistsError(taken[0])
+    entries = [_journal_entry(root, path, text) for path, text in writes.items()]
+    taken = [entry.path for entry in entries if entry.path in created and entry.earlier is not None]
+    if taken:
+        raise RecordTargetExistsError(taken[0])
+    changed = [named for entry in entries if (named := _changed(entry, expected)) is not None]
+    if changed:
+        raise RecordChangedError(changed[0])
+    return entries
+
+
+def _install(root: Path, path: str, text: str | None, created: set[str]) -> None:
+    """Install one target: a new file without a replace, else replace it or remove it."""
+    if path in created and text is not None:
+        _create_target(root, path, text)
+    else:
+        _write_target(root, path, text)
 
 
 def _changed(entry: Journalled, expected: Mapping[str, tuple[str, bytes]]) -> str | None:

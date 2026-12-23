@@ -39,7 +39,7 @@ approved and can't be fingerprinted is in `incomplete_scope`, never an `Approved
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -233,6 +233,28 @@ def _state(
     )
 
 
+def _with_additions(
+    own: Mapping[Key, ApprovedItemStatus], added: Collection[Key]
+) -> dict[Key, ApprovedItemStatus]:
+    """``own``, with each approved item of ``added`` read as changed since its approval."""
+    return {
+        key: ApprovedItemStatus.changed_since_approval
+        if key in added and status is ApprovedItemStatus.approved
+        else status
+        for key, status in own.items()
+    }
+
+
+def _findings(
+    scope: ItemScope, incomplete: Mapping[Key, GateViewIncompleteItem], failed: Collection[Key]
+) -> list[Finding]:
+    unread = [incomplete[key] for key in _sorted(incomplete)]
+    findings = [unreadable_finding(entry) for entry in unread]
+    findings += [*scope.causes] if unread else []
+    findings += [_selector_finding(key) for key in _sorted(failed)]
+    return findings
+
+
 def item_states(record: Record, scope: ItemScope, selector: Selector | None = None) -> ItemStates:
     """The states of the approved items of `record`, with `scope` as the items it holds now."""
     base = baselines(record)
@@ -243,17 +265,8 @@ def item_states(record: Record, scope: ItemScope, selector: Selector | None = No
         key for key, status in own.items() if status is ApprovedItemStatus.changed_since_approval
     )
     picked, failed = _selected(selector, base, held, changed)
-    added = picked | failed
-    states = {
-        key: ApprovedItemStatus.changed_since_approval
-        if key in added and status is ApprovedItemStatus.approved
-        else status
-        for key, status in own.items()
-    }
-    unread = [incomplete[key] for key in _sorted(incomplete)]
-    findings = [unreadable_finding(entry) for entry in unread]
-    findings += [*scope.causes] if unread else []
-    findings += [_selector_finding(key) for key in _sorted(failed)]
+    states = _with_additions(own, picked | failed)
+    findings = _findings(scope, incomplete, failed)
     return ItemStates(
         states=tuple(_state(key, base[key], states[key], held) for key in _sorted(states)),
         additions=tuple(item for item in scope.items if (item.kind, item.id) not in base),

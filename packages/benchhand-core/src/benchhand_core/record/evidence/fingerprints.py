@@ -835,8 +835,7 @@ class _Values:
         # the subject's own criterion and operation cite files directly, not only through its member parts
         cited = self.record.cited_files
         combined.update(own if cited is None else citations_as_read(own, cited))
-        combined.pop("lot", None)
-        for domain in OPT_IN:
+        for domain in ("lot", *OPT_IN):
             combined.pop(domain, None)
         heat_sets = self.heat_set_inputs(key) if key in self.record.interfaces else None
         if heat_sets is not None:
@@ -845,15 +844,17 @@ class _Values:
         # limit: the value covers every occurrence, so moving a context or tooling placement stales the row
         # too; role-aware narrowing is later work. That fails toward stale.
         if key == "product":
-            combined["occurrences"] = {
-                "assembly": self.canonical_assembly,
-                "sourcing": {
-                    pn: (part or {}).get("make_buy") for pn, part in sorted(self.record.parts.items())
-                },
-            }
+            combined["occurrences"] = self._product_occurrences()
         if access:
             combined["geometry"] = {"parts": combined["geometry"], "access": self._access_inputs(key[3:])}
         return combined
+
+    def _product_occurrences(self) -> dict[str, Any]:
+        """The assembly and each part's sourcing, as the product's occurrences."""
+        return {
+            "assembly": self.canonical_assembly,
+            "sourcing": {pn: (part or {}).get("make_buy") for pn, part in sorted(self.record.parts.items())},
+        }
 
     def projection(self, key: str, *, export: bool = True) -> dict[str, Any]:
         """The family projection of subject `key`: a step's access projection, or the product's export projection,

@@ -35,7 +35,7 @@ from benchhand_contracts.models.record.change_impact_schema import (
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.obligations import required_checks, subject_of
 from benchhand_core.record.evidence.service_downgrade import ServiceClassDowngrade, service_class_downgrade
-from benchhand_core.record.evidence.view import RecordView, items, mapping, view
+from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping, view
 from benchhand_core.record.finding import Finding, pointer
 from benchhand_core.record.impact.limits import IMPACT_MAX_ENTRIES
 from benchhand_core.record.impact.sides import NoSide, Side, Since, is_guideline_input
@@ -156,18 +156,27 @@ _Reference = tuple[str, str, str, str | None]
 def _interface_references(record: Record) -> Iterator[_Reference]:
     """Each `@occurrence` end of an interface (from, to, pair) and each functional surface's `occurrence`."""
     for index, interface in enumerate(items(as_json(record.interfaces).get("interfaces"))):
-        ends = [(pointer("interfaces", index, key), mapping(interface).get(key)) for key in ("from", "to")]
-        pair = enumerate(items(mapping(interface).get("pair")))
-        ends += [(pointer("interfaces", index, "pair", position), end) for position, end in pair]
-        for at, end in ends:
+        for at, end in _interface_ends(index, mapping(interface)):
             if isinstance(end, str) and end.startswith("@"):
                 yield INTERFACES, at, end, None
-        surfaces = enumerate(items(mapping(mapping(interface).get("functional")).get("surfaces")))
-        for position, surface in surfaces:
-            ref, pn = mapping(surface).get("occurrence"), mapping(surface).get("PN")
-            if isinstance(ref, str):
-                at = pointer("interfaces", index, "functional", "surfaces", position, "occurrence")
-                yield INTERFACES, at, ref, pn if isinstance(pn, str) else None
+        yield from _surface_references(index, mapping(interface))
+
+
+def _interface_ends(index: int, interface: JsonMap) -> list[tuple[str, Any]]:
+    """The pointer and value of the `from`, the `to` and each `pair` end of interface ``index``."""
+    ends = [(pointer("interfaces", index, key), interface.get(key)) for key in ("from", "to")]
+    pair = enumerate(items(interface.get("pair")))
+    return ends + [(pointer("interfaces", index, "pair", position), end) for position, end in pair]
+
+
+def _surface_references(index: int, interface: JsonMap) -> Iterator[_Reference]:
+    """Each functional surface of interface ``index`` that names an `occurrence`, with the part it is of."""
+    surfaces = enumerate(items(mapping(interface.get("functional")).get("surfaces")))
+    for position, surface in surfaces:
+        ref, pn = mapping(surface).get("occurrence"), mapping(surface).get("PN")
+        if isinstance(ref, str):
+            at = pointer("interfaces", index, "functional", "surfaces", position, "occurrence")
+            yield INTERFACES, at, ref, pn if isinstance(pn, str) else None
 
 
 def _operation_references(record: Record) -> Iterator[_Reference]:
@@ -212,6 +221,20 @@ def _status(changed: bool, unread: Sequence[Finding]) -> ImpactStatus:
     return "impact" if changed else "unchanged"
 
 
+def _in_both(
+    differ: Mapping[str, tuple[str, ...]], old: Mapping[str, object], new: Mapping[str, object]
+) -> dict[str, tuple[str, ...]]:
+    """The changed domains of the keys that both sides have."""
+    return {key: domains for key, domains in differ.items() if key in old and key in new}
+
+
+def _selection_of(before: Side, after: Side, unread: Sequence[Finding]) -> SelectionComparison:
+    """The selection comparison, not made while an input other than a guideline file went unread."""
+    if any(not is_guideline_input(found.path) for found in unread):
+        return SelectionComparison(compared=False)
+    return _selection(before.record, after.record)
+
+
 def _compared(before: Side, after: Side) -> Impact:
     """Both sides read. A side whose selection did not read (`Side.unread`) leaves the selection not compared and
     the comparison `incomplete`; every fingerprint, the stale evidence and the carry-forward stand, because no
@@ -222,13 +245,9 @@ def _compared(before: Side, after: Side) -> Impact:
     old, new = before.fingerprints(guidelines=guidelines), after.fingerprints(guidelines=guidelines)
     unproved = frozenset() if guidelines else before.profile_subjects() | after.profile_subjects()
     differ = fp.changed_domains(old, new)
-    changed = {key: domains for key, domains in differ.items() if key in old and key in new}
+    changed = _in_both(differ, old, new)
     access_old, access_new = (side.access_fingerprints(guidelines=guidelines) for side in (before, after))
-    access = {
-        key: domains
-        for key, domains in fp.changed_domains(access_old, access_new).items()
-        if key in old and key in new
-    }
+    access = _in_both(fp.changed_domains(access_old, access_new), old, new)
     additions, removals = tuple(sorted(new.keys() - old.keys())), tuple(sorted(old.keys() - new.keys()))
     record = view(after.record)
     obligations = [
@@ -237,13 +256,10 @@ def _compared(before: Side, after: Side) -> Impact:
     current = new if guidelines else after.fingerprints()
     now = access_new if guidelines else after.access_fingerprints()
     stale_evidence, carry_forward = _evidence(record, current, before.since, unproved, now)
-    selection_unread = any(not is_guideline_input(found.path) for found in unread)
-    selection = (
-        SelectionComparison(compared=False) if selection_unread else _selection(before.record, after.record)
-    )
+    selection = _selection_of(before, after, unread)
     downgrade = service_class_downgrade(view(before.record), record)
     return Impact(
-        _status(bool(changed or access or additions or removals or selection.changed or downgrade), unread),
+        _status(any((changed, access, additions, removals, selection.changed, downgrade)), unread),
         changed,
         additions,
         removals,

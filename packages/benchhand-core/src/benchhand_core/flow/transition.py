@@ -101,7 +101,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -135,7 +135,7 @@ from benchhand_core.flow.activation import (
     sealed_refusal,
 )
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
-from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteSession
+from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteOutcome, WriteSession
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.commitment_facts import BasisHistory
 from benchhand_core.flow.decision_request import (
@@ -1731,12 +1731,7 @@ def _write(call: TransitionState) -> FlowResult | None:
     moves = stage != call.read_stage or lowered is not None
     effects = {PRODUCT: _moved_product(call, stage, lowered)} if moves else {}
     own = () if call.decision is None else (call.decision,)
-    unnumbered = (*(() if lowered is None else (lowered.decision,)), *own)
-    if call.voids or unnumbered:
-        expected = (*(void.id for void in call.voids), *(None for _ in unnumbered))
-        written = call.session.commit_ordered((*call.voids, *unnumbered), effects, expected)
-    else:
-        written = call.session.commit_effects(effects)
+    written = _committed(call, effects, (*(() if lowered is None else (lowered.decision,)), *own))
     if written.findings:
         return _failed(call, written.findings)
     moved = not call.recorded
@@ -1745,6 +1740,17 @@ def _write(call: TransitionState) -> FlowResult | None:
     return FlowResult(
         EnvelopeStatus.ok, _own_stage(call), decision_id=decision_id, advanced=moved, voided=voided
     )
+
+
+def _committed(
+    call: TransitionState, effects: Mapping[str, str], unnumbered: tuple[Decision, ...]
+) -> WriteOutcome:
+    """Commit the call's VOIDs, then its ``unnumbered`` decisions, with ``effects``, in one record transaction."""
+    assert call.session is not None
+    if not (call.voids or unnumbered):
+        return call.session.commit_effects(effects)
+    expected = (*(void.id for void in call.voids), *(None for _ in unnumbered))
+    return call.session.commit_ordered((*call.voids, *unnumbered), effects, expected)
 
 
 def _lowered(call: TransitionState) -> Lowered | None:

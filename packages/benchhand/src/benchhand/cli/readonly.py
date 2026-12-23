@@ -228,28 +228,43 @@ def is_one_value(text: str) -> bool:
     never past its own start, and no comma or colon stands outside a bracket or string. It is no parse: a word
     that isn't JSON passes, for the chain's strict parse to refuse. It stops ``text`` from closing the arguments
     object or adding a member to it."""
-    depth = 0
-    in_string = False
-    escaped = -1  # the index of the character the last backslash in a string escapes
-    for match in _STRUCTURE.finditer(text):
-        at, char = match.start(), match.group()
-        if at == escaped:
-            continue
-        if in_string:
+    shape = _Shape()
+    return all(shape.accepts(match.start(), match.group()) for match in _STRUCTURE.finditer(text)) and (
+        shape.closed()
+    )
+
+
+class _Shape:
+    """Where a scan of raw JSON text stands: how deep in brackets, and whether in a string."""
+
+    def __init__(self) -> None:
+        self.depth = 0
+        self.in_string = False
+        self.escaped = -1  # the index of the character the last backslash in a string escapes
+
+    def accepts(self, at: int, char: str) -> bool:
+        """Take the structural character ``char`` at index ``at``. False when it breaks the shape of one value:
+        a bracket closed past the start, or a comma or colon outside a bracket or string."""
+        if at == self.escaped:
+            return True
+        if self.in_string:
             if char == "\\":
-                escaped = at + 1
-            in_string = char != '"'
+                self.escaped = at + 1
+            self.in_string = char != '"'
         elif char == '"':
-            in_string = True
+            self.in_string = True
         elif char in "[{":
-            depth += 1
+            self.depth += 1
         elif char in "]}":
-            depth -= 1
-            if depth < 0:
-                return False
-        elif char in ",:" and depth == 0:
-            return False
-    return depth == 0 and not in_string
+            self.depth -= 1
+            return self.depth >= 0
+        elif char in ",:":
+            return self.depth != 0
+        return True
+
+    def closed(self) -> bool:
+        """Whether every bracket and string has closed."""
+        return self.depth == 0 and not self.in_string
 
 
 def _is_utf8(text: str) -> bool:
