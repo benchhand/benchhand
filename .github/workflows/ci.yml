@@ -267,6 +267,8 @@ jobs:
           MODE: ${{ needs.changes.outputs.mode }}
           GROUP: ${{ matrix.group }}
           SPLITS: ${{ matrix.splits }}
+          # The JUnit file the nightly flake-report.yml reads: named outside pull requests only, empty (no file) in one.
+          JUNIT_XML: ${{ github.event_name != 'pull_request' && format('junit-shard-{0}.xml', matrix.group) || '' }}
         run: |
           if [ "$HEAVY" = true ]; then
             task test-shard -- "$GROUP" "$SPLITS"
@@ -275,11 +277,14 @@ jobs:
           else
             task test-shard-no-cov -- "$GROUP" "$SPLITS"
           fi
-      # The JUnit file the nightly flake-report.yml reads. A pull request's run is not read, so it keeps none. The
-      # step runs after a failed test step too (a failing test is the evidence), and finds no file when the shard
-      # stopped before pytest started. `test-retry` runs this step again for such a shard, hence `overwrite`.
+      # The JUnit file the nightly flake-report.yml reads. A pull request's run is not read, so it writes and keeps
+      # none. The step runs after a failed test step too (a failing test is the evidence), and finds no file when the
+      # shard stopped before pytest started. `test-retry` runs this step again for such a shard, hence `overwrite`.
+      # `continue-on-error`: reporting must not fail a shard whose tests passed (an upload or quota error would
+      # otherwise fail `check` and the retry planner's classes); the test step's exit status alone decides the job.
       - name: JUnit results of this shard
         if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-shard-${{ matrix.group }}

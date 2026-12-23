@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
 import taskfile_support
 import yaml
 
@@ -95,7 +97,58 @@ def test_the_flake_report_reads_the_junit_artifacts_ci_uploads_outside_pull_requ
     assert fnmatch.fnmatchcase("junit-shard-3", job["with"]["artifact-glob"])
 
 
-def test_every_shard_task_writes_the_junit_file_the_upload_step_reads() -> None:
-    for task in ("test-shard", "test-shard-no-cov", "test-shard-pr"):
+SHARD_TASKS = ("test-shard", "test-shard-no-cov", "test-shard-pr")
+
+
+def shard_step() -> dict[str, Any]:
+    return next(s for s in call("ci.yml", "test-shard")["steps"] if s.get("name", "").startswith("Shard "))
+
+
+def test_the_junit_upload_never_fails_the_shard_and_the_test_step_does_not_hide_a_failure() -> None:
+    steps = call("ci.yml", "test-shard")["steps"]
+    upload = next(s for s in steps if s.get("name") == "JUnit results of this shard")
+    assert upload["continue-on-error"] is True
+    # Only the upload is non-blocking: the test step (and every other) keeps its exit status.
+    assert [s["name"] for s in steps if s.get("continue-on-error")] == ["JUnit results of this shard"]
+    assert "continue-on-error" not in shard_step()
+
+
+def test_every_shard_task_writes_a_junit_file_only_when_junit_xml_names_one() -> None:
+    for task in SHARD_TASKS:
         (command,) = taskfile_support.commands(task)
-        assert command.rstrip().endswith('--junitxml="junit-shard-$1.xml"'), task
+        assert '${JUNIT_XML:+--junitxml="$JUNIT_XML"}' in command, task
+        assert command.count("--junitxml") == 1, task
+
+
+def test_ci_names_the_junit_file_outside_pull_requests_only() -> None:
+    # The shared step runs `test-shard-pr` and `test-shard` on a pull request, and `test-shard-no-cov` and
+    # `test-shard` elsewhere. A pull request's run is never read, so on none of those paths is a file written.
+    step = shard_step()
+    expression = step["env"]["JUNIT_XML"]
+    assert expression == (
+        "${{ github.event_name != 'pull_request' && format('junit-shard-{0}.xml', matrix.group) || '' }}"
+    )
+    # The upload reads the same name.
+    upload = next(
+        s for s in call("ci.yml", "test-shard")["steps"] if s.get("name") == "JUnit results of this shard"
+    )
+    assert upload["with"]["path"] == "junit-shard-${{ matrix.group }}.xml"
+    for task in ("test-shard", "test-shard-pr", "test-shard-no-cov"):
+        assert f"task {task} -- " in step["run"]
+    assert "--junitxml" not in step["run"]
+
+
+@pytest.mark.parametrize("task", SHARD_TASKS)
+def test_a_shard_task_passes_junitxml_to_pytest_only_with_junit_xml_set(task: str, tmp_path: Path) -> None:
+    # Run the task's real command with a stand-in `uv` that records its arguments.
+    (tmp_path / "uv").write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS_FILE"\n', encoding="utf-8")
+    (tmp_path / "uv").chmod(0o755)
+    (command,) = taskfile_support.commands(task)
+    script = command.replace("{{.CLI_ARGS}}", "3 8")
+    base = {"PATH": f"{tmp_path}:/usr/bin:/bin", "ARGS_FILE": str(tmp_path / "args")}
+
+    for junit, expected in (("", []), ("junit-shard-3.xml", ["--junitxml=junit-shard-3.xml"])):
+        subprocess.run(["sh", "-c", script], check=True, env={**base, "JUNIT_XML": junit})  # noqa: S603, S607
+        args = (tmp_path / "args").read_text(encoding="utf-8").split()
+        assert [a for a in args if a.startswith("--junitxml")] == expected
+        assert args[args.index("--group") + 1 : args.index("--group") + 2] == ["3"]
