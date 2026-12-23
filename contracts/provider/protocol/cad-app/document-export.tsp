@@ -206,7 +206,7 @@ model CadAppDocumentProperties {
     | "Edge"
     | "Vertex";
 
-  /** A Part::Feature's bounding box, as FreeCAD reports it of the shape the feature holds, in the frame of its App::Part: a translation that is baked into the shape leaves its `Placement`, shape type and volume as they were, and moves this. Omitted when the feature holds no shape */
+  /** A Part::Feature's bounding box, in mm and in the frame of its App::Part: the box of the geometry of the shape the feature holds, without the shape's triangulation and without its tolerance (FreeCAD's `optimalBoundingBox(False, False)`). A translation that is baked into the shape leaves its `Placement`, shape type and volume as they were, and moves this. Omitted when the feature holds no shape or a shape with no extent. A check of the geometry treats an omitted box as a mismatch */
   BoundBox?: CadAppBounds;
 
   /** A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own */

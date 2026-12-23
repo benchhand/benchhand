@@ -10,10 +10,12 @@ document. It opens the staged file the hook named and reports its Label, its ``M
 ``CadAppDocumentExportOutput``. An App::Link also reports the Label of its ``LinkedObject`` and its ``Placement`` as a
 4×4 row-major matrix, an Assembly, an App::Part and a Part::Feature their own ``Placement`` (a solid's in its
 App::Part's frame, so a solid moved inside its part reads as moved), a Part::Feature the ``ShapeType`` of the shape it
-holds (``Null`` for none) and, for a shape, its ``BoundBox``, and a solid with a material its name and density. Every document object has ``Visibility``;
+holds (``Null`` for none) and, for a shape that has an extent, its ``BoundBox`` (of the geometry alone, see
+``geometry_box``), and a solid with a material its name and density. Every document object has ``Visibility``;
 one without it ends the job with no result, so the hook is ``unknown``. It reads what the document holds, solids
-included, and doesn't compare it with the STEP files or the scene: the core compares it with its expected tree. The origin FreeCAD makes with every App::Part, and the axes and planes in it, are
-FreeCAD's own and left out. A file FreeCAD can't open makes the result ``unknown``.
+included, and doesn't compare it with the STEP files or the scene: the core compares it with its expected tree. The
+origin FreeCAD makes with every App::Part, and the axes and planes in it, are FreeCAD's own and left out. A file
+FreeCAD can't open makes the result ``unknown``.
 """
 
 from __future__ import annotations
@@ -102,17 +104,34 @@ def entry(found: Any) -> dict[str, Any]:
     }
 
 
+def geometry_box(shape: Any) -> list[float] | None:
+    """The box of the shape's geometry alone, ``[xmin, ymin, zmin, xmax, ymax, zmax]`` in mm, or none for a shape that
+    has no extent (an empty compound). ``optimalBoundingBox(False, False)`` is OCC's box without the shape's
+    triangulation and without its tolerance. ``Shape.BoundBox`` is not that: on FreeCAD 1.1.4 it takes the nodes of a
+    triangulation when the shape has one (a tessellated sphere of radius 5 reads 3e-3 mm smaller), and the tolerance
+    of the shape's faces, edges and vertices enlarges an OCC box by that much on each side. So the box here is the
+    same for a shape that was tessellated or whose tolerance was coarsened, and the core's tolerance for two boxes
+    (``BOUND_BOX_TOLERANCE_MM``) is for what is left."""
+    try:
+        box = shape.optimalBoundingBox(False, False)
+    except RuntimeError:  # OCC's "Bnd_Box is void": the shape has nothing to measure
+        return None
+    if not box.isValid():
+        return None
+    return [float(each) for each in (box.XMin, box.YMin, box.ZMin, box.XMax, box.YMax, box.ZMax)]
+
+
 def shape_properties(shape: Any) -> dict[str, Any]:
-    """A solid's ``ShapeType`` and, when it holds a shape, its ``BoundBox`` ``[xmin, ymin, zmin, xmax, ymax, zmax]``:
-    the shape's own, in its App::Part's frame, so a move that is baked into the geometry shows although the
-    ``Placement`` is the identity and the volume the same."""
+    """A solid's ``ShapeType`` and, when its shape has an extent, its ``BoundBox``: the shape's own, in its App::Part's
+    frame, so a move that is baked into the geometry shows although the ``Placement`` is the identity and the volume
+    the same."""
     if shape.isNull():
         return {"ShapeType": "Null"}
-    box = shape.BoundBox
-    return {
-        "ShapeType": shape.ShapeType,
-        "BoundBox": [float(each) for each in (box.XMin, box.YMin, box.ZMin, box.XMax, box.YMax, box.ZMax)],
-    }
+    box = geometry_box(shape)
+    found: dict[str, Any] = {"ShapeType": shape.ShapeType}
+    if box is not None:
+        found["BoundBox"] = box
+    return found
 
 
 def kind_properties(found: Any) -> dict[str, Any]:
