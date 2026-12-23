@@ -1,0 +1,1 @@
+{"criteria":"Measure head travel on both sides of nominal; each direction is at least 45 degrees.","key":"REQ-001","priority":"must","rationale":"Allow users to direct the light toward the work surface.","schema":"benchhand.requirement/1","text":"The lamp head shall pivot relative to the upper link through at least 45 degrees in each direction."}

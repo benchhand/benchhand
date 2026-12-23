@@ -1,0 +1,43 @@
+...@../../classes
+direction: right
+
+"aggregate__store_entities": {
+  class: aggregate
+  label: "entities"
+  "store_entities": {
+    class: union
+    label: "entities  «union»"
+    shape: sql_table
+  }
+  "store_entities__EntityFields": {
+    class: owned
+    label: "EntityFields  «type»"
+    shape: sql_table
+    "schema": "EntityKindSchema or EntityHintsSchema" { constraint: "req" }
+    "key": "EntityKey" { constraint: "req" }
+    "raw": "any"
+    "order": "any"
+    "body": "any"
+    "input": "any"
+  }
+  "store_entities__EntityRaw": {
+    class: owned
+    label: "EntityRaw  «type»"
+    shape: sql_table
+    "schema": "EntityKindSchema or EntityHintsSchema" { constraint: "req" }
+    "key": "EntityKey" { constraint: "req" }
+    "raw": "any" { constraint: "req" }
+    "order": "integer"
+    "body": "string"
+  }
+}
+"store_entities__EntityMaterialProcess": {
+  class: owned
+  label: "EntityMaterialProcess  «type»"
+  shape: sql_table
+  "schema": "EntityMaterialProcessSchema" { constraint: "req" }
+  "raw": "any"
+}
+
+"aggregate__store_entities"."store_entities__EntityFields" -> "aggregate__store_entities"."store_entities": { class: inheritance }
+"aggregate__store_entities"."store_entities__EntityRaw" -> "aggregate__store_entities"."store_entities": { class: inheritance }

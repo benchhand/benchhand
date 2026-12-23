@@ -1,0 +1,1 @@
+{"criteria":"Inspect the modeled hard-stop range against the joint record.","key":"REQ-003","priority":"must","rationale":"The arm must rotate from behind the lamp to a forward position.","schema":"benchhand.requirement/1","text":"The base pivot shall support a range from -10 to 80 degrees."}

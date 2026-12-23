@@ -1,0 +1,326 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/entities.schema.json",
+  "title": "EntityDocument",
+  "description": "Provisional: one entity document, in RFC 8785 bytes. schema names the entity's kind, benchhand.<kind>/1, and key its id; the path is entities/<kind>/<key>.json. The fields are the entity's table as its project file holds it, whether or not the table meets its project contract: a representable but wrong file still saves, and the save checks judge it (design-v8.7 §2, representable or not). A value the fields can't carry, one that isn't a table or a table that holds a name the document reserves (schema, key, raw, and order for a stage or body for a decision), is whole under raw instead. A process's data has a schema id of its own: a part's [hints.<process>] is the hints entity PN/<process>, benchhand.hints.<process>/1, and a material's [<id>.<process>] sub-table nests in the material as {schema: benchhand.material.<process>/1, ...fields}, or {schema, raw} for one the fields can't carry",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/EntityFields"
+    },
+    {
+      "$ref": "#/$defs/EntityRaw"
+    }
+  ],
+  "examples": [
+    {
+      "schema": "benchhand.parameter/1",
+      "key": "LMP-0004/wall",
+      "value": 2.4,
+      "min": 1.6,
+      "max": 4
+    },
+    {
+      "schema": "benchhand.input/1",
+      "key": "LMP-0001/font_path",
+      "input": "font"
+    },
+    {
+      "schema": "benchhand.hints.fdm/1",
+      "key": "LMP-0001/fdm",
+      "orientation": "as-modelled"
+    },
+    {
+      "schema": "benchhand.stage/1",
+      "key": "concept",
+      "order": 1,
+      "id": "concept",
+      "title": "Concept",
+      "guides": {},
+      "outputs": []
+    },
+    {
+      "schema": "benchhand.requirement/1",
+      "key": "REQ-009",
+      "raw": "not a table"
+    },
+    {
+      "schema": "benchhand.material/1",
+      "key": "petg",
+      "name": "PETG",
+      "density_g_cm3": 1.27,
+      "fdm": {
+        "schema": "benchhand.material.fdm/1",
+        "nozzle_c": [
+          230,
+          250
+        ],
+        "bed_c": [
+          70,
+          90
+        ],
+        "enclosure": "none"
+      }
+    }
+  ],
+  "$defs": {
+    "EntityKindSchema": {
+      "description": "The schema id of every entity kind but hints, by its key: requirement (REQ-nnn) and decision (DR-nnn, its front matter with body, the Markdown below it); part (PN, the part.toml keys less the tables split out as entities of their own), parameter (PN/name; value holds a short form, and the long form's value, min and max are fields), input (PN/param, with input, the [build.inputs] name it binds), drawing (PN/drawing) and load_case (PN/id); subassembly, occurrence, joint and kit_line (their ids), and assembly (each other top-level name of assembly.toml and assembly/*.toml, by name); material and machine (their ids); interface (IF-nnn); stage (its id, with order, its 1-based place in flow.toml), transition (from→to) and flow (each other top-level table of flow.toml, by name). What can't be split stays whole where it is: a part's parameters, inputs, hints or drawing that isn't a table, and a hints table under a name that isn't a process id, stay in the part; a [[load_case]] array whose items aren't all tables with a string id stays in the part, a [[stages]] or [[transitions]] array whose items aren't all tables with string ids (id; from and to) is the flow entity of its name, and an assembly table of entries that isn't a table is the assembly entity of its name",
+      "enum": [
+        "benchhand.requirement/1",
+        "benchhand.decision/1",
+        "benchhand.part/1",
+        "benchhand.parameter/1",
+        "benchhand.input/1",
+        "benchhand.drawing/1",
+        "benchhand.load_case/1",
+        "benchhand.subassembly/1",
+        "benchhand.occurrence/1",
+        "benchhand.joint/1",
+        "benchhand.kit_line/1",
+        "benchhand.assembly/1",
+        "benchhand.material/1",
+        "benchhand.machine/1",
+        "benchhand.interface/1",
+        "benchhand.stage/1",
+        "benchhand.transition/1",
+        "benchhand.flow/1"
+      ]
+    },
+    "EntityHintsSchema": {
+      "description": "The schema id of a hints entity, PN/<process>: the part's hints for one process, typed by that process's plugin. A process with no plugin keeps its table as the file holds it",
+      "type": "string",
+      "pattern": "^benchhand\\.hints\\.[a-z][a-z0-9_]*/1$"
+    },
+    "EntityMaterialProcessSchema": {
+      "description": "The schema id of a material's process sub-table, [<id>.<process>], typed by that process's plugin",
+      "type": "string",
+      "pattern": "^benchhand\\.material\\.[a-z][a-z0-9_]*/1$"
+    },
+    "EntityKey": {
+      "description": "An entity's id, which names its document's path below entities/<kind>/ with .json added. Each /-separated segment is a file or folder name: not empty, not . or .., not .git in any case, and no NUL. A key that can't be one is save.invalid",
+      "type": "string",
+      "pattern": "^[^/\\u0000]+(/[^/\\u0000]+)*$",
+      "not": {
+        "pattern": "(^|/)(\\.{1,2}|[.][Gg][Ii][Tt])(/|$)"
+      }
+    },
+    "EntityFields": {
+      "description": "An entity whose table the document carries as its fields, so it holds no raw (the model's not refuses one: a value under raw is an EntityRaw). A stage has order, its 1-based place in flow.toml, and a decision body, its Markdown below its front matter; an input binding has input, the [build.inputs] name it binds, as the file holds it. For any other kind, order, body and input are fields of its table like any other, of any JSON type. The four are declared without a description, so each is any JSON value in every generated type (an annotated property types as an object in TypeScript)",
+      "type": "object",
+      "required": [
+        "schema",
+        "key"
+      ],
+      "properties": {
+        "schema": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntityKindSchema"
+            },
+            {
+              "$ref": "#/$defs/EntityHintsSchema"
+            }
+          ]
+        },
+        "key": {
+          "$ref": "#/$defs/EntityKey"
+        },
+        "raw": true,
+        "order": true,
+        "body": true,
+        "input": true
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "schema": {
+                "const": "benchhand.stage/1"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "order"
+            ],
+            "properties": {
+              "order": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema": {
+                "const": "benchhand.decision/1"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "body"
+            ],
+            "properties": {
+              "body": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema": {
+                "const": "benchhand.input/1"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "input"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema": {
+                "const": "benchhand.material/1"
+              }
+            }
+          },
+          "then": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]*$": {
+                "if": {
+                  "type": "object"
+                },
+                "then": {
+                  "$ref": "entities.schema.json#/$defs/EntityMaterialProcess"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "not": {
+        "required": [
+          "raw"
+        ]
+      }
+    },
+    "EntityRaw": {
+      "description": "An entity whose value the fields can't carry: raw holds it whole. A stage keeps its order and a decision its body beside it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "key",
+        "raw"
+      ],
+      "properties": {
+        "schema": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntityKindSchema"
+            },
+            {
+              "$ref": "#/$defs/EntityHintsSchema"
+            }
+          ]
+        },
+        "key": {
+          "$ref": "#/$defs/EntityKey"
+        },
+        "raw": true,
+        "order": {
+          "description": "A stage's 1-based place in flow.toml",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "body": {
+          "description": "A decision's Markdown, below its front matter",
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "schema": {
+                "const": "benchhand.stage/1"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "order"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "order"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema": {
+                "const": "benchhand.decision/1"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "body"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "body"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "EntityMaterialProcess": {
+      "description": "A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw, the sub-table whole, of any JSON type, when they can't be carried beside schema",
+      "type": "object",
+      "required": [
+        "schema"
+      ],
+      "properties": {
+        "schema": {
+          "$ref": "#/$defs/EntityMaterialProcessSchema"
+        },
+        "raw": true
+      },
+      "oneOf": [
+        {
+          "not": {
+            "required": [
+              "raw"
+            ]
+          }
+        },
+        {
+          "maxProperties": 2,
+          "required": [
+            "raw"
+          ]
+        }
+      ]
+    }
+  }
+}
