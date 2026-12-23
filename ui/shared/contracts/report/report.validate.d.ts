@@ -10,3 +10,5 @@ export declare const validateReportSupply: ValidateFunction;
 export declare const validateReportSourcing: ValidateFunction;
 export declare const validateReportFurnishedPart: ValidateFunction;
 export declare const validateReportAnalysisCase: ValidateFunction;
+export declare const validateReportSweep: ValidateFunction;
+export declare const validateReportSweepSide: ValidateFunction;

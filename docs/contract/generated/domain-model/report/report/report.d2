@@ -15,6 +15,7 @@ direction: right
     "bom": "ReportBomRow[]" { constraint: "req" }
     "furnished": "ReportFurnishedPart[]" { constraint: "req" }
     "analyses": "ReportAnalysisCase[]" { constraint: "req" }
+    "sweeps": "ReportSweep[]" { constraint: "req" }
   }
   "report_report__ReportIdentity": {
     class: owned
@@ -60,6 +61,14 @@ direction: right
     "strength": "check-result" { constraint: "req" }
     "stiffness": "check-result" { constraint: "req" }
   }
+  "report_report__ReportSweep": {
+    class: owned
+    label: "ReportSweep  «type»"
+    shape: sql_table
+    "joint": "string"
+    "side": "ReportSweepSide = low|high"
+    "result": "check-result" { constraint: "req" }
+  }
 }
 "stub__process_check_result": {
   class: stub
@@ -84,3 +93,5 @@ direction: right
 "aggregate__report_report"."report_report__ReportAnalysisCase"."solve" -> "stub__solver_analysis": "solve [0..1]" { class: association }
 "aggregate__report_report"."report_report__ReportAnalysisCase" -> "stub__process_check_result": "strength, stiffness [1]" { class: association }
 "aggregate__report_report"."report_report"."analyses" -> "aggregate__report_report"."report_report__ReportAnalysisCase": "analyses [0..*]" { class: composition }
+"aggregate__report_report"."report_report__ReportSweep"."result" -> "stub__process_check_result": "result [1]" { class: association }
+"aggregate__report_report"."report_report"."sweeps" -> "aggregate__report_report"."report_report__ReportSweep": "sweeps [0..*]" { class: composition }

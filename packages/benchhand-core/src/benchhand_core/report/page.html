@@ -115,6 +115,13 @@ else table(["PN", "Title", "Dimension", "Min", "Max", "Unit", "Basis"], furnishe
 add("h2", "Static analysis");
 if (report.analyses.length === 0) add("p", "Not assessed: no made part has a load case.");
 for (const a of report.analyses) analysis(a);
+add("h2", "Motion sweeps");
+if (report.sweeps.length === 0) add("p", "Not assessed: the record has no joint to sweep.");
+for (const w of report.sweeps) {
+  const c = w.result;
+  const travel = c.measured === undefined ? "" : " Travel: " + c.measured.value + " " + c.measured.unit + ".";
+  add("p", "Sweep " + c.subject + ": " + c.status + (c.reason === undefined ? "" : " (" + c.reason + ")") + ". " + c.message + travel);
+}
 </script>
 </body>
 </html>

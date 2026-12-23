@@ -14,14 +14,17 @@ matching in :mod:`benchhand_core.checks.matching` turns any other ``not_applicab
 
 A check whose implementation is deferred to a later bead is still expected, so it can't drop out of the aggregate in
 silence. Each one in :data:`DEFERRED` gives one pair on :data:`PROJECT` when the loaded record makes it applicable, as
-§2 Expected set derives it, whatever the lists say: ``joint_sweep`` for a revolute or prismatic joint,
-``no_interference`` for two or more placed solids, ``fea.strength`` and ``fea.stiffness`` for each load case of a made
-part (two pairs per case, on ``<PN>/<case>``), ``drawing.sheet`` for one with a ``[drawing]`` table, and
-``cad.document`` and the release's own checks for every build. A list may still add one the record doesn't make
-applicable, and then it stands on :data:`PROJECT`. With no result the pair is ``unknown`` with ``check.not_built``, or with
-``check.excluded`` when its list leaves it out. A subject the record names twice, such as two load cases of one part
-with one id, is ambiguous: it gives one pair per check with the gap ``ambiguous``, which takes no result and is
-``fail`` with ``check.subject_ambiguous``, so one case's result can't credit the other. A made part whose process has no registered plugin gives one pair named
+§2 Expected set derives it, whatever the lists say: ``no_interference`` for two or more placed solids,
+``fea.strength`` and ``fea.stiffness`` for each load case of a made part (two pairs per case, on ``<PN>/<case>``),
+``drawing.sheet`` for one with a ``[drawing]`` table, and ``cad.document`` and the release's own checks for every
+build. ``joint_sweep`` is expanded per joint: ``<joint>/low`` and ``<joint>/high`` for each revolute or prismatic
+joint, and each fixed joint by its id, declared inapplicable with ``joint.fixed`` (C-23), so a record with only fixed
+joints still expects each one. A list may still add one the record doesn't make applicable, and then it stands on
+:data:`PROJECT`; so does a listed ``joint_sweep`` of a record with no joint. With no result the pair is ``unknown``
+with ``check.not_built``, or with ``check.excluded`` when its list leaves it out. A subject the record names twice,
+such as two load cases of one part with one id, is ambiguous: it gives one pair per check with the gap ``ambiguous``,
+which takes no result and is ``fail`` with ``check.subject_ambiguous``, so one case's result can't credit the other.
+A made part whose process has no registered plugin gives one pair named
 after the process, such as ``fdm`` on the part, which an entry of that process's family, such as ``fdm.*``, names;
 with no result it is ``unknown`` with ``process.unsupported`` (§2).
 
@@ -36,15 +39,17 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from benchhand_contracts.models.process.check_result_schema import CheckResultMilestone
-from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectJointType
+from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectJoint, ProjectJointType
 from benchhand_contracts.models.project.flow_schema import FlowFile
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
 
 __all__ = [
     "CORE",
     "DEFERRED",
+    "JOINT_FIXED",
     "OUTPUTS_PRESENT",
     "PROJECT",
+    "SWEEP_SIDES",
     "Parts",
     "Record",
     "CheckRegistry",
@@ -55,12 +60,17 @@ __all__ = [
     "expected_set",
     "load_case_subject",
     "names",
+    "sweep_subject",
     "made_parts",
 ]
 
 # The subject of a check that runs once per build. A part number never looks like it, so the two can't collide.
 PROJECT = "project"
 OUTPUTS_PRESENT = "outputs_present"
+# The reason the registry declares ``joint_sweep`` inapplicable to a fixed joint: it has no travel to sweep (C-23).
+JOINT_FIXED = "joint.fixed"
+# The two sides of a swept joint's ``nominal``, in the order the kernel gives them.
+SWEEP_SIDES = ("low", "high")
 
 Parts = Mapping[str, PartFile]
 
@@ -108,6 +118,17 @@ class ExpectedSet:
 
     pairs: tuple[ExpectedPair, ...]
 
+    def built(self, check: str) -> ExpectedSet:
+        """The set of a build that ran ``check``, whose bead is built though the registry still defers it: its pairs
+        have no ``not_built`` gap, so a subject the check gave no result for reads ``check.not_run``, not
+        ``check.not_built``. A build that dispatched nothing for it keeps the set as it is."""
+        return ExpectedSet(
+            tuple(
+                replace(pair, gap=None) if pair.check == check and pair.gap == "not_built" else pair
+                for pair in self.pairs
+            )
+        )
+
     @property
     def to_dispatch(self) -> tuple[ExpectedPair, ...]:
         """The pairs a build runs: not left out of its list, not declared inapplicable, and with a check to run."""
@@ -127,6 +148,12 @@ def load_case_subject(pn: str, case: str) -> str:
     """The subject of ``fea.strength`` and ``fea.stiffness`` on the load case ``case`` of the part ``pn``, as
     ``<PN>/<case>`` (design-v8.7 §2 Expected set, §6), like a joint side's ``<joint>/low``."""
     return f"{pn}/{case}"
+
+
+def sweep_subject(joint: str, side: str) -> str:
+    """The subject of ``joint_sweep`` on one side of ``joint``, as ``<joint>/low`` or ``<joint>/high`` (design-v8.7
+    §6 Motion sweeps), like a load case's ``<PN>/<case>``."""
+    return f"{joint}/{side}"
 
 
 def _readback(parts: Parts) -> list[ExpectedPair]:
@@ -155,12 +182,6 @@ def _every_build(record: Record) -> bool:
     return True
 
 
-def _moving_joint(record: Record) -> bool:
-    """A revolute or prismatic joint: ``joint_sweep`` sweeps each side of it; a fixed joint has nothing to sweep."""
-    joints = (record.assembly.joint or {}) if record.assembly is not None else {}
-    return any(joint.type is not ProjectJointType.fixed for joint in joints.values())
-
-
 def _placed_solids(record: Record) -> bool:
     """Two or more placements, so the scene has a pair for ``no_interference``. Each occurrence that places a part or
     a subassembly counts once: a count above the scene's only expects a pair that then reads unknown."""
@@ -181,6 +202,30 @@ def _made_part_with(table: str) -> Applies:
 
 # The subjects a deferred check expands to for the loaded record, one pair each.
 Subjects = Callable[[Record], Sequence[str]]
+# The reason the registry declares a deferred check inapplicable to one of its subjects, else None (C-09).
+Inapplicable = Callable[[Record, str], str | None]
+
+
+def _joints(record: Record) -> Mapping[str, ProjectJoint]:
+    return (record.assembly.joint or {}) if record.assembly is not None else {}
+
+
+def _sweep_subjects(record: Record) -> list[str]:
+    """``joint_sweep`` subjects in the record's joint order: both sides of a revolute or prismatic joint, and a fixed
+    joint by its id. A record with only fixed joints still gives each one, so its results are never unexpected."""
+    found: list[str] = []
+    for joint_id, joint in _joints(record).items():
+        if joint.type is ProjectJointType.fixed:
+            found.append(joint_id)
+        else:
+            found.extend(sweep_subject(joint_id, side) for side in SWEEP_SIDES)
+    return found
+
+
+def _sweep_inapplicable(record: Record, subject: str) -> str | None:
+    """A fixed joint has no travel to sweep. A joint id holds no slash, so it can't be the subject of a side."""
+    joint = _joints(record).get(subject)
+    return JOINT_FIXED if joint is not None and joint.type is ProjectJointType.fixed else None
 
 
 def _load_case_subjects(record: Record) -> list[str]:
@@ -199,12 +244,14 @@ class Deferred:
     applicable, so it is expected whatever the lists say; None when the record can't, and then it is expected only
     when its ``milestone``'s list names it. ``subjects`` expands the check to one pair per subject of the record, and
     a record with any makes it applicable; with none, the check stands once on :data:`PROJECT`. A subject it gives
-    more than once is one pair with the gap ``ambiguous``."""
+    more than once is one pair with the gap ``ambiguous``. ``inapplicable`` gives the reason a subject's pair can't
+    be run, which then has no gap."""
 
     check: str
     milestone: CheckResultMilestone = CheckResultMilestone.build
     applies: Applies | None = None
     subjects: Subjects | None = None
+    inapplicable: Inapplicable | None = None
 
 
 _RELEASE = CheckResultMilestone.release
@@ -214,7 +261,7 @@ _RELEASE = CheckResultMilestone.release
 DEFERRED: tuple[Deferred, ...] = (
     Deferred("features_present"),
     Deferred("no_interference", applies=_placed_solids),
-    Deferred("joint_sweep", applies=_moving_joint),
+    Deferred("joint_sweep", subjects=_sweep_subjects, inapplicable=_sweep_inapplicable),
     Deferred("mount"),
     Deferred("drawing.sheet", applies=_made_part_with("drawing")),
     Deferred("drawing.limit_source"),
@@ -310,6 +357,17 @@ def _expand(pair: ExpectedPair, subjects: Sequence[str]) -> list[ExpectedPair]:
     ]
 
 
+def _declare(each: Deferred, record: Record, pairs: list[ExpectedPair]) -> list[ExpectedPair]:
+    """``pairs`` with the reason ``each`` declares a subject inapplicable; such a pair has no gap, as nothing runs."""
+    if each.inapplicable is None:
+        return pairs
+    declared = [(pair, each.inapplicable(record, pair.subject)) for pair in pairs]
+    return [
+        replace(pair, inapplicable=reason, gap=None) if reason is not None else pair
+        for pair, reason in declared
+    ]
+
+
 def _deferred(registry: CheckRegistry, record: Record, lists: _Lists) -> list[ExpectedPair]:
     """The pairs of each deferred check that the record makes applicable or that its list names: one per subject of
     a check that expands, else one on PROJECT."""
@@ -319,7 +377,7 @@ def _deferred(registry: CheckRegistry, record: Record, lists: _Lists) -> list[Ex
         applies = bool(subjects) or (each.applies is not None and each.applies(record))
         pair = ExpectedPair(each.check, PROJECT, milestone=each.milestone, gap="not_built")
         if applies or lists.name(pair):
-            found.extend(_expand(pair, subjects))
+            found.extend(_declare(each, record, _expand(pair, subjects)))
     return found
 
 
