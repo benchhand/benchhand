@@ -33,7 +33,7 @@ direction: right
     label: "SaveDisposition  «type»"
     shape: sql_table
     "outcome": "enum integrated|skipped|checkout_not_updated" { constraint: "req" }
-    "reason": "SkipReason = detached|branch_never|tag_only or null" { constraint: "req" }
+    "reason": "SkipReason = detached|tag_only or null" { constraint: "req" }
   }
 }
 "stub__store_intent__PlanPath": {

@@ -6,9 +6,9 @@
  */
 export type TagName = string;
 /**
- * Why step 8 left the checkout: detached, HEAD named no branch, so the save is tag only; branch_never, [git] branch is never; tag_only, this benchhand saves tag only and moves no branch yet (M2.9 builds the branch update)
+ * Why step 8 left the checkout: detached, HEAD named no branch, so the save is tag only; tag_only, this benchhand saves tag only and moves no branch yet (M2.9 builds the branch update)
  */
-export type SkipReason = "detached" | "branch_never" | "tag_only";
+export type SkipReason = "detached" | "tag_only";
 
 /**
  * Provisional: a running named save, save.json of the commit that <W>/pending-save names (design-v8.7 §5 Named save). op_id is the caller's id of the call, which the tag object carries and which keys its result. tag is the version tag's name, without refs/tags/, and tag_object the annotated tag object its create publishes. version_commit is the version commit C. head is what HEAD named at the pin, and old_tip the commit it resolved to then, H0, or null for an unborn branch. disposition is null until the save decides what step 8 does with the branch, the index and the worktree files; index_installed says whether §12 installed C's entries in the index. worktree_plan is the write plan for .gitignore and .benchhand/version/**. The object is closed

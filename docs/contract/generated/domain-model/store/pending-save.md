@@ -55,7 +55,7 @@ What step 8 of a named save decided for the branch, the index and the worktree f
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `outcome` | `enum integrated\|skipped\|checkout_not_updated` | yes |  |
-| `reason` | `SkipReason = detached\|branch_never\|tag_only or null` | yes |  |
+| `reason` | `SkipReason = detached\|tag_only or null` | yes |  |
 
 ## Enums
 
@@ -63,4 +63,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `SkipReason` | `detached`, `branch_never`, `tag_only` | Why step 8 left the checkout: detached, HEAD named no branch, so the save is tag only; branch_never, [git] branch is never; tag_only, this benchhand saves tag only and moves no branch yet (M2.9 builds the branch update) |
+| `SkipReason` | `detached`, `tag_only` | Why step 8 left the checkout: detached, HEAD named no branch, so the save is tag only; tag_only, this benchhand saves tag only and moves no branch yet (M2.9 builds the branch update) |

@@ -67,6 +67,7 @@ from benchhand_core.project.onepath import (
     sha256_of,
     write_one_path,
 )
+from benchhand_core.project.pending_save import read_pending, settle_pending
 from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.read import read_text
@@ -475,12 +476,17 @@ def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()
             return _moved(store, recorded, examined.folder)
         site = PlanSite(store, WorktreeState(project_id, worktree_id), examined.folder, examined.project_path)
         pending = interrupted(site)
-        if pending is not None and pending.severity == Severity.error:
-            return Refused(pending)
+        unreadable = _unreadable(site, pending)
+        if unreadable is not None:
+            return unreadable
         locked = _locked_settings(examined)
         if isinstance(locked, Refused):
             return locked
         current, recovered = locked
+        settled = settle_pending(site)
+        if isinstance(settled, Finding):
+            return Refused(settled)
+        recovered = (*recovered, *settled)
         edited = _write_settings(current, project_id if examined.project_id is None else None, created_repo)
         if isinstance(edited, Finding):
             return Refused(edited)
@@ -496,6 +502,15 @@ def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()
         initialised=examined.project_id is None,
         findings=(*findings, *(() if pending is None else (pending,)), *recovered, *edited),
     )
+
+
+def _unreadable(site: PlanSite, pending: Finding | None) -> Refused | None:
+    """A record of this worktree's state that this benchhand can't act on, read before anything is written: an
+    intent or a pending save whose format it doesn't read, or that breaks its shape [C-40]."""
+    if pending is not None and pending.severity == Severity.error:
+        return Refused(pending)
+    record = read_pending(site)
+    return Refused(record) if isinstance(record, Finding) else None
 
 
 def _locked_settings(examined: _Examined) -> tuple[_Examined, tuple[Finding, ...]] | Refused:

@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The finding codes of the named save: its git locks, its commit point and its settlement (design-v8.7 §§4, 5 Named
+save, 12; M2.8)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+CODES: Mapping[str, str] = {
+    "git.branch_skipped": "the save made the version as its tag only and left the branch, the index and the worktree files as they were",
+    "git.tag_prefix_conflict": "a tag under the project's tag prefix names no version of this project, so no version was made",
+    "save.checkout_changed": "a git command rewrote the index or the files while the save captured them, so no version was made; retry once it ends",
+    "save.git_busy": "git holds HEAD.lock or index.lock in this worktree, so the save wrote nothing; retry once the git command ends",
+    "save.lock_left": "the save couldn't remove its own git lock, so the next open or mutator removes it",
+    "save.path_not_portable": "a captured path has a name that Windows or a case-insensitive volume can't hold, so no version was made",
+    "save.settled": "an open or a mutator finished or cleared a named save that a crash interrupted",
+    "save.version_taken": "another tag holds the version's name, so no version was made",
+    "save.write_failed": "an object or ref of the save couldn't be written, so no version was published",
+    "store.sync_failed": "a ref the save wrote couldn't be synced to disk; published says whether the version tag is in place",
+}

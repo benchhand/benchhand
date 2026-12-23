@@ -121,6 +121,6 @@ No other properties are allowed.
 
 ### `SkipReason`
 
-Why step 8 left the checkout: detached, HEAD named no branch, so the save is tag only; branch_never, [git] branch is never; tag_only, this benchhand saves tag only and moves no branch yet (M2.9 builds the branch update)
+Why step 8 left the checkout: detached, HEAD named no branch, so the save is tag only; tag_only, this benchhand saves tag only and moves no branch yet (M2.9 builds the branch update)
 
-Type: one of `"detached"`, `"branch_never"`, `"tag_only"`
+Type: one of `"detached"`, `"tag_only"`

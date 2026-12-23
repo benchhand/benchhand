@@ -45,5 +45,5 @@ export interface SaveReply {
  */
 export interface SaveDisposition {
   outcome: "integrated" | "skipped" | "checkout_not_updated";
-  reason: ("detached" | "branch_never" | "tag_only") | null;
+  reason: ("detached" | "tag_only") | null;
 }
