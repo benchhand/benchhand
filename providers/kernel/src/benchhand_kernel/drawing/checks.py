@@ -28,8 +28,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from benchhand_kernel.drawing import lint
+from benchhand_kernel.drawing import detail_checks, lint
 from benchhand_kernel.drawing.annotations import ToleranceFrame
+from benchhand_kernel.drawing.detail import DetailView, holds
 from benchhand_kernel.drawing.extension import (
     EXTENSION_GAP_MM,
     EXTENSION_TOLERANCE_MM,
@@ -178,7 +179,8 @@ def check_frame_attachment(sheet: Sheet) -> list[Finding]:
 
 
 def _scale_findings(sheet: Sheet, painted: dict[str, Text]) -> list[Finding]:
-    """The painted scale ``n:d`` must be the factor every view is drawn at; anything else is a false pass."""
+    """The painted scale ``n:d`` must be the factor every view but a detail view is drawn at, which the detail's own
+    label states (``detail_checks``); anything else is a false pass."""
     text = painted["scale"].text if "scale" in painted else ""
     numerator, _, denominator = text.partition(":")
     if not (numerator.isdigit() and denominator.isdigit() and int(denominator) > 0):
@@ -187,7 +189,7 @@ def _scale_findings(sheet: Sheet, painted: dict[str, Text]) -> list[Finding]:
     return [
         Finding("title.scale", f"scale {text} but view {view_id} is drawn at {view.scale:g}")
         for view_id, view in sheet.views.items()
-        if abs(view.scale - stated) > 1e-9 * stated
+        if not isinstance(view, DetailView) and abs(view.scale - stated) > 1e-9 * stated
     ]
 
 
@@ -246,9 +248,14 @@ def _leader_reaches(sheet: Sheet, owner: str, feature: Feature) -> bool:
     return False
 
 
-def _on_its_features(sheet: Sheet, owner: str, features: Sequence[str], operation: str) -> bool:
+def _on_its_features(
+    sheet: Sheet, owner: str, features: Sequence[str], operation: str, detail: str | None = None
+) -> bool:
     """Whether the dimension's painted lines reach each of its own features in one view: an extension line leaving
-    each, or for a diameter or radius a leader that ends on the feature's drawn circle."""
+    each, or for a diameter or radius a leader that ends on the feature's drawn circle, or for a detail's diameter
+    the extension lines at the two ends of the circle in its detail view."""
+    if detail is not None:
+        return detail_checks.diameter_reaches(sheet, owner, detail, features[0])
     if operation in {"diameter", "radius"}:
         return _leader_reaches(sheet, owner, sheet.features[features[0]])
     starts = [line.segment.a for line in _owned(sheet.annotations, owner, Line, "extension")]
@@ -322,14 +329,16 @@ def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str]) -> st
     if [t.text for t in values] != [measured.text]:
         texts = [t.text for t in values]
         return f"the sheet paints {texts or 'no value'}, not its value {measured.text}"
-    lacking = _drawn_as_dimension(sheet, request_id, measured.operation)
+    drawn_as = "distance" if measured.detail else measured.operation  # a detail's diameter is drawn across
+    lacking = _drawn_as_dimension(sheet, request_id, drawn_as)
     if lacking is not None:
         return f"the sheet paints {lacking} for {measured.text}"
     if measured.basic and not _boxed(sheet, request_id, values[0]):
         return f"the sheet paints its basic value {measured.text} without its box"
-    if measured.operation in {"diameter", "radius"} and not _shouldered(sheet, request_id, values[0]):
+    leader = measured.operation in {"diameter", "radius"} and not measured.detail
+    if leader and not _shouldered(sheet, request_id, values[0]):
         return f"the sheet paints no shoulder under its value {measured.text}"
-    if not _on_its_features(sheet, request_id, features, measured.operation):
+    if not _on_its_features(sheet, request_id, features, measured.operation, measured.detail):
         return f"its painted lines don't reach {', '.join(features)}"
     return None
 
@@ -473,20 +482,21 @@ def _datum_findings(sheet: Sheet) -> list[Finding]:
 
 
 def _centre_findings(sheet: Sheet) -> list[Finding]:
-    """The centre lines of each feature of size, an axis with a diameter or a frame, in every view, stroke for
-    stroke."""
+    """The centre lines of each feature of size, an axis with a diameter or a frame, in every view that holds it
+    (a detail view holds the features inside its circle), stroke for stroke."""
     sized = {d.features[0] for d in sheet.model.dimensions if d.operation == "diameter"}
     sized |= {f.feature for f in sheet.model.frames}
     painted = {repr(item(p)) for p in sheet.annotations if p.role == "centre"}
-    return [
-        Finding(
-            CHARACTERISTIC_MISSING, f"feature {name}: the sheet paints no centre line of it in view {view_id}"
-        )
-        for name in sorted(sized)
-        if isinstance(sheet.features[name], AxisFeature)
-        for view_id, view in sheet.views.items()
-        if not {repr(item(p)) for p in centre_lines(view, sheet.features[name])} <= painted
-    ]
+    findings = []
+    for name in sorted(sized):
+        feature = sheet.features[name]
+        if not isinstance(feature, AxisFeature):
+            continue
+        for view_id, view in sheet.views.items():
+            if holds(view, feature) and not {repr(item(p)) for p in centre_lines(view, feature)} <= painted:
+                message = f"feature {name}: the sheet paints no centre line of it in view {view_id}"
+                findings.append(Finding(CHARACTERISTIC_MISSING, message))
+    return findings
 
 
 def _texts(sheet: Sheet, owner: str, role: str) -> list[str]:
@@ -549,5 +559,6 @@ def check_sheet(sheet: Sheet) -> list[Finding]:
         + check_extension_lines(sheet)
         + check_frame_attachment(sheet)
         + check_title(sheet)
+        + detail_checks.check_details(sheet)
         + reconcile(sheet)
     )

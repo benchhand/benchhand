@@ -27,6 +27,7 @@ from typing import Any
 import build123d as bd
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
 
+from benchhand_kernel.drawing import detail
 from benchhand_kernel.drawing.annotations import (
     Annotations,
     annotations_from_record,
@@ -140,8 +141,8 @@ def _sheet_intent(
 def _view_scales(drawing: ProjectPartDrawing, scale: float) -> None:
     """A view's own scale must be the sheet's: the sheet draws every view at one scale."""
     for view in drawing.views or ():
-        if view.scale is None:
-            continue
+        if view.scale is None or detail.is_detail(view):
+            continue  # a detail view is drawn at its own scale, which detail.plan_details bounds
         own = _text(view.scale)
         if own == "auto":
             raise refused(
@@ -343,11 +344,17 @@ def compose(
     annotations = annotations_from_record(drawing, features)
     tolerance = general_tolerance(drawing, defaults)
     projection = _text(defaults.projection)
-    local = _placed_views(shape, plan_views(drawing.views or (), features, projection), scale)
-    chosen = place(annotations, local, features)
-    laid_out = lay_out(annotations, local, features, chosen).primitives
+    local = _placed_views(shape, plan_views(detail.ordinary_records(drawing), features, projection), scale)
+    plain = detail.without(annotations)
+    chosen = place(plain, local, features)
+    laid_out = lay_out(plain, local, features, chosen).primitives
+    details = detail.place_details(
+        detail.draw_details(shape, drawing, local, features, _scale), local, annotations, features, laid_out
+    )
+    every = {**local, **details.views}
+    laid_out = laid_out + details.lay_out(every, annotations, features).primitives
     _item_budget(len(laid_out))  # before any sheet size is tried
-    extent = _extent(local, laid_out)
+    extent = _extent(every, laid_out)
     fields = title_block_fields(title, _text(drawing.type), tolerance, scale_text)
     for size in sizes:
         (width, height, frame, area, block, cells), furniture, extra = _furniture(
@@ -359,8 +366,9 @@ def compose(
             round((area.x0 + area.x1 - extent.x0 - extent.x1) / 2, 3),
             round((area.y0 + area.y1 - extent.y0 - extent.y1) / 2, 3),
         )
-        views = {k: v.moved(shift) for k, v in local.items()}
-        laid = lay_out(annotations, views, features, chosen)
+        views = {k: v.moved(shift) for k, v in every.items()}
+        laid = lay_out(plain, detail.ordinary(views), features, chosen)
+        laid.extend(details.lay_out(views, annotations, features))
         return _sheet_budget(Sheet(
             title.pn, size, width, height, scale_text, projection, frame, area, block, views,
             laid.primitives + extra, furniture, laid.dimensions, laid.frames, fields, cells, title.date,

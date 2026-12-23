@@ -4,7 +4,7 @@
   "title": "DrawingSheet",
   "description": "Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets)",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -29,7 +29,7 @@
       "$ref": "#/$defs/SheetPage"
     },
     "scale": {
-      "description": "The scale every view is drawn at, as n:d",
+      "description": "The scale every view but a detail view is drawn at, as n:d",
       "$ref": "#/$defs/SheetScale"
     },
     "projection": {
@@ -58,6 +58,14 @@
       "maxItems": 16,
       "items": {
         "$ref": "#/$defs/SheetView"
+      }
+    },
+    "details": {
+      "description": "One entry for each detail view in views, in view order; omitted when the sheet has none",
+      "type": "array",
+      "maxItems": 15,
+      "items": {
+        "$ref": "#/$defs/SheetDetail"
       }
     },
     "items": {
@@ -262,7 +270,8 @@
             "above",
             "below",
             "left",
-            "right"
+            "right",
+            "detail"
           ]
         },
         "direction": {
@@ -286,6 +295,44 @@
           "maxLength": 4194304
         }
       }
+    },
+    "SheetDetail": {
+      "description": "A detail view of the part sheet (design-v8.7 §10 Part sheets, Detail views): the region round `feature` in its `parent` view, drawn again at `scale` and clipped to the circle that the parent view paints with `letter`. The view's label reads `letter (scale)`, such as B (5:1)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "view",
+        "parent",
+        "feature",
+        "letter",
+        "scale"
+      ],
+      "properties": {
+        "view": {
+          "description": "The id of the detail view in `views`",
+          "$ref": "#/$defs/SheetSlug"
+        },
+        "parent": {
+          "description": "The id of the view that holds the detail's circle",
+          "$ref": "#/$defs/SheetSlug"
+        },
+        "feature": {
+          "description": "The feature id of the part that the circle holds",
+          "$ref": "#/$defs/SheetSlug"
+        },
+        "letter": {
+          "description": "The capital letter that names the detail, never I, O or Q",
+          "$ref": "#/$defs/SheetLetter"
+        },
+        "scale": {
+          "description": "The scale the detail view is drawn at, as n:d",
+          "$ref": "#/$defs/SheetScale"
+        }
+      }
+    },
+    "SheetLetter": {
+      "type": "string",
+      "pattern": "^[A-HJ-NP-PR-Z]$"
     },
     "SheetSlug": {
       "description": "An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters",
@@ -357,7 +404,7 @@
       ]
     },
     "SheetRole": {
-      "description": "What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block",
+      "description": "What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label",
       "enum": [
         "dimension",
         "extension",
@@ -369,6 +416,7 @@
         "value",
         "basic",
         "datum",
+        "detail",
         "texture",
         "note",
         "furniture",

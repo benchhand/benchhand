@@ -11,6 +11,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
+    "detail.boundary": "a detail view on a part sheet has no circle or no letter on its parent view, a circle that doesn't hold its feature or isn't the feature's circle with the 20 % margin, or a view that isn't clipped to that circle",
+    "detail.label": "a detail view on a part sheet has no label reading its letter and scale, one that reads another letter or scale than the view has, or shares its letter with another detail, or its record states no scale",
     "drawing.characteristic_missing": "a part sheet's painted list leaves out a [drawing] dimension or tolerance, drops its value or tolerance, or paints it on another feature, so the sheet is refused",
     "drawing.feature_unknown": "a [drawing] feature id names no feature of the part's features.json, or no face of the part's STEP holds its witness points, so the sheet is refused",
     "drawing.layout_unplaced": "the part sheet's automatic placer finds no placement for an annotation that passes the overlap lint, so the sheet is refused",
@@ -42,6 +44,8 @@ CODES: Mapping[str, str] = {
 
 UNEMITTED: frozenset[str] = frozenset(
     {
+        "detail.boundary",
+        "detail.label",
         "drawing.characteristic_missing",
         "drawing.feature_unknown",
         "drawing.layout_unplaced",
