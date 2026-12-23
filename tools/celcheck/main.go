@@ -107,7 +107,7 @@ func runScoped(command string, args []string, stdin io.Reader, stdout, stderr io
 	flags.StringVar(&opts.root, "root", "", "the folder every path must stay inside (default: the folder of the list or bundle)")
 	flags.StringVar(&opts.file, "file", "", "the list's path relative to its origin's root, as the bundle records it (default: the list's path relative to --root)")
 	flags.StringVar(&opts.out, "out", "", "compile: the bundle's path (default: beside the list); needs --root")
-	flags.StringVar(&opts.project, "project-path", "", "compile, for a list on standard input only: the list's path in the project, as design/rules/<file>; a finding then names it by path, not host_path")
+	flags.StringVar(&opts.project, "project-path", "", "compile, for a list on standard input only: the list's path in the project, as rules/<file>; a finding then names it by path, not host_path")
 	flags.StringVar(&opts.bundle, "bundle", "", "verify: the bundle's path (default: beside the list)")
 	if err := flags.Parse(args); err != nil {
 		return exitInfrastructure

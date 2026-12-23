@@ -4,9 +4,9 @@
 
 """The rule lists the smoke loads, and the compiler it loads them with.
 
-benchhand's four lists load from `flow/data/` by their shipped bundles, with origin `benchhand`. The project's list
-is the one the smoke writes under `design/rules/`, named by a flow `rules` table, and loads through spec 001's
-loader (`gateflow.project_lists.load_project_rule_lists`) with the host's compile tool. `CountingCompiler` is
+benchhand's list, `fidelity`, loads from `flow/data/` by its shipped bundle, with origin `benchhand`. The project's
+list is the one the smoke writes under `rules/`, named by a flow.toml `[rules.<name>]` table, and loads through
+`flow.project_lists.load_project_rule_lists` with the host's compile tool. `CountingCompiler` is
 `compile_rule_list` with a record of each call: its reason, its time and the bytes each tool run wrote."""
 
 from __future__ import annotations
@@ -25,28 +25,25 @@ from benchhand_core.cel.profile import ScopeProfile
 
 from .measure import packaged_cel
 
-STEMS = {
-    RuleListKind.checks_by_iteration: "checks-by-iteration",
-    RuleListKind.dispatch: "dispatch",
-    RuleListKind.fidelity: "fidelity",
-    RuleListKind.rigor: "rigor",
-}
+STEMS = {RuleListKind.fidelity: "fidelity"}
 RULE_LIST_SCOPES = {ScopeSlot(kind.value): f"rule_list.{kind.value}" for kind in STEMS}
 
 PROJECT_KIND = RuleListKind.fidelity
-PROJECT_FILE = "fidelity.celpolicy"
+PROJECT_FILE = "fidelity.cel.toml"
 PROJECT_LIST = """\
 # Written by the cel-smoke dev tool (tools/cel_smoke) into a temporary copy of a record.
-name: cel_smoke.fidelity
-rule:
-  match:
-    - condition: stage_order.entries[stage] >= stage_order.entries["detail"]
-      output: '"F3"'
-    - output: '"F0"'
+name = 'cel_smoke.fidelity'
+
+[[rule.match]]
+condition = 'stage_order.entries[stage] >= stage_order.entries["detail"]'
+output = '"F3"'
+
+[[rule.match]]
+output = '"F0"'
 """
-"""The project's list: one rule and its no-match value, in the shipped lists' format."""
-PROJECT_FLOW = f"rules:\n  {PROJECT_KIND.value}: {{file: {PROJECT_FILE}, rules_version: 1}}\n".encode()
-"""A flow `rules` table naming the project's list only, for `load_project_rule_lists`."""
+"""The project's list: one rule and its no-match value, in the shipped list's format."""
+PROJECT_FLOW = f'[rules.{PROJECT_KIND.value}]\npath = "rules/{PROJECT_FILE}"\n'.encode()
+"""A flow.toml `[rules.<name>]` table naming the project's list only, for `load_project_rule_lists`."""
 
 
 def shipped_data() -> Path:
@@ -56,7 +53,7 @@ def shipped_data() -> Path:
 
 def shipped_sources() -> list[RuleListSource]:
     data = shipped_data()
-    return [RuleListSource(Origin.benchhand, kind, f"{stem}.celpolicy", data) for kind, stem in STEMS.items()]
+    return [RuleListSource(Origin.benchhand, kind, f"{stem}.cel.toml", data) for kind, stem in STEMS.items()]
 
 
 def project_source(project: Path) -> RuleListSource:

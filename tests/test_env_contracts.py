@@ -69,7 +69,7 @@ CONFORMANCE = {
         "access": "admin",
         "input": COMPILE_ID,
         "payload": PAYLOAD_ID,
-        "version": "0.2.0",
+        "version": "0.3.0",
         "phase": 3,
         "annotations": {"read_only": False, "destructive": False, "idempotent": True, "open_world": False},
     },
@@ -104,8 +104,7 @@ DESCRIPTIONS = {
     ),
     "rules.compile": (
         "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle next to its "
-        "list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads "
-        "nothing."
+        "list. Needs that tool installed. Downloads nothing."
     ),
 }
 

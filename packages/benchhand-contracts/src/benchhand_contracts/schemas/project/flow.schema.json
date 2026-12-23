@@ -46,7 +46,7 @@
       }
     },
     "rules": {
-      "description": "The CEL rule lists a condition may read as rules.<name>",
+      "description": "The CEL rule lists, by name; a condition reads a list's output as rules.outputs.<name>",
       "type": "object",
       "propertyNames": {
         "$ref": "#/$defs/FlowName"

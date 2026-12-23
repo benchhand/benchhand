@@ -25,9 +25,10 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 
 import pytest
+from benchhand_contracts import Finding
 from benchhand_core.project import noreplace
 from benchhand_core.project.faults import fault_hook
-from benchhand_core.project.onepath import OnePathResult, OnePathWrite, sha256_of, write_one_path
+from benchhand_core.project.onepath import OnePathResult, OnePathWrite, conflict, sha256_of, write_one_path
 from benchhand_core.project.open import Opened, Refused, open_project
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.storage.lock import hold_store_lock
@@ -650,6 +651,53 @@ def test_a_fifo_at_the_path_is_a_conflict_and_never_waited_on(tmp_path: Path) ->
     result = _write(folder)
 
     assert (result.written, _codes(result.findings)) == (False, [("write.conflict", "error")])
+    assert _slots(folder) == []
+
+
+def _locked_write(folder: Path, write: OnePathWrite) -> OnePathResult:
+    """``write`` under the project's store lock."""
+    store = find_store(folder)
+    assert isinstance(store, Store)
+    project_id = tomllib.loads((folder / "benchhand.toml").read_text())["project"]["id"]
+    with hold_store_lock(store.common_dir, project_id):
+        return write_one_path(folder, write)
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["start", "absent"])
+def test_a_recheck_that_finds_a_change_refuses_the_write_with_nothing_moved(
+    tmp_path: Path, held: bool
+) -> None:
+    """The caller's recheck runs once the path is classified as start or absent, before anything moves: its
+    finding is the write's, and the path, the slots and ``tmp/`` are as they were."""
+    folder = _project(tmp_path)
+    if not held:
+        (folder / SPEC).unlink()
+    changed = conflict("other.md", ())
+    order: list[str] = []
+
+    def recheck() -> Finding:
+        order.append("recheck")
+        return changed
+
+    with fault_hook(order.append):
+        start = sha256_of(START) if held else None
+        result = _locked_write(folder, OnePathWrite(SPEC, start, GOAL, recheck=recheck))
+
+    assert (result.written, result.findings) == (False, (changed,))
+    assert order[:3] == ["plan.synced", "classified", "recheck"]
+    assert ((folder / SPEC).read_bytes() if held else (folder / SPEC).exists()) == (START if held else False)
+    assert (_slots(folder), _tmp_writes(folder)) == ([], [])
+
+
+def test_a_path_past_the_writes_limit_is_a_conflict_and_kept(tmp_path: Path) -> None:
+    folder = _project(tmp_path)
+    grown = START + b"x" * 64
+    (folder / SPEC).write_bytes(grown)
+
+    result = _locked_write(folder, OnePathWrite(SPEC, sha256_of(START), GOAL, limit=len(START)))
+
+    assert (result.written, _codes(result.findings)) == (False, [("write.conflict", "error")])
+    assert (folder / SPEC).read_bytes() == grown
     assert _slots(folder) == []
 
 

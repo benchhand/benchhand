@@ -110,9 +110,9 @@ def compile_violations(envelope: Envelope) -> list[Any]:
 def bundle(index: int, *, broken: bool) -> dict[str, Any]:
     """One compiled bundle; a broken one has a digest its contract refuses, at its own place in the payload."""
     return {
-        "file": f"lists/list{index:04d}.celpolicy",
+        "file": f"lists/list{index:04d}.cel.toml",
         "reason": "requested",
-        "bundle": f".benchhand/rules/lists/list{index:04d}.celbundle.json",
+        "bundle": f"rules/lists/list{index:04d}.celbundle.json",
         "sha256": "not-a-digest" if broken else "0" * 64,
     }
 

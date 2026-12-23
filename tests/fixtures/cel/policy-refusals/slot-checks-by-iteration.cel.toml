@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+name = 'checks'
+
+[rule]
+
+[[rule.match]]
+condition = 'iteration == "1"'
+output = '"first"'
+
+[[rule.match]]
+output = '"rest"'

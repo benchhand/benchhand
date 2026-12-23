@@ -12,7 +12,7 @@
             "cel_go": "v0.33.4"
           },
           "rule_list": {
-            "file": "checks_by_iteration.celpolicy",
+            "file": "checks_by_iteration.cel.toml",
             "source_sha256": "9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
             "scope": "rule_list.checks_by_iteration",
             "kind": "checks_by_iteration",
@@ -31,7 +31,7 @@
             "cel_go": "v0.33.4"
           },
           "rule_list": {
-            "file": "fixture/dispatch.celpolicy",
+            "file": "fixture/dispatch.cel.toml",
             "source_sha256": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e",
             "scope": "rule_list.dispatch",
             "kind": "dispatch",
@@ -59,7 +59,7 @@
               "cel_go": "v0.33.4"
             },
             "rule_list": {
-              "file": "checks_by_iteration.celpolicy",
+              "file": "checks_by_iteration.cel.toml",
               "source_sha256": "9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
               "scope": "rule_list.checks_by_iteration",
               "kind": "checks_by_iteration",
@@ -83,7 +83,7 @@
               "cel_go": "v0.33.4"
             },
             "rule_list": {
-              "file": "checks_by_iteration.celpolicy",
+              "file": "checks_by_iteration.cel.toml",
               "source_sha256": "9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
               "scope": "rule_list.checks_by_iteration",
               "kind": "checks_by_iteration",
@@ -108,7 +108,7 @@
               "cel_go": "v0.33.4"
             },
             "rule_list": {
-              "file": "checks_by_iteration.celpolicy",
+              "file": "checks_by_iteration.cel.toml",
               "source_sha256": "9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
               "scope": "rule_list.checks_by_iteration",
               "kind": "checks_by_iteration",
@@ -131,7 +131,7 @@
               "cel_go": "v0.33.4"
             },
             "rule_list": {
-              "file": "fixture/dispatch.celpolicy",
+              "file": "fixture/dispatch.cel.toml",
               "source_sha256": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e",
               "scope": "rule_list.dispatch",
               "kind": "dispatch",
@@ -159,7 +159,7 @@
               "cel_go": "v0.33.4"
             },
             "rule_list": {
-              "file": "fixture/dispatch.celpolicy",
+              "file": "fixture/dispatch.cel.toml",
               "source_sha256": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e",
               "scope": "rule_list.dispatch",
               "kind": "dispatch",
@@ -188,7 +188,7 @@
               "cel_go": "v0.33.4"
             },
             "rule_list": {
-              "file": "fixture/dispatch.celpolicy",
+              "file": "fixture/dispatch.cel.toml",
               "source_sha256": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e",
               "scope": "rule_list.dispatch",
               "kind": "dispatch",
@@ -210,9 +210,9 @@
       "schema_id": "https://benchhand.dev/contracts/cel/bundle.schema.json#/$defs/RuleListCompile",
       "valid": [
         {
-          "file": "fixture/dispatch.celpolicy",
+          "file": "fixture/dispatch.cel.toml",
           "reason": "source_changed",
-          "bundle": ".benchhand/rules/fixture/dispatch.celbundle.json",
+          "bundle": "rules/fixture/dispatch.celbundle.json",
           "sha256": "c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180f6e5d4c3b2a1908f7e6d5c"
         }
       ],
@@ -223,7 +223,7 @@
           "pointer": "/file",
           "instance": {
             "reason": "source_changed",
-            "bundle": ".benchhand/rules/fixture/dispatch.celbundle.json",
+            "bundle": "rules/fixture/dispatch.celbundle.json",
             "sha256": "c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180f6e5d4c3b2a1908f7e6d5c"
           }
         },
@@ -232,9 +232,9 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "file": "fixture/dispatch.celpolicy",
+            "file": "fixture/dispatch.cel.toml",
             "reason": "source_changed",
-            "bundle": ".benchhand/rules/fixture/dispatch.celbundle.json",
+            "bundle": "rules/fixture/dispatch.celbundle.json",
             "sha256": "c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180f6e5d4c3b2a1908f7e6d5c",
             "x-conformance-unknown": true
           }
@@ -246,7 +246,7 @@
           "instance": {
             "file": 12345,
             "reason": "source_changed",
-            "bundle": ".benchhand/rules/fixture/dispatch.celbundle.json",
+            "bundle": "rules/fixture/dispatch.celbundle.json",
             "sha256": "c4b3a2918070f6e3e2d1c0b9a8f7e6d5c4b3a29180f6e5d4c3b2a1908f7e6d5c"
           }
         }

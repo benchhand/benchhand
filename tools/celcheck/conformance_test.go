@@ -476,7 +476,7 @@ func wantList(c listCase) string {
 func compileVerdict(t *testing.T, set string, c listCase) string {
 	t.Helper()
 	dir := t.TempDir()
-	list := writeFile(t, filepath.Join(dir, c.File+".celpolicy"), mustRead(t, filepath.Join(conformanceCases, set, c.File+".celpolicy")))
+	list := writeFile(t, filepath.Join(dir, c.File+".cel.toml"), mustRead(t, filepath.Join(conformanceCases, set, c.File+".cel.toml")))
 	scope := filepath.Join(celPackageData, "rule_list."+c.Kind+".profile.json")
 	code, stdout, stderr := runTool("compile", "--scope", scope, "--kind", c.Kind, list)
 	switch {

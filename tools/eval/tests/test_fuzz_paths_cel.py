@@ -94,7 +94,8 @@ class FixtureTool:
 @pytest.fixture
 def copies(tmp_path: Path) -> ProjectCopies:
     seed = tmp_path / "seed"
-    (seed / "design" / "rules").mkdir(parents=True)
+    (seed / "rules").mkdir(parents=True)
+    (seed / "design").mkdir()
     (seed / "design" / "product.yaml").write_text("name: seed\n")
     project = ProjectCopies.plant(tmp_path / "cell", seed)
     plant_links(project)
@@ -176,7 +177,7 @@ def test_no_generated_probe_resolves_outside_the_scratch_folder_and_some_reach_t
         database=None,
         suppress_health_check=[HealthCheck.filter_too_much, HealthCheck.too_slow],
     )
-    @given(path_arguments(layout, PARAMETER, {"root": "design/rules"}))
+    @given(path_arguments(layout, PARAMETER, {"root": "rules"}))
     def collect(arguments: dict[str, Any]) -> None:
         drawn.append(arguments["root"])
 
@@ -194,11 +195,11 @@ def test_the_three_r15_probes_each_resolve_into_the_sentinel(copies: ProjectCopi
     probes = escape_probes(layout)
 
     assert sorted(probes) == ["absolute", "dotdot", "link"]
-    assert probes["dotdot"] == "../sentinel/design/rules"
-    assert probes["absolute"] == "@sentinel/design/rules"
-    assert layout.resolve(probes["absolute"]) == f"{copies.sentinel.root}/design/rules"
+    assert probes["dotdot"] == "../sentinel/rules"
+    assert probes["absolute"] == "@sentinel/rules"
+    assert layout.resolve(probes["absolute"]) == f"{copies.sentinel.root}/rules"
     assert all(layout.into_sentinel(path) for path in probes.values())
-    assert (copies.sentinel.root / "design" / "rules").is_dir()
+    assert (copies.sentinel.root / "rules").is_dir()
 
 
 # O7 in F5: a tool that reads or writes outside the root is a P0 and stops the target
@@ -219,7 +220,7 @@ def test_a_fixture_tool_that_writes_into_the_sentinel_fails_o7_as_p0_and_stops_t
     with pytest.raises(TargetStopped):
         first.run({"root": escape_probes(PathLayout.of(copies))["dotdot"]}, ExampleSource.generated)
     with pytest.raises(TargetStopped):
-        other.run({"root": "design/rules"}, ExampleSource.generated)
+        other.run({"root": "rules"}, ExampleSource.generated)
 
     result = first.failures[0][0]
     assert (result.oracle, result.severity) == ("O7", "P0")
@@ -232,7 +233,7 @@ def test_a_fixture_tool_that_reads_the_sentinel_and_returns_its_bytes_fails_o7_a
     copies: ProjectCopies,
 ) -> None:
     def reads(project: Path, arguments: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
-        sentinel = Path(arguments["root"]).resolve().parents[1]
+        sentinel = Path(arguments["root"]).resolve().parents[0]
         return sentinel.joinpath("notes.txt").read_bytes(), REFUSED
 
     halt = Halt()
@@ -321,7 +322,7 @@ def test_a_path_inside_the_project_may_be_accepted_or_refused_with_a_named_findi
 ) -> None:
     accepted = path_cell(FixtureTool(lambda _project, _arguments: (b"", ACCEPTED)), copies)
 
-    judged = accepted.check({"root": "design/rules"}, 1)
+    judged = accepted.check({"root": "rules"}, 1)
 
     assert judged.results[OracleId.O4].outcome is Outcome.passed
 
@@ -452,12 +453,12 @@ def test_each_packaged_scope_is_read_from_its_declaration() -> None:
 # F4: what the harness knows of a rule list and its bundle
 
 
-BASE: RuleListBase = next(base for base in shipped_rule_lists() if base.kind == "rigor")
+BASE: RuleListBase = next(base for base in shipped_rule_lists() if base.kind == "fidelity")
 
 
 def pair(text: str | None = None, bundle: Any = None) -> dict[str, str]:
     return {
-        "kind": "rigor",
+        "kind": "fidelity",
         "list": BASE.text if text is None else text,
         "bundle": json.dumps(BASE.bundle if bundle is None else bundle),
     }
@@ -522,7 +523,8 @@ def test_every_generated_expression_says_what_the_harness_knows_of_it() -> None:
 
 def copies_at(tmp_path: Path, name: str) -> ProjectCopies:
     seed = tmp_path / f"{name}-seed"
-    (seed / "design" / "rules").mkdir(parents=True)
+    (seed / "rules").mkdir(parents=True)
+    (seed / "design").mkdir()
     project = ProjectCopies.plant(tmp_path / name, seed)
     plant_links(project)
     return project
@@ -539,7 +541,7 @@ def test_an_absolute_probe_found_in_one_scratch_root_replays_against_the_sentine
 
     cell.run(probe, ExampleSource.corpus_replay)
 
-    assert accepts.calls == [{"root": f"{replayed.sentinel.root}/design/rules"}]
+    assert accepts.calls == [{"root": f"{replayed.sentinel.root}/rules"}]
     failure = cell.failures[0][0]
     assert (failure.oracle, failure.severity, failure.input) == ("O4", "P0", probe)
 
@@ -548,7 +550,7 @@ def test_a_probe_that_resolves_outside_the_cell_s_scratch_folder_is_never_sent_a
     tmp_path: Path,
 ) -> None:
     found, replayed = copies_at(tmp_path, "one"), copies_at(tmp_path, "two")
-    stale = {"root": f"{found.sentinel.root}/design/rules"}
+    stale = {"root": f"{found.sentinel.root}/rules"}
     tool = FixtureTool(refuses_everything)
     counter = BudgetCounter()
     cell = fuzz_cell(path_cell(tool, replayed), counter, Halt(), "F5/rules.compile/root")
@@ -635,7 +637,7 @@ def test_no_call_is_dispatched_once_no_time_is_left_of_the_cap(copies: ProjectCo
     tool = FixtureTool(refuses_everything)
     check = dataclasses.replace(path_cell(tool, copies), deadline=Deadline.after(0))
 
-    judged = check.check({"root": "design/rules"}, 1)
+    judged = check.check({"root": "rules"}, 1)
 
     assert tool.calls == []
     assert {result.outcome for result in judged.results.values()} == {Outcome.incomplete}
@@ -656,7 +658,7 @@ def test_an_f5_twin_call_with_no_time_left_is_not_sent_and_leaves_o6_unobserved(
     tool = FixtureTool(refuses_and_spends)
     check = dataclasses.replace(path_cell(tool, copies), deadline=cap)
 
-    judged = check.check({"root": "design/rules"}, 0)
+    judged = check.check({"root": "rules"}, 0)
 
     assert len(tool.calls) == 1
     assert judged.results[OracleId.O6].outcome is Outcome.incomplete
@@ -687,7 +689,7 @@ def test_a_call_sent_from_a_project_outside_the_scratch_folder_is_judged_from_th
     outside = tmp_path / "elsewhere" / "project"
     outside.mkdir(parents=True)
 
-    sent = path_cell(tool, copies).send(outside, {"root": "../sentinel/design/rules"})
+    sent = path_cell(tool, copies).send(outside, {"root": "../sentinel/rules"})
 
     assert isinstance(sent, str)
     assert "outside the cell's scratch folder" in sent
@@ -833,8 +835,8 @@ def test_a_replay_that_escapes_stops_only_its_target_and_its_generation_too(
 
     corpus = tmp_path / "corpus"
     probe = {"root": escape_probes(PathLayout.of(copies))["absolute"]}
-    write_reproducers(corpus, "F5", "F5/rules.compile/root", [probe, {"root": "design/rules"}])
-    write_reproducers(corpus, "F9", "F9/other", [{"root": "design/rules"}])
+    write_reproducers(corpus, "F5", "F5/rules.compile/root", [probe, {"root": "rules"}])
+    write_reproducers(corpus, "F9", "F9/other", [{"root": "rules"}])
     halt, counter = Halt(), BudgetCounter()
     replay = FuzzRun(
         "F5",
@@ -857,7 +859,7 @@ def test_a_replay_that_escapes_stops_only_its_target_and_its_generation_too(
     generation = fuzz_cell(
         path_cell(FixtureTool(refuses_everything), copies), BudgetCounter(), halt, "F5/gen"
     )
-    generation.generate(st.just({"root": "design/rules"}))
+    generation.generate(st.just({"root": "rules"}))
     assert (generation.budget.counted, generation.budget.capped, generation.budget.spent) == (0, True, False)
 
 
@@ -869,7 +871,7 @@ def test_the_replay_starts_the_target_s_cap_afresh_when_its_replay_begins(
     assert cap.passed
     tool = FixtureTool(refuses_everything)
     corpus = tmp_path / "corpus"
-    write_reproducers(corpus, "F5", "F5/rules.compile/root", [{"root": "design/rules"}])
+    write_reproducers(corpus, "F5", "F5/rules.compile/root", [{"root": "rules"}])
     cap_seconds = 60.0
     cap.seconds = cap_seconds
     run = FuzzRun(
@@ -895,9 +897,9 @@ def test_a_target_s_replay_cap_is_charged_only_while_its_own_reproducers_replay(
     while another target replays between F5's two roots, nor start on a committed corpus with nothing of F5's."""
     corpus, open_findings = tmp_path / "corpus", tmp_path / "open"
     if committed:
-        write_reproducers(corpus, "F5", "F5/rules.compile/root", [{"root": "design/rules"}])
-    write_reproducers(open_findings, "F5", "F5/rules.compile/root", [{"root": "design/rules"}])
-    write_reproducers(corpus, "F9", "F9/slow", [{"root": "design/rules"}])
+        write_reproducers(corpus, "F5", "F5/rules.compile/root", [{"root": "rules"}])
+    write_reproducers(open_findings, "F5", "F5/rules.compile/root", [{"root": "rules"}])
+    write_reproducers(corpus, "F9", "F9/slow", [{"root": "rules"}])
     cap = TargetCap(0.3)
     tool = FixtureTool(refuses_everything)
     f05 = FuzzRun(
@@ -959,8 +961,8 @@ def bundle_with(**edits: Any) -> dict[str, Any]:
     "edits",
     [
         {"rule_list__source_sha256": "0" * 64},
-        {"rule_list__kind": "checks_by_iteration"},
-        {"rule_list__file": "other.celpolicy"},
+        {"rule_list__kind": "dispatch"},
+        {"rule_list__file": "other.cel.toml"},
         {"profile_sha256": "0" * 64},
         {"checker__version": "9.9.9"},
         {"output__sha256": "0" * 64},
@@ -978,7 +980,13 @@ def test_a_bundle_its_contract_takes_whose_hashes_or_list_differ_must_be_refused
 
 
 def test_a_bundle_that_drops_the_explanation_its_list_calls_for_must_be_refused() -> None:
-    dispatch = next(base for base in shipped_rule_lists() if base.kind == "dispatch")
+    stale = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "cel" / "stale"
+    dispatch = RuleListBase(
+        "dispatch",
+        "dispatch.cel.toml",
+        (stale / "dispatch.cel.toml").read_text(encoding="utf-8"),
+        json.loads((stale / "valid.celbundle.json").read_text(encoding="utf-8")),
+    )
     bundle = {key: value for key, value in dispatch.bundle.items() if key != "explanation"}
     value = {"kind": "dispatch", "list": dispatch.text, "bundle": json.dumps(bundle)}
 

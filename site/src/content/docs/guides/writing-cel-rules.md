@@ -44,16 +44,18 @@ No field is typed `dyn`, so a wrong field name or a wrong operand type fails the
 
 ## Write the list
 
-A list is a file of its own, `<name>.celpolicy`.
+A list is a TOML file of its own, `<name>.cel.toml`, in the project's `rules/` folder, and `benchhand rules compile` writes its bundle beside it.
 This one runs the form check and the changed-only static check on a commit in the PARTS and DETAIL stages:
 
-```yaml
-name: project.checks_by_iteration
-rule:
-  match:
-    - condition: 'stage in ["parts", "detail"] && iteration == "commit"'
-      output: '["form_check", "check_changed_only"]'
-    - output: "[]"
+```toml
+name = "project.checks_by_iteration"
+
+[[rule.match]]
+condition = 'stage in ["parts", "detail"] && iteration == "commit"'
+output = '["form_check", "check_changed_only"]'
+
+[[rule.match]]
+output = "[]"
 ```
 
 Keep to these rules:
@@ -66,24 +68,27 @@ Keep to these rules:
 
 A check that runs only under its own condition goes into the output as a ternary:
 
-```yaml
-    - condition: 'iteration == "commit"'
-      output: '["validate", "build"] + (stage == "detail" ? ["fits.stackup"] : [])'
+```toml
+[[rule.match]]
+condition = 'iteration == "commit"'
+output = '["validate", "build"] + (stage == "detail" ? ["fits.stackup"] : [])'
 ```
 
 ### Explain the choices
 
 A choice may carry an `explanation`, a CEL expression that gives a string, such as the text of a finding:
 
-```yaml
-name: project.dispatch
-rule:
-  match:
-    - condition: 'obligation.family in ["route.consistency", "route.operation_plan"]'
-      output: obligation.family
-      explanation: '"handled by " + obligation.family'
-    - output: '"unknown"'
-      explanation: '"no handler for " + obligation.family'
+```toml
+name = "project.dispatch"
+
+[[rule.match]]
+condition = 'obligation.family in ["route.consistency", "route.operation_plan"]'
+output = "obligation.family"
+explanation = '"handled by " + obligation.family'
+
+[[rule.match]]
+output = '"unknown"'
+explanation = '"no handler for " + obligation.family'
 ```
 
 Give every choice an explanation, or none.

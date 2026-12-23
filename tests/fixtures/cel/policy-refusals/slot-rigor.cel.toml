@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+name = 'rigor'
+
+[rule]
+
+[[rule.match]]
+condition = 'policy.rigor == "high"'
+output = '[1]'
+
+[[rule.match]]
+output = '[2]'

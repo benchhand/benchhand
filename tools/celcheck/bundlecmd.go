@@ -97,7 +97,7 @@ func checkProjectPath(command string, given bool, project, arg string) error {
 	return nil
 }
 
-// checkListPath refuses a list file whose own path doesn't end in .celpolicy, before anything opens it. Standard
+// checkListPath refuses a list file whose own path doesn't end in .cel.toml, before anything opens it. Standard
 // input has no path to check; --file names it instead.
 func checkListPath(arg string) error {
 	if arg != stdinPath && !strings.HasSuffix(arg, bundle.ListSuffix) {

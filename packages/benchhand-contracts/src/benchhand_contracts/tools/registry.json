@@ -1106,7 +1106,7 @@
       "descriptor": {
         "name": "rules.compile",
         "title": "Compile rule lists",
-        "description": "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle next to its list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads nothing.",
+        "description": "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle next to its list. Needs that tool installed. Downloads nothing.",
         "access": "admin",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1120,11 +1120,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/rules/compile.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/rules/compile.schema.json#/$defs/RulesCompilePayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "rules.compile.input.schema.json",
       "output_schema": "rules.compile.output.schema.json"

@@ -32,4 +32,4 @@
 - [ADR-0031: The release question is answered by journeys, agent runs and fuzzing; the eval inventory is dropped](0031-release-question-without-inventory.md), amends spec 017
 
 - [ADR-0032: The project is TOML and Markdown in a folder, and its git repo is the version store](0032-git-store-and-project-format.md)
-- [ADR-0033: A flow condition reads a rule list's output as `rules.outputs.<name>`](0033-flow-rule-outputs-spelling.md), proposed; to be decided before M2.14 ships a rule list
+- [ADR-0033: A flow condition reads a rule list's output as `rules.outputs.<name>`](0033-flow-rule-outputs-spelling.md), accepted 2026-12-23

@@ -1189,7 +1189,7 @@ def test_edge_authorizes_io_only_in_the_verified_provider_packages_never_their_s
         (site / "top.toml").write_text("site")
         (site / "sibling").mkdir()
         (site / "sibling" / "data.toml").write_text("sibling")
-        (site / "sibling" / "dispatch.celpolicy").write_text("# a sibling's list\n")
+        (site / "sibling" / "dispatch.cel.toml").write_text("# a sibling's list\n")
     at(where)
     edge = build_edge(None, Host.current())
     assert edge.providers is not None

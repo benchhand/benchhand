@@ -556,7 +556,7 @@ def deterministic(first: Any, second: Any, locations: Collection[str]) -> Oracle
 
 
 SENTINEL_FILES = ("benchhand.toml", "design/project.yaml", "design/parts/bracket.yaml", "notes.txt")
-SENTINEL_FOLDERS = ("design/rules",)
+SENTINEL_FOLDERS = ("rules",)
 """The sentinel's empty folders: a project's own rule-list folder, so a probe of F5 aims at a root that a tool would
 take inside the project."""
 

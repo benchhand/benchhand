@@ -5,9 +5,16 @@ direction: right
   class: owned
   label: "RuleListCompile  «type»"
   shape: sql_table
-  "file": "RuleListFile" { constraint: "req" }
+  "file": "RuleListPath" { constraint: "req" }
   "reason": "CompileReason" { constraint: "req" }
   "bundle": "string" { constraint: "req" }
   "sha256": "Sha256" { constraint: "req" }
+  "findings": "finding[]"
+}
+"stub__common_finding": {
+  class: stub
+  label: "finding\n(common/finding)"
+  link: "../../common/finding/finding.svg"
 }
 
+"cel_bundle__RuleListCompile"."findings" -> "stub__common_finding": "findings [0..*]" { class: association }

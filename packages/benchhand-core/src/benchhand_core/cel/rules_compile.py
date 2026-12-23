@@ -5,13 +5,13 @@
 """The body of ``rules.compile`` (spec 009, FR-043 to FR-045, FR-058, FR-069; research R9), beside spec 002's one
 compile operation, ``compile.compile_rule_list``. It adds no compile path of its own.
 
-The body finds each ``*.celpolicy`` under ``root`` and runs ``compile_rule_list`` on it with reason ``requested``.
+The body finds each ``*.cel.toml`` under ``root`` and runs ``compile_rule_list`` on it with reason ``requested``.
 The root, resolved with its links followed, must lie in one of the folders a compile may write to, or the run is
 ``rules.compile.root_invalid`` and nothing is listed. The folder it lies in is the lists' origin, which decides where
-their bundles go, as spec 002's FR-013 says: a root under the project's ``design/rules/`` is a project's own lists,
-whose bundles the compile writes under ``.benchhand/rules/`` and nothing into ``design/``, exactly as a host load
-does; any other folder of the project is refused. A root under a folder of the ``package`` root holds benchhand's own
-lists, and one under a folder of the ``provider`` root a provider's; those bundles go beside the list. The
+their bundles go: a root under the project's ``rules/`` is a project's own lists (design-v8.7 section 1), exactly as
+a host load reads them; any other folder of the project is refused. A root under a folder of the ``package`` root
+holds benchhand's own lists, and one under a folder of the ``provider`` root a provider's. Every bundle goes beside
+its list. The
 ``provider`` folders are the provider package folders discovery verified, so a site-packages folder itself, or a
 package beside a provider's, is no origin's and is refused before the walk (spec 002, FR-046). The ``package`` and
 ``provider`` folders are taken as the call was given them, the paths the edge and discovery verified: one that is a
@@ -92,7 +92,7 @@ CELCHECK_PREFIX: Final = "infra.celcheck."
 """The codes of a compile that never ran: the tool is missing or isn't of record. They end the whole run."""
 
 _ROOT_ACTION = (
-    "Give the directory that holds the rule lists, the project's design/rules/ or a folder in it, or one under"
+    "Give the directory that holds the rule lists, the project's rules/ or a folder in it, or one under"
     " the package root or a provider's package folder: an absolute path, or one relative to the project."
 )
 _MANIFEST_ACTION = "Run the compile with the package root that holds benchhand's profile manifests."
@@ -170,7 +170,7 @@ def _target(root: str, context: CallContext) -> _Target | Finding:
     target = _origin(directory, project, context)
     if target is None:
         return _invalid(
-            "the root lies outside the project's design/rules/, the package root and every provider's package folder"
+            "the root lies outside the project's rules/, the package root and every provider's package folder"
         )
     if not directory.is_dir():
         return _invalid("the root isn't a directory")
@@ -179,7 +179,7 @@ def _target(root: str, context: CallContext) -> _Target | Finding:
 
 def _origin(directory: Path, project: Path | None, context: CallContext) -> _Target | None:
     """The target of ``directory`` by the origin folder that holds it, or None when none does. A folder of the
-    project outside ``design/rules/``, ``design/`` itself among them, is no origin's, whatever else holds it."""
+    project outside ``rules/`` is no origin's, whatever else holds it."""
     if project is not None:
         lists = (project / PROJECT_LISTS).resolve()
         if directory.is_relative_to(lists):

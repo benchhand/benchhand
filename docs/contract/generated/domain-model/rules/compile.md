@@ -24,7 +24,7 @@ Types of other contracts, drawn as stubs: [`cel/bundle`](../cel/bundle.md).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `root` | `string` | yes | The directory that holds the rule lists: a policy provider's package, benchhand's own flow/, or a project's design/rules/ |
+| `root` | `string` | yes | The directory that holds the rule lists: a policy provider's package, benchhand's own flow/, or a project's rules/ |
 
 ### `RulesCompilePayload`
 

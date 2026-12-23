@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
+from benchhand_contracts.models.flow.activation_schema import FlowConditionActivation
 
 from benchhand_core.cel.findings import (
     CHECK_OUTPUT_TYPE,
@@ -104,6 +105,12 @@ CONDITION_SCOPE = "flow.condition"
 """The packaged scope that types a condition of flow.toml (`contracts/cel/scopes.yaml`)."""
 
 _PRESENCE_CODES = frozenset({PRESENCE_UNGUARDED, PRESENCE_HAS_ON_REQUIRED, PRESENCE_DYNAMIC_RECEIVER})
+OPTIONAL_FACTS = frozenset(
+    name for name, field in FlowConditionActivation.model_fields.items() if not field.is_required()
+)
+"""The variables of the condition scope that an activation may leave out (`version` and `build`): the contract's
+optional fields. A condition's other free identifiers are not facts: CEL type names such as `optional_type` are
+identifiers too, and an identifier the scope doesn't declare is refused when the condition is checked."""
 
 
 class HostFlowCel:
@@ -113,7 +120,7 @@ class HostFlowCel:
 
     It serves the one slot `flow_condition`. `eval` gives the value of a program, or None when the evaluation gave
     no value (`cel.eval.unknown`), which a caller reads as unknown and never as true. It gives None too when the
-    condition reads a fact the activation leaves out, such as `build` before a build exists, whatever the value
+    condition reads an optional fact the activation leaves out, such as `build` before a build exists, whatever the value
     CEL would give: `||` and `&&` absorb an unbound read, so `build.checks.size() > 0 || true` is true in CEL, and
     design-v8.7 section 5 has such a condition unknown, never met. Only this adapter does that; the host keeps
     CEL's own semantics for every other caller."""
@@ -137,7 +144,7 @@ class HostFlowCel:
             raise TypeError("eval takes a program that check gave")
         runnable = self._host.program(CONDITION_SCOPE, program)
         prepared = self._host.prepare(runnable, activation)  # an invalid activation is refused, as before
-        if not variables_read(checked_tree(checked_payload(program))) <= activation.keys():
+        if (variables_read(checked_tree(checked_payload(program))) & OPTIONAL_FACTS) - activation.keys():
             return None
         return self._host.eval(runnable, prepared).value
 

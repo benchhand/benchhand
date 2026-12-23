@@ -3,10 +3,11 @@
 
 from __future__ import annotations
 
-from enum import Enum
 from typing import Annotated, Literal
 from pydantic import ConfigDict, Field
+from enum import Enum
 from benchhand_contracts.base import ContractModel
+from ..common import finding_schema
 
 
 class RuleListKind(Enum):
@@ -70,9 +71,11 @@ class CompiledRuleList(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    file: Annotated[str, Field(pattern="^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celpolicy$")]
+    file: Annotated[
+        str, Field(pattern="^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.(cel\\.toml|celpolicy)$")
+    ]
     """
-    The list's path relative to its origin's root: benchhand's installed package data, the provider's package folder, or design/rules/ for a project's list, whose bundle is under .benchhand/rules/
+    The list's path relative to its origin's root: benchhand's installed package data, the provider's package folder, or rules/ for a project's list. The bundle sits beside the list
     """
     source_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     """
@@ -114,38 +117,9 @@ class CompiledExpression(ContractModel):
     """
 
 
-class RuleListCompile(ContractModel):
-    """
-    One compile of one rule list: by the host during a load, for a project's list whose bundle it judged missing, untrusted, malformed, of another list or stale, or one that benchhand rules compile asked for (requested)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    file: Annotated[str, Field(pattern="^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celpolicy$")]
-    """
-    The list compiled, relative to its origin's root, as CompiledRuleList.file
-    """
-    reason: CompileReason
-    bundle: Annotated[
-        str,
-        Field(
-            pattern="^(\\.benchhand/rules/)?([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celbundle\\.json$"
-        ),
-    ]
-    """
-    The bundle written: relative to the origin's root beside the list, or for a project's list relative to the project root under .benchhand/rules/
-    """
-    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
-    """
-    The SHA-256 of the bundle's bytes
-    """
-
-
 class RulesBundle(ContractModel):
     """
-    Provisional: the rules bundle of one rule list, compiled by the pinned cel-go tool (ADR-0020). Every rule list has its own bundle, and its file name is the list's with .celpolicy replaced by .celbundle.json. The bundle of one of benchhand's own lists, or of a policy provider's, is <stem>.celbundle.json beside <stem>.celpolicy. A project's own list lives under design/rules/, and the host writes its bundle under .benchhand/rules/, at the list's path relative to design/rules/ with the bundle's file name, so no generated output goes into design/. Beside a project bundle the host keeps <stem>.celbundle.mac, the bundle's HMAC-SHA256 as a hex string under the per-user key, which isn't a contract shape. A bundle's identity is profile_sha256, checker and each payload's sha256. explanation is present exactly when every choice of the list has one
+    Provisional: the rules bundle of one rule list, compiled by the pinned cel-go tool (ADR-0020). Every rule list has its own bundle, and its file name is the list's with .cel.toml replaced by .celbundle.json, and it sits beside the list: <stem>.celbundle.json beside <stem>.cel.toml, for benchhand's own lists, a policy provider's and a project's, whose lists live under rules/ (design-v8.7 section 5) A bundle's identity is profile_sha256, checker and each payload's sha256. explanation is present exactly when every choice of the list has one
     """
 
     model_config = ConfigDict(
@@ -169,4 +143,34 @@ class RulesBundle(ContractModel):
     explanation: CompiledExpression | None = None
     """
     The list's explanation expression, the list with each output replaced by its explanation. Its checked type is string
+    """
+
+
+class RuleListCompile(ContractModel):
+    """
+    One compile of one rule list: by the host during a load, for a project's list whose bundle it judged missing, untrusted, malformed, of another list or stale, or one that benchhand rules compile asked for (requested)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    file: Annotated[
+        str, Field(pattern="^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.(cel\\.toml|celpolicy)$")
+    ]
+    """
+    The list compiled, relative to its origin's root, as CompiledRuleList.file
+    """
+    reason: CompileReason
+    bundle: Annotated[str, Field(pattern="^([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.celbundle\\.json$")]
+    """
+    The bundle written, beside the list: relative to the origin's root, or for a project's list relative to the project root, under rules/
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The SHA-256 of the bundle's bytes
+    """
+    findings: list[finding_schema.Finding] | None = None
+    """
+    The warnings of the write that installed a project's bundle, such as write.recovered for bytes an editor wrote into the bundle it replaced, which name where they are kept. Absent when it gave none
     """

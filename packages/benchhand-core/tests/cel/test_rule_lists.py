@@ -4,7 +4,7 @@
 
 """The host's judgement of a rule list's bundle by origin (spec 002, FR-024, FR-025, FR-039, FR-045, FR-046,
 FR-048; SC-003, SC-009; research R12), its compile, and the evaluation and load report of ``rule_lists``. Every bundle here is ``tests/fixtures/cel/stale/valid.celbundle.json``, which
-the compile tool wrote for ``dispatch.celpolicy`` beside it, with one field changed, so no compile tool runs: the
+the compile tool wrote for ``dispatch.cel.toml`` beside it, with one field changed, so no compile tool runs: the
 ``Compiler`` of a project's list is a recording double that copies the valid bundle into place."""
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import os
 import re
 import selectors
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -53,18 +54,21 @@ from benchhand_core.cel.rule_lists import (
     load_rule_lists,
 )
 from benchhand_core.codes import CODES
-from benchhand_core.gateflow import project_lists
-from benchhand_core.gateflow.project_lists import load_project_rule_lists
 from benchhand_core.middleware.containment import NamedRoot
 from benchhand_core.middleware.step import CallContext, Surface, ToolReport
+from benchhand_core.project.faults import fault_hook
+from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.store import Store, find_store
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
+from benchhand_core.storage import lock as lock_module
+from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 from job_support import wait_until
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "cel" / "stale"
 SCOPE = "rule_list.dispatch"
-LIST = "dispatch.celpolicy"
+LIST = "dispatch.cel.toml"
 BUNDLE = "dispatch.celbundle.json"
 COMPILE = "benchhand rules compile"
 DISPATCH = {ScopeSlot.dispatch: SCOPE}
@@ -110,7 +114,10 @@ def _kind_and_output_type(document: dict[str, Any]) -> None:
 
 
 def _list_without_explanations(setup: Setup) -> None:
-    text = 'name: dispatch\nrule:\n  match:\n    - condition: obligation.family == "process"\n      output: \'"p"\'\n    - output: \'"u"\'\n'
+    text = (
+        "name = 'dispatch'\n\n[[rule.match]]\ncondition = 'obligation.family == \"process\"'\noutput = '\"p\"'\n\n"
+        "[[rule.match]]\noutput = '\"u\"'\n"
+    )
     (setup.root / LIST).write_text(text, encoding="utf-8")
 
 
@@ -194,7 +201,7 @@ class Recorder:
             {
                 "file": source.file,
                 "reason": reason.value,
-                "bundle": f".benchhand/rules/{source.bundle_file}",
+                "bundle": f"rules/{source.bundle_file}",
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             }
         )
@@ -276,7 +283,7 @@ class TestBundle:
         assert (loaded.output.slot, loaded.output.output_type) == (ScopeSlot.dispatch, "string")
         assert loaded.explanation is not None
         assert [file.name for file in loaded.read] == [
-            "provider:dispatch.celpolicy",
+            "provider:dispatch.cel.toml",
             "provider:dispatch.celbundle.json",
         ]
 
@@ -330,8 +337,8 @@ class TestBundle:
 
     @pytest.mark.parametrize(
         "text",
-        ["name: [unclosed\n", "rule: {}\n", "name: x\nrule:\n  match: []\n", "- not a mapping\n"],
-        ids=["not_yaml", "no_match", "empty_match", "not_a_list"],
+        ["name = [unclosed\n", "rule = {}\n", "name = 'x'\n[rule]\nmatch = []\n", "- not a mapping\n"],
+        ids=["not_toml", "no_match", "empty_match", "not_a_list"],
     )
     def test_a_list_that_doesnt_read_as_a_rule_list_is_stale(
         self, tmp_path: Path, host: CelHost, text: str
@@ -374,7 +381,7 @@ class TestBundle:
     @pytest.mark.parametrize(
         "edit",
         [
-            _set(("rule_list", "file"), "other.celpolicy"),
+            _set(("rule_list", "file"), "other.cel.toml"),
             _set(("rule_list", "scope"), "rule_list.fidelity"),
             _set(("rule_list", "kind"), "fidelity"),
             _kind_and_output_type,
@@ -389,15 +396,15 @@ class TestBundle:
         found = only(refusal(host, setup))
         assert found.code == "cel.bundle.wrong_list"
 
-    def test_wrong_list_of_a_project_compares_the_path_under_design_rules(
+    def test_wrong_list_of_a_project_compares_the_path_under_rules(
         self, tmp_path: Path, host: CelHost
     ) -> None:
         folder = tmp_path / "project"
         nested = RuleListSource(Origin.project, RuleListKind.dispatch, f"sub/{LIST}", folder)
-        (folder / "design" / "rules" / "sub").mkdir(parents=True)
-        shutil.copy(FIXTURES / LIST, folder / "design" / "rules" / "sub" / LIST)
-        bundle = folder / ".benchhand" / "rules" / "sub" / BUNDLE
-        _write(bundle, _valid())  # names dispatch.celpolicy, not sub/dispatch.celpolicy
+        (folder / "rules" / "sub").mkdir(parents=True)
+        shutil.copy(FIXTURES / LIST, folder / "rules" / "sub" / LIST)
+        bundle = folder / "rules" / "sub" / BUNDLE
+        _write(bundle, _valid())  # names dispatch.cel.toml, not sub/dispatch.cel.toml
         with pytest.raises(BundleRefused) as raised:
             load_bundle(host, nested)
         assert only(raised.value).code == "cel.bundle.wrong_list"
@@ -433,7 +440,7 @@ class TestBundle:
 
     def test_malformed_oversized_project_bundle_is_rebuilt_once(self, tmp_path: Path, host: CelHost) -> None:
         setup = setup_for(tmp_path, Origin.project)
-        setup.bundle.parent.mkdir(parents=True)
+        setup.bundle.parent.mkdir(parents=True, exist_ok=True)
         setup.bundle.write_bytes(b" " * (MAX_ARTIFACT_BYTES + 1))
         recorder = Recorder()
         loaded = load_bundle(host, setup.source, compiler=recorder)
@@ -492,7 +499,7 @@ class TestBundle:
         assert loaded.compiled is not None
         assert (loaded.compiled.reason, loaded.compiled.bundle) == (
             expected,
-            ".benchhand/rules/dispatch.celbundle.json",
+            "rules/dispatch.celbundle.json",
         )
         for origin in (Origin.benchhand, Origin.provider):
             setup = setup_for(tmp_path, origin)
@@ -542,7 +549,7 @@ class TestBundle:
 
     def test_a_project_list_without_a_compiler_is_refused(self, tmp_path: Path, host: CelHost) -> None:
         found = only(refusal(host, setup_for(tmp_path, Origin.project)))
-        assert (found.code, found.path) == ("cel.bundle.missing", ".benchhand/rules/dispatch.celbundle.json")
+        assert (found.code, found.path) == ("cel.bundle.missing", "rules/dispatch.celbundle.json")
 
     def test_project_cache_hit(self, tmp_path: Path, host: CelHost, program_spy: list[str]) -> None:
         setup = setup_for(tmp_path, Origin.project)
@@ -552,8 +559,8 @@ class TestBundle:
         assert recorder.calls == []
         assert loaded.compiled is None
         assert [file.name for file in loaded.read] == [
-            "design/rules/dispatch.celpolicy",
-            ".benchhand/rules/dispatch.celbundle.json",
+            "rules/dispatch.cel.toml",
+            "rules/dispatch.celbundle.json",
         ]
 
     @pytest.mark.parametrize("origin", list(Origin))
@@ -596,7 +603,7 @@ class TestBundle:
         with pytest.raises(BundleRefused) as raised:
             load_bundle(host, escaped)
         assert only(raised.value).code == "cel.path.outside_root"
-        assert "../dispatch.celpolicy" in only(raised.value).message
+        assert "../dispatch.cel.toml" in only(raised.value).message
 
     @pytest.mark.parametrize("origin", list(Origin))
     def test_size_bounds(self, tmp_path: Path, host: CelHost, origin: Origin) -> None:
@@ -672,9 +679,9 @@ class TestBundle:
             return handle
 
         loaded = load_bundle(host, setup.source, opener=opener)
-        assert [path.name for path in opened] == ["dispatch.celpolicy", "dispatch.celbundle.json"]
+        assert [path.name for path in opened] == ["dispatch.cel.toml", "dispatch.celbundle.json"]
         assert [file.name for file in loaded.read] == [
-            "provider:dispatch.celpolicy",
+            "provider:dispatch.cel.toml",
             "provider:dispatch.celbundle.json",
         ]
 
@@ -688,21 +695,19 @@ class TestBundle:
             return handle
 
         loaded = load_bundle(host, setup.source, opener=opener, compiler=Recorder())
-        assert [path.name for path in opened] == ["dispatch.celpolicy"]  # the missing bundle never opened
-        assert [file.name for file in loaded.read] == ["design/rules/dispatch.celpolicy"]
+        assert [path.name for path in opened] == ["dispatch.cel.toml"]  # the missing bundle never opened
+        assert [file.name for file in loaded.read] == ["rules/dispatch.cel.toml"]
 
     def test_a_missing_list_is_refused(self, tmp_path: Path, host: CelHost) -> None:
         """A list that isn't there is refused with ``cel.bundle.missing``, never a ``FileNotFoundError``."""
-        source = RuleListSource(
-            Origin.provider, RuleListKind.dispatch, "absent.celpolicy", tmp_path, PROVIDER
-        )
+        source = RuleListSource(Origin.provider, RuleListKind.dispatch, "absent.cel.toml", tmp_path, PROVIDER)
 
         with pytest.raises(BundleRefused) as raised:
             load_bundle(host, source)
 
         [found] = raised.value.findings
-        assert (found.code, found.host_path) == ("cel.bundle.missing", "provider:absent.celpolicy")
-        assert found.message == "provider:absent.celpolicy: the list isn't there"
+        assert (found.code, found.host_path) == ("cel.bundle.missing", "provider:absent.cel.toml")
+        assert found.message == "provider:absent.cel.toml: the list isn't there"
         assert raised.value.read == ()
 
     def test_a_verified_bundle_is_evaluated_without_a_check(
@@ -744,7 +749,7 @@ def _payload_not_base64() -> dict[str, Any]:
 
 # --- the host's compile of a project's list (bhn-9143; FR-040, FR-041, FR-045 to FR-049) ------------------------
 
-PROJECT_BUNDLE = ".benchhand/rules/dispatch.celbundle.json"
+PROJECT_BUNDLE = "rules/dispatch.celbundle.json"
 MANIFEST = (
     REPO_ROOT / "packages/benchhand-contracts/src/benchhand_contracts/cel/rule_list.dispatch.profile.json"
 )
@@ -804,8 +809,8 @@ class Project:
     def __init__(self, root: Path, file: str = LIST) -> None:
         self.root = root
         self.source = RuleListSource(Origin.project, RuleListKind.dispatch, file, root)
-        (root / "design" / "rules" / file).parent.mkdir(parents=True)
-        shutil.copy(FIXTURES / LIST, root / "design" / "rules" / file)
+        (root / "rules" / file).parent.mkdir(parents=True)
+        shutil.copy(FIXTURES / LIST, root / "rules" / file)
         for name in (
             "design/product.yaml",
             "out/sealed/lamp.bin",
@@ -817,7 +822,7 @@ class Project:
 
     @property
     def list_path(self) -> Path:
-        return self.root / "design" / "rules" / self.source.file
+        return self.root / "rules" / self.source.file
 
     @property
     def bundle(self) -> Path:
@@ -833,7 +838,7 @@ class Project:
         return {
             str(path.relative_to(self.root)): path.read_bytes()
             for path in sorted(self.root.rglob("*"))
-            if path.is_file() and not (without_rules and ".benchhand/rules" in str(path))
+            if path.is_file() and not (without_rules and path.name.endswith(".celbundle.json"))
         }
 
 
@@ -922,73 +927,396 @@ class TestCompile:
         assert (compiler.calls, loaded.compiled) == ([], None)
 
     def test_project_bundle_destination(self, tmp_path: Path, host: CelHost, selected: Path) -> None:
-        project = Project(tmp_path / "project", "sub/dispatch.celpolicy")
+        project = Project(tmp_path / "project", "sub/dispatch.cel.toml")
         before = project.snapshot()
 
         loaded = load_bundle(host, project.source, compiler=CountingCompiler())
 
         assert loaded.compiled is not None
-        assert loaded.compiled.bundle == ".benchhand/rules/sub/dispatch.celbundle.json"
-        assert (project.root / ".benchhand/rules/sub/dispatch.celbundle.json").is_file()
+        assert loaded.compiled.bundle == "rules/sub/dispatch.celbundle.json"
+        assert (project.root / "rules/sub/dispatch.celbundle.json").is_file()
         after = project.snapshot(without_rules=True)
-        assert after == before  # design/, sealed and released output and the flow state, byte for byte
+        assert (
+            after == before
+        )  # the other project files, sealed and released output and the flow state, byte for byte
         written = set(project.snapshot()) - set(before)
-        assert written == {".benchhand/rules/sub/dispatch.celbundle.json"}
+        assert written == {"rules/sub/dispatch.celbundle.json"}
 
-    def test_compile_same_bytes(
+    def test_a_list_saved_during_its_compile_publishes_nothing(
         self, tmp_path: Path, project: Project, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         original = project.list_path.read_bytes()
         edit = f"open({str(project.list_path)!r}, 'ab').write(b'# edited during the compile\\n')"
         select(monkeypatch, fake_tool(tmp_path / "tool", edit, real=celcheck))
 
-        load_bundle(host, project.source, compiler=CountingCompiler())
+        found = only(refused_load(host, project))
 
+        assert (found.code, found.path) == ("write.conflict", f"rules/{LIST}")
         assert project.list_path.read_bytes() != original
-        published = json.loads(project.bundle.read_text(encoding="utf-8"))
-        assert published["rule_list"]["source_sha256"] == hashlib.sha256(original).hexdigest()
+        assert not project.bundle.exists()
 
-    def test_a_bundle_of_another_source_is_refused(
-        self, tmp_path: Path, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("undone", [False, True], ids=["saved", "saved-then-undone"])
+    def test_an_older_compile_never_replaces_a_newer_bundle(  # noqa: PLR0913 - the fixtures and the case
+        self,
+        tmp_path: Path,
+        project: Project,
+        host: CelHost,
+        celcheck: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        undone: bool,
     ) -> None:
-        bundle = json.dumps(_valid() | {"rule_list": _valid()["rule_list"] | {"source_sha256": "e" * 64}})
-        publish = f"open({str(project.bundle)!r}, 'w').write({bundle!r})"
-        select(monkeypatch, fake_tool(tmp_path / "tool", publish))
+        """Compile A has read the list when an editor saves a new one and compile B publishes its bundle; only
+        then does A's tool run. A must not replace B's bundle, nor report success. With the save undone, the list
+        holds A's bytes again, and the bundle B published still stops A."""
+        older = project.list_path.read_bytes()
+        newer = older + b"# saved by an editor\n"
+        undo = f"open({str(project.list_path)!r}, 'wb').write({older!r})" if undone else ""
+        compile_b = f"""
+            import subprocess
+            open({str(project.list_path)!r}, 'wb').write({newer!r})
+            b = sys.argv[1:]
+            b[b.index('--root') + 1] = {str(project.bundle.parent)!r}
+            b[b.index('--out') + 1] = {str(project.bundle)!r}
+            subprocess.run([{str(celcheck)!r}, *b], input={newer!r}, stdout=subprocess.DEVNULL, check=True)
+            {undo}
+        """
+        select(monkeypatch, fake_tool(tmp_path / "tool", compile_b, real=celcheck))
 
         found = only(refused_load(host, project))
 
-        assert (found.code, found.path) == ("cel.compile.failed", "design/rules/dispatch.celpolicy")
+        conflicted = PROJECT_BUNDLE if undone else f"rules/{LIST}"
+        assert (found.code, found.path) == ("write.conflict", conflicted)
+        published = json.loads(project.bundle.read_text(encoding="utf-8"))
+        assert published["rule_list"]["source_sha256"] == hashlib.sha256(newer).hexdigest()
+
+    def test_a_compile_paused_before_its_publish_never_replaces_the_bundle_of_a_later_one(
+        self, project: Project, host: CelHost, selected: Path
+    ) -> None:
+        """The review's case through the host on both sides: compile A stops at the seam between its tool's run
+        and its publish, an editor saves the list and compile B runs to its end, then A goes on."""
+        newer = project.list_path.read_bytes() + b"# saved by an editor\n"
+        b_ran: list[RuleListCompile | None] = []
+
+        def pause_a(point: str) -> None:
+            if point != celcompile.COMPILED_POINT or b_ran:
+                return
+            b_ran.append(None)
+            project.list_path.write_bytes(newer)
+            b_ran[0] = load_bundle(host, project.source, compiler=CountingCompiler()).compiled
+
+        with fault_hook(pause_a):
+            found = only(refused_load(host, project))
+
+        assert (found.code, found.path) == ("write.conflict", f"rules/{LIST}")
+        b = b_ran[0]
+        assert b is not None
+        assert hashlib.sha256(project.bundle.read_bytes()).hexdigest() == b.sha256
+        published = json.loads(project.bundle.read_text(encoding="utf-8"))
+        assert published["rule_list"]["source_sha256"] == hashlib.sha256(newer).hexdigest()
+
+    def test_an_opened_projects_compile_publishes_under_its_store_lock(
+        self, tmp_path: Path, host: CelHost, selected: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The publish is a one-path write, which runs under the store lock that an open's recovery takes: while
+        another step holds it, the compile is ``storage.busy`` and publishes nothing."""
+        folder = tmp_path / "lamp"
+        (folder / "rules").mkdir(parents=True)
+        shutil.copy(FIXTURES / LIST, folder / "rules" / LIST)
+        opened = open_project(folder, init=True)
+        assert isinstance(opened, Opened), opened
+        store = find_store(folder)
+        assert isinstance(store, Store)
+        source = RuleListSource(Origin.project, RuleListKind.dispatch, LIST, folder)
+        monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.2)
+
+        with hold_store_lock(store.common_dir, opened.project_id), pytest.raises(BundleRefused) as raised:
+            load_bundle(host, source, compiler=CountingCompiler())
+
+        assert [finding.code for finding in raised.value.findings] == ["storage.busy"]
+        assert not (folder / PROJECT_BUNDLE).exists()
+        loaded = load_bundle(host, source, compiler=CountingCompiler())
+        assert loaded.compiled is not None
+        assert (folder / PROJECT_BUNDLE).is_file()
+
+    @pytest.mark.parametrize("other", [True, False], ids=["other-source", "this-source"])
+    def test_a_bundle_of_another_source_is_refused(  # noqa: PLR0913 - the fixtures and the case
+        self,
+        tmp_path: Path,
+        project: Project,
+        host: CelHost,
+        monkeypatch: pytest.MonkeyPatch,
+        other: bool,
+    ) -> None:
+        """The tool publishes at ``--out`` a bundle that is valid but for its ``source_sha256``: refused, and
+        with the list's own hash the same bundle is installed, so the hash alone refuses it."""
+        valid = _valid()
+        recorded = "e" * 64 if other else valid["rule_list"]["source_sha256"]
+        bundle = json.dumps(valid | {"rule_list": valid["rule_list"] | {"source_sha256": recorded}})
+        publish = f"open(sys.argv[sys.argv.index('--out') + 1], 'w').write({bundle!r})"
+        select(monkeypatch, fake_tool(tmp_path / "tool", publish))
+
+        if other:
+            found = only(refused_load(host, project))
+            assert (found.code, found.path) == ("cel.compile.failed", "rules/dispatch.cel.toml")
+            assert not project.bundle.exists()
+        else:
+            loaded = load_bundle(host, project.source, compiler=CountingCompiler())
+            assert loaded.compiled is not None
+            assert project.bundle.read_text(encoding="utf-8") == bundle
 
     @pytest.mark.parametrize("old", [True, False])
     def test_compile_atomic_publish(
         self, tmp_path: Path, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch, old: bool
     ) -> None:
+        """The tool writes half a bundle at ``--out`` and stalls: it is killed, and the project's bundle is the one
+        it held before, or none."""
         if old:
             project.publish(_set(("profile_sha256",), "a" * 64))
         before = project.bundle.read_bytes() if old else None
-        partial = project.bundle.with_name(".dispatch.celbundle.json.partial.tmp")
-        stall = f"os.makedirs({str(partial.parent)!r}, exist_ok=True)\nopen({str(partial)!r}, 'w').write('{{\"profile')\ntime.sleep(60)"
+        stalled = tmp_path / "stalled"
+        stall = f"""
+            out = sys.argv[sys.argv.index('--out') + 1]
+            open(out, 'w').write('{{"profile')
+            open({str(stalled)!r}, 'w').write(out)
+            time.sleep(60)
+        """
         select(monkeypatch, fake_tool(tmp_path / "tool", stall))
-        bound_the_compile_after(monkeypatch, partial)
+        bound_the_compile_after(monkeypatch, stalled)
 
         found = only(refused_load(host, project))
 
         assert found.code == "cel.compile.timeout"
-        assert partial.exists()  # the tool was killed with its half-written file in place
+        assert not Path(stalled.read_text()).is_relative_to(
+            project.root
+        )  # the half bundle was the tool's own
         assert (project.bundle.read_bytes() if project.bundle.exists() else None) == before
 
     def test_compile_destination_outside_root(
         self, tmp_path: Path, project: Project, host: CelHost, selected: Path
     ) -> None:
         elsewhere = tmp_path / "elsewhere"
-        elsewhere.mkdir()
-        (project.root / ".benchhand" / "rules").symlink_to(elsewhere)
+        (project.root / "rules").rename(elsewhere)
+        (project.root / "rules").symlink_to(elsewhere)
         before = project.snapshot()
+        kept = sorted(path.name for path in elsewhere.iterdir())
 
         found = only(refused_load(host, project))
 
         assert found.code == "cel.path.outside_root"
-        assert (list(elsewhere.iterdir()), project.snapshot()) == ([], before)
+        assert (sorted(path.name for path in elsewhere.iterdir()), project.snapshot()) == (kept, before)
+
+
+def opened_project(tmp_path: Path) -> tuple[Path, RuleListSource, Opened, Store]:
+    """A project folder with the list under ``rules/``, opened with init, and its store."""
+    folder = tmp_path / "lamp"
+    (folder / "rules").mkdir(parents=True)
+    shutil.copy(FIXTURES / LIST, folder / "rules" / LIST)
+    opened = open_project(folder, init=True)
+    assert isinstance(opened, Opened), opened
+    store = find_store(folder)
+    assert isinstance(store, Store)
+    return folder, RuleListSource(Origin.project, RuleListKind.dispatch, LIST, folder), opened, store
+
+
+def killed_at(point: str, work: Callable[[], object]) -> None:
+    """Run ``work`` in a forked child that stops itself with SIGKILL at the fault point ``point``."""
+    pid = os.fork()
+    if pid == 0:
+
+        def kill(name: str) -> None:
+            if name == point:
+                os.kill(os.getpid(), signal.SIGKILL)
+
+        try:
+            with fault_hook(kill):
+                work()
+        finally:
+            os._exit(1)
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL, status
+
+
+def stale(document: dict[str, Any]) -> None:
+    document["profile_sha256"] = "a" * 64
+
+
+class TestProjectPublish:
+    """The one-path write that installs a project's bundle (ADR-0026; design-v8.7 section 5, One-path writes)."""
+
+    @pytest.mark.parametrize("held", [False, True], ids=["no-bundle", "stale-bundle"])
+    def test_a_list_saved_once_the_write_has_its_plan_publishes_nothing(
+        self, project: Project, host: CelHost, selected: Path, held: bool
+    ) -> None:
+        """The list is checked again inside the write, after its plan is synced and the path classified, before
+        anything moves: a save there is ``write.conflict``, and the bundle, the slots and ``tmp/`` are untouched."""
+        if held:
+            project.publish(stale)
+        before = project.bundle.read_bytes() if held else None
+        saved = project.list_path.read_bytes() + b"# saved by an editor\n"
+
+        def editor(point: str) -> None:
+            if point == "plan.synced":
+                project.list_path.write_bytes(saved)
+
+        with fault_hook(editor):
+            found = only(refused_load(host, project))
+
+        assert (found.code, found.path) == ("write.conflict", f"rules/{LIST}")
+        assert (project.bundle.read_bytes() if project.bundle.exists() else None) == before
+        assert not (project.root / ".benchhand" / "recovered").exists()
+        assert list((project.root / ".benchhand" / "tmp").iterdir()) == []
+
+    @pytest.mark.parametrize("system", [True, False], ids=["system-temp", "none-outside"])
+    def test_a_tmpdir_inside_the_project_is_never_where_the_tool_works(  # noqa: PLR0913 - the fixtures and the case
+        self,
+        tmp_path: Path,
+        project: Project,
+        host: CelHost,
+        celcheck: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        system: bool,
+    ) -> None:
+        """With ``TMPDIR`` inside the project the tool works in a system temporary folder outside it, and with
+        none there the compile is refused, naming ``TMPDIR``; either way nothing is written under ``TMPDIR``."""
+        inner = project.root / "tmp"
+        inner.mkdir()
+        outer = tmp_path / "system"
+        outer.mkdir()
+        worked = tmp_path / "worked"
+        select(
+            monkeypatch,
+            fake_tool(tmp_path / "tool", f"open({str(worked)!r}, 'w').write(os.getcwd())", real=celcheck),
+        )
+        monkeypatch.setenv("TMPDIR", str(inner))
+        monkeypatch.setattr(tempfile, "tempdir", None)
+        monkeypatch.setattr(celcompile, "SYSTEM_TEMP", (str(outer) if system else str(inner),))
+
+        if system:
+            loaded = load_bundle(host, project.source, compiler=CountingCompiler())
+            assert loaded.compiled is not None
+            assert Path(worked.read_text()).is_relative_to(outer)
+        else:
+            found = only(refused_load(host, project))
+            assert (found.code, found.action) == (
+                "cel.compile.failed",
+                "Set TMPDIR to a folder outside the project.",
+            )
+            assert not worked.exists()
+        assert list(inner.iterdir()) == []
+
+    def test_a_bundle_past_its_bound_is_refused_by_name_and_kept(
+        self, project: Project, host: CelHost, selected: Path
+    ) -> None:
+        oversized = b" " * (MAX_ARTIFACT_BYTES + 1)
+        project.bundle.write_bytes(oversized)
+
+        found = only(refused_load(host, project))
+
+        assert (found.code, found.path) == ("cel.limit.exceeded", PROJECT_BUNDLE)
+        assert project.bundle.read_bytes() == oversized
+
+    def test_bytes_an_editor_wrote_into_the_replaced_bundle_are_named_by_the_compile(
+        self, project: Project, host: CelHost, selected: Path
+    ) -> None:
+        """An editor that held the old bundle open writes into it once the new one is installed: the compile
+        succeeds, and its result names the slot that keeps those bytes as ``write.recovered``."""
+        project.publish(stale)
+        held = os.open(project.bundle, os.O_WRONLY | os.O_APPEND)
+
+        def editor(point: str) -> None:
+            if point == "installed":
+                os.write(held, b"\n")
+
+        try:
+            with fault_hook(editor):
+                loaded = load_bundle(host, project.source, compiler=CountingCompiler())
+        finally:
+            os.close(held)
+
+        assert loaded.compiled is not None
+        findings = loaded.compiled.findings or []
+        assert [(finding.code, finding.severity.value) for finding in findings] == [
+            ("write.recovered", "warning")
+        ]
+        [slot] = (project.root / ".benchhand" / "recovered").glob("*/*/dispatch.celbundle.json")
+        assert findings[0].path == slot.relative_to(project.root).as_posix()
+
+    def test_a_folder_an_open_records_after_the_first_look_publishes_under_its_store_lock(
+        self, tmp_path: Path, host: CelHost, selected: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An open records the folder between the compile's first look and its folder lock: the compile looks
+        again under that lock and takes the project's store lock too, so the write holds the lock another step
+        of the project would take."""
+        folder = tmp_path / "lamp"
+        (folder / "rules").mkdir(parents=True)
+        shutil.copy(FIXTURES / LIST, folder / "rules" / LIST)
+        source = RuleListSource(Origin.project, RuleListKind.dispatch, LIST, folder)
+        first_look = celcompile.inspect_project
+        opened: list[Opened] = []
+
+        def look(root: Path) -> Any:
+            seen = first_look(root)
+            if not opened:
+                recorded = open_project(folder, init=True)
+                assert isinstance(recorded, Opened), recorded
+                opened.append(recorded)
+            return seen
+
+        monkeypatch.setattr(celcompile, "inspect_project", look)
+        monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.2)
+        busy: list[bool] = []
+
+        def probe(point: str) -> None:
+            if point != "plan.synced" or not opened:  # the open's own write of benchhand.toml comes first
+                return
+            store = find_store(folder)
+            assert isinstance(store, Store)
+            try:
+                with hold_store_lock(store.common_dir, opened[0].project_id):
+                    busy.append(False)
+            except StorageBusyError:
+                busy.append(True)
+
+        with fault_hook(probe):
+            loaded = load_bundle(host, source, compiler=CountingCompiler())
+
+        assert loaded.compiled is not None
+        assert busy == [True]
+
+    def test_a_project_whose_write_is_pending_recovery_publishes_nothing(
+        self, tmp_path: Path, host: CelHost, selected: Path
+    ) -> None:
+        """An inspection that finds a recorded project it can't name, here a ``benchhand.toml`` a write left
+        displaced, refuses the publish with its finding rather than fall back to the folder lock."""
+        folder, source, _, _ = opened_project(tmp_path)
+        (folder / "benchhand.toml").unlink()
+
+        with pytest.raises(BundleRefused) as raised:
+            load_bundle(host, source, compiler=CountingCompiler())
+
+        assert [finding.code for finding in raised.value.findings] == ["project.pending_recovery"]
+        assert not (folder / PROJECT_BUNDLE).exists()
+
+    @pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
+    def test_a_compile_killed_after_displacing_the_bundle_has_it_back_on_the_next_open(
+        self, tmp_path: Path, host: CelHost, selected: Path
+    ) -> None:
+        """A kill after the old bundle moved into its slot and before the new one is installed leaves the path
+        empty; the next open of the project puts the old bundle back (recover on open)."""
+        folder, source, _, _ = opened_project(tmp_path)
+        bundle = folder / PROJECT_BUNDLE
+        document = _valid()
+        stale(document)
+        _write(bundle, document)
+        old = bundle.read_bytes()
+
+        killed_at("displaced", lambda: load_bundle(host, source, compiler=CountingCompiler()))
+        assert not bundle.exists()
+
+        reopened = open_project(folder)
+
+        assert isinstance(reopened, Opened), reopened
+        assert bundle.read_bytes() == old
 
 
 class TestCompileFailures:
@@ -1023,7 +1351,7 @@ class TestCompileFailures:
         }
         if failure == "list":
             select(monkeypatch, celcheck)
-            project.list_path.write_text("name: dispatch\nrule: [\n", encoding="utf-8")
+            project.list_path.write_text("name = 'dispatch'\nrule = [\n", encoding="utf-8")
         elif failure == "no_findings":
             select(monkeypatch, fake_tool(tools, "sys.exit(2)"))
         elif failure == "missing":
@@ -1038,7 +1366,7 @@ class TestCompileFailures:
         refused = refused_load(host, project)
 
         assert [f.code for f in refused.findings][0] == code
-        assert all(f.path == "design/rules/dispatch.celpolicy" for f in refused.findings)
+        assert all(f.path == "rules/dispatch.cel.toml" for f in refused.findings)
         assert refused.compiled is None
         assert program_spy == []  # the older bundle is never evaluated
         assert project.bundle.read_bytes() == before
@@ -1057,23 +1385,23 @@ class TestCompileFailures:
     def test_a_list_that_doesnt_compile_is_located(
         self, project: Project, host: CelHost, selected: Path
     ) -> None:
-        project.list_path.write_text("name: dispatch\nrule: [\n", encoding="utf-8")
+        project.list_path.write_text("name = 'dispatch'\nrule = [\n", encoding="utf-8")
 
         found = only(refused_load(host, project))
 
         assert (found.code, found.path, found.line) == (
             "cel.compile.failed",
-            "design/rules/dispatch.celpolicy",
+            "rules/dispatch.cel.toml",
             2,
         )
 
 
 # A dispatch list whose first condition reads a name the scope doesn't declare: line 4, column 18.
 UNDECLARED = (
-    "name: dispatch\nrule:\n  match:\n"
-    '    - condition: nothing_here == "weld"\n'
-    "      output: '\"weld-check\"'\n"
-    "    - output: '\"other\"'\n"
+    "name = 'dispatch'\n\n[[rule.match]]\n"
+    "condition = 'nothing_here == \"weld\"'\n"
+    "output = '\"weld-check\"'\n\n"
+    "[[rule.match]]\noutput = '\"other\"'\n"
 )
 RELAYED_MESSAGE = "the compile tool refused the list with cel.check.failed"
 
@@ -1093,8 +1421,8 @@ def _two_choices(condition: str, explanation: str) -> tuple[dict[str, Any], str]
         },
     }
     text = (
-        f"name: dispatch\nrule:\n  match:\n    - condition: '{condition}'\n      output: '\"p\"'\n"
-        f"      explanation: '{explanation}'\n    - output: '\"u\"'\n      explanation: '\"not process\"'\n"
+        f"name = 'dispatch'\n\n[[rule.match]]\ncondition = '{condition}'\noutput = '\"p\"'\n"
+        f"explanation = '{explanation}'\n\n[[rule.match]]\noutput = '\"u\"'\nexplanation = '\"not process\"'\n"
     )
     return document, text
 
@@ -1133,9 +1461,9 @@ class TestSchemaAcceptsWhatTheCompilerRefuses:
     @pytest.mark.parametrize(
         ("condition", "place"),
         [
-            pytest.param("obligation.id.size()", (4, 7), id="int"),
-            pytest.param("[obligation.family]", (4, 7), id="list"),
-            pytest.param("obligation.missing", (4, 29), id="missing-field"),
+            pytest.param("obligation.id.size()", (4, 1), id="int"),
+            pytest.param("[obligation.family]", (4, 1), id="list"),
+            pytest.param("obligation.missing", (4, 24), id="missing-field"),
         ],
     )
     def test_a_condition_that_cannot_give_a_bool(
@@ -1170,14 +1498,14 @@ class TestListRefusalLocations:
         ] == [
             (
                 "cel.compile.failed",
-                "package:dispatch.celpolicy",
+                "package:dispatch.cel.toml",
                 None,
                 None,
                 None,
                 SCOPE,
                 "the list doesn't compile",
             ),
-            ("cel.check.failed", "package:dispatch.celpolicy", None, 4, 18, SCOPE, RELAYED_MESSAGE),
+            ("cel.check.failed", "package:dispatch.cel.toml", None, 4, 14, SCOPE, RELAYED_MESSAGE),
         ]
 
     def test_a_project_list_is_named_by_path(self, project: Project, host: CelHost, selected: Path) -> None:
@@ -1190,7 +1518,7 @@ class TestListRefusalLocations:
         ] == [
             (
                 "cel.compile.failed",
-                "design/rules/dispatch.celpolicy",
+                "rules/dispatch.cel.toml",
                 None,
                 None,
                 None,
@@ -1199,10 +1527,10 @@ class TestListRefusalLocations:
             ),
             (
                 "cel.check.failed",
-                "design/rules/dispatch.celpolicy",
+                "rules/dispatch.cel.toml",
                 None,
                 4,
-                18,
+                14,
                 SCOPE,
                 RELAYED_MESSAGE,
             ),
@@ -1217,7 +1545,7 @@ class TestListRefusalLocations:
 
         assert (found.code, found.path, found.message) == (
             "cel.compile.failed",
-            "design/rules/dispatch.celpolicy",
+            "rules/dispatch.cel.toml",
             "the list doesn't compile",
         )
 
@@ -1338,12 +1666,12 @@ class TestCompileLaunch:
         load_bundle(host, project.source, compiler=CountingCompiler())
 
         launch = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
-        rules = str(project.root / ".benchhand" / "rules")
+        out = f"{launch['cwd']}/out"  # the tool publishes into its own folder, never the project's
         manifest = f"{launch['cwd']}/profile/{MANIFEST.name}"  # the copy of the profile the load read
         assert launch["argv"] == [
             str(tool), "compile", "--scope", manifest, "--kind", "dispatch",
-            "--root", rules, "--file", LIST, "--out", f"{rules}/dispatch.celbundle.json",
-            "--project-path", f"design/rules/{LIST}", "-",
+            "--root", out, "--file", LIST, "--out", f"{out}/dispatch.celbundle.json",
+            "--project-path", f"rules/{LIST}", "-",
         ]  # fmt: skip
         assert launch["stdin"] == (FIXTURES / LIST).read_text(encoding="utf-8")
         assert Path(launch["cwd"]).name.startswith("benchhand-celcheck-")
@@ -1567,7 +1895,7 @@ class TestCompileDiagnostics:
     ) -> None:
         secrets = ("SECRET-IN-SOURCE", "SECRET-IN-STDERR", "SECRET-IN-ENVIRONMENT")
         monkeypatch.setenv("SECRET_TOKEN", secrets[2])
-        project.list_path.write_text(f"name: {secrets[0]}\nrule: [\n", encoding="utf-8")
+        project.list_path.write_text(f"name = '{secrets[0]}'\nrule = [\n", encoding="utf-8")
         noisy = fake_tool(tmp_path / "noisy", f"sys.stderr.write({secrets[1]!r})\nsys.exit(2)")
         findings = []
         for tool in (celcheck, noisy):
@@ -1597,8 +1925,8 @@ class TestCompileDiagnostics:
         refused = refused_load(host, project)
 
         assert [(f.code, f.path, f.line, f.column) for f in refused.findings] == [
-            ("cel.compile.failed", "design/rules/dispatch.celpolicy", None, None),
-            ("cel.check.failed", "design/rules/dispatch.celpolicy", 4, 9),
+            ("cel.compile.failed", "rules/dispatch.cel.toml", None, None),
+            ("cel.check.failed", "rules/dispatch.cel.toml", 4, 9),
         ]
         assert "SECRET-IN-SOURCE" not in json.dumps([f.model_dump(mode="json") for f in refused.findings])
 
@@ -1672,8 +2000,8 @@ PROFILE_FILES = [
     ("package", f"{PACKAGED}/{DESCRIPTOR_FILE}"),
     ("package", f"{PACKAGED}/{DECLARATION_FILE}"),
 ]
-PROJECT_LIST = "design/rules/dispatch.celpolicy"
-PROJECT_BUNDLE_PATH = ".benchhand/rules/dispatch.celbundle.json"
+PROJECT_LIST = "rules/dispatch.cel.toml"
+PROJECT_BUNDLE_PATH = "rules/dispatch.celbundle.json"
 
 
 def dispatch_activation(
@@ -1790,15 +2118,15 @@ class TestEvaluate:
         ("choice", "message"),
         [
             (
-                "condition: size(obligation.id) / (size(obligation.id) - size(obligation.id)) == 1\n      output: '\"p\"'\n      explanation: '\"e\"'",
+                "condition = 'size(obligation.id) / (size(obligation.id) - size(obligation.id)) == 1'\noutput = '\"p\"'\nexplanation = '\"e\"'",
                 "the evaluation divided by zero",
             ),
             (
-                "condition: obligation.family == \"process\"\n      output: '\"p\"'\n      explanation: 'string(size(obligation.id) / (size(obligation.id) - size(obligation.id)))'",
+                "condition = 'obligation.family == \"process\"'\noutput = '\"p\"'\nexplanation = 'string(size(obligation.id) / (size(obligation.id) - size(obligation.id)))'",
                 "the evaluation divided by zero",
             ),
             (
-                "condition: obligation.family == \"process\"\n      output: 'string(size(obligation.id) / (size(obligation.id) - size(obligation.id)))'\n      explanation: '\"e\"'",
+                "condition = 'obligation.family == \"process\"'\noutput = 'string(size(obligation.id) / (size(obligation.id) - size(obligation.id)))'\nexplanation = '\"e\"'",
                 "the evaluation divided by zero",
             ),
         ],
@@ -1808,7 +2136,7 @@ class TestEvaluate:
         self, tmp_path: Path, host: CelHost, selected: Path, choice: str, message: str
     ) -> None:
         project = Project(tmp_path / "project")
-        text = f"name: dispatch\nrule:\n  match:\n    - {choice}\n    - output: '\"unknown\"'\n      explanation: '\"none\"'\n"
+        text = f"name = 'dispatch'\n\n[[rule.match]]\n{choice}\n\n[[rule.match]]\noutput = '\"unknown\"'\nexplanation = '\"none\"'\n"
         project.list_path.write_text(text, encoding="utf-8")
         report = load_rule_list(host, project.source, compiler=CountingCompiler())
         assert report.findings == ()
@@ -1826,7 +2154,10 @@ class TestEvaluate:
         self, tmp_path: Path, host: CelHost, selected: Path
     ) -> None:
         project = Project(tmp_path / "project")
-        text = 'name: dispatch\nrule:\n  match:\n    - condition: obligation.family == "process"\n      output: \'"p"\'\n    - output: \'"u"\'\n'
+        text = (
+            "name = 'dispatch'\n\n[[rule.match]]\ncondition = 'obligation.family == \"process\"'\noutput = '\"p\"'\n\n"
+            "[[rule.match]]\noutput = '\"u\"'\n"
+        )
         project.list_path.write_text(text, encoding="utf-8")
         report = load_rule_list(host, project.source, compiler=CountingCompiler())
         assert report.findings == ()
@@ -1871,7 +2202,7 @@ class TestEvaluate:
     def test_explanation_bounds(self, tmp_path: Path, host: CelHost, selected: Path) -> None:
         project = Project(tmp_path / "project")
         explanation = "'\"a\\nb\\u001b[2Jc\" + obligation.basis'"
-        text = f"name: dispatch\nrule:\n  match:\n    - output: '\"p\"'\n      explanation: {explanation}\n"
+        text = f"name = 'dispatch'\n\n[[rule.match]]\noutput = '\"p\"'\nexplanation = {explanation}\n"
         project.list_path.write_text(text, encoding="utf-8")
         loaded = load_rule_list(host, project.source, compiler=CountingCompiler()).lists[0]
 
@@ -1889,14 +2220,16 @@ class TestEvaluate:
         assert authored_text("x" * 1023 + "\n") == "x" * 1023  # nor does a two-character escape
 
 
-READS_BASIS = """name: dispatch
-rule:
-  match:
-    - condition: obligation.family == "process"
-      output: '"p"'
-      explanation: '"basis " + obligation.basis'
-    - output: '"unknown"'
-      explanation: '"no handler, basis " + obligation.basis'
+READS_BASIS = """name = 'dispatch'
+
+[[rule.match]]
+condition = 'obligation.family == "process"'
+output = '"p"'
+explanation = '"basis " + obligation.basis'
+
+[[rule.match]]
+output = '"unknown"'
+explanation = '"no handler, basis " + obligation.basis'
 """
 
 
@@ -2136,14 +2469,12 @@ class TestReport:
         """A list that isn't there refuses the load, and the report keeps every file read before it (FR-050)."""
         good = setup_for(tmp_path / "a", Origin.benchhand)
         good.publish()
-        absent = RuleListSource(
-            Origin.provider, RuleListKind.dispatch, "absent.celpolicy", tmp_path, PROVIDER
-        )
+        absent = RuleListSource(Origin.provider, RuleListKind.dispatch, "absent.cel.toml", tmp_path, PROVIDER)
 
         report = load_rule_lists(host, [good.source, absent])
 
         assert [(f.code, f.host_path) for f in report.findings] == [
-            ("cel.bundle.missing", "provider:absent.celpolicy")
+            ("cel.bundle.missing", "provider:absent.cel.toml")
         ]
         assert named(report) == [*PROFILE_FILES, ("package", LIST), ("package", BUNDLE)]
         assert [loaded.source for loaded in report.lists] == [good.source]
@@ -2168,7 +2499,9 @@ class TestReport:
         )
 
         assert report.findings == ()
-        assert project.snapshot(without_rules=True) == before  # design/, sealed, released and the flow state
+        assert (
+            project.snapshot(without_rules=True) == before
+        )  # the other project files, sealed, released and the flow state
         assert set(project.snapshot()) - set(before) == {PROJECT_BUNDLE_PATH}
         assert [(item.root, item.path) for item in report.written] == [(None, PROJECT_BUNDLE_PATH)]
 
@@ -2189,7 +2522,7 @@ class TestReport:
         findings += report.findings
         # ... and through one that fails and a bundle that is refused
         failing = Project(tmp_path / "failing")
-        failing.list_path.write_text(f"# {SECRET}-COMMENT\nname: dispatch\nrule: 1\n", encoding="utf-8")
+        failing.list_path.write_text(f"# {SECRET}-COMMENT\nname = 'dispatch'\nrule = 1\n", encoding="utf-8")
         select(
             monkeypatch,
             fake_tool(tmp_path / "tool2", f"sys.stderr.write({SECRET + '-STDERR'!r})\nsys.exit(1)"),
@@ -2224,69 +2557,3 @@ class TestReport:
 
 def _unexpected_read(*args: object, **kwargs: object) -> bytes:
     raise AssertionError("a file was read without the caller's opener")
-
-
-# --- spec 001's loader names a project's lists (bhn-mol-s83.3; FR-046) --------------------------------------------
-
-FLOW_NAMING_DISPATCH = b"rules:\n  dispatch: {file: dispatch.celpolicy, rules_version: 1}\n"
-
-
-class RecordingCompiler(CountingCompiler):
-    """``CountingCompiler`` that also keeps the source each compile was asked for."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.sources: list[RuleListSource] = []
-
-    def __call__(
-        self, source: RuleListSource, text: bytes, reason: CompileReason, profile: ScopeProfile
-    ) -> RuleListCompile:
-        self.sources.append(source)
-        return super().__call__(source, text, reason, profile)
-
-
-class TestLoaderProjectLists:
-    def test_loader_project_lists_pass_the_design_rules_list_with_origin_project(
-        self, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The loader, given only the project folder and flow.yaml's bytes, builds the source and hands it to
-        ``load_rule_lists``; the test builds none."""
-        seen: list[tuple[Origin, RuleListKind, str, Path, str]] = []
-
-        def spy(host: CelHost, sources: list[RuleListSource], **kwargs: Any) -> RuleLoadReport:
-            seen.extend((s.origin, s.kind, s.file, s.list_root, s.list_place.name) for s in sources)
-            return load_rule_lists(host, sources, **kwargs)
-
-        monkeypatch.setattr(project_lists, "load_rule_lists", spy)
-        project.publish()
-
-        lists = load_project_rule_lists(host, project.root, FLOW_NAMING_DISPATCH, compiler=CountingCompiler())
-
-        assert seen == [
-            (
-                Origin.project,
-                RuleListKind.dispatch,
-                "dispatch.celpolicy",
-                project.root / "design" / "rules",
-                "design/rules/dispatch.celpolicy",
-            )
-        ]
-        assert [kind.value for kind in lists] == ["dispatch"]
-        assert (
-            lists[next(iter(lists))].source == (project.root / "design/rules/dispatch.celpolicy").read_bytes()
-        )
-
-    def test_loader_project_lists_compile_once_into_benchhand_rules(
-        self, project: Project, host: CelHost, selected: Path
-    ) -> None:
-        compiler = RecordingCompiler()
-        before = project.snapshot()
-
-        load_project_rule_lists(host, project.root, FLOW_NAMING_DISPATCH, compiler=compiler)
-        load_project_rule_lists(host, project.root, FLOW_NAMING_DISPATCH, compiler=compiler)
-
-        assert compiler.calls == [CompileReason.missing]
-        assert [(s.origin, s.file, s.list_root) for s in compiler.sources] == [
-            (Origin.project, LIST, project.root / "design" / "rules")
-        ]
-        assert sorted(set(project.snapshot()) - set(before)) == [".benchhand/rules/dispatch.celbundle.json"]

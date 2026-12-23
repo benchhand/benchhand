@@ -6,20 +6,20 @@
 # type other than the kind's slot type, and a condition that isn't bool. kind is the list's kind, whose scope is
 # rule_list.<kind>. line and column are the 1-based position the finding names, in the list file.
 cases:
-  - {file: imports, kind: dispatch, code: cel.policy.excluded_feature, line: 6, column: 1}
-  - {file: variables, kind: dispatch, code: cel.policy.excluded_feature, line: 7, column: 3}
-  - {file: aggregate, kind: dispatch, code: cel.policy.excluded_feature, line: 7, column: 3}
-  - {file: nested-rule, kind: dispatch, code: cel.policy.excluded_feature, line: 9, column: 7}
+  - {file: imports, kind: dispatch, code: cel.policy.excluded_feature, line: 7, column: 3}
+  - {file: variables, kind: dispatch, code: cel.policy.excluded_feature, line: 9, column: 8}
+  - {file: aggregate, kind: dispatch, code: cel.policy.excluded_feature, line: 9, column: 8}
+  - {file: nested-rule, kind: dispatch, code: cel.policy.excluded_feature, line: 12, column: 13}
   - {file: policy-description, kind: dispatch, code: cel.policy.excluded_feature, line: 6, column: 1}
-  - {file: rule-id, kind: dispatch, code: cel.policy.excluded_feature, line: 7, column: 3}
-  - {file: rule-description, kind: dispatch, code: cel.policy.excluded_feature, line: 7, column: 3}
-  - {file: choice-unknown-field, kind: dispatch, code: cel.policy.excluded_feature, line: 10, column: 7}
-  - {file: final-conditional, kind: dispatch, code: cel.policy.excluded_feature, line: 10, column: 7}
-  - {file: missing-condition, kind: dispatch, code: cel.policy.excluded_feature, line: 8, column: 7}
-  - {file: missing-output, kind: dispatch, code: cel.policy.excluded_feature, line: 8, column: 7}
-  - {file: slot-checks-by-iteration, kind: checks_by_iteration, code: cel.policy.slot_type, line: 6, column: 1}
-  - {file: slot-rigor, kind: rigor, code: cel.policy.slot_type, line: 6, column: 1}
-  - {file: slot-dispatch, kind: dispatch, code: cel.policy.slot_type, line: 6, column: 1}
-  - {file: slot-dispatch-dyn, kind: dispatch, code: cel.policy.slot_type, line: 6, column: 1}
-  - {file: slot-fidelity, kind: fidelity, code: cel.policy.slot_type, line: 6, column: 1}
-  - {file: condition-type, kind: dispatch, code: cel.check.failed, line: 8, column: 7}
+  - {file: rule-id, kind: dispatch, code: cel.policy.excluded_feature, line: 8, column: 1}
+  - {file: rule-description, kind: dispatch, code: cel.policy.excluded_feature, line: 8, column: 1}
+  - {file: choice-unknown-field, kind: dispatch, code: cel.policy.excluded_feature, line: 12, column: 1}
+  - {file: final-conditional, kind: dispatch, code: cel.policy.excluded_feature, line: 14, column: 1}
+  - {file: missing-condition, kind: dispatch, code: cel.policy.excluded_feature, line: 9, column: 1}
+  - {file: missing-output, kind: dispatch, code: cel.policy.excluded_feature, line: 9, column: 1}
+  - {file: slot-checks-by-iteration, kind: checks_by_iteration, code: cel.policy.slot_type, line: 7, column: 1}
+  - {file: slot-rigor, kind: rigor, code: cel.policy.slot_type, line: 7, column: 1}
+  - {file: slot-dispatch, kind: dispatch, code: cel.policy.slot_type, line: 7, column: 1}
+  - {file: slot-dispatch-dyn, kind: dispatch, code: cel.policy.slot_type, line: 7, column: 1}
+  - {file: slot-fidelity, kind: fidelity, code: cel.policy.slot_type, line: 7, column: 1}
+  - {file: condition-type, kind: dispatch, code: cel.check.failed, line: 10, column: 1}
