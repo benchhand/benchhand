@@ -10,7 +10,8 @@ under the project's store lock, which its caller holds:
 
 1. Write ``plan.json`` (the ``store/one-path-plan`` contract) and the goal's bytes into a new
    ``.benchhand/tmp/write-<ulid>/``, and sync them.
-2. Classify by the bytes X at the path: X = goal succeeds at once, as a retry whose edit already landed does; X other
+2. Classify by the bytes X at the path: X = goal succeeds at once, as a retry whose edit already landed does, once
+   the path's folder is synced, since that edit's write may have failed before its own sync; X other
    than start is ``write.conflict``, and nothing moves; X = start, or nothing at the path, displaces the file into a
    slot (:mod:`~benchhand_core.project.slots`), checks it, and installs the goal by
    :func:`~benchhand_core.storage.atomic.rename_new_at`, the no-replace rename, which never replaces a name an
@@ -99,6 +100,7 @@ from benchhand_core.project.slots import (
     remove_unfilled,
     retained_goal,
     retained_goals,
+    sync_nearest,
 )
 from benchhand_core.project.ulid import is_ulid, new_ulid
 from benchhand_core.storage.atomic import kept_names, rename_new_at, sync_fd, sync_folder
@@ -269,6 +271,13 @@ def _apply(staged: _Staged, plan: OnePathPlan, write: OnePathWrite) -> tuple[One
     except PathOutsideError:
         return OnePathResult(False, (path_outside(plan.path),)), True
     if (settled := _classified(plan, write, seen)) is not None:
+        if settled.written:
+            # An earlier write may have put the goal there and failed before its folder sync: sync it before this
+            # write's plan goes and the reply says the edit landed.
+            try:
+                sync_nearest(staged.folder, plan.path)
+            except PathOutsideError:
+                return OnePathResult(False, (path_outside(plan.path),)), True
         return settled, True
     fault_point("classified")
     if write.recheck is not None and (changed := write.recheck()) is not None:

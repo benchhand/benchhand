@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts import Finding
+from benchhand_core.project import onepath
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.onepath import OnePathResult, OnePathWrite, conflict, sha256_of, write_one_path
 from benchhand_core.project.open import Opened, Refused, open_project
@@ -323,6 +324,53 @@ def test_a_retry_whose_goal_is_already_there_succeeds_and_moves_nothing(tmp_path
     assert (result.written, result.findings) == (True, ())
     assert (folder / SPEC).read_bytes() == GOAL
     assert _slots(folder) == slots
+
+
+def test_a_retry_that_finds_the_goal_an_earlier_write_installed_syncs_its_folder_before_the_plan_goes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write that creates ``decisions/DR-001-dimmer.md`` moves the goal into place, then the sync of
+    ``decisions/`` fails. The retry finds the goal there and installs nothing, yet syncs ``decisions/`` before it
+    removes its own plan and replies that the edit landed, so no power loss takes back the file it reports."""
+    folder = _project(tmp_path)
+    path = "decisions/DR-001-dimmer.md"
+    real_sync = atomic._sync
+
+    def target_fails(fd: int) -> None:
+        decisions = folder / "decisions"
+        if (folder / path).is_file() and os.path.samestat(os.fstat(fd), os.stat(decisions)):
+            raise OSError(errno.EIO, "injected")
+        real_sync(fd)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(atomic, "_sync", target_fails)
+        with pytest.raises(OSError) as caught:
+            _write(folder, start=None, path=path)
+    assert caught.value.errno == errno.EIO
+    assert (folder / path).read_bytes() == GOAL
+    left = _tmp_writes(folder)
+
+    events: list[object] = []
+    decisions = os.stat(folder / "decisions")
+
+    def recording(fd: int) -> None:
+        real_sync(fd)
+        events.append("decisions synced" if os.path.samestat(os.fstat(fd), decisions) else "other")
+
+    real_finish = onepath._finish
+
+    def finishing(tmp: Path) -> None:
+        events.append("plan removed")
+        real_finish(tmp)
+
+    monkeypatch.setattr(atomic, "_sync", recording)
+    monkeypatch.setattr(onepath, "_finish", finishing)
+    result = _write(folder, start=None, path=path)
+
+    assert (result.written, result.findings) == (True, ())
+    assert (folder / path).read_bytes() == GOAL
+    assert _tmp_writes(folder) == left  # the retry's own plan went; the failed write's waits for the open
+    assert "decisions synced" in events[: events.index("plan removed")]
 
 
 def test_a_write_that_creates_a_file_installs_it_and_one_an_editor_created_first_is_a_conflict(
