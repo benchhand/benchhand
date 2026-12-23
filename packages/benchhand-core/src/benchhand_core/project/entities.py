@@ -139,7 +139,7 @@ class _Loads:
 def derive_entities(capture: Mapping[str, bytes]) -> Entities | Unrepresentable:
     """The entities of the capture: each captured project-relative path with its bytes. A path the capture doesn't
     hold is absent, so its entities are none. A path that isn't a normalised relative one is a caller's error."""
-    project_files = {path: capture[path] for path in sorted(capture) if _is_project_file(path)}
+    project_files = {path: capture[path] for path in sorted(capture) if is_project_file(path)}
     aliases = _aliases(project_files)
     checked = {path: _preflight(path, data) for path, data in project_files.items()}
     refusals = [*aliases, *(finding for found, _ in checked.values() for finding in found)]
@@ -152,7 +152,7 @@ def derive_entities(capture: Mapping[str, bytes]) -> Entities | Unrepresentable:
         return _derive(root, list(project_files), settings or {})
 
 
-def _is_project_file(relative: str) -> bool:
+def is_project_file(relative: str) -> bool:
     """Whether a loader reads the project file ``relative``."""
     return relative == CONFIG_FILE or is_assembly_file(relative) or _loader(relative) is not None
 
@@ -497,4 +497,4 @@ def _line(root: Path, path: str, keys: KeyPath) -> int | None:
     return None if found is None else found.line + offset
 
 
-__all__ = ["KINDS", "Entities", "Entity", "Unrepresentable", "derive_entities"]
+__all__ = ["KINDS", "Entities", "Entity", "Unrepresentable", "derive_entities", "is_project_file"]
