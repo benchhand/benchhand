@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The finding codes of checks: the build's check results and planned outputs (design-v8.7 §2, M3.2)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+CODES: Mapping[str, str] = {
+    "check.duplicate": "a build has more than one result for one (check, subject) pair, where exactly one is expected",
+    "check.excluded": "an applicable check that its flow.toml list leaves out isn't assessed, so no pass, warn or not_applicable credits it and its result is unknown",
+    "check.not_applicable_undeclared": "a check reported not_applicable where the check registry declares no such exemption, so its result is unknown",
+    "check.not_built": "an applicable check, or one flow.toml lists, isn't built in this benchhand yet, so its result is unknown",
+    "check.not_run": "an expected check gave no result for a subject, so its result is unknown",
+    "enclosure.not_required": "a made part's resolved material needs no enclosure, so the check registry declares fdm.enclosure not applicable to it",
+    "hint.missing": "a part states none of the hints a process check judges, so the check has nothing to assess and its result is unknown",
+    "interference.fit_boundary": "an overlap of two parts reaches the face of a fit region within the rounding of the kernel's bounds, so it can't be told inside the region and the result is unknown",
+    "interference.fit_unlocalized": "two parts overlap and a fit interface that names them states no region, so the overlap can't be told from a collision and the result is unknown",
+    "interference.reply_inconsistent": "the kernel's interference reply for a pair gives an overlap total that isn't the sum of its components, or a component box that is inside out, so the pair can't be judged and the result is unknown",
+    "limit.missing": "no source gives a check the limit it judges a figure by, such as a machine field the machine omits, so its result is unknown",
+    "machine.missing": "the project has no machine for a made part's process, so the process checks that need one are unknown",
+    "material.missing": "a made part has no material sub-table for its process, so the process checks that need one are unknown",
+    "measurement.missing": "a check's measurement is missing or isn't a finite number, so the check's result is unknown",
+    "orientation.unexact": "a part's rotation isn't a whole number of quarter turns about a coordinate axis, so its extent is only an upper bound and a part that exceeds the build volume by it is unknown, or its rotation can't be applied at all",
+    "wall.indeterminate": "a part's wall thickness sampling is indeterminate, because a face went unsampled or fewer than 95 % of its rays hit an opposite face, so no wall limit is judged and the result is unknown until waived",
+    "wall.sampled": "a part's wall thickness is only sampled, which bounds nothing between samples, so a wall check that finds no thin sample is unknown and never a pass",
+    "output.missing": "a planned output of a build has no bytes in the build tree",
+    "output.unplanned": "a process plugin returned an output for a role it didn't plan for that part, so the build doesn't write it and outputs_present fails",
+    "process.unsupported": "a made part's process has no plugin, so its process checks are unknown",
+    "process.result_unexpected": "a process plugin returned a result for a pair that isn't one of its own expected pairs for the part it ran on, so the result is dropped and credits nothing",
+}

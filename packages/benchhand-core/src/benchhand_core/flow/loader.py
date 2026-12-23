@@ -61,7 +61,7 @@ from benchhand_core.record.formats import MAX_TEXT_BYTES
 
 CHECK_UNKNOWN_ID = "check.unknown_id"
 """A check-list entry that names no registry check (design-v8.7 section 2, C-01). The code belongs to the check
-registry's namespace, so `codes.py` registers it and the flow catalogue doesn't."""
+registry's namespace, so `codes/check_registry.py` registers it and the flow catalogue doesn't."""
 FLOW_SCHEMA = FLOW.schema_id
 """The one schema of flow.toml, `contracts/project/flow.tsp`."""
 CONDITION_SLOT = ScopeSlot.flow_condition

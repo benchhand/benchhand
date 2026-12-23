@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The finding codes of project, git: opening and creating a v8 project folder (design-v8.7 §§1, 3, 5 Open)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+CODES: Mapping[str, str] = {
+    "git.enclosing_repo": "the git repository that holds the project folder has its root above it, and this worktree hasn't adopted it yet; project.open with adopt_repository confirms it",
+    "git.sparse_checkout": "sparse checkout keeps some of the project folder's tracked paths out of the worktree, so nothing is opened",
+    "git.unsupported_repo": "the git repository that holds the project folder is bare, or one libgit2 can't open, such as one with reftable refs, so nothing is opened",
+    "project.changed": "benchhand.toml's project id changed while the open waited for the project's lock, so nothing more was written",
+    "project.folder_missing": "the project folder doesn't exist or isn't a folder",
+    "project.location_ambiguous": "benchhand.toml is missing or names no project id, and more than one of this worktree's location refs names the folder, so which project to recover is unknown, and nothing is written",
+    "project.location_invalid": "this worktree's location ref of the project names no location record, or the folder's path can't be recorded as one",
+    "project.moved": "this worktree's project lives in another folder, so the one opened is a copy, and nothing is written",
+    "project.not_found": "the folder holds no project: it has no benchhand.toml, or one with no [project] id; project.open with init creates one",
+    "project.not_opened": "the folder's project isn't opened in this worktree yet",
+    "project.old_layout": "the folder holds the prototype's layout, design/ or .benchhand/sealed/, which benchhand no longer opens, so nothing is written",
+    "project.pending_recovery": "benchhand.toml is missing while this worktree's location ref names the folder: init is refused, and an open goes on only once a recovered write put the file back",
+    "project.session_bound": "the session keeps its project, so another folder isn't opened in it",
+    "project.worktree_id_invalid": "the worktree's id file holds no worktree id",
+}
