@@ -221,7 +221,7 @@ def test_a_type_error_gives_its_place_and_the_other_list_still_compiles(
     assert envelope.status == EnvelopeStatus.error
     assert findings_of(envelope) == [
         ("cel.compile.failed", "provider:bad/dispatch.cel.toml", None, None),
-        ("cel.check.failed", "provider:bad/dispatch.cel.toml", 8, 7),
+        ("cel.check.failed", "provider:bad/dispatch.cel.toml", 10, 1),
     ]
     assert [b["file"] for b in bundles_of(envelope)] == ["dispatch.cel.toml"]
     assert written(provider) == {"dispatch.celbundle.json"}
@@ -293,7 +293,7 @@ def test_root_escapes_are_refused_before_the_walk(tmp_path: Path, selected: Path
 
 
 @pytest.mark.parametrize("root", ["design", ".", ".benchhand", "out"])
-def test_a_project_folder_outside_design_rules_is_refused(
+def test_a_project_folder_outside_rules_is_refused(
     tmp_path: Path, selected: Path, walked: list[str], root: str
 ) -> None:
     project = project_with(tmp_path / "project", "dispatch.cel.toml", "sub/dispatch.cel.toml")
@@ -303,7 +303,7 @@ def test_a_project_folder_outside_design_rules_is_refused(
 
     assert refused_root(envelope) == (EnvelopeStatus.error, ["rules.compile.root_invalid"])
     assert walked == []
-    assert tree(project) == before  # design/ above all, byte for byte
+    assert tree(project) == before  # the whole project, byte for byte
 
 
 def test_a_list_named_for_no_kind_is_a_finding_and_no_entry(tmp_path: Path, selected: Path) -> None:
@@ -338,6 +338,11 @@ def tree(root: Path, *, under: str = "") -> dict[str, bytes]:
     }
 
 
+def bundles(root: Path) -> dict[str, bytes]:
+    """Each bundle of the project's ``rules/``, which sit beside their lists."""
+    return {name: data for name, data in tree(root, under="rules").items() if name.endswith(".celbundle.json")}
+
+
 def test_project_list_matches_host_compile(tmp_path: Path, selected: Path) -> None:
     names = ("dispatch.cel.toml", "sub/dispatch.cel.toml")
     ran = project_with(tmp_path / "ran", *names)
@@ -360,16 +365,16 @@ def test_project_list_matches_host_compile(tmp_path: Path, selected: Path) -> No
     for file in names:
         source = RuleListSource(Origin.project, RuleListKind.dispatch, file, loaded)
         load_bundle(host, source, compiler=celcompile.compile_rule_list)
-    assert tree(ran, under="rules") == tree(loaded, under="rules")
-    assert set(tree(ran, under="rules")) == {
+    assert bundles(ran) == bundles(loaded)
+    assert set(bundles(ran)) == {
         "rules/dispatch.celbundle.json",
         "rules/sub/dispatch.celbundle.json",
     }
-    after = {name: data for name, data in tree(ran).items() if not name.startswith("rules/")}
-    assert after == before  # design/, the sealed output and the flow state, byte for byte
+    after = {name: data for name, data in tree(ran).items() if not name.endswith(".celbundle.json")}
+    assert after == before  # the lists, the sealed output and the flow state, byte for byte
 
 
-def test_a_root_below_design_rules_compiles_its_lists_at_their_path_from_design_rules(
+def test_a_root_below_rules_compiles_its_lists_at_their_path_from_rules(
     tmp_path: Path, selected: Path
 ) -> None:
     project = project_with(tmp_path / "project", "dispatch.cel.toml", "sub/dispatch.cel.toml")
@@ -379,7 +384,7 @@ def test_a_root_below_design_rules_compiles_its_lists_at_their_path_from_design_
     assert [(b["file"], b["reason"]) for b in bundles_of(envelope)] == [
         ("sub/dispatch.cel.toml", "requested")
     ]
-    assert set(tree(project, under="rules")) == {"rules/sub/dispatch.celbundle.json"}
+    assert set(bundles(project)) == {"rules/sub/dispatch.celbundle.json"}
 
 
 # --- the tool: found first, trusted, of record (FR-044, FR-045) -----------------------------------------------
@@ -517,22 +522,6 @@ def test_bundle_write_stays_in_the_root(tmp_path: Path, selected: Path) -> None:
         ("cel.path.outside_root", "provider:dispatch.cel.toml", None, None),
     ]
     assert bundles_of(envelope) == []
-
-
-def test_a_project_bundle_folder_that_leaves_the_project_is_refused(tmp_path: Path, selected: Path) -> None:
-    project = project_with(tmp_path / "project", "dispatch.cel.toml")
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (project / ".benchhand").mkdir(exist_ok=True)
-    (project / ".benchhand" / "rules").symlink_to(outside)
-
-    envelope, _report = compile_root("rules", project_context(project))
-
-    assert (envelope.status, [f.code for f in envelope.findings]) == (
-        EnvelopeStatus.error,
-        ["cel.path.outside_root"],
-    )
-    assert list(outside.iterdir()) == []
 
 
 def test_directory_link_not_followed(tmp_path: Path, selected: Path) -> None:

@@ -489,7 +489,6 @@ def _project_source(work: Path, file: str) -> RuleListSource:
         Origin.project, RuleListKind.dispatch, "dispatch.cel.toml", work / f"project-{file}"
     )
     source.list_root.mkdir(parents=True)
-    source.bundle_root.mkdir(parents=True)
     shutil.copy(STALE / "dispatch.cel.toml", source.list_root)
     shutil.copy(STALE / f"{file}.celbundle.json", source.bundle_root / "dispatch.celbundle.json")
     return source

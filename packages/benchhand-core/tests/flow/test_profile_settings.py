@@ -17,9 +17,6 @@ from typing import Any
 
 import pytest
 import yaml
-from benchhand_contracts.models.cel.bundle_schema import RuleListKind
-from benchhand_core.cel import CelHost
-from benchhand_core.cel.bundle import LoadedBundle
 from benchhand_core.flow.activation import (
     GateInputs,
     bindings,
@@ -36,9 +33,6 @@ from benchhand_core.record.model import as_json, cites_approval
 from benchhand_core.record.profile.questions import applicable
 from benchhand_core.record.profile.recorder import Recording, record_profile
 from benchhand_core.record.store import read_record
-from cel.test_shipped_rule_lists import _run
-from cel.test_shipped_rule_lists import host as host  # noqa: F401 - the fixture
-from cel.test_shipped_rule_lists import lists as lists  # noqa: F401 - the fixture
 
 from .conftest import SyntaxOnlyCel
 from .test_transition import _policy, _record
@@ -62,12 +56,6 @@ def _settings(root: Path) -> list[Any]:
         record_facts(_record(root), NoLateFacts(), profile_findings(root), frozen=False)
     )
     return data["flow"]["profile"]
-
-
-def _rigor(host: CelHost, lists: dict[RuleListKind, LoadedBundle], root: Path, rigor: str) -> object:
-    """The shipped rigor list's messages on the record facts of `root` under `rigor`."""
-    record = bindings(record_facts(_record(root), NoLateFacts(), profile_findings(root), frozen=False))
-    return _run(host, lists, RuleListKind.rigor, {"policy": {"rigor": rigor}, "record": record}).value
 
 
 def _profile(root: Path, **answers: Any) -> None:
@@ -120,32 +108,27 @@ def _open_codes(root: Path) -> list[str]:
 
 
 def test_an_approving_citation_that_binds_no_profile_lists_no_setting(
-    lamp_arm: Path, host: CelHost, lists: dict[RuleListKind, LoadedBundle]
+    lamp_arm: Path,
 ) -> None:
     """The lamp-arm profile answers FEA off and a light critique. DR-010 records it, DR-004 approves the hardware's
     sourcing and tolerances, and DR-004 carries no subject. Both are accepted, so each citation approves by its status
     alone, but only a decision with the subject `product.flow.profile` gives a setting credit (fail closed), so a
-    rule that tests for an off setting, the rigor list's included, finds none."""
+    rule that tests for an off setting finds none."""
     _cite(lamp_arm, "DR-004")
     assert cites_approval("DR-004", _record(lamp_arm).decisions)
     _bind(lamp_arm, "DR-010")
 
     assert _settings(lamp_arm) == []
-    assert _rigor(host, lists, lamp_arm, "regulated") == ()
-    assert _rigor(host, lists, lamp_arm, "standard") == ()
 
 
 def test_a_citation_of_a_decision_that_names_the_profile_lists_the_off_answers_as_settings(
-    lamp_arm: Path, host: CelHost, lists: dict[RuleListKind, LoadedBundle]
+    lamp_arm: Path,
 ) -> None:
-    """The lamp-arm profile answers FEA off (`fea.enabled`) and a light critique, so two settings turn a check off,
-    and the shipped rigor list reads them under regulated rigor only."""
+    """The lamp-arm profile answers FEA off (`fea.enabled`) and a light critique, so two settings turn a check off."""
     _bind(lamp_arm, "DR-010")
     assert cites_approval("DR-010", _record(lamp_arm).decisions)
 
     assert _settings(lamp_arm) == [{"turns_check_off": True}, {"turns_check_off": True}]
-    assert _rigor(host, lists, lamp_arm, "regulated") != ()
-    assert _rigor(host, lists, lamp_arm, "standard") == ()
 
 
 def test_a_bound_decision_that_does_not_approve_lists_no_setting(lamp_arm: Path) -> None:
@@ -160,14 +143,11 @@ def test_a_bound_decision_that_does_not_approve_lists_no_setting(lamp_arm: Path)
     assert _settings(lamp_arm) == []
 
 
-def test_a_profile_that_leaves_every_check_on_has_no_setting_that_turns_one_off(
-    lamp_arm: Path, host: CelHost, lists: dict[RuleListKind, LoadedBundle]
-) -> None:
+def test_a_profile_that_leaves_every_check_on_has_no_setting_that_turns_one_off(lamp_arm: Path) -> None:
     _profile(lamp_arm, fea={"enabled": True, "mode": "accurate"}, critique="full")
     _bind(lamp_arm, "DR-010", ALL_ON_DIGEST)
 
     assert _settings(lamp_arm) == []
-    assert _rigor(host, lists, lamp_arm, "regulated") == ()
 
 
 def test_a_recorded_profile_lists_its_off_answer_under_the_decision_that_approved_it(lamp_arm: Path) -> None:

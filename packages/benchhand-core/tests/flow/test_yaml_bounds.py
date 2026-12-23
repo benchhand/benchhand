@@ -75,13 +75,7 @@ def test_an_oversized_version_directive_is_left_to_the_parse_after() -> None:
 
 
 def test_the_shipped_yaml_files_are_within_the_bounds() -> None:
-    names = [
-        "flow.yaml",
-        "hybrid.yaml",
-        "hybrid-2.yaml",
-        *sorted(p.name for p in SHIPPED.glob("*.celpolicy")),
-    ]
-    assert len(names) == 7
+    names = ["flow.yaml", "hybrid.yaml", "hybrid-2.yaml"]
     for name in names:
         assert file_bound(name, (SHIPPED / name).read_bytes()) is None, name
 

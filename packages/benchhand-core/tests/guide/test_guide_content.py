@@ -691,7 +691,11 @@ def test_every_role_the_flow_names_has_a_fragment(
 OPEN_PROJECT = SHIPPED / "guides" / "open-project.md"
 CATALOGUE = REPOSITORY / "docs" / "architecture" / "capabilities.yaml"
 TOOL_NOTES = SHIPPED / "guides" / "tools.md"
-CHECKS_BY_ITERATION = SHIPPED / "checks-by-iteration.celpolicy"
+# The list retired from the package data in M2.14 (design-v8.7 section 5). The guide cases that read it keep the
+# frozen copy until M5.7e deletes the gate machinery's lists with their guides' checks.
+CHECKS_BY_ITERATION = (
+    Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "flow" / "legacy-lists" / "checks-by-iteration.celpolicy"
+)
 # What a rule's output holds besides check ids: a stage or a role compared with a literal, and a stage list.
 NOT_CHECK_IDS = (
     re.compile(r'\.entries\["[^"]*"\]'),

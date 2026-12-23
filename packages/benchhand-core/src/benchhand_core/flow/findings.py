@@ -67,8 +67,6 @@ ALIAS_NOT_ALLOWED = "flow.load.alias_not_allowed"
 # flow/merge.py
 FIDELITY_OUT_OF_RANGE = "flow.merge.fidelity_out_of_range"
 MERGE_FIDELITY_NONE = "flow.merge.fidelity_none"
-DISPATCH_NO_HANDLER = "flow.merge.dispatch_no_handler"
-DISPATCH_UNKNOWN = "flow.merge.dispatch_unknown"
 OUTPUT_TYPE = "flow.merge.output_type"
 NO_VALUE = "flow.merge.no_value"
 
@@ -181,8 +179,6 @@ SUMMARIES: Mapping[str, str] = {
     ALIAS_NOT_ALLOWED: "the file uses an alias to a collection, so it isn't parsed",
     FIDELITY_OUT_OF_RANGE: "a fidelity list gave a value that isn't a fidelity",
     MERGE_FIDELITY_NONE: "a fidelity list gave the reserved no-match value where a fidelity is needed",
-    DISPATCH_NO_HANDLER: "a dispatch list gave a handler id that no handler has",
-    DISPATCH_UNKNOWN: "a dispatch list names no handler for the obligation",
     OUTPUT_TYPE: "a rule list gave a value that isn't its kind's type",
     NO_VALUE: "a rule list or a gate requirement gave no usable value",
     SECTION_NOT_AVAILABLE: "a section of the migration preview isn't available yet",
