@@ -293,7 +293,9 @@ func (b *builder) value(node *unstable.Node) *yaml.Node {
 
 // text is a TOML string as a YAML string, with the shape it was written in.
 func (b *builder) text(node *unstable.Node, line, column int) *yaml.Node {
-	scalar := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: string(node.Data), Line: line, Column: column}
+	// A carriage return before a line break of a multi-line string isn't part of the text the policy compiler reads.
+	value := strings.ReplaceAll(string(node.Data), "\r\n", "\n")
+	scalar := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value, Line: line, Column: column}
 	raw := b.source[node.Raw.Offset:]
 	shape := scalarShape{delimiter: 1}
 	if bytes.HasPrefix(raw, []byte(`"""`)) || bytes.HasPrefix(raw, []byte("'''")) {
