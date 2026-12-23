@@ -1,0 +1,37 @@
+...@../../classes
+direction: right
+
+"aggregate__store_result": {
+  class: aggregate
+  label: "result"
+  "store_result": {
+    class: document
+    label: "result  «document»"
+    shape: sql_table
+    "format": "const benchhand.result/1" { constraint: "req" }
+    "op_id": "string" { constraint: "req" }
+    "kind": "enum restore|decision|flow" { constraint: "req" }
+    "plan_id": "string" { constraint: "req" }
+    "at": "ResultTimestamp" { constraint: "req" }
+    "reply": "PlanReply" { constraint: "req" }
+  }
+  "store_result__PlanReply": {
+    class: owned
+    label: "PlanReply  «type»"
+    shape: sql_table
+    "direction": "enum resume|abort" { constraint: "req" }
+    "to": "string" { constraint: "req" }
+    "recovered": "RecoveredSlot[]" { constraint: "req" }
+    "recovered_omitted": "integer" { constraint: "req" }
+  }
+  "store_result__RecoveredSlot": {
+    class: owned
+    label: "RecoveredSlot  «type»"
+    shape: sql_table
+    "path": "ResultFilePath" { constraint: "req" }
+    "slot": "ResultFilePath" { constraint: "req" }
+  }
+}
+
+"aggregate__store_result"."store_result__PlanReply"."recovered" -> "aggregate__store_result"."store_result__RecoveredSlot": "recovered [0..*]" { class: composition }
+"aggregate__store_result"."store_result"."reply" -> "aggregate__store_result"."store_result__PlanReply": "reply [1]" { class: composition }

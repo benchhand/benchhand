@@ -49,19 +49,25 @@ from pathlib import Path
 root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
 name = plan["crash"]
 
-def crashing(real, at=1):
+def crashing(real, at=1, published=lambda found: True):
     def crashed(*args, **kwargs):
         found = real(*args, **kwargs)
         shown = os.path.basename(str(args[at]))
-        if shown.startswith(name) if name.endswith("-") else shown == name:
+        if published(found) and (shown.startswith(name) if name.endswith("-") else shown == name):
             os._exit(17)
         return found
     return crashed
 
 os.rename, os.replace, os.link = crashing(os.rename), crashing(os.replace), crashing(os.link)
+
+from benchhand_core.storage import atomic
+
+atomic.rename_new = crashing(atomic.rename_new, published=lambda found: found is True)
 """
-"""The head of a writer script that is killed by `os._exit` right after its first `os.rename`, `os.replace` or
-`os.link` onto the name `plan["crash"]` (a name ending in `-` is a prefix). It sets `root` and `plan` from its
+"""The head of a writer script that is killed by `os._exit` right after its first `os.rename`, `os.replace`,
+`os.link` or `atomic.rename_new` (`write_new`'s publication) onto the name `plan["crash"]` (a name ending in `-` is
+a prefix). `atomic.rename_new` kills only once it published, returning True; where it returns False, nothing moved,
+and the hard link `write_new` falls back to is the publication the `os.link` hook kills after. It sets `root` and `plan` from its
 arguments; `crashing(real, at=0)` hooks another call, one that names its file in its first argument."""
 
 _CRASHER = (

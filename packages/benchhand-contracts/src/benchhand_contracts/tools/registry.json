@@ -1076,6 +1076,62 @@
     },
     {
       "descriptor": {
+        "name": "recovered.clear",
+        "title": "Clear recovered files",
+        "description": "Deletes the slots of one write plan, or with all every plan's, with their slot and check records and the goal names a link install of the plan kept, which its reply lists like the slots, under the project lock. A goal folder that holds anything but its one kept file is skipped with recovered.goal_skipped and left. Refused while a write plan is interrupted in this worktree, and while a one-path write that a kill interrupted still needs the slots it would delete. Deletes nothing else.",
+        "access": "admin",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": true,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/store/recovered.schema.json#/$defs/RecoveredClearInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/store/recovered.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "recovered.clear.input.schema.json",
+      "output_schema": "recovered.clear.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "recovered.list",
+        "title": "List the recovered files",
+        "description": "Reports every slot under the project's .benchhand/recovered/, from the slot records, so it works after the write plan and its intent are gone: each slot's path, direction, start, start_held_by, size, record time, whether its bytes equal the start, and whether it is the only copy of its bytes; and each goal name a link install kept, with its path, size and whether it is installed or only staged. A goal folder that holds anything but its one kept file is skipped with recovered.goal_skipped. Writes nothing.",
+        "access": "admin",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/store/recovered.schema.json#/$defs/RecoveredListInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/store/recovered.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "recovered.list.input.schema.json",
+      "output_schema": "recovered.list.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "result.retrieve",
         "title": "Fetch the rest of a cut result",
         "description": "Returns the next part of a result that was cut short, in the result's order, for the handle that the result carried. The handle is valid until the server session ends.",

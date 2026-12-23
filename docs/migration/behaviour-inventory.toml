@@ -1526,6 +1526,12 @@ disposition = "retire"
 reason = "the seal service is replaced by the named save (M2.8); its kill cases are WB10 to WB12; split from storage/test_seal.py (bhn-xdd73)"
 
 [[module]]
+path = "packages/benchhand-core/tests/storage/test_rename_new.py"
+disposition = "keep"
+bead = "M2.2a"
+reason = "atomic.py is kept (§13); the no-replace rename that write_new, a one-path write's install and a slot's put-back publish by, moved from project/ by M2.2a"
+
+[[module]]
 path = "packages/benchhand-core/tests/storage/test_setup.py"
 disposition = "retire"
 reason = "setup of the main line and managed ignore files is replaced by project init (M1.6) and §1; INV-10: the refusal of a source file a user rule ignores is replaced by M2.3 and M2.9 tests that capture and stage it"
