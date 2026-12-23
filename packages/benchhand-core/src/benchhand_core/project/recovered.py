@@ -9,7 +9,10 @@ Benchhand never deletes a slot it moved a user's file to, so cleanup is the user
 slot records, so it works after the plan, its intent and its ``tmp/`` are gone: each slot with its path, direction,
 start, ``start_held_by``, size and record time, whether its bytes equal the start, and whether it is the only copy
 of them. A slot is the only copy when its bytes differ from start or no commit holds start; equality alone doesn't
-prove that a draft or version holds those bytes. :func:`clear_slots` deletes one plan's slots with their records, or
+prove that a draft or version holds those bytes. The commit ``start_held_by`` names is looked up each time: it holds
+start only while it is still in the repository with start's blob at the slot's path, since a draft can be pruned
+after its slot was made (design-v8.7 §9). The listing takes no lock, so a slot that ``clear`` deletes while it runs
+is listed without its file, or left out once its record is gone. :func:`clear_slots` deletes one plan's slots with their records, or
 every plan's, under the project lock, and is refused while a plan is interrupted in this worktree, whose replay
 reads them."""
 
@@ -18,11 +21,14 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import stat
+from pathlib import PurePosixPath
 
 import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.recovered_schema import RecoveredSlots, SlotReport
+from benchhand_contracts.models.store.slot_schema import SlotRecord
 
 from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import PlanSite, SlotEntry, plan_folder, read_slots
@@ -35,10 +41,35 @@ CLEAR_TARGET = "recovered.target_missing"
 _NONE = "none"
 
 
+def _measure(entry: SlotEntry) -> tuple[int, str] | None:
+    """The slot file's size and blob id, or None when it holds no regular file, or the file went meanwhile."""
+    try:
+        info = os.lstat(entry.file)
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        return info.st_size, str(pygit2.hashfile(str(entry.file)))
+    except FileNotFoundError:
+        return None
+
+
+def _held(site: PlanSite, record: SlotRecord) -> bool:
+    """Whether the commit the record names as ``start_held_by`` is in the repository with start at its path."""
+    if record.start_held_by == _NONE:
+        return False
+    commit = site.store.repo.get(record.start_held_by)
+    if not isinstance(commit, pygit2.Commit):
+        return False
+    path = (PurePosixPath(site.project_path) / record.path).as_posix()
+    try:
+        return str(commit.tree[path].id) == record.start
+    except KeyError:
+        return False
+
+
 def _report(site: PlanSite, entry: SlotEntry) -> SlotReport:
     record = entry.record
-    present = os.path.isfile(entry.file) and not os.path.islink(entry.file)
-    equals = str(pygit2.hashfile(str(entry.file))) == record.start if present else None
+    measured = _measure(entry)
+    equals = None if measured is None else measured[1] == record.start
     return SlotReport.model_validate(
         {
             "plan_id": entry.plan_id,
@@ -50,9 +81,9 @@ def _report(site: PlanSite, entry: SlotEntry) -> SlotReport:
             "start": record.start,
             "start_held_by": record.start_held_by,
             "at": record.at,
-            "size": entry.file.stat().st_size if present else None,
+            "size": None if measured is None else measured[0],
             "equals_start": equals,
-            "only_copy": present and (not equals or record.start_held_by == _NONE),
+            "only_copy": measured is not None and (not equals or not _held(site, record)),
         }
     )
 

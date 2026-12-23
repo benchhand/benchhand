@@ -11,6 +11,7 @@ direction: right
     "format": "const benchhand.result/1" { constraint: "req" }
     "op_id": "string" { constraint: "req" }
     "kind": "enum restore|decision|flow" { constraint: "req" }
+    "plan_id": "string" { constraint: "req" }
     "at": "ResultTimestamp" { constraint: "req" }
     "reply": "PlanReply" { constraint: "req" }
   }
@@ -21,6 +22,7 @@ direction: right
     "direction": "enum resume|abort" { constraint: "req" }
     "to": "string" { constraint: "req" }
     "recovered": "RecoveredSlot[]" { constraint: "req" }
+    "recovered_omitted": "integer" { constraint: "req" }
   }
   "store_result__RecoveredSlot": {
     class: owned

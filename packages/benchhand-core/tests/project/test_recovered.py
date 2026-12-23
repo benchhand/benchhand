@@ -8,6 +8,7 @@ a write plan's records (design-v8.7 §§3, 5 Write plans, Completion; bead bhn-g
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import pygit2
@@ -16,11 +17,12 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.store.intent_schema import PlanKind
 from benchhand_contracts.models.store.recovered_schema import RecoveredSlots
 from benchhand_core.project.open import Refused, open_project
+from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
 from benchhand_core.project.plan import ABORT, RESUME, Plan, PlanStep, Replayed, begin_plan, replay
 from benchhand_core.project.recovered import clear_slots, list_slots
 from benchhand_core.project.refs import create_ref
 from benchhand_core.project.store import new_ulid
-from git_support import plain_git, snapshot
+from git_support import git, plain_git, snapshot
 
 from .plan_support import EA, EB, MODE, TA, TB, A, B, TwoPaths, blob, killed_at, site_at, two_paths
 
@@ -61,6 +63,50 @@ def test_recovered_list_names_each_slot_with_its_path_direction_start_and_holder
     ]
     assert [report.only_copy for report in listed.slots] == [False, False]
     assert listed.total_bytes == len(EA) + len(EB)
+
+
+def test_a_slot_whose_holding_commit_was_pruned_is_listed_as_the_only_copy(tmp_path: Path) -> None:
+    fixture = two_paths(tmp_path)
+    _finished(fixture)
+    assert [report.only_copy for report in _listed(fixture.folder).slots] == [False, False]
+    git(fixture.folder, "reflog", "expire", "--expire=now", "--all")
+    git(fixture.folder, "gc", "-q", "--prune=now")
+    assert site_at(fixture.folder).store.repo.get(fixture.d) is None
+
+    listed = _listed(fixture.folder)
+
+    assert [(report.start_held_by, report.equals_start, report.only_copy) for report in listed.slots] == [
+        (str(fixture.d), True, True),
+        (str(fixture.d), True, True),
+    ]
+
+
+def test_recovered_list_while_clear_deletes_the_slots_it_named_gives_the_slots_that_are_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = two_paths(tmp_path)
+    plan_id = _finished(fixture)
+    pauses = tmp_path / "pauses"
+    pauses.mkdir()
+    monkeypatch.setenv(PAUSE_DIR, str(pauses))
+    monkeypatch.setenv(PAUSE_AT, "slots.listed")
+    site = site_at(fixture.folder)
+    outcome: list[object] = []
+    lister = threading.Thread(target=lambda: outcome.append(list_slots(site)))
+    lister.start()
+    ready = signal_file(pauses, "slots.listed", "ready")
+    lister.join(timeout=0)
+    while not ready.exists():
+        assert lister.is_alive(), outcome
+        lister.join(timeout=0.01)
+    monkeypatch.delenv(PAUSE_AT)  # the clear below runs unpaused
+
+    cleared = clear_slots(site_at(fixture.folder), plan_id)
+    signal_file(pauses, "slots.listed", "go").write_bytes(b"")
+    lister.join()
+
+    assert isinstance(cleared, RecoveredSlots) and len(cleared.slots) == 2
+    assert outcome == [RecoveredSlots(slots=[], total_bytes=0)]
 
 
 def test_recovered_clear_of_one_plan_removes_only_that_plan_s_slots_and_their_records(tmp_path: Path) -> None:

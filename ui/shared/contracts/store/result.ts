@@ -11,22 +11,24 @@ export type ResultTimestamp = string;
 export type ResultFilePath = string;
 
 /**
- * Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision retitle or a flow loop back. at is when the result was written, in UTC to the second. The object is closed
+ * Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision retitle or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own. at is when the result was written, in UTC to the second. The object is closed
  */
 export interface ResultRecord {
   format: "benchhand.result/1";
   op_id: string;
   kind: "restore" | "decision" | "flow";
+  plan_id: string;
   at: ResultTimestamp;
   reply: PlanReply;
 }
 /**
- * The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), and recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement
+ * The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot
  */
 export interface PlanReply {
   direction: "resume" | "abort";
   to: string;
   recovered: RecoveredSlot[];
+  recovered_omitted: number;
 }
 /**
  * A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder

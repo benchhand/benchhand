@@ -41,7 +41,7 @@ class RecoveredSlot(ContractModel):
 
 class PlanReply(ContractModel):
     """
-    The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), and recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement
+    The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot
     """
 
     model_config = ConfigDict(
@@ -51,11 +51,12 @@ class PlanReply(ContractModel):
     direction: Direction
     to: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
     recovered: list[RecoveredSlot]
+    recovered_omitted: Annotated[int, Field(ge=0, le=2147483647)]
 
 
 class ResultRecord(ContractModel):
     """
-    Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision retitle or a flow loop back. at is when the result was written, in UTC to the second. The object is closed
+    Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision retitle or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own. at is when the result was written, in UTC to the second. The object is closed
     """
 
     model_config = ConfigDict(
@@ -66,6 +67,7 @@ class ResultRecord(ContractModel):
     format: Literal["benchhand.result/1"]
     op_id: Annotated[str, Field(pattern="^[0-9A-HJKMNP-TV-Z]{26}$")]
     kind: Kind
+    plan_id: Annotated[str, Field(pattern="^[0-9A-HJKMNP-TV-Z]{26}$")]
     at: Annotated[
         str,
         Field(

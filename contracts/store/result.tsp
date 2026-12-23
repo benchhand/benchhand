@@ -14,7 +14,7 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.dev/contracts/store/result/")
 namespace Store.Result;
 
-/** Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision retitle or a flow loop back. at is when the result was written, in UTC to the second. The object is closed */
+/** Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision retitle or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own. at is when the result was written, in UTC to the second. The object is closed */
 @summary("ResultRecord")
 @id("https://benchhand.dev/contracts/store/result.schema.json")
 @extension("x-version", "0.1.0")
@@ -26,11 +26,15 @@ model ResultRecord {
   op_id: string;
 
   kind: "restore" | "decision" | "flow";
+
+  @pattern("^[0-9A-HJKMNP-TV-Z]{26}$")
+  plan_id: string;
+
   at: ResultTimestamp;
   reply: PlanReply;
 }
 
-/** The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), and recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement */
+/** The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot */
 model PlanReply {
   direction: "resume" | "abort";
 
@@ -38,6 +42,9 @@ model PlanReply {
   to: string;
 
   recovered: RecoveredSlot[];
+
+  @minValue(0)
+  recovered_omitted: int32;
 }
 
 /** A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder */
@@ -59,6 +66,7 @@ scalar ResultTimestamp extends string;
   format: "benchhand.result/1",
   op_id: "01JH0000000000000000000001",
   kind: "restore",
+  plan_id: "01JH0000000000000000000002",
   at: "2026-12-22T10:00:00Z",
-  reply: #{ direction: "resume", to: "2222222222222222222222222222222222222222", recovered: #[] },
+  reply: #{ direction: "resume", to: "2222222222222222222222222222222222222222", recovered: #[], recovered_omitted: 0 },
 });

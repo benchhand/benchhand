@@ -212,6 +212,8 @@ _OWN: Mapping[str, str] = {
     "write.cross_device": "a path is on another filesystem than .benchhand/, so it can't be moved aside, and nothing moved",
     "write.interrupted": "a write plan was interrupted in this worktree; it is finished with --resume or --abort, and nothing else writes until then",
     "write.not_interrupted": "no write plan is interrupted in this worktree, so there is nothing to replay",
+    "write.path_outside": "a folder above a plan's path is a link or not a folder, so the path could lead out of the project, and nothing moved there",
+    "write.plan_too_large": "a write plan's intent would be larger than benchhand reads back, so it wasn't started, and nothing moved",
     "write.recovered": "a slot holds bytes an editor wrote through a file it had open before benchhand moved it, and it is kept",
     "write.result_recorded": "the interrupted plan already stored its reply, so it is only finished with --resume, and --abort changes nothing",
     # codes of other families

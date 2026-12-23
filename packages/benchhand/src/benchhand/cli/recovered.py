@@ -46,13 +46,15 @@ def _call(
 
 
 def _show_slots(envelope: Envelope) -> str:
-    """One line for each slot: its file, the path it came from, its direction and whether it is the only copy."""
+    """One line for each slot: its file, the path it came from, its direction, its recorded start and the commit that
+    holds it, and whether it is the only copy."""
     payload: Any = envelope.payload
     lines: list[str] = []
     for slot in payload["slots"]:
         copy = "only copy" if slot["only_copy"] else "a commit holds it"
         lines.append(
-            f"{slot['slot']}: {slot['path']}, {slot['direction']}, {slot['size']} bytes, {slot['at']}, {copy}\n"
+            f"{slot['slot']}: {slot['path']}, {slot['direction']}, start {slot['start']}, held by "
+            f"{slot['start_held_by']}, {slot['size']} bytes, {slot['at']}, {copy}\n"
         )
     lines.append(f"{len(payload['slots'])} slots, {payload['total_bytes']} bytes\n")
     return "".join(lines)

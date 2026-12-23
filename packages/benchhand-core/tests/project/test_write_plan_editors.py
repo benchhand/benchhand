@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Editors racing a two-path write plan, at the exact steps the plan pauses at, and the boundary tests WB1 to WB6,
-WB2a and WB4a of design-v8.7 §14's appendix (bead bhn-gp6tx.2) [FI-1, FI-2].
+WB2a, WB4a and the branch-switch half of WB6a of design-v8.7 §14's appendix (bead bhn-gp6tx.2) [FI-1, FI-2, FI-4].
+A path in conflict stops the run, so no later path is written and a replay that meets the conflict moves nothing.
 
 *Editor save* writes a temporary file and renames it over the path. *In-place* writes through a descriptor opened on
 the file before the operation. *Kill* stops the plan's process with ``SIGKILL`` at the boundary; a copy of the
@@ -20,7 +21,7 @@ from benchhand_contracts.models.store.recovered_schema import RecoveredSlots, Sl
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
 from benchhand_core.project.recovered import list_slots
-from git_support import plain_git, snapshot
+from git_support import git, plain_git, snapshot
 
 from .plan_support import (
     EA,
@@ -98,7 +99,7 @@ def test_an_editor_save_between_classification_and_rename_is_put_back_and_report
     (slot,) = [entry for entry in slots(fixture.folder) if entry.record.path == A]
     assert path.read_bytes() == E1 and _same_file(path, slot.file)
     assert slot.check is not None and slot.check.put_back.value == "linked"
-    assert (files(fixture.folder)[B], intent_exists(fixture.folder)) == (TB, True)
+    assert (files(fixture.folder)[B], intent_exists(fixture.folder)) == (EB, True)
 
 
 def test_a_second_save_before_the_put_back_leaves_both_edits_and_a_further_replay_moves_neither(
@@ -134,7 +135,7 @@ def test_wb1_killed_after_the_intent_with_an_editor_save_on_a_resume_gives_the_c
     resumed = replay(site_at(fixture.folder), RESUME)
 
     assert codes(resumed) == _CONFLICT_A
-    assert files(fixture.folder) == {A: E1, B: TB}
+    assert files(fixture.folder) == {A: E1, B: EB}
     assert intent_exists(fixture.folder) and head(fixture.folder) == str(fixture.d)
     _row_checks(fixture.folder)
 
@@ -191,8 +192,9 @@ def test_wb4_a_second_editor_save_after_the_put_back_keeps_both_and_a_replay_mov
     resumed, aborted = copy(fixture.folder, "resume"), copy(fixture.folder, "abort")
 
     for folder, direction in ((resumed, RESUME), (aborted, ABORT)):
-        assert codes(replay(site_at(folder), direction))[0] == _CONFLICT_A[0]
-        assert ((folder / A).read_bytes(), _a_slots(folder), intent_exists(folder)) == (E2, [E1], True)
+        assert codes(replay(site_at(folder), direction)) == _CONFLICT_A
+        assert (files(folder), _a_slots(folder), intent_exists(folder)) == ({A: E2, B: EB}, [E1], True)
+        assert [path for path, _ in slot_bytes(folder)] == [A]
         _row_checks(folder)
 
 
@@ -254,7 +256,7 @@ def test_wb2a_a_kill_between_the_rename_and_the_hash_is_settled_first_with_the_u
 
     assert codes(resume) == codes(abort) == _CONFLICT_A
     assert third["codes"] == [list(code) for code in _CONFLICT_A]
-    assert files(resumed) == files(uninterrupted) == {A: edited, B: TB}
+    assert files(resumed) == files(uninterrupted) == files(aborted) == {A: edited, B: EB}
     for folder in (resumed, aborted, uninterrupted):
         (slot,) = [entry for entry in slots(folder) if entry.record.path == A]
         assert slot.file.read_bytes() == edited and _same_file(folder / A, slot.file)
@@ -296,6 +298,29 @@ def test_wb4a_a_second_save_after_the_put_back_link_leaves_the_first_edit_in_a_n
     resumed, aborted = copy(fixture.folder, "resume"), copy(fixture.folder, "abort")
 
     for folder, direction in ((resumed, RESUME), (aborted, ABORT)):
-        assert codes(replay(site_at(folder), direction))[0] == _CONFLICT_A[0]
-        assert ((folder / A).read_bytes(), _a_slots(folder)) == (E2, [E1 + b"# appended\n"])
+        assert codes(replay(site_at(folder), direction)) == _CONFLICT_A
+        assert (files(folder), _a_slots(folder)) == ({A: E2, B: EB}, [E1 + b"# appended\n"])
+        assert [path for path, _ in slot_bytes(folder)] == [A]
         _row_checks(folder)
+
+
+@pytest.mark.parametrize("point", ["result.created", "head.moved"])
+def test_wb6a_after_the_result_a_branch_switch_makes_resume_refuse_and_abort_is_refused_and_nothing_changes(
+    tmp_path: Path, point: str
+) -> None:
+    fixture = two_paths(tmp_path)
+    killed_at(fixture, point)
+    git(fixture.folder, "switch", "-q", "-c", "other")
+    before = snapshot(fixture.folder)
+
+    resume = replay(site_at(fixture.folder), RESUME)
+    abort = replay(site_at(fixture.folder), ABORT)
+
+    assert codes(resume) == [("write.checkout_changed", None)]
+    assert codes(abort) == [("write.result_recorded", None)]
+    assert snapshot(fixture.folder) == before
+    git(fixture.folder, "switch", "-q", "main")
+    finished = replay(site_at(fixture.folder), RESUME)
+    assert isinstance(finished, Replayed) and finished.finished
+    assert (files(fixture.folder), head(fixture.folder)) == ({A: TA, B: TB}, str(fixture.t))
+    _row_checks(fixture.folder)

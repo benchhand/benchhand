@@ -22,12 +22,23 @@ Everything runs under the project's store lock. Each path, in plan order:
    ``write.conflict``. A deletion installs nothing.
 5. Remove a folder only when it is empty and absent from the goal's tree.
 
+Every step works only below the project folder: each folder above a path is checked with ``lstat`` just before
+the step touches it, the put-back of a replay included, and one that is a link, or not a folder, is
+``write.path_outside``, and nothing moves there. This guards against a checkout or a folder change that left a link
+on the way, not against a process that swaps one in between the check and the step (ADR-0026). The first path that
+stops, with ``write.conflict``, ``write.path_outside`` or ``write.cross_device``, stops the run: no later path is
+written, and the intent stays.
+
 **Completion**, once no path conflicts: every slot is hashed again and stays; one whose bytes differ from its start
 is named as ``write.recovered``. Then the result ``<P>/results/<wt>/<op_id>`` is created, ``<W>/head`` is moved by
 matching update to the goal commit (``to`` on resume; abort leaves it at ``from``), and the intent is deleted. Once
 the result exists a replay only resumes: ``abort`` is ``write.result_recorded``, and ``resume`` finishes the
-stored reply [C-18]. ``resume`` refuses with ``write.checkout_changed`` when git's ``HEAD`` names another ref than
-the intent recorded, or is detached at another commit; ``abort`` always runs [FI-4].
+stored reply [C-18]. A stored reply that another plan wrote is ``store.record_invalid``, and nothing moves.
+``resume`` refuses with ``write.checkout_changed`` when git's ``HEAD`` names another ref than the intent recorded,
+or is detached at another commit, whether or not the result exists; ``abort`` always runs [FI-4].
+
+:func:`begin_plan` with an ``op_id`` whose result exists returns that stored reply and touches nothing, before it
+reads ``<W>/head`` or creates an intent (design-v8.7 §5 Restore, step 1).
 
 Each step boundary calls :func:`~benchhand_core.project.pause.pause` with its name, such as ``displaced(a)``, for
 the kill and race tests."""
@@ -38,6 +49,7 @@ import contextlib
 import errno
 import hashlib
 import os
+import stat
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -58,6 +70,8 @@ from benchhand_contracts.models.store.slot_schema import SlotRecord
 
 from benchhand_core.project.pause import pause
 from benchhand_core.project.plan_records import (
+    PLAN_TOO_LARGE,
+    RECORD_INVALID,
     RECOVERED_FOLDER,
     PlanSite,
     SlotEntry,
@@ -65,6 +79,7 @@ from benchhand_core.project.plan_records import (
     read_intent,
     read_result,
     read_slots,
+    result_ref,
     utc_now,
     write_check,
     write_intent,
@@ -73,7 +88,7 @@ from benchhand_core.project.plan_records import (
 )
 from benchhand_core.project.refs import delete_ref, update_ref
 from benchhand_core.project.ulid import new_ulid
-from benchhand_core.storage.atomic import make_dirs, sync_folder, write_new
+from benchhand_core.storage.atomic import sync_folder, write_new
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
 __all__ = [
@@ -83,6 +98,8 @@ __all__ = [
     "CROSS_DEVICE",
     "INTERRUPTED",
     "NOT_INTERRUPTED",
+    "PATH_OUTSIDE",
+    "PLAN_TOO_LARGE",
     "Plan",
     "RECOVERED",
     "RESULT_RECORDED",
@@ -103,6 +120,7 @@ RESULT_RECORDED = "write.result_recorded"
 CHECKOUT_CHANGED = "write.checkout_changed"
 CROSS_DEVICE = "write.cross_device"
 NOT_INTERRUPTED = "write.not_interrupted"
+PATH_OUTSIDE = "write.path_outside"
 
 _RESULT_KIND = {
     PlanKind.restore: Kind.restore,
@@ -111,7 +129,16 @@ _RESULT_KIND = {
 }
 _OTHER = "other"  # what is at a path that isn't a regular file: never a plan's start or goal
 _ABSENT = "absent"
-_STOPS = frozenset({CONFLICT, CROSS_DEVICE})
+_STOPS = frozenset({CONFLICT, CROSS_DEVICE, PATH_OUTSIDE})
+_NOT_A_NAME = frozenset({"", ".", ".."})
+
+
+class _OutsideError(Exception):
+    """A folder above the plan path ``path`` is a link or not a folder, so a step there could leave the project."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(path)
+        self.path = path
 
 
 @dataclass(frozen=True)
@@ -176,35 +203,44 @@ class Plan:
 
 
 def begin_plan(site: PlanSite, plan: Plan) -> Replayed | Finding:
-    """Create ``<W>/intent`` for ``plan``, then run it to its goal. ``<W>/head`` must name the plan's start. While
-    another intent exists the call is ``write.interrupted``, and nothing is written."""
+    """Create ``<W>/intent`` for ``plan``, then run it to its goal. ``<W>/head`` must name the plan's start. An
+    ``op_id`` whose result exists returns that stored reply and touches nothing. While another intent exists the
+    call is ``write.interrupted``, and nothing is written."""
     try:
         with _locked(site):
             pause("plan.begin")
+            stored = read_result(site, plan.op_id)
+            if stored is not None:
+                return stored if isinstance(stored, Finding) else _reply(stored)
             found = read_intent(site)
             if found is not None:
                 return found if isinstance(found, Finding) else _interrupted(found[1])
             head = site.store.repo.references.get(site.state.ref("head"))
             if head is None or head.target != plan.start:
                 raise ValueError("a write plan starts from the commit <W>/head names")
-            intent = IntentRecord.model_validate(
-                {
-                    "format": "benchhand.intent/1",
-                    "kind": plan.kind.value,
-                    "op_id": plan.op_id,
-                    "plan_id": new_ulid(),
-                    "project_path": site.project_path,
-                    "from": str(plan.start),
-                    "to": str(plan.goal),
-                    "git_head": _git_head(site.store.repo).model_dump(mode="json"),
-                    "plan": [_plan_path(step) for step in plan.steps],
-                }
-            )
-            write_intent(site, intent)
+            written = write_intent(site, _new_intent(site, plan))
+            if isinstance(written, Finding):
+                return written
             pause("intent.created")
             return _replay(site, RESUME)
     except StorageBusyError as busy:
         return busy.finding()
+
+
+def _new_intent(site: PlanSite, plan: Plan) -> IntentRecord:
+    return IntentRecord.model_validate(
+        {
+            "format": "benchhand.intent/1",
+            "kind": plan.kind.value,
+            "op_id": plan.op_id,
+            "plan_id": new_ulid(),
+            "project_path": site.project_path,
+            "from": str(plan.start),
+            "to": str(plan.goal),
+            "git_head": _git_head(site.store.repo).model_dump(mode="json"),
+            "plan": [_plan_path(step) for step in plan.steps],
+        }
+    )
 
 
 def _plan_path(step: PlanStep) -> dict[str, object]:
@@ -259,20 +295,40 @@ def _replay(site: PlanSite, direction: str) -> Replayed | Finding:
     stored = read_result(site, intent.op_id)
     if isinstance(stored, Finding):
         return stored
-    if stored is not None:
-        return _refuse_abort(intent) if direction == ABORT else _finish(site, commit, intent, stored)
+    if stored is not None and stored.plan_id != intent.plan_id:
+        return _not_this_plan(site, intent)
+    if stored is not None and direction == ABORT:
+        return _refuse_abort(intent)
     if direction == RESUME and (changed := _checkout_changed(site, intent)) is not None:
         return changed
+    if stored is not None:
+        return _finish(site, commit, intent, stored)
+    return _run(site, commit, intent, direction)
+
+
+def _run(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, direction: str) -> Replayed | Finding:
+    """Every path in plan order, stopping at the first one that stops, then completion."""
     entries = read_slots(site, intent.plan_id)
     if isinstance(entries, Finding):
         return entries
     findings: list[Finding] = []
     for entry in intent.plan:
         unchecked = [slot for slot in entries if slot.record.path == entry.path and slot.check is None]
-        findings.extend(_run_path(site, intent, entry, _sides(intent, entry, direction), unchecked))
-    if any(finding.code in _STOPS for finding in findings):
-        return Replayed(direction, False, tuple(findings))
+        found = _run_path(site, intent, entry, _sides(intent, entry, direction), unchecked)
+        findings.extend(found)
+        if any(finding.code in _STOPS for finding in found):
+            return Replayed(direction, False, tuple(findings))
     return _complete(site, commit, intent, direction)
+
+
+def _not_this_plan(site: PlanSite, intent: IntentRecord) -> Finding:
+    """``store.record_invalid`` for a stored result of the intent's ``op_id`` that another plan wrote."""
+    name = result_ref(site, intent.op_id)
+    message = (
+        f"{name} is the reply of another plan than the interrupted {intent.kind.value} (plan {intent.plan_id}), "
+        "so nothing was changed; it is benchhand's own record"
+    )
+    return Finding(code=RECORD_INVALID, severity=Severity.error, subject=name, message=message)
 
 
 def _refuse_abort(intent: IntentRecord) -> Finding:
@@ -298,11 +354,23 @@ def _run_path(
     site: PlanSite, intent: IntentRecord, entry: PlanPath, sides: _Sides, unchecked: list[SlotEntry]
 ) -> list[Finding]:
     """Steps 0 to 5 for one path; the findings it gives, empty when the path reached its goal."""
+    try:
+        return _steps(site, intent, entry, sides, unchecked)
+    except _OutsideError as outside:
+        message = (
+            f"a folder above {outside.path} is a link or not a folder, so the plan could write outside the project "
+            "there, and nothing moved; make it a real folder again, then replay with --resume or --abort"
+        )
+        return [_finding(PATH_OUTSIDE, message, path=outside.path)]
+
+
+def _steps(
+    site: PlanSite, intent: IntentRecord, entry: PlanPath, sides: _Sides, unchecked: list[SlotEntry]
+) -> list[Finding]:
     settled = [found for slot in unchecked if (found := _settle(site, slot)) is not None]
     if settled:
         return settled
-    path = site.folder / entry.path
-    current = _current(path)
+    current = _current(_path(site, entry.path))
     pause(f"classified({entry.path})")
     if current == sides.goal:
         return []
@@ -322,8 +390,43 @@ def _run_path(
     return _install(site, entry.path, sides)
 
 
-def _current(path: Path) -> str:
+def _path(site: PlanSite, path: str, *, create: bool = False) -> Path | None:
+    """The plan path ``path`` below the project folder, after an ``lstat`` of each folder above it; ``_OutsideError``
+    when one is a link or not a folder. None when one is missing; with ``create`` each missing one is made."""
+    folder = site.folder
+    parts = PurePosixPath(path).parts
+    for part in parts[:-1]:
+        if part in _NOT_A_NAME:
+            raise _OutsideError(path)
+        folder = folder / part
+        try:
+            mode = os.lstat(folder).st_mode
+        except FileNotFoundError:
+            if not create:
+                return None
+            _make_folder(folder)
+            mode = os.lstat(folder).st_mode
+        if not stat.S_ISDIR(mode):
+            raise _OutsideError(path)
+    if not parts or parts[-1] in _NOT_A_NAME:
+        raise _OutsideError(path)
+    return folder / parts[-1]
+
+
+def _make_folder(folder: Path) -> None:
+    """``mkdir`` of one folder, synced into the folder above; a name that appeared meanwhile is left to the
+    ``lstat`` that follows."""
+    try:
+        folder.mkdir()
+    except FileExistsError:
+        return
+    sync_folder(folder.parent)
+
+
+def _current(path: Path | None) -> str:
     """The blob id of the regular file at ``path``, ``absent`` with nothing there, or ``other``."""
+    if path is None:
+        return _ABSENT
     try:
         if not os.path.isfile(path) or os.path.islink(path):
             return _OTHER if os.path.lexists(path) else _ABSENT
@@ -383,7 +486,10 @@ def _displace(
     write_slot_record(folder, attempt, record)
     slot = SlotEntry(intent.plan_id, attempt, record, None, folder)
     slot.slot_folder.mkdir()
-    path = site.folder / entry.path
+    path = _path(site, entry.path)
+    if path is None:
+        _drop(slot)
+        return None
     try:
         os.rename(path, slot.file)
     except FileNotFoundError:
@@ -407,8 +513,9 @@ def _check(site: PlanSite, slot: SlotEntry) -> Finding | None:
     data = slot.file.read_bytes()
     equals = str(pygit2.hash(data)) == slot.record.start
     put_back = "none"
-    path = site.folder / slot.record.path
     if not equals:
+        path = _path(site, slot.record.path, create=True)
+        assert path is not None  # each missing folder was made
         try:
             os.link(slot.file, path)
             put_back = "linked"
@@ -433,10 +540,10 @@ def _check(site: PlanSite, slot: SlotEntry) -> Finding | None:
 
 def _install(site: PlanSite, path: str, sides: _Sides) -> list[Finding]:
     """Step 4: the goal's bytes, created only, at the plan's mode."""
-    target = site.folder / path
     blob = site.store.repo[pygit2.Oid(hex=sides.goal)]
     assert isinstance(blob, pygit2.Blob)  # a plan's side is a blob id
-    make_dirs(target.parent)
+    target = _path(site, path, create=True)
+    assert target is not None  # each missing folder was made
     try:
         write_new(target, blob.data, mode=sides.goal_mode)
     except FileExistsError:
@@ -447,6 +554,8 @@ def _install(site: PlanSite, path: str, sides: _Sides) -> list[Finding]:
 
 def _prune(site: PlanSite, intent: IntentRecord, path: str, sides: _Sides) -> None:
     """Step 5: after a deletion, remove each folder above the path that is empty and absent from the goal tree."""
+    if _path(site, path) is None:
+        return
     goal = intent.to if sides.held_by == intent.from_ else intent.from_
     commit = site.store.repo[pygit2.Oid(hex=goal)]
     assert isinstance(commit, pygit2.Commit)
@@ -489,8 +598,9 @@ def _complete(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, directio
         format="benchhand.result/1",
         op_id=intent.op_id,
         kind=_RESULT_KIND[intent.kind],
+        plan_id=intent.plan_id,
         at=utc_now(),
-        reply=PlanReply(direction=Direction(direction), to=to, recovered=recovered),
+        reply=PlanReply(direction=Direction(direction), to=to, recovered=recovered, recovered_omitted=0),
     )
     stored = write_result(site, result)
     if isinstance(stored, Finding):
@@ -499,8 +609,13 @@ def _complete(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, directio
     return _finish(site, commit, intent, stored)
 
 
-def _finish(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, stored: ResultRecord) -> Replayed:
-    """Move ``<W>/head`` to the stored reply's commit by matching update, then delete the intent."""
+def _finish(
+    site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, stored: ResultRecord
+) -> Replayed | Finding:
+    """Move ``<W>/head`` to the stored reply's commit by matching update, then delete the intent. A stored reply of
+    another plan moves nothing."""
+    if stored.plan_id != intent.plan_id:
+        return _not_this_plan(site, intent)
     to = stored.reply.to
     head = site.state.ref("head")
     reference = site.store.repo.references.get(head)
@@ -508,8 +623,19 @@ def _finish(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, stored: Re
         update_ref(site.store, head, pygit2.Oid(hex=intent.from_), pygit2.Oid(hex=to))
     pause("head.moved")
     delete_ref(site.store, site.state.ref("intent"), commit)
-    findings = tuple(_recovered(slot) for slot in stored.reply.recovered)
-    return Replayed(stored.reply.direction.value, True, findings, to)
+    return _reply(stored)
+
+
+def _reply(stored: ResultRecord) -> Replayed:
+    """The stored reply of a finished plan, as its run gave it."""
+    findings = [_recovered(slot) for slot in stored.reply.recovered]
+    if stored.reply.recovered_omitted:
+        message = (
+            f"{stored.reply.recovered_omitted} more slots hold bytes an editor wrote through a file it had open "
+            "before benchhand moved it; benchhand recovered list names every slot"
+        )
+        findings.append(_finding(RECOVERED, message, severity=Severity.warning))
+    return Replayed(stored.reply.direction.value, True, tuple(findings), stored.reply.to)
 
 
 def _recovered(slot: RecoveredSlot) -> Finding:

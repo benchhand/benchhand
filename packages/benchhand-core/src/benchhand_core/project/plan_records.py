@@ -16,7 +16,10 @@ bhn-gp6tx.2).
 
 Every reader goes through the format dispatch rule first [C-40]: a record that declares a format this benchhand
 doesn't read gives ``store.format_unknown`` before anything else of it is read, and nothing changes. A record that
-declares a known format and breaks its schema gives ``store.record_invalid``."""
+declares a known format and breaks its schema, or nests too deeply to parse, gives ``store.record_invalid``. Each
+writer holds to the bounds its reader checks, so nothing is published that a replay can't read back: the intent is
+checked against its schema and its read cap before ``<W>/intent`` is created, and a result that would pass its cap
+names only the recovered slots that fit, with ``recovered_omitted`` counting the rest."""
 
 from __future__ import annotations
 
@@ -33,13 +36,14 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.intent_schema import IntentRecord
-from benchhand_contracts.models.store.result_schema import ResultRecord
+from benchhand_contracts.models.store.result_schema import RecoveredSlot, ResultRecord
 from benchhand_contracts.models.store.slot_check_schema import SlotCheckRecord
 from benchhand_contracts.models.store.slot_schema import SlotRecord
 from benchhand_contracts.validation import violations
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.formats import dispatch
+from benchhand_core.project.pause import pause
 from benchhand_core.project.refs import REF_ROOT, WorktreeState, create_ref
 from benchhand_core.project.store import Store
 from benchhand_core.project.ulid import is_ulid
@@ -48,6 +52,7 @@ from benchhand_core.storage.inside import read_regular
 
 __all__ = [
     "INTENT_FILE",
+    "PLAN_TOO_LARGE",
     "RECORD_INVALID",
     "RECOVERED_FOLDER",
     "PlanSite",
@@ -64,6 +69,7 @@ __all__ = [
 ]
 
 RECORD_INVALID = "store.record_invalid"
+PLAN_TOO_LARGE = "write.plan_too_large"
 INTENT_FILE = "intent.json"
 RECOVERED_FOLDER = ".benchhand/recovered"
 CHECK_SUFFIX = ".check.json"
@@ -75,7 +81,8 @@ _SLOT = "benchhand.slot/1"
 _CHECK = "benchhand.slot-check/1"
 _RESULT = "benchhand.result/1"
 _SCHEMA = "https://benchhand.dev/contracts/store/{}.schema.json"
-_RECORD_CAP = 64 * 1024  # bytes of a slot, check or result record read; each holds a few ids
+_RECORD_CAP = 64 * 1024  # bytes of a slot or check record read; each holds a few ids
+_RESULT_CAP = 64 * 1024  # bytes of a result read; a larger reply names fewer recovered slots (_bounded)
 _INTENT_CAP = 16 * 1024 * 1024  # bytes of an intent read; it lists every path of the plan
 _SIGNATURE = ("benchhand", "benchhand@localhost")
 
@@ -143,9 +150,12 @@ def _invalid(record: str, detail: str) -> Finding:
 def _parse[Model: pydantic.BaseModel](
     record: str, data: bytes, form: str, schema: str, model: type[Model]
 ) -> Model | Finding:
-    """The record ``data`` named ``record`` read as ``model``, after the format dispatch rule and its schema."""
+    """The record ``data`` named ``record`` read as ``model``, after the format dispatch rule and its schema. A
+    document nested too deeply for the parser is ``store.record_invalid``."""
     try:
         document = json.loads(data)
+    except RecursionError:
+        return _invalid(record, "it nests too deeply to read")
     except ValueError:
         document = None
 
@@ -155,7 +165,10 @@ def _parse[Model: pydantic.BaseModel](
             return _invalid(record, problems[0].message)
         return model.model_validate(found)
 
-    return dispatch(record, document, {form: read})
+    try:
+        return dispatch(record, document, {form: read})
+    except RecursionError:
+        return _invalid(record, "it nests too deeply to read")
 
 
 def _dump(model: pydantic.BaseModel) -> bytes:
@@ -169,12 +182,23 @@ def _signature() -> pygit2.Signature:
 # The intent
 
 
-def write_intent(site: PlanSite, intent: IntentRecord) -> pygit2.Oid:
+def write_intent(site: PlanSite, intent: IntentRecord) -> pygit2.Oid | Finding:
     """Create ``<W>/intent``, create-only, naming a new commit whose tree holds ``intent.json`` and whose parents
-    are the plan's ``from`` and ``to``; returns the commit. An intent that is there raises
-    ``pygit2.AlreadyExistsError``."""
+    are the plan's ``from`` and ``to``; returns the commit. An intent larger than :func:`read_intent` reads is
+    ``write.plan_too_large``, and nothing is written; one that breaks its schema raises ``ValueError``, as it is the
+    caller's bug. An intent that is there raises ``pygit2.AlreadyExistsError``."""
+    data = _dump(intent)
+    if len(data) > _INTENT_CAP:
+        message = (
+            f"the write plan's intent would be {len(data)} bytes, more than the {_INTENT_CAP} benchhand reads back, "
+            "so it wasn't started and nothing moved; restore fewer paths at once"
+        )
+        return Finding(code=PLAN_TOO_LARGE, severity=Severity.error, subject="project", message=message)
+    problems = violations(_SCHEMA.format("intent"), json.loads(data))
+    if problems:
+        raise ValueError(f"a write plan's intent breaks its schema: {problems[0].message}")
     repo = site.store.repo
-    blob = repo.create_blob(_dump(intent))
+    blob = repo.create_blob(data)
     builder = repo.TreeBuilder()
     builder.insert(INTENT_FILE, blob, pygit2.enums.FileMode.BLOB)
     tree = builder.write()
@@ -227,9 +251,12 @@ def write_check(entry: SlotEntry, check: SlotCheckRecord) -> None:
 
 def _read_record[Model: pydantic.BaseModel](
     path: Path, form: str, schema: str, model: type[Model]
-) -> Model | Finding:
+) -> Model | Finding | None:
+    """The record at ``path``, or None when it is gone, as ``recovered clear`` can delete it after it was listed."""
     try:
         data = read_regular(path, _RECORD_CAP)
+    except FileNotFoundError:
+        return None
     except OSError as failed:
         return _invalid(str(path), f"it can't be read: {failed.strerror or failed}")
     return _parse(str(path), data, form, schema, model)
@@ -238,29 +265,29 @@ def _read_record[Model: pydantic.BaseModel](
 def read_slots(site: PlanSite, plan_id: str | None = None) -> list[SlotEntry] | Finding:
     """Every slot record under ``.benchhand/recovered/``, or only the plan ``plan_id``'s, in plan and attempt order,
     each with its check record when it has one. The first record whose format this benchhand doesn't read stops
-    the read with ``store.format_unknown``."""
+    the read with ``store.format_unknown``. A slot record deleted after its name was listed is left out."""
     plans = [plan_id] if plan_id is not None else _ulid_names(site.recovered, folders=True)
+    names = [
+        (plan, attempt) for plan in plans for attempt in _ulid_names(plan_folder(site, plan), folders=False)
+    ]
+    pause("slots.listed")
     entries: list[SlotEntry] = []
-    for plan in plans:
-        folder = plan_folder(site, plan)
-        for attempt in _ulid_names(folder, folders=False):
-            entry = _read_entry(folder, plan, attempt)
-            if isinstance(entry, Finding):
-                return entry
+    for plan, attempt in names:
+        entry = _read_entry(plan_folder(site, plan), plan, attempt)
+        if isinstance(entry, Finding):
+            return entry
+        if entry is not None:
             entries.append(entry)
     return entries
 
 
-def _read_entry(folder: Path, plan_id: str, attempt: str) -> SlotEntry | Finding:
+def _read_entry(folder: Path, plan_id: str, attempt: str) -> SlotEntry | Finding | None:
     record = _read_record(folder / f"{attempt}{RECORD_SUFFIX}", _SLOT, "slot", SlotRecord)
-    if isinstance(record, Finding):
+    if record is None or isinstance(record, Finding):
         return record
-    check_path = folder / f"{attempt}{CHECK_SUFFIX}"
-    check = None
-    if os.path.lexists(check_path):
-        check = _read_record(check_path, _CHECK, "slot-check", SlotCheckRecord)
-        if isinstance(check, Finding):
-            return check
+    check = _read_record(folder / f"{attempt}{CHECK_SUFFIX}", _CHECK, "slot-check", SlotCheckRecord)
+    if isinstance(check, Finding):
+        return check
     return SlotEntry(plan_id, attempt, record, check, folder)
 
 
@@ -296,15 +323,38 @@ def read_result(site: PlanSite, op_id: str) -> ResultRecord | Finding | None:
     if reference is None:
         return None
     blob = site.store.repo.get(reference.target)
-    if not isinstance(blob, pygit2.Blob) or blob.size > _RECORD_CAP:
+    if not isinstance(blob, pygit2.Blob) or blob.size > _RESULT_CAP:
         return _invalid(name, "it names no result blob")
     return _parse(name, blob.data, _RESULT, "result", ResultRecord)
 
 
+def _bounded(result: ResultRecord) -> bytes:
+    """``result`` as its blob, within the read cap: when its recovered slots don't all fit, the first ones that do,
+    with ``recovered_omitted`` counting the rest. A slot left out is still listed by ``recovered list``."""
+    data = _dump(result)
+    if len(data) <= _RESULT_CAP:
+        return data
+    kept: list[RecoveredSlot] = []
+    reply = result.reply.model_copy(
+        update={"recovered": kept, "recovered_omitted": len(result.reply.recovered)}
+    )
+    room = _RESULT_CAP - len(_dump(result.model_copy(update={"reply": reply})))
+    for slot in result.reply.recovered:
+        room -= len(_dump(slot)) + 1  # the slot and its comma
+        if room < 0:
+            break
+        kept.append(slot)
+    omitted = len(result.reply.recovered) - len(kept)
+    reply = reply.model_copy(update={"recovered": kept, "recovered_omitted": omitted})
+    data = _dump(result.model_copy(update={"reply": reply}))
+    assert len(data) <= _RESULT_CAP  # the count only shrinks, and the room was measured with the largest
+    return data
+
+
 def write_result(site: PlanSite, result: ResultRecord) -> ResultRecord | Finding:
     """Create the result of ``result.op_id``, create-only, with B1 and B2, and return the stored one: when one is
-    there already, that one."""
-    blob = site.store.repo.create_blob(_dump(result))
+    there already, that one. The blob stays within the cap :func:`read_result` reads (:func:`_bounded`)."""
+    blob = site.store.repo.create_blob(_bounded(result))
     try:
         create_ref(site.store, result_ref(site, result.op_id), blob)
     except pygit2.AlreadyExistsError:

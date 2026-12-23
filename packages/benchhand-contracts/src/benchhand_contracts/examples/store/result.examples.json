@@ -8,11 +8,13 @@
           "format": "benchhand.result/1",
           "op_id": "01JH0000000000000000000001",
           "kind": "restore",
+          "plan_id": "01JH0000000000000000000002",
           "at": "2026-12-22T10:00:00Z",
           "reply": {
             "direction": "resume",
             "to": "2222222222222222222222222222222222222222",
-            "recovered": []
+            "recovered": [],
+            "recovered_omitted": 0
           }
         }
       ],
@@ -24,11 +26,13 @@
           "instance": {
             "op_id": "01JH0000000000000000000001",
             "kind": "restore",
+            "plan_id": "01JH0000000000000000000002",
             "at": "2026-12-22T10:00:00Z",
             "reply": {
               "direction": "resume",
               "to": "2222222222222222222222222222222222222222",
-              "recovered": []
+              "recovered": [],
+              "recovered_omitted": 0
             }
           }
         },
@@ -40,11 +44,13 @@
             "format": "benchhand.result/1",
             "op_id": "01JH0000000000000000000001",
             "kind": "restore",
+            "plan_id": "01JH0000000000000000000002",
             "at": "2026-12-22T10:00:00Z",
             "reply": {
               "direction": "resume",
               "to": "2222222222222222222222222222222222222222",
-              "recovered": []
+              "recovered": [],
+              "recovered_omitted": 0
             },
             "x-conformance-unknown": true
           }
@@ -57,11 +63,13 @@
             "format": 12345,
             "op_id": "01JH0000000000000000000001",
             "kind": "restore",
+            "plan_id": "01JH0000000000000000000002",
             "at": "2026-12-22T10:00:00Z",
             "reply": {
               "direction": "resume",
               "to": "2222222222222222222222222222222222222222",
-              "recovered": []
+              "recovered": [],
+              "recovered_omitted": 0
             }
           }
         }
