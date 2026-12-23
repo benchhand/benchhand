@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 
-from . import dist, gate, provenance
+from . import dist, gate, provenance, pypi
 from .tags import parse_tag
 
 
@@ -98,15 +98,53 @@ def _check_dist(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
-def _check_pypi(args: argparse.Namespace) -> int:
-    problems = dist.check_pypi(args.dist, args.version)
+def _report(problems: list[str], done: str) -> int:
     for problem in problems:
         print(f"release-gate: {problem}", file=sys.stderr)
     if not problems:
-        print(
-            f"pypi: every file in {args.dist} is a wheel or sdist at {args.version} of a benchhand PyPI project"
-        )
+        print(done)
     return 1 if problems else 0
+
+
+def _check_pypi(args: argparse.Namespace) -> int:
+    problems = pypi.check_pypi(args.dist, args.version, args.root, complete=args.complete)
+    every = "every PyPI project of benchhand, each with its sdist and wheels" if args.complete else "files"
+    return _report(
+        problems, f"pypi: {args.dist} holds {every}, each a wheel or sdist of a benchhand PyPI project"
+    )
+
+
+def _pypi_inventory(args: argparse.Namespace) -> int:
+    """Print `<project> <kind> <folder>` for each PyPI project: kind workspace, own or none."""
+    for source in pypi.inventory(args.root):
+        print(f"{source.project} {source.kind} {source.folder.as_posix()}")
+    return 0
+
+
+def _pypi_plan(args: argparse.Namespace) -> int:
+    """Copy into `out` the built files PyPI lacks; write nothing when any file conflicts or PyPI can't be asked."""
+    try:
+        found = pypi.plan(args.dist, pypi.json_api(args.index))
+    except (RuntimeError, ValueError) as err:
+        print(f"release-gate: {err}; nothing goes to PyPI", file=sys.stderr)
+        return 1
+    if found.problems:
+        return _report([*found.problems, "nothing goes to PyPI"], "")
+    args.out.mkdir()
+    for path in found.upload:
+        shutil.copy2(path, args.out / path.name)
+    for path in found.present:
+        print(f"pypi: {path.name} is already on PyPI with the same sha256")
+    print(f"pypi: {len(found.upload)} file(s) to upload, {len(found.present)} already there")
+    return 0
+
+
+def _pypi_confirm(args: argparse.Namespace) -> int:
+    try:
+        problems = pypi.confirm(args.dist, pypi.json_api(args.index))
+    except (RuntimeError, ValueError) as err:
+        problems = [str(err)]
+    return _report(problems, f"pypi: PyPI holds exactly the files of {args.dist}, byte for byte")
 
 
 def _check_stable(args: argparse.Namespace) -> int:
@@ -138,6 +176,30 @@ def _check_rulesets(args: argparse.Namespace) -> int:
     return gate.exit_code(results)
 
 
+def _pypi_commands(commands: argparse._SubParsersAction) -> None:
+    check = commands.add_parser("check-pypi", help="every built file belongs to a benchhand PyPI project")
+    check.add_argument("dist", type=Path)
+    check.add_argument("version")
+    check.add_argument("--root", type=Path, default=gate.REPO_ROOT)
+    check.add_argument("--complete", action="store_true", help="every PyPI project must be there too")
+    check.set_defaults(handler=_check_pypi)
+
+    listed = commands.add_parser("pypi-inventory", help="each PyPI project and where its package comes from")
+    listed.add_argument("--root", type=Path, default=gate.REPO_ROOT)
+    listed.set_defaults(handler=_pypi_inventory)
+
+    planned = commands.add_parser("pypi-plan", help="copy the built files PyPI lacks; stop on any conflict")
+    planned.add_argument("dist", type=Path)
+    planned.add_argument("out", type=Path, help="a new directory for the files to upload")
+    planned.add_argument("--index", default=pypi.JSON_API, help="PyPI's JSON API")
+    planned.set_defaults(handler=_pypi_plan)
+
+    confirmed = commands.add_parser("pypi-confirm", help="PyPI holds exactly the built files")
+    confirmed.add_argument("dist", type=Path)
+    confirmed.add_argument("--index", default=pypi.JSON_API, help="PyPI's JSON API")
+    confirmed.set_defaults(handler=_pypi_confirm)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="release_gate", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -165,10 +227,7 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("--root", type=Path, default=gate.REPO_ROOT)
     check.set_defaults(handler=_check_dist)
 
-    pypi = commands.add_parser("check-pypi", help="every built file belongs to a benchhand PyPI project")
-    pypi.add_argument("dist", type=Path)
-    pypi.add_argument("version")
-    pypi.set_defaults(handler=_check_pypi)
+    _pypi_commands(commands)
 
     stable = commands.add_parser("check-stable", help="a stable tag needs a passed candidate with its tree")
     stable.add_argument("tag")

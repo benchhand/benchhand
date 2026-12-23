@@ -177,7 +177,9 @@ jobs:
         with:
           enable-cache: false
       # The stamp changes this checkout only; no commit carries a release version. release.yml's build job is this
-      # one, step for step: check-pypi refuses a package that has no benchhand PyPI project before any release.
+      # one, step for step. check-dist checks the workspace packages. Then each PyPI project that is a uv project of
+      # its own (pypi-inventory, kind `own`: a provider outside the workspace) is built from its folder at its own
+      # version, and check-pypi refuses a file of a project with no benchhand PyPI project before any release.
       - name: Stamp ${{ needs.validate.outputs.version }} and build every wheel and sdist
         env:
           VERSION: ${{ needs.validate.outputs.version }}
@@ -188,6 +190,11 @@ jobs:
           uv build --all-packages --out-dir dist
           rm -f dist/.gitignore
           python3 -m release_gate check-dist dist "${VERSION}"
+          own="$(python3 -m release_gate pypi-inventory | awk '$2 == "own" { print $3 }')"
+          while read -r folder; do
+            if [ -n "${folder}" ]; then uv build "${folder}" --out-dir dist; fi
+          done <<< "${own}"
+          rm -f dist/.gitignore
           python3 -m release_gate check-pypi dist "${VERSION}"
       # The ci job has checked that the committed schemas are the generated ones (contracts-check), so they are
       # packed from this checkout of the same commit. The archive lays them out as the site serves them, under
@@ -243,15 +250,21 @@ jobs:
         with:
           name: release-dist
           path: dist
+      # A provider built from a folder of its own runs in an environment the host builds for it, never in this one.
       - name: uv tool install from the wheels, each workspace package by path
         env:
           VERSION: ${{ needs.validate.outputs.version }}
+          PYTHONPATH: tools/release
         run: |
           set -euo pipefail
           export UV_TOOL_DIR="${RUNNER_TEMP}/tools" UV_TOOL_BIN_DIR="${RUNNER_TEMP}/bin"
+          own="$(python3 -m release_gate pypi-inventory | awk '$2 == "own" { gsub("-", "_", $1); print $1 }')"
           cd dist
           with=()
-          for wheel in benchhand_*.whl; do with+=(--with "./${wheel}"); done
+          for wheel in benchhand_*.whl; do
+            if grep -qxF "${wheel%%-*}" <<< "${own}"; then continue; fi
+            with+=(--with "./${wheel}")
+          done
           uv tool install --python 3.12 "./benchhand-${VERSION}-py3-none-any.whl" "${with[@]}"
           test "$("${UV_TOOL_BIN_DIR}/benchhand" version)" = "${VERSION}"
       - run: uv sync --all-packages --locked

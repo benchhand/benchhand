@@ -23,10 +23,8 @@ from release_gate.dist import (
     CORE_SOURCE,
     FREECAD_BUILTIN,
     FREECAD_PINS,
-    PYPI_PROJECTS,
     check_dist,
     check_freecad_dist,
-    check_pypi,
     stamp,
     stamp_text,
     workspace_packages,
@@ -383,40 +381,3 @@ def test_a_wheel_of_a_package_outside_the_workspace_fails(dist: Path) -> None:
         "benchhand_extra-0.3.0rc1-py3-none-any.whl: benchhand-extra is not a workspace package"
         in check_dist(dist, "0.3.0rc1", PACKAGES)
     )
-
-
-# --- the PyPI upload ---
-
-
-def test_every_workspace_package_has_a_benchhand_pypi_project() -> None:
-    # release.yml's build runs check-pypi on every built package, so a new package fails it until the owner
-    # reserves its PyPI name and adds it here.
-    assert set(workspace_packages(ROOT)) <= PYPI_PROJECTS
-
-
-def test_the_pypi_check_passes_wheels_and_sdists_of_benchhand_projects_at_the_version(dist: Path) -> None:
-    assert check_pypi(dist, "0.3.0rc1") == []
-
-
-def test_the_pypi_check_refuses_a_project_benchhand_has_not_reserved(dist: Path) -> None:
-    _sdist(dist, "benchhand-solver-calculix", "0.3.0rc1")
-    [problem] = check_pypi(dist, "0.3.0rc1")
-    assert problem.startswith(
-        "benchhand_solver_calculix-0.3.0rc1.tar.gz: benchhand-solver-calculix is not a PyPI project of benchhand"
-    )
-
-
-def test_the_pypi_check_refuses_another_version_a_stray_file_and_an_unreadable_wheel(dist: Path) -> None:
-    _wheel(dist, "benchhand-sdk", "0.3.0", [])
-    (dist / "SHA256SUMS").write_text("", encoding="utf-8")
-    (dist / "benchhand_kernel-0.3.0rc1-py3-none-any.whl").write_bytes(b"not a zip")
-    assert check_pypi(dist, "0.3.0rc1") == [
-        "SHA256SUMS: neither a wheel nor an sdist",
-        "benchhand_kernel-0.3.0rc1-py3-none-any.whl: unreadable (File is not a zip file)",
-        "benchhand_sdk-0.3.0-py3-none-any.whl: version 0.3.0, not 0.3.0rc1",
-    ]
-
-
-def test_the_pypi_check_refuses_an_empty_directory(tmp_path: Path) -> None:
-    (tmp_path / ".gitignore").write_text("*\n", encoding="utf-8")
-    assert check_pypi(tmp_path, "0.3.0") == [f"{tmp_path}: no wheel or sdist to upload"]
