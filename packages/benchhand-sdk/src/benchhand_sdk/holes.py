@@ -194,8 +194,9 @@ def _runs(spans: list[_Span]) -> list[_Run]:
     runs: list[_Run] = []
     for low, high in zip(cuts, cuts[1:], strict=False):
         inside = [s for s in spans if s.low <= low + LINEAR_TOL_MM and s.high >= high - LINEAR_TOL_MM]
-        if sum(s.wall.u_span for s in inside) >= FULL_TURN:
-            _join(runs, low, high, inside)
+        if sum(s.wall.u_span for s in inside) < FULL_TURN:
+            continue
+        _join(runs, low, high, inside)
     return runs
 
 

@@ -58,7 +58,7 @@ tasks:
       - |
         set +e
         set -uo pipefail
-        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck reuse lint spell lint-toml lint-workflows dead-code import-lint"
+        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck reuse lint spell lint-toml lint-workflows dead-code complexity import-lint"
         # The tasks run side by side, so reuse must not see bytecode the tests write mid-scan: its ignore list
         # is read once at the start, and a .pyc created after it counts as an unlicensed file.
         export PYTHONDONTWRITEBYTECODE=1

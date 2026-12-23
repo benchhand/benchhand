@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import shutil
 import sys
 import zipfile
 from importlib import metadata
@@ -301,6 +302,34 @@ def test_a_staged_interference_after_an_occurrence_moved_is_refused_and_sends_no
         )
     ]
     assert moved.payload is None and after.requests == []
+
+
+def test_a_staged_interference_names_a_part_the_build_never_read_before_a_file_that_changed(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A part added after the build, whose ``part.yaml`` the build never read, and an occurrence moved since it read
+    the assembly: the one finding names both, the unread file first."""
+    stage(project, "build-01JDQ4", {**VOLUMES, **RING})
+    added = project / "design" / "parts" / "LMP-0099"
+    shutil.copytree(project / "design" / "parts" / "LMP-0001", added)
+    part = added / "part.yaml"
+    part.write_text(part.read_text(encoding="utf-8").replace("LMP-0001", "LMP-0099"), encoding="utf-8")
+    move_occurrence(project)
+    kernel = FakeKernel()
+
+    refused = call_tool(
+        project, "model.interference", {"version": {"staged": "build-01JDQ4"}}, kernel, monkeypatch
+    )
+
+    assert [(finding.code, finding.message) for finding in refused.findings] == [
+        (
+            "kernel.placements_moved",
+            "the placements of the staged build build-01JDQ4 can't be known: the build read no "
+            "design/parts/LMP-0099/part.yaml and design/assembly.yaml changed since the build read it, so its "
+            "occurrences aren't placed",
+        )
+    ]
+    assert kernel.requests == []
 
 
 def test_a_staged_interference_places_occurrences_from_the_bytes_it_hashed(

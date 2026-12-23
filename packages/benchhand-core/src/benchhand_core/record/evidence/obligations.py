@@ -12,7 +12,7 @@ unknown route kind gets process.<kind>.coverage, which no handler can pass.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -319,18 +319,15 @@ def _route_checks(pn: str, intent: JsonMap, components: tuple[str | None, ...], 
         named = items(op.get("components"))
         targets = [c for c in components if c is None or not named or c in named]
         kind = op.get("kind")
-        checks = PROCESS_CHECKS.get(kind) if isinstance(kind, str) else None
         for component in targets if kind != "purchased" else [None]:
             subject = {"PN": pn, "component": component, "operation": op.get("id")}
-            _operation_checks(pn, op, subject, checks, add)
+            _operation_checks(pn, op, kind, subject, add)
 
 
-def _operation_checks(
-    pn: str, op: JsonMap, subject: JsonMap, checks: Iterable[tuple[str, str, str]] | None, add: Add
-) -> None:
-    """The checks of route operation ``op`` for one component, or its missing-coverage check when its kind has no
-    check families (``checks`` is None)."""
-    kind = op.get("kind")
+def _operation_checks(pn: str, op: JsonMap, kind: object, subject: JsonMap, add: Add) -> None:
+    """The checks of route operation ``op`` of route kind ``kind`` for one component, or its missing-coverage check
+    when its kind has no check families."""
+    checks = PROCESS_CHECKS.get(kind) if isinstance(kind, str) else None
     if checks is None:
         basis = f"{pn} {op.get('id')}: route kind {kind} has no check contract"
         add(f"process.{kind}.coverage", subject, "process_planned", "parts", basis)

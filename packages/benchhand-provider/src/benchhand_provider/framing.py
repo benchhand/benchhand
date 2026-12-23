@@ -87,14 +87,15 @@ def _parse_length(value: bytes) -> int:
     return int(value)
 
 
-def _content_length(line: bytes) -> int | None:
-    """The length a Content-Length header line gives, or None for any other header."""
+def _content_length(line: bytes) -> bytes | None:
+    """The unparsed value of a Content-Length header line, or None for any other header. The caller parses it only
+    after its duplicate check, so a second Content-Length is refused as a duplicate whatever its value."""
     name, sep, value = line.partition(b":")
     if not sep:
         raise FramingError("header line has no colon")
     if name.strip(b" \t").lower() != b"content-length":
         return None
-    return _parse_length(value.strip(b" \t"))
+    return value.strip(b" \t")
 
 
 def _header_lines(stream: IO[bytes], line: bytes) -> Iterator[bytes]:
@@ -123,7 +124,7 @@ def _read_headers(stream: IO[bytes]) -> int | None:
         if found is not None:
             if length is not None:
                 raise FramingError("duplicate Content-Length")
-            length = found
+            length = _parse_length(found)
     if length is None:
         raise FramingError("missing Content-Length")
     return length
