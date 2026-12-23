@@ -312,7 +312,7 @@ class FakeKernel:
     def _interference(self, request: dict[str, Any]) -> tuple[dict[str, Any], tuple[VerifiedArtifact, ...]]:
         names = [each["occurrence"] for each in request["occurrences"]]
         pairs = request.get("pairs") or [{"a": a, "b": b} for a, b in itertools.combinations(names, 2)]
-        return {"pairs": [{**pair, "overlap_mm3": 0.0} for pair in pairs]}, ()
+        return {"pairs": [{**pair, "overlap_mm3": 0.0, "components": []} for pair in pairs]}, ()
 
     def _inspect(self, request: dict[str, Any]) -> tuple[dict[str, Any], tuple[VerifiedArtifact, ...]]:
         wanted = request.get("parts") or [each["pn"] for each in request["geometry"]]

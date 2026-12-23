@@ -866,15 +866,15 @@ export interface KernelInterferenceInput {
    * @maxItems 10000
    */
   pairs?: {
-    a: KernelSlug;
-    b: KernelSlug;
+    a: KernelInstancePath;
+    b: KernelInstancePath;
   }[];
 }
 /**
- * One placed occurrence to check for interference: an ExportTreeLeaf whose occurrence is a KernelSlug, as the pairs of the request and of its result name it. Instance paths reach interference with overlap components (design-v8 §14, M3.3b)
+ * One placed occurrence to check for interference: an ExportTreeLeaf, whose occurrence is an instance path, as the pairs of the request and of its result name it. A subassembly placed twice gives each of its occurrences its own path, so no two occurrences of a request share a name (design-v8 §2, instance paths)
  */
 export interface KernelInterferenceOccurrence {
-  occurrence: KernelSlug;
+  occurrence: KernelInstancePath;
   pn: KernelPartNumber;
   /**
    * A 4×4 row-major matrix, in mm
@@ -1018,9 +1018,35 @@ export interface KernelInterferenceOutput {
      * @maxItems 10000
      */
     pairs: {
-      a: KernelSlug;
-      b: KernelSlug;
+      a: KernelInstancePath;
+      b: KernelInstancePath;
+      /**
+       * The volume of every component together
+       */
       overlap_mm3: number;
+      /**
+       * The pair's overlap, one entry for each disjoint solid of the common part, largest volume first, empty when the pair doesn't overlap; at most 256. A bbox is the component's axis-aligned bounds in world coordinates, in mm (design-v8 §14, M3.3b)
+       *
+       * @maxItems 256
+       */
+      components: {
+        volume_mm3: number;
+        /**
+         * Axis-aligned bounds, in mm
+         */
+        bbox: {
+          /**
+           * @minItems 3
+           * @maxItems 3
+           */
+          min: [number, number, number];
+          /**
+           * @minItems 3
+           * @maxItems 3
+           */
+          max: [number, number, number];
+        };
+      }[];
     }[];
   };
 }

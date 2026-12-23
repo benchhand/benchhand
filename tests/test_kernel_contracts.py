@@ -319,15 +319,28 @@ def test_an_assemble_leaf_names_its_part_and_carries_no_path() -> None:
     assert _paths(_def("ExportTreeLeaf"), leaf) == [("", f"{_def('ExportTreeLeaf')}/additionalProperties")]
 
 
-def test_a_tree_leaf_takes_an_instance_path_but_an_interference_occurrence_only_an_id() -> None:
-    """Interference pairs, asked and answered, name an occurrence by KernelSlug, so an interference request holds
-    only those until M3.3b widens the pairs with it (design-v8.7 §14)."""
-    leaf = {**_example("ExportTreeLeaf"), "occurrence": "arm-l/ring"}
-    assert _paths(_def("ExportTreeLeaf"), leaf) == []
+def test_an_interference_request_and_its_result_name_occurrences_by_instance_path() -> None:
+    """The occurrences and the pairs of an interference, asked and answered, take an instance path (M3.3b), so a
+    subassembly placed twice gives two names, and a bare id still does."""
     request = _example("KernelInterferenceInput")
     request["occurrences"][0]["occurrence"] = "arm-l/ring"
-    assert [where for where, _ in _paths(_def("KernelInterferenceInput"), request)] == [
-        "/occurrences/0/occurrence"
+    request["pairs"] = [{"a": "arm-l/ring", "b": "arm-r/ring"}]
+    assert _paths(_def("KernelInterferenceInput"), request) == []
+    request["pairs"] = [{"a": "arm-l/", "b": "arm-r/ring"}]
+    assert [where for where, _ in _paths(_def("KernelInterferenceInput"), request)] == ["/pairs/0/a"]
+    answer = _example("KernelInterferenceOutput")
+    answer["values"]["pairs"][0]["a"] = "arm-l/ring"
+    assert _paths(_def("KernelInterferenceOutput"), answer) == []
+
+
+def test_an_interference_pair_lists_its_components_with_their_bounds() -> None:
+    answer = _example("KernelInterferenceOutput")
+    del answer["values"]["pairs"][0]["components"]
+    assert [where for where, _ in _paths(_def("KernelInterferenceOutput"), answer)] == ["/values/pairs/0"]
+    answer = _example("KernelInterferenceOutput")
+    answer["values"]["pairs"][0]["components"][0]["bbox"]["min"] = [0.0, 0.0]
+    assert [where for where, _ in _paths(_def("KernelInterferenceOutput"), answer)] == [
+        "/values/pairs/0/components/0/bbox/min"
     ]
 
 

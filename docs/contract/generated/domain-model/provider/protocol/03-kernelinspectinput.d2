@@ -56,7 +56,7 @@ direction: right
     class: owned
     label: "KernelInterferenceOccurrence  «type»"
     shape: sql_table
-    "occurrence": "KernelSlug" { constraint: "req" }
+    "occurrence": "KernelInstancePath" { constraint: "req" }
     "pn": "KernelPartNumber" { constraint: "req" }
     "placement": "number[16]" { constraint: "req" }
   }
@@ -64,8 +64,8 @@ direction: right
     class: owned
     label: "KernelInterferenceInput.pairs  «type»"
     shape: sql_table
-    "a": "KernelSlug" { constraint: "req" }
-    "b": "KernelSlug" { constraint: "req" }
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
   }
   "provider_protocol__KernelInspectPartsInput": {
     class: owned
@@ -113,7 +113,7 @@ direction: right
 "stub__provider_protocol__PartGeometry": {
   class: stub
   label: "PartGeometry"
-  link: "./13-progressparams.svg"
+  link: "./14-kernelbuildpartresult.svg"
 }
 
 "stub__provider_protocol__KernelMeasureInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }

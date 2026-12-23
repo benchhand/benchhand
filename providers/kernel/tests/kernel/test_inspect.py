@@ -15,6 +15,7 @@ the project and the snapshot hold the same bytes."""
 from __future__ import annotations
 
 import hashlib
+import math
 import sys
 import threading
 from pathlib import Path
@@ -477,6 +478,7 @@ def test_interference_gives_the_overlap_volume_of_each_pair(world: World) -> Non
     every = world.values({"operation": "interference", "geometry": [cube], "occurrences": occurrences})
     assert [(each["a"], each["b"]) for each in every["pairs"]] == [("one", "two"), ("two", "four")]
     assert every["pairs"][0]["overlap_mm3"] == pytest.approx(1.0, abs=1e-9)
+    assert [each["volume_mm3"] for each in every["pairs"][0]["components"]] == pytest.approx([1.0], abs=1e-9)
     named = world.values(
         {
             "operation": "interference",
@@ -486,8 +488,8 @@ def test_interference_gives_the_overlap_volume_of_each_pair(world: World) -> Non
         }
     )
     assert named["pairs"] == [
-        {"a": "one", "b": "three", "overlap_mm3": 0.0},
-        {"a": "one", "b": "four", "overlap_mm3": 0.0},
+        {"a": "one", "b": "three", "overlap_mm3": 0.0, "components": []},
+        {"a": "one", "b": "four", "overlap_mm3": 0.0, "components": []},
     ]
 
 
@@ -508,6 +510,151 @@ def test_an_interference_of_half_a_block_gives_its_volume(world: World) -> None:
     assert values["pairs"][0]["overlap_mm3"] == pytest.approx(500.0, abs=1e-9)
 
 
+def at(x: float, y: float, z: float) -> list[float]:
+    """A placement that moves by (x, y, z) and does not rotate."""
+    moved = IDENTITY.copy()
+    moved[3], moved[7], moved[11] = x, y, z
+    return moved
+
+
+def _compound(*shapes: Any) -> Any:
+    return measure.compound(list(shapes))
+
+
+def _interfere(
+    world: World, parts: list[dict[str, Any]], occurrences: list[dict[str, Any]], named: bool = False
+) -> list[Any]:
+    """The pairs of an interference: those that overlap, or every pair of the two occurrences when ``named``."""
+    request: dict[str, Any] = {"operation": "interference", "geometry": parts, "occurrences": occurrences}
+    if named:
+        request["pairs"] = [{"a": occurrences[0]["occurrence"], "b": occurrences[1]["occurrence"]}]
+    return world.values(request)["pairs"]
+
+
+def test_a_pair_that_overlaps_in_two_places_gives_two_components_with_their_world_bounds(
+    world: World,
+) -> None:
+    """Design-v8.7 §14, M3.3b: one component per disjoint overlap, largest first, each with its volume and bounds in
+    the world frame, which the placement moves them into. Guards what keeps an intended press fit apart from a
+    second collision between the same two parts."""
+    fork = world.part("TST-0001", _compound(box((0, 0, 0), (4, 4, 4)), box((20, 0, 0), (4, 4, 4))))
+    bar = world.part("TST-0002", box((2, 1, 1), (21, 2, 2)))
+    [pair] = _interfere(
+        world,
+        [fork, bar],
+        [
+            {"occurrence": "fork", "pn": "TST-0001", "placement": at(0, 0, 100)},
+            {"occurrence": "bar", "pn": "TST-0002", "placement": at(0, 0, 100)},
+        ],
+    )
+    assert pair["overlap_mm3"] == pytest.approx(20.0, abs=1e-9)
+    assert [each["volume_mm3"] for each in pair["components"]] == pytest.approx([12.0, 8.0], abs=1e-9)
+    first, second = pair["components"]
+    assert first["bbox"]["min"] == pytest.approx([20, 1, 101], abs=1e-9)
+    assert first["bbox"]["max"] == pytest.approx([23, 3, 103], abs=1e-9)
+    assert second["bbox"]["min"] == pytest.approx([2, 1, 101], abs=1e-9)
+    assert second["bbox"]["max"] == pytest.approx([4, 3, 103], abs=1e-9)
+
+
+def test_a_pair_with_more_components_than_a_result_lists_is_refused_not_cut(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cut list of components could hide an unintended one, so the pair is refused whole (fail closed)."""
+    fork = world.part("TST-0001", _compound(box((0, 0, 0), (4, 4, 4)), box((20, 0, 0), (4, 4, 4))))
+    bar = world.part("TST-0002", box((2, 1, 1), (21, 2, 2)))
+    monkeypatch.setattr(inspection, "MAX_COMPONENTS", 1)
+    request = inspection.KernelInterferenceInput.model_validate(
+        {
+            "operation": "interference",
+            "geometry": [fork, bar],
+            "occurrences": [
+                {"occurrence": "fork", "pn": "TST-0001", "placement": IDENTITY},
+                {"occurrence": "bar", "pn": "TST-0002", "placement": IDENTITY},
+            ],
+        }
+    )
+    with pytest.raises(inspection.Refusal) as refused:
+        inspection.op_interference(request, world.base / "tmp")
+    assert (refused.value.code, refused.value.message) == (
+        "kernel.query_invalid",
+        "fork and bar overlap in 2 components, more than the 1 a pair lists",
+    )
+
+
+def test_a_subassembly_placed_twice_gives_no_duplicate_name_refusal(world: World) -> None:
+    """Each occurrence of a subassembly placed twice has its own instance path, so no two share a name (design-v8.7
+    §2). Before M3.3b the provider took only an occurrence id, which both copies would have shared."""
+    ring = world.part("TST-0001", box((0, 0, 0), (10, 10, 10)))
+    base = world.part("TST-0002", box((0, 0, 0), (40, 10, 10)))
+    occurrences = [
+        {"occurrence": "arm-l/ring", "pn": "TST-0001", "placement": at(-5, 0, 0)},
+        {"occurrence": "arm-r/ring", "pn": "TST-0001", "placement": at(35, 0, 0)},
+        {"occurrence": "base", "pn": "TST-0002", "placement": IDENTITY},
+    ]
+    pairs = _interfere(world, [ring, base], occurrences)
+    assert [(each["a"], each["b"], each["overlap_mm3"]) for each in pairs] == [
+        ("arm-l/ring", "base", pytest.approx(500.0)),
+        ("arm-r/ring", "base", pytest.approx(500.0)),
+    ]
+    assert [each["bbox"] for each in pairs[1]["components"]] == [{"min": [35, 0, 0], "max": [40, 10, 10]}]
+    twice = [*occurrences, {"occurrence": "arm-l/ring", "pn": "TST-0001", "placement": IDENTITY}]
+    request = {"operation": "interference", "geometry": [ring, base], "occurrences": twice}
+    assert _refused(world.inspect(request), "interference") == {
+        "code": "kernel.query_invalid",
+        "message": "the occurrences name an occurrence twice",
+    }
+
+
+def test_a_solid_inside_another_overlaps_by_all_its_volume_and_one_in_a_void_does_not(world: World) -> None:
+    """Ports the reference's embedded and void cases (reference/skills/cad-motion/tests/test_motion.py:774-800,
+    C-02): a mesh distance would say a buried pin is 1 mm clear of a face, but the exact Boolean says it is inside."""
+    block = box((0, 0, 0), (20, 20, 20))
+    hollow = BRepAlgoAPI_Cut(block, box((5, 5, 5), (10, 10, 10))).Shape()
+    pin = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -3), gp_Dir(0, 0, 1)), 1.0, 6.0).Shape()
+    parts = [world.part("TST-0001", block), world.part("TST-0002", hollow), world.part("TST-0003", pin)]
+    embedded, void = (
+        _interfere(
+            world,
+            parts,
+            [
+                {"occurrence": "block", "pn": block_pn, "placement": IDENTITY},
+                {"occurrence": "pin", "pn": "TST-0003", "placement": at(*where)},
+            ],
+            named=True,
+        )[0]
+        for block_pn, where in (("TST-0001", (3, 10, 10)), ("TST-0002", (10, 10, 10)))
+    )
+    assert embedded["overlap_mm3"] == pytest.approx(6 * math.pi, abs=1e-3)  # the whole r 1 x 6 pin
+    assert [each["bbox"]["min"] for each in embedded["components"]] == [pytest.approx([2, 9, 7], abs=1e-6)]
+    assert [each["bbox"]["max"] for each in embedded["components"]] == [pytest.approx([4, 11, 13], abs=1e-6)]
+    assert void["overlap_mm3"] == 0.0
+    assert void["components"] == []
+
+
+@pytest.mark.parametrize("container_is_compound", [False, True], ids=["solid", "compound"])
+def test_a_cube_nested_in_a_container_gives_one_component_of_its_whole_volume(
+    world: World, container_is_compound: bool
+) -> None:
+    """Ports the reference's nest/solid and nest/compound cases: a 2 mm cube at 4..6 in a 10 mm container, no faces
+    touching, with the container a solid or a compound that also holds a box far away (C-02)."""
+    container = box((0, 0, 0), (10, 10, 10))
+    if container_is_compound:
+        container = _compound(container, box((20, 0, 0), (1, 1, 1)))
+    parts = [world.part("TST-0301", container), world.part("TST-0302", box((0, 0, 0), (2, 2, 2)))]
+    [pair] = _interfere(
+        world,
+        parts,
+        [
+            {"occurrence": "container", "pn": "TST-0301", "placement": IDENTITY},
+            {"occurrence": "cube", "pn": "TST-0302", "placement": at(4, 4, 4)},
+        ],
+    )
+    assert pair["overlap_mm3"] == pytest.approx(8.0, abs=1e-9)
+    assert [each["bbox"] for each in pair["components"]] == [
+        {"min": pytest.approx([4, 4, 4], abs=1e-9), "max": pytest.approx([6, 6, 6], abs=1e-9)}
+    ]
+
+
 def test_an_interference_far_below_a_cubic_micron_is_reported_for_a_named_and_an_implicit_pair(
     world: World,
 ) -> None:
@@ -526,7 +673,9 @@ def test_an_interference_far_below_a_cubic_micron_is_reported_for_a_named_and_an
     implicit = world.values(request)["pairs"]
     named = world.values({**request, "pairs": [{"a": "a", "b": "b"}]})["pairs"]
     for pairs in (implicit, named):
-        assert pairs == [{"a": "a", "b": "b", "overlap_mm3": pytest.approx(5e-7, abs=1e-12)}]
+        assert [(each["a"], each["b"], each["overlap_mm3"]) for each in pairs] == [
+            ("a", "b", pytest.approx(5e-7, abs=1e-12))
+        ]
 
 
 def _two_overlapping_blocks() -> Any:
