@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The provider's lock, ``locks/requirements.txt``, and the manifest's ``sha256`` of it.
+"""The provider's lock, ``requirements.txt`` beside the built-in manifest, and the manifest's ``sha256`` of it.
 
 ``uv export`` writes the lock from this project's ``uv.lock``: an exact, hashed pin of every distribution the
 provider needs from the index. The three distributions ``uv.lock`` takes from a folder, the provider itself,
@@ -28,8 +28,9 @@ from pathlib import Path
 
 FOLDER = Path(__file__).resolve().parent
 ROOT = FOLDER.parents[1]
-LOCK = FOLDER / "locks" / "requirements.txt"
-MANIFEST = FOLDER / "benchhand-provider.toml"
+BUILTIN = ROOT / "packages/benchhand-core/src/benchhand_core/providers/builtin/topopt-scikit"
+LOCK = BUILTIN / "requirements.txt"
+MANIFEST = BUILTIN / "benchhand-provider.toml"
 WORKSPACE_FOLDERS = {
     "benchhand-contracts": ROOT / "packages" / "benchhand-contracts",
     "benchhand-provider": ROOT / "packages" / "benchhand-provider",
@@ -82,7 +83,6 @@ def exported_lock() -> str:
 def write_lock() -> None:
     """Write the lock and the manifest's ``sha256`` of it."""
     body = exported_lock().encode()
-    LOCK.parent.mkdir(exist_ok=True)
     LOCK.write_bytes(body)
     text = MANIFEST.read_text(encoding="utf-8")
     digest = hashlib.sha256(body).hexdigest()

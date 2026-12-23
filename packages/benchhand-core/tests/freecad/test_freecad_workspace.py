@@ -24,7 +24,6 @@ from benchhand_core.freecad.workspace import (
     TOPOPT_MEMBERS,
     WHEELS_FOLDER,
     WORKSPACE_MEMBERS,
-    checkout_builtins,
     checkout_wheels,
     source_checkout,
     unpublished_pins,
@@ -84,18 +83,15 @@ def test_a_checkout_whose_member_has_another_name_is_none(tmp_path: Path) -> Non
     assert source_checkout(checkout_like(tmp_path, rename="benchhand-freecad")) is None
 
 
-def test_this_checkout_adds_the_built_in_manifests_that_lie_outside_the_built_in_folder() -> None:
-    """sheet-flatmat's manifest lies in the built-in folder, which discovery reads anyway, so it isn't named twice."""
-    assert checkout_builtins() == (
-        REPO / "providers/solver-calculix/benchhand-provider.toml",
-        REPO / "providers/topopt-scikit/benchhand-provider.toml",
-    )
-
-
-def test_an_installed_benchhand_core_adds_no_built_in_manifest(tmp_path: Path) -> None:
-    installed = tmp_path / "venv/lib/python3.13/site-packages/benchhand_core"
-    installed.mkdir(parents=True)
-    assert checkout_builtins(installed) == ()
+def test_every_checkout_provider_manifest_is_package_data_of_the_built_in_folder() -> None:
+    """An installed host reads only benchhand_core's built-in folder, so a manifest outside it would ship in no
+    wheel: each entry's manifest lies there, beside its lock (bhn-mlgww)."""
+    assert {name: entry.manifest for name, entry in CHECKOUT_PROVIDERS.items()} == {
+        "sheet-flatmat": CORE_PACKAGE / "providers/builtin/sheet-flatmat/benchhand-provider.toml",
+        "solver-calculix": CORE_PACKAGE / "providers/builtin/solver-calculix/benchhand-provider.toml",
+        "topopt-scikit": CORE_PACKAGE / "providers/builtin/topopt-scikit/benchhand-provider.toml",
+    }
+    assert all((REPO / entry.manifest).is_file() for entry in CHECKOUT_PROVIDERS.values())
 
 
 def test_the_shipped_lock_pins_each_workspace_distribution_at_the_placeholder() -> None:
@@ -282,9 +278,9 @@ def test_each_checkout_providers_shipped_lock_pins_exactly_its_members_at_the_pl
 def test_each_shipped_uv_lock_with_a_placeholder_pin_has_a_checkout_providers_entry() -> None:
     """A shipped ``uv`` provider whose lock pins at the placeholder launches from the checkout only through its
     ``CHECKOUT_PROVIDERS`` entry: without one the host passes its lock on as it is and the build fails on the
-    placeholder's hash. The built-in manifests and those of ``providers/`` each have one, at that manifest."""
+    placeholder's hash. Each built-in manifest has one, at that manifest, and ``providers/`` holds none."""
     manifests = [*(CORE / "providers/builtin").glob("*/benchhand-provider.toml")]
-    manifests += (REPO / "providers").glob("*/benchhand-provider.toml")
+    assert not [*(REPO / "providers").glob("*/benchhand-provider.toml")]
     placeholders: dict[str, Path] = {}
     for path in manifests:
         manifest = load_manifest(path)

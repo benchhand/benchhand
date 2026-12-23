@@ -153,12 +153,7 @@ def test_the_package_is_mpl_2_0_with_pypi_metadata_python_3_11_and_the_document_
 def test_the_one_manifest_is_built_in_package_data_with_the_probe_entry_the_document_hook_and_needs_freecad() -> (
     None
 ):
-    assert sorted(
-        path.relative_to(REPO).as_posix() for path in REPO.glob("providers/**/benchhand-provider.toml")
-    ) == [
-        "providers/solver-calculix/benchhand-provider.toml",
-        "providers/topopt-scikit/benchhand-provider.toml",
-    ]
+    assert sorted(REPO.glob("providers/**/benchhand-provider.toml")) == []
     assert MANIFEST.relative_to(REPO).as_posix() == (
         "packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml"
     )
@@ -218,8 +213,8 @@ def test_spec_010s_built_in_discovery_lists_the_manifest_and_imports_nothing_of_
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == (
-        '{"providers": ["freecad", "sheet-flatmat"], "findings": [], "kinds": ["cli", "cad-app", "cad-app"], '
-        '"imported": []}'
+        '{"providers": ["freecad", "sheet-flatmat", "solver-calculix", "topopt-scikit"], "findings": [], '
+        '"kinds": ["cli", "cad-app", "cad-app", "solver", "cli", "solver"], "imported": []}'
     )
 
 
@@ -558,5 +553,6 @@ def test_discovery_from_installed_wheels_lists_the_manifest_without_importing_th
     out = _run(python, "-c", script, REPO, tmp_path, cwd=tmp_path, env=env)
     assert (
         out.strip()
-        == '[["freecad", "sheet-flatmat"], "builtin", ["cli", "cad-app"], "freecad", true, false, ["probe"], [], []]'
+        == '[["freecad", "sheet-flatmat", "solver-calculix", "topopt-scikit"], "builtin", ["cli", "cad-app"], '
+        '"freecad", true, false, ["probe"], [], []]'
     )
