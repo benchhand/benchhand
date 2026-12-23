@@ -19,7 +19,7 @@ namespace Project.Decision;
 /** Provisional: a decision's front matter. The object is closed (design-v8.3 §2) */
 @summary("DecisionFile")
 @id("https://benchhand.dev/contracts/project/decision.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model DecisionFile {
   id: ProjectDecisionId;
@@ -58,7 +58,7 @@ scalar ProjectDecisionAffects extends string;
 @pattern("^DR-[0-9]{3}$")
 scalar ProjectDecisionId extends string;
 
-/** The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, and the digest of the content they approved (design-v8.3 §5 Decisions) */
+/** The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, the status they chose, and the digest of the content they approved (design-v8.7 §5 Decisions). A status or digest other than the file's makes the decision read as proposed [C-13] */
 model ProjectDecisionApproval {
   by: ProjectNonblankText;
   channel: ProjectApprovalChannel;
@@ -68,6 +68,9 @@ model ProjectDecisionApproval {
   @pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
   at: string;
 
+  /** The status the user chose, which must equal the file's for the approval to count [C-13] */
+  status: ProjectApprovedStatus;
+
   /** The sha256 of the RFC 8785 bytes of the decision's entity without status and approval */
   @pattern("^[0-9a-f]{64}$")
   decision_sha256: string;
@@ -76,6 +79,12 @@ model ProjectDecisionApproval {
 /** A decision's status: proposed, accepted or rejected */
 union ProjectDecisionStatus {
   "proposed",
+  "accepted",
+  "rejected",
+}
+
+/** A status only the user's approval sets: accepted or rejected */
+union ProjectApprovedStatus {
   "accepted",
   "rejected",
 }

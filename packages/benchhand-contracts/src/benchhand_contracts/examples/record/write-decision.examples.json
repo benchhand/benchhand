@@ -5,28 +5,29 @@
       "schema_id": "https://benchhand.dev/contracts/record/write-decision.schema.json",
       "valid": [
         {
+          "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
           "title": "Use press-fit pivot pins",
-          "status": "accepted"
-        },
-        {
-          "decision_id": "DR-003",
-          "title": "Press-fit pivot pins, with a shoulder"
-        },
-        {
-          "decision_id": "DR-002",
-          "status": "superseded",
-          "superseded_by": [
-            "DR-004"
+          "affects": [
+            "LMP-0004"
           ]
+        },
+        {
+          "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WY",
+          "decision_id": "DR-003",
+          "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+          "title": "Press-fit pivot pins, with a shoulder"
         }
       ],
       "invalid": [
         {
           "example": 0,
           "mutation": "remove-property",
-          "pointer": "/title",
+          "pointer": "/op_id",
           "instance": {
-            "status": "accepted"
+            "title": "Use press-fit pivot pins",
+            "affects": [
+              "LMP-0004"
+            ]
           }
         },
         {
@@ -34,25 +35,33 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
+            "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
             "title": "Use press-fit pivot pins",
-            "status": "accepted",
+            "affects": [
+              "LMP-0004"
+            ],
             "x-conformance-unknown": true
           }
         },
         {
           "example": 0,
           "mutation": "wrong-type",
-          "pointer": "/title",
+          "pointer": "/op_id",
           "instance": {
-            "title": 12345,
-            "status": "accepted"
+            "op_id": 12345,
+            "title": "Use press-fit pivot pins",
+            "affects": [
+              "LMP-0004"
+            ]
           }
         },
         {
           "example": 1,
           "mutation": "remove-property",
-          "pointer": "/decision_id",
+          "pointer": "/op_id",
           "instance": {
+            "decision_id": "DR-003",
+            "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
             "title": "Press-fit pivot pins, with a shoulder"
           }
         },
@@ -61,7 +70,9 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
+            "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WY",
             "decision_id": "DR-003",
+            "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
             "title": "Press-fit pivot pins, with a shoulder",
             "x-conformance-unknown": true
           }
@@ -69,46 +80,12 @@
         {
           "example": 1,
           "mutation": "wrong-type",
-          "pointer": "/decision_id",
+          "pointer": "/op_id",
           "instance": {
-            "decision_id": 12345,
+            "op_id": 12345,
+            "decision_id": "DR-003",
+            "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
             "title": "Press-fit pivot pins, with a shoulder"
-          }
-        },
-        {
-          "example": 2,
-          "mutation": "remove-property",
-          "pointer": "/decision_id",
-          "instance": {
-            "status": "superseded",
-            "superseded_by": [
-              "DR-004"
-            ]
-          }
-        },
-        {
-          "example": 2,
-          "mutation": "add-unknown-property",
-          "pointer": "/x-conformance-unknown",
-          "instance": {
-            "decision_id": "DR-002",
-            "status": "superseded",
-            "superseded_by": [
-              "DR-004"
-            ],
-            "x-conformance-unknown": true
-          }
-        },
-        {
-          "example": 2,
-          "mutation": "wrong-type",
-          "pointer": "/decision_id",
-          "instance": {
-            "decision_id": 12345,
-            "status": "superseded",
-            "superseded_by": [
-              "DR-004"
-            ]
           }
         }
       ]
@@ -118,13 +95,15 @@
       "valid": [
         {
           "decision": "DR-003",
-          "path": "design/decisions/DR-003-press-fit-pivot-pins-with-a-shoulder.md",
+          "path": "decisions/DR-003-press-fit-pivot-pins-with-a-shoulder.md",
           "title": "Press-fit pivot pins, with a shoulder",
-          "status": "accepted",
+          "status": "proposed",
           "created": false,
           "rewritten": [
-            "design/decisions/index.md"
-          ]
+            "spec.md"
+          ],
+          "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+          "decision_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
         }
       ],
       "invalid": [
@@ -133,13 +112,15 @@
           "mutation": "remove-property",
           "pointer": "/decision",
           "instance": {
-            "path": "design/decisions/DR-003-press-fit-pivot-pins-with-a-shoulder.md",
+            "path": "decisions/DR-003-press-fit-pivot-pins-with-a-shoulder.md",
             "title": "Press-fit pivot pins, with a shoulder",
-            "status": "accepted",
+            "status": "proposed",
             "created": false,
             "rewritten": [
-              "design/decisions/index.md"
-            ]
+              "spec.md"
+            ],
+            "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+            "decision_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
           }
         },
         {
@@ -148,13 +129,15 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "decision": "DR-003",
-            "path": "design/decisions/DR-003-press-fit-pivot-pins-with-a-shoulder.md",
+            "path": "decisions/DR-003-press-fit-pivot-pins-with-a-shoulder.md",
             "title": "Press-fit pivot pins, with a shoulder",
-            "status": "accepted",
+            "status": "proposed",
             "created": false,
             "rewritten": [
-              "design/decisions/index.md"
+              "spec.md"
             ],
+            "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+            "decision_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
             "x-conformance-unknown": true
           }
         },
@@ -164,13 +147,15 @@
           "pointer": "/decision",
           "instance": {
             "decision": 12345,
-            "path": "design/decisions/DR-003-press-fit-pivot-pins-with-a-shoulder.md",
+            "path": "decisions/DR-003-press-fit-pivot-pins-with-a-shoulder.md",
             "title": "Press-fit pivot pins, with a shoulder",
-            "status": "accepted",
+            "status": "proposed",
             "created": false,
             "rewritten": [
-              "design/decisions/index.md"
-            ]
+              "spec.md"
+            ],
+            "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+            "decision_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
           }
         }
       ]

@@ -5,6 +5,7 @@
 // The record contracts, one file each, in name order. contracts/main.tsp imports this file.
 
 import "./annotations.tsp";
+import "./approve-decision.tsp";
 import "./assembly.tsp";
 import "./bom-row.tsp";
 import "./bundle-manifest.tsp";

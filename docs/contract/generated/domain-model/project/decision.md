@@ -32,7 +32,7 @@ Relationships in diagram 1:
 
 ### `ProjectDecisionApproval`
 
-The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, and the digest of the content they approved (design-v8.3 §5 Decisions)
+The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, the status they chose, and the digest of the content they approved (design-v8.7 §5 Decisions). A status or digest other than the file's makes the decision read as proposed [C-13]
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -40,6 +40,7 @@ The user's approval of an accepted or rejected status, as record.approve_decisio
 | `channel` | `ProjectApprovalChannel = chat\|app` | yes |  |
 | `quote` | `ProjectNonblankText` | yes |  |
 | `at` | `string` | yes | The time in UTC, to the second |
+| `status` | `ProjectApprovedStatus = accepted\|rejected` | yes | The status the user chose, which must equal the file's for the approval to count [C-13] |
 | `decision_sha256` | `string` | yes | The sha256 of the RFC 8785 bytes of the decision's entity without status and approval |
 
 ## Enums
@@ -49,4 +50,5 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | Enum | Values | Description |
 |---|---|---|
 | `ProjectDecisionStatus` | `proposed`, `accepted`, `rejected` | A decision's status: proposed, accepted or rejected |
+| `ProjectApprovedStatus` | `accepted`, `rejected` | A status only the user's approval sets: accepted or rejected |
 | `ProjectApprovalChannel` | `chat`, `app` | Where the user gave an approval: chat or app; never auto |

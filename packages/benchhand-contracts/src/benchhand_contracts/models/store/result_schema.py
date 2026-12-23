@@ -5,8 +5,9 @@ from __future__ import annotations
 
 from enum import Enum
 from typing import Annotated, Literal
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
+from ..project import decision_schema
 
 
 class Kind(Enum):
@@ -18,6 +19,41 @@ class Kind(Enum):
 class Direction(Enum):
     resume = "resume"
     abort = "abort"
+
+
+class DecisionReply(ContractModel):
+    """
+    The reply of record.write_decision or record.approve_decision, as the tool returned it (design-v8.7 §5 Decisions): the decision's id, its file, its title and status as written, created for a new decision, rewritten, the other project files whose links to the decision's old file name changed, sorted, sha256, the sha256 of the file's bytes, the start of the next write, and decision_sha256, the digest of its content that an approval binds: the sha256 of the RFC 8785 bytes of its entity without status and approval
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision id, DR- and three digits
+    """
+    path: Annotated[str, Field(pattern="^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$")]
+    """
+    A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+    """
+    title: Annotated[
+        str,
+        Field(
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+        ),
+    ]
+    """
+    Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike
+    """
+    status: decision_schema.ProjectDecisionStatus
+    created: bool
+    rewritten: list[
+        Annotated[str, StringConstraints(pattern=r"^[^/\u0000-\u001f\u007f]+(/[^/\u0000-\u001f\u007f]+)*$")]
+    ]
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    decision_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 
 
 class RecoveredSlot(ContractModel):
@@ -56,7 +92,7 @@ class PlanReply(ContractModel):
 
 class ResultRecord(ContractModel):
     """
-    Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision retitle or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own. at is when the result was written, in UTC to the second. The object is closed
+    Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, or the DecisionReply of a decision that a one-path write created, updated or approved. The object is closed
     """
 
     model_config = ConfigDict(
@@ -77,4 +113,4 @@ class ResultRecord(ContractModel):
     """
     A date-time in UTC to the second, RFC 3339-shaped: an uppercase T and the offset Z
     """
-    reply: PlanReply
+    reply: PlanReply | DecisionReply

@@ -11,7 +11,7 @@ export type ResultTimestamp = string;
 export type ResultFilePath = string;
 
 /**
- * Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision retitle or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own. at is when the result was written, in UTC to the second. The object is closed
+ * Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, or the DecisionReply of a decision that a one-path write created, updated or approved. The object is closed
  */
 export interface ResultRecord {
   format: "benchhand.result/1";
@@ -19,7 +19,7 @@ export interface ResultRecord {
   kind: "restore" | "decision" | "flow";
   plan_id: string;
   at: ResultTimestamp;
-  reply: PlanReply;
+  reply: PlanReply | DecisionReply;
 }
 /**
  * The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot
@@ -36,4 +36,26 @@ export interface PlanReply {
 export interface RecoveredSlot {
   path: ResultFilePath;
   slot: ResultFilePath;
+}
+/**
+ * The reply of record.write_decision or record.approve_decision, as the tool returned it (design-v8.7 §5 Decisions): the decision's id, its file, its title and status as written, created for a new decision, rewritten, the other project files whose links to the decision's old file name changed, sorted, sha256, the sha256 of the file's bytes, the start of the next write, and decision_sha256, the digest of its content that an approval binds: the sha256 of the RFC 8785 bytes of its entity without status and approval
+ */
+export interface DecisionReply {
+  /**
+   * A decision id, DR- and three digits
+   */
+  decision: string;
+  path: ResultFilePath;
+  /**
+   * Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike
+   */
+  title: string;
+  /**
+   * A decision's status: proposed, accepted or rejected
+   */
+  status: "proposed" | "accepted" | "rejected";
+  created: boolean;
+  rewritten: ResultFilePath[];
+  sha256: string;
+  decision_sha256: string;
 }

@@ -31,7 +31,7 @@ class RecordReadInput(ContractModel):
 
 class RecordReadPayload(ContractModel):
     """
-    What record.read returns: the file's path as the call named it and its text as written
+    What record.read returns: the file's path as the call named it, its text as written and the sha256 of its bytes, the start a write of the file names. A decision file under decisions/ that reads as a decision also gives decision_sha256, the digest of its content that record.approve_decision binds (design-v8.7 §5 Decisions; bead bhn-gp6tx.13)
     """
 
     model_config = ConfigDict(
@@ -50,4 +50,12 @@ class RecordReadPayload(ContractModel):
     text: str
     """
     The file's text, decoded as UTF-8, with its line endings as written. On the MCP surface a text past the result bound (20,000 bytes by default, spec 008 FR-037) can't be shown: result.retrieve can't split one string, so such a file reads only on the command line for now
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The sha256 of the file's bytes, in lowercase hex
+    """
+    decision_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    For a decision: the sha256 of the RFC 8785 bytes of its entity without status and approval
     """

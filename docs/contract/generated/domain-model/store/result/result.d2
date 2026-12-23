@@ -13,7 +13,12 @@ direction: right
     "kind": "enum restore|decision|flow" { constraint: "req" }
     "plan_id": "string" { constraint: "req" }
     "at": "ResultTimestamp" { constraint: "req" }
-    "reply": "PlanReply" { constraint: "req" }
+    "reply": "PlanReply or DecisionReply" { constraint: "req" }
+  }
+  "store_result__reply": {
+    class: union
+    label: "result.reply  «union»"
+    shape: sql_table
   }
   "store_result__PlanReply": {
     class: owned
@@ -31,7 +36,22 @@ direction: right
     "path": "ResultFilePath" { constraint: "req" }
     "slot": "ResultFilePath" { constraint: "req" }
   }
+  "store_result__DecisionReply": {
+    class: owned
+    label: "DecisionReply  «type»"
+    shape: sql_table
+    "decision": "ProjectDecisionId" { constraint: "req" }
+    "path": "ResultFilePath" { constraint: "req" }
+    "title": "ProjectNonblankText" { constraint: "req" }
+    "status": "ProjectDecisionStatus = proposed|accepted|rejected" { constraint: "req" }
+    "created": "boolean" { constraint: "req" }
+    "rewritten": "ResultFilePath[]" { constraint: "req" }
+    "sha256": "string" { constraint: "req" }
+    "decision_sha256": "string" { constraint: "req" }
+  }
 }
 
+"aggregate__store_result"."store_result__PlanReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
+"aggregate__store_result"."store_result__DecisionReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__PlanReply"."recovered" -> "aggregate__store_result"."store_result__RecoveredSlot": "recovered [0..*]" { class: composition }
-"aggregate__store_result"."store_result"."reply" -> "aggregate__store_result"."store_result__PlanReply": "reply [1]" { class: composition }
+"aggregate__store_result"."store_result"."reply" -> "aggregate__store_result"."store_result__reply": "reply [1]" { class: composition }

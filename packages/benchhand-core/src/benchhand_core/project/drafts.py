@@ -31,7 +31,7 @@ from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage.lock import hold_store_lock
 
-__all__ = ["DRAFT_MESSAGE", "Drafted", "draft_refs", "take_draft", "worktree_name"]
+__all__ = ["DRAFT_MESSAGE", "Drafted", "draft_refs", "take_draft", "take_draft_held", "worktree_name"]
 
 DRAFT_MESSAGE = "benchhand: draft\n"
 MAIN_WORKTREE = "main"
@@ -65,26 +65,30 @@ def take_draft(opened: Opened) -> Drafted | Finding:
     store = find_store(opened.folder)
     if not isinstance(store, Store):
         raise RuntimeError(f"{opened.folder} is no longer in the repository it was opened in")
-    state = WorktreeState(opened.project_id, opened.worktree_id)
     with hold_store_lock(store.common_dir, opened.project_id):
-        head_ref = state.ref("head")
-        reference = store.repo.references.get(head_ref)
-        head = None if reference is None else store.repo[reference.target].peel(pygit2.Commit)
-        captured = capture(
-            store.repo, opened.folder, opened.project_path, None if head is None else head.tree
-        )
-        if isinstance(captured, Finding):
-            return captured
-        tree = _tree(store.repo, captured)
-        if head is not None and _unchanged(captured, tree, head):
-            return Drafted(None, head.id, captured.findings)
-        draft, written = _commit(store.repo, captured, tree)
-        ref = f"{draft_refs(opened.project_id, worktree_name(store))}{new_ulid()}"
-        create_ref(store, ref, draft, written=written)
-        if head is None:
-            create_ref(store, head_ref, draft)
-        else:
-            update_ref(store, head_ref, head.id, draft)
+        return take_draft_held(store, opened)
+
+
+def take_draft_held(store: Store, opened: Opened) -> Drafted | Finding:
+    """:func:`take_draft` for a caller that holds the project's store lock in ``store``, such as a decision
+    retitle, which drafts and plans under one lock (design-v8.7 §5 Decisions, step 4)."""
+    state = WorktreeState(opened.project_id, opened.worktree_id)
+    head_ref = state.ref("head")
+    reference = store.repo.references.get(head_ref)
+    head = None if reference is None else store.repo[reference.target].peel(pygit2.Commit)
+    captured = capture(store.repo, opened.folder, opened.project_path, None if head is None else head.tree)
+    if isinstance(captured, Finding):
+        return captured
+    tree = _tree(store.repo, captured)
+    if head is not None and _unchanged(captured, tree, head):
+        return Drafted(None, head.id, captured.findings)
+    draft, written = _commit(store.repo, captured, tree)
+    ref = f"{draft_refs(opened.project_id, worktree_name(store))}{new_ulid()}"
+    create_ref(store, ref, draft, written=written)
+    if head is None:
+        create_ref(store, head_ref, draft)
+    else:
+        update_ref(store, head_ref, head.id, draft)
     return Drafted(draft, draft, captured.findings)
 
 

@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// record.approve_decision: the user's approval of a decision, bound to its content and to the status they chose
+// (design-v8.7 §5 Decisions, step 6; O18; bead bhn-gp6tx.13) [C-13].
+
+import "@typespec/json-schema";
+import "../project/decision.tsp";
+import "../store/one-path-plan.tsp";
+import "../store/result.tsp";
+import "../tool/descriptor.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/record/approve-decision/")
+namespace Records.ApproveDecision;
+
+const recordApproveDecisionTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "record.approve_decision",
+  title: "Record the user's approval of a decision",
+  description: "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id returns the first reply and writes nothing.",
+  access: "write",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  phase: 3,
+  v8_layout: true,
+  annotations: #{
+    read_only: false,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+  },
+};
+
+/** Provisional: the arguments of record.approve_decision (design-v8.7 §5 Decisions, step 6; O18; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. id names the decision, decision_sha256 the digest of the content the user approved, as record.read returned it, and status the status they chose. by, channel and quote are the user's approval, as release.approve takes it: a blank by or quote, or a channel other than chat or app, is refused. The payload is RecordApproveDecisionPayload */
+@summary("benchhand record.approve_decision arguments, provisional")
+@id("https://benchhand.dev/contracts/record/approve-decision.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+@extension("x-tool", recordApproveDecisionTool)
+@extension("x-tool-payload", RecordApproveDecisionPayload)
+model RecordApproveDecisionArguments {
+  /** The call's id, a ULID: a retry with the same op_id returns the first reply */
+  op_id: Store.OnePathPlan.OpUlid;
+
+  /** The decision approved */
+  id: Project.Decision.ProjectDecisionId;
+
+  /** The digest of the decision's content that the user approved, as record.read returned it */
+  @pattern("^[0-9a-f]{64}$")
+  decision_sha256: string;
+
+  /** The status the user chose */
+  status: Project.Decision.ProjectApprovedStatus;
+
+  /** Who approved it */
+  by: Project.Decision.ProjectNonblankText;
+
+  /** Where they approved it: chat or app */
+  channel: Project.Decision.ProjectApprovalChannel;
+
+  /** The user's own words */
+  quote: Project.Decision.ProjectNonblankText;
+}
+
+/** What record.approve_decision returns: the decision as it wrote it (Store.Result.DecisionReply) */
+model RecordApproveDecisionPayload {
+  ...Store.Result.DecisionReply;
+}
+
+@@example(
+  RecordApproveDecisionArguments,
+  #{
+    op_id: "01JFZ8Q4K2M7N3P5R6S8T9V0WZ",
+    id: "DR-003",
+    decision_sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    status: "accepted",
+    by: "Sjors",
+    channel: "chat",
+    quote: "Yes, go with the shoulder pins",
+  }
+);
+@@example(
+  RecordApproveDecisionPayload,
+  #{
+    decision: "DR-003",
+    path: "decisions/DR-003-press-fit-pivot-pins-with-a-shoulder.md",
+    title: "Press-fit pivot pins, with a shoulder",
+    status: "accepted",
+    created: false,
+    rewritten: #[],
+    sha256: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+    decision_sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  }
+);

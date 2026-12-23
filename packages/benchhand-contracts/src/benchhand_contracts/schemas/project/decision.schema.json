@@ -4,7 +4,7 @@
   "title": "DecisionFile",
   "description": "Provisional: a decision's front matter. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -81,7 +81,7 @@
       "pattern": "^DR-[0-9]{3}$"
     },
     "ProjectDecisionApproval": {
-      "description": "The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, and the digest of the content they approved (design-v8.3 §5 Decisions)",
+      "description": "The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, the status they chose, and the digest of the content they approved (design-v8.7 §5 Decisions). A status or digest other than the file's makes the decision read as proposed [C-13]",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -89,6 +89,7 @@
         "channel",
         "quote",
         "at",
+        "status",
         "decision_sha256"
       ],
       "properties": {
@@ -106,6 +107,10 @@
           "type": "string",
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
         },
+        "status": {
+          "description": "The status the user chose, which must equal the file's for the approval to count [C-13]",
+          "$ref": "#/$defs/ProjectApprovedStatus"
+        },
         "decision_sha256": {
           "description": "The sha256 of the RFC 8785 bytes of the decision's entity without status and approval",
           "type": "string",
@@ -117,6 +122,13 @@
       "description": "A decision's status: proposed, accepted or rejected",
       "enum": [
         "proposed",
+        "accepted",
+        "rejected"
+      ]
+    },
+    "ProjectApprovedStatus": {
+      "description": "A status only the user's approval sets: accepted or rejected",
+      "enum": [
         "accepted",
         "rejected"
       ]

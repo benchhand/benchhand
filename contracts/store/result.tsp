@@ -4,9 +4,12 @@
 
 // The result blob that <P>/results/<wt>/<op_id> names: the stored reply of a finished write plan, so a retry with
 // the same op_id returns it and a replay after it only resumes (design-v8.7 §§3, 5 Restore; bead bhn-gp6tx.2)
-// [C-18, FI-8]. A named save's result (M2.8) joins this record with its own reply.
+// [C-18, FI-8]. A named save's result (M2.8) joins this record with its own reply. A decision written without a
+// plan, a create, an update or an approval, stores its tool's reply (design-v8.7 §5 Decisions, step 5; bead
+// bhn-gp6tx.13) [INV-1, C-17].
 
 import "@typespec/json-schema";
+import "../project/decision.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -14,10 +17,10 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.dev/contracts/store/result/")
 namespace Store.Result;
 
-/** Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision retitle or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own. at is when the result was written, in UTC to the second. The object is closed */
+/** Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, or the DecisionReply of a decision that a one-path write created, updated or approved. The object is closed */
 @summary("ResultRecord")
 @id("https://benchhand.dev/contracts/store/result.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model ResultRecord {
   format: "benchhand.result/1";
@@ -31,7 +34,7 @@ model ResultRecord {
   plan_id: string;
 
   at: ResultTimestamp;
-  reply: PlanReply;
+  reply: PlanReply | DecisionReply;
 }
 
 /** The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot */
@@ -45,6 +48,22 @@ model PlanReply {
 
   @minValue(0)
   recovered_omitted: int32;
+}
+
+/** The reply of record.write_decision or record.approve_decision, as the tool returned it (design-v8.7 §5 Decisions): the decision's id, its file, its title and status as written, created for a new decision, rewritten, the other project files whose links to the decision's old file name changed, sorted, sha256, the sha256 of the file's bytes, the start of the next write, and decision_sha256, the digest of its content that an approval binds: the sha256 of the RFC 8785 bytes of its entity without status and approval */
+model DecisionReply {
+  decision: Project.Decision.ProjectDecisionId;
+  path: ResultFilePath;
+  title: Project.Decision.ProjectNonblankText;
+  status: Project.Decision.ProjectDecisionStatus;
+  created: boolean;
+  rewritten: ResultFilePath[];
+
+  @pattern("^[0-9a-f]{64}$")
+  sha256: string;
+
+  @pattern("^[0-9a-f]{64}$")
+  decision_sha256: string;
 }
 
 /** A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder */
@@ -75,6 +94,26 @@ scalar ResultTimestamp extends string;
       to: "2222222222222222222222222222222222222222",
       recovered: #[],
       recovered_omitted: 0,
+    },
+  }
+);
+@@example(
+  ResultRecord,
+  #{
+    format: "benchhand.result/1",
+    op_id: "01JH0000000000000000000003",
+    kind: "decision",
+    plan_id: "01JH0000000000000000000004",
+    at: "2026-12-22T10:00:00Z",
+    reply: #{
+      decision: "DR-004",
+      path: "decisions/DR-004-hinge-pin.md",
+      title: "Hinge pin",
+      status: "proposed",
+      created: true,
+      rewritten: #[],
+      sha256: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+      decision_sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
     },
   }
 );

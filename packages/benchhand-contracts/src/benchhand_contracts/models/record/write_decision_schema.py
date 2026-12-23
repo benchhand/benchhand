@@ -3,43 +3,69 @@
 
 from __future__ import annotations
 
-from benchhand_contracts.base import ContractModel
-from pydantic import ConfigDict, Field, StringConstraints
-from . import common_schema
-from enum import Enum
 from typing import Annotated
+from pydantic import ConfigDict, Field, StringConstraints
+from benchhand_contracts.base import ContractModel
+from ..project import decision_schema
 
 
-class SelectionConfirmation(ContractModel):
+class RecordWriteDecisionArguments(ContractModel):
     """
-    The selection a new decision confirms (spec 013, FR-049): the digest of the selection.assess report the user reviewed, the part and the candidate chosen under it
+    Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes and affects replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand record.write_decision arguments, provisional",
         populate_by_name=True,
     )
-    report_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    op_id: Annotated[str, Field(pattern="^[0-7][0-9A-HJKMNP-TV-Z]{25}$")]
     """
-    The report_sha256 of the reviewed selection.assess report
+    The call's id, a ULID: a retry with the same op_id returns the first reply
     """
-    part: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    decision_id: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A part number
+    The decision to update. Absent writes a new one
     """
-    candidate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-
-
-class DesignDecisionStatus(Enum):
-    proposed = "proposed"
-    accepted = "accepted"
-    rejected = "rejected"
-    superseded = "superseded"
+    sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The sha256 of the decision file's bytes that the update starts from, in lowercase hex
+    """
+    title: Annotated[
+        str | None,
+        Field(
+            max_length=500,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
+        ),
+    ] = None
+    """
+    One line, the title the slug comes from
+    """
+    body: Annotated[str | None, Field(max_length=1048576)] = None
+    """
+    The decision's Markdown body, which replaces the one it has
+    """
+    status: decision_schema.ProjectDecisionStatus | None = None
+    """
+    proposed; accepted and rejected need record.approve_decision
+    """
+    supersedes: list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None = None
+    """
+    The decisions it supersedes
+    """
+    affects: list[Annotated[str, StringConstraints(min_length=1)]] | None = None
+    """
+    What it affects: part numbers, requirement ids, or flow
+    """
+    slug: Annotated[str | None, Field(max_length=100, pattern="^[a-z0-9]+(-[a-z0-9]+)*$")] = None
+    """
+    The file name's slug, lowercase letters and digits joined by -
+    """
 
 
 class RecordWriteDecisionPayload(ContractModel):
     """
-    The decision as read back from disk after the write (spec 012, FR-012). rewritten lists the other project files whose links to the old file name changed, sorted
+    What record.write_decision returns: the decision as it wrote it (Store.Result.DecisionReply)
     """
 
     model_config = ConfigDict(
@@ -48,67 +74,25 @@ class RecordWriteDecisionPayload(ContractModel):
     )
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; design/decisions/DR-###-<slug>.md holds it
+    A decision id, DR- and three digits
     """
-    path: Annotated[str, Field(pattern="^(design|hw)/[^\\\\]+$")]
+    path: Annotated[str, Field(pattern="^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$")]
     """
-    The decision file's project path, after any rename
+    A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
     """
     title: Annotated[
         str,
         Field(
-            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
         ),
     ]
     """
-    One line of text: at least one character that isn't whitespace, and no line break of any kind
+    Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike
     """
-    status: DesignDecisionStatus
-    superseded_by: Annotated[list[common_schema.Decision] | None, Field(min_length=1)] = None
+    status: decision_schema.ProjectDecisionStatus
     created: bool
-    """
-    True for a new decision, false for an update
-    """
-    rewritten: list[Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]]
-
-
-class RecordWriteDecisionArguments(ContractModel):
-    """
-    Provisional: the arguments of record.write_decision (spec 012, FR-005, FR-013 and FR-050). Without decision_id the call writes a new design decision, which needs a title and a status of proposed, accepted or rejected, takes today's date and the next number, and takes no slug or superseded_by. With decision_id it updates that decision, and needs at least one of title, status, superseded_by, slug and body. A new slug is the file name's, lowercase words joined by -; a title without a slug takes the slug of the new title. The status superseded needs superseded_by, and any other status drops it. With confirm, the call writes a new decision whose status is accepted, and takes no decision_id, slug or superseded_by. The payload is RecordWriteDecisionPayload
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        title="benchhand record.write_decision arguments, provisional",
-        populate_by_name=True,
-    )
-    decision_id: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
-    """
-    The decision to update. Absent writes a new one
-    """
-    title: Annotated[
-        str | None,
-        Field(
-            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
-        ),
-    ] = None
-    """
-    One line of text: at least one character that isn't whitespace, and no line break of any kind
-    """
-    status: DesignDecisionStatus | None = None
-    superseded_by: Annotated[list[common_schema.Decision] | None, Field(min_length=1)] = None
-    """
-    The decisions that replace this one, which status superseded needs
-    """
-    slug: Annotated[str | None, Field(max_length=100, pattern="^[a-z0-9]+(-[a-z0-9]+)*$")] = None
-    """
-    The file name's slug, lowercase letters and digits joined by -
-    """
-    body: str | None = None
-    """
-    The decision's Markdown body, which replaces the one it has
-    """
-    confirm: SelectionConfirmation | None = None
-    """
-    Confirms a selection candidate with this new decision
-    """
+    rewritten: list[
+        Annotated[str, StringConstraints(pattern=r"^[^/\u0000-\u001f\u007f]+(/[^/\u0000-\u001f\u007f]+)*$")]
+    ]
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    decision_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]

@@ -994,6 +994,34 @@
     },
     {
       "descriptor": {
+        "name": "record.approve_decision",
+        "title": "Record the user's approval of a decision",
+        "description": "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id returns the first reply and writes nothing.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/record/approve-decision.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/record/approve-decision.schema.json#/$defs/RecordApproveDecisionPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "record.approve_decision.input.schema.json",
+      "output_schema": "record.approve_decision.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "record.read",
         "title": "Read a record file",
         "description": "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written and doesn't check it against its contract. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
@@ -1011,11 +1039,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/record/read.schema.json",
-        "version": "0.3.0"
+        "version": "0.4.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
-        "version": "0.3.0"
+        "version": "0.4.0"
       },
       "input_schema": "record.read.input.schema.json",
       "output_schema": "record.read.output.schema.json"
@@ -1050,26 +1078,27 @@
     {
       "descriptor": {
         "name": "record.write_decision",
-        "title": "Write or update a design decision",
-        "description": "Writes a new design decision as the next DR-###, or updates the decision decision_id names: a retitle, a status change, a supersede, a slug rename or a new body. With confirm, the new decision confirms a selection candidate (spec 013, FR-046, FR-049, FR-051): it is written together with design/manufacturing/selection.yaml as confirmed, in one commit, after the reviewed report digest is checked against a fresh assessment under the project lock. A retitle or slug rename moves the decision's file and rewrites every link to its old file name in the record's documents and the decision index, and the decision keeps its id. A superseded decision names the existing decisions that replace it. Reads the decision back from disk and returns it. Refuses, and writes nothing, for an unknown id, a decision file edited by hand into a shape the decision contract refuses, a replacement that names no readable decision or the decision itself, a confirmation whose report_sha256 isn't the current report's (selection.confirm_stale) or whose candidate isn't final under the part (selection.confirm_ineligible), and a file that changed meanwhile. Writes design decisions only; flow.transition writes gate decisions.",
+        "title": "Write or update a decision",
+        "description": "Writes a new decision as decisions/DR-nnn-<slug>.md, numbered one past the highest DR number in decisions/, or updates the decision decision_id names: its title, body, supersedes or affects. Writes only the status proposed: accepted and rejected need the user's approval through record.approve_decision, so a call that sets either is refused with decision.approval_missing, and an update of an approved decision writes it back as proposed without its approval. An update takes sha256, the sha256 of the file's bytes as record.read or the last write returned them: a file an editor saved since is write.conflict, and its bytes stay. A new title takes its slug unless slug names one, and a new slug renames the file and rewrites every relative Markdown link to it in spec.md and decisions/*.md; the id never changes. A retry with the same op_id returns the first reply and writes nothing. Refuses, writing nothing, an unknown id, a decision whose front matter names another id than its file, a supersedes naming no other decision, and a new decision past DR-999.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": true,
         "annotations": {
           "read_only": false,
-          "destructive": true,
-          "idempotent": false,
+          "destructive": false,
+          "idempotent": true,
           "open_world": false
         }
       },
       "input": {
         "id": "https://benchhand.dev/contracts/record/write-decision.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "record.write_decision.input.schema.json",
       "output_schema": "record.write_decision.output.schema.json"

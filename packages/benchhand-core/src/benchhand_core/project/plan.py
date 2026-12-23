@@ -134,6 +134,7 @@ __all__ = [
     "RESUME",
     "PlanStep",
     "Replayed",
+    "begin_held",
     "begin_plan",
     "interrupted",
     "replay",
@@ -227,23 +228,29 @@ def begin_plan(site: PlanSite, plan: Plan) -> Replayed | Finding:
     call is ``write.interrupted``, and nothing is written."""
     try:
         with _locked(site):
-            pause("plan.begin")
-            stored = read_result(site, plan.op_id)
-            if stored is not None:
-                return stored if isinstance(stored, Finding) else _reply(site, stored)
-            found = read_intent(site)
-            if found is not None:
-                return found if isinstance(found, Finding) else _interrupted(found[1])
-            head = site.store.repo.references.get(site.state.ref("head"))
-            if head is None or head.target != plan.start:
-                raise ValueError("a write plan starts from the commit <W>/head names")
-            written = write_intent(site, _new_intent(site, plan))
-            if isinstance(written, Finding):
-                return written
-            pause("intent.created")
-            return _replay(site, RESUME)
+            return begin_held(site, plan)
     except StorageBusyError as busy:
         return busy.finding()
+
+
+def begin_held(site: PlanSite, plan: Plan) -> Replayed | Finding:
+    """:func:`begin_plan` for a caller that holds the project's store lock, such as a retitle, which takes its
+    draft and plans it under the one lock (design-v8.7 §5 Decisions, step 4)."""
+    pause("plan.begin")
+    stored = read_result(site, plan.op_id)
+    if stored is not None:
+        return stored if isinstance(stored, Finding) else _reply(site, stored)
+    found = read_intent(site)
+    if found is not None:
+        return found if isinstance(found, Finding) else _interrupted(found[1])
+    head = site.store.repo.references.get(site.state.ref("head"))
+    if head is None or head.target != plan.start:
+        raise ValueError("a write plan starts from the commit <W>/head names")
+    written = write_intent(site, _new_intent(site, plan))
+    if isinstance(written, Finding):
+        return written
+    pause("intent.created")
+    return _replay(site, RESUME)
 
 
 def _new_intent(site: PlanSite, plan: Plan) -> IntentRecord:
@@ -576,7 +583,7 @@ def _finish(
 ) -> Replayed | Finding:
     """Move ``<W>/head`` to the stored reply's commit by matching update, then delete the intent. A stored reply of
     another plan moves nothing."""
-    if stored.plan_id != intent.plan_id:
+    if stored.plan_id != intent.plan_id or not isinstance(stored.reply, PlanReply):
         return _not_this_plan(site, intent)
     to = stored.reply.to
     head = site.state.ref("head")
@@ -588,10 +595,15 @@ def _finish(
     return _reply(site, stored)
 
 
-def _reply(site: PlanSite, stored: ResultRecord) -> Replayed:
+def _reply(site: PlanSite, stored: ResultRecord) -> Replayed | Finding:
     """The stored reply of a finished plan, as its run gave it, with ``write.goal_kept`` for each goal name a link
     install of the plan kept that is still there: a replay after a kill finds the path at its goal and installs
-    nothing, so the names are read from ``.benchhand/recovered/``, not from the run."""
+    nothing, so the names are read from ``.benchhand/recovered/``, not from the run. The reply of a decision that
+    no plan wrote is ``write.record_invalid``: its ``op_id`` names another operation."""
+    if not isinstance(stored.reply, PlanReply):
+        name = result_ref(site, stored.op_id)
+        message = f"{name} is the reply of a decision write, not of a write plan, so nothing was changed"
+        return Finding(code=RECORD_INVALID, severity=Severity.error, subject=name, message=message)
     goals = retained_goals(site.folder, stored.plan_id)
     findings = [goal_kept(site.folder, goal.path, goal.file) for goal in goals.kept]
     findings.extend(goals.skipped)
