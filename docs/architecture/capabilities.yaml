@@ -3497,6 +3497,58 @@ tools:
     note: Opens the session's project and binds the session to it; writes
       the worktree id, the location ref and, with init, benchhand.toml
       (design-v8.7 §5 Open).
+  - name: machine.new
+    capability: machine-profile
+    access: write
+    input: server/machine-tools.schema.json
+    output: server/machine-tools.schema.json#/$defs/MachineNewPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/server/machine-tools.tsp#machineNewTool
+    note: Adds a machine to the users library through the one-path write under the library lock; with a required field missing it returns the missing fields and writes nothing (design-v8.7 §7).
+  - name: machine.edit
+    capability: machine-profile
+    access: write
+    input: server/machine-tools.schema.json#/$defs/MachineEditInput
+    output: server/machine-tools.schema.json#/$defs/MachineEditPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/server/machine-tools.tsp#machineEditTool
+    note: Sets fields of a library machine with tomlkit through the one-path write; an editors save meanwhile is write.conflict (design-v8.7 §7).
+  - name: machine.list
+    capability: machine-profile
+    access: read
+    input: server/machine-tools.schema.json#/$defs/MachineListInput
+    output: server/machine-tools.schema.json#/$defs/MachineListPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/server/machine-tools.tsp#machineListTool
+    note: The library, the projects entries, the machine each process uses and the uncalibrated ones; machine.missing with the next action machine.new when a project has none (design-v8.7 §7).
+  - name: machine.show
+    capability: machine-profile
+    access: read
+    input: server/machine-tools.schema.json#/$defs/MachineShowInput
+    output: server/machine-tools.schema.json#/$defs/MachineShowPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/server/machine-tools.tsp#machineShowTool
+    note: A machine as the project resolves it, with the source of each field (design-v8.7 §7).
   - name: contracts.describe
     capability: mcp-server
     access: read

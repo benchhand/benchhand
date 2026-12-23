@@ -439,6 +439,118 @@
     },
     {
       "descriptor": {
+        "name": "machine.edit",
+        "title": "Edit a machine of the library",
+        "description": "Sets fields of a machine that the user's machine library holds, keeping the file's comments and layout, and checks the whole machine against its schema before it writes. A field that the call names replaces the field; a table such as calibrated is set field by field. Takes the library lock and writes through the one-path write: an editor's save that lands meanwhile gives write.conflict and its bytes stay where they are, and the bytes the edit replaces are kept under ~/.config/benchhand/recovered/. A version already saved keeps its own snapshot of the machine; the next save records the change.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineEditInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineEditPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "machine.edit.input.schema.json",
+      "output_schema": "machine.edit.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "machine.list",
+        "title": "List the machines",
+        "description": "Lists the machines of the user's library and the entries of the open project's machines.toml, the machine each process of the project uses, and the machines with no calibrated values. A project with no machine for the process of its made parts gets machine.missing and the next action machine.new. Changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineListInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineListPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "machine.list.input.schema.json",
+      "output_schema": "machine.list.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "machine.new",
+        "title": "Add a machine to the library",
+        "description": "Adds a machine to the user's machine library, ~/.config/benchhand/machines.toml, under the id given. Takes the process and the fields known so far. When a required field is missing it returns each missing field with its type, unit, help and an example, writes nothing, and the call is made again with the answers. Refuses an id that the library holds, and a machine that breaks its schema, naming each field. Takes the library lock and writes through the one-path write, so a save an editor made to the file meanwhile is never overwritten.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineNewPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "machine.new.input.schema.json",
+      "output_schema": "machine.new.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "machine.show",
+        "title": "Show a machine",
+        "description": "Shows a machine as the open project resolves it: the library entry with the project's overrides merged field by field, and where each field came from. Without an id it shows the machine the project uses for the process, fdm by default, and refuses with machine.missing and the next action machine.new when the project has none. Changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineShowInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/server/machine-tools.schema.json#/$defs/MachineShowPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "machine.show.input.schema.json",
+      "output_schema": "machine.show.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "model.build",
         "title": "Build the record",
         "description": "Builds each part whose inputs changed in its kernel provider, CadQuery or build123d, from its `model.py`, and writes STEP AP242, GLB, each part's build record and `build.json` last into a staged build under `.benchhand/staging/<job-id>/`. A part whose inputs are unchanged stands in from its stored build. Runs at any stage: building is never checked against `flow.stage`. Every build is a job: the call waits for it, or returns its handle when it estimates the work at over 30 s. Refused before any kernel runs when the record fails its budget or completeness check, or `kernel` doesn't match a part's `model.py`. A failed or cancelled build stages nothing.",

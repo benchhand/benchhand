@@ -107,6 +107,21 @@ def hold_existing_store_lock(common_dir: Path, project_id: str) -> Iterator[Path
         yield path
 
 
+LIBRARY_LOCK = "machines.lock"  # the machine library's lock file, beside machines.toml
+
+
+@contextlib.contextmanager
+def hold_library_lock(directory: Path) -> Iterator[Path]:
+    """Take the machine library's lock, `machines.lock` in the library folder `directory`, waiting at most
+    `LOCK_WAIT_SECONDS`, and hold it for the block; yields the lock file. The folder and the file are created when
+    missing. A wait past the bound raises `StorageBusyError` naming the file. A step never takes it while it holds
+    a project's lock, so the two can't deadlock (design-v8.7 §7, Library writes)."""
+    path = directory / LIBRARY_LOCK
+    directory.mkdir(parents=True, exist_ok=True)
+    with _held(os.open(path, _OPEN, _LOCK_FILE_MODE), path):
+        yield path
+
+
 @contextlib.contextmanager
 def hold_folder_lock(folder: Path) -> Iterator[Path]:
     """Take an exclusive `flock` on the folder `folder` itself, waiting at most `LOCK_WAIT_SECONDS`, and hold it for

@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 114 (59 planned, 49 proposed, 6 dropped). CLI commands: 35 (6 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 118 (63 planned, 49 proposed, 6 dropped). CLI commands: 35 (6 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -91,7 +91,7 @@ MCP tools: 114 (59 planned, 49 proposed, 6 dropped). CLI commands: 35 (6 built, 
 | [env-doctor](#env-doctor) | Environment doctor | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 1 | 2 |
 | [setup](#setup) | Setup and the managed FreeCAD install | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 0 | 1 |
 | [record-ops](#record-ops) | Typed record operations | mcp-surface | `containers.md:recordOps` | planned | baseline | `packages/benchhand`, `packages/benchhand-core` | 7 | 0 |
-| [machine-profile](#machine-profile) | Machine capability profile | core | `containers.md:record` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
+| [machine-profile](#machine-profile) | Machine capability profile | core | `containers.md:record` | planned | baseline | `packages/benchhand-core` | 6 | 0 |
 | [interaction-chat-fallbacks](#interaction-chat-fallbacks) | Interaction layer, chat baseline | interaction | `containers.md:interaction` | planned | baseline | `packages/benchhand` | 0 | 0 |
 | [gate-packet](#gate-packet) | Gate packet | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
 | [bounded-results](#bounded-results) | Bounded results with a retrieve handle | mcp-surface | `containers.md:surface` | planned | deferred | `packages/benchhand`, `contracts` | 1 | 0 |
@@ -551,6 +551,10 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `jobs.status` | [job-service](#job-service) | read | `jobs/tools.schema.json#/$defs/JobStatusInput` | `jobs/job.schema.json#/$defs/JobHandle` | sync | none | P3 | planned | contract: `contracts/jobs/tools.tsp#jobsStatusTool` | – |
 | `jobs.strays` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `process_lifecycle.py` | `process_lifecycle.py strays` |
 | `layout.from_concept` | [layout-skeleton](#layout-skeleton) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md#12-build-api-d7` | `concept.py handoff` |
+| `machine.edit` | [machine-profile](#machine-profile) | write | `server/machine-tools.schema.json#/$defs/MachineEditInput` | `server/machine-tools.schema.json#/$defs/MachineEditPayload` | sync | none | P3 | planned | contract: `contracts/server/machine-tools.tsp#machineEditTool` | – |
+| `machine.list` | [machine-profile](#machine-profile) | read | `server/machine-tools.schema.json#/$defs/MachineListInput` | `server/machine-tools.schema.json#/$defs/MachineListPayload` | sync | none | P3 | planned | contract: `contracts/server/machine-tools.tsp#machineListTool` | – |
+| `machine.new` | [machine-profile](#machine-profile) | write | `server/machine-tools.schema.json` | `server/machine-tools.schema.json#/$defs/MachineNewPayload` | sync | none | P3 | planned | contract: `contracts/server/machine-tools.tsp#machineNewTool` | – |
+| `machine.show` | [machine-profile](#machine-profile) | read | `server/machine-tools.schema.json#/$defs/MachineShowInput` | `server/machine-tools.schema.json#/$defs/MachineShowPayload` | sync | none | P3 | planned | contract: `contracts/server/machine-tools.tsp#machineShowTool` | – |
 | `model.build` | [model-build](#model-build) | write | `model/build.schema.json` | `model/build.schema.json#/$defs/BuildPayload` | sync-or-job | none | P4 | planned | contract: `contracts/model/build.tsp#ModelBuildTool` | `cad_model.py run` |
 | `model.check` | [check-orchestration](#check-orchestration) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `cad_model.py` | `cad_model.py check` |
 | `model.diff` | [model-diff](#model-diff) | read | `model/diff.schema.json#/$defs/DiffInput` | `model/diff.schema.json` | sync-or-job | none | P4 | planned | contract: `contracts/model/diff.tsp#ModelDiffTool` | `cad_model.py diff` |
@@ -1766,7 +1770,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P3, planned, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `record/manufacturing-capabilities.schema.json`
-- MCP tools: `record.check_machine_profile`, `record.set_machine_profile`
+- MCP tools: `machine.new`, `machine.edit`, `machine.list`, `machine.show`, `record.check_machine_profile`, `record.set_machine_profile`
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0017

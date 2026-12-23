@@ -1,0 +1,153 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The machine resolver (design-v8.7 §7, Resolution; design-v4 §7; bead bhn-gp6tx.6).
+
+The project's ``benchhand.toml`` picks one machine per process, ``[machines] fdm = "h2d"``. The machine is the
+library's entry of that id with the project's ``machines.toml`` entry of the same id laid over it, field by field:
+a table, such as ``calibrated``, merges field by field, and any other value, a list included, is replaced whole.
+An id the library lacks must be complete in the project's file, so a collaborator without the library can still
+build.
+
+:func:`merge` gives the merged values and the source of each field, ``library`` or ``project``, keyed by the field's
+name, or ``calibrated.<field>`` for a field of a table. The merged machine is judged against the machine contract as
+a whole, so an override that leaves it incomplete or breaks a rule across fields, such as ``chamber_max_c`` without
+``heated_chamber``, is ``machine.invalid`` naming the field, and nothing is resolved."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from benchhand_contracts import Finding, violations
+from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.process.fdm_schema import FdmMachine
+from pydantic import ValidationError
+
+from benchhand_core.record.errors import described
+
+__all__ = [
+    "INVALID",
+    "LIBRARY_SCHEMA",
+    "MISSING",
+    "NOT_FOUND",
+    "ResolvedMachine",
+    "invalid_findings",
+    "merge",
+    "resolve",
+]
+
+INVALID = "machine.invalid"
+NOT_FOUND = "machine.not_found"
+MISSING = "machine.missing"
+LIBRARY_SCHEMA = "https://benchhand.dev/contracts/config/machine-library.schema.json"
+SOURCE_LIBRARY = "library"
+SOURCE_PROJECT = "project"
+
+
+@dataclass(frozen=True)
+class ResolvedMachine:
+    """A machine as the project uses it: its id and process, the merged ``values`` (the JSON a snapshot holds),
+    the source of each field, and the typed model the process plugin takes."""
+
+    id: str
+    process: str
+    values: Mapping[str, Any]
+    provenance: Mapping[str, str]
+    model: FdmMachine
+
+
+def _lay(
+    base: Mapping[str, Any], over: Mapping[str, Any], source: str, prefix: str, sources: dict[str, str]
+) -> dict[str, Any]:
+    """``base`` with ``over`` laid on it: tables merge, anything else replaces. ``sources`` takes the source of each
+    field ``over`` sets."""
+    merged = dict(base)
+    for key, value in over.items():
+        name = f"{prefix}{key}"
+        held = merged.get(key)
+        if isinstance(value, dict) and isinstance(held, dict):
+            merged[key] = _lay(held, value, source, f"{name}.", sources)
+        else:
+            merged[key] = value
+            _forget(sources, name)
+            _note(sources, name, value, source)
+    return merged
+
+
+def _note(sources: dict[str, str], name: str, value: Any, source: str) -> None:
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            _note(sources, f"{name}.{key}", inner, source)
+    else:
+        sources[name] = source
+
+
+def _forget(sources: dict[str, str], name: str) -> None:
+    for key in [each for each in sources if each == name or each.startswith(f"{name}.")]:
+        del sources[key]
+
+
+def merge(
+    library: Mapping[str, Any] | None, project: Mapping[str, Any] | None
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """The library entry with the project's entry laid over it, and the source of each field of the result."""
+    sources: dict[str, str] = {}
+    merged: dict[str, Any] = {}
+    for entry, source in ((library, SOURCE_LIBRARY), (project, SOURCE_PROJECT)):
+        if entry is not None:
+            merged = _lay(merged, entry, source, "", sources)
+    return merged, sources
+
+
+def invalid_findings(machine_id: str, values: Mapping[str, Any], path: str) -> tuple[Finding, ...]:
+    """Each way ``values`` breaks the machine contract as machine ``machine_id``, as a finding at ``path``, a file
+    or a call's subject. Empty when the machine is valid and complete."""
+    found = violations(LIBRARY_SCHEMA, {machine_id: dict(values)})
+    return tuple(
+        Finding(
+            code=INVALID,
+            severity=Severity.error,
+            subject=f"machine {machine_id}",
+            message=f"{path}: {_field(each.pointer, each.missing)}: {described(each)}",
+        )
+        for each in found
+    )
+
+
+def _field(pointer: str, missing: str | None) -> str:
+    """The field a violation names, a JSON pointer into ``{machine_id: {...}}`` as a dotted field name; a required
+    field the machine lacks is named by its own name."""
+    steps = [step.replace("~1", "/").replace("~0", "~") for step in pointer.split("/")[2:]]
+    if missing is not None:
+        steps.append(missing)
+    return ".".join(steps) or "the machine"
+
+
+def resolve(
+    machine_id: str, library: Mapping[str, Any] | None, project: Mapping[str, Any] | None
+) -> ResolvedMachine | tuple[Finding, ...]:
+    """The machine ``machine_id`` from the library's entry and the project's, or the findings that say why it
+    doesn't resolve: ``machine.not_found`` when neither holds it, ``machine.invalid`` when the merge isn't a
+    complete valid machine."""
+    if library is None and project is None:
+        message = f"neither the machine library nor the project's machines.toml holds a machine {machine_id}"
+        return (
+            Finding(
+                code=NOT_FOUND, severity=Severity.error, subject=f"machine {machine_id}", message=message
+            ),
+        )
+    values, sources = merge(library, project)
+    found = invalid_findings(machine_id, values, "the merged machine")
+    if found:
+        return found
+    try:
+        model = FdmMachine.model_validate(values)
+    except ValidationError:  # a gap between the contract and its model; never a wrong pass
+        message = f"the merged machine {machine_id} isn't a machine its process reads"
+        return (
+            Finding(code=INVALID, severity=Severity.error, subject=f"machine {machine_id}", message=message),
+        )
+    return ResolvedMachine(machine_id, str(values["process"]), values, sources, model)

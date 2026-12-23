@@ -54,9 +54,13 @@ from benchhand_core.storage.inside import read_regular
 
 __all__ = [
     "CROSS_DEVICE",
+    "LIBRARY",
+    "PROJECT",
     "RECORD_INVALID",
     "RECOVERED_DIR",
+    "Layout",
     "Observed",
+    "PlanRef",
     "Slot",
     "check",
     "cross_device",
@@ -75,6 +79,7 @@ __all__ = [
 CROSS_DEVICE = "write.cross_device"
 RECORD_INVALID = "write.record_invalid"
 RECOVERED_DIR = ".benchhand/recovered"
+TMP_DIR = ".benchhand/tmp"
 SLOT_FORMAT = "benchhand.slot/1"
 CHECK_FORMAT = "benchhand.slot-check/1"
 SLOT_SCHEMA = "https://benchhand.dev/contracts/store/slot.schema.json"
@@ -90,6 +95,29 @@ _GOAL_PREFIX = "goal-"
 OTHER = "other"
 """What :func:`observe` reports for a name that holds no regular file, such as a folder or a link: it never equals
 a sha256, so it classifies as an editor's change."""
+
+
+@dataclass(frozen=True)
+class Layout:
+    """Where a write keeps its plan folders and its slots, relative to the folder it writes in: ``tmp`` holds
+    ``write-<ulid>/``, and ``recovered`` the slots (design-v8.7 §5, One-path writes)."""
+
+    tmp: str
+    recovered: str
+
+
+PROJECT = Layout(TMP_DIR, RECOVERED_DIR)
+"""A project folder: ``.benchhand/tmp/`` and ``.benchhand/recovered/``."""
+LIBRARY = Layout(".tmp", "recovered")
+"""The machine library's folder, ``~/.config/benchhand/``: ``.tmp/`` and ``recovered/``."""
+
+
+@dataclass(frozen=True)
+class PlanRef:
+    """A plan by its ULID and the layout its folders follow."""
+
+    plan_id: str
+    layout: Layout = PROJECT
 
 
 @dataclass(frozen=True)
@@ -134,10 +162,11 @@ class Slot:
     attempt_id: str
     record: SlotRecord
     check: SlotCheck | None = None
+    layout: Layout = PROJECT
 
     @property
     def plan_dir(self) -> Path:
-        return self.folder / RECOVERED_DIR / self.plan_id
+        return self.folder / self.layout.recovered / self.plan_id
 
     @property
     def record_path(self) -> Path:
@@ -179,8 +208,8 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def displace(folder: Path, path: str, *, plan_id: str, start: str, start_mode: int) -> Slot | Finding | None:
-    """Move the file at ``path``, relative to ``folder``, into a fresh slot of plan ``plan_id``: write the slot
+def displace(folder: Path, path: str, plan: PlanRef, *, start: str, start_mode: int) -> Slot | Finding | None:
+    """Move the file at ``path``, relative to ``folder``, into a fresh slot of plan ``plan``: write the slot
     record, synced, then make the slot folder and rename the path into it, then sync both folders. None when the
     path was gone by the rename, which leaves no slot; ``write.cross_device`` when the path is on another file system
     than ``.benchhand/``, and nothing moves. For a one-path write: ``plan_kind`` single, direction resume and
@@ -195,7 +224,7 @@ def displace(folder: Path, path: str, *, plan_id: str, start: str, start_mode: i
         start_held_by=NO_COMMIT,
         at=_now(),
     )
-    slot = Slot(folder, plan_id, new_ulid(), record)
+    slot = Slot(folder, plan.plan_id, new_ulid(), record, layout=plan.layout)
     make_dirs(slot.plan_dir)
     write_new(slot.record_path, canonical_json(record.model_dump(mode="json")))
     slot.slot_dir.mkdir()
@@ -262,28 +291,32 @@ def put_back_other(slot: Slot) -> bool:
     return True
 
 
-def retained_goal(folder: Path, plan_id: str, path: str) -> Path:
+def retained_goal(folder: Path, plan: PlanRef, path: str) -> Path:
     """A new name beside plan ``plan_id``'s slots for a goal that a link installs: ``goal-<ulid>/<base name>``, its
     folder made and synced."""
-    kept = folder / RECOVERED_DIR / plan_id / f"{_GOAL_PREFIX}{new_ulid()}" / Path(path).name
+    kept = folder / plan.layout.recovered / plan.plan_id / f"{_GOAL_PREFIX}{new_ulid()}" / Path(path).name
     make_dirs(kept.parent)
     sync_folder(kept.parent.parent)
     return kept
 
 
-def retained_goals(folder: Path, plan_id: str) -> list[Path]:
+def retained_goals(folder: Path, plan_id: str, layout: Layout = PROJECT) -> list[Path]:
     """Each goal name that a link install of plan ``plan_id`` kept, in the order the plan made them."""
-    plan_dir = folder / RECOVERED_DIR / plan_id
-    try:
-        names = sorted(os.listdir(plan_dir))
-    except FileNotFoundError:
-        return []
+    plan_dir = folder / layout.recovered / plan_id
     return [
         plan_dir / name / entry
-        for name in names
+        for name in _names(plan_dir)
         if name.startswith(_GOAL_PREFIX) and is_ulid(name.removeprefix(_GOAL_PREFIX))
-        for entry in sorted(os.listdir(plan_dir / name))
+        for entry in _names(plan_dir / name)
     ]
+
+
+def _names(folder: Path) -> list[str]:
+    """The sorted names in ``folder``, none when it is gone."""
+    try:
+        return sorted(os.listdir(folder))
+    except FileNotFoundError:
+        return []
 
 
 def check(slot: Slot) -> SlotCheck | None:
@@ -311,11 +344,11 @@ def check(slot: Slot) -> SlotCheck | None:
     return checked
 
 
-def read_slots(folder: Path, plan_id: str) -> list[Slot] | Finding:
+def read_slots(folder: Path, plan_id: str, layout: Layout = PROJECT) -> list[Slot] | Finding:
     """Every slot of plan ``plan_id`` in ``folder``, in attempt order, each with its check record when it has one.
     A record of a format this benchhand doesn't read is ``store.format_unknown``, and one that breaks its contract
     ``write.record_invalid``; either way nothing was changed."""
-    plan_dir = folder / RECOVERED_DIR / plan_id
+    plan_dir = folder / layout.recovered / plan_id
     try:
         names = sorted(os.listdir(plan_dir))
     except FileNotFoundError:
@@ -325,24 +358,24 @@ def read_slots(folder: Path, plan_id: str) -> list[Slot] | Finding:
         attempt = name.removesuffix(_RECORD_SUFFIX)
         if name.endswith(_CHECK_SUFFIX) or attempt == name or not is_ulid(attempt):
             continue
-        slot = _read_slot(folder, plan_id, attempt)
+        slot = _read_slot(folder, plan_id, attempt, layout)
         if isinstance(slot, Finding):
             return slot
         slots.append(slot)
     return slots
 
 
-def _read_slot(folder: Path, plan_id: str, attempt: str) -> Slot | Finding:
-    bare = Slot(folder, plan_id, attempt, SlotRecord.model_construct())
+def _read_slot(folder: Path, plan_id: str, attempt: str, layout: Layout) -> Slot | Finding:
+    bare = Slot(folder, plan_id, attempt, SlotRecord.model_construct(), layout=layout)
     record = read_record(bare.record_path, folder, (SLOT_FORMAT, SLOT_SCHEMA, SlotRecord))
     if isinstance(record, Finding):
         return record
     if not os.path.lexists(bare.check_path):
-        return Slot(folder, plan_id, attempt, record)
+        return Slot(folder, plan_id, attempt, record, layout=layout)
     checked = read_record(bare.check_path, folder, (CHECK_FORMAT, CHECK_SCHEMA, SlotCheck))
     if isinstance(checked, Finding):
         return checked
-    return Slot(folder, plan_id, attempt, record, checked)
+    return Slot(folder, plan_id, attempt, record, checked, layout)
 
 
 def read_record[Model: pydantic.BaseModel](
