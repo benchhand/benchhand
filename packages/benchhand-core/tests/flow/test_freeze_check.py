@@ -31,7 +31,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.flow.activation_schema import Kind
 from benchhand_contracts.models.flow.flow_schema import GateViewItemStatus
 from benchhand_contracts.models.record.decision_schema import Channel, GateDecision
-from benchhand_core.flow import transition as transition_module
+from benchhand_core.flow import transition_approval
 from benchhand_core.flow.approval_scope import item_scope
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWriter, update_decision
@@ -280,7 +280,7 @@ def test_an_item_that_does_not_read_refuses_the_freeze_as_an_incomplete_scope_an
 def test_the_freeze_refuses_an_entry_its_decision_does_not_confirm_naming_each_and_writes_nothing(
     before_freeze: Path, freeze_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    built = transition_module.decision_for_request
+    built = transition_approval.decision_for_request
 
     def unconfirming(context: Any, request: Any) -> Any:
         """The request rules, but with the confirmations of the decision they built taken out."""
@@ -288,7 +288,7 @@ def test_the_freeze_refuses_an_entry_its_decision_does_not_confirm_naming_each_a
         front = made.front.model_copy(update={"removes": None, "confirms": None})
         return type(made)(made.slug, front, made.body)
 
-    monkeypatch.setattr(transition_module, "decision_for_request", unconfirming)
+    monkeypatch.setattr(transition_approval, "decision_for_request", unconfirming)
     state: TransitionState = _state(before_freeze, freeze_flow)
     first = transition(state, version="v2", request=_approval_request())
     assert first.gate_view is not None

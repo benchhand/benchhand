@@ -50,7 +50,15 @@ from benchhand_contracts.models.record.decision_schema import (
     Status1,
 )
 from benchhand_core.cel import CelHost, CheckedProgram, Evaluation, Program
-from benchhand_core.flow import activation, facts
+from benchhand_core.flow import (
+    activation,
+    facts,
+    transition_approval,
+    transition_checks,
+    transition_edges,
+    transition_load,
+    transition_state,
+)
 from benchhand_core.flow import transition as transition_module
 from benchhand_core.flow.activation import (
     GateContext,
@@ -1782,7 +1790,7 @@ def _derived_checks(
     on what the transition reads of each sealed version. No producer derives the set yet (STUB(bhn-bdbzh)).
     `sweep_proved` gives a full check's sweep no unproved interval, which no producer assesses yet either
     (STUB(bhn-mol-g7o.20)). `failed` stands for the version's permanent failed checks the bundles give."""
-    read = transition_module.read_sealed_version
+    read = transition_load.read_sealed_version
 
     def derived(
         root: Path, record: Record, label: str, *, legacy_record: bool = False
@@ -1806,13 +1814,13 @@ def _derived_checks(
             full = full.model_copy(update={"sweep": SweepFacts(unproved_intervals=[])})
         return replace(sealed, version=facts, full_check=full)
 
-    monkeypatch.setattr(transition_module, "read_sealed_version", derived)
+    monkeypatch.setattr(transition_load, "read_sealed_version", derived)
 
 
 def _published_drawings(monkeypatch: pytest.MonkeyPatch) -> None:
     """Give each version one published drawing on top of what `_derived_checks` derived, which no producer assesses
     yet either (STUB(bhn-mol-g7o.21))."""
-    read = transition_module.read_sealed_version
+    read = transition_load.read_sealed_version
 
     def published(
         root: Path, record: Record, label: str, *, legacy_record: bool = False
@@ -1823,7 +1831,7 @@ def _published_drawings(monkeypatch: pytest.MonkeyPatch) -> None:
         facts = sealed.version.model_copy(update={"drawings": [DrawingFacts(id="drawing", published=True)]})
         return replace(sealed, version=facts)
 
-    monkeypatch.setattr(transition_module, "read_sealed_version", published)
+    monkeypatch.setattr(transition_load, "read_sealed_version", published)
 
 
 def _provisional_on_v1(root: Path) -> None:
@@ -2179,7 +2187,7 @@ INTERVAL = "lid/base:10-20"  # an interval the assessed full sweep of v1 leaves 
 def _left_unproved(monkeypatch: pytest.MonkeyPatch, *intervals: str) -> None:
     """Give each version's full check an assessed sweep that leaves `intervals` unproved, on top of what
     `_derived_checks` derived; no producer assesses the sweep yet (STUB(bhn-mol-g7o.20))."""
-    read = transition_module.read_sealed_version
+    read = transition_load.read_sealed_version
 
     def assessed(
         root: Path, record: Record, label: str, *, legacy_record: bool = False
@@ -2190,7 +2198,7 @@ def _left_unproved(monkeypatch: pytest.MonkeyPatch, *intervals: str) -> None:
         sweep = SweepFacts(unproved_intervals=list(intervals))
         return replace(sealed, full_check=sealed.full_check.model_copy(update={"sweep": sweep}))
 
-    monkeypatch.setattr(transition_module, "read_sealed_version", assessed)
+    monkeypatch.setattr(transition_load, "read_sealed_version", assessed)
 
 
 def _accept_intervals(root: Path, number: int, version: str, status: str = "accepted") -> None:
@@ -3294,14 +3302,14 @@ def test_an_unrecorded_void_finding_names_no_line_when_the_withdrawn_decisions_f
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _unrecordable_layout(lamp_arm, monkeypatch, design_freeze=False)
-    read = transition_module.read_text
+    read = transition_checks.read_text
 
     def unreadable(root: Path, path: str, at: str | None = None) -> str:
         if path.startswith("design/decisions/DR-013"):
             raise RecordReadError(path, "unreadable")
         return read(root, path, at)
 
-    monkeypatch.setattr(transition_module, "read_text", unreadable)
+    monkeypatch.setattr(transition_checks, "read_text", unreadable)
 
     result = transition(_state(lamp_arm, intent_flow), to=Stage.parts, version="v2")
 
@@ -3855,10 +3863,19 @@ def test_a_step_the_profile_marks_agent_owned_moves_with_no_approval_and_records
 
 
 def test_no_step_function_takes_more_than_five_arguments() -> None:
+    modules = (
+        transition_module,
+        transition_approval,
+        transition_checks,
+        transition_edges,
+        transition_load,
+        transition_state,
+    )
     functions = [
         found
-        for found in vars(transition_module).values()
-        if inspect.isfunction(found) and found.__module__ == transition_module.__name__
+        for module in modules
+        for found in vars(module).values()
+        if inspect.isfunction(found) and found.__module__ == module.__name__
     ]
 
     assert functions
