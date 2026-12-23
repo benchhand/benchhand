@@ -13,17 +13,11 @@ name: macos
 # It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. A
 # hosted macOS start queues longer than an Ubuntu one, and the job builds and installs every wheel, so it would break
 # the pull request's ~3 minute target (docs/testing.md, "Test tiers"). It runs where the heavy tier runs, nightly, on a
-# release-candidate tag and on a dispatch, and on a pull request only when the pull request changes this file, the
-# version store (project/) or its barriers (storage/). From M2.1 on (bead bhn-gp6tx.1), CI runs on macOS and Linux
+# release-candidate tag and on a dispatch, never on a pull request or in the merge queue: hosted macOS capacity is
+# too scarce for that (lead, 2026-12-23), so a store or barrier change runs it on demand with a dispatch. From M2.1 on
+# (bead bhn-gp6tx.1), CI runs on macOS and Linux
 # (§14): B1 and B2 rest on F_FULLFSYNC there, so the store's suites and the barrier checks run below.
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/macos.yml"
-      - "packages/benchhand-core/src/benchhand_core/project/**"
-      - "packages/benchhand-core/src/benchhand_core/storage/**"
-      - "packages/benchhand-core/tests/project/**"
-      - "packages/benchhand-core/tests/storage/**"
   push:
     tags: ["rc/v[0-9]*"]
   schedule:
@@ -31,8 +25,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: macos-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: macos-${{ github.event_name }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
