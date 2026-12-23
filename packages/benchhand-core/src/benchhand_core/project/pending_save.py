@@ -251,8 +251,14 @@ def read_pending(site: PlanSite) -> PendingSave | Finding | None:
 
 
 def read_save_result(site: PlanSite, op_id: str) -> SaveResultRecord | Finding | None:
-    """The stored result of the save ``op_id`` in this worktree, or None when there is none."""
-    return _read_result(site.store.repo, result_ref(site, op_id))
+    """The stored result of the save ``op_id`` in this worktree, or None when there is none. A result that records
+    another ``op_id``, as a ref repaired onto another save's blob does, reads as unreadable, like one that breaks
+    its shape: it is another save's reply, and no evidence of this one."""
+    name = result_ref(site, op_id)
+    found = _read_result(site.store.repo, name)
+    if isinstance(found, SaveResultRecord) and found.op_id != op_id:
+        return _invalid(name, "it records another save's result")
+    return found
 
 
 def _read_result(repo: pygit2.Repository, name: str) -> SaveResultRecord | Finding | None:

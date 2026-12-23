@@ -174,6 +174,27 @@ def test_retagged_own_save_without_a_readable_reply_is_unpublished(
     assert tags(bracket.root) == ["v0.1.0"]
 
 
+@_AT
+def test_retry_does_not_credit_a_result_for_another_op_id(bracket: World, refused_before: bool) -> None:
+    """Two genuine saves, both tags intact, and the first save's result ref repaired onto the second's valid result
+    blob: the blob records another ``op_id``, so the first save's retry reads it as unreadable and credits no
+    version, never the second save's reply."""
+    op_id, first = _first(bracket)
+    (bracket.folder / "spec.md").write_text("A bracket, edited.\n")
+    _, second = _first(bracket)
+    assert first.tag != second.tag
+    repo = pygit2.Repository(str(bracket.root))
+    mine = next(name for name in _results(bracket) if name.endswith(f"/{op_id}"))
+    other = next(name for name in _results(bracket) if not name.endswith(f"/{op_id}"))
+    repo.references.create(mine, repo.references[other].target, force=True)
+    refused = stopped(_retry(bracket, op_id, refused_before=refused_before))
+    assert (refused.finding.code, refused.published) == (
+        "git.sparse_checkout" if refused_before else "write.record_invalid",
+        False,
+    )
+    assert tags(bracket.root) == [first.tag, second.tag]
+
+
 def test_an_expired_reply_of_an_untouched_tag_credits_no_version(bracket: World) -> None:
     """A tag made again is indistinguishable from the original by its message, so an expired reply never credits a
     version, even when the tag is untouched."""
