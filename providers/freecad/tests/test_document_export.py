@@ -61,8 +61,9 @@ HUNG_PART = """\
 import os, time
 
 def read(path):
-    with open({note!r}, "w") as handle:
+    with open({note!r} + ".partial", "w") as handle:
         handle.write(str(os.getpid()))
+    os.replace({note!r} + ".partial", {note!r})  # whole: the test reads the pid once the note exists
     while True:
         time.sleep(0.1)
 """

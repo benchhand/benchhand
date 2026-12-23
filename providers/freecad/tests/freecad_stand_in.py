@@ -111,8 +111,10 @@ class StandIn:
         return [int(line) for line in self.reads.read_text().split()]
 
 
-def make_stand_in(folder: Path, version: str = "1.1.4", extra: Iterable[Path] = ()) -> StandIn:
-    """A stand-in FreeCAD ``version`` in ``folder``."""
+def make_stand_in(
+    folder: Path, version: str = "1.1.4", extra: Iterable[Path] = (), python: str = sys.executable
+) -> StandIn:
+    """A stand-in FreeCAD ``version`` in ``folder``, run by the interpreter ``python`` (this test's by default)."""
     lib, bin_folder = folder / "lib", folder / "bin"
     lib.mkdir(parents=True)
     bin_folder.mkdir()
@@ -121,7 +123,7 @@ def make_stand_in(folder: Path, version: str = "1.1.4", extra: Iterable[Path] = 
     (lib / "FreeCAD.py").write_text(FREECAD_MODULE.format(log=str(reads), parts=parts))
     program = bin_folder / "freecadcmd"
     path = [str(lib), str(CAD_APP), *(str(each) for each in extra)]
-    program.write_text(STAND_IN.format(python=sys.executable, path=path))
+    program.write_text(STAND_IN.format(python=python, path=path))
     program.chmod(0o755)
     return StandIn(program, reads)
 

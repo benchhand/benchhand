@@ -2049,6 +2049,11 @@ disposition = "keep"
 reason = "FreeCAD runtime contracts; parked, kept (§13)"
 
 [[module]]
+path = "tests/test_freecad_evidence.py"
+disposition = "keep"
+reason = "FreeCAD qualification evidence record (spec 015 FR-049); kept"
+
+[[module]]
 path = "tests/test_freecad_job_contract.py"
 disposition = "keep"
 reason = "FreeCAD job contract; parked, kept"

@@ -38,7 +38,9 @@ search and the download (FR-074), and the host's close cancels a download under 
 nothing. A manifest that names a lock gets spec 015's build instead, from the lock's bytes of the lease that starts
 it, as for a ``uv`` provider: ``site/``, the addons and the pinned files. The host hands the built folder to the
 provider in ``BENCHHAND_FREECAD_ENVIRONMENT``, beside the environment key in ``BENCHHAND_ENV_KEY``, and starts
-nothing when the build fails or the FreeCAD found has no version to key it by.
+nothing when the build fails or the FreeCAD found has no version to key it by. From a source checkout the lock's
+unpublished pins of benchhand's own distributions are replaced with wheels built from the workspace, pinned by their
+sha256 (``freecad/workspace.py``); an installed release builds from the shipped lock as it is.
 
 A ``uv`` provider runs its command's program from its built environment's ``bin`` folder. The start builds the
 environment with the builder, from the manifest's lock when it names one, and the launch check runs first. The lock's
@@ -534,6 +536,8 @@ def _freecad_environment(
 ) -> BuiltEnvironment | ProviderFailure:
     """The finished ``freecad`` environment of ``provider``, built from its lock's bytes of the call under the FreeCAD
     ``found``, or the failure. A FreeCAD whose version couldn't be read has no key to build under, so nothing is built.
+    From a source checkout, the lock's unpublished pins of benchhand's own distributions are replaced with wheels
+    built from the workspace (``freecad/workspace.py``); an installed release builds from its lock unchanged.
     The provider's close cancels the build."""
     builder = preparation.builder
     if builder is None:
@@ -554,19 +558,28 @@ def _freecad_environment(
         FreecadEnvironment,
         build_freecad_environment,
     )
+    from benchhand_core.freecad.workspace import (  # noqa: PLC0415 - it imports this package
+        checkout_wheels,
+        source_checkout,
+    )
 
     environment = provider.manifest.environment
-    request = FreecadEnvironment(
-        provider.name,
-        found.path,
-        found.version,
-        lock,
-        hashlib.sha256(lock).hexdigest(),  # _lock_bytes checked it against the manifest's lock sha256
-        tuple(getattr(environment, "addons", None) or ()),
-        tuple(getattr(environment, "files", None) or ()),
-        preparation.addon_fetch_timeout_s,
-    )
+    sha256 = hashlib.sha256(lock).hexdigest()  # _lock_bytes checked it against the manifest's lock sha256
     try:
+        wheels = checkout_wheels(
+            builder, lock, sha256, cancel=preparation.closing, checkout=source_checkout()
+        )
+        request = FreecadEnvironment(
+            provider.name,
+            found.path,
+            found.version,
+            lock,
+            sha256,
+            tuple(getattr(environment, "addons", None) or ()),
+            tuple(getattr(environment, "files", None) or ()),
+            preparation.addon_fetch_timeout_s,
+            wheels,
+        )
         return build_freecad_environment(builder, request, cancel=preparation.closing)
     except EnvironmentBuildFailure as failure:
         return failure

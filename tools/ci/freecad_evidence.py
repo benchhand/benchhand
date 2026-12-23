@@ -1,0 +1,240 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Write one qualification leg's evidence record (spec 015, FR-049, FR-055; data-model.md, Qualification evidence;
+research R10).
+
+``freecad-qualification.yml`` runs this last on each platform leg, whatever the steps before it gave. The record is a
+JSON file the leg uploads as an artifact: the FreeCAD version and platform, the commit, the run's URL, the outcome of
+each step, the counts of the tests' JUnit report, the result with each reason it isn't a pass, and the key of FR-049:
+
+- ``archiveSha256``: the sha256 ``freecad-versions.toml`` pins for this platform's archive, which the install checked
+  before it unpacked anything;
+- ``runtimeDigest``: this spec's CI digest (FR-055) over ``RUNTIME_PATHS``;
+- ``lockSha256``: the sha256 of the shipped provider's ``requirements.lock`` bytes;
+- ``suiteRevision``: the same digest over ``SUITE_PATHS``, the suite this workflow runs.
+
+A digest is the SHA-256 of the lines ``<sha256 of the file's bytes>  <repository-relative path>``, one for each file
+Git tracks under its paths, sorted by path, each ending in a newline: what ``git ls-files -z -- <paths> | sort -z |
+xargs -0 sha256sum | sha256sum`` prints under ``LC_ALL=C``. The paths stand in for ``tests/freecad_compat/inputs.toml``
+until the compatibility suite lands it (``bhn-marll``); the gate job that reads the records is ``bhn-i3l0f``.
+
+The result is ``pass`` only when every step succeeded, the shipped lock matches its manifest's sha256, the platform is
+the leg's, and the JUnit report holds at least one test and no failure, error or skip: a skipped FreeCAD test is no
+evidence. Exit 0 for a pass and 1 otherwise, after the record is written and, on a runner, added to the step summary;
+2 for bad arguments.
+
+Usage: ``python tools/ci/freecad_evidence.py --version 1.1.4 --platform linux-x86_64 --junit freecad-tests.xml
+--step install=success --step tests=success --out evidence.json``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tomllib
+import xml.etree.ElementTree as ElementTree
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILTIN = Path("packages/benchhand-core/src/benchhand_core/providers/builtin/freecad")
+LOCK = BUILTIN / "requirements.lock"
+MANIFEST = BUILTIN / "benchhand-provider.toml"
+WORKFLOW = ".github/workflows/freecad-qualification.yml"
+RUNTIME_PATHS = (
+    "packages/benchhand-core/src/benchhand_core/freecad",
+    "packages/benchhand-core/src/benchhand_core/providers",
+    "packages/benchhand-core/src/benchhand_core/config",
+    "packages/benchhand-provider",
+    "packages/benchhand-contracts",
+    "contracts",
+    "providers/freecad",
+    "uv.lock",
+    WORKFLOW,
+)
+"""What the host runtime is, as research R10 lists it: the FreeCAD code with its version list, spec 010's launcher and
+environment builder, the provider SDK, the contracts and their sources, the limit registry, the provider with its
+lock, the workspace lock and this workflow."""
+SUITE_PATHS = (
+    "providers/freecad/tests/test_base_cases_freecad.py",
+    "providers/freecad/tests/test_document_export_freecad.py",
+    "providers/freecad/tests/freecad_stand_in.py",
+    "tools/ci/install_freecad.py",
+    "tools/ci/freecad_evidence.py",
+    WORKFLOW,
+)
+"""The suite the workflow runs: the base cases, the document export and read-back case, and the steps around them."""
+
+
+def digest(root: Path, paths: tuple[str, ...]) -> str:
+    """The CI digest of the files Git tracks under ``paths`` in the checkout at ``root``. Refuses paths that hold no
+    tracked file, so a renamed folder can't leave the digest empty."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--", *paths],  # noqa: S607 - git from PATH, as CI's checkout has it
+        cwd=root,
+        capture_output=True,
+        check=True,
+    ).stdout.decode("utf-8")
+    files = sorted({name for name in listed.split("\0") if name})
+    if not files:
+        raise ValueError(f"no tracked file under {', '.join(paths)}")
+    lines = "".join(f"{hashlib.sha256((root / name).read_bytes()).hexdigest()}  {name}\n" for name in files)
+    return hashlib.sha256(lines.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class TestCounts:
+    """The counts of a JUnit report, summed over its test suites."""
+
+    total: int
+    failures: int
+    errors: int
+    skipped: int
+
+
+def junit_counts(path: Path) -> TestCounts | None:
+    """The counts of the JUnit report at ``path``, or None when there is none or it can't be read."""
+    try:
+        root = ElementTree.parse(path).getroot()  # noqa: S314 - the report this job's pytest wrote
+    except (OSError, ElementTree.ParseError):
+        return None
+    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+
+    def total(name: str) -> int:
+        return sum(int(suite.get(name, "0")) for suite in suites)
+
+    return TestCounts(total("tests"), total("failures"), total("errors"), total("skipped"))
+
+
+def lock_problem(root: Path) -> str | None:
+    """Why the shipped lock doesn't match its manifest's sha256, or None when it does."""
+    pinned = tomllib.loads((root / MANIFEST).read_text(encoding="utf-8"))["environment"]["lock"]["sha256"]
+    actual = hashlib.sha256((root / LOCK).read_bytes()).hexdigest()
+    return (
+        None if actual == pinned else f"the shipped lock has sha256 {actual}, but its manifest pins {pinned}"
+    )
+
+
+def archive_sha256(version: str, platform: str) -> str | None:
+    """The sha256 ``freecad-versions.toml`` pins for ``version``'s archive on ``platform``, or None."""
+    from benchhand_core.freecad.versions import downloads, shipped  # noqa: PLC0415 - the workspace's own
+
+    entry = shipped().find(version)
+    if entry is None:
+        return None
+    return next((each.sha256 for each in downloads(entry) if each.name.value == platform), None)
+
+
+def this_platform() -> str | None:
+    from benchhand_core.freecad.host import Host  # noqa: PLC0415 - the workspace's own
+
+    found = Host.current().platform
+    return None if found is None else found.value
+
+
+def reasons(
+    steps: dict[str, str], counts: TestCounts | None, *, platform: str, archive: str | None, root: Path
+) -> list[str]:
+    """Each reason the leg isn't a pass; none for a pass."""
+    found = [
+        f"the step {name} gave {outcome}" for name, outcome in sorted(steps.items()) if outcome != "success"
+    ]
+    if not steps:
+        found.append("no step outcome was given")
+    if counts is None:
+        found.append("the tests wrote no JUnit report")
+    elif counts.total == 0 or counts.failures or counts.errors or counts.skipped:
+        found.append(
+            f"the tests ran {counts.total} with {counts.failures} failed, {counts.errors} errors and "
+            f"{counts.skipped} skipped; a pass needs at least one, all passed and none skipped"
+        )
+    if (problem := lock_problem(root)) is not None:
+        found.append(problem)
+    if archive is None:
+        found.append(f"freecad-versions.toml pins no archive for {platform}")
+    if (machine := this_platform()) != platform:
+        found.append(f"the leg is {platform}, but this machine is {machine}")
+    return found
+
+
+def record(args: argparse.Namespace, root: Path = ROOT) -> dict[str, object]:
+    """The evidence record of this leg."""
+    steps = dict(step.split("=", 1) for step in args.step)
+    counts = junit_counts(args.junit)
+    archive = archive_sha256(args.version, args.platform)
+    failed = reasons(steps, counts, platform=args.platform, archive=archive, root=root)
+    server, repository, run = (
+        os.environ.get(name) for name in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")
+    )
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"],  # noqa: S607 - git from PATH
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return {
+        "version": args.version,
+        "platform": args.platform,
+        "commit": commit,
+        "runUrl": f"{server}/{repository}/actions/runs/{run}" if server and repository and run else None,
+        "key": {
+            "archiveSha256": archive,
+            "runtimeDigest": digest(root, RUNTIME_PATHS),
+            "lockSha256": hashlib.sha256((root / LOCK).read_bytes()).hexdigest(),
+            "suiteRevision": digest(root, SUITE_PATHS),
+        },
+        "steps": steps,
+        "tests": None if counts is None else asdict(counts),
+        "result": "fail" if failed else "pass",
+        "reasons": failed,
+    }
+
+
+def parse(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Write a FreeCAD qualification leg's evidence record.")
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--platform", required=True)
+    parser.add_argument("--junit", type=Path, required=True)
+    parser.add_argument(
+        "--step", action="append", default=[], help="<name>=<outcome>, as steps.<id>.outcome gives"
+    )
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args(argv)
+    if any("=" not in step for step in args.step):
+        parser.error("each --step is <name>=<outcome>")
+    return args
+
+
+def summary(evidence: dict[str, object]) -> str:
+    """The record as the leg's step summary, in Markdown."""
+    key, reasons = evidence["key"], evidence["reasons"]
+    assert isinstance(key, dict) and isinstance(reasons, list)
+    lines = [
+        f"### FreeCAD {evidence['version']} on {evidence['platform']}: {evidence['result']}",
+        f"- commit: `{evidence['commit']}`",
+        *(f"- {name}: `{value}`" for name, value in key.items()),
+        *(f"- not a pass: {reason}" for reason in reasons),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str]) -> int:
+    args = parse(argv)
+    evidence = record(args)
+    args.out.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(evidence, indent=2))
+    if summary_file := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with Path(summary_file).open("a", encoding="utf-8") as handle:
+            handle.write(summary(evidence))
+    return 0 if evidence["result"] == "pass" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

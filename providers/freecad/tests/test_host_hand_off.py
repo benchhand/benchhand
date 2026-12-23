@@ -10,17 +10,26 @@ bytes through spec 010's builder and spec 015's steps, and the shipped command r
 ``BENCHHAND_FREECAD_ENVIRONMENT``. ``cad-app/document-export`` then answers about the part's STEP, which it only reaches
 with an environment; with none it answers that no environment was handed over (``document_export.NO_ENVIRONMENT``).
 ``test_document_export_freecad.py`` runs the shipped command under the real FreeCAD.
+
+The ``wheel`` test starts the shipped manifest with its own lock, as a source checkout's host does: the lock pins
+benchhand's own distributions at the unpublished placeholder, so the host builds them from the workspace and pins them
+by their sha256 (``benchhand_core.freecad.workspace``). The stand-in runs under a CPython 3.11 of its own, FreeCAD
+1.1.4's Python, so the lock's ``cp311`` wheels install.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 from benchhand_cad_app_freecad.hooks.document_export import NO_ENVIRONMENT
+from benchhand_core.freecad.environment import SITE_FOLDER
+from benchhand_core.freecad.workspace import WHEELS_FOLDER
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.store import MARKER_FILE, environments_folder
 from freecad_stand_in import (
@@ -112,3 +121,43 @@ def test_a_freecad_whose_version_isnt_read_builds_nothing_and_starts_no_provider
     assert (
         not environments_folder(cache).exists() or list(environments_folder(cache).rglob(MARKER_FILE)) == []
     )
+
+
+def python_3_11(root: Path) -> str:
+    """A CPython 3.11 that uv installs, whatever ran this test: FreeCAD 1.1.4's Python."""
+    assert UV is not None
+    env = {key: value for key, value in os.environ.items() if key not in ("PYTHONPATH", "VIRTUAL_ENV")}
+    subprocess.run([UV, "python", "install", "3.11"], cwd=root, env=env, check=True, capture_output=True)
+    found = subprocess.run(
+        [UV, "python", "find", "3.11"], cwd=root, env=env, check=True, capture_output=True, text=True
+    )
+    return found.stdout.strip()
+
+
+@pytest.mark.wheel
+def test_the_shipped_lock_builds_through_the_host_with_the_workspace_wheels(tmp_path: Path) -> None:
+    """The shipped manifest and lock, unchanged: the host builds the workspace's wheels in place of the lock's
+    placeholder pins, installs the lock into ``site/``, and the provider imports from it and answers the hook."""
+    assert UV is not None
+    stand_in = make_stand_in(tmp_path / "freecad", python=python_3_11(tmp_path))
+    cache = tmp_path / "cache"
+    world = host_over(
+        tmp_path / "world",
+        stand_in,
+        manifest=SHIPPED,
+        name="freecad",
+        freecad=FoundFreeCAD(stand_in.freecadcmd),
+        builder=EnvironmentBuilder(UV, cache),
+    )
+    try:
+        outcome = export(world, tmp_path / "missing.step")
+    finally:
+        world.host.close()
+
+    assert outcome.failure is None, outcome.reason
+    assert reason_of(outcome) == "the STEP of CUB-0001 isn't a readable file, so no document was written"
+    (marker,) = environments_folder(cache).rglob(MARKER_FILE)
+    installed = {path.name.split("-")[0] for path in (marker.parent / SITE_FOLDER).glob("*.dist-info")}
+    assert {"benchhand_contracts", "benchhand_freecad", "benchhand_provider", "pydantic"} <= installed
+    kept = {path.name.split("-")[0] for path in (cache / WHEELS_FOLDER).rglob("*.whl")}
+    assert kept == {"benchhand_contracts", "benchhand_freecad", "benchhand_provider"}
