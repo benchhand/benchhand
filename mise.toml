@@ -9,7 +9,7 @@ lockfile = true
 d2 = "0.9.0"
 # The descriptor set of each CEL rule scope is built by buf from the generated .proto files, and its bytes are
 # committed. The generator refuses any other version (tools/gen/contracts_gen/cel_proto.py, BUF_VERSION).
-buf = "1.75.0"
+buf = "1.76.0"
 # The CEL compile tool, tools/celcheck/ (ADR-0020), is a Go module; the generator formats the Go contract types with
 # this Go's gofmt and refuses any other (tools/gen/contracts_gen/go_types.py, GO_VERSION).
 go = "1.27.5"
@@ -28,9 +28,9 @@ actionlint = "1.7.12"
 zizmor = "1.33.1"
 pinact = "5.0.2"
 # Known vulnerabilities in uv.lock and both pnpm lockfiles.
-osv-scanner = "2.7.1"
+osv-scanner = "2.8.0"
 # The Vale styles the CI prose gate (uvx slopvac) compiles; without Vale slopvac reports an incomplete check.
-vale = "3.31.0"
+vale = "3.32.0"
 # The CodSpeed workflow installs only this tool (`tools: uv`) before `uv sync --locked`; CI jobs install theirs from
 # .github/actions/setup-ci.
 uv = "0.14.0"
