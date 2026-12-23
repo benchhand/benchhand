@@ -1,0 +1,6 @@
+[project]
+title = "Hinge sweep, clear"
+units = "mm"
+
+[build]
+kernel = "build123d"

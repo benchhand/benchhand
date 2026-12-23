@@ -1,0 +1,8 @@
+title = "Fixed hinge plate"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+stop = true

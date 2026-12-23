@@ -54,7 +54,7 @@ HEADERS = {
         "# /// script\n"
         '# requires-python = ">=3.12,<3.13"\n'
         "# dependencies = [\n"
-        '#     "build123d==0.13.0",\n'
+        '#     "build123d==0.14.0",\n'
         '#     "cadquery-ocp-novtk==8.0.1.1.0",\n'
         "# ]\n"
         "# ///\n"

@@ -1,0 +1,6 @@
+[project]
+title = "Hinge sweep, lug"
+units = "mm"
+
+[build]
+kernel = "build123d"

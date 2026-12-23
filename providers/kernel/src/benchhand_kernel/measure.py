@@ -231,20 +231,25 @@ class Component:
     bounds: Bounds
 
 
+def box(shape: Any) -> Any:
+    """``shape``'s OCCT bounding box, the one :func:`overlap_components` rejects a pair on."""
+    from OCP.Bnd import Bnd_Box  # noqa: PLC0415
+    from OCP.BRepBndLib import BRepBndLib  # noqa: PLC0415
+
+    found = Bnd_Box()
+    BRepBndLib.Add_s(shape, found)
+    return found
+
+
 def overlap_components(one: Any, other: Any) -> list[Component]:
     """The solids the two shapes share, the largest first: none when their bounds are apart or their common part
     holds no solid, as for two shapes that only touch. A shape inside the other's material gives itself, and one in
     the other's void gives none, as the Boolean decides. Only disjoint bounds clear a pair without it (design-v8.7 §6,
     C-02): a mesh distance can't prove two solids disjoint. A component's volume is never rounded away, however small."""
-    from OCP.Bnd import Bnd_Box  # noqa: PLC0415
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common  # noqa: PLC0415
-    from OCP.BRepBndLib import BRepBndLib  # noqa: PLC0415
     from OCP.TopAbs import TopAbs_SOLID  # noqa: PLC0415
 
-    boxes = (Bnd_Box(), Bnd_Box())
-    for box, shape in zip(boxes, (one, other), strict=True):
-        BRepBndLib.Add_s(shape, box)
-    if boxes[0].IsOut(boxes[1]):
+    if box(one).IsOut(box(other)):
         return []
     common = BRepAlgoAPI_Common(one, other)
     if not common.IsDone():

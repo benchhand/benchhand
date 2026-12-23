@@ -1,0 +1,5 @@
+title = "Moving hinge plate"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"

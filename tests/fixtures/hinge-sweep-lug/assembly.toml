@@ -1,0 +1,20 @@
+# hinge-sweep-lug (design-v8.7 §14, M3.19 [C-57]): hinge-sweep-clear with a lug on the moving plate and a stop on the fixed plate that meet only between the samples at 30 and 31 deg.
+# The hinge is modelled about X through the origin and placed whole by each occurrence's `at` and `rot`.
+[occurrence.fixed]
+pn = "HSW-0001"
+at = [100, 50, 20]
+rot = { axis = [0, 0, 1], deg = 30 }
+
+[occurrence.moving]
+pn = "HSW-0002"
+at = [100, 50, 20]
+rot = { axis = [0, 0, 1], deg = 30 }
+
+[joint.j-001]
+type = "revolute"
+parent = "fixed"
+child = "moving"
+axis = [1, 0, 0]
+origin = [0, 0, 0]
+nominal = 0
+range = [-45, 90]

@@ -13,4 +13,4 @@ cad=tests/benchmarks/walltime/test_walltime_cad.py
 
 uv run pytest tests/benchmarks/walltime --codspeed --ignore="$cad"
 uv run --with cadquery==2.8.0 --with cadquery-ocp==7.9.3.1.1 pytest "$cad" --codspeed -k cadquery
-uv run --with build123d==0.13.0 --with cadquery-ocp-novtk==8.0.1.1.0 pytest "$cad" --codspeed -k build123d
+uv run --with build123d==0.14.0 --with cadquery-ocp-novtk==8.0.1.1.0 pytest "$cad" --codspeed -k build123d

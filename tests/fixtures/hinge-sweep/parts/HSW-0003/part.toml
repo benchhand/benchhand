@@ -1,0 +1,5 @@
+title = "Stop block"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
