@@ -842,6 +842,20 @@ def test_a_stream_that_ends_inside_a_split_body_is_a_framing_error() -> None:
         framing.read_frame(stream, lambda: 1024)
 
 
+@pytest.mark.parametrize(
+    "second", [b"nope", b"02", b"1" * 21], ids=["not a number", "leading zero", "too long"]
+)
+def test_a_second_content_length_is_a_duplicate_whatever_its_value(second: bytes) -> None:
+    raw = b"Content-Length: 2\r\nContent-Length: " + second + b"\r\n\r\n{}"
+    with pytest.raises(framing.FramingError, match="^duplicate Content-Length$"):
+        framing.read_frame(io.BytesIO(raw), lambda: 1024)
+
+
+def test_a_stream_that_ends_after_a_header_line_before_the_blank_line_ends_inside_the_header_block() -> None:
+    with pytest.raises(framing.StreamEnded, match="^stream ended inside a header block$"):
+        framing.read_frame(io.BytesIO(b"Content-Length: 2\r\n"), lambda: 1024)
+
+
 def test_one_invalid_header_byte_is_a_framing_error_before_any_newline_arrives() -> None:
     # The write end stays open and nothing follows the byte: a reader that waited for a newline would block,
     # so the read runs in a thread and the test waits for it with a deadline.

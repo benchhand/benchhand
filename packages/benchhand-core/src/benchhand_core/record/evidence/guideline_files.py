@@ -192,24 +192,29 @@ def _scan(layer: Layer) -> _Scan:
         return _Scan(unlisted=layer.shown or layer.directory.as_posix())
     scan = _Scan()
     for file in files:
-        shown = f"{layer.shown}/{file.name}" if layer.shown else file.name
-        copy = file.name.startswith(SHIPPED_COPY)
-        if file.refused is not None or (copy and not layer.copies):
-            reason = file.refused or f"{SHIPPED_COPY}* names are reserved for build copies"
-            scan.refused.append(Refusal(shown, (reason,)))
-            continue
-        guideline, ident, problems = _read(file)
-        if guideline is not None and guideline.id in scan.found:
-            scan.repeated.append(guideline)
-            problems = (f"{guideline.id} is already defined in this directory",)
-        if guideline is None or problems:
-            scan.blocked.update({ident} if ident else set())
-            scan.refused.append(Refusal(shown, problems))
-            continue
-        scan.found[guideline.id] = guideline
-        scan.shown[guideline.id] = shown
-        scan.shipped = scan.shipped or layer.shipped or copy
+        _scan_file(layer, file, scan)
     return scan
+
+
+def _scan_file(layer: Layer, file: _File, scan: _Scan) -> None:
+    """Sort one file of ``layer`` into ``scan``: a set found, or a refusal with the id it declares, if any."""
+    shown = f"{layer.shown}/{file.name}" if layer.shown else file.name
+    copy = file.name.startswith(SHIPPED_COPY)
+    if file.refused is not None or (copy and not layer.copies):
+        reason = file.refused or f"{SHIPPED_COPY}* names are reserved for build copies"
+        scan.refused.append(Refusal(shown, (reason,)))
+        return
+    guideline, ident, problems = _read(file)
+    if guideline is not None and guideline.id in scan.found:
+        scan.repeated.append(guideline)
+        problems = (f"{guideline.id} is already defined in this directory",)
+    if guideline is None or problems:
+        scan.blocked.update({ident} if ident else set())
+        scan.refused.append(Refusal(shown, problems))
+        return
+    scan.found[guideline.id] = guideline
+    scan.shown[guideline.id] = shown
+    scan.shipped = scan.shipped or layer.shipped or copy
 
 
 def _refuse_key_collisions(winners: dict[str, GuidelineSet]) -> set[str]:

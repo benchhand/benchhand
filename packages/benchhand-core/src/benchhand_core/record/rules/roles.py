@@ -172,14 +172,19 @@ def _joint_ends(assembly: Assembly, placed: Inventory) -> set[str]:
     named: set[str] = set()
     for joint in assembly.joints:
         for ref in (joint.parent, joint.child):
-            if ref.startswith("@"):
-                found = placed.occurrences.get(ref[1:])
-                ids = [found.id] if found is not None and found.explicit else []
-            else:
-                ids = by_pn.get(ref, [])
+            ids = _named_by(ref, placed, by_pn)
             if len(ids) == 1:
                 named.add(ids[0])
     return named
+
+
+def _named_by(ref: str, placed: Inventory, by_pn: dict[str, list[str]]) -> list[str]:
+    """The ids of the occurrences the joint end ``ref`` names: the one explicit occurrence of ``@id``, or those of
+    a bare PN."""
+    if not ref.startswith("@"):
+        return by_pn.get(ref, [])
+    found = placed.occurrences.get(ref[1:])
+    return [found.id] if found is not None and found.explicit else []
 
 
 def _context_group(own: ContextGroup | None, sourcing: MakeBuy | None) -> ContextGroup:

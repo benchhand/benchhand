@@ -179,23 +179,35 @@ class _Run:
     spans: list[_Span]
 
 
-def _runs(spans: list[_Span]) -> list[_Run]:
-    """Maximal stretches of consecutive full-circle slices, in axial order."""
+def _cuts(spans: list[_Span]) -> list[float]:
+    """The ends of the spans in axial order, those within the linear tolerance of the one before left out."""
     cuts: list[float] = []
     for t in sorted(t for s in spans for t in (s.low, s.high)):
         if not cuts or t - cuts[-1] > LINEAR_TOL_MM:
             cuts.append(t)
+    return cuts
+
+
+def _runs(spans: list[_Span]) -> list[_Run]:
+    """Maximal stretches of consecutive full-circle slices, in axial order."""
+    cuts = _cuts(spans)
     runs: list[_Run] = []
     for low, high in zip(cuts, cuts[1:], strict=False):
         inside = [s for s in spans if s.low <= low + LINEAR_TOL_MM and s.high >= high - LINEAR_TOL_MM]
         if sum(s.wall.u_span for s in inside) < FULL_TURN:
             continue
-        if runs and runs[-1].high == low:
-            runs[-1].high = high
-            runs[-1].spans.extend(s for s in inside if s not in runs[-1].spans)
-        else:
-            runs.append(_Run(low, high, inside))
+        _join(runs, low, high, inside)
     return runs
+
+
+def _join(runs: list[_Run], low: float, high: float, inside: list[_Span]) -> None:
+    """Add the full-circle slice ``low`` to ``high`` to ``runs``: it extends the last run when that ends where the
+    slice starts, else it starts a run."""
+    if runs and runs[-1].high == low:
+        runs[-1].high = high
+        runs[-1].spans.extend(s for s in inside if s not in runs[-1].spans)
+    else:
+        runs.append(_Run(low, high, inside))
 
 
 def _samples(edge: Any) -> list[Vec]:

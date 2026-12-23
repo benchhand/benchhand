@@ -37,7 +37,7 @@ that isn't complete. Nothing is written."""
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -376,25 +376,34 @@ def _named(keys: list[str]) -> str:
     return shown + (f" and {len(keys) - _NAMED} more" if len(keys) > _NAMED else "")
 
 
+def _read_parts(inputs: Iterable[str]) -> set[str]:
+    """The part numbers whose ``part.yaml`` the build read."""
+    return {
+        key.removeprefix("parts/").removesuffix("/part.yaml")
+        for key in inputs
+        if key.startswith("parts/") and key.endswith("/part.yaml")
+    }
+
+
 def _staged_placements(root: Path, build: CompletedBuild, record: Record) -> Placements | Finding:
     """The working record's assembly and parts, when ``assembly.yaml`` and every part's ``part.yaml``, those of the
     working record and those the build read, hash as the build read them, each parsed from the bytes hashed; else
     the finding that names the files."""
     inputs = build.manifest.inputs
-    read_parts = {
-        key.removeprefix("parts/").removesuffix("/part.yaml")
-        for key in inputs
-        if key.startswith("parts/") and key.endswith("/part.yaml")
-    }
-    pns = sorted({*record.parts, *read_parts})
+    pns = sorted({*record.parts, *_read_parts(inputs)})
     keys = sorted({_ASSEMBLY_KEY, *map(_part_key, pns)})
     assembly = _kept(root, _ASSEMBLY_KEY, inputs, documents.ASSEMBLY)
     parts = {pn: _kept_part(root, pn, inputs) for pn in pns}
     kept = {_ASSEMBLY_KEY: assembly, **{_part_key(pn): part for pn, part in parts.items()}}
     unread = [key for key in keys if key not in inputs]
     moved = [key for key in keys if key in inputs and kept[key] is None]
-    if not unread and not moved and isinstance(assembly, Assembly):
+    if not (unread or moved) and isinstance(assembly, Assembly):
         return Placements(assembly, {pn: part for pn, part in parts.items() if part is not None})
+    return _placements_moved(build, unread, moved)
+
+
+def _placements_moved(build: CompletedBuild, unread: list[str], moved: list[str]) -> Finding:
+    """The finding that names the files of a staged build ``unread`` or ``moved`` since it read them."""
     why = []
     if unread:
         why.append(f"the build read no {_named(unread)}")

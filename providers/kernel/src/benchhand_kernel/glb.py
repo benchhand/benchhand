@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import math
 import struct
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -45,15 +46,8 @@ def _pad(data: bytes, fill: bytes) -> bytes:
     return data + fill * (-len(data) % 4)
 
 
-def unpack(data: bytes) -> tuple[dict[str, Any], bytes]:
-    """The JSON document and the binary chunk (empty when there is none) of the GLB ``data``."""
-    if len(data) < HEADER.size + CHUNK.size:
-        raise GlbError("the file is too short for a GLB")
-    magic, version, length = HEADER.unpack_from(data)
-    if magic != MAGIC or version != VERSION or length != len(data):
-        raise GlbError("the file isn't a version 2 GLB of the length its header gives")
-    document: dict[str, Any] | None = None
-    binary = b""
+def _chunks(data: bytes, length: int) -> Iterator[tuple[int, bytes]]:
+    """The type and body of each chunk of the GLB ``data`` of ``length`` bytes, in file order."""
     offset = HEADER.size
     while offset < length:
         if offset + CHUNK.size > length:
@@ -64,11 +58,28 @@ def unpack(data: bytes) -> tuple[dict[str, Any], bytes]:
         if len(body) != size or size % 4:
             raise GlbError("a chunk runs past the end of the file or isn't four-byte aligned")
         offset += size
+        yield kind, body
+
+
+def _json(body: bytes) -> Any:
+    try:
+        return json.loads(body.decode("utf-8"))
+    except ValueError as error:
+        raise GlbError(f"the JSON chunk doesn't parse: {error}") from None
+
+
+def unpack(data: bytes) -> tuple[dict[str, Any], bytes]:
+    """The JSON document and the binary chunk (empty when there is none) of the GLB ``data``."""
+    if len(data) < HEADER.size + CHUNK.size:
+        raise GlbError("the file is too short for a GLB")
+    magic, version, length = HEADER.unpack_from(data)
+    if magic != MAGIC or version != VERSION or length != len(data):
+        raise GlbError("the file isn't a version 2 GLB of the length its header gives")
+    document: dict[str, Any] | None = None
+    binary = b""
+    for kind, body in _chunks(data, length):
         if kind == JSON_CHUNK and document is None:
-            try:
-                document = json.loads(body.decode("utf-8"))
-            except ValueError as error:
-                raise GlbError(f"the JSON chunk doesn't parse: {error}") from None
+            document = _json(body)
         elif kind == BIN_CHUNK and not binary:
             binary = body
     if not isinstance(document, dict):

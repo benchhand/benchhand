@@ -176,11 +176,7 @@ def _layout(assembly: AssemblyFile, parts: Mapping[str, PartFile]) -> _Layout:
     members: dict[str | None, list[str]] = {}
     nested: dict[str | None, list[str]] = {}
     for ident, each in occurrences.items():
-        if each.sub is not None and each.sub not in subs:
-            raise _refuse(f"occurrence {ident} places the subassembly {each.sub}, which isn't defined")
-        if each.pn is not None and each.pn not in parts:
-            raise _refuse(f"occurrence {ident} places the part {each.pn}, which has no readable part record")
-        _check_container(ident, each.parent, subs, "occurrence")
+        _check_occurrence(ident, each, subs, parts)
         members.setdefault(each.parent, []).append(ident)
     for ident, sub in subs.items():
         _check_container(ident, sub.parent, subs, "subassembly")
@@ -190,6 +186,17 @@ def _layout(assembly: AssemblyFile, parts: Mapping[str, PartFile]) -> _Layout:
         if line.pn not in parts:
             raise _refuse(f"kit line {ident} names the part {line.pn}, which has no readable part record")
     return _Layout(assembly, placed, members, nested)
+
+
+def _check_occurrence(
+    ident: str, each: Occurrence, subs: Mapping[str, Any], parts: Mapping[str, PartFile]
+) -> None:
+    """Refuse an occurrence that places a subassembly or a part that isn't there, or sits in one that isn't."""
+    if each.sub is not None and each.sub not in subs:
+        raise _refuse(f"occurrence {ident} places the subassembly {each.sub}, which isn't defined")
+    if each.pn is not None and each.pn not in parts:
+        raise _refuse(f"occurrence {ident} places the part {each.pn}, which has no readable part record")
+    _check_container(ident, each.parent, subs, "occurrence")
 
 
 def _check_container(ident: str, parent: str | None, subs: Mapping[str, Any], what: str) -> None:

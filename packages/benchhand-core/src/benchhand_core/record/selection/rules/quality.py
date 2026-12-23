@@ -202,15 +202,9 @@ def _sentence_end(token: str) -> str:
     return token
 
 
-def stated_conditions(criterion: common_schema.Criterion) -> Stated:
-    """The conditioning, the test temperature and the elongation gauge the criterion's test-conditions text
-    names, such as `wet, 23 deg_C, A50mm`. The text splits into comma- or semicolon-separated tokens (case and
-    spacing normalised, one sentence-ending full stop dropped), each matched whole. A nonblank token that names
-    none of them, a second test temperature, or a second distinct conditioning or gauge is kept in `unmatched`: a
-    condition the code cannot match is one it cannot credit."""
-    text = (criterion.conditions or "").casefold()
-    tokens = [_sentence_end(" ".join(t.split())) for t in re.split(r"[,;]", text)]
-    tokens = [token for token in tokens if token]
+def _temperatures(tokens: list[str]) -> tuple[list[tuple[str, Quantity]], list[str]]:
+    """The tokens that state a test temperature, each with it, and the tokens that name nothing the criterion
+    states. A second temperature is no more one the code can credit than a token that names none."""
     temperatures = [(token, _temperature(token)) for token in tokens]
     stated = [(token, found) for token, found in temperatures if found is not None]
     unmatched = [
@@ -220,12 +214,31 @@ def stated_conditions(criterion: common_schema.Criterion) -> Stated:
     ]
     if len(stated) > 1:
         unmatched += [token for token, _ in stated]
-    conditioning = frozenset(CONDITIONING_WORDS[t] for t in tokens if t in CONDITIONING_WORDS)
-    gauges = frozenset(GAUGE_WORDS[t] for t in tokens if t in GAUGE_WORDS)
+    return stated, unmatched
+
+
+def _vocabulary[T](tokens: list[str], words: dict[str, T]) -> tuple[frozenset[T], list[str]]:
+    """What the tokens that are words of ``words`` name, and those tokens."""
+    named = [token for token in tokens if token in words]
+    return frozenset(words[token] for token in named), named
+
+
+def stated_conditions(criterion: common_schema.Criterion) -> Stated:
+    """The conditioning, the test temperature and the elongation gauge the criterion's test-conditions text
+    names, such as `wet, 23 deg_C, A50mm`. The text splits into comma- or semicolon-separated tokens (case and
+    spacing normalised, one sentence-ending full stop dropped), each matched whole. A nonblank token that names
+    none of them, a second test temperature, or a second distinct conditioning or gauge is kept in `unmatched`: a
+    condition the code cannot match is one it cannot credit."""
+    text = (criterion.conditions or "").casefold()
+    tokens = [_sentence_end(" ".join(t.split())) for t in re.split(r"[,;]", text)]
+    tokens = [token for token in tokens if token]
+    stated, unmatched = _temperatures(tokens)
+    conditioning, conditioning_tokens = _vocabulary(tokens, CONDITIONING_WORDS)
+    gauges, gauge_tokens = _vocabulary(tokens, GAUGE_WORDS)
     if len(conditioning) > 1:
-        unmatched += [t for t in tokens if t in CONDITIONING_WORDS]
+        unmatched += conditioning_tokens
     if len(gauges) > 1:
-        unmatched += [t for t in tokens if t in GAUGE_WORDS]
+        unmatched += gauge_tokens
     return Stated(
         conditioning=conditioning,
         gauges=gauges,

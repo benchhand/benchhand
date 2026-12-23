@@ -219,6 +219,15 @@ def test_a_split_channel_is_no_hole_while_a_seam_split_bore_is_one() -> None:
     ]
 
 
+def test_a_slice_whose_angular_span_is_nan_is_still_a_run() -> None:
+    # The run test skips a slice only when its walls' angular spans sum to less than a full turn, so a NaN span, for
+    # which no comparison holds, keeps the slice.
+    span = holes._Span(
+        0.0, 1.0, holes._Wall(None, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 1.0, float("nan"), (0.0, 1.0))
+    )
+    assert [(r.low, r.high, r.spans) for r in holes._runs([span])] == [(0.0, 1.0, [span])]
+
+
 @pytest.mark.parametrize(
     ("mouth", "entry"),
     [

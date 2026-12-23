@@ -9,6 +9,7 @@ a tree. No kernel is installed or needed."""
 from __future__ import annotations
 
 import math
+import re
 import struct
 from typing import Any
 
@@ -50,6 +51,49 @@ def test_a_glb_packs_to_the_same_bytes_and_unpacks_to_what_went_in() -> None:
 def test_bytes_that_are_not_a_glb_are_refused(data: bytes) -> None:
     with pytest.raises(glb.GlbError):
         glb.unpack(data)
+
+
+def _glb_of(chunks: bytes) -> bytes:
+    """A GLB whose outer header is right for ``chunks``, whatever the chunks hold."""
+    return glb.HEADER.pack(glb.MAGIC, glb.VERSION, glb.HEADER.size + len(chunks)) + chunks
+
+
+JSON_BODY = b'{"asset":{"version":"2.0"}}\x20'
+"""A JSON chunk body of 28 bytes, four-byte aligned."""
+
+
+@pytest.mark.parametrize(
+    ("chunks", "message"),
+    [
+        (
+            glb.CHUNK.pack(len(JSON_BODY), glb.JSON_CHUNK) + JSON_BODY + b"\0" * 4,
+            "a chunk header runs past the end of the file",
+        ),
+        (
+            glb.CHUNK.pack(6, glb.JSON_CHUNK) + b"{}    \0\0",
+            "a chunk runs past the end of the file or isn't four-byte aligned",
+        ),
+        (
+            glb.CHUNK.pack(8, glb.JSON_CHUNK) + b"{}  ",
+            "a chunk runs past the end of the file or isn't four-byte aligned",
+        ),
+        (glb.CHUNK.pack(4, glb.JSON_CHUNK) + b"{x  ", "the JSON chunk doesn't parse: "),
+        (glb.CHUNK.pack(4, glb.JSON_CHUNK) + b"\xff   ", "the JSON chunk doesn't parse: "),
+        # the chunks are read in file order: the JSON chunk refuses before the truncated header after it is read
+        (glb.CHUNK.pack(4, glb.JSON_CHUNK) + b"{x  " + b"\0" * 4, "the JSON chunk doesn't parse: "),
+    ],
+    ids=[
+        "truncated chunk header",
+        "misaligned chunk",
+        "overlong chunk",
+        "bad JSON",
+        "bad UTF-8",
+        "JSON first",
+    ],
+)
+def test_a_glb_whose_chunks_are_broken_is_refused_with_the_first_fault(chunks: bytes, message: str) -> None:
+    with pytest.raises(glb.GlbError, match="^" + re.escape(message)):
+        glb.unpack(_glb_of(chunks))
 
 
 @pytest.mark.parametrize(

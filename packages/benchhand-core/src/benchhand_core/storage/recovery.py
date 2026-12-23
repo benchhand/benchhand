@@ -646,6 +646,13 @@ class _CleanupPlanner:
         return PlannedCleanup(doomed, kept, frozenset(self.intents & set(doomed)))
 
 
+def _stuck(jobs: Sequence[_Job], pending: set[str], abandoned: Sequence[_Abandoned]) -> set[str]:
+    """The jobs whose hand-back leaves both `results.taken/` and `results/`: the builds a later cleanup needs."""
+    handed = {item.item.job_id for item in abandoned if item.build is not None}
+    handed |= {job.job_id for job in jobs if job.intent is None and job.taken and job.job_id not in pending}
+    return {job.job_id for job in jobs if job.job_id in handed and job.taken and job.results}
+
+
 def _cleanup_planner(
     layout: ProjectLayout,
     jobs: Sequence[_Job],
@@ -658,9 +665,7 @@ def _cleanup_planner(
     stands too. A build whose intent is abandoned with its build gone is removed first. Only a `committed` build's
     intent still stands when a cleanup runs, a pending one with an intent; an abandoned one is removed before."""
     committed = {job.job_id for job in jobs if job.job_id in pending and job.intent is not None}
-    handed = {item.item.job_id for item in abandoned if item.build is not None}
-    handed |= {job.job_id for job in jobs if job.intent is None and job.taken and job.job_id not in pending}
-    stuck = {job.job_id for job in jobs if job.job_id in handed and job.taken and job.results}
+    stuck = _stuck(jobs, pending, abandoned)
     ordered = sorted(
         (job.build for job in jobs if job.build is not None),
         key=lambda build: (build.manifest.completed_at, build.job_id),
@@ -704,22 +709,49 @@ def _claimed(layout: ProjectLayout, item: _Intent) -> bool:
     return exists_strict(layout.label_claim(item.intent.version, item.intent.manifest_sha256[:12]))
 
 
+def _cleanups(
+    layout: ProjectLayout,
+    planner: _CleanupPlanner,
+    orphans: Sequence[tuple[CompletedBuild, LabelClaim, Path]],
+    judged: Sequence[tuple[_Intent, tuple[bytes, tuple[_Listed, ...]]]],
+) -> tuple[list[_Resumed], list[_Completion]]:
+    """The resumed cleanup of each orphan and the completion of each committed seal, each with the cleanup
+    ``planner`` plans for it."""
+    resumed = [_Resumed(build, claim, path, planner.plan(build.job_id)) for build, claim, path in orphans]
+    completions = [
+        _Completion(item, raw, _claimed(layout, item), listed, planner.plan(item.job_id))
+        for item, (raw, listed) in judged
+    ]
+    return resumed, completions
+
+
+def _intents(jobs: Sequence[_Job]) -> list[_Intent]:
+    """The intents of ``jobs``, in version order."""
+    return sorted(
+        (job.intent for job in jobs if job.intent is not None),
+        key=lambda item: (int(item.intent.version[1:]), item.job_id),
+    )
+
+
+def _builds(jobs: Sequence[_Job]) -> list[CompletedBuild]:
+    """The completed builds of ``jobs``."""
+    return [job.build for job in jobs if job.build is not None]
+
+
+def _abandoned(jobs: Sequence[_Job], uncommitted: Sequence[_Intent]) -> list[_Abandoned]:
+    """Each intent whose seal never committed, with the build and hand-back its job holds."""
+    by_id = {job.job_id: job for job in jobs}
+    return [_Abandoned(item, by_id[item.job_id].build, by_id[item.job_id].hand_back) for item in uncommitted]
+
+
 def _plan(layout: ProjectLayout, choice: SealedBinaries | None, read: list[CompletedBuild]) -> _Plan:
     """Judge every input with strict reads; nothing is written. `Indeterminate` or `RecoveryRefusedError` refuse.
     The completed builds read so far are added to `read`, a refusal included."""
     jobs = _jobs(layout, read)
-    intents = sorted(
-        (job.intent for job in jobs if job.intent is not None),
-        key=lambda item: (int(item.intent.version[1:]), item.job_id),
-    )
+    intents = _intents(jobs)
     committed = [item for item in intents if _committed(layout, item.intent.version)]
     judged = [(item, _judge_committed(layout, item, choice)) for item in committed]
-    by_id = {job.job_id: job for job in jobs}
-    abandoned = [
-        _Abandoned(item, by_id[item.job_id].build, by_id[item.job_id].hand_back)
-        for item in intents
-        if item not in committed
-    ]
+    abandoned = _abandoned(jobs, [item for item in intents if item not in committed])
     claims = _claims_by_build_digest(layout)
     hand_backs, orphans = _orphans(layout, jobs, claims, choice)
     unclaimed = _unclaimed(layout, claims, {item.intent.version for item in intents}, choice)
@@ -729,13 +761,9 @@ def _plan(layout: ProjectLayout, choice: SealedBinaries | None, read: list[Compl
     if orphans or judged:
         pending = {build.job_id for build, _, _ in orphans} | {item.job_id for item in committed}
         planner = _cleanup_planner(layout, jobs, claims, pending, abandoned)
-        resumed = [_Resumed(build, claim, path, planner.plan(build.job_id)) for build, claim, path in orphans]
-        completions = [
-            _Completion(item, raw, _claimed(layout, item), listed, planner.plan(item.job_id))
-            for item, (raw, listed) in judged
-        ]
+        resumed, completions = _cleanups(layout, planner, orphans, judged)
     managed, reads = _stale_managed(layout, choice) if judged else ((), {})
-    builds = build_json_reads(layout, (job.build for job in jobs if job.build is not None))
+    builds = build_json_reads(layout, _builds(jobs))
     return _Plan(
         tuple(debris),
         tuple(abandoned),

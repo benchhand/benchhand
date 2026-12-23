@@ -446,17 +446,19 @@ def _dispositions(state: _State) -> None:
     """Producer findings: dispositions, and the unresolved critical ones (evidence.py:824-833)."""
     for packet in state.accepted:
         for item in items(packet.data.get("findings")):
-            item = mapping(item)
-            obligation = state.by_id.get(str(item.get("obligation")))
-            disposition = _disposition(state, item, packet)
-            settled = _dispose(state, item, disposition, obligation, packet.bundle)
-            open_outcome = item.get("outcome") in ("fail", "unknown")
-            if item.get("severity") == "critical" and open_outcome and not settled:
-                entry = {"finding": item.get("id"), "bundle": packet.bundle}
-                for key in ("code", "obligation", "consequence"):
-                    if item.get(key):
-                        entry[key] = item[key]
-                state.critical.append(entry)
+            _disposed_finding(state, mapping(item), packet)
+
+
+def _disposed_finding(state: _State, item: JsonMap, packet: Packet) -> None:
+    """Settle one producer finding of ``packet``, and note it as critical when it is, is open and isn't settled."""
+    obligation = state.by_id.get(str(item.get("obligation")))
+    disposition = _disposition(state, item, packet)
+    settled = _dispose(state, item, disposition, obligation, packet.bundle)
+    open_outcome = item.get("outcome") in ("fail", "unknown")
+    if item.get("severity") == "critical" and open_outcome and not settled:
+        entry = {"finding": item.get("id"), "bundle": packet.bundle}
+        entry.update({key: item[key] for key in ("code", "obligation", "consequence") if item.get(key)})
+        state.critical.append(entry)
 
 
 def _acceptances(state: _State) -> None:

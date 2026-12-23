@@ -114,6 +114,13 @@ def _start(node: yaml.Node) -> Location:
     return Location(node.start_mark.line + 1, node.start_mark.column + 1)
 
 
+def _skip_space(value: str, offset: int) -> int:
+    """``offset`` moved past the whitespace of ``value`` that starts there."""
+    while offset < len(value) and value[offset].isspace():
+        offset += 1
+    return offset
+
+
 def _common_prefix(one: str, other: str) -> int:
     size = 0
     while size < min(len(one), len(other)) and one[size] == other[size]:
@@ -247,13 +254,11 @@ class YamlLocator:
             begin = start.column + quote if first else len(line) - len(line.lstrip())
             if not first or block:
                 # A line break folds into whitespace, and a continuation line's indentation isn't in the value.
-                while offset < len(value) and value[offset].isspace():
-                    offset += 1
+                offset = _skip_space(value, offset)
             size = _common_prefix(line[begin:], value[offset:])
             if size:
                 runs.append(_Run(offset, Location(number + 1, begin + 1), size))
                 offset += size
-        while offset < len(value) and value[offset].isspace():
-            offset += 1
+        offset = _skip_space(value, offset)
         # Fail closed: a value its source doesn't spell out in full, as an escaped quoted scalar's, maps nowhere.
         return runs if offset == len(value) else []

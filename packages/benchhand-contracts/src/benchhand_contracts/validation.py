@@ -822,6 +822,13 @@ def _matches(pattern: str, key: str) -> bool:
         return False
 
 
+def _is_declared(key: str, declared: object, patterns: object) -> bool:
+    """Whether ``key`` is a schema's own ``properties`` name or matches one of its ``patternProperties``."""
+    if isinstance(declared, dict) and key in declared:
+        return True
+    return isinstance(patterns, dict) and any(_matches(pattern, key) for pattern in patterns)
+
+
 def _unexpected_keys(error: ValidationError) -> tuple[str, ...]:
     """The keys of the object that ``error``'s ``additionalProperties`` refuses, by the schema's own
     ``properties`` and ``patternProperties``, each quoted and the count bounded. A key that isn't I-JSON is left
@@ -837,11 +844,7 @@ def _unexpected_keys(error: ValidationError) -> tuple[str, ...]:
     patterns = schema.get("patternProperties")
     names: list[str] = []
     for key in instance:
-        if type(key) is not str or _SURROGATE.search(key):
-            continue
-        if isinstance(declared, dict) and key in declared:
-            continue
-        if isinstance(patterns, dict) and any(_matches(pattern, key) for pattern in patterns):
+        if type(key) is not str or _SURROGATE.search(key) or _is_declared(key, declared, patterns):
             continue
         text = quoted(key)
         if text is not None:

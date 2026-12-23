@@ -100,6 +100,7 @@ What this call leaves to later beads, refusing each fail closed rather than gues
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
@@ -107,7 +108,7 @@ from benchhand_contracts.models.flow.flow_schema import TransitionRequest
 from benchhand_contracts.models.record.common_schema import Stage
 
 from benchhand_core.flow.activation import GateContext
-from benchhand_core.flow.boundary import JournalRefusedError
+from benchhand_core.flow.boundary import JournalRefusedError, WriteOutcome
 from benchhand_core.flow.decision_request import GUIDE_TOOL
 from benchhand_core.flow.files import FlowFileError, root_path
 from benchhand_core.flow.findings import REFRESH_FAILED
@@ -187,7 +188,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.finding import error
 from benchhand_core.record.formats import ordered_like, render_yaml
-from benchhand_core.record.model import Record, as_json
+from benchhand_core.record.model import Decision, Record, as_json
 
 __all__ = [
     "GUIDE_TOOL",
@@ -241,12 +242,7 @@ def _write(call: TransitionState) -> FlowResult | None:
     moves = stage != call.read_stage or lowered is not None
     effects = {PRODUCT: _moved_product(call, stage, lowered)} if moves else {}
     own = () if call.decision is None else (call.decision,)
-    unnumbered = (*(() if lowered is None else (lowered.decision,)), *own)
-    if call.voids or unnumbered:
-        expected = (*(void.id for void in call.voids), *(None for _ in unnumbered))
-        written = call.session.commit_ordered((*call.voids, *unnumbered), effects, expected)
-    else:
-        written = call.session.commit_effects(effects)
+    written = _committed(call, effects, (*(() if lowered is None else (lowered.decision,)), *own))
     if written.findings:
         return _failed(call, written.findings)
     moved = not call.recorded
@@ -255,6 +251,17 @@ def _write(call: TransitionState) -> FlowResult | None:
     return FlowResult(
         EnvelopeStatus.ok, _own_stage(call), decision_id=decision_id, advanced=moved, voided=voided
     )
+
+
+def _committed(
+    call: TransitionState, effects: Mapping[str, str], unnumbered: tuple[Decision, ...]
+) -> WriteOutcome:
+    """Commit the call's VOIDs, then its ``unnumbered`` decisions, with ``effects``, in one record transaction."""
+    assert call.session is not None
+    if not (call.voids or unnumbered):
+        return call.session.commit_effects(effects)
+    expected = (*(void.id for void in call.voids), *(None for _ in unnumbered))
+    return call.session.commit_ordered((*call.voids, *unnumbered), effects, expected)
 
 
 def _lowered(call: TransitionState) -> Lowered | None:

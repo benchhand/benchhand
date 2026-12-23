@@ -93,26 +93,48 @@ def select(
     limit with a single `quantity` is a figure here, so one without it, or one for another characteristic, is no
     candidate.
     """
+    covering, unresolved = _in_scope(profile, characteristic, scope, on)
+    findings = tuple(_not_measured(c) for c in covering if c.source.kind in _NOT_MEASURED_KINDS)
+    for basis in Basis:
+        chosen = _of_basis(basis, covering, unresolved, findings)
+        if chosen is not None:
+            return chosen
+    shipped = _guideline_figure(guideline, characteristic)
+    winner = None if shipped is None else Winner(Basis.guideline, shipped, None)
+    return Selection(winner, findings)
+
+
+def _in_scope(
+    profile: Profile, characteristic: str, scope: Scope, on: date
+) -> tuple[list[Calibration], list[tuple[Calibration, Unknown]]]:
+    """The live calibrations of ``characteristic`` whose scope is exactly ``scope``, and those whose scope can't
+    be compared, each with why."""
     live = [c for c in profile.calibrations if c.characteristic == characteristic and not _expired(c, on)]
     matches = [(c, _same_scope(c.scope, scope)) for c in live]
     covering = [c for c, match in matches if match is True]
     unresolved = [(c, match) for c, match in matches if isinstance(match, Unknown)]
-    findings = [_not_measured(c) for c in covering if c.source.kind in _NOT_MEASURED_KINDS]
-    for basis in Basis:
-        doubtful = [(c, unknown) for c, unknown in unresolved if _tier(c) is basis]
-        if doubtful:
-            return Selection(None, (*findings, _unit_unknown(*doubtful[0])))
-        candidates = [c for c in covering if _tier(c) is basis]
-        if not candidates:
-            continue
-        latest = max(c.date for c in candidates)
-        tied = [c for c in candidates if c.date == latest]
-        if len(tied) > 1:
-            return Selection(None, (*findings, _ambiguous(tied)))
-        return Selection(Winner(basis, tied[0].result.limits.root, tied[0]), tuple(findings))
-    shipped = _guideline_figure(guideline, characteristic)
-    winner = None if shipped is None else Winner(Basis.guideline, shipped, None)
-    return Selection(winner, tuple(findings))
+    return covering, unresolved
+
+
+def _of_basis(
+    basis: Basis,
+    covering: list[Calibration],
+    unresolved: list[tuple[Calibration, Unknown]],
+    findings: tuple[Finding, ...],
+) -> Selection | None:
+    """The selection the calibrations of ``basis`` decide: UNKNOWN for a scope that can't be compared or a tie on
+    the latest date, else the latest one. None when none is of ``basis``."""
+    doubtful = [(c, unknown) for c, unknown in unresolved if _tier(c) is basis]
+    if doubtful:
+        return Selection(None, (*findings, _unit_unknown(*doubtful[0])))
+    candidates = [c for c in covering if _tier(c) is basis]
+    if not candidates:
+        return None
+    latest = max(c.date for c in candidates)
+    tied = [c for c in candidates if c.date == latest]
+    if len(tied) > 1:
+        return Selection(None, (*findings, _ambiguous(tied)))
+    return Selection(Winner(basis, tied[0].result.limits.root, tied[0]), findings)
 
 
 def _expired(calibration: Calibration, on: date) -> bool:
