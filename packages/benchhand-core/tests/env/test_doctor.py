@@ -20,6 +20,7 @@ import socket
 import subprocess
 import sys
 import textwrap
+import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -581,6 +582,30 @@ def test_probe_timeout(tmp_path: Path) -> None:
     assert check.reason and check.fix
     for pid in (int(pid) for pid in pids.read_text().split()):
         assert wait_until(lambda pid=pid: not running(pid), 30), f"process {pid} survived the probe"
+
+
+def test_a_leader_that_outlasts_the_bounded_wait_is_reaped_later_not_left_a_zombie(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The caller's wait stays bounded, and a leader still unreaped when it ends is handed to a reaper."""
+    reaped = threading.Event()
+    real_wait = subprocess.Popen.wait
+
+    def never_in_time(self: subprocess.Popen[bytes], timeout: float | None = None) -> int:
+        if timeout is not None:
+            raise subprocess.TimeoutExpired(self.args, timeout)
+        code = real_wait(self)
+        reaped.set()
+        return code
+
+    monkeypatch.setattr(subprocess.Popen, "wait", never_in_time)
+
+    result = probe_module.run_probe(
+        ["/bin/sh", "-c", "exit 0"], ProbeLimits(30, 1024), {"PATH": "/usr/bin:/bin"}
+    )
+
+    assert result.outcome is ProbeOutcome.timeout
+    assert reaped.wait(30), "the leader was never waited for again"
 
 
 def test_probe_timeout_after_the_output_ends(tmp_path: Path) -> None:
@@ -1146,17 +1171,61 @@ def test_a_git_that_answers_its_version_passes_with_the_version_as_a_fact(tmp_pa
     [
         pytest.param("echo 'fatal: secret detail' >&2\nexit 7\n", "status 7", id="fails"),
         pytest.param("echo 'not git'\n", "unrecognised_output", id="unrecognised-output"),
-        pytest.param("/usr/bin/yes\n", "output_too_long", id="too-much-output"),
-        pytest.param("/bin/sleep 60\n", "timeout", id="no-answer"),
+        pytest.param("echo 'git version '\n", "unrecognised_output", id="empty-version"),
+        pytest.param("printf 'git version '\n", "unrecognised_output", id="empty-version-no-newline"),
+        pytest.param("echo 'git version (Apple Git-145)'\n", "unrecognised_output", id="no-version"),
+        pytest.param("exec /bin/true\n", "unrecognised_output", id="no-output"),
     ],
 )
 def test_a_git_that_does_not_answer_its_version_warns_with_a_fixed_reason(
     tmp_path: Path, script: str, reason: str
 ) -> None:
-    check = only(GitCheck(git_machine(tmp_path, script), budget=ProbeLimits(0.5, 1024)))
+    check = only(GitCheck(git_machine(tmp_path, script)))
     assert (check.status, facts_of(check)["reason"]) == (W, reason)
+    assert "version" not in facts_of(check)
     assert "secret" not in repr(check)
     assert check.fix and check.fix.startswith("Reinstall git")
+
+
+def test_a_git_that_names_a_platform_note_after_its_version_passes_with_the_version_alone(
+    tmp_path: Path,
+) -> None:
+    check = only(GitCheck(git_machine(tmp_path, 'echo "git version 2.39.3 (Apple Git-145)"\n')))
+    assert (check.status, facts_of(check)) == (P, {"version": "2.39.3"})
+
+
+@pytest.mark.parametrize(
+    ("script", "code"),
+    [
+        pytest.param("/usr/bin/yes\n", "doctor.git.probe_output", id="too-much-output"),
+        pytest.param("/bin/sleep 60\n", "doctor.git.probe_timeout", id="no-answer"),
+    ],
+)
+def test_a_git_that_passes_a_limit_is_unknown_with_the_doctor_probe_code(
+    tmp_path: Path, script: str, code: str
+) -> None:
+    check = only(GitCheck(git_machine(tmp_path, script), budget=ProbeLimits(0.5, 1024)))
+    assert (check.status, check.required, facts_of(check)) == (U, False, {"code": code})
+    assert check.reason and check.fix and check.fix.startswith("Check that git --version")
+
+
+@pytest.mark.parametrize("script", ["/usr/bin/yes\n", "/bin/sleep 60\n", "echo 'git version '\n"])
+def test_a_git_that_gives_no_answer_leaves_the_report_passing_because_the_check_is_optional(
+    tmp_path: Path, script: str
+) -> None:
+    environ = git_machine(tmp_path, script)
+    report = DoctorService(
+        [
+            UvCheck(environ),
+            GitCheck(environ, budget=ProbeLimits(0.5, 1024)),
+            ConfigCheck(()),
+            freecad_for(environ),
+            VIEWER_PLACEHOLDER,
+        ],
+        benchhand_version="1",
+    ).run()
+    assert report.checks[1].id == "git"
+    assert report.status is DoctorStatus.pass_
 
 
 # placeholders

@@ -4,15 +4,23 @@
 
 """The one bounded runner of system git (design-v8.7 §12, INV-12).
 
-Every call of the system `git` binary goes through `run_system_git`: `git -C <root> <args>` as an argument list
-with no shell, through the probe runner (`env/probe.py`), so each call has a time limit and an output cap, and
-its process group is ended afterwards. The caller names both bounds, because they differ by call: `git --version`
-takes seconds and `git gc` takes minutes.
+A call of the system `git` binary that goes through `run_system_git` runs as an argument list with no shell,
+through the probe runner (`env/probe.py`), so it has a time limit and an output cap, and its process group is
+ended afterwards. The caller names both bounds, because they differ by call: `git --version` takes seconds and
+`git gc` takes minutes. The legacy callers of `storage/git.py`, `storage/ignores.py` and `recheck/git.py` still
+run git themselves and move onto this runner as their splits land.
+
+A call on a repository is pinned to the one the store opened: it runs `git -C <workdir> --git-dir=<git_dir>
+--work-tree=<workdir> <args>`, so git never looks for a repository, and a nested checkout whose metadata has
+gone is refused, not answered by the repository around it. A call with no repository, such as `git --version`,
+runs `git <args>`.
 
 The variables that redirect git to another repository, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the
-rest of `REPOSITORY_OVERRIDES`, are removed from the environment, so git acts on the repository at `root`, the
-one the store opened. Everything else of the caller's environment passes through, because signing needs the
-agent and the gpg home and a push needs the SSH agent.
+rest of `REPOSITORY_OVERRIDES`, and the whole `GIT_CONFIG*` family (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`,
+`GIT_CONFIG_VALUE_<n>`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL` and the others), which can change a signing
+key or a remote without touching the repository, are removed from the environment. Everything else of the
+caller's environment passes through, because signing needs the agent and the gpg home and a push needs the SSH
+agent.
 
 An exit status of 0 returns git's stdout. Every other outcome is one exception with one code and a fixed reason,
 never git's own text: `SystemGitUnavailable` (`git.unavailable`) with `not_installed`, `timeout`,
@@ -27,11 +35,14 @@ import enum
 import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Protocol
 
 from benchhand_core.env.probe import ProbeLimits, ProbeOutcome, resolve_program, run_probe
 
 __all__ = [
+    "CONFIG_PREFIX",
     "REPOSITORY_OVERRIDES",
+    "PinnedRepository",
     "SystemGitError",
     "SystemGitFailed",
     "SystemGitUnavailable",
@@ -48,8 +59,29 @@ REPOSITORY_OVERRIDES = (
     "GIT_COMMON_DIR",
     "GIT_NAMESPACE",
     "GIT_CEILING_DIRECTORIES",
+    "GIT_SHALLOW_FILE",
+    "GIT_GRAFT_FILE",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_PREFIX",
+    "GIT_QUARANTINE_PATH",
 )
-"""The environment variables that point git at a repository other than the one at `root`."""
+"""The environment variables that point git at a repository other than the one the store opened, or change what
+that repository holds as git reads it."""
+
+CONFIG_PREFIX = "GIT_CONFIG"
+"""Every variable that begins with this is removed: git's configuration comes from the repository and the user's
+own files, never from the caller's environment."""
+
+
+class PinnedRepository(Protocol):
+    """The repository a store opened: its resolved git dir and worktree root. `project.store.Store` is one."""
+
+    @property
+    def git_dir(self) -> Path: ...
+
+    @property
+    def workdir(self) -> Path: ...
 
 
 class UnavailableReason(enum.Enum):
@@ -88,20 +120,21 @@ class SystemGitFailed(SystemGitError):
 
 
 def run_system_git(
-    root: Path | None,
+    repository: PinnedRepository | None,
     args: Sequence[str],
     limits: ProbeLimits,
     *,
     environ: Mapping[str, str] = os.environ,
 ) -> bytes:
-    """Run `git -C <root> <args>` within `limits` and return its stdout. With `root` None, run `git <args>`,
-    for a call such as `git --version` that acts on no repository. `git` is looked up on the absolute entries of
+    """Run git on `repository` within `limits` and return its stdout, pinned to the repository's git dir and
+    worktree as the module text says. With `repository` None, run `git <args>`, for a call such as
+    `git --version` that acts on no repository. `git` is looked up on the absolute entries of
     `environ`'s `PATH`. Raises `SystemGitUnavailable` or `SystemGitFailed` for any outcome but exit status 0."""
     program = resolve_program("git", environ)
     if program is None:
         raise SystemGitUnavailable(UnavailableReason.not_installed)
-    command = [program, *(() if root is None else ("-C", str(root))), *args]
-    environment = {name: value for name, value in environ.items() if name not in REPOSITORY_OVERRIDES}
+    command = [program, *_pin(repository), *args]
+    environment = {name: value for name, value in environ.items() if not _is_scrubbed(name)}
     try:
         result = run_probe(command, limits, environment)
     except (OSError, RuntimeError):  # RuntimeError: the output reader thread could not start
@@ -114,3 +147,14 @@ def run_system_git(
     if status != 0:
         raise SystemGitFailed(status)
     return result.output
+
+
+def _is_scrubbed(name: str) -> bool:
+    return name in REPOSITORY_OVERRIDES or name.startswith(CONFIG_PREFIX)
+
+
+def _pin(repository: PinnedRepository | None) -> tuple[str, ...]:
+    if repository is None:
+        return ()
+    workdir = str(repository.workdir)
+    return ("-C", workdir, f"--git-dir={repository.git_dir}", f"--work-tree={workdir}")
