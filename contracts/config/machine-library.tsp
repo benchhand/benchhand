@@ -12,6 +12,17 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/config/machine-library/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `config/machine-library.schema.json` (version `0.1.0`) is provisional and new. Its root, `MachineLibrary`, is the user's `~/.config/benchhand/machines.toml`, complete machines by id, each `process/fdm`'s `FdmMachine` (design-v8.3 §7; bead `bhn-yxm1r.3`). Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Config.MachineLibrary;
 
 /** Provisional: the user's machine library, complete machines by id. The object is closed (design-v8.3 §7) */

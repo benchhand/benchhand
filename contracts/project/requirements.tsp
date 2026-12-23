@@ -13,6 +13,17 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/project/requirements/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `project/requirements.schema.json` (version `0.1.0`) is provisional and new. Its root, `RequirementsFile`, is `requirements.toml`, requirements keyed `REQ-nnn` (design-v8.3 §2; bead `bhn-yxm1r.3`): `text` and `priority` (`must`, `should` or `may`) are required, and `rationale`, `status` (`open` by default, `met` or `not-met`), `quantity`, `limit` (`min`, `max` or both, with a `common/quantity` unit), `verified_by` (`{check, subject}` pairs) and `criteria` are optional. `rationale` is optional because design-v8.3's REQ-007 example has none. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Project.Requirements;
 
 /** Provisional: requirements.toml, the requirements by id. The object is closed (design-v8.3 §2) */

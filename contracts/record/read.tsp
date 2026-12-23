@@ -13,6 +13,24 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/record/read/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.3.0",
+      note: """
+        `record/read.schema.json` 0.3.0 moves `record.read` to the v8 project folder (design-v8.7 §1; bead `bhn-yxm1r.7`). The path is any project-relative path: one or more segments, none of them `.` or `..`, with no `\\`, no NUL and no leading `/`, and with any first segment, `design` included. The tool rule follows: a path that a link leads out of the project folder, or a path into `.git/` or into `.benchhand/` other than `.benchhand/version/`, named or resolved, is the envelope's error with `record.path_outside`. The examples name `benchhand.toml` and `parts/LMP-0001/part.toml`. The pattern accepts every path 0.2.0 accepted, so the minor version goes up. Migration note: none, because a 0.2.0 call and payload stay valid.
+        """,
+    },
+    #{
+      version: "0.2.0",
+      note: """
+        `record/read.schema.json` (version `0.2.0`) is provisional. Its root, `RecordReadInput`, is the arguments of `record.read`, the baseline tool of spec 014's record resources (FR-033 and FR-052; ADR-0018; bead `bhn-1co8s`): a required `path` and no other key. The path is project-relative and lies lexically under `design/`: one or more segments after it, none of them `.` or `..`, with no `\\` and no NUL. The root carries the read tool `recordReadTool`: `sync`, stage-gate class `none`, phase 3, no flag, and read-only annotations. Its `$defs` hold the payload, `RecordReadPayload`, which requires `path`, the path the call named, and `text`, the file's text as written, and refuses any other key. That the path, with links followed, stays inside `design/` is a tool rule: a `design/` that is itself a link, or a path a link leads out of, is the envelope's error with `record.path_outside`, never a payload. On the MCP surface a `text` past the result bound can't be shown, because `result.retrieve` can't split one string. Migration note: none, because no message of this shape existed before.\n
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `record/read.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Records.Read;
 
 const recordReadTool: Tool.Descriptor.ToolDescriptor = #{
@@ -24,12 +42,7 @@ const recordReadTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 3,
   v8_layout: true,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 // A project-relative path of a file in the project folder: one or more segments, each neither . nor .. and holding

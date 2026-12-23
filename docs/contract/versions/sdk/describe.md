@@ -1,3 +1,0 @@
-# `sdk/describe` version history
-
-`sdk/describe.schema.json` (version `0.2.0`) is provisional. Its root, `SdkDescribeInput`, is the arguments of `sdk.describe`, only an empty object (spec 016, FR-049). It carries the `sdk.describe` descriptor: a read tool, `sync`, with no flag, the baseline tool of `sdk://describe`. Its payload, `SdkDescription`, requires `sdk_version` and `functions`, at most 1,000, each with `module`, `name`, `signature`, `summary` and `kernels`, one or both of `cadquery` and `build123d`. Spec 016 owns it. Migration note: none, because no message of this shape existed before.

@@ -15,6 +15,17 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/project/flow/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `project/flow.schema.json` (version `0.1.0`) is provisional and new. Its root, `FlowFile`, is `flow.toml` (design-v8.3 §§2 and 5; O3; bead `bhn-yxm1r.3`). The `save`, `build` and `release` tables each hold a `checks` list (a check id or `<process>.*`) and `args` by check id. The flow graph has two parts. The `stages` run in order, and each needs `id`, `title`, `guides` and `outputs`, so a stage with none holds `{}` or `[]`. The `transitions` hold `from`, `to` and `when` conditions of `cel`, `message` and `next`. The `rules` table maps each CEL rule list name to its `.cel.toml` path. Every condition only warns. Its stage, condition and rule-list findings are M2.13's; `flow/flow.schema.json` stays the YAML flow's until then. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Project.Flow;
 
 /** Provisional: one flow.toml. The save and build checks only record; the release checks are what release.approve reviews, and the approval is the one step that blocks. No flow condition refuses anything. The object is closed (design-v8.3 §§2, 5) */

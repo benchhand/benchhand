@@ -12,6 +12,17 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/store/entities/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `store/entities.schema.json` (version `0.1.0`) is provisional and new. Its root, `EntityDocument`, is one entity's `.benchhand/version/entities/<kind>/<key>.json`, in RFC 8785 bytes, `{schema: "benchhand.<kind>/1", key, ...fields}` (design-v8.7 §§2, 3, with design-v4 §3; bead `bhn-gp6tx.5`). A key with `/` becomes a path, so the parameter `LMP-0001/radius` is `entities/parameter/LMP-0001/radius.json`. The fields are the entity's table as its project file holds it, since a representable but wrong file still saves, so the document is open and the project contracts judge the values. A value the fields can't carry, one that isn't a table or a table holding a reserved name, is whole under `raw`, and keeps the envelope. Process data has a schema id of its own: the hints entity `PN/<process>` is `benchhand.hints.<process>/1`, and a material's `[<id>.<process>]` nests in the material as `benchhand.material.<process>/1`. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Store.Entities;
 
 /** Provisional: one entity document, in RFC 8785 bytes. schema names the entity's kind, benchhand.<kind>/1, and key its id; the path is entities/<kind>/<key>.json. The fields are the entity's table as its project file holds it, whether or not the table meets its project contract: a representable but wrong file still saves, and the save checks judge it (design-v8.7 §2, representable or not). A value the fields can't carry, one that isn't a table or a table that holds a name the document reserves (schema, key, raw, and order for a stage or body for a decision), is whole under raw instead. A process's data has a schema id of its own: a part's [hints.<process>] is the hints entity PN/<process>, benchhand.hints.<process>/1, and a material's [<id>.<process>] sub-table nests in the material as {schema: benchhand.material.<process>/1, ...fields}, or {schema, raw} for one the fields can't carry */

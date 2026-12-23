@@ -9,6 +9,98 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/record/part/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "3.0.0",
+      note: """
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `record/part.schema.json` moves from 2.1.0 to 3.0.0.
+        """,
+    },
+    #{
+      version: "2.1.0",
+      note: """
+        `record/part.schema.json` 2.1.0 adds the optional `parameter_rules`, the rules across the part's design parameters (spec 002, FR-044 and FR-049; lead decision 002-Q2; bead `bhn-fale`). It maps a rule's name, a `semantic_id` that `propertyNames` holds, to a `parameter_rule`: a `condition`, a `Common.Cel.CelExpression`, and a `message`, a `Common.text`. The flow's load checks each condition in the `part.design_parameters` scope and evaluates it: a false condition is an error finding `cel.parameters.rule_failed` with the rule's message, and a condition that compares, adds or subtracts two parameters of different dimensions is refused with `cel.parameters.dimension_mismatch`. The property is optional, so the minor version goes up. Migration note: none, because a 2.0.0 part holds no `parameter_rules`.
+        """,
+    },
+    #{
+      version: "2.0.0",
+      note: """
+        `record/part.schema.json` 2.0.0 adds the optional `parameters`, the design parameters of the part's script (spec 005, FR-062, FR-063 and FR-066; decision bead `bhn-hdy4`; lead decision 005-Q4). It maps a parameter's name, a `semantic_id` that `propertyNames` holds, to a `parameter_spec`: a `description`, a `default`, `min` and `max`, an `integer` flag whose default is `false`, and a `role`, `editable` or `derived`. The three values are quantities that declare `x-dimension: any`, because the parameter names their dimension. Each refuses the interval form with a `not`, so it holds a single value; the generated models leave the `not` out and keep the one quantity shape. The record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065). A part without `parameters` validates as before.\n
+        The same version adds an FDM operation's print settings, the cosmetic critical-surface role and the support trade-offs (spec 005, FR-069 to FR-072, FR-074 and FR-075; beads `bhn-mntz.1` and `bhn-mntz.2`). The changes are:\n
+        - `operation.print_settings`, optional. It holds these fields:
+          - `infill`: a `pattern` from `gyroid`, `cubic`, `grid`, `honeycomb`, `lines`, `triangles` and `concentric`, and a single-value `percentage` that declares `x-dimension: ratio`.
+          - `walls` (at least 1), and `top_layers` and `bottom_layers` (at least 0).
+          - `ironing`, optional: `enabled`, and `targets` when enabled.
+          - `basis`: `recommended` or `override`, and `override` needs a `reason`.
+          - `rationale`: at least one requirement or load id, and `text`.
+          - `modifiers`, optional: each has an `id`, a `target`, a `reason` and at least one overriding setting.\n
+          A new conditional of the operation's `allOf` refuses `print_settings` on an operation whose `kind` isn't `fdm`, a purchase among them.
+        - `critical_surface.role` gains `cosmetic`, and a cosmetic surface states `marked_by`, `user` or `derived`, in a new conditional.
+        - `supports.tradeoffs`, optional: each names a cosmetic `surface` by its id, the contact `region` it accepts, a `reason` and an optional `decision`.\n
+        The schema can't refuse two modifiers with one `id`, or two trade-offs with one `surface` and one `region`: JSON Schema compares whole items only. The record service refuses both (`record/rules/print_settings.py`). A part with none of the new fields validates as before.\n
+        Every change only widens what 1.6.0 accepted: 1.6.0 objects are closed, so no 1.6.0 part holds `parameters`, `print_settings`, `marked_by` or `tradeoffs`, and none has a `cosmetic` role, so no new conditional matches it. It is a minor change in fact, and the major version announces a false positive. Spec 005 FR-044 lists `record/part` as the third major-bump exception beside `record/decision` and `record/manufacturing-capabilities`, and FR-066 and FR-076 point at it: a minor bump would need a checker allowance, which is out of scope. The breaking-change check against `main` reports `/$defs/operation/allOf/0` as `schema-constrained`, because it can't prove that a new conditional widens the schema, and `/$defs/critical_surface` and `/$defs/supports` as `unproven-change`, because a `oneOf` with an open fact references both. As for `record/decision` 2.0.0 and `record/manufacturing-capabilities` 2.0.0, the major announces the reports instead of a checker allowance. Migration note: none. Validation reads the one bundled schema and compares no major version.
+        """,
+    },
+    #{
+      version: "1.6.0",
+      note: """
+        `record/part.schema.json` 1.6.0 adds the optional `setup.stock.coating`, a `text_fact`: the stock's coating or film, `none` for uncoated stock. `record/manufacturing-selection.schema.json` 1.2.0 adds the optional `stock` to a route step, with at least one of `thickness` (a `length`) and `coating` (a `text_fact`). Both follow the prototype's PR #346 (spec 013, IR-065, bead bhn-h0b4.speckit.implement.2). Selection reads a cutting approval against the stock's coating, and an absent coating stays unknown. Both changes are additive, so a minor bump each. Migration note: none.
+        """,
+    },
+    #{
+      version: "1.5.0",
+      note: """
+        `record/part.schema.json` 1.5.0 declares `x-dimension` on its 10 quantity properties (spec 005, FR-053; lead decision 005-Q3). An existing part's `dimensions` (spec 006, ledger 006-M4), a purchase's and a stock's `thickness`, a workholding's `allowable_deformation`, an access tool's `diameter` and `reach`, a support's `allowance` and a machining `allowance.amount` are a `length`, and the allowance amount may also be a `ratio`, for a shrinkage allowance given as a fraction of the dimension. A workholding's `clamping_force` is a `force`. The intent's `service.life` is a `time` or a `cycle_count`. This is the one exception of FR-060 to FR-046: the Python validator gives `record.unit_dimension_mismatch` for a listed unit of the wrong dimension, and the generated TypeScript validators accept it (FR-086). The validator keyword lands with bead `bhn-gi0j`. Migration note: none, apart from a quantity whose unit has the wrong dimension for its field.
+        """,
+    },
+    #{
+      version: "1.4.1",
+      note: """
+        The record folder rename from `hw/` to `design/` (spec 003, FR-001) changed the descriptions, summaries and `@@example` values that named `hw/`, in every other contract that did. Each of these files raised its patch version once: `common/finding`, `env/setup`, `envelope/envelope`, `flow/activation`, `flow/migration`, `flow/view`, `provider/protocol`, `tool/audit`, `tool/provenance`, and under `record/` the `assembly`, `bom-row`, `bundle-manifest`, `decision`, `drawing`, `evidence-assessment`, `interfaces`, `manufacturing-capabilities`, `manufacturing-check-result`, `manufacturing-evidence`, `manufacturing-findings`, `manufacturing-guideline`, `manufacturing-materials`, `manufacturing-selection`, `part`, `policy`, `product`, `requirements`, `trial` and `verification-row` contracts. No accepted instance changed. The generated Python models take their class names from the summaries, so `BenchhandProductRecordHwProductYaml` is now `BenchhandProductRecordDesignProductYaml`, and the same holds for every record document model. An example that shows a prototype value keeps `hw/`. These are a sealed bundle or a producer bundle in a prototype project (`decision`, `evidence-assessment` and `manufacturing-findings`), and the descriptions that name a legacy `hw/` path (`bundle-manifest`, `manufacturing-findings` and `trial`). A sealed path in a description moved to `.benchhand/sealed/` (`evidence-assessment`, `manufacturing-check-result` and `envelope`). Migration note: none for instances. Code that imports a generated record model by its class name takes the new name.
+        """,
+    },
+    #{
+      version: "1.4.0",
+      note: """
+        `record/part.schema.json` 1.4.0 adds the optional `bought_geometry`, the facts of a bought part's geometry (spec 005, FR-011, FR-014, FR-015 and FR-082). The core derives a bought part's fidelity basis from these facts, so the record holds the facts and not a level (FR-016). The changes are:\n
+        - `dimension_source` holds a `kind`, a `dimension_source_kind` of `datasheet`, `measurement` or `customer`, and a `reference`. It may hold a `url`, which needs `accessed`, and an `artifact`, which needs `sha256`. A datasheet needs a `url` or an `artifact`, and a measurement or a customer statement needs `by` and `date`.
+        - `step`, a `bought_step`, holds an `origin`, a `step_origin` of `supplier` or `generated`, and the STEP file's `sha256`. It needs a `url`, which needs `accessed`, or an `artifact`. A generated STEP needs `verified`, a `Common.source`. A second conditional of `bought_step` holds the `url` of `verified`, when it names one, to `Common.public_url`. A `Common.source` url anywhere else keeps its rule. The conditional sits in a `then`, so the CEL scope still types `verified` as a `Common.source`. A STEP named by its sha256 and its url, with no artifact, validates, and its bytes are never checked (FR-015).
+        - Each `url` the change adds is a `Common.public_url`, which refuses userinfo, and each `artifact` is a `Common.artifact_path`, so it is relative to `hw/` and holds no `..` segment.
+        - A third conditional joins the root `allOf`. It allows `bought_geometry` only with `make_buy: buy`.\n
+        The breaking-change check against `main` reports `/allOf/2` as `schema-constrained`. The change still widens the schema. The new `if` needs `bought_geometry`, and a 1.3.0 part is a closed object that doesn't hold it, so the `then` never applies to a 1.3.0 part. With no release tag reachable the check skips, so the widening is argued here and raises the minor version. Spec 005's `parameters` (bead `bhn-e3i7`) shares this bump. `bought_geometry` holds no quantity, so spec 005's `x-dimension` sweep (bead `bhn-o2v1`) has nothing to declare on it. The generated Python model keeps the `anyOf` of `url` or `artifact` as two models, `BoughtStep1` and `BoughtStep2`. It leaves out the `if` conditionals, the `dependentRequired` rules and the `not` of `public_url`. The record store checks each document against its schema before it builds the model. Migration note: none. A part record without `bought_geometry` keeps its bytes and validates.
+        """,
+    },
+    #{
+      version: "1.3.0",
+      note: """
+        `record/part.schema.json` 1.3.0 records pre-existing equipment and a bought part's class (spec 006, FR-004 and FR-037, prototype PR #333). The changes are:\n
+        - `make_buy` gains `existing`, for equipment the product mounts onto that isn't part of the device.
+        - The optional `existing` holds `dimensions` in #333's form. It is a `Common.quantity_fact` whose `status` is `known` and whose value has `lower` and `upper`, so a single value or an open fact is refused. Its `basis` is `measured`, `standard`, `user_declared` or `assumed`, and a `not` refuses the other four values of `Common.basis`. Its `sources` hold at least one source, as every known fact's do.
+        - The optional `purchased_class` is `fasteners`, `inserts`, `bearings_and_shafts`, `retaining`, `springs`, `electrical` or `other`. An absent class reads as `other`.
+        - A root `allOf` holds two conditionals. The first makes an existing part require `existing` and refuses its `supplier`, `procurement`, `manufacture` and `intent`, and its `else` refuses `existing` on any other part. The second allows `purchased_class` only with `make_buy: buy`.\n
+        The breaking-change check against `main` reports `/allOf/0` and `/allOf/1` as `schema-constrained`. The change still widens the schema (spec 006, research R2):\n
+        - the new `make_buy` value is an enum widening;
+        - the first `if` matches only `make_buy: existing`, which 1.2.0 refused, so its `then` never applies to a 1.2.0 part;
+        - its `else` refuses `existing`, and the second `if` needs `purchased_class`. A 1.2.0 part is a closed object that holds neither property.\n
+        With no release tag reachable the check skips, so the widening is argued here and raises the minor version. Spec 005's `bought_geometry` and `parameters` (beads `bhn-2mse` and `bhn-e3i7`) take the next minor. Spec 005's `x-dimension` sweep (bead `bhn-o2v1`) lands after this change, so it declares `x-dimension` on `existing.dimensions` (ledger 006-M4). The generated Python model carries the `quantity_fact` shape only: the range's bounds, the basis refusal and both conditionals are in the published schema and the Ajv validator. The record store checks each document against its schema before it builds the model. A consumer that switches on `make_buy` must handle `existing`. Migration note: none.
+        """,
+    },
+    #{
+      version: "1.2.0",
+      note: """
+        `record/part.schema.json` 1.2.0 lets a purchase name a commodity designation (prototype PR #331). `purchase` gains the optional `designation` and `reference_catalogue`, and `identity` leaves `required`. An `anyOf` asks for `identity` or `designation` instead. The breaking-change check reports a new `anyOf` as `branches-reduced`. The change still widens the schema: every purchase that 1.1.0 accepted names an `identity`, so it meets the first branch. With no release tag reachable the check skips, so the widening is argued here and raises the minor version. The new `designation` definition is a `oneOf` whose two branches differ in their `kind` constant, so they are disjoint.
+        """,
+    },
+    #{
+      version: "1.1.0",
+      note: """
+        `record/part.schema.json` 1.1.0 added the optional `render`, `shown`, `ghost` or `hidden`, where an absent value means `shown` (prototype PR #332). The change is additive, so it raised the minor version.
+        """,
+    }
+  ]
+)
 namespace Records.Part;
 
 /** One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent. */

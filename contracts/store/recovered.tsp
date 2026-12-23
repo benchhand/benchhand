@@ -15,6 +15,17 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/store/recovered/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `store/recovered.schema.json` (version `0.1.0`) is provisional and new. It holds the admin tools `recovered.list` and `recovered.clear` and their payload `RecoveredSlots`, a `SlotReport` per slot under `.benchhand/recovered/`, a one-path write's or a write plan's, whose `start` is the sha256 its slot record names, with `total_bytes` (design-v8.7 §5 Write plans, Completion; bead `bhn-gp6tx.2`) [FI-2]. A report's `only_copy` is true when the slot's bytes differ from its start or no commit in the repository holds start at its path. A `KeptGoalReport` names a goal name a link install kept, `kept-<ulid>/<path>`, with its `path`, null for a legacy `goal-<ulid>/<base name>` whose plan no longer names it, and its `state`, `installed` when the path holds that file and `staged` when it doesn't. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Store.Recovered;
 
 const recoveredListTool: Tool.Descriptor.ToolDescriptor = #{

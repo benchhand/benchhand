@@ -13,6 +13,18 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/common/runtime/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `common/runtime.schema.json` (version `0.2.0`) is provisional and new. Its `RuntimeReport` is the one shape of what a provider's runtime reports once per process: the runtime's `name` and `version`, and `addons`, each addon it loaded as a `RuntimeAddon`, its repository url and full commit id, sorted by url. `RuntimeAddon` has the two fields of `provider/manifest`'s `FreecadAddon`, and a test holds the two shapes equal: the manifest refers to `provider/protocol`, which now refers to this contract, so a reference back to the manifest would close a cycle the generator can't read. It reports what is installed and pins nothing. `tool/provenance`'s `ProvenanceProvider.runtime` refers to it, and spec 010's `initialize` result refers to the same shape (`provider/protocol` 1.4.0), so no contract holds a copy (spec 015, research R13; lead ruling D2). Spec 015 owns it. Migration note: none, because the contract is new.\n
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `common/runtime.schema.json` moves from 0.1.0 to 0.2.0.
+        """,
+    }
+  ]
+)
 namespace Common.Runtime;
 
 /** Provisional: the runtime shapes every benchhand contract shares. tool/provenance's ProvenanceProvider.runtime refers to RuntimeReport, and spec 010's initialize result will too */

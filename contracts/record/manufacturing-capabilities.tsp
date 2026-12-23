@@ -8,6 +8,35 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/record/manufacturing-capabilities/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "3.0.0",
+      note: """
+        The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `record/manufacturing-capabilities.schema.json` moves from 2.0.0 to 3.0.0.
+        """,
+    },
+    #{
+      version: "2.0.0",
+      note: """
+        `record/manufacturing-capabilities.schema.json` 2.0.0 lets a supplier calibration validate without samples (spec 005, FR-018 and FR-046; research R9; critique C3). The changes are:\n
+        - `calibration.result.samples` leaves `required`. A new conditional of the calibration's `allOf` requires it unless `source.kind` is `supplier`.
+        - A second conditional asks a calibration without `samples` for `source.revision`. The supplier source rule of `Common.source` already asks for a `url` or an `artifact`, and `date` is already required.
+        - A supplier calibration with `samples` and no revision stays valid. That is the legacy case FR-018 states.\n
+        The breaking-change check against the base reports `/$defs/calibration/allOf/7` and `/$defs/calibration/allOf/8` as `schema-constrained`, because it can't prove that a new conditional widens the schema. A review found that they refuse no 1.0.1 record. Every 1.0.1 calibration holds `samples`, because 1.0.1 required it, so the first conditional's `else` holds for it and the second `if` never matches it. Lead ruling (PR #206 closed) takes a major version instead of an allowlist for a reviewed report the check can't prove, so the major announces both reports, and the check accepts them with it. The generated Python model makes `samples` optional and leaves out both conditionals. The record store checks each document against its schema before it builds the model. A consumer that reads `samples` must handle a supplier calibration without one.\n
+        The same version declares `x-dimension` on the contract's 20 quantity properties (spec 005, FR-053; lead decision 005-Q3): the 12 named `parameters` (`nozzle_diameter`, `layer_height`, `travel_x`, `travel_y` and `travel_z` a `length`, the two temperatures a `temperature`, `max_speed` a `speed`, `spindle_max_speed` a `frequency`, `power` a `power`, `pump_pressure` a `pressure` and `press_brake_force` a `force`), the three `envelope` axes, a material approval's `thickness`, and a calibration's `scope.thickness`, each a `length`, and its `scope.size`, a `length` or an `area`, for a calibration such as `min_bed_contact_area` scoped by an area. A calibration's `result.limits` and `result.uncertainty` take `any`, because the characteristic is free text (research R4). Each named parameter's dimension is the one of every unit its `qty_*` definition allows. This is the one exception of FR-060 to FR-046: the Python validator gives `record.unit_dimension_mismatch` for a listed unit of the wrong dimension, and the generated TypeScript validators accept it (FR-086). The validator keyword lands with bead `bhn-gi0j`. Until then both validators read `x-dimension` as an annotation.\n
+        Migration note: none. Every committed and known `record/manufacturing-capabilities` record, example and fixture validates against 2.0.0, and `packages/benchhand-core/tests/record/test_capabilities_records.py` pins that set. `record_version` stays 3, so no `record/migrate` step is involved. A quantity whose unit has the wrong dimension for its field was already wrong in meaning.
+        """,
+    },
+    #{
+      version: "1.0.1",
+      note: """
+        The record folder rename from `hw/` to `design/` (spec 003, FR-001) changed the descriptions, summaries and `@@example` values that named `hw/`, in every other contract that did. Each of these files raised its patch version once: `common/finding`, `env/setup`, `envelope/envelope`, `flow/activation`, `flow/migration`, `flow/view`, `provider/protocol`, `tool/audit`, `tool/provenance`, and under `record/` the `assembly`, `bom-row`, `bundle-manifest`, `decision`, `drawing`, `evidence-assessment`, `interfaces`, `manufacturing-capabilities`, `manufacturing-check-result`, `manufacturing-evidence`, `manufacturing-findings`, `manufacturing-guideline`, `manufacturing-materials`, `manufacturing-selection`, `part`, `policy`, `product`, `requirements`, `trial` and `verification-row` contracts. No accepted instance changed. The generated Python models take their class names from the summaries, so `BenchhandProductRecordHwProductYaml` is now `BenchhandProductRecordDesignProductYaml`, and the same holds for every record document model. An example that shows a prototype value keeps `hw/`. These are a sealed bundle or a producer bundle in a prototype project (`decision`, `evidence-assessment` and `manufacturing-findings`), and the descriptions that name a legacy `hw/` path (`bundle-manifest`, `manufacturing-findings` and `trial`). A sealed path in a description moved to `.benchhand/sealed/` (`evidence-assessment`, `manufacturing-check-result` and `envelope`). Migration note: none for instances. Code that imports a generated record model by its class name takes the new name.
+        """,
+    }
+  ]
+)
 namespace Records.ManufacturingCapabilities;
 
 /** What the user's actual machines, operators and suppliers can do, kept apart from design requirements. Nominal resolution, machine specifications and drawing labels are parameters that describe the machine, never its achieved accuracy: achievable dimensional performance comes only from calibrations, each scoped to a material, feature, orientation, setup and tool, with its evidence. The plugin's capability templates carry template: true and hold no machine numbers; a template is never a capability. Parameter names per process kind are manufacturing_intent.CAPABILITY_PARAMETERS */

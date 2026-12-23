@@ -13,6 +13,23 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/project/materials/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `project/materials.schema.json` 0.2.0 adds the optional `mechanical` sub-table to `ProjectMaterial`, `MaterialMechanical`: `e_mpa` above 0, `nu` from 0 up to but not including 0.5, and `strength_mpa` above 0 (design-v8.7 §6 Static analysis; M3.13, bead `bhn-ni4ib.14`). Every field is optional, because a missing one is a check result, `fea.material_missing`, and the object is closed. `mechanical` was a free sub-table before, kept as it was written, so a `0.1.0` file that already held one with these three fields still validates, and a file whose `mechanical` table holds another key or a value out of range no longer does. Migration note: remove any other key from a `mechanical` table, or rename the table.
+        """,
+    },
+    #{
+      version: "0.1.0",
+      note: """
+        `project/materials.schema.json` (version `0.1.0`) is provisional and new. Its root, `MaterialsFile`, is `materials.toml` (design-v8.3 §§2 and 6; bead `bhn-yxm1r.3`): each material's `name` and `density_g_cm3`, an optional `fdm` sub-table, `process/fdm`'s `FdmMaterial`, and any other process's sub-table kept as it is. Every key past `name` and `density_g_cm3` is a table, so a scalar is refused. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Project.Materials;
 
 /** Provisional: materials.toml, the project's materials by id. A part's material names one of these or a built-in of its process plugin. The object is closed (design-v8.3 §2) */

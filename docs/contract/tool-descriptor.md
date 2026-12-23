@@ -97,7 +97,7 @@ model PartSummaryPayload {
 }
 ```
 
-Import the file from `contracts/main.tsp`, as every contract is. `Records.Common.pn` and `Records.Common.revision` are the record's own part-number and revision types. A tool that takes or returns one reuses the shared type and doesn't copy its pattern (FR-003).
+`task contracts` imports the file through its area's `main.tsp`, as it does every contract. `Records.Common.pn` and `Records.Common.revision` are the record's own part-number and revision types. A tool that takes or returns one reuses the shared type and doesn't copy its pattern (FR-003).
 
 ### A tool without arguments
 

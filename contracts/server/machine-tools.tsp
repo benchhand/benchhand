@@ -15,6 +15,17 @@ using TypeSpec.JsonSchema;
 
 @jsonSchema
 @baseUri("https://benchhand.dev/contracts/server/machine-tools/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `server/machine-tools.schema.json` (version `0.1.0`) is provisional and new. Its root is `MachineNewInput`, the arguments of `machine.new`, and it holds the arguments and payloads of `machine.edit`, `machine.list` and `machine.show` with the four tool descriptors, each `v8_layout` (design-v8.7 §7; bead `bhn-gp6tx.6`). A `machine.new` call with a required field missing is `refused` with `MachineMissingField` entries and writes nothing. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
 namespace Server.MachineTools;
 
 const machineNewTool: Tool.Descriptor.ToolDescriptor = #{
@@ -60,12 +71,7 @@ const machineListTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 3,
   v8_layout: true,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 const machineShowTool: Tool.Descriptor.ToolDescriptor = #{
@@ -77,12 +83,7 @@ const machineShowTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 3,
   v8_layout: true,
-  annotations: #{
-    read_only: true,
-    destructive: false,
-    idempotent: true,
-    open_world: false,
-  },
+  annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the arguments of machine.new, which adds a machine to the user's library (design-v8.7 §7). process names the process plugin, id the machine's id in the library, and fields the values known so far, any subset of the machine's fields. The root carries the machineNewTool descriptor, and the payload is MachineNewPayload. A call that leaves a required field out is refused with the missing fields and writes nothing */

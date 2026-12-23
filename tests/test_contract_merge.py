@@ -27,7 +27,6 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INSPECT = "contracts/provider/protocol/kernel/inspect.tsp"
 KERNEL_CODES = "packages/benchhand-core/src/benchhand_core/codes/kernel.py"
-NOTES = "docs/contract/versions/provider/protocol"
 
 
 @dataclass(frozen=True)
@@ -125,11 +124,12 @@ def clone(tmp_path: Path) -> Path:
 
 
 def _branch(clone: Path, base: str, op: Operation, code: str) -> str:
-    """A commit on ``base`` that adds ``op``, ``code`` and a version note, written with plumbing: its id."""
+    """A commit on ``base`` that adds ``op`` and ``code``, written with plumbing: its id. A version bump and its
+    x-history entry would share the x-version line of the contract, so two bumps of one contract do collide
+    (bhn-nmbtp); this checks that the declarations, examples and codes don't."""
     changed = {
         INSPECT: _add_operation(_git(clone, "show", f"{base}:{INSPECT}").stdout, op),
         KERNEL_CODES: _add_code(_git(clone, "show", f"{base}:{KERNEL_CODES}").stdout, code),
-        f"{NOTES}/{op.name}.md": f"# `provider/protocol` 2.1.0: {op.name}\n\n`provider/protocol` 2.1.0 adds `{op.name}`.\n",
     }
     index = {"GIT_INDEX_FILE": str(clone / f"index-{op.name}")}
     _git(clone, "read-tree", base, env=index)
@@ -154,7 +154,6 @@ def test_two_kernel_operations_added_in_parallel_merge_with_no_conflict(clone: P
         assert f"  Kernel{op.model}Input," in inspect
         assert f"model Kernel{op.model}Output {{" in inspect
         assert f'@@example(Kernel{op.model}Output, #{{ operation: "{op.name}"' in inspect
-        assert _git(clone, "cat-file", "-e", f"{tree}:{NOTES}/{op.name}.md", check=False).returncode == 0
     codes = _git(clone, "show", f"{tree}:{KERNEL_CODES}").stdout
     assert '"kernel.pair_clearance_unknown"' in codes
     assert '"kernel.joint_reach_unknown"' in codes

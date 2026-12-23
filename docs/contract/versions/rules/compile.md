@@ -1,3 +1,0 @@
-# `rules/compile` version history
-
-`rules/compile.schema.json` (version `0.2.0`) is provisional. Its root, `RulesCompileInput`, holds the arguments of `rules.compile`, the admin tool that `benchhand rules compile` runs (spec 009, FR-043). The root carries the `rulesCompileTool` descriptor, and the payload is `RulesCompilePayload`. Each `bundles` entry is a `$ref` to spec 002's `Cel.Bundle.RuleListCompile`, and no field of it is copied here (ledger 002-M7). A `then`, under an `if` that every payload meets, narrows each entry's `reason` to `requested`. A `$ref` takes no sibling constraint, which is why the narrowing sits in a `then`. The `env/*` and `rules/*` contracts move to `1.0.0` when spec 24 registers `env.doctor`. Migration note: none, because the contract is new.
