@@ -6,6 +6,8 @@ __pycache__/
 .coverage
 .coverage.*
 coverage.xml
+# a shard's JUnit file (`task test-shard`)
+junit-shard-*.xml
 .ruff_cache/
 .mypy_cache/
 node_modules/

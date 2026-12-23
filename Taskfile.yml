@@ -515,13 +515,14 @@ tasks:
   # One shard of the tests, in parallel, with line coverage data and no report: CI runs one per `test-shard` matrix job
   # outside pull requests, and the `check` job merges the data. pytest-split deals the tests out by the durations in
   # tests/.test_durations. The shards together run exactly the tests `test` runs. `task test-shard -- GROUP SPLITS`.
+  # The three shard tasks write a JUnit file only when JUNIT_XML names one (ci.yml sets it outside pull requests).
   test-shard:
     desc: 'One shard of the tests, with line coverage data: `task test-shard -- GROUP SPLITS`.'
     cmds:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard takes two arguments: task test-shard -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed=0 --cov --cov-report= --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations
+        uv run pytest -n auto --randomly-seed=0 --cov --cov-report= --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
 
   # One shard of the tests as `test-shard` deals them, without coverage: the merge queue's `test-shard` matrix job.
   test-shard-no-cov:
@@ -530,7 +531,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard-no-cov takes two arguments: task test-shard-no-cov -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed=0 --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations
+        uv run pytest -n auto --randomly-seed=0 --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
 
   # One shard of a pull request's tests: the default tests without the `heavy` ones (tests/heavy-tests.txt), without
   # coverage. The merge queue, the nightly run and a release candidate run `test-shard-no-cov` or `test-shard` instead.
@@ -540,7 +541,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard-pr takes two arguments: task test-shard-pr -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations
+        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
 
   # Fail unless the SPLITS shards of `test-shard` together collect exactly the tests `test` collects: every test
   # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
