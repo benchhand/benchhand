@@ -544,4 +544,4 @@ def test_discovery_from_installed_wheels_lists_the_manifest_without_importing_th
         "  sorted(m for m in ('benchhand_cad_app_freecad', 'FreeCAD') if m in sys.modules)]))\n"
     )
     out = _run(python, "-c", script, REPO, tmp_path, cwd=tmp_path, env=env)
-    assert out.strip() == '["freecad", "builtin", ["cli"], "freecad", true, false, ["probe"], [], []]'
+    assert out.strip() == '["freecad", "builtin", ["cli", "cad-app"], "freecad", true, false, ["probe"], [], []]'
