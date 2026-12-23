@@ -7,8 +7,10 @@
 :func:`open_project` runs Open's first two steps and, of step 3, the report of ``<W>/intent``: an interrupted write
 plan is ``write.interrupted``, a warning of the open, and an intent whose format this benchhand doesn't read refuses
 the open with ``store.format_unknown``, before anything is written (bead bhn-gp6tx.2) [C-40]; then each one-path write
-that a kill left is recovered (bead bhn-gp6tx.3). The rest of step 3 lands with the beads that write what it
-recovers (M2.8, M2.10). Each step below runs under the folder lock
+that a kill left is recovered (bead bhn-gp6tx.3), and then a named save that a kill interrupted is settled and each
+stray benchhand token in this worktree's git locks unlinked (bead bhn-gp6tx.9). A pending-save record whose format
+this benchhand doesn't read refuses the open the same way, before anything is written. The rest of step 3 lands with
+the beads that write what it recovers (M2.10, M5). Each step below runs under the folder lock
 (:func:`~benchhand_core.storage.lock.hold_folder_lock`), a ``flock`` on the folder itself that writes nothing, so two
 opens of one folder that start before it has an id or a repository settle on one id.
 

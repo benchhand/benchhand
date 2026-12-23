@@ -105,7 +105,7 @@ from benchhand_core.project.pending_save import (
 )
 from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import PlanSite, utc_now
-from benchhand_core.project.refs import RefSyncError, WorktreeState, create_ref, write_tag
+from benchhand_core.project.refs import RefMovedError, RefSyncError, WorktreeState, create_ref, write_tag
 from benchhand_core.project.settings import load_project_settings
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.suggest import (
@@ -568,7 +568,7 @@ class _Save:
             pending = update_pending(self.site, pending, record)
             crossed("step8.recorded")
             disposition = finish_save(self.site, pending, record)
-        except (OSError, pygit2.GitError) as failed:
+        except (OSError, pygit2.GitError, RefMovedError) as failed:
             return self._kept(failed)
         self._log_hold()
         return Saved(

@@ -24,7 +24,6 @@ from __future__ import annotations
 import contextlib
 import os
 import secrets
-from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_core.storage.atomic import sync_fd, sync_folder
@@ -125,13 +124,8 @@ def _of_project(held: bytes, project_id: str) -> bool:
     return len(parts) == 3 and f"{parts[0]} " == _PREFIX and parts[1] == project_id and held.endswith(b"\n")
 
 
-@dataclass(frozen=True)
-class IndexStat:
-    """The index file's (inode, size, mtime_ns), or all None when it is absent, as in an unborn repository."""
-
-    inode: int | None
-    size: int | None
-    mtime_ns: int | None
+IndexStat = tuple[int, int, int] | None
+"""The index file's (inode, size, mtime_ns), or None when it is absent, as in an unborn repository."""
 
 
 def index_stat(git_dir: Path) -> IndexStat:
@@ -139,5 +133,5 @@ def index_stat(git_dir: Path) -> IndexStat:
     try:
         found = os.stat(git_dir / INDEX, follow_symlinks=False)
     except FileNotFoundError:
-        return IndexStat(None, None, None)
-    return IndexStat(found.st_ino, found.st_size, found.st_mtime_ns)
+        return None
+    return found.st_ino, found.st_size, found.st_mtime_ns
