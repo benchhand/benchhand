@@ -11,9 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from benchhand_core.record.finding import Finding, error, pointer
-from benchhand_core.record.rules.assembly import (
-    Inventory,
-)
+from benchhand_core.record.rules.assembly import Inventory
 from benchhand_core.record.rules.steps.build_rules import (
     BENCH_MISPLACED,
     BENCH_SUBASSEMBLY_UNKNOWN,

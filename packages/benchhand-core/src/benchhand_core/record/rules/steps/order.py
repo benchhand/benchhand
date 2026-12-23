@@ -8,9 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from benchhand_core.record.rules.assembly import (
-    Inventory,
-)
+from benchhand_core.record.rules.assembly import Inventory
 from benchhand_core.record.rules.steps.build_rules import (
     REFUSED_BUILDS,
     UNDECIDED_BENCH,
@@ -58,9 +56,7 @@ from benchhand_core.record.rules.steps.step_rules import (
     _place_interface_missing,
     _place_problems,
 )
-from benchhand_core.record.units import (
-    Unknown,
-)
+from benchhand_core.record.units import Unknown
 
 
 def _predecessor_problems(op: AssemblyOperation, position: Mapping[str, int]) -> list[Problem]:

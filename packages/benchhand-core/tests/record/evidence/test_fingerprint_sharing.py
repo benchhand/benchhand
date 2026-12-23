@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 from benchhand_core.record.evidence import fingerprints as fp
+from benchhand_core.record.evidence.fingerprinting import canonical
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.ledger import EntryContext, _fingerprinted
 from benchhand_core.record.evidence.obligations import required_checks
@@ -141,14 +142,14 @@ def test_the_assembly_is_written_as_canonical_json_once_for_all_its_made_parts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     written: list[Mapping[str, Any]] = []
-    real = fp.canonical_json
+    real = canonical.canonical_json
 
     def counting(value: Any) -> str:
         if isinstance(value, Mapping) and "subassemblies" in value and "operations" in value:
             written.append(value)
         return real(value)
 
-    monkeypatch.setattr(fp, "canonical_json", counting)
+    monkeypatch.setattr(canonical, "canonical_json", counting)
     fp.subject_fingerprints(at_the_caps(), None, {})
     assert len(written) == 1
 

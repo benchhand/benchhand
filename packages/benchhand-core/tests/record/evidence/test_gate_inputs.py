@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 from benchhand_core.record.evidence import fingerprints as fp
+from benchhand_core.record.evidence.fingerprinting import values_base
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.evidence.view import view
@@ -679,7 +680,7 @@ def test_each_joint_is_projected_once_per_view_and_the_joints_indexed_once(
     placed, _ = inventory(record.assembly, record.parts)
     formed: list[str] = []
     indexed: list[object] = []
-    real_inputs, real_index = fp._Values._joint_inputs, fp._index_joints
+    real_inputs, real_index = fp._Values._joint_inputs, values_base._index_joints
 
     def inputs(self: fp._Values, key: str) -> dict[str, Any]:
         formed.append(key)
@@ -690,7 +691,7 @@ def test_each_joint_is_projected_once_per_view_and_the_joints_indexed_once(
         return real_index(assembly)
 
     monkeypatch.setattr(fp._Values, "_joint_inputs", inputs)
-    monkeypatch.setattr(fp, "_index_joints", index, raising=False)
+    monkeypatch.setattr(values_base, "_index_joints", index)
     shared = fp.FingerprintView(current, placed, built_version.current_geometry)
     fp.subject_fingerprints(current, placed, built_version.current_geometry, shared)
     fp.access_fingerprints(current, placed, built_version.current_geometry, shared)

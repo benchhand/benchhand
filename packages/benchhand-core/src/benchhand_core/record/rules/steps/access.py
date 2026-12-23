@@ -10,9 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from benchhand_core.record.rules.assembly import (
-    Inventory,
-)
+from benchhand_core.record.rules.assembly import Inventory
 from benchhand_core.record.rules.steps.model import (
     JOINING,
     AssemblyOperation,
