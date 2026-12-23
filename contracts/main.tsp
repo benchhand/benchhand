@@ -8,8 +8,9 @@
 // docs are generated.
 //
 // Conventions:
-// - This file imports each area's main.tsp, and an area's main.tsp imports its contracts in name order, so a new
-//   contract adds a line to its own area's index only. provider/protocol is one contract written over the parts
+// - This file imports each area's main.tsp, and an area's main.tsp imports its contracts in name order. tools/gen
+//   writes both (`task contracts`, tools/gen/contracts_gen/indexes.py), so a new contract needs no hand import;
+//   the drift check fails on a stale index. provider/protocol is one contract written over the parts
 //   in provider/protocol/, which only provider/protocol.tsp imports (see there).
 // - One file is one published contract. Its namespace's @baseUri is ".../contracts/<dir>/<contract>/" and
 //   holds the contract's $defs; the declaration whose @id is ".../contracts/<dir>/<contract>.schema.json" is
@@ -37,6 +38,8 @@
 //   model, keep an order the hand-written contracts had; the published schemas don't carry either.
 // - Patterns use [0-9], never \d: tests/test_contracts.py holds them to the dialect ECMAScript and
 //   pydantic's Rust regex engine read alike.
+//
+// The imports below are generated: everything from the first import line down is rewritten.
 
 import "./cel/main.tsp";
 import "./common/main.tsp";

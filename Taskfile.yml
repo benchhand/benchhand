@@ -853,8 +853,8 @@ tasks:
       - task: contracts
       - cmd: |
           set -euo pipefail
-          # Every directory `task contracts` writes.
-          generated="packages/benchhand-contracts/src/benchhand_contracts/schemas packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/internal_tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated tools/celcheck/internal/contracts"
+          # Every directory `task contracts` writes, and the TypeSpec import indexes it writes in contracts/.
+          generated="packages/benchhand-contracts/src/benchhand_contracts/schemas packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/internal_tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated tools/celcheck/internal/contracts contracts/main.tsp contracts/*/main.tsp"
           changed=$(git status --porcelain -- $generated)
           if [ -n "$changed" ]; then
               echo "contracts: generated files are out of date; run \`task contracts\` and commit:" >&2

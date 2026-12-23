@@ -25,6 +25,7 @@ from .docs import write_docs
 from .emit import write_published_schemas
 from .examples import write_examples
 from .go_types import write_go_scope_slots, write_go_types
+from .indexes import index_drift, write_indexes
 from .normalise import LiftedTool
 from .python_models import write_python
 from .sources import (
@@ -53,8 +54,10 @@ def generate(out_root: Path, contracts_dir: Path = REPO_ROOT / CONTRACTS_DIR) ->
 
     Everything is generated into a scratch tree first; the output directories under ``out_root`` are
     replaced as a whole only when every generator succeeded, so the outputs of a deleted schema disappear
-    and a failed run leaves the previous outputs in place.
+    and a failed run leaves the previous outputs in place. The TypeSpec import indexes are written first, in
+    ``contracts_dir`` itself, since the compile reads them (``indexes``).
     """
+    write_indexes(contracts_dir)
     with tempfile.TemporaryDirectory(prefix="contracts-gen-") as scratch:
         fresh_root = Path(scratch)
         _generate_into(fresh_root, contracts_dir)
@@ -122,11 +125,17 @@ def generate_from_schemas(
 
 
 def drift(tree_root: Path = REPO_ROOT, contracts_dir: Path = REPO_ROOT / CONTRACTS_DIR) -> list[str]:
-    """Files under ``tree_root`` that differ from a fresh generation, as ``<status> <path>`` lines."""
+    """Files under ``tree_root`` that differ from a fresh generation, as ``<status> <path>`` lines: the
+    generated outputs, and the TypeSpec import indexes in ``contracts_dir``."""
+    stale_indexes = index_drift(contracts_dir, _shown(contracts_dir, tree_root))
     with tempfile.TemporaryDirectory(prefix="contracts-check-") as scratch:
         fresh_root = Path(scratch)
         _generate_into(fresh_root, contracts_dir)
-        return compare(tree_root, fresh_root)
+        return stale_indexes + compare(tree_root, fresh_root)
+
+
+def _shown(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix() if path.is_relative_to(root) else path.as_posix()
 
 
 def compare(tree_root: Path, fresh_root: Path) -> list[str]:
