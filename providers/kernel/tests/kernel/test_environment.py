@@ -12,6 +12,7 @@ import importlib
 import importlib.metadata
 import importlib.util
 import os
+import platform
 import sys
 from pathlib import Path
 
@@ -47,3 +48,19 @@ def test_benchhand_kernel_comes_from_the_wheel_not_the_checkout() -> None:
 
 def test_the_other_kernel_is_not_in_the_environment() -> None:
     assert importlib.util.find_spec(OTHER[SUITE]) is None
+
+
+@pytest.mark.skipif(SUITE != "build123d", reason="lib3mf and trimesh are in the build123d lock only")
+def test_the_print_readback_oracles_import_on_every_host_but_linux_arm64() -> None:
+    """fdm.print_readback reads the 3MF with lib3mf and the STL with trimesh (design-v8.7 §6 FDM, M3.20a). lib3mf has
+    no Linux arm64 wheel, so the lock leaves it out there; on the hosts CI runs, macOS arm64 and Linux x86-64, it
+    must import, or CI fails."""
+    import trimesh
+
+    assert trimesh.__version__ == "5.2.6"
+    if sys.platform == "linux" and platform.machine() == "aarch64":
+        assert importlib.util.find_spec("lib3mf") is None
+        return
+    import lib3mf
+
+    assert lib3mf.get_wrapper().GetLibraryVersion() == (2, 5, 0)

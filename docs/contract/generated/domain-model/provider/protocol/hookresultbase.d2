@@ -79,6 +79,7 @@ direction: right
     "pn": "KernelPartNumber" { constraint: "req" }
     "colour": "string"
     "material": "string"
+    "rotation": "ProjectRotation"
   }
   "provider_protocol__KernelExportInput__outputs": {
     class: owned
@@ -89,47 +90,48 @@ direction: right
     "path": "KernelAbsPath" { constraint: "req" }
   }
 }
-"aggregate__provider_protocol__KernelExportOutput": {
+"aggregate__provider_protocol__KernelInterferenceInput": {
   class: aggregate
-  label: "KernelExportOutput"
-  "provider_protocol__KernelExportOutput": {
+  label: "KernelInterferenceInput"
+  "provider_protocol__KernelInterferenceInput": {
     class: owned
-    label: "KernelExportOutput  «type»"
+    label: "KernelInterferenceInput  «type»"
     shape: sql_table
-    "kernel": "KernelIdentity" { constraint: "req" }
-    "files": "object[0..10000]" { constraint: "req" }
-    "checks": "object[0..10000]" { constraint: "req" }
+    "operation": "const interference" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "occurrences": "KernelInterferenceOccurrence[2..5000]" { constraint: "req" }
+    "pairs": "object[0..10000]"
   }
-  "provider_protocol__KernelExportOutput__files": {
+  "provider_protocol__KernelInterferenceOccurrence": {
     class: owned
-    label: "KernelExportOutput.files  «type»"
+    label: "KernelInterferenceOccurrence  «type»"
     shape: sql_table
+    "occurrence": "KernelInstancePath" { constraint: "req" }
     "pn": "KernelPartNumber" { constraint: "req" }
-    "format": "KernelExportFormat = stl|3mf" { constraint: "req" }
-    "path": "KernelAbsPath" { constraint: "req" }
-    "sha256": "Sha256" { constraint: "req" }
-    "bytes": "integer" { constraint: "req" }
+    "placement": "number[16]" { constraint: "req" }
   }
-  "provider_protocol__KernelExportOutput__checks": {
+  "provider_protocol__KernelInterferenceInput__pairs": {
     class: owned
-    label: "KernelExportOutput.checks  «type»"
+    label: "KernelInterferenceInput.pairs  «type»"
     shape: sql_table
-    "pn": "KernelPartNumber" { constraint: "req" }
-    "format": "KernelExportFormat = stl|3mf" { constraint: "req" }
-    "closed": "boolean" { constraint: "req" }
-    "outward": "boolean" { constraint: "req" }
-    "crack": "string"
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
   }
+}
+"stub__project_shared__ProjectRotation": {
+  class: stub
+  label: "ProjectRotation\n(project/shared)"
+  link: "../../project/shared/projectrotation.svg"
 }
 "stub__provider_freecad_job__JobResult__result": {
   class: stub
   label: "JobResult.result\n(provider/freecad-job)"
   link: "../freecad-job/freecad-job.svg"
 }
-"stub__provider_protocol__KernelIdentity": {
+"stub__provider_protocol__KernelInspectInput": {
   class: stub
-  label: "KernelIdentity"
-  link: "./kernelinspectoutput.svg"
+  label: "KernelInspectInput"
+  link: "./kernelinspectinput.svg"
 }
 "stub__provider_protocol__Limits": {
   class: stub
@@ -143,14 +145,16 @@ direction: right
 }
 
 "aggregate__provider_protocol__HookResultBase"."provider_protocol__HookResultBase" -> "stub__provider_freecad_job__JobResult__result": { class: inheritance }
+"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__HookResultBase"."provider_protocol__HookResultBase"."coverage" -> "aggregate__provider_protocol__HookResultBase"."provider_protocol__Coverage": "coverage [1]" { class: composition }
 "aggregate__provider_protocol__HookResultBase"."provider_protocol__HookResultBase"."artifacts" -> "aggregate__provider_protocol__HookResultBase"."provider_protocol__Artifact": "artifacts [0..*]" { class: composition }
 "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams"."host" -> "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams__host": "host [1]" { class: composition }
 "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams"."capabilities" -> "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams__capabilities": "capabilities [1]" { class: composition }
 "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams"."limits" -> "stub__provider_protocol__Limits": "limits [1]" { class: composition }
 "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__parts"."rotation" -> "stub__project_shared__ProjectRotation": "rotation [0..1]" { class: association }
 "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."parts" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__parts": "parts [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."outputs" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__outputs": "outputs [1..10000]" { class: composition }
-"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
-"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."files" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput__files": "files [0..10000]" { class: composition }
-"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."checks" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput__checks": "checks [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."occurrences" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceOccurrence": "occurrences [2..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."pairs" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput__pairs": "pairs [0..10000]" { class: composition }
