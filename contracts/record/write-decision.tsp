@@ -106,7 +106,11 @@ model RecordWriteDecisionPayload {
 
 @@example(
   RecordWriteDecisionArguments,
-  #{ op_id: "01JFZ8Q4K2M7N3P5R6S8T9V0WX", title: "Use press-fit pivot pins", affects: #["LMP-0004"] }
+  #{
+    op_id: "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+    title: "Use press-fit pivot pins",
+    affects: #["LMP-0004"],
+  }
 );
 @@example(
   RecordWriteDecisionArguments,
