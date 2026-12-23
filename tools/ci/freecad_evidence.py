@@ -100,7 +100,7 @@ REQUIRED_CASES = (
     (SOLVER_CASES, "test_setup_finds_both_tools_in_the_managed_install_and_plans_no_step"),
     (
         SOLVER_HOST_CASES,
-        "test_the_host_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_of_the_managed_freecad",
+        "test_the_checkout_cli_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_of_the_managed_freecad",
     ),
 )
 """The cases a pass needs, as (test module, test function, with its parameter): each in the JUnit report and passed.

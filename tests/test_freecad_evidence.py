@@ -71,7 +71,7 @@ SOLVER = [
     (TOOLS_MODULE, "test_setup_finds_both_tools_in_the_managed_install_and_plans_no_step"),
     (
         "test_solver_calculix_host",
-        "test_the_host_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_of_the_managed_freecad",
+        "test_the_checkout_cli_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_of_the_managed_freecad",
     ),
 ]
 """The bundle's solver cases, by name as pytest's JUnit report gives each, with its parameter."""
