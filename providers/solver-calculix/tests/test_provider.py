@@ -58,20 +58,27 @@ def test_the_provider_passes_the_cases_of_the_kit_that_need_no_solve_input() -> 
     assert report.exit_code == 0
 
 
-def test_probe_with_both_stand_ins_on_path_passes_and_reports_both_versions_and_the_key(
+def test_probe_with_both_stand_ins_on_path_is_unknown_because_the_versions_are_self_reported(
     tmp_path: Path, folders: Folders
 ) -> None:
+    """The stand-ins print their banner whatever they are asked, as a program that isn't the tool would."""
     path, root, _ = folders
     put_tools(path)
     result = _cli(provider_kit(tmp_path, path, root), "probe")
-    assert result["coverage"] == {"status": "pass"}
+    assert result["coverage"]["status"] == "unknown"
+    assert result["coverage"]["reason"].startswith(
+        "fea.solver_unverified: gmsh 5.0.0 and CalculiX 2.24 report"
+    )
     output = result["output"]
-    assert {name: tool["version"] for name, tool in output["tools"].items()} == {
+    assert output["verified"] is False
+    assert {name: tool["reportedVersion"] for name, tool in output["tools"].items()} == {
         "gmsh": "5.0.0",
         "ccx": "2.24",
     }
+    assert {tool["versionSource"] for tool in output["tools"].values()} == {"self-reported"}
     assert output["tools"]["gmsh"]["sha256"] == hashlib.sha256((path / "gmsh").read_bytes()).hexdigest()
     assert output["tools"]["gmsh"]["place"] == "path"
+    assert output["tools"]["gmsh"]["path"] == str(path / "gmsh")
     assert len(output["environmentKey"]) == 64
     assert output["missing"] == {}
 
@@ -87,7 +94,12 @@ def test_probe_names_the_tool_at_an_unlisted_version_and_is_unknown_with_no_key(
         "reason": "fea.solver_missing: the CalculiX on PATH is version 2.21, and the provider accepts 2.24",
     }
     assert "environmentKey" not in result["output"]
-    assert list(result["output"]["missing"]) == ["ccx"]
+    assert result["output"]["missing"] == {
+        "ccx": {
+            "code": "fea.solver_missing",
+            "reason": "the CalculiX on PATH is version 2.21, and the provider accepts 2.24",
+        }
+    }
 
 
 def test_probe_gives_the_gpl_notice_naming_both_tools_and_where_upstream_publishes_their_source(

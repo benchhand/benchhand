@@ -9,8 +9,11 @@ What this provider does so far:
 
 - It finds gmsh and ccx, in the managed folder that ``benchhand setup`` fills or on ``PATH``, and accepts only the
   versions of ``catalogue`` (``locate``). It keys its environment over both binaries' bytes and versions (``key``).
-- Its ``probe`` entry reports both versions, the environment key and the GPL notice. It is ``pass`` only when both
-  tools are there in an accepted version, and ``unknown`` with ``fea.solver_missing`` otherwise.
+- Its ``probe`` entry reports both versions, the environment key and the GPL notice. It is never ``pass`` yet: a
+  version is what a program prints about itself, and nothing has asked either tool to mesh or solve. With both tools
+  there in an accepted version it is ``unknown`` with ``fea.solver_unverified``, and it says each version is
+  self-reported. With a tool missing or refused it is ``unknown`` with ``fea.solver_missing`` or, for a version read
+  that passed its bound, ``fea.timeout``.
 - Its ``solver/solve`` hook is ``unknown`` and never a number. With a tool missing the reason is
   ``fea.solver_missing``. With both there, the meshing, the deck and the results aren't built yet.
 
@@ -70,12 +73,19 @@ def report(located: Located) -> dict[str, Any]:
     """What ``probe`` says: each tool found with its version, the sha256 of its bytes and where it came from, each
     one missing with why, the environment key when both are there, and the notice."""
     tools = {
-        found.tool.name: {"version": found.version, "sha256": found.sha256, "place": found.place.value}
+        found.tool.name: {
+            "reportedVersion": found.version,
+            "versionSource": "self-reported",
+            "sha256": found.sha256,
+            "place": found.place.value,
+            "path": str(found.executable),
+        }
         for found in located.found
     }
     body: dict[str, Any] = {
         "tools": tools,
-        "missing": {item.tool.name: item.reason for item in located.missing},
+        "missing": {item.tool.name: {"code": item.code, "reason": item.reason} for item in located.missing},
+        "verified": False,
         "notice": NOTICE,
     }
     if located.ready:
@@ -87,10 +97,7 @@ def report(located: Located) -> dict[str, Any]:
 def probe(params: CliRunParams, ctx: Context) -> HookResultBase:
     located = _located(os.environ, params.out_dir, ctx)
     output = report(located)
-    if not located.ready:
-        return _unknown(located.reason(), output)
-    coverage = Coverage.model_validate({"status": "pass"})
-    return HookResultBase(coverage=coverage, artifacts=[], output=output)
+    return _unknown(located.reason() if not located.ready else located.unverified(), output)
 
 
 @provider.hook("solver", "solve")

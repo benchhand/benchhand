@@ -343,6 +343,7 @@ class _Run:
     def _take(self, item: _Planned) -> SetupStep:
         step = item.step
         if step.kind is StepKind.manual:
+            self.solver_unmet = self.solver_unmet or step.id.startswith(SOLVER_STEP_PREFIX)
             return step.model_copy(deep=True)
         if step.id == FREECAD_DOWNLOAD_STEP and not self.download_freecad:
             self.freecad = _Freecad.DECLINED

@@ -18,6 +18,7 @@ CODES: Mapping[str, str] = {
     "setup.solver_declined": "the gmsh and CalculiX download was declined, so FEA stays unavailable until both are on PATH",
     "setup.solver_download_failed": "the download of gmsh or CalculiX failed or passed its time limit",
     "setup.solver_refused": "a gmsh or CalculiX download didn't match its pinned SHA-256, or wasn't what the pin says, and was not kept",
+    "setup.solver_unusable": "the folder of a gmsh or CalculiX download holds no tool that starts and reports the pinned version, and is left as it is",
     "setup.source_failed": "a step source, or the project folder, can't be resolved, so setup made no complete plan",
     "setup.step_failed": "a step of setup failed",
 }

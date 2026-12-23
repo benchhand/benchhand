@@ -6,27 +6,33 @@
 
 ``SolverSource`` plans one step for each of the two tools that a project with load cases needs and doesn't have: a
 project with no ``[[load_case]]`` in any part plans none, so a plain FDM install fetches no FEA binary. A tool is
-*there* when the tool itself reports the pinned version, from the managed folder or from ``PATH``. For a tool that
-isn't:
+*there* when it starts and reports the pinned version, in full, from the managed folder or from an absolute entry of
+``PATH``. That is what setup checks, and no more: setup doesn't say the tool can solve, and the provider calls a
+version a tool reports of itself self-reported. A managed tool counts only when its path resolves inside the managed
+folder. For a tool that isn't:
 
 - on a host with a pinned upstream archive (``solver-pins.toml``) the step is automatic. It downloads the archive,
-  checks its SHA-256, extracts the one executable in a staging folder and publishes it with one rename to
-  ``<managed folder>/<tool>-<version>/bin/<tool>``, where the provider looks (``providers/solver-calculix``).
+  checks its SHA-256, extracts the one executable in a staging folder, starts it there to see that it reports the
+  pinned version, and publishes it with one rename to ``<managed folder>/<tool>-<version>/bin/<tool>``, where the
+  provider looks (``providers/solver-calculix``). A destination that is already there is credited only when its tool
+  starts and reports the version, and is never overwritten: otherwise the step fails and says what to remove;
   The plan shows the URL, the SHA-256 and the size, and the plan digest binds the first two. The planner runs the
   step only with the user's consent and the ``download_solver`` agreement (``setup.solver_declined`` otherwise);
 - on any other host the step is manual: the user puts the tool on ``PATH``.
 
 benchhand fetches the programs from upstream only at the user's request, and never bundles or rehosts one. A digest
-that doesn't match, an archive member that escapes or is no regular file, and a download that fails each leave nothing
-under the tool's name, and the step fails with its own code.
+that doesn't match, an archive member that escapes or is no regular file or doesn't start, and a download that fails each
+leave nothing under the tool's name, and the step fails with its own code.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import platform
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -65,6 +71,7 @@ __all__ = [
     "DOWNLOAD_FAILED",
     "REFUSED",
     "ROOT_VARIABLE",
+    "UNUSABLE",
     "PartUnreadable",
     "Pin",
     "SolverHost",
@@ -76,6 +83,8 @@ REFUSED = "setup.solver_refused"
 """A download whose SHA-256 doesn't match its pin, or an archive that isn't what the pin says."""
 DOWNLOAD_FAILED = "setup.solver_download_failed"
 """A download that failed or passed its time limit."""
+UNUSABLE = "setup.solver_unusable"
+"""A destination that is already there and holds no tool that starts and reports the pinned version."""
 ROOT_VARIABLE = "BENCHHAND_SOLVER_ROOT"
 """Replaces the managed folder itself, as the provider's lookup reads it."""
 
@@ -84,11 +93,13 @@ MAX_PARTS = 1000
 VERSION_SECONDS = 5.0
 """The longest a tool is given to print its version."""
 VERSION_BYTES = 65_536
-"""The most of its output read as a version."""
+"""The most of its output read as a version: a tool that prints more is not read at all."""
+REAP_SECONDS = 5.0
+"""The longest a killed tool is waited for."""
 _PINS_FILE = "solver-pins.toml"
 _VERSION_READS = {
     "gmsh": (("--version",), re.compile(r"\A\s*(\d+\.\d+\.\d+)\s*\Z")),
-    "ccx": (("-v",), re.compile(r"This is Version (\d+\.\d+)\b")),
+    "ccx": (("-v",), re.compile(r"^\s*This is Version (\d+(?:\.\d+)*)\s*$", re.MULTILINE)),
 }
 """How each tool is asked for its version and where it says so, as ``catalogue`` of the provider has them."""
 _X86_64 = {"x86_64", "amd64", "x64"}
@@ -97,7 +108,16 @@ _REFUSED_FIX = (
     "Run benchhand setup again. If the download is refused again, report the tool's name and your platform: "
     "or put the tool on PATH yourself."
 )
+_WONT_START_FIX = (
+    "The downloaded tool didn't start here, or didn't report the pinned version, so it wasn't kept. It may need "
+    "system libraries this machine lacks (`ldd` on the tool lists them): install them and run benchhand setup "
+    "again, or put the tool on PATH yourself."
+)
 _DOWNLOAD_FIX = "Check the network, then run benchhand setup again, or put the tool on PATH yourself."
+_UNUSABLE_FIX = (
+    "Remove the folder {folder}, which holds no working tool, then run benchhand setup again, "
+    "or put the tool on PATH yourself."
+)
 
 
 class PartUnreadable(Exception):  # noqa: N818 - named for what it says, not as an error suffix.
@@ -174,12 +194,22 @@ class SolverHost:
 
     @property
     def managed_root(self) -> Path:
+        """The managed folder, resolved. An override that isn't absolute is not used: the provider runs in another
+        working folder than setup, and both must name one folder."""
         override = self.environ.get(ROOT_VARIABLE)
-        return (Path(override) if override else self.data_dir / "solvers").absolute()
+        chosen = Path(override) if override and os.path.isabs(override) else self.data_dir / "solvers"
+        return chosen.resolve()
 
     def executable(self, pin: Pin) -> Path:
         """Where the managed copy of ``pin``'s tool is."""
         return self.managed_root / f"{pin.name}-{pin.version}" / "bin" / pin.name
+
+    def managed(self, pin: Pin) -> Path | None:
+        """The managed copy of ``pin``'s tool when it is a file whose resolved path stays inside the managed folder."""
+        path = self.executable(pin)
+        if not path.is_file():
+            return None
+        return path if path.resolve().is_relative_to(self.managed_root) else None
 
 
 type Download = Callable[[PinnedFile, Path, int], None]
@@ -198,9 +228,10 @@ def download_from_upstream(pinned: PinnedFile, folder: Path, max_bytes: int) -> 
 
 
 def reported_version(name: str, program: str | Path, environ: Mapping[str, str]) -> str | None:
-    """The version ``program`` prints when asked, or None when it prints none, fails, passes ``VERSION_SECONDS`` or
-    can't be started. Its output is read up to ``VERSION_BYTES``, standard error with standard output, since gmsh
-    prints its version on standard error."""
+    """The full version ``program`` prints when asked, or None when it prints none, fails, prints more than
+    ``VERSION_BYTES``, passes ``VERSION_SECONDS`` or can't be started. Its output is read in chunks up to that bound,
+    standard error with standard output, since gmsh prints its version on standard error. Whatever it started is
+    ended, and it is waited for no longer than ``REAP_SECONDS``."""
     args, pattern = _VERSION_READS[name]
     env = {key: environ[key] for key in ("PATH", "HOME") if key in environ}
     try:
@@ -215,21 +246,65 @@ def reported_version(name: str, program: str | Path, environ: Mapping[str, str])
     except OSError:
         return None
     try:
-        output, _ = process.communicate(timeout=VERSION_SECONDS)
-    except subprocess.TimeoutExpired:
-        return None
+        output = _read_capped(process, VERSION_BYTES, VERSION_SECONDS)
+        code = process.returncode
     finally:
         _end_group(process)
-    found = pattern.search(output[:VERSION_BYTES].decode("utf-8", "replace"))
-    return found.group(1) if process.returncode == 0 and found else None
+    found = pattern.search(output.decode("utf-8", "replace")) if output is not None else None
+    return found.group(1) if code == 0 and found else None
+
+
+_POLL_SECONDS = 0.05
+
+
+def _read_capped(process: subprocess.Popen[bytes], limit: int, seconds: float) -> bytes | None:
+    """All that ``process`` wrote before it ended, or None when it wrote more than ``limit`` bytes or didn't end
+    within ``seconds``. Nothing past ``limit`` bytes is kept, and a descendant that keeps the pipe open after the
+    process ended doesn't hold the read."""
+    assert process.stdout is not None
+    descriptor = process.stdout.fileno()
+    due = time.monotonic() + seconds
+    body = bytearray()
+    while True:
+        wait = min(_POLL_SECONDS, due - time.monotonic())
+        if wait <= 0:
+            return None
+        ended = process.poll() is not None
+        at_end = _take(descriptor, body, wait, limit + 1)
+        if len(body) > limit:
+            return None
+        if at_end or ended:
+            break
+    try:
+        process.wait(timeout=max(due - time.monotonic(), 0.0))
+    except subprocess.TimeoutExpired:
+        return None
+    return bytes(body)
+
+
+def _take(descriptor: int, body: bytearray, wait: float, cap: int) -> bool:
+    """Read into ``body`` what is there within ``wait`` seconds, up to ``cap`` bytes in all; True at the end of the
+    stream."""
+    while len(body) < cap:
+        ready, _, _ = select.select([descriptor], [], [], wait)
+        if not ready:
+            return False
+        chunk = os.read(descriptor, min(1 << 16, cap - len(body)))
+        if not chunk:
+            return True
+        body += chunk
+        wait = 0.0
+    return False
 
 
 def _end_group(process: subprocess.Popen[bytes]) -> None:
-    try:
+    """End the tool's whole group and reap the tool, waiting no longer than ``REAP_SECONDS``."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(process.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
-    process.communicate()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=REAP_SECONDS)
+    if process.stdout is not None:
+        process.stdout.close()
 
 
 class SolverSource:
@@ -262,8 +337,12 @@ class SolverSource:
             self._publish(pin, archive, final)
         except (DownloadDigestMismatch, _Mismatch):
             return StepFailed(REFUSED, _REFUSED_FIX, refused_sha256=True)
+        except _WontStart:
+            return StepFailed(REFUSED, _WONT_START_FIX)
         except (ExtractRefused, _NotTheTool):
             return StepFailed(REFUSED, _REFUSED_FIX)
+        except _Occupied:
+            return StepFailed(UNUSABLE, _UNUSABLE_FIX.format(folder=context.display(final)))
         except (DownloadFailed, ToolStopped):
             return StepFailed(DOWNLOAD_FAILED, _DOWNLOAD_FIX)
         return StepDone((context.display(final),))
@@ -274,12 +353,14 @@ class SolverSource:
 
     def _there(self, pin: Pin) -> bool:
         """Whether the tool reports the pinned version, from the managed folder or from ``PATH``."""
-        managed = self._host.executable(pin)
+        managed = self._host.managed(pin)
         on_path = shutil.which(pin.name, path=_absolute_path(self._host.environ))
-        programs = [*([managed] if managed.is_file() else []), *([on_path] if on_path else [])]
-        return any(
-            reported_version(pin.name, program, self._host.environ) == pin.version for program in programs
-        )
+        programs = [*([managed] if managed else []), *([on_path] if on_path else [])]
+        return any(self._reports(pin, program) for program in programs)
+
+    def _reports(self, pin: Pin, program: str | Path) -> bool:
+        """Whether ``program`` starts and reports ``pin``'s whole version."""
+        return reported_version(pin.name, program, self._host.environ) == pin.version
 
     def _step(self, pin: Pin, context: SetupContext) -> SetupStep:
         archive = self._archive(pin)
@@ -317,9 +398,11 @@ class SolverSource:
         return SetupStep.model_validate(fields)
 
     def _publish(self, pin: Pin, archive: HostPin, final: Path) -> None:
-        """Download, check, extract and publish ``pin``'s executable at ``final`` with one rename, or raise and
-        leave nothing under ``final``. A tool published there meanwhile, by another run, stands."""
+        """Download, check, extract, start and publish ``pin``'s executable at ``final`` with one rename, or raise
+        and leave nothing under ``final``. A destination that is already there stands only when its tool starts and
+        reports the version, and is never overwritten: ``_Occupied`` otherwise."""
         if final.exists():
+            self._stands(pin, final)
             return
         root = final.parent
         root.mkdir(parents=True, exist_ok=True)
@@ -331,8 +414,16 @@ class SolverSource:
             except OSError:
                 if not final.exists():
                     raise
+                self._stands(pin, final)  # another run published meanwhile
         finally:
             shutil.rmtree(staging, ignore_errors=True)
+
+    def _stands(self, pin: Pin, final: Path) -> None:
+        """Raise ``_Occupied`` unless the tool at ``final`` starts and reports ``pin``'s version from inside the
+        managed folder."""
+        program = self._host.managed(pin)
+        if program is None or not self._reports(pin, program):
+            raise _Occupied
 
     def _stage(self, pin: Pin, archive: HostPin, staging: Path) -> None:
         downloads, unpacked = staging / "download", staging / "unpacked"
@@ -353,6 +444,8 @@ class SolverSource:
         target.mkdir(parents=True)
         os.replace(member, target / pin.name)
         (target / pin.name).chmod(0o755)
+        if not self._reports(pin, target / pin.name):
+            raise _WontStart
 
 
 class _Mismatch(Exception):  # noqa: N818
@@ -361,6 +454,14 @@ class _Mismatch(Exception):  # noqa: N818
 
 class _NotTheTool(Exception):  # noqa: N818
     """The archive's member is missing or isn't a regular file."""
+
+
+class _WontStart(Exception):  # noqa: N818
+    """The archive's member doesn't start here, or doesn't report the pinned version."""
+
+
+class _Occupied(Exception):  # noqa: N818
+    """The destination is already there and holds no tool that starts and reports the pinned version."""
 
 
 def _step_id(pin: Pin) -> str:
@@ -381,6 +482,19 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _part_names(parts: Path) -> list[str]:
+    """The names of the folders in ``parts``, read no further than ``MAX_PARTS`` and one more: more than that raises."""
+    names: list[str] = []
+    with contextlib.closing(os.scandir(parts)) as entries:
+        for entry in entries:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            if len(names) >= MAX_PARTS:
+                raise PartUnreadable
+            names.append(entry.name)
+    return names
+
+
 def _has_load_cases(root: Path) -> bool:
     """Whether any part of the project at ``root`` has a ``[[load_case]]``. A project with no ``parts`` folder has
     none. A part file that can't be read as a document, or more than ``MAX_PARTS`` parts, raises: what the plan
@@ -388,10 +502,7 @@ def _has_load_cases(root: Path) -> bool:
     parts = root / "parts"
     if not parts.is_dir():
         return False
-    names = sorted(entry.name for entry in os.scandir(parts) if entry.is_dir(follow_symlinks=False))
-    if len(names) > MAX_PARTS:
-        raise PartUnreadable
-    for name in names:
+    for name in sorted(_part_names(parts)):
         if not (parts / name / "part.toml").exists():
             continue
         document = load_part(root, name).document

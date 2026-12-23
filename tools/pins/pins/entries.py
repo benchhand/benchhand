@@ -4,8 +4,9 @@
 
 """Find the pinned downloads in the repo's TOML files: a table holding a ``url`` and a ``sha256``.
 
-Two files hold them: a provider's ``benchhand-provider.toml`` (each ``[[environment.files]]`` entry, spec 010 FR-071)
-and ``freecad-versions.toml`` (each platform's archive, spec 015 FR-001). The scan is by line, so a rewrite keeps the
+Three files hold them: a provider's ``benchhand-provider.toml`` (each ``[[environment.files]]`` entry, spec 010
+FR-071), ``freecad-versions.toml`` (each platform's archive, spec 015 FR-001) and ``solver-pins.toml`` (each host's gmsh
+and CalculiX archive, design-v8.7 §6 Install). The scan is by line, so a rewrite keeps the
 file's comments and layout. ``tomllib`` reads the same file as a cross-check: a pin the scan can't place (an inline
 table, an upper-case digest) fails the run, because a hash nobody checks is a wrong pass.
 """
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-PIN_FILE_NAMES = ("benchhand-provider.toml", "freecad-versions.toml")
+PIN_FILE_NAMES = ("benchhand-provider.toml", "freecad-versions.toml", "solver-pins.toml")
 # What renovate.json's ignorePaths and the other tools skip: dependencies, the frozen prototype, research output.
 SKIPPED_DIRS = frozenset({".git", ".venv", "node_modules", "reference", "research", ".specify", "build"})
 SKIPPED_PREFIX = "tests/fixtures/"

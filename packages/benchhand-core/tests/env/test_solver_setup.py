@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import shutil
 import stat
 import sys
@@ -21,6 +22,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts.models.provider.manifest_schema import PinnedFile
+from benchhand_core.env import solvers
 from benchhand_core.env.setup import (
     CONSENT_MISSING,
     SOLVER_DECLINED,
@@ -31,11 +33,13 @@ from benchhand_core.env.setup import (
 from benchhand_core.env.solvers import (
     DOWNLOAD_FAILED,
     REFUSED,
+    UNUSABLE,
     HostPin,
     Pin,
     SolverHost,
     SolverSource,
     load_pins,
+    reported_version,
 )
 from benchhand_core.providers.environments.downloads import DownloadFailed
 
@@ -289,3 +293,210 @@ def test_the_shipped_pins_are_upstreams_own_archives_for_linux_x86_64_only() -> 
     assert pins["ccx"].hosts["linux-x86_64"].sha256 == (
         "bc8625a6db3aa2db66c842c2ebeaf730428fa7bc77dfa53220488c3125c6ba17"
     )
+
+
+# What setup credits: a tool that starts and reports the pinned version ------------------------------------------
+
+
+def test_an_empty_destination_is_never_credited_and_is_left_for_the_user_to_repair(tmp_path: Path) -> None:
+    machine = Machine(tmp_path)
+    (machine.managed / "gmsh-5.0.0").mkdir(parents=True)
+    outcome = machine.apply(download_solver=True)
+    gmsh, ccx = outcome.result.steps
+    assert (gmsh.state.value, ccx.state.value) == ("failed", "done")
+    assert [f.code for f in outcome.findings] == [UNUSABLE]
+    assert "gmsh-5.0.0" in (outcome.findings[0].message + (outcome.findings[0].action or ""))
+    assert list((machine.managed / "gmsh-5.0.0").iterdir()) == []
+    assert outcome.result.unavailable == ["FEA"]
+
+
+def test_a_destination_that_appears_during_the_download_is_credited_only_when_its_tool_runs(
+    tmp_path: Path,
+) -> None:
+    machine = Machine(tmp_path)
+    inner = machine.upstream
+
+    def appears_unusable(pinned: PinnedFile, folder: Path, max_bytes: int) -> None:
+        inner(pinned, folder, max_bytes)
+        if pinned.name.startswith("gmsh"):
+            (machine.managed / "gmsh-5.0.0" / "bin").mkdir(parents=True)
+
+    machine.source = SolverSource(machine.host, _pins(), appears_unusable)
+    machine.planner = SetupPlanner([machine.source], tmp_path)
+    outcome = machine.apply(download_solver=True)
+    assert [(s.id, s.state.value) for s in outcome.result.steps] == [
+        ("solver.gmsh", "failed"),
+        ("solver.ccx", "done"),
+    ]
+    assert [f.code for f in outcome.findings] == [UNUSABLE]
+
+
+def test_a_destination_published_by_another_run_during_the_download_stands_when_its_tool_runs(
+    tmp_path: Path,
+) -> None:
+    machine = Machine(tmp_path)
+    inner = machine.upstream
+
+    def another_run_wins(pinned: PinnedFile, folder: Path, max_bytes: int) -> None:
+        inner(pinned, folder, max_bytes)
+        if pinned.name.startswith("gmsh"):
+            shutil.copytree(
+                _installed(tmp_path / "other", "gmsh", GMSH_OUTPUT), machine.managed / "gmsh-5.0.0"
+            )
+
+    machine.source = SolverSource(machine.host, _pins(), another_run_wins)
+    machine.planner = SetupPlanner([machine.source], tmp_path)
+    outcome = machine.apply(download_solver=True)
+    assert [s.state.value for s in outcome.result.steps] == ["done", "done"]
+    assert outcome.findings == ()
+
+
+def _installed(root: Path, name: str, output: str) -> Path:
+    """A published tool as setup leaves it: ``<root>/bin/<name>`` holding a script that prints ``output``."""
+    (root / "bin").mkdir(parents=True)
+    tool = root / "bin" / name
+    tool.write_bytes(_script(output))
+    tool.chmod(0o755)
+    return root
+
+
+def test_a_staged_tool_that_does_not_report_the_pinned_version_is_refused_before_it_is_published(
+    tmp_path: Path,
+) -> None:
+    wrong = _archive(MEMBERS["gmsh"], _script("4.13.1\n"))
+    machine = Machine(tmp_path)
+    machine.upstream.bodies["gmsh"] = wrong
+    pins = tuple(
+        Pin(p.name, p.title, p.version, p.licence, p.source, {"linux-x86_64": _rehash(p, wrong)})
+        if p.name == "gmsh"
+        else p
+        for p in _pins()
+    )
+    machine.source = SolverSource(machine.host, pins, machine.upstream)
+    machine.planner = SetupPlanner([machine.source], tmp_path)
+    outcome = machine.apply(download_solver=True)
+    assert [(s.id, s.state.value) for s in outcome.result.steps] == [
+        ("solver.gmsh", "failed"),
+        ("solver.ccx", "done"),
+    ]
+    assert [f.code for f in outcome.findings] == [REFUSED]
+    assert sorted(p.name for p in machine.managed.iterdir()) == ["ccx-2.24"]
+
+
+def _rehash(pin: Pin, body: bytes) -> HostPin:
+    host = pin.hosts["linux-x86_64"]
+    return HostPin(host.name, host.url, hashlib.sha256(body).hexdigest(), len(body), host.member)
+
+
+def test_a_manual_step_leaves_fea_unavailable_after_an_apply(tmp_path: Path) -> None:
+    machine = Machine(tmp_path, pins=_pins(with_host=False))
+    outcome = machine.apply(download_solver=True)
+    assert outcome.result.unavailable == ["FEA"]
+
+
+def test_a_tool_that_reports_a_longer_version_than_the_pin_is_not_the_pinned_one(machine: Machine) -> None:
+    machine.tool_on_path("gmsh", GMSH_OUTPUT)
+    machine.tool_on_path("ccx", "\n  This is Version 2.24.1\n")
+    assert [s.id for s in machine.plan().result.steps] == ["solver.ccx"]
+
+
+def test_a_managed_tool_that_resolves_outside_the_managed_folder_is_not_credited(machine: Machine) -> None:
+    machine.tool_on_path("gmsh", GMSH_OUTPUT)
+    machine.tool_on_path("ccx", CCX_OUTPUT)
+    elsewhere = machine.path.parent / "elsewhere"
+    elsewhere.mkdir()
+    real = elsewhere / "ccx"
+    real.write_bytes(_script(CCX_OUTPUT))
+    real.chmod(0o755)
+    (machine.managed / "ccx-2.24" / "bin").mkdir(parents=True)
+    (machine.managed / "ccx-2.24" / "bin" / "ccx").symlink_to(real)
+    (machine.path / "ccx").unlink()
+    assert [s.id for s in machine.plan().result.steps] == ["solver.ccx"]
+
+
+def test_the_managed_folder_is_resolved_and_a_relative_override_is_not_used(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    data = tmp_path / "data"
+    linked = SolverHost("linux", "x86_64", {solvers.ROOT_VARIABLE: str(tmp_path / "link")}, data)
+    assert linked.managed_root == real.resolve()
+    relative = SolverHost("linux", "x86_64", {solvers.ROOT_VARIABLE: "managed"}, data)
+    assert relative.managed_root == (data / "solvers").resolve()
+
+
+# What a version read is bounded by ------------------------------------------------------------------------------
+
+
+def _tool(path: Path, body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def test_a_valid_banner_followed_by_more_output_than_the_read_bound_is_not_a_version(tmp_path: Path) -> None:
+    flood = _tool(
+        tmp_path / "ccx",
+        "import sys\nsys.stdout.write('\\n  This is Version 2.24\\n' + 'x' * (1 << 20))\n",
+    )
+    assert reported_version("ccx", flood, {"PATH": os.environ["PATH"]}) is None
+
+
+def test_a_version_read_returns_though_a_daemon_keeps_its_output_open(tmp_path: Path) -> None:
+    """The daemon holds the tool's output open until the test ends: a read that waits for the end of the stream
+    never returns, and the test's own timeout fails it."""
+    pid_file = tmp_path / "daemon.pid"
+    tool = _tool(
+        tmp_path / "gmsh",
+        f"""import os, subprocess, sys
+daemon = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3600)"], start_new_session=True)
+open({str(pid_file)!r}, "w").write(str(daemon.pid))
+os.write(1, b"5.0.0\\n")
+sys.exit(0)
+""",
+    )
+    try:
+        assert reported_version("gmsh", tool, {"PATH": os.environ["PATH"]}) == "5.0.0"
+    finally:
+        if pid_file.exists():
+            os.kill(int(pid_file.read_text()), 9)
+
+
+def test_a_project_with_more_parts_than_the_bound_is_refused_before_all_its_parts_are_listed(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(solvers, "MAX_PARTS", 2)
+    for number in range(50):
+        (machine.project / "parts" / f"EXTRA-{number:04d}").mkdir()
+    seen: list[str] = []
+    real = os.scandir
+
+    class Counted:
+        """The entries of a folder, counted as they are read."""
+
+        def __init__(self, iterator: object) -> None:
+            self.iterator = iterator
+
+        def __enter__(self) -> Counted:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            self.close()
+
+        def close(self) -> None:
+            self.iterator.close()  # type: ignore[attr-defined]
+
+        def __iter__(self):  # noqa: ANN204
+            for entry in self.iterator:  # type: ignore[attr-defined]
+                seen.append(entry.name)
+                yield entry
+
+    def counting(path: str | os.PathLike[str]):  # noqa: ANN202
+        iterator = real(path)
+        return Counted(iterator) if isinstance(path, Path) and path.name == "parts" else iterator
+
+    monkeypatch.setattr(solvers.os, "scandir", counting)
+    outcome = machine.plan()
+    assert outcome.refusal == SOURCE_FAILED
+    assert len(seen) <= 3

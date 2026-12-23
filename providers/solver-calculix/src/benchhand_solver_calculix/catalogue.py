@@ -9,13 +9,19 @@ and imports neither (D-17). Only the versions listed here are accepted: a tool o
 analysis that wanted it is ``unknown``, never a number from a solver nobody validated. ``core``'s setup pins the same
 versions for its download, and ``tests/test_solver_calculix_pins.py`` holds the two lists equal.
 
+A version is read whole: ``2.24.1`` is not ``2.24``. A tool's reported version is its own word, and the provider calls
+it self-reported (``locate``).
+
 This module imports nothing but the standard library, so a test can read it without installing the provider.
 """
 
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -54,8 +60,22 @@ CCX = Tool(
     executable="ccx",
     versions=("2.24",),
     version_args=("-v",),
-    version_pattern=re.compile(r"This is Version (\d+\.\d+)\b"),
+    version_pattern=re.compile(r"^\s*This is Version (\d+(?:\.\d+)*)\s*$", re.MULTILINE),
     licence="GPL-2.0",
     source="https://www.dhondt.de/",
 )
 TOOLS = (GMSH, CCX)
+
+
+ROOT_VARIABLE = "BENCHHAND_SOLVER_ROOT"
+"""Replaces the managed folder itself, for a shared or read-only home."""
+
+
+def managed_root(environ: Mapping[str, str], data_dir: Path) -> Path:
+    """The folder whose subfolders ``<tool>-<version>`` are the managed downloads, resolved: ``ROOT_VARIABLE`` when it
+    is an absolute path, and ``<data_dir>/solvers`` otherwise. A relative override isn't used, since setup and the
+    provider run in other working folders and must name one folder. ``benchhand_core.env.solvers`` says the same, and
+    ``tests/test_solver_calculix_pins.py`` holds the two equal."""
+    override = environ.get(ROOT_VARIABLE)
+    chosen = Path(override) if override and os.path.isabs(override) else data_dir / "solvers"
+    return chosen.resolve()
