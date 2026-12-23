@@ -280,17 +280,19 @@ def result_elsewhere(site: PlanSite, op_id: str) -> SaveResultRecord | None:
     return None
 
 
-def pending_elsewhere(site: PlanSite, op_id: str) -> bool:
-    """Whether another worktree's ``<W>/pending-save`` of this project is the save ``op_id``, read only: its version
-    may be published, and only that worktree settles it. A record that can't be read is passed over."""
+def pending_elsewhere(site: PlanSite, op_id: str) -> tuple[PendingSaveRecord, ...]:
+    """The records of the save ``op_id`` in another worktree's ``<W>/pending-save`` of this project, read only: its
+    version may be published, and only that worktree settles it. A record that can't be read is passed over. Each
+    names the tag and the tag object its save wrote, so a caller can tell whether the tag's ref still names it."""
+    found: list[PendingSaveRecord] = []
     for name in site.store.repo.references:
-        found = WorktreeState.of(name, site.project_id)
-        if found is None or found[1] != "pending-save" or found[0] == site.state:
+        state = WorktreeState.of(name, site.project_id)
+        if state is None or state[1] != "pending-save" or state[0] == site.state:
             continue
-        record = read_pending(PlanSite(site.store, found[0], site.folder, site.project_path))
+        record = read_pending(PlanSite(site.store, state[0], site.folder, site.project_path))
         if isinstance(record, tuple) and record[1].op_id == op_id:
-            return True
-    return False
+            found.append(record[1])
+    return tuple(found)
 
 
 def skipped(disposition: SaveDisposition, branch_never: bool) -> list[Finding]:
