@@ -29,6 +29,7 @@ from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorChec
 from benchhand_core.config.limits import REGISTRY, LimitSource, ResolvedLimits
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
+from benchhand_core.storage import system_git
 
 from .probe import (
     DEFAULT_PROBE_LIMITS,
@@ -240,6 +241,115 @@ class UvCheck:
         )
 
 
+# --- git -----------------------------------------------------------------------------------------------------
+
+GIT_PROBE = Probe(program="git", args=("--version",), limits=ProbeLimits(timeout_s=5, max_output_bytes=4096))
+"""`git --version`, run through the bounded system git runner (design-v8.7 §12): 5 s and 4 KiB."""
+
+_GIT_VERSION = re.compile(rb"\Agit version ([0-9][0-9A-Za-z._+~-]*)(?:\s|\Z)")
+"""The first line of `git --version`: a version that starts with a digit, then the end of the line or a note such
+as Apple's `(Apple Git-145)`. An empty version or none is not an answer."""
+_GIT_FIX = "Install git, which signing a release and `benchhand gc` use, then run benchhand doctor again."
+_GIT_BROKEN_FIX = "Reinstall git, then run benchhand doctor again."
+_GIT_LIMIT_FIX = "Check that git --version ends on its own, then run benchhand doctor again."
+type GitRunner = Callable[..., bytes]
+"""How the git check runs git: `run_system_git`, or a test's stand-in. The module is imported whole, because
+`storage.system_git` imports `env.probe`, which loads this package."""
+
+
+class GitCheck:
+    """``git`` (optional; owner ``storage``): system git is used only for signing a release tag, ``benchhand gc``
+    and push, so a git that is missing, can't be started or fails is a ``warn`` that names the runner's code and
+    its fixed reason, never git's own text (design-v8.7 §12). A git that exits 0 without a ``git version`` line
+    that holds a version is a ``warn`` too. One that doesn't end in time or writes past its output cap is
+    ``unknown`` with ``doctor.git.probe_timeout`` or ``doctor.git.probe_output`` (FR-066). The check is optional,
+    so no outcome changes the report's status. ``environ`` is the caller's environment."""
+
+    id = "git"
+    title = "git"
+    owner = "storage"
+    required = False
+    probe: Probe = GIT_PROBE
+
+    def __init__(
+        self,
+        environ: Mapping[str, str],
+        *,
+        budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
+        runner: GitRunner | None = None,
+    ) -> None:
+        self._environ = dict(environ)
+        self._budget = budget
+        self._runner = runner or system_git.run_system_git
+
+    def run(self) -> Sequence[DoctorCheck]:
+        try:
+            output = self._runner(
+                None, self.probe.args, self.probe.limits_within(self._budget), environ=self._environ
+            )
+        except system_git.SystemGitError as error:
+            return [self._refused(error)]
+        version = _GIT_VERSION.match(output)
+        if version is None:
+            return [self._warn("git.failed", "unrecognised_output", _GIT_BROKEN_FIX)]
+        return [self._check(CheckStatus.pass_, facts=[DoctorFact(name="version", value=version[1].decode())])]
+
+    def _refused(self, error: system_git.SystemGitError) -> DoctorCheck:
+        if isinstance(error, system_git.SystemGitUnavailable):
+            if error.reason is system_git.UnavailableReason.timeout:
+                return self._limit(
+                    "doctor.git.probe_timeout", "git --version didn't end within the probe's time limit."
+                )
+            if error.reason is system_git.UnavailableReason.output_too_long:
+                return self._limit(
+                    "doctor.git.probe_output", "git --version wrote more than the probe's output cap."
+                )
+        return self._warn(
+            error.code, _reason_of_git(error), _GIT_FIX if _is_missing(error) else _GIT_BROKEN_FIX
+        )
+
+    def _limit(self, code: str, reason: str) -> DoctorCheck:
+        return self._check(
+            CheckStatus.unknown,
+            reason=reason,
+            fix=_GIT_LIMIT_FIX,
+            facts=[DoctorFact(name="code", value=code)],
+        )
+
+    def _warn(self, code: str, reason: str, fix: str) -> DoctorCheck:
+        facts = [DoctorFact(name="code", value=code), DoctorFact(name="reason", value=reason)]
+        return self._check(CheckStatus.warn, fix=fix, facts=facts)
+
+    def _check(
+        self,
+        status: CheckStatus,
+        *,
+        reason: str | None = None,
+        fix: str | None = None,
+        facts: list[DoctorFact] | None = None,
+    ) -> DoctorCheck:
+        return DoctorCheck(
+            id=self.id,
+            title=self.title,
+            owner=self.owner,
+            required=self.required,
+            status=status,
+            reason=reason,
+            fix=fix,
+            facts=facts,
+        )
+
+
+def _reason_of_git(error: system_git.SystemGitError) -> str:
+    if isinstance(error, system_git.SystemGitFailed):
+        return f"status {error.status}"
+    return str(error)
+
+
+def _is_missing(error: system_git.SystemGitError) -> bool:
+    return str(error) == "not_installed"
+
+
 # --- config --------------------------------------------------------------------------------------------------
 
 
@@ -417,6 +527,7 @@ def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only an
     caller can report them to the call's provenance (FR-058)."""
     return (
         UvCheck(environ, budget=budget),
+        GitCheck(environ, budget=budget),
         config,
         *providers,
         CHROMIUM_PLACEHOLDER,
