@@ -85,7 +85,7 @@ def _version_mismatch(manifest: Path, workspace_member: Path) -> str | None:
 # The workspace ---------------------------------------------------------------------------------------------------
 
 
-def test_the_root_workspace_lists_providers_freecad_by_name_and_leaves_the_own_project_providers_out() -> None:
+def test_the_root_workspace_lists_providers_freecad_and_leaves_the_own_project_providers_out() -> None:
     root = _toml(REPO / "pyproject.toml")
     members = root["tool"]["uv"]["workspace"]["members"]  # type: ignore[index]
     assert members == ["packages/*", "providers/kernel", "providers/freecad"]
@@ -154,7 +154,10 @@ def test_the_one_manifest_is_built_in_package_data_with_the_probe_entry_the_docu
 ):
     assert sorted(
         path.relative_to(REPO).as_posix() for path in REPO.glob("providers/**/benchhand-provider.toml")
-    ) == ["providers/sheet-flatmat/benchhand-provider.toml", "providers/topopt-scikit/benchhand-provider.toml"]
+    ) == [
+        "providers/sheet-flatmat/benchhand-provider.toml",
+        "providers/topopt-scikit/benchhand-provider.toml",
+    ]
     assert MANIFEST.relative_to(REPO).as_posix() == (
         "packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml"
     )
