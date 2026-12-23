@@ -1,0 +1,36 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in sjors-agentic/ci-workflows.
+#
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The shared workflow is pinned to a full SHA with its version as a comment, which zizmor and Renovate read; that
+# line exceeds 80 columns.
+# yamllint disable rule:line-length
+name: flake-report
+# A nightly report of the flaky tests in the last 7 days of ci.yml's runs (the shared flake-report.yml, docs/flake-report.md
+# of sjors-agentic/ci-workflows). It reads the `junit-shard-*` artifacts that ci.yml's `test-shard` job uploads on a
+# merge group, the nightly run and a dispatch, and executes nothing from them. It only reports: the job stays green
+# when a test is flaky, and the step summary and the `flake-report` artifact hold the list. A scan is complete only when
+# the `not-analysed` and `unread` outputs are 0. The schedule runs after ci.yml's nightly run (03:17).
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: flake-report-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  flake-report:
+    uses: sjors-agentic/ci-workflows/.github/workflows/flake-report.yml@e8f08c94d8e81f04adef68b00203fc6ef20312a6 # v3.5.0
+    permissions:
+      contents: read
+      actions: read
+    with:
+      workflows: ci.yml
+      artifact-glob: junit-shard-*
