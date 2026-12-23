@@ -16,16 +16,13 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.2.0",
       note: """
-        `record/selection-assessment.schema.json` (version `0.2.0`) is provisional. It is the payload of `selection.assess`, which the tool computes from the record and never stores (spec 013, FR-007, FR-008 and FR-050). It requires `input_sha256`, `report_sha256`, `recorded`, `use_case`, `decisions` and `findings`, and refuses any other key. The parts:
-        
+        `record/selection-assessment.schema.json` (version `0.2.0`) is provisional. It is the payload of `selection.assess`, which the tool computes from the record and never stores (spec 013, FR-007, FR-008 and FR-050). It requires `input_sha256`, `report_sha256`, `recorded`, `use_case`, `decisions` and `findings`, and refuses any other key. The parts:\n
         - `recorded` is the recorded selection's status (`absent`, `not_assessed`, `assessed` or `confirmed`), its digest and decision when it has them, and `current`.
         - `use_case` holds `ready`, each `missing` fact with its question and its `material_to_choice` and `safety_relevant` flags, and the ids of the open questions material to the choice or to safety.
         - A decision names one `part`, its `candidates` and its `recommendation`. A candidate holds `id`, `route`, `material`, `evaluations` and `status` (`final`, `conditional` or `eliminated`).
         - An evaluation judges a `subject`, which is a `requirement` or a hard `constraint`. A requirement's `id` must be a requirement id. Its `outcome` is `pass`, `fail`, `unknown` or `not_applicable`, and an `unknown` requires its `reason`. The item isn't `record/manufacturing-selection`'s evaluation item: that one allows `not_assessed`, requires `method` and refuses a reason on an unknown.
-        - The recommendation holds an optional `primary`, `conditional`, `reason` and `families_not_considered`, from the closed list `additive`, `hybrid`, `machined`, `purchased` and `sheet`.
-        
-        The tool sorts decisions by part, candidates by id and evaluations by subject id; the schema doesn't check the order. Spec 013 owns it. Migration note: none, because no message of this shape existed before.
-        
+        - The recommendation holds an optional `primary`, `conditional`, `reason` and `families_not_considered`, from the closed list `additive`, `hybrid`, `machined`, `purchased` and `sheet`.\n
+        The tool sorts decisions by part, candidates by id and evaluations by subject id; the schema doesn't check the order. Spec 013 owns it. Migration note: none, because no message of this shape existed before.\n
         The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `record/selection-assessment.schema.json` moves from 0.1.0 to 0.2.0.
         """,
     }

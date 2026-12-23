@@ -28,12 +28,10 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `env/doctor.schema.json` (version `0.1.0`) is provisional. Its root, `DoctorInput`, holds the arguments of `env.doctor`, which `benchhand doctor` and the MCP tool share (spec 009, FR-019 to FR-031). The root carries the `envDoctorTool` descriptor, and the payload is `DoctorReport`. The report's `status` is `pass`, `fail` or `unknown`, and it covers the required checks only (FR-022):
-        
+        `env/doctor.schema.json` (version `0.1.0`) is provisional. Its root, `DoctorInput`, holds the arguments of `env.doctor`, which `benchhand doctor` and the MCP tool share (spec 009, FR-019 to FR-031). The root carries the `envDoctorTool` descriptor, and the payload is `DoctorReport`. The report's `status` is `pass`, `fail` or `unknown`, and it covers the required checks only (FR-022):\n
         - `fail` when a required check fails;
         - otherwise `unknown` when a required check is unknown, or when every required check is skipped;
-        - otherwise `pass`. A required check that warns or is skipped counts toward `pass`.
-        
+        - otherwise `pass`. A required check that warns or is skipped counts toward `pass`.\n
         An optional check never changes the status, and FreeCAD's check is optional (FR-028). An aggregate that couldn't be assessed is `unknown`, the envelope's shared verdict, and never `not_assessed`. Each `DoctorCheck` has a status from `CheckStatus`. An `if` and `then` ask a `skip` or an `unknown` for its `reason`, and a second pair asks a `warn`, a `fail` or an `unknown` for its `fix`. A check's `id` follows the finding code's segments, so `doctor.<id>.<status>` is a finding code. The doctor service maps a provider name's hyphens to underscores. Version `0.1.0` holds no warm-up state, because spec 010's state model hadn't merged; `0.2.0` adds it. The generated Python model leaves out the conditionals. Migration note: none, because the contract is new.
         """,
     }

@@ -32,12 +32,9 @@ using TypeSpec.JsonSchema;
     #{
       version: "1.2.0",
       note: """
-        `common/finding.schema.json` 1.2.0 adds two optional properties, `measured` and `limit`, for a finding about a measured quantity (spec 008, FR-012). Each refers to spec 005's `Common.Quantity.quantity`: a value or a closed interval in a unit of the fixed list. A finding that carries them still names the value and the limit in its `message`. The breaking-change check against `main` reports no breaking change, and the minor version goes up. Migration note: none for producers; consumers accept the two optional fields.
-        
-        The 1.1.2 schema closes the finding object, so no finding valid under 1.1.2 holds either property. Every finding valid under 1.1.2 stays valid. The published 1.1.0 examples also still validate. That doesn't hold for every finding 1.1.0 accepted: 1.1.1 refuses a `path` such as `C:/hw/x.yaml`, and 1.2.0 still does.
-        
-        Superseded by security cut S26 (bead bhn-5wqf.26): the legacy flow settler is deleted, and with it the two info codes below. No schema changes, since `FindingCode` is an open pattern.
-        
+        `common/finding.schema.json` 1.2.0 adds two optional properties, `measured` and `limit`, for a finding about a measured quantity (spec 008, FR-012). Each refers to spec 005's `Common.Quantity.quantity`: a value or a closed interval in a unit of the fixed list. A finding that carries them still names the value and the limit in its `message`. The breaking-change check against `main` reports no breaking change, and the minor version goes up. Migration note: none for producers; consumers accept the two optional fields.\n
+        The 1.1.2 schema closes the finding object, so no finding valid under 1.1.2 holds either property. Every finding valid under 1.1.2 stays valid. The published 1.1.0 examples also still validate. That doesn't hold for every finding 1.1.0 accepted: 1.1.1 refuses a `path` such as `C:/hw/x.yaml`, and 1.2.0 still does.\n
+        Superseded by security cut S26 (bead bhn-5wqf.26): the legacy flow settler is deleted, and with it the two info codes below. No schema changes, since `FindingCode` is an open pattern.\n
         History: Security cut S13 adds two info codes, `flow.legacy_settled.set_aside` and `flow.legacy_settled.kept_save`, for the one-time notices of a legacy flow settle. `FindingCode` is an open pattern and the flow engine's catalogue of codes is `flow/findings.py`, so both codes fit `common/finding.schema.json` 1.2.1 unchanged, and no version moves.
         """,
     },
@@ -56,15 +53,12 @@ using TypeSpec.JsonSchema;
     #{
       version: "1.1.0",
       note: """
-        `common/finding.schema.json` 1.1.0 lets a finding name a tool argument, or only its subject, instead of a project file (spec 008, FR-007, FR-043, FR-044, FR-047). The path rule moves into the `ProjectPath` definition, and `path` refers to it and leaves `required`. New optional properties are:
-        
+        `common/finding.schema.json` 1.1.0 lets a finding name a tool argument, or only its subject, instead of a project file (spec 008, FR-007, FR-043, FR-044, FR-047). The path rule moves into the `ProjectPath` definition, and `path` refers to it and leaves `required`. New optional properties are:\n
         - `argument`, a `FindingArgument` with the argument's `pointer` and the failing rule's `schema_path`;
         - `line` and `column`, each 1-based;
         - `host_path`, for a file outside the project;
-        - `synthetic` and `after_cut`, each only ever `true`.
-        
-        A `not` refuses a finding with both `path` and `argument`, or with both `path` and `host_path`. An `if` and `then` ask a finding with neither `path` nor `argument` for its `subject`. `dependentRequired` ties `pointer` and `line` to `path`, and `column` to `line`.
-        
+        - `synthetic` and `after_cut`, each only ever `true`.\n
+        A `not` refuses a finding with both `path` and `argument`, or with both `path` and `host_path`. An `if` and `then` ask a finding with neither `path` nor `argument` for its `subject`. `dependentRequired` ties `pointer` and `line` to `path`, and `column` to `line`.\n
         The breaking-change check against `main` reports `ref-changed` on `path`, `constraint-added` for `not` and `if`, `schema-constrained` for `then`, and `required-added` for each `dependentRequired` entry. The change still widens the schema. Every 1.0.0 finding has a `path` that meets the same rule as before, so the `if` doesn't apply to it. It can't hold `argument` or `host_path`, because 1.0.0 objects are closed, so the `not` never matches it. Its `pointer` always comes with `path`. With no release tag reachable the check skips, so the widening is argued here and raises the minor version. Producers need no change. Consumers must accept a finding without `path`.
         """,
     }

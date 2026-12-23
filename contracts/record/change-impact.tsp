@@ -29,17 +29,14 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `record/change-impact.schema.json` (version `0.1.0`) is provisional. It is the payload of `flow.impact`, which the tool computes and never stores (spec 013, FR-020 to FR-028, FR-056, FR-057 and FR-070). It requires every field but `proposed_recheck_from`, and refuses any other key:
-        
+        `record/change-impact.schema.json` (version `0.1.0`) is provisional. It is the payload of `flow.impact`, which the tool computes and never stores (spec 013, FR-020 to FR-028, FR-056, FR-057 and FR-070). It requires every field but `proposed_recheck_from`, and refuses any other key:\n
         - `since` and `status` (`unchanged`, `impact` or `incomplete`);
         - `incomplete`, each unread input with the subjects it might affect, and `recheck`, the window of stages a gate treats as not passed;
         - `changed`, `additions` and `removals`, keyed by subject key: a PN, an interface id, `op:<operation>`, a requirement id or `product`;
         - `stale_obligations` and `stale_evidence`, with the domains of `record/manufacturing-evidence`'s `fingerprint_domain`, or `unrecorded` for evidence that recorded no fingerprints;
         - `carry_forward`, `selection`, `affected_parts` and `findings`;
-        - `truncated`, which names each cut list, `findings` included, with the count it left out (FR-056).
-        
-        `since` names the sealed version that `flow.impact` compared against (FR-064). The in-process comparison of two records returns its own result without `since` and is never this payload.
-        
+        - `truncated`, which names each cut list, `findings` included, with the count it left out (FR-056).\n
+        `since` names the sealed version that `flow.impact` compared against (FR-064). The in-process comparison of two records returns its own result without `since` and is never this payload.\n
         An unread input is a plain path string, not a `Common.project_path`, because it can name a `.benchhand/sealed` path. The list bound is the fixed constant `IMPACT_MAX_ENTRIES` in `benchhand_core.record.impact.limits`, and no setting holds it (FR-041, FR-061). Spec 013 owns it. Migration note: none, because no message of this shape existed before.
         """,
     }
