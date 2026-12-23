@@ -452,12 +452,12 @@ def test_each_packaged_scope_is_read_from_its_declaration() -> None:
 # F4: what the harness knows of a rule list and its bundle
 
 
-BASE: RuleListBase = next(base for base in shipped_rule_lists() if base.kind == "rigor")
+BASE: RuleListBase = next(base for base in shipped_rule_lists() if base.kind == "fidelity")
 
 
 def pair(text: str | None = None, bundle: Any = None) -> dict[str, str]:
     return {
-        "kind": "rigor",
+        "kind": "fidelity",
         "list": BASE.text if text is None else text,
         "bundle": json.dumps(BASE.bundle if bundle is None else bundle),
     }
@@ -959,8 +959,8 @@ def bundle_with(**edits: Any) -> dict[str, Any]:
     "edits",
     [
         {"rule_list__source_sha256": "0" * 64},
-        {"rule_list__kind": "checks_by_iteration"},
-        {"rule_list__file": "other.celpolicy"},
+        {"rule_list__kind": "dispatch"},
+        {"rule_list__file": "other.cel.toml"},
         {"profile_sha256": "0" * 64},
         {"checker__version": "9.9.9"},
         {"output__sha256": "0" * 64},
@@ -978,7 +978,13 @@ def test_a_bundle_its_contract_takes_whose_hashes_or_list_differ_must_be_refused
 
 
 def test_a_bundle_that_drops_the_explanation_its_list_calls_for_must_be_refused() -> None:
-    dispatch = next(base for base in shipped_rule_lists() if base.kind == "dispatch")
+    stale = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "cel" / "stale"
+    dispatch = RuleListBase(
+        "dispatch",
+        "dispatch.cel.toml",
+        (stale / "dispatch.cel.toml").read_text(encoding="utf-8"),
+        json.loads((stale / "valid.celbundle.json").read_text(encoding="utf-8")),
+    )
     bundle = {key: value for key, value in dispatch.bundle.items() if key != "explanation"}
     value = {"kind": "dispatch", "list": dispatch.text, "bundle": json.dumps(bundle)}
 

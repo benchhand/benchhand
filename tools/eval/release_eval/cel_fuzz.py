@@ -21,9 +21,9 @@ one of the two (an accepted expression has the slot's output type and no issue; 
 ``cel.*`` code at a line and column inside the text), never a crash, and never a wrong pass of a ``refuse``
 expression or a wrong refusal of an ``accept`` one.
 
-**Rule lists and bundles.** Each of benchhand's four shipped lists and its bundle is a base, placed as a project's own
+**Rule lists and bundles.** benchhand's shipped list, ``fidelity``, and its bundle are the base, placed as a project's own
 list. An example changes one place in the bundle (``release_eval.mutate``), the list's text, both or neither, writes
-both under ``design/rules/`` and ``.benchhand/rules/``, and has the host judge them with no compile to recover with.
+both beside each other under ``rules/``, and has the host judge them with no compile to recover with.
 The harness's own judgement: a list whose text changed no longer matches the source hash its bundle records, and a
 bundle that its published contract refuses is no bundle, so each must be refused; the unchanged pair must be
 accepted; the rest is named by the host's finding."""
@@ -35,6 +35,7 @@ import binascii
 import hashlib
 import json
 import re
+import tomllib
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib.resources import files
@@ -42,12 +43,13 @@ from pathlib import Path
 from typing import Any, Protocol, TypeIs
 from urllib.parse import urldefrag, urljoin
 
-import yaml
+import tomlkit
 from benchhand_contracts import schema_at
 from benchhand_contracts.validation import violations
 from benchhand_core.cel.host import PACKAGED_PROFILES, SLOT_OUTPUT_TYPES
 from benchhand_core.cel.profile import DECLARATION_SUFFIX, read_scope_declaration
 from hypothesis import strategies as st
+from tomlkit.exceptions import TOMLKitError
 
 from release_eval.boundary import FINDING_ID, ProjectCopies, call_bounded, record_changed, worst
 from release_eval.budget import NO_TIME_LEFT, Cap, dispatch_within
@@ -588,7 +590,7 @@ class RuleListBase:
 
     @property
     def bundle_file(self) -> str:
-        return self.file.removesuffix(".celpolicy") + ".celbundle.json"
+        return self.file.removesuffix(".cel.toml") + ".celbundle.json"
 
 
 def _checkers_of_record(scope: str) -> tuple[dict[str, Any], ...]:
@@ -597,26 +599,31 @@ def _checkers_of_record(scope: str) -> tuple[dict[str, Any], ...]:
 
 
 def shipped_rule_lists() -> list[RuleListBase]:
-    """benchhand's own lists, one per kind, as they ship under ``benchhand_core/flow/data``."""
+    """benchhand's own list, ``fidelity``, as it ships under ``benchhand_core/flow/data`` (the other three kinds'
+    lists retired in M2.14)."""
     folder = files("benchhand_core.flow") / "data"
     found = []
-    for kind in ("checks_by_iteration", "dispatch", "fidelity", "rigor"):
-        file = f"{kind.replace('_', '-')}.celpolicy"
-        bundle = json.loads((folder / file.replace(".celpolicy", ".celbundle.json")).read_text("utf-8"))
+    for kind in ("fidelity",):
+        file = f"{kind.replace('_', '-')}.cel.toml"
+        bundle = json.loads((folder / file.replace(".cel.toml", ".celbundle.json")).read_text("utf-8"))
         checkers = _checkers_of_record(f"rule_list.{kind}")
         found.append(RuleListBase(kind, file, (folder / file).read_text("utf-8"), bundle, checkers))
     return found
 
 
 def _mutated_list_text(text: str, draw: st.DrawFn) -> str:
-    """A list's text with one place changed: by its YAML structure when it reads as YAML, else by its characters."""
+    """A list's text with one place changed: by its TOML structure when it reads as TOML and the changed document
+    still writes as TOML, else by its characters."""
     if draw(st.booleans()):
         try:
-            document = yaml.safe_load(text)
-        except yaml.YAMLError:
+            document = tomllib.loads(text)
+        except ValueError:
             document = None
-        if isinstance(document, (dict, list)):
-            return yaml.safe_dump(draw(mutated_documents([document])), sort_keys=False, allow_unicode=True)
+        if isinstance(document, dict):
+            try:
+                return tomlkit.dumps(draw(mutated_documents([document])))
+            except (TypeError, ValueError, TOMLKitError):
+                pass
     return mutated_text(text, draw)
 
 
