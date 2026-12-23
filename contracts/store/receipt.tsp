@@ -51,7 +51,9 @@ model BuildRecipe {
   #{
     recipe: #{
       version_commit: "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
-      inputs: #{ font: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752" },
+      inputs: #{
+        font: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+      },
     },
   }
 );

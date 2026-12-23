@@ -25,7 +25,8 @@ Each request carries:
 A part that can't be asked is refused before dispatch, alone, with a named finding: its ``part.toml`` doesn't
 validate (its own findings), it names a kernel no provider builds (``build.kernel_unknown``), it binds a name that
 isn't in ``[build.inputs]`` or that the job didn't stage (``build.input_unbound``), or its model would be outside
-its folder (``build.path_refused``). A ``benchhand.toml`` that doesn't validate refuses every part. A part is never
+its folder (``build.path_refused``), or its request passes the protocol's bounds, such as more than 1,000
+parameters (``build.request_invalid``). A ``benchhand.toml`` that doesn't validate refuses every part. A part is never
 built from a guess. This module reads files only, so it runs where no git is installed, such as a kernel's test
 environment."""
 
@@ -46,6 +47,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelName,
     KernelPartRequest,
 )
+from pydantic import ValidationError
 
 from benchhand_core.project.load import load_part, part_file
 from benchhand_core.project.settings import load_project_settings
@@ -69,6 +71,7 @@ KERNEL_UNKNOWN = "build.kernel_unknown"
 INPUT_UNBOUND = "build.input_unbound"
 FONT_CONFLICT = "build.font_conflict"
 PATH_REFUSED = "build.path_refused"
+REQUEST_INVALID = "build.request_invalid"
 PARTS_DIR = "parts"
 EXPECTED_SOLIDS = 1
 """A v8 part is one solid: part.toml declares no components (design-v8.7 §2)."""
@@ -161,18 +164,21 @@ def _ask(
     if problems or not isinstance(kernel, KernelName) or not isinstance(model, Path):
         return problems
     refs = {name: ref for name, ref in bound.items() if isinstance(ref, KernelFileRef)}
-    request = KernelPartRequest.model_validate(
-        {
-            "pn": pn,
-            "model": str(model),
-            "kernel": kernel.value,
-            "outputs": _outputs(out_dir, pn, part.manufacture),
-            "expectedSolids": EXPECTED_SOLIDS,
-            "parameters": _parameters(loaded.document.get("parameters") or {}),
-            **({"inputs": {name: ref.model_dump(mode="json") for name, ref in refs.items()}} if refs else {}),
-            **_manufacture(part.manufacture),
-        }
-    )
+    value = {
+        "pn": pn,
+        "model": str(model),
+        "kernel": kernel.value,
+        "outputs": _outputs(out_dir, pn, part.manufacture),
+        "expectedSolids": EXPECTED_SOLIDS,
+        "parameters": _parameters(loaded.document.get("parameters") or {}),
+        **({"inputs": {name: ref.model_dump(mode="json") for name, ref in refs.items()}} if refs else {}),
+        **_manufacture(part.manufacture),
+    }
+    try:
+        request = KernelPartRequest.model_validate(value)
+    except ValidationError as failure:
+        message = f"{pn} can't be sent to its kernel: {failure.errors()[0]['msg']}"
+        return [error(REQUEST_INVALID, part_file(pn), message, subject=pn)]
     return _Asked(kernel, request, refs.get(FONT_PARAMETER))
 
 

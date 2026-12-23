@@ -92,7 +92,9 @@ def test_after_the_save_the_working_file_the_font_and_the_live_machine_change_an
     base = project.folder / BASE / "part.toml"
     base.write_text(base.read_text().replace('engraving = "LMP"', 'engraving = "XYZ"'))
     (project.folder / FONT).write_bytes(b"not the saved font")
-    (project.library / "machines.toml").write_bytes(H2D_TOML.replace(b"nozzle_mm = [0.4]", b"nozzle_mm = [0.6]"))
+    (project.library / "machines.toml").write_bytes(
+        H2D_TOML.replace(b"nozzle_mm = [0.4]", b"nozzle_mm = [0.6]")
+    )
 
     job = _job(project, version)
 
@@ -123,7 +125,11 @@ def test_the_job_directory_names_its_owner_process(lamp: tuple[World, str, pygit
 
     owner = JobOwnerRecord.model_validate_json((job.folder / "owner.json").read_bytes())
 
-    assert (owner.format, owner.pid, job.folder.name) == ("benchhand.job-owner/1", os.getpid(), f"job-{job.job_id}")
+    assert (owner.format, owner.pid, job.folder.name) == (
+        "benchhand.job-owner/1",
+        os.getpid(),
+        f"job-{job.job_id}",
+    )
 
 
 def test_the_engraved_base_s_request_holds_its_saved_toml_parameters_and_its_staged_font_alone(
@@ -138,7 +144,11 @@ def test_the_engraved_base_s_request_holds_its_saved_toml_parameters_and_its_sta
 
     toml = tomllib.loads((job.source / BASE / "part.toml").read_text())["parameters"]
     font = {"path": str(job.source / FONT), "sha256": job.inputs["font"].sha256}
-    assert (request["parameters"], request["inputs"], request["kernel"]) == (toml, {"font_path": font}, "cadquery")
+    assert (request["parameters"], request["inputs"], request["kernel"]) == (
+        toml,
+        {"font_path": font},
+        "cadquery",
+    )
     assert request["model"] == str(job.source / BASE / "model.py")
     pinned = stages.stages[KernelName.cadquery].font
     assert pinned is not None
@@ -154,7 +164,9 @@ def test_a_version_is_named_by_its_name_or_its_tag(lamp: tuple[World, str, pygit
     assert _job(project, name).version_commit == commit
 
 
-def test_a_version_the_project_never_saved_is_version_unknown_and_makes_no_job(bracket: tuple[World, str]) -> None:
+def test_a_version_the_project_never_saved_is_version_unknown_and_makes_no_job(
+    bracket: tuple[World, str],
+) -> None:
     project, _ = bracket
 
     refused = open_job(project.open(), "9.9.9")
@@ -206,7 +218,9 @@ def test_a_different_manufactured_state_is_requested_with_its_tolerance_and_its_
 
 
 def test_each_part_is_dispatched_on_its_own_kernel(tmp_path: Path) -> None:
-    source = _source(tmp_path, "LMP-0008", 'model = "model.py"\n', 'model = "model.py"\nkernel = "build123d"\n')
+    source = _source(
+        tmp_path, "LMP-0008", 'model = "model.py"\n', 'model = "model.py"\nkernel = "build123d"\n'
+    )
 
     stages = part_stages(source, _inputs(source), tmp_path / "out").stages
 
@@ -222,7 +236,9 @@ def test_each_part_is_dispatched_on_its_own_kernel(tmp_path: Path) -> None:
 
 
 def test_a_part_on_a_kernel_no_provider_builds_is_refused_alone(tmp_path: Path) -> None:
-    source = _source(tmp_path, "LMP-0008", 'model = "model.py"\n', 'model = "model.py"\nkernel = "opencascade"\n')
+    source = _source(
+        tmp_path, "LMP-0008", 'model = "model.py"\n', 'model = "model.py"\nkernel = "opencascade"\n'
+    )
 
     stages = part_stages(source, _inputs(source), tmp_path / "out")
 
@@ -236,3 +252,13 @@ def test_a_binding_to_an_input_the_job_didn_t_stage_is_refused(tmp_path: Path) -
     stages = part_stages(source, {}, tmp_path / "out")
 
     assert [(each.code, each.subject) for each in stages.findings] == [("build.input_unbound", "LMP-0001")]
+
+
+def test_a_part_past_the_protocol_s_bound_of_parameters_is_refused_alone(tmp_path: Path) -> None:
+    many = "".join(f"p{index} = 1.0\n" for index in range(1001))
+    source = _source(tmp_path, "LMP-0008", "[parameters]\n", f"[parameters]\n{many}")
+
+    stages = part_stages(source, _inputs(source), tmp_path / "out")
+
+    assert [(each.code, each.subject) for each in stages.findings] == [("build.request_invalid", "LMP-0008")]
+    assert "LMP-0001" in [part.pn for stage in stages.stages.values() for part in stage.parts]

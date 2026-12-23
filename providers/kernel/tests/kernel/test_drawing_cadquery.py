@@ -42,7 +42,8 @@ def _build(base: Path) -> Path:
         folder.mkdir(parents=True)
     source = (PROJECT / "parts" / "BRK-0002" / "model.py").read_text(encoding="utf-8")
     with provider(project, scratch) as host:
-        request = part(project, out, "BRK-0002", source)
+        parameters = tomllib.loads((PROJECT / "parts" / "BRK-0002" / "part.toml").read_text(encoding="utf-8"))
+        request = {**part(project, out, "BRK-0002", source), "parameters": parameters["parameters"]}
         request["outputs"]["features"] = str(Path(request["outputs"]["record"]).with_name("features.json"))
         built = host.build(out, [request])
     assert [(each["pn"], each["status"]) for each in built.parts] == [("BRK-0002", "pass")]

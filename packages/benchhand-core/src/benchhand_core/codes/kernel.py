@@ -18,6 +18,7 @@ CODES: Mapping[str, str] = {
     "build.kernel_unknown": "a part builds on a kernel no kernel provider builds, so the part isn't sent",
     "build.link_skipped": "a version holds a link, which a job never materialises, so a model that opens it fails",
     "build.path_refused": "a job's tmp folder is a link, a tree entry names no file of its folder, a model is outside its part's folder or the source passes the job's bounds, so nothing is written through it",
+    "build.request_invalid": "a part's request passes the kernel protocol's bounds, such as its count of parameters, so the part isn't sent",
     "build.version_unknown": "a build names a version this project's named saves didn't write, so no job is made",
     "kernel.agreement_unknown": "the check of a part's GLB against its STEP read-back couldn't judge it, so the part passed with agreement unknown",
     "kernel.assembly_failed": "a model's product or scene file couldn't be written, or doesn't read back as its tree, so the assemble request wrote nothing",

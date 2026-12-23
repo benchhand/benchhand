@@ -70,14 +70,19 @@ def features_request(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def run(
-    tmp_path: Path, source: str, pn: str = "TST-0001", wanted: bool = True, name: str = "run"
+    tmp_path: Path,
+    source: str,
+    pn: str = "TST-0001",
+    wanted: bool = True,
+    name: str = "run",
+    parameters: dict[str, Any] | None = None,
 ) -> tuple[Path, Result]:
     base = tmp_path / name
     project, out, scratch = base / "project", base / "out", base / "tmp"
     for folder in (project, scratch):
         folder.mkdir(parents=True, exist_ok=True)
     with provider(project, scratch) as host:
-        request = part(project, out, pn, source)
+        request = {**part(project, out, pn, source), "parameters": parameters or {}}
         result = host.build(out, [features_request(request) if wanted else request])
     return out, result
 
@@ -281,13 +286,12 @@ def test_the_lamp_link_s_features_name_its_faces_and_resolve_to_the_same_faces_i
 def test_the_fea_beam_s_load_case_features_resolve_to_one_face_each_of_its_written_step(
     tmp_path: Path,
 ) -> None:
-    """The M3.13 fixture's own model, built at its part.toml's parameters: the request carries none, so they stand
-    as its PARAMS. Each feature its load case holds or loads has a witness on exactly one face of the STEP the build
+    """The M3.13 fixture's own model, built at its part.toml's parameters, which the request carries. Each feature its load case holds or loads has a witness on exactly one face of the STEP the build
     wrote, which is where meshing looks for it."""
     record = tomllib.loads((FEA_BEAM / "part.toml").read_text(encoding="utf-8"))
-    source = (FEA_BEAM / "model.py").read_text(encoding="utf-8") + f"\nPARAMS = {record['parameters']!r}\n"
+    source = (FEA_BEAM / "model.py").read_text(encoding="utf-8")
 
-    out, built = run(tmp_path, source, pn="BEAM-0001")
+    out, built = run(tmp_path, source, pn="BEAM-0001", parameters=record["parameters"])
 
     assert built.parts[0]["status"] == "pass", built.parts[0]
     document = json.loads((out / "parts/BEAM-0001/features.json").read_text(encoding="utf-8"))
