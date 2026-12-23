@@ -24,7 +24,7 @@ direction: right
     "designation": "string"
     "sourcing": "PartSourcing"
     "furnished": "PartFurnished"
-    "drawing": "PartDrawing"
+    "drawing": "ProjectPartDrawing"
     "parameters": "PartParameter by key"
     "inputs": "PartInputName by key"
     "hints": "PartHints"
@@ -92,10 +92,16 @@ direction: right
   label: "FdmHints\n(process/fdm)"
   link: "../../process/fdm/fdmmachine.svg"
 }
+"stub__project_drawing__ProjectPartDrawing": {
+  class: stub
+  label: "ProjectPartDrawing\n(project/drawing)"
+  link: "../drawing/projectpartdrawing.svg"
+}
 
 "aggregate__project_part"."project_part"."sourcing" -> "aggregate__project_part"."project_part__PartSourcing": "sourcing [0..1]" { class: composition }
 "aggregate__project_part"."project_part__PartFurnished"."ranges" -> "aggregate__project_part"."project_part__PartFurnishedRange": "ranges [0..*]" { class: composition }
 "aggregate__project_part"."project_part"."furnished" -> "aggregate__project_part"."project_part__PartFurnished": "furnished [0..1]" { class: composition }
+"aggregate__project_part"."project_part"."drawing" -> "stub__project_drawing__ProjectPartDrawing": "drawing [0..1]" { class: association }
 "aggregate__project_part"."project_part"."parameters" -> "aggregate__project_part"."project_part__PartParameterRange": "parameters [0..*]" { class: composition }
 "aggregate__project_part"."project_part__PartHints"."fdm" -> "stub__process_fdm__FdmHints": "fdm [0..1]" { class: association }
 "aggregate__project_part"."project_part"."hints" -> "aggregate__project_part"."project_part__PartHints": "hints [0..1]" { class: composition }

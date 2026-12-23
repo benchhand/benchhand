@@ -251,7 +251,7 @@ def test_a_to_drawing_part_without_a_drawing_table_is_sourcing_unresolved(tmp_pa
 def test_a_to_drawing_part_with_a_drawing_table_counts_as_sourced(tmp_path: Path) -> None:
     root = unsourced_lamp(tmp_path)
     edit(root, LMP_0010, 'finish = "Cleaned"\n', 'finish = "Cleaned"\n' + TO_DRAWING)
-    append(root, LMP_0010, '\n[drawing]\ntype = "part"\n')
+    append(root, LMP_0010, '\n[drawing]\ntype = "detail"\n')
     results = save_checks(root)
     assert results["schema"].status.value == "pass"
     assert results["references"].status.value == "pass"

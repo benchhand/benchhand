@@ -1,0 +1,3 @@
+# `drawing/sheet` version history
+
+`drawing/sheet.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §10 Part sheets; ADR-0029 decision 3; M4.11, bead `bhn-hdcaj.11`). Its root, `DrawingSheet`, is a part sheet's painted list, `sheet.json`: `format` `benchhand.sheet/1`, the `pn`, the `page` (an ISO A size in landscape), the `scale`, the `projection`, the `font`, the title block `fields`, 1 to 16 `views` (each with its directions, its origin, the sheet box of its image and the `svg` of its edges, at most 4 MiB) and at most 20,000 `items`, each a line, polygon, circle, rectangle or text in sheet millimetres with its `role` and `owner`. `SheetFinding` is a finding that refused a sheet. Migration note: none, because the contract is new.

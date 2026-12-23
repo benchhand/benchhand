@@ -6,6 +6,9 @@
 
 import "@typespec/json-schema";
 import "../../../model/diff.tsp";
+import "../../../drawing/annotations.tsp";
+import "../../../drawing/sheet.tsp";
+import "../../../project/drawing.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -23,6 +26,7 @@ union KernelInspectInput {
   KernelJointSweepInput,
   KernelStepQueryInput,
   KernelDiffInput,
+  KernelDrawSheetInput,
 }
 
 /** The geometry of the version the host resolved (FR-037, FR-065). No inspection names a version: the provider never resolves one */
@@ -265,6 +269,46 @@ model KernelDiffInput {
   pairs: KernelDiffPair[];
 }
 
+/** The draw_sheet operation, which kernel-build123d serves: one part's sheet from its STEP, built or reused, so the sheet shows the geometry the zip ships (design-v8.7 §10 Part sheets, M4.11). It resolves each [drawing] feature id to the faces of the STEP that hold that id's witness points in features.json, measures every value on the STEP, draws the views with build123d's drawing_view, lays out the annotations, composes the smallest of the product's sheet sizes that holds them and runs the sheet's checks. A file the provider can't use gives one KernelQueryInvalidOutput finding, as step_query's does */
+model KernelDrawSheetInput {
+  operation: "draw_sheet";
+  pn: KernelPartNumber;
+
+  /** The part's STEP file, with its sha256 */
+  step: KernelFileRef;
+
+  /** A features.json (store/features FeaturesDocument) that holds the part's entry, with its sha256 */
+  features: KernelFileRef;
+
+  /** The part's [drawing] table */
+  drawing: Project.Drawing.ProjectPartDrawing;
+
+  /** benchhand.toml's [drawing] defaults */
+  defaults: Project.Drawing.ProjectProductDrawing;
+
+  title_block: KernelSheetTitle;
+}
+
+/** The title block fields that come from the version and the part (design-v8.7 §10, Title block). The sheet reads DRAFT and NOT APPROVED, creator benchhand and a blank legal owner whatever the request says, so the request carries none of them */
+model KernelSheetTitle {
+  title: KernelLabel;
+
+  /** The material's name */
+  material: KernelLabel;
+
+  /** The part's finish; omitted, the field is blank and the sheet is refused with title.placeholder */
+  finish?: KernelLabel;
+
+  /** The version name, <prefix><semver> */
+  @minLength(1)
+  @maxLength(32)
+  revision: string;
+
+  /** The version commit's committer date in UTC */
+  @pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+  date: string;
+}
+
 /** One part's two geometries, as the host resolved them: a in version a, b in version b, each absent where that version lacks the part, and at least one present (FR-065) */
 @extension("anyOf", #[#{ required: #["a"] }, #{ required: #["b"] }])
 model KernelDiffPair {
@@ -293,6 +337,7 @@ union KernelInspectOutput {
   KernelStepQueryOutput,
   KernelDiffOutput,
   KernelQueryInvalidOutput,
+  KernelDrawSheetOutput,
 }
 
 /** Axis-aligned bounds, in mm */
@@ -643,6 +688,29 @@ model KernelDiffOutput {
   rows: Models.Diff.DiffRow[];
 }
 
+/** A drawn sheet: the painted list and its annotation model; or a refused one: the findings that refused it, at least one. A refused sheet is never painted (design-v8.7 §10 Part sheets) */
+model KernelDrawSheetOutput {
+  operation: "draw_sheet";
+  kernel: KernelIdentity;
+  values: KernelDrawSheetValues;
+}
+
+/** A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet */
+@oneOf
+union KernelDrawSheetValues {
+  {
+    sheet: Drawing.Sheet.DrawingSheet,
+    annotations: Drawing.Annotations.DrawingAnnotations,
+  },
+  KernelSheetRefused,
+}
+
+model KernelSheetRefused {
+  @minItems(1)
+  @maxItems(1000)
+  findings: Drawing.Sheet.SheetFinding[];
+}
+
 /** The code of an inspection the provider refused */
 union KernelRefusalCode {
   "kernel.query_invalid",
@@ -663,7 +731,8 @@ model KernelQueryInvalidOutput {
     | "wall_thickness"
     | "joint_sweep"
     | "step_query"
-    | "diff";
+    | "diff"
+    | "draw_sheet";
   kernel: KernelIdentity;
   invalid: {
     code: KernelRefusalCode;
@@ -1527,6 +1596,141 @@ model KernelQueryInvalidOutput {
     invalid: #{
       code: "kernel.geometry_mismatch",
       message: "the STEP of LMP-0003 on side A does not hash to its sha256",
+    },
+  }
+);
+
+@@example(
+  KernelDrawSheetInput,
+  #{
+    operation: "draw_sheet",
+    pn: "BRK-0001",
+    step: #{
+      path: "/work/bracket/out/parts/BRK-0001/part.step",
+      sha256: "8888888888888888888888888888888888888888888888888888888888888888",
+    },
+    features: #{
+      path: "/work/bracket/out/features.json",
+      sha256: "9999999999999999999999999999999999999999999999999999999999999999",
+    },
+    drawing: #{
+      type: Records.Drawing.DrawingPartDrawingType.detail,
+      views: #[
+        #{
+          id: "front",
+          kind: Records.Drawing.DrawingViewKind.orthographic,
+          normal_to: "front_face",
+        }
+      ],
+      dimensions: #[
+        #{
+          id: "width",
+          operation: Records.Drawing.DrawingDimensionRequestOperation.width,
+          features: #["front_face", "back_face"],
+        }
+      ],
+      sheet: #{
+        sizes: #[Records.Drawing.sheet_size.A4, Records.Drawing.sheet_size.A3],
+        scale: "2:1",
+      },
+    },
+    defaults: #{
+      definition: "model_and_drawing",
+      `projection`: Records.Drawing.DrawingProductDrawingProjection.first_angle,
+      standards: #{ dimensioning: "ISO 129-1" },
+      default_sheet: #{ sizes: #["A3"] },
+      tolerance_policies: #{
+        fdm_general: #{
+          kind: "standard",
+          standard: "ISO 2768-1:1989",
+          class: Records.Drawing.DrawingTolerancePolicy0Class.m,
+          applies_to: #["fdm"],
+        },
+      },
+      general_tolerance_policy: "fdm_general",
+    },
+    title_block: #{
+      title: "L-bracket 2 mm",
+      material: "PETG",
+      finish: "As printed; deburred",
+      revision: "v0.1.0",
+      date: "2026-12-23",
+    },
+  }
+);
+
+@@example(
+  KernelSheetTitle,
+  #{
+    title: "L-bracket 2 mm",
+    material: "PETG",
+    revision: "v0.1.0",
+    date: "2026-12-23",
+  }
+);
+
+@@example(
+  KernelSheetRefused,
+  #{
+    findings: #[
+      #{
+        code: "drawing.unsupported",
+        message: "feature hole: thread: the sheet draws no thread until M4.15",
+      }
+    ],
+  }
+);
+
+@@example(
+  KernelDrawSheetOutput,
+  #{
+    operation: "draw_sheet",
+    kernel: #{ name: "build123d", version: "0.14.0" },
+    values: #{
+      findings: #[
+        #{
+          code: "drawing.feature_unknown",
+          message: "feature slot: features.json names no such feature of the part",
+        }
+      ],
+    },
+  }
+);
+
+@@example(
+  KernelDrawSheetOutput,
+  #{
+    operation: "draw_sheet",
+    kernel: #{ name: "build123d", version: "0.14.0" },
+    values: #{
+      sheet: #{
+        format: "benchhand.sheet/1",
+        pn: "BRK-0001",
+        page: #{ size: "A3", width_mm: 420.0, height_mm: 297.0 },
+        scale: "2:1",
+        `projection`: "first_angle",
+        font: "DejaVu Sans Mono",
+        fields: #[#{ key: "scale", label: "Scale", value: "2:1" }],
+        views: #[
+          #{
+            id: "front",
+            beside: "principal",
+            direction: #[0.0, -1.0, 0.0],
+            up: #[0.0, 0.0, 1.0],
+            origin_mm: #[100.0, 120.0],
+            box: #{ x0: 100.0, y0: 60.0, x1: 180.0, y1: 120.0 },
+            svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+          }
+        ],
+        items: #[],
+      },
+      annotations: #{
+        format: "benchhand.annotations/1",
+        dimensions: #[],
+        frames: #[],
+        datums: #[],
+        notes: #[],
+      },
     },
   }
 );

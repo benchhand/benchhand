@@ -1,0 +1,297 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/project/drawing.schema.json",
+  "title": "ProjectDrawing",
+  "description": "Provisional: the drawing tables of a project. A definitions-only contract: part.toml's [drawing] is ProjectPartDrawing and benchhand.toml's is ProjectProductDrawing",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "examples": [
+    {
+      "type": "detail",
+      "views": [
+        {
+          "id": "front",
+          "kind": "orthographic",
+          "normal_to": "front_face"
+        }
+      ],
+      "dimensions": [
+        {
+          "id": "width",
+          "operation": "width",
+          "features": [
+            "front_face",
+            "back_face"
+          ]
+        }
+      ],
+      "sheet": {
+        "sizes": [
+          "A4",
+          "A3"
+        ],
+        "scale": "2:1"
+      }
+    }
+  ],
+  "$defs": {
+    "ProjectPartDrawing": {
+      "description": "A part's [drawing] table: type, tolerance_policy, datum_features, coordinate_frame, views, features, dimensions, geometric_tolerances, edges, surface_texture, notes and sheet, each as the record's part drawing states it (design-v8.7 §2). The record says what to dimension, never a value: every value is measured on the part's STEP. Feature ids name the features of the part's features.json, which the sheet resolves (drawing.feature_unknown)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "$ref": "../record/drawing.schema.json#/$defs/part_drawing/properties/type"
+        },
+        "tolerance_policy": {
+          "$ref": "../record/drawing.schema.json#/$defs/policy_name"
+        },
+        "datum_features": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "../record/drawing.schema.json#/$defs/datum_label"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "feature",
+              "role"
+            ],
+            "properties": {
+              "feature": {
+                "$ref": "../record/common.schema.json#/$defs/semantic_id"
+              },
+              "role": {
+                "$ref": "../record/drawing.schema.json#/$defs/part_drawing/properties/datum_features/additionalProperties/properties/role"
+              }
+            }
+          }
+        },
+        "coordinate_frame": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "origin"
+          ],
+          "properties": {
+            "origin": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "intersection"
+                  ],
+                  "properties": {
+                    "intersection": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 3,
+                      "uniqueItems": true,
+                      "items": {
+                        "$ref": "../record/drawing.schema.json#/$defs/reference"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "at"
+                  ],
+                  "properties": {
+                    "at": {
+                      "$ref": "../record/drawing.schema.json#/$defs/reference"
+                    }
+                  }
+                }
+              ]
+            },
+            "x": {
+              "$ref": "../record/drawing.schema.json#/$defs/direction"
+            },
+            "y": {
+              "$ref": "../record/drawing.schema.json#/$defs/direction"
+            },
+            "z": {
+              "$ref": "../record/drawing.schema.json#/$defs/direction"
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "x"
+              ]
+            },
+            {
+              "required": [
+                "y"
+              ]
+            },
+            {
+              "required": [
+                "z"
+              ]
+            }
+          ]
+        },
+        "views": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "../record/drawing.schema.json#/$defs/view"
+          }
+        },
+        "features": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "../record/common.schema.json#/$defs/semantic_id"
+          },
+          "additionalProperties": {
+            "$ref": "../record/drawing.schema.json#/$defs/feature_intent"
+          }
+        },
+        "dimensions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "../record/drawing.schema.json#/$defs/dimension_request"
+          }
+        },
+        "geometric_tolerances": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "../record/drawing.schema.json#/$defs/geometric_tolerance"
+          }
+        },
+        "surface_texture": {
+          "description": "the general surface texture of the surfaces with no texture of their own (ISO 21920-1 §9.1.2), or open with the reason no value has a basis yet; a detail drawing needs it",
+          "oneOf": [
+            {
+              "$ref": "../record/drawing.schema.json#/$defs/texture_requirement"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "open"
+              ],
+              "properties": {
+                "open": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          ]
+        },
+        "notes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "text"
+            ],
+            "properties": {
+              "kind": {
+                "$ref": "../record/drawing.schema.json#/$defs/part_drawing/properties/notes/items/properties/kind"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reference": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "sheet": {
+          "$ref": "../record/drawing.schema.json#/$defs/sheet"
+        },
+        "edges": {
+          "description": "The general indication of the edges of undefined shape (ISO 13715:2017 §4.5.4), as the record's",
+          "allOf": [
+            {
+              "$ref": "../record/drawing.schema.json#/$defs/edges"
+            },
+            {
+              "required": [
+                "external",
+                "internal"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ProjectProductDrawing": {
+      "description": "The product's [drawing] defaults in benchhand.toml: the projection method, the standards, the default sheet sizes and the tolerance policies, with the general one the title block names (design-v8.7 §10 Part sheets, Title block)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "definition",
+        "projection",
+        "standards",
+        "tolerance_policies",
+        "general_tolerance_policy",
+        "default_sheet"
+      ],
+      "properties": {
+        "definition": {
+          "const": "model_and_drawing"
+        },
+        "projection": {
+          "$ref": "../record/drawing.schema.json#/$defs/product_drawing/properties/projection"
+        },
+        "standards": {
+          "type": "object",
+          "required": [
+            "dimensioning"
+          ],
+          "additionalProperties": {
+            "$ref": "../record/drawing.schema.json#/$defs/product_drawing/properties/standards/additionalProperties"
+          }
+        },
+        "tolerance_policies": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "../record/drawing.schema.json#/$defs/policy_name"
+          },
+          "additionalProperties": {
+            "$ref": "../record/drawing.schema.json#/$defs/tolerance_policy"
+          }
+        },
+        "general_tolerance_policy": {
+          "$ref": "../record/drawing.schema.json#/$defs/policy_name"
+        },
+        "default_sheet": {
+          "description": "The sheet sizes, orientation and scale a part's [drawing] takes when its own sheet table leaves them out",
+          "allOf": [
+            {
+              "$ref": "../record/drawing.schema.json#/$defs/sheet"
+            },
+            {
+              "required": [
+                "sizes"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

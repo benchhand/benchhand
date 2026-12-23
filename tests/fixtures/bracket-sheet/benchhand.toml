@@ -1,0 +1,20 @@
+[project]
+title = "Bracket sheet"
+units = "mm"
+
+[build]
+kernel = "build123d"
+
+# The part-sheet defaults: the blocks of the drawing spike's product.yaml (design-v8.7 §10 Part sheets).
+[drawing]
+definition = "model_and_drawing"
+projection = "first_angle"
+general_tolerance_policy = "fdm_general"
+standards = { dimensioning = "ISO 129-1", tolerancing = "ISO 1101" }
+default_sheet = { sizes = ["A3"] }
+
+[drawing.tolerance_policies.fdm_general]
+kind = "standard"
+standard = "ISO 2768-1:1989"
+class = "m"
+applies_to = ["fdm"]

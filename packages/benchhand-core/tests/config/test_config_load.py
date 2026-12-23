@@ -231,6 +231,34 @@ ID_FIELDS = {
     ("machines", "*"),
 }
 DISPLAY_FIELDS = {("project", "title"), ("project", "maker"), ("project", "contact"), ("project", "licensor")}
+DRAWING_FIELDS = {
+    ("drawing", "definition"),
+    ("drawing", "projection"),
+    ("drawing", "standards"),
+    ("drawing", "default_sheet"),
+    ("drawing", "tolerance_policies"),
+    ("drawing", "general_tolerance_policy"),
+}
+"""The part-sheet defaults: enums, policy ids, sheet sizes and scales, and the standards' and policies' names a sheet
+prints. None is opened, run or fetched."""
+MINIMAL_TABLES: dict[str, dict[str, Any]] = {
+    "drawing": {
+        "definition": "model_and_drawing",
+        "projection": "first_angle",
+        "standards": {"dimensioning": "ISO 129-1"},
+        "default_sheet": {"sizes": ["A3"]},
+        "tolerance_policies": {
+            "general": {
+                "kind": "standard",
+                "standard": "ISO 2768-1:1989",
+                "class": "m",
+                "applies_to": ["fdm"],
+            }
+        },
+        "general_tolerance_policy": "general",
+    },
+}
+"""A valid table for each closed table that has required keys, which the unknown-key test adds its key to."""
 CLOSED_TABLES = sorted(
     name
     for name, field in BenchhandConfig.model_fields.items()
@@ -251,15 +279,15 @@ def _text_fields(name: str, annotation: object) -> set[tuple[str, str]]:
 
 def test_a_composed_table_brings_no_path_command_or_url_into_benchhand_toml() -> None:
     """Every table but ``providers`` holds integer limits, ids, display text, or, in ``[build.inputs]`` and
-    ``[source]`` alone, paths inside the project. ``providers.manifests`` is a location, which a project's file
-    can't start without the user's file (FR-061, ``without_project_manifests``). A field of another kind fails
-    here until it is classified."""
+    ``[source]`` alone, paths inside the project, and ``[drawing]``'s part-sheet defaults. ``providers.manifests`` is
+    a location, which a project's file can't start without the user's file (FR-061, ``without_project_manifests``).
+    A field of another kind fails here until it is classified."""
     text_fields: set[tuple[str, str]] = set()
     for name, field in BenchhandConfig.model_fields.items():
         if name != "providers":
             text_fields |= _text_fields(name, field.annotation)
 
-    assert text_fields == PATH_FIELDS | ID_FIELDS | DISPLAY_FIELDS
+    assert text_fields == PATH_FIELDS | ID_FIELDS | DISPLAY_FIELDS | DRAWING_FIELDS
 
 
 def _instance(field: tuple[str, str], value: str) -> tuple[dict[str, Any], str]:
@@ -280,7 +308,10 @@ def _pointers(instance: dict[str, Any]) -> list[str]:
 
 @pytest.mark.parametrize("table", CLOSED_TABLES)
 def test_each_table_of_benchhand_toml_refuses_an_unknown_key(table: str) -> None:
-    assert _pointers({table: {"run_on_load": "sh -c 'touch x'"}}) == [f"/{table}"]
+    assert _pointers({table: MINIMAL_TABLES.get(table, {})}) == []
+    assert _pointers({table: {**MINIMAL_TABLES.get(table, {}), "run_on_load": "sh -c 'touch x'"}}) == [
+        f"/{table}"
+    ]
 
 
 @pytest.mark.parametrize("value", ["sh -c 'touch x'", "https://example.com/x", "$(touch x)"])

@@ -371,7 +371,7 @@ class GeometricTolerance(ContractModel):
     ] = None
 
 
-class Operation1(StrEnum):
+class Operation2(StrEnum):
     diameter = "diameter"
     radius = "radius"
     distance = "distance"
@@ -404,7 +404,7 @@ class DimensionRequest(ContractModel):
         populate_by_name=True,
     )
     id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    operation: Operation1
+    operation: Operation2
     features: Annotated[
         list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]], Field(min_length=1)
     ]
@@ -425,7 +425,7 @@ class DimensionRequest(ContractModel):
     reference: bool | None = None
 
 
-class Type(StrEnum):
+class Type3(StrEnum):
     detail = "detail"
     vendor_specification = "vendor_specification"
     source_control = "source_control"
@@ -767,6 +767,12 @@ class Type4(StrEnum):
     adhesive = "adhesive"
 
 
+class Type(StrEnum):
+    detail = "detail"
+    vendor_specification = "vendor_specification"
+    source_control = "source_control"
+
+
 class FeatureIntent(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -795,7 +801,7 @@ class PartDrawing(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    type: Type
+    type: Type3
     tolerance_policy: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
     datum_features: Annotated[
         dict[Annotated[str, StringConstraints(pattern=r"^[A-HJ-NPR-Z]{1,2}$")], DatumFeatures] | None,
