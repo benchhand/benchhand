@@ -10,6 +10,7 @@ settles what the save left. A retry with the save's ``op_id`` gives the reply th
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pygit2
@@ -40,6 +41,7 @@ from .save_support import (
     saved,
     tags,
     worktree_files,
+    world,
 )
 
 __all__ = ["plain_git"]
@@ -556,3 +558,93 @@ def test_a_contradictory_disposition_is_refused_before_any_write(
     with pytest.raises(ValueError, match="would break its shape"):
         update_pending(site, commit, bad)
     assert bracket.git("rev-parse", site.state.ref("pending-save")) == str(commit)
+
+
+def test_the_restore_action_keeps_a_file_staged_under_a_path_the_version_deletes(tmp_path: Path) -> None:
+    """P0: C deletes ``lib/retired.py``; after a kill at step 3 the user removes ``index.lock``, stages
+    ``lib/retired.py/new.py`` and edits it again. The action the open offers gives each managed path C's entry and
+    keeps the staged blob, which a pathspec naming ``lib/retired.py`` would have unstaged."""
+    bracket = branched(tmp_path)
+    retired = bracket.folder / "lib" / "retired.py"
+    retired.parent.mkdir()
+    retired.write_text("x = 1\n")
+    bracket.git("add", "-A")
+    bracket.git("commit", "-qm", "a module to retire")
+    retired.unlink()
+    (bracket.folder / _SPEC).write_text(_REVISED)
+    _, h0 = _killed(bracket, tmp_path, "§12.branch")
+    (bracket.root / ".git" / "index.lock").unlink()
+    retired.mkdir()
+    (retired / "new.py").write_text("staged by the user\n")
+    bracket.git("add", "lib/retired.py/new.py")
+    staged = index_entries(bracket.root)["lib/retired.py/new.py"]
+    (retired / "new.py").write_text("edited again\n")
+    opened = bracket.open()
+    [finding] = [finding for finding in opened.findings if finding.code == "save.checkout_not_updated"]
+    assert finding.subject == "index_lock_lost"
+    assert finding.action is not None
+    ran = subprocess.run(
+        finding.action, shell=True, cwd=bracket.folder, capture_output=True, text=True, check=False
+    )
+    assert ran.returncode == 0, ran.stderr
+    entries = index_entries(bracket.root)
+    assert entries["lib/retired.py/new.py"] == staged
+    c = bracket.git("rev-parse", "refs/heads/main")
+    changed = changed_entries(bracket.root, h0, c)
+    assert changed["lib/retired.py"] is None
+    for path, entry in changed.items():
+        assert entries.get(path) == entry, path
+
+
+def test_a_branch_moved_while_a_lost_index_lock_runs_the_plan_gives_branch_moved(
+    bracket: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P0: after a kill at step 3 and a deleted ``index.lock``, a linked worktree moves B to X during the first
+    path of the replayed plan. B keeps X, the index is as it was, and neither the open nor the retry says B holds
+    C or offers a command to stage it."""
+    op_id, _ = _killed(bracket, tmp_path, "§12.branch")
+    (bracket.root / ".git" / "index.lock").unlink()
+    linked, x = _other_worktree_commit(bracket, tmp_path)
+    index = (bracket.root / ".git" / "index").read_bytes()
+    run, ran = branch_update.run_path, []
+
+    def moving(site: PlanSite, owner: object, entry: PlanPath) -> object:
+        if not ran:
+            run_git(linked, "update-ref", "refs/heads/main", x)
+        ran.append(entry.path)
+        return run(site, owner, entry)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(branch_update, "run_path", moving)
+    opened = bracket.open()
+    assert ran
+    assert ("save.checkout_not_updated", "branch_moved") in _codes(opened)
+    again = saved(bracket.save(op_id=op_id))
+    assert _outcome(again) == ("checkout_not_updated", "branch_moved")
+    for findings in (opened.findings, again.findings):
+        [finding] = [finding for finding in findings if finding.code == "save.checkout_not_updated"]
+        assert finding.action is None
+        assert "the branch holds it" not in finding.message
+    assert bracket.git("rev-parse", "refs/heads/main") == x
+    assert (bracket.root / ".git" / "index").read_bytes() == index
+    assert (locks(bracket.root), pending(bracket.root)) == ([], [])
+    assert not (bracket.root / ".git" / "refs" / "heads" / "main.lock").exists()
+
+
+def test_a_tag_only_save_killed_after_its_tag_settles_beside_a_foreign_index_lock(tmp_path: Path) -> None:
+    """The M2.8 settlement of a tag-only save reads nothing of the checkout: another tool's ``index.lock`` neither
+    blocks the open nor is touched by it."""
+    bracket = world(tmp_path)
+    (bracket.folder / _SPEC).write_text(_REVISED)
+    op_id, h0 = _killed(bracket, tmp_path, "published")
+    lock = bracket.root / ".git" / "index.lock"
+    lock.write_bytes(b"another tool\n")
+    opened = bracket.open()
+    assert ("git.branch_skipped", "tag_only") in _codes(opened)
+    assert (lock.read_bytes(), locks(bracket.root), pending(bracket.root)) == (
+        b"another tool\n",
+        ["index.lock"],
+        [],
+    )
+    assert bracket.git("rev-parse", "refs/heads/main") == h0
+    again = saved(bracket.save(op_id=op_id))
+    assert (again.retried, _outcome(again)) == (True, ("skipped", "tag_only"))

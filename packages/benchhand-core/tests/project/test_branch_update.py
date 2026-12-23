@@ -23,6 +23,7 @@ from benchhand_contracts.models.store.pending_save_schema import Outcome, SkipRe
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.named_save import Saved
 from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.save_outcome import Managed, restore_command
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage import atomic
 from git_support import git, plain_git
@@ -498,6 +499,17 @@ def test_the_restore_action_of_a_lost_index_lock_unstages_only_the_paths_it_name
     assert entries[f"{prefix}lib/helper"] == (staged, 0o100644)
     for path, entry in changed_entries(bracket.root, str(version.base), c).items():
         assert entries.get(path) == entry, path
+
+
+def test_a_restore_command_past_what_one_shell_argument_takes_is_not_offered(tmp_path: Path) -> None:
+    """A command naming every managed path exactly can outgrow what ``sh -c`` takes in one argument; past that,
+    no action is offered, rather than one that names only some of the paths."""
+    repo = pygit2.init_repository(str(tmp_path / "repo"))
+    blob = repo.create_blob(b"x = 1\n")
+    few = Managed({}, {"lib/a.py": (blob, 0o100644)})
+    many = Managed({}, {f"lib/{'x' * 200}-{number}.py": (blob, 0o100644) for number in range(400)})
+    assert restore_command(repo, str(blob), few) is not None
+    assert restore_command(repo, str(blob), many) is None
 
 
 def test_a_generated_folder_swapped_for_a_link_before_the_install_writes_nothing_outside(

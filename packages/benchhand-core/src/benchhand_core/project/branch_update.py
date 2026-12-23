@@ -52,7 +52,8 @@ in between leaves the decision and no rerun reaches another one [FI-7]. A ``chec
 ran keeps the paths it kept and the slots it named, as ``integrated`` does.
 
 **Recovery** (:func:`resume_step8`) runs from the settlement, for a record with a published tag and no disposition.
-A detached record skips. B's ref lock, when it still holds the token, is unlinked first: it guards only steps 5 and
+A detached record skips, and so does a tag-only one, before anything of the checkout is read, as M2.8 settled it.
+B's ref lock, when it still holds the token, is unlinked first: it guards only steps 5 and
 6, which run again. ``HEAD.lock`` is taken again when it isn't the save's; one another tool holds, or an
 ``index.lock`` another tool holds, is ``git.busy``: benchhand unlinks its own locks and the record stays. With
 ``HEAD`` naming another branch than the pin, the outcome is ``checkout_not_updated`` with ``head_moved``; with B at
@@ -60,7 +61,9 @@ neither H0 nor C, ``branch_moved``. With B at H0, the preconditions run again an
 adopting an ``index.lock`` that still holds the token. With B at C, B2 runs again on B before anything relies on
 it, since the run that moved it may have died before its barrier. Then, with ``index.lock`` lost, the index is
 never written [V7-2]: the worktree plan runs, and the outcome is ``checkout_not_updated`` with
-``index_lock_lost``, so a revert the user staged stays staged. With ``index.lock`` still the save's, held without a
+``index_lock_lost``, so a revert the user staged stays staged. Each ``checkout_not_updated`` whose reply says B holds
+C, this one included, is recorded under B's ref lock once B is read again there, and is ``branch_moved`` when a
+second worktree moved B meanwhile, the plan's run included. With ``index.lock`` still the save's, held without a
 gap, the preconditions run again; one that fails is ``checkout_not_updated`` with its reason, and nothing more is
 written, the worktree files included. Otherwise step 2 accepts H0's or C's entries, step 3 is skipped and steps 4
 to 7 run.
@@ -224,6 +227,8 @@ class _Step8:
     def resume(self) -> PendingSave | Finding:
         if self.record.head.kind == Kind.detached:
             return self.skip(SkipReason.detached)
+        if not self.record.branch_always:  # a tag-only save reads nothing of the checkout, as M2.8 settled it
+            return self.skip(SkipReason.tag_only)
         self._release_branch()  # it guards steps 5 and 6 only, which run again
         head = self._head_lock()
         if isinstance(head, Finding):
@@ -389,13 +394,13 @@ class _Step8:
         folder, name = branch_lock(self.site.store.common_dir, self.branch)
         folder.mkdir(parents=True, exist_ok=True)  # git packs refs and may leave no folder for a loose one
         if not take_lock(folder, name, self.held, scratch=self.git_dir / TEMPORARY_FOLDER):
-            return self.not_updated(SkipReason.branch_moved, written=written)
+            return self._not_updated(SkipReason.branch_moved, written)
         try:
             crossed("§12.branch_locked")
             if self._branch_at_c() is not True:
-                return self.not_updated(SkipReason.branch_moved, written=written)
+                return self._not_updated(SkipReason.branch_moved, written)
             if not self._holds():  # the token is checked before each write
-                return self.not_updated(SkipReason.index_lock_lost, written=written)
+                return self._not_updated(SkipReason.index_lock_lost, written)
             self._write_index(index)
             crossed("§12.index")
             marked = self._record(self._disposition(Outcome.integrated, None, written), installed=True)
@@ -460,10 +465,26 @@ class _Step8:
         self, reason: SkipReason, *, files: bool = False, written: _Written | None = None
     ) -> PendingSave:
         """``checkout_not_updated``: with ``files`` (B at C, ``index.lock`` lost), the worktree plan runs first;
-        the index is never written. What step 4 did, run here or before, is kept in the disposition. Recorded
-        first, then ``index.lock`` unlinked while it holds the token."""
+        the index is never written. What step 4 did, run here or before, is kept in the disposition. A reason whose
+        reply says B holds C is recorded under B's ref lock once B is read again there, and is ``branch_moved`` when
+        another writer moved B since, or holds the lock, so no reply says B holds C or offers a command to stage it
+        after a second worktree moved it during the plan."""
         if files:
             written = self._files()
+        if reason in (SkipReason.head_moved, SkipReason.branch_moved):
+            return self._not_updated(reason, written)
+        folder, name = branch_lock(self.site.store.common_dir, self.branch)
+        folder.mkdir(parents=True, exist_ok=True)
+        if not take_lock(folder, name, self.held, scratch=self.git_dir / TEMPORARY_FOLDER):
+            return self._not_updated(SkipReason.branch_moved, written)
+        try:
+            at_c = self._branch_at_c() is True
+            return self._not_updated(reason if at_c else SkipReason.branch_moved, written)
+        finally:
+            self._release_branch()
+
+    def _not_updated(self, reason: SkipReason, written: _Written | None) -> PendingSave:
+        """``checkout_not_updated`` recorded first, then ``index.lock`` unlinked while it holds the token."""
         recorded = self._record(self._disposition(Outcome.checkout_not_updated, reason, written))
         crossed("§12.skip.recorded")
         self._unlock()

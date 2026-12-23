@@ -13,9 +13,9 @@ bhn-gp6tx.10, M2.9) [FI-7, V7-2].
   ``git.branch_skipped`` with its reason, ``git.lock_lost`` or ``git.filtered_path``, except a tag-only skip under
   ``[git] branch = "never"``, which is what the user asked for; ``checkout_not_updated`` is
   ``save.checkout_not_updated``, which names the managed paths when the branch is at C and gives, as its ``action``,
-  the command that makes the index match the version: ``git restore --staged`` run at the worktree root with
-  literal pathspecs, each path quoted, or for more than :data:`_NAMED` paths the same restore fed every managed path
-  by ``git diff-tree``, so no path is left out and no pathspec matches another file. ``integrated``, and
+  the command that makes the index hold the version's entry for each of them by exact path, never a pathspec, so an
+  entry the user staged under a named path, ``lib/retired.py/new.py`` below a deleted ``lib/retired.py``, is kept
+  (:func:`restore_command`). ``integrated``, and
   ``checkout_not_updated`` once step 4 ran, name each path step 4 kept as ``save.worktree_conflict`` and each slot
   it named as ``write.recovered``, a folder or anything else a checkout put at the path included, which the slot
   then holds. The record and the commits are all they read, so whichever process settles the save gives the same
@@ -58,6 +58,7 @@ WORKTREE_CONFLICT = "save.worktree_conflict"
 RECOVERED = "write.recovered"
 PROJECT = "."
 _NAMED = 20  # managed paths a checkout_not_updated message names; the rest are counted
+_ACTION_CAP = 64 * 1024  # characters of a restore command, within what one argument of sh -c takes
 
 Entry = tuple[pygit2.Oid, int]
 """A tree or index entry's blob id and mode."""
@@ -211,24 +212,44 @@ def _not_updated(repo: pygit2.Repository, record: PendingSaveRecord, disposition
     if reason in (SkipReason.head_moved, SkipReason.branch_moved):
         message = f"the version is saved and the checkout wasn't updated to it: {why}"
         return warning(CHECKOUT_NOT_UPDATED, PROJECT, message, subject=subject)
-    paths = managed(repo, record.old_tip, record.version_commit).paths
-    named = ", ".join(paths[:_NAMED]) + ("" if len(paths) <= _NAMED else f" and {len(paths) - _NAMED} more")
+    paths = managed(repo, record.old_tip, record.version_commit)
+    names = paths.paths
+    named = ", ".join(names[:_NAMED]) + ("" if len(names) <= _NAMED else f" and {len(names) - _NAMED} more")
+    action = restore_command(repo, record.version_commit, paths)
+    how = (
+        "the action, run while HEAD is the version, makes the index hold the version's entry for each of them and "
+        "changes nothing else; it stops with nothing changed while HEAD is another commit"
+        if action is not None
+        else "give each of them the version's entry with git update-index --cacheinfo, or --force-remove for a path "
+        "the version deletes; a pathspec command such as git restore --staged also unstages what is under a path"
+    )
     message = (
         f"the version is saved and the branch holds it, and the index wasn't updated to it ({why}); the paths it "
-        f"changes are {named}, and the action makes the index hold the version's entry for each of them"
+        f"changes are {named}, and {how}"
     )
-    action = restore_command(repo, record.version_commit, paths)
     return warning(CHECKOUT_NOT_UPDATED, PROJECT, message, subject=subject, action=action)
 
 
-def restore_command(repo: pygit2.Repository, version_commit: str, paths: list[str]) -> str:
-    """The command that gives each of ``paths`` its entry in the branch's commit, the version, in the index:
-    ``git restore --staged`` at the worktree root with literal pathspecs, so a path matches only itself, each path
-    quoted. Past :data:`_NAMED` paths, the paths are fed from ``git diff-tree`` of the version, which lists every
-    path it changes from its parent, so none is left out."""
-    root = shlex.quote(str(repo.workdir).rstrip("/") or "/")
-    restore = f"git -C {root} --literal-pathspecs restore --staged"
-    if len(paths) <= _NAMED:
-        return f"{restore} -- {' '.join(shlex.quote(path) for path in paths)}"
-    listing = f"git -C {root} diff-tree -r --root --no-commit-id --name-only -z {version_commit}"
-    return f"{listing} | {restore} --pathspec-from-file=- --pathspec-file-nul"
+def restore_command(repo: pygit2.Repository, version_commit: str, paths: Managed) -> str | None:
+    """The command that gives each managed path its entry in the version, by exact path, at the worktree root, or
+    None past :data:`_ACTION_CAP` characters. ``git update-index --force-remove`` drops the entry of each path the
+    version deletes, and ``--cacheinfo`` with the version's mode and blob adds or replaces each other one, so an
+    entry under a named path, which a pathspec would match, is never touched. The removals run first, so a file the
+    version makes a folder of goes before the folder's files come in; an entry the user staged at a folder the
+    version makes a file, or at a file it makes a folder, makes git refuse the additions and keep it. It runs only
+    while ``HEAD`` is the version, so a branch moved since is never staged against. Each word is quoted."""
+    git = f"git -C {shlex.quote(str(repo.workdir).rstrip('/') or '/')}"
+    steps = [f'test "$({git} rev-parse --verify --quiet HEAD)" = {version_commit}']
+    removed = [path for path in paths.paths if path not in paths.c]
+    if removed:
+        steps.append(
+            f"{git} update-index --force-remove -- {' '.join(shlex.quote(path) for path in removed)}"
+        )
+    if paths.c:
+        added = " ".join(
+            f"--cacheinfo {shlex.quote(f'{mode:o},{oid},{path}')}"
+            for path, (oid, mode) in sorted(paths.c.items())
+        )
+        steps.append(f"{git} update-index --add {added}")
+    command = " && ".join(steps)
+    return command if len(command) <= _ACTION_CAP else None
