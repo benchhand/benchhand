@@ -1,0 +1,36 @@
+...@../../classes
+direction: right
+
+"aggregate__store_save_result": {
+  class: aggregate
+  label: "save-result"
+  "store_save_result": {
+    class: document
+    label: "save-result  «document»"
+    shape: sql_table
+    "format": "const benchhand.save-result/1" { constraint: "req" }
+    "op_id": "Ulid" { constraint: "req" }
+    "kind": "const save" { constraint: "req" }
+    "at": "ResultTimestamp" { constraint: "req" }
+    "reply": "SaveReply" { constraint: "req" }
+  }
+  "store_save_result__SaveReply": {
+    class: owned
+    label: "SaveReply  «type»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "tag": "TagName" { constraint: "req" }
+    "tag_object": "ObjectId" { constraint: "req" }
+    "version_commit": "ObjectId" { constraint: "req" }
+    "base": "ObjectId or null" { constraint: "req" }
+    "disposition": "SaveDisposition" { constraint: "req" }
+  }
+}
+"stub__store_pending_save__SaveDisposition": {
+  class: stub
+  label: "SaveDisposition\n(store/pending-save)"
+  link: "../pending-save/pending-save.svg"
+}
+
+"aggregate__store_save_result"."store_save_result__SaveReply"."disposition" -> "stub__store_pending_save__SaveDisposition": "disposition [1]" { class: association }
+"aggregate__store_save_result"."store_save_result"."reply" -> "aggregate__store_save_result"."store_save_result__SaveReply": "reply [1]" { class: composition }

@@ -15,7 +15,8 @@ update (create-only when H is absent), and B2; the ref helpers run both barriers
 ``main`` for the main worktree, and its folder under ``.git/worktrees/`` for a linked one. Nothing is parsed, so a
 file that isn't valid TOML is drafted as it is.
 
-Autosave, retention and the pending-save recovery every mutator runs first arrive with M5.1, §9 and M2.8."""
+Autosave and retention arrive with M5.1 and §9. Before it writes, a draft settles a named save a crash interrupted
+(M2.8): every mutator does."""
 
 from __future__ import annotations
 
@@ -26,12 +27,14 @@ from benchhand_contracts import Finding
 
 from benchhand_core.project.capture import Captured, capture
 from benchhand_core.project.open import Opened
+from benchhand_core.project.pending_save import settle_pending
+from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.refs import REF_ROOT, WorktreeState, create_ref, update_ref
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage.lock import hold_store_lock
 
-__all__ = ["DRAFT_MESSAGE", "Drafted", "draft_refs", "take_draft", "worktree_name"]
+__all__ = ["DRAFT_MESSAGE", "Drafted", "draft_captured", "draft_refs", "take_draft", "worktree_name"]
 
 DRAFT_MESSAGE = "benchhand: draft\n"
 MAIN_WORKTREE = "main"
@@ -67,6 +70,10 @@ def take_draft(opened: Opened) -> Drafted | Finding:
         raise RuntimeError(f"{opened.folder} is no longer in the repository it was opened in")
     state = WorktreeState(opened.project_id, opened.worktree_id)
     with hold_store_lock(store.common_dir, opened.project_id):
+        site = PlanSite(store, state, opened.folder, opened.project_path)
+        settled = settle_pending(site)
+        if isinstance(settled, Finding):
+            return settled
         head_ref = state.ref("head")
         reference = store.repo.references.get(head_ref)
         head = None if reference is None else store.repo[reference.target].peel(pygit2.Commit)
@@ -75,16 +82,26 @@ def take_draft(opened: Opened) -> Drafted | Finding:
         )
         if isinstance(captured, Finding):
             return captured
-        tree = _tree(store.repo, captured)
-        if head is not None and _unchanged(captured, tree, head):
-            return Drafted(None, head.id, captured.findings)
-        draft, written = _commit(store.repo, captured, tree)
-        ref = f"{draft_refs(opened.project_id, worktree_name(store))}{new_ulid()}"
-        create_ref(store, ref, draft, written=written)
-        if head is None:
-            create_ref(store, head_ref, draft)
-        else:
-            update_ref(store, head_ref, head.id, draft)
+        drafted = draft_captured(store, state, head, captured)
+    return Drafted(drafted.draft, drafted.head, (*settled, *drafted.findings))
+
+
+def draft_captured(
+    store: Store, state: WorktreeState, head: pygit2.Commit | None, captured: Captured
+) -> Drafted:
+    """Commit the capture ``captured`` as a draft after H, ``head``, and move ``<W>/head`` to it; a capture whose
+    tree is H's is no draft. The caller holds the project lock."""
+    head_ref = state.ref("head")
+    tree = _tree(store.repo, captured)
+    if head is not None and _unchanged(captured, tree, head):
+        return Drafted(None, head.id, captured.findings)
+    draft, written = _commit(store.repo, captured, tree)
+    ref = f"{draft_refs(state.project_id, worktree_name(store))}{new_ulid()}"
+    create_ref(store, ref, draft, written=written)
+    if head is None:
+        create_ref(store, head_ref, draft)
+    else:
+        update_ref(store, head_ref, head.id, draft)
     return Drafted(draft, draft, captured.findings)
 
 

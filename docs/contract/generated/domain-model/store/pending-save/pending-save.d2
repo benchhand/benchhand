@@ -1,0 +1,47 @@
+...@../../classes
+direction: right
+
+"aggregate__store_pending_save": {
+  class: aggregate
+  label: "pending-save"
+  "store_pending_save": {
+    class: document
+    label: "pending-save  «document»"
+    shape: sql_table
+    "format": "const benchhand.pending-save/1" { constraint: "req" }
+    "op_id": "Ulid" { constraint: "req" }
+    "project_path": "ProjectFolderPath or const ." { constraint: "req" }
+    "tag": "TagName" { constraint: "req" }
+    "tag_object": "ObjectId" { constraint: "req" }
+    "version_commit": "ObjectId" { constraint: "req" }
+    "head": "PinnedHead" { constraint: "req" }
+    "old_tip": "ObjectId or null" { constraint: "req" }
+    "disposition": "SaveDisposition or null" { constraint: "req" }
+    "index_installed": "boolean" { constraint: "req" }
+    "worktree_plan": "PlanPath[]" { constraint: "req" }
+  }
+  "store_pending_save__PinnedHead": {
+    class: owned
+    label: "PinnedHead  «type»"
+    shape: sql_table
+    "kind": "enum branch|detached" { constraint: "req" }
+    "branch": "string or null" { constraint: "req" }
+    "oid": "ObjectId or null" { constraint: "req" }
+  }
+  "store_pending_save__SaveDisposition": {
+    class: owned
+    label: "SaveDisposition  «type»"
+    shape: sql_table
+    "outcome": "enum integrated|skipped|checkout_not_updated" { constraint: "req" }
+    "reason": "SkipReason = detached|tag_only or null" { constraint: "req" }
+  }
+}
+"stub__store_intent__PlanPath": {
+  class: stub
+  label: "PlanPath\n(store/intent)"
+  link: "../intent/intent.svg"
+}
+
+"aggregate__store_pending_save"."store_pending_save"."head" -> "aggregate__store_pending_save"."store_pending_save__PinnedHead": "head [1]" { class: composition }
+"aggregate__store_pending_save"."store_pending_save"."disposition" -> "aggregate__store_pending_save"."store_pending_save__SaveDisposition": "disposition [0..1]" { class: composition }
+"aggregate__store_pending_save"."store_pending_save"."worktree_plan" -> "stub__store_intent__PlanPath": "worktree_plan [0..*]" { class: association }

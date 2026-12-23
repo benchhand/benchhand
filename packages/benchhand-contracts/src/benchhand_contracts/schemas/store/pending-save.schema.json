@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/pending-save.schema.json",
+  "title": "PendingSaveRecord",
+  "description": "Provisional: a running named save, save.json of the commit that <W>/pending-save names (design-v8.7 §5 Named save). op_id is the caller's id of the call, which the tag object carries and which keys its result. tag is the version tag's name, without refs/tags/, and tag_object the annotated tag object its create publishes. version_commit is the version commit C. head is what HEAD named at the pin, and old_tip the commit it resolved to then, H0, or null for an unborn branch. disposition is null until the save decides what step 8 does with the branch, the index and the worktree files; index_installed says whether §12 installed C's entries in the index. worktree_plan is the write plan for .gitignore and .benchhand/version/**. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "op_id",
+    "project_path",
+    "tag",
+    "tag_object",
+    "version_commit",
+    "head",
+    "old_tip",
+    "disposition",
+    "index_installed",
+    "worktree_plan"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.pending-save/1"
+    },
+    "op_id": {
+      "$ref": "intent.schema.json#/$defs/Ulid"
+    },
+    "project_path": {
+      "description": "The project folder's path relative to the worktree root, with / separators, and \".\" for the root itself",
+      "anyOf": [
+        {
+          "$ref": "intent.schema.json#/$defs/ProjectFolderPath"
+        },
+        {
+          "const": "."
+        }
+      ]
+    },
+    "tag": {
+      "$ref": "#/$defs/TagName"
+    },
+    "tag_object": {
+      "$ref": "intent.schema.json#/$defs/ObjectId"
+    },
+    "version_commit": {
+      "$ref": "intent.schema.json#/$defs/ObjectId"
+    },
+    "head": {
+      "$ref": "#/$defs/PinnedHead"
+    },
+    "old_tip": {
+      "anyOf": [
+        {
+          "$ref": "intent.schema.json#/$defs/ObjectId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "disposition": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SaveDisposition"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "index_installed": {
+      "type": "boolean"
+    },
+    "worktree_plan": {
+      "type": "array",
+      "items": {
+        "$ref": "intent.schema.json#/$defs/PlanPath"
+      }
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.pending-save/1",
+      "op_id": "01JH0000000000000000000001",
+      "project_path": "hw/lamp",
+      "tag": "v0.1.0",
+      "tag_object": "1111111111111111111111111111111111111111",
+      "version_commit": "2222222222222222222222222222222222222222",
+      "head": {
+        "kind": "branch",
+        "branch": "refs/heads/main",
+        "oid": "3333333333333333333333333333333333333333"
+      },
+      "old_tip": "3333333333333333333333333333333333333333",
+      "disposition": null,
+      "index_installed": false,
+      "worktree_plan": [
+        {
+          "path": ".gitignore",
+          "expect": "absent",
+          "target": "4444444444444444444444444444444444444444",
+          "expect_mode": null,
+          "target_mode": 420
+        }
+      ]
+    },
+    {
+      "format": "benchhand.pending-save/1",
+      "op_id": "01JH0000000000000000000001",
+      "project_path": ".",
+      "tag": "v0.2.0",
+      "tag_object": "1111111111111111111111111111111111111111",
+      "version_commit": "2222222222222222222222222222222222222222",
+      "head": {
+        "kind": "detached",
+        "branch": null,
+        "oid": "3333333333333333333333333333333333333333"
+      },
+      "old_tip": "3333333333333333333333333333333333333333",
+      "disposition": {
+        "outcome": "skipped",
+        "reason": "detached"
+      },
+      "index_installed": false,
+      "worktree_plan": []
+    }
+  ],
+  "$defs": {
+    "TagName": {
+      "description": "A version tag's name without refs/tags/: the tag prefix and the semver, with no / and no control character",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[^/\\u0000-\\u001f\\u007f]+$"
+    },
+    "PinnedHead": {
+      "description": "What HEAD named at the pin: a branch, by its full ref name, or detached, with branch null. oid is the commit it resolved to, or null for an unborn branch",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "branch",
+        "oid"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "branch",
+            "detached"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "oid": {
+          "anyOf": [
+            {
+              "$ref": "intent.schema.json#/$defs/ObjectId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "SaveDisposition": {
+      "description": "What step 8 of a named save decided for the branch, the index and the worktree files. outcome integrated moved them to C; skipped left them, with the reason; checkout_not_updated saved the version and left the checkout, with the reason (design-v8.7 §12)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "reason"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "integrated",
+            "skipped",
+            "checkout_not_updated"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SkipReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "SkipReason": {
+      "description": "Why step 8 left the checkout: detached, HEAD named no branch, so the save is tag only; tag_only, this benchhand saves tag only and moves no branch yet (M2.9 builds the branch update)",
+      "enum": [
+        "detached",
+        "tag_only"
+      ]
+    }
+  }
+}

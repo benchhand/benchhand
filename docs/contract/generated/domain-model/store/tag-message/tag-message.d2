@@ -1,0 +1,25 @@
+...@../../classes
+direction: right
+
+"aggregate__store_tag_message": {
+  class: aggregate
+  label: "tag-message"
+  "store_tag_message": {
+    class: document
+    label: "tag-message  «document»"
+    shape: sql_table
+    "op_id": "Ulid" { constraint: "req" }
+    "author": "ManifestAuthor = user|agent" { constraint: "req" }
+    "bump": "TagBump or null" { constraint: "req" }
+    "project_id": "string" { constraint: "req" }
+  }
+  "store_tag_message__TagBump": {
+    class: owned
+    label: "TagBump  «type»"
+    shape: sql_table
+    "suggested": "ManifestBumpLevel = major|minor|patch" { constraint: "req" }
+    "chosen": "ManifestBumpLevel = major|minor|patch" { constraint: "req" }
+  }
+}
+
+"aggregate__store_tag_message"."store_tag_message"."bump" -> "aggregate__store_tag_message"."store_tag_message__TagBump": "bump [0..1]" { class: composition }

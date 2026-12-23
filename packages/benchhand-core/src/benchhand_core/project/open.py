@@ -7,8 +7,10 @@
 :func:`open_project` runs Open's first two steps and, of step 3, the report of ``<W>/intent``: an interrupted write
 plan is ``write.interrupted``, a warning of the open, and an intent whose format this benchhand doesn't read refuses
 the open with ``store.format_unknown``, before anything is written (bead bhn-gp6tx.2) [C-40]; then each one-path write
-that a kill left is recovered (bead bhn-gp6tx.3). The rest of step 3 lands with the beads that write what it
-recovers (M2.8, M2.10). Each step below runs under the folder lock
+that a kill left is recovered (bead bhn-gp6tx.3), and then a named save that a kill interrupted is settled and each
+stray benchhand token in this worktree's git locks unlinked (bead bhn-gp6tx.9). A pending-save record whose format
+this benchhand doesn't read refuses the open the same way, before anything is written. The rest of step 3 lands with
+the beads that write what it recovers (M2.10, M5). Each step below runs under the folder lock
 (:func:`~benchhand_core.storage.lock.hold_folder_lock`), a ``flock`` on the folder itself that writes nothing, so two
 opens of one folder that start before it has an id or a repository settle on one id.
 
@@ -67,6 +69,7 @@ from benchhand_core.project.onepath import (
     sha256_of,
     write_one_path,
 )
+from benchhand_core.project.pending_save import read_pending, settle_pending
 from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.read import read_text
@@ -475,12 +478,17 @@ def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()
             return _moved(store, recorded, examined.folder)
         site = PlanSite(store, WorktreeState(project_id, worktree_id), examined.folder, examined.project_path)
         pending = interrupted(site)
-        if pending is not None and pending.severity == Severity.error:
-            return Refused(pending)
+        unreadable = _unreadable(site, pending)
+        if unreadable is not None:
+            return unreadable
         locked = _locked_settings(examined)
         if isinstance(locked, Refused):
             return locked
         current, recovered = locked
+        settled = settle_pending(site)
+        if isinstance(settled, Finding):
+            return Refused(settled)
+        recovered = (*recovered, *settled)
         edited = _write_settings(current, project_id if examined.project_id is None else None, created_repo)
         if isinstance(edited, Finding):
             return Refused(edited)
@@ -496,6 +504,15 @@ def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()
         initialised=examined.project_id is None,
         findings=(*findings, *(() if pending is None else (pending,)), *recovered, *edited),
     )
+
+
+def _unreadable(site: PlanSite, pending: Finding | None) -> Refused | None:
+    """A record of this worktree's state that this benchhand can't act on, read before anything is written: an
+    intent or a pending save whose format it doesn't read, or that breaks its shape [C-40]."""
+    if pending is not None and pending.severity == Severity.error:
+        return Refused(pending)
+    record = read_pending(site)
+    return Refused(record) if isinstance(record, Finding) else None
 
 
 def _locked_settings(examined: _Examined) -> tuple[_Examined, tuple[Finding, ...]] | Refused:

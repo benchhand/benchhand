@@ -252,17 +252,23 @@ class _Source:
 
 
 def capture(
-    repo: pygit2.Repository, folder: Path, project_path: str, head: pygit2.Tree | None
+    repo: pygit2.Repository,
+    folder: Path,
+    project_path: str,
+    head: pygit2.Tree | None,
+    *,
+    also: tuple[str, ...] = (),
 ) -> Captured | Finding:
     """Capture the source of the project in ``folder``, which lies at ``project_path`` in the worktree of ``repo``,
-    against H's tree ``head`` (None when ``<W>/head`` is absent). Source that changes on every attempt gives
-    ``save.files_changing`` naming a path that moved; a folder of a source path that is a link
-    ``record.path_refused``; a file past its cap ``record.too_large``; and a folder or file the operating system
-    won't search or read ``record.unreadable``. The caller holds the project lock."""
+        against H's tree ``head`` (None when ``<W>/head`` is absent). Source that changes on every attempt gives
+        ``save.files_changing`` naming a path that moved; a folder of a source path that is a link
+        ``record.path_refused``; a file past its cap ``record.too_large``; and a folder or file the operating system
+        won't search or read ``record.unreadable``. ``also`` names more project-relative paths to capture as named paths,
+    such as the ``.gitignore`` a named save adds. The caller holds the project lock."""
     prefix = "" if project_path == "." else f"{project_path}/"
     try:
         with project_root(folder) as root:
-            run = _Capture(repo, root, prefix, head)
+            run = _Capture(repo, root, prefix, head, also)
             moved = ""
             for _ in range(1 + RESTAGES):
                 try:
@@ -281,8 +287,11 @@ def capture(
 class _Capture:
     """One capture's attempts, each a whole snapshot: an attempt that sees anything move raises :class:`Moved`."""
 
-    def __init__(self, repo: pygit2.Repository, root: int, prefix: str, head: pygit2.Tree | None) -> None:
+    def __init__(
+        self, repo: pygit2.Repository, root: int, prefix: str, head: pygit2.Tree | None, also: tuple[str, ...]
+    ) -> None:
         self.repo = repo
+        self.also = SourceRules(inputs=also)
         self.root = root
         self.prefix = prefix
         self.head_paths = _in_head(head, prefix)
@@ -298,7 +307,7 @@ class _Capture:
         config = _read_source(self.root, CONFIG_FILE) if CONFIG_FILE in entries(self.root) else None
         staged = {CONFIG_FILE: self._staged(CONFIG_FILE, config)} if config is not None else {}
         own = source_rules(config.data if config is not None and config.kind == "file" else None)
-        rules = (own, self.head_rules)
+        rules = (own, self.head_rules, self.also)
         source, listing = self._source(rules)
         to_read, absent = self._historical(source, listing, rules)
         if (
