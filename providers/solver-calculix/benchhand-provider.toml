@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The solver-calculix provider (design-v8.7 §6 Static analysis; M3.14). gmsh and ccx aren't part of its environment:
+# `benchhand setup` downloads them, pinned and checked, with the user's consent, or the provider finds them on PATH.
+name = "solver-calculix"
+version = "0.1.0"
+summary = "Linear static FEA with gmsh and CalculiX, run as separate processes."
+kinds = ["solver", "cli"]
+command = ["python", "-m", "benchhand_solver_calculix"]
+
+[protocol]
+min = 1
+max = 1
+
+[[hooks]]
+kind = "solver"
+id = "solve"
+
+[[hooks]]
+kind = "cli"
+id = "run"
+
+[environment]
+kind = "uv"
+requires-python = ">=3.12"
+dependencies = ["benchhand-solver-calculix"]
+
+[environment.lock]
+path = "locks/requirements.txt"
+sha256 = "50ff56800320f8b64f6792d4f0c796ddddf40c00a7583e2ebada957e3a4bd507"
+
+[needs]
+freecad = false
+chromium = false
+network = false
+
+[[cli]]
+name = "probe"
+summary = "Check that gmsh and ccx are there in a version this provider accepts, and report both."
+access = "read"

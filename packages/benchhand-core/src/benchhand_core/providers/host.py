@@ -651,8 +651,8 @@ def _uv_environment(
     lock = _lock_text(provider, preparation.inputs)
     if isinstance(lock, ProviderFailure):
         return lock
-    request = _uv_request(provider, lock)
     try:
+        request = _uv_request(provider, _workspace_locked(builder, lock, preparation))
         return builder.build(request, cancel=preparation.closing)
     except EnvironmentBuildFailure as failure:
         return failure
@@ -662,6 +662,22 @@ def _uv_environment(
             f"the environment of the manifest {provider.name} can't be built, so it isn't started: "
             f"{error.strerror or error}",
         )
+
+
+def _workspace_locked(builder: EnvironmentBuilder, lock: str | None, preparation: _Preparation) -> str | None:
+    """``lock`` with each of its unpublished pins of benchhand's own distributions replaced by a wheel built from
+    the source checkout's workspace member (``freecad/workspace.py``), as for a ``freecad`` provider; a lock with
+    none, and an installed release's lock, go to the builder as they are."""
+    if lock is None:
+        return None
+    from benchhand_core.freecad.workspace import (  # noqa: PLC0415 - it imports this package
+        source_checkout,
+        uv_lock_with_workspace_wheels,
+    )
+
+    return uv_lock_with_workspace_wheels(
+        builder, lock, cancel=preparation.closing, checkout=source_checkout()
+    )
 
 
 def _uv_request(provider: DiscoveredProvider, lock: str | None) -> BuildRequest:
