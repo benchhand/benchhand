@@ -15,6 +15,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `env/setup.schema.json` 0.4.0 removes `SetupInput.download_solver`, which 0.3.0 added (bead `bhn-u9dh5`). `benchhand setup` no longer downloads gmsh or CalculiX on their own: upstream's Linux programs need system libraries that a stock host lacks, so both come from the pinned FreeCAD install (FreeCAD 1.1.4 ships gmsh 4.15.0 and CalculiX 2.23) or from `PATH`, and the one solver step is manual. Nothing is left for the flag to agree to. The object takes no extra properties, so the schema now refuses an instance that carries `download_solver`, which is a breaking change in a provisional 0.x contract and so a minor bump. Migration note: a caller that sent `download_solver` stops sending it; FEA needs FreeCAD installed (about 1 GB) or gmsh and ccx on `PATH`.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `env/setup.schema.json` 0.3.0 adds the optional `SetupInput.download_solver`, false by default, the user's agreement to the gmsh and CalculiX downloads (design-v8.7 §6 Install, OA-19). It works as `download_freecad` does: without `consent` the body refuses it with `setup.consent_missing`, and when it is false the solver steps are skipped and the plan warns `setup.solver_declined`. The schema accepts every instance it accepted before. Migration note: none.
@@ -65,10 +71,10 @@ const envSetupTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of env.setup, which benchhand setup runs (spec 009, FR-032 to FR-039, FR-067). Without apply the call returns the plan and changes nothing. An apply carries back the plan_sha256 of the plan the user reviewed; the body recomputes the plan and refuses a different digest with setup.plan_changed and the new plan, running no step. apply without consent, and download_freecad or download_solver without consent, are refused by the body with setup.consent_missing, not by this contract */
+/** Provisional: the arguments of env.setup, which benchhand setup runs (spec 009, FR-032 to FR-039, FR-067). Without apply the call returns the plan and changes nothing. An apply carries back the plan_sha256 of the plan the user reviewed; the body recomputes the plan and refuses a different digest with setup.plan_changed and the new plan, running no step. apply without consent, and download_freecad without consent, are refused by the body with setup.consent_missing, not by this contract */
 @summary("benchhand setup arguments, provisional")
 @id("https://benchhand.dev/contracts/env/setup.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-tool", envSetupTool)
 @extension("x-tool-payload", SetupResult)
@@ -86,9 +92,6 @@ model SetupInput {
 
   /** The user agreed to the FreeCAD download, which needs consent too (FR-033, FR-035) */
   download_freecad?: boolean = false;
-
-  /** The user agreed to the downloads of gmsh and CalculiX, which need consent too (design-v8.7 §6 Install, OA-19). Declined, a project with load cases keeps its solver steps planned and skipped, and the plan warns setup.solver_declined */
-  download_solver?: boolean = false;
 
   /** The digest of the plan the user reviewed, SetupResult.plan_sha256 of the planning call. Required with apply (FR-067) */
   plan_sha256?: Provider.Protocol.Sha256;

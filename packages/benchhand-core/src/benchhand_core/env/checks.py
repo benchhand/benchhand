@@ -401,8 +401,12 @@ _FEA_OFF = "The project's profile doesn't enable FEA."
 _FEA_NO_PROFILE = "The project's product.yaml has no profile, so no profile enables FEA."
 _FEA_NO_PROJECT = "No project is open, so no profile enables FEA."
 _FEA_V8 = "The project's files have no FEA setting yet, so no profile enables FEA."
-_SOLVER_MISSING = "The solver provider isn't installed."
-_SOLVER_FIX = "Upgrade benchhand to a version with the solver provider."
+_SOLVER_MISSING = (
+    "No check has asked gmsh and CalculiX to mesh or solve yet. FEA needs both: gmsh 4.15.0 or 5.0.0 and ccx 2.23 "
+    "or 2.24 on PATH, or the ones a managed FreeCAD 1.1.4 install (about 1 GB) carries. Those bundled tools have run "
+    "on Linux aarch64 only, and not yet on Linux x86-64 or macOS arm64."
+)
+_SOLVER_FIX = "Put gmsh 4.15.0 or 5.0.0 and ccx 2.23 or 2.24 on PATH."
 _RECORD_MESSAGES = {
     "record.missing": "The project has no product.yaml.",
     "record.unreadable": "product.yaml can't be read as YAML.",

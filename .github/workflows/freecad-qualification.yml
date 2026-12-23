@@ -17,6 +17,9 @@ name: freecad-qualification
 # - runs `cad-app/document-export` and its read-back through the shipped host hand-off
 #   (providers/freecad/tests/test_document_export_freecad.py): spec 010's host builds the shipped lock, with this
 #   checkout's workspace wheels, and hands the environment to the shipped manifest's command;
+# - runs the gmsh and CalculiX that the bundle ships beside `freecadcmd` (providers/freecad/tests/test_solver_tools_freecad.py
+#   and the last case of tests/test_solver_calculix_host.py): each starts with nothing but PATH, reports the version the
+#   solver provider accepts, and the provider finds both in the managed install through the real host (bead bhn-u9dh5);
 # - writes its evidence record (tools/ci/freecad_evidence.py) and uploads it as the artifact
 #   `freecad-evidence-<platform>`: the result, and the key of FR-049, the archive's sha256, the runtime digest, the
 #   lock's sha256 and the suite revision. The leg fails unless every step succeeded and no test failed or skipped.
@@ -80,6 +83,8 @@ jobs:
           uv run pytest -m wheel -p no:cacheprovider -rs --timeout=0 --junitxml=freecad-tests.xml
           providers/freecad/tests/test_base_cases_freecad.py
           providers/freecad/tests/test_document_export_freecad.py
+          providers/freecad/tests/test_solver_tools_freecad.py
+          tests/test_solver_calculix_host.py
       - name: The evidence record
         if: always()
         run: >-
