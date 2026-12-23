@@ -108,6 +108,36 @@ def world(tmp_path: Path, *, subfolder: str | None = None, lamp: bool = False) -
     return World(root, folder, library)
 
 
+def branched(tmp_path: Path, *, lamp: bool = False, subfolder: str | None = None) -> World:
+    """:func:`world` with ``[git] branch = "always"`` committed, so a save moves the branch (design-v8.7 §12)."""
+    found = world(tmp_path, lamp=lamp, subfolder=subfolder)
+    config = found.folder / "benchhand.toml"
+    config.write_text(config.read_text() + '\n[git]\nbranch = "always"\n')
+    found.git("commit", "-qam", "branch always")
+    return found
+
+
+def index_entries(root: Path, git_dir: Path | None = None) -> dict[str, tuple[str, int]]:
+    """Every stage-0 entry of the worktree ``root``'s index (``git_dir``'s for a linked worktree): blob id and
+    mode by path."""
+    index = pygit2.Index(str((git_dir or root / ".git") / "index"))
+    return {str(entry.path): (str(entry.id), entry.mode) for entry in index}
+
+
+def changed_entries(root: Path, old: str, new: str) -> dict[str, tuple[str, int] | None]:
+    """Each path whose entry differs between the commits ``old`` and ``new``, with its entry in ``new`` or None."""
+    repo = pygit2.Repository(str(root))
+    diff = (
+        repo.revparse_single(old).peel(pygit2.Tree).diff_to_tree(repo.revparse_single(new).peel(pygit2.Tree))
+    )
+    found: dict[str, tuple[str, int] | None] = {}
+    for delta in diff.deltas:
+        found.setdefault(delta.old_file.path, None)
+        if delta.status != pygit2.enums.DeltaStatus.DELETED:
+            found[delta.new_file.path] = (str(delta.new_file.id), int(delta.new_file.mode))
+    return found
+
+
 def two_projects(tmp_path: Path, prefix: str) -> tuple[World, World]:
     """Two projects in one repository: A at ``hw/a``, saved from the main worktree under the default prefix, and B
     at ``hw/b`` with ``[git] tag_prefix = prefix``, saved from a linked worktree, so neither save waits on the

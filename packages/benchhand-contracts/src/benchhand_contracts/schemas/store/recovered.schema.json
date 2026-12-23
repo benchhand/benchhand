@@ -4,7 +4,7 @@
   "title": "benchhand recovered slots, provisional",
   "description": "Provisional: the slots under the project's .benchhand/recovered/, the payload of recovered.list and recovered.clear. slots holds one report per slot, in plan and attempt order: for recovered.list every slot, for recovered.clear each slot it deleted. total_bytes is the sum of their sizes. goals_kept holds each goal name a link install kept beside the slots, in plan order, listed or deleted the same way; their sizes are not in total_bytes, since such a name is often the installed file's second one",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.1.1",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -109,7 +109,7 @@
       ]
     },
     "SlotReport": {
-      "description": "One slot. plan_id and attempt name it, as .benchhand/recovered/<plan_id>/<attempt>/, and slot is its file, relative to the project folder. path, plan_kind, direction, start and start_held_by come from its slot record, a one-path write's or a write plan's, at is when that record was written. size is the slot file's size and equals_start whether its bytes are start, both null when the slot holds no file, because its rename never happened. only_copy is true when its bytes differ from start or no commit holds start: equal bytes alone don't prove that a draft or version holds them",
+      "description": "One slot. plan_id and attempt name it, as .benchhand/recovered/<plan_id>/<attempt>/, and slot is its file, relative to the project folder. path, plan_kind, direction, start and start_held_by come from its slot record, a one-path write's or a write plan's, at is when that record was written. size is the slot file's size and equals_start whether its bytes are start, both null when the slot holds no file, because its rename never happened. only_copy is true when its bytes differ from start or no commit holds start: equal bytes alone don't prove that a draft or version holds them; and when the slot holds a folder or anything else that isn't a file, which nothing benchhand hashed holds",
       "type": "object",
       "additionalProperties": false,
       "required": [

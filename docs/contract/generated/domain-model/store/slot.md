@@ -20,7 +20,7 @@ Diagram 1 has no relationships.
 |---|---|---|---|
 | `format` | `const benchhand.slot/1` | yes |  |
 | `path` | `ProjectFilePath` | yes |  |
-| `plan_kind` | `SlotPlanKind = single\|restore\|decision.rename\|flow.loop_back` | yes |  |
+| `plan_kind` | `SlotPlanKind = single\|restore\|decision.rename\|flow.loop_back\|save` | yes |  |
 | `direction` | `enum resume\|abort` | yes |  |
 | `start` | `FileSha256` | yes |  |
 | `start_mode` | `integer` | yes |  |
@@ -33,4 +33,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `SlotPlanKind` | `single`, `restore`, `decision.rename`, `flow.loop_back` | The write whose plan displaced the file: a one-path write, or a multi-file plan's restore, decision retitle or flow loop back |
+| `SlotPlanKind` | `single`, `restore`, `decision.rename`, `flow.loop_back`, `save` | The write whose plan displaced the file: a one-path write, a multi-file plan's restore, decision retitle or flow loop back, or a named save's worktree plan |

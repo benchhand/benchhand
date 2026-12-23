@@ -16,7 +16,8 @@ ctypes on folder handles (design-v8.7 §5, One-path writes; beads bhn-gp6tx.2, b
 target first, so nothing an editor or a checkout makes there in between is replaced. Where neither call works,
 `write_new` publishes by a hard link instead, and never unlinks the temporary file's name once the link is made: a
 file published by a link and then unlinked from its other name loses the bytes an editor saved in place before a
-rename-save over it. The second name stays, as the caller's kept name or beside the file.
+rename-save over it. The second name stays, as the caller's kept name or beside the file. `write_new_at` does the same
+through an open folder's descriptor, for a caller that checked the folders above it and holds the last one open.
 
 On macOS a sync is `F_FULLFSYNC`, since `fsync` there doesn't flush the drive's cache; where the file system
 refuses it, plain `fsync` is used.
@@ -235,6 +236,82 @@ def write_new(
         raise
     kept = None if published else _link_keeping(temporary, path, keep)
     _sync_published(path.parent)
+    return kept
+
+
+def write_new_at(
+    folder_fd: int,
+    path: Path,
+    data: bytes,
+    *,
+    mode: int | None = None,
+    keep: Callable[[], Path] | None = None,
+) -> Path | None:
+    """`write_new` of `path` through the open folder `folder_fd`, which holds it: the temporary file, its move to
+    the name and the folder's sync all go through the descriptor, so a folder of the path swapped for a link after
+    the caller opened it sends nothing elsewhere. Where there is no no-replace rename, the second name is `keep`'s,
+    or `.<name>.<hex>.kept` in the same folder, returned beside `path`."""
+    folder, name = path.parent, path.name
+    temporary = f".{name}.{secrets.token_hex(8)}.tmp"
+    _synced_temporary_at(folder_fd, temporary, data, mode)
+    try:
+        published = rename_new_at(folder_fd, temporary, folder_fd, name)
+    except BaseException:
+        _unlink_at(folder_fd, temporary)  # never published: benchhand's own name, and the file's only one
+        raise
+    kept = None if published else _link_keeping_at(folder_fd, folder, temporary, name, keep)
+    try:
+        _sync(folder_fd)
+    except OSError as error:
+        raise PublishedSyncError(error.errno, error.strerror) from error
+    return kept
+
+
+def _synced_temporary_at(folder_fd: int, temporary: str, data: bytes, mode: int | None) -> None:
+    fd = os.open(temporary, _TEMPORARY, _NEW_FILE_MODE, dir_fd=folder_fd)
+    try:
+        if mode is not None:
+            os.fchmod(fd, mode)
+        _write_all(fd, data)
+        _sync(fd)
+    except BaseException:
+        os.close(fd)
+        _unlink_at(folder_fd, temporary)
+        raise
+    os.close(fd)
+
+
+def _unlink_at(folder_fd: int | None, name: str) -> None:
+    """Unlink ``name`` in the open folder ``folder_fd``, or by its own path when that is None; gone is fine."""
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(name, dir_fd=folder_fd)
+
+
+def _link_keeping_at(
+    folder_fd: int, folder: Path, temporary: str, name: str, keep: Callable[[], Path] | None
+) -> Path:
+    """`_link_keeping` through the folder's descriptor: the kept name first, then the link of `name` to it. The
+    kept name is relative to the descriptor when it is beside the file, and `keep`'s own path otherwise."""
+    beside = temporary.removesuffix(".tmp") + _KEPT_SUFFIX
+    kept = folder / beside if keep is None else keep()
+    kept_fd, kept_name = (folder_fd, beside) if keep is None else (None, str(kept))
+    try:
+        os.link(temporary, kept_name, src_dir_fd=folder_fd, dst_dir_fd=kept_fd, follow_symlinks=False)
+    finally:
+        _unlink_at(folder_fd, temporary)  # never published: the kept name, when made, is the file's other one
+    try:
+        if kept_fd is None:
+            sync_folder(kept.parent)
+        else:
+            _sync(kept_fd)
+    except BaseException:
+        _unlink_at(kept_fd, kept_name)  # never published, so the kept name is its only one
+        raise
+    try:
+        os.link(kept_name, name, src_dir_fd=kept_fd, dst_dir_fd=folder_fd, follow_symlinks=False)
+    except OSError:
+        _unlink_at(kept_fd, kept_name)  # the link was refused, so the file was never published
+        raise
     return kept
 
 
