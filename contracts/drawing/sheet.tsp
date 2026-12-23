@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `drawing/sheet.schema.json` 0.2.0 adds detail views (design-v8.7 §10 Part sheets, Detail views; M4.14, bead `bhn-hdcaj.14`). `DrawingSheet` gains the optional `details`, one `SheetDetail` for each detail view: the view's id, its parent view, the feature it enlarges, its letter and its scale. A detail view is one of `views` with `beside` `detail`, whose `svg` is clipped to the detail's circle, and the parent view holds the circle as an item with role `detail`, with the letter as a text of the same role. `SheetRole` gains `detail`, and `label` now also names a detail view's label, such as `B (5:1)`. The change is minor, because `details` is optional and a `0.1.0` sheet holds no detail view. Migration note: none.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `drawing/sheet.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §10 Part sheets; ADR-0029 decision 3; M4.11, bead `bhn-hdcaj.11`). Its root, `DrawingSheet`, is a part sheet's painted list, `sheet.json`: `format` `benchhand.sheet/1`, the `pn`, the `page` (an ISO A size in landscape), the `scale`, the `projection`, the `font`, the title block `fields`, 1 to 16 `views` (each with its directions, its origin, the sheet box of its image and the `svg` of its edges, at most 4 MiB) and at most 20,000 `items`, each a line, polygon, circle, rectangle or text in sheet millimetres with its `role` and `owner`. `SheetFinding` is a finding that refused a sheet. Migration note: none, because the contract is new.
@@ -29,14 +35,14 @@ namespace Drawing.Sheet;
 /** Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets) */
 @summary("DrawingSheet")
 @id("https://benchhand.dev/contracts/drawing/sheet.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model DrawingSheet {
   format: "benchhand.sheet/1";
   pn: SheetPartNumber;
   page: SheetPage;
 
-  /** The scale every view is drawn at, as n:d */
+  /** The scale every view but a detail view is drawn at, as n:d */
   scale: SheetScale;
 
   `projection`: "first_angle" | "third_angle";
@@ -53,6 +59,10 @@ model DrawingSheet {
   @minItems(1)
   @maxItems(16)
   views: SheetView[];
+
+  /** One entry for each detail view in views, in view order; omitted when the sheet has none */
+  @maxItems(15)
+  details?: SheetDetail[];
 
   /** What is painted over the views: annotations first, then the border and the title block */
   @maxItems(20000)
@@ -110,7 +120,7 @@ union SheetFieldKey {
 /** One orthographic view: its id, where it sits beside the principal view, the model directions it looks along and up, the sheet position of the model origin, and the SVG of its visible and hidden edges with the sheet box that image fills */
 model SheetView {
   id: SheetSlug;
-  beside: "principal" | "above" | "below" | "left" | "right";
+  beside: "principal" | "above" | "below" | "left" | "right" | "detail";
 
   /** From the part toward the viewer, a unit vector in the coordinates of the part's STEP */
   direction: SheetVec3;
@@ -126,6 +136,27 @@ model SheetView {
   @maxLength(4194304)
   svg: string;
 }
+
+/** A detail view of the part sheet (design-v8.7 §10 Part sheets, Detail views): the region round `feature` in its `parent` view, drawn again at `scale` and clipped to the circle that the parent view paints with `letter`. The view's label reads `letter (scale)`, such as B (5:1) */
+model SheetDetail {
+  /** The id of the detail view in `views` */
+  view: SheetSlug;
+
+  /** The id of the view that holds the detail's circle */
+  parent: SheetSlug;
+
+  /** The feature id of the part that the circle holds */
+  feature: SheetSlug;
+
+  /** The capital letter that names the detail, never I, O or Q */
+  letter: SheetLetter;
+
+  /** The scale the detail view is drawn at, as n:d */
+  scale: SheetScale;
+}
+
+@pattern("^[A-HJ-NP-PR-Z]$")
+scalar SheetLetter extends string;
 
 /** An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters */
 @minLength(1)
@@ -160,7 +191,7 @@ union SheetItem {
   SheetText,
 }
 
-/** What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block */
+/** What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label */
 union SheetRole {
   "dimension",
   "extension",
@@ -172,6 +203,7 @@ union SheetRole {
   "value",
   "basic",
   "datum",
+  "detail",
   "texture",
   "note",
   "furniture",

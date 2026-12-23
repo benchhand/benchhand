@@ -14,6 +14,7 @@ from typing import Any
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 
 from benchhand_kernel.drawing.annotations import Annotations
+from benchhand_kernel.drawing.detail import DetailView
 from benchhand_kernel.drawing.geometry import Box, Point
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import (
@@ -122,7 +123,18 @@ def _view(view: View) -> dict[str, Any]:
 
 def painted_list(sheet: Sheet) -> dict[str, Any]:
     """The sheet as ``DrawingSheet``: lengths rounded to 0.1 µm, annotations before furniture."""
-    return {
+    details = [
+        {
+            "view": v.plan.id,
+            "parent": v.parent,
+            "feature": v.feature,
+            "letter": v.letter,
+            "scale": v.scale_text,
+        }
+        for v in sheet.views.values()
+        if isinstance(v, DetailView)
+    ]
+    painted = {
         "format": "benchhand.sheet/1",
         "pn": sheet.pn,
         "page": {"size": sheet.size, "width_mm": sheet.width, "height_mm": sheet.height},
@@ -133,3 +145,4 @@ def painted_list(sheet: Sheet) -> dict[str, Any]:
         "views": [_view(view) for view in sheet.views.values()],
         "items": [item(p) for p in sheet.annotations + sheet.furniture],
     }
+    return painted | ({"details": details} if details else {})
