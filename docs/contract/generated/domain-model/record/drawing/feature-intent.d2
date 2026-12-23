@@ -44,6 +44,16 @@ direction: right
     "internal": "edge_limits"
   }
 }
+"stub__project_drawing__ProjectPartDrawing__edges": {
+  class: stub
+  label: "ProjectPartDrawing.edges\n(project/drawing)"
+  link: "../../project/drawing/projectpartdrawing.svg"
+}
+"stub__project_drawing__ProjectPartDrawing__surface_texture": {
+  class: stub
+  label: "ProjectPartDrawing.surface_texture\n(project/drawing)"
+  link: "../../project/drawing/projectpartdrawing.svg"
+}
 "stub__record_drawing__part_drawing__edges": {
   class: stub
   label: "part_drawing.edges"
@@ -55,6 +65,8 @@ direction: right
   link: "./part-drawing.svg"
 }
 
+"aggregate__record_drawing__feature_intent"."record_drawing__texture_requirement" -> "stub__project_drawing__ProjectPartDrawing__surface_texture": { class: inheritance }
+"stub__project_drawing__ProjectPartDrawing__edges" -> "aggregate__record_drawing__feature_intent"."record_drawing__edges": { class: inheritance }
 "stub__record_drawing__part_drawing__edges" -> "aggregate__record_drawing__feature_intent"."record_drawing__edges": { class: inheritance }
 "aggregate__record_drawing__feature_intent"."record_drawing__texture_requirement" -> "stub__record_drawing__part_drawing__surface_texture": { class: inheritance }
 "aggregate__record_drawing__feature_intent"."record_drawing__feature_intent"."thread" -> "aggregate__record_drawing__feature_intent"."record_drawing__thread": "thread [0..1]" { class: composition }

@@ -41,6 +41,7 @@
 import "./cel/main.tsp";
 import "./common/main.tsp";
 import "./config/main.tsp";
+import "./drawing/main.tsp";
 import "./env/main.tsp";
 import "./envelope/main.tsp";
 import "./flow/main.tsp";

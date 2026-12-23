@@ -12,6 +12,7 @@ from ..jobs import job_schema
 from ..tool import audit_schema
 from ..envelope import envelope_schema
 from ..kernel import settings_schema as settings_schema_1
+from ..project import drawing_schema
 
 
 class SourceSettings(ContractModel):
@@ -370,4 +371,8 @@ class BenchhandConfig(ContractModel):
     git: GitSettings | None = None
     """
     The git table: whether a named save moves the branch, and the prefix of version tags (design-v8.3 §§1, 4, 12)
+    """
+    drawing: drawing_schema.ProjectProductDrawing | None = None
+    """
+    The drawing table: the product's part-sheet defaults, its projection, standards, default sheet sizes and tolerance policies (design-v8.7 §10 Part sheets)
     """

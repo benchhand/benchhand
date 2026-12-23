@@ -9,7 +9,6 @@ export declare const validatePartSourcing: ValidateFunction;
 export declare const validatePartSourcingStatus: ValidateFunction;
 export declare const validatePartFurnished: ValidateFunction;
 export declare const validatePartFurnishedRange: ValidateFunction;
-export declare const validatePartDrawing: ValidateFunction;
 export declare const validatePartFilePath: ValidateFunction;
 export declare const validatePartParameterName: ValidateFunction;
 export declare const validatePartInputName: ValidateFunction;

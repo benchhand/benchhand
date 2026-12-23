@@ -1,0 +1,111 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""What a ``[drawing]`` table asks for that the sheet doesn't draw yet (design-v8.7 §10 Part sheets; ADR-0029). A
+sheet is drawn only when it paints every requirement the table declares exactly, so each field the layer doesn't
+honour refuses the sheet with ``drawing.unsupported``, naming the field, before anything is resolved or drawn. None
+is ever dropped and drawn as a plain dimension.
+
+- a feature's intent in ``[drawing.features]``: only ``size = "general"``, which the title block's general
+  tolerance covers, and ``presentation = "auto"``. A fit (``size = "interface"``), a thread, a profile, a location
+  scheme, an axial location, a tolerance policy, a texture or edges of its own are M4.15's;
+- a view's selectors beyond ``normal_to``, and a view on another sheet than the first;
+- a dimension's ``instance`` other than the one centre an axis feature has, and a section or detail presentation;
+- a datum on anything but a plane, a note's reference, a multi-sheet drawing, and standards other than ISO ones.
+
+A view's own scale is checked against the sheet's in ``compose``, which knows the sheet's scale."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
+
+from benchhand_kernel.drawing.findings import UNSUPPORTED, DrawingRefused, Finding
+
+FEATURE_FIELDS = (
+    "location",
+    "profile",
+    "profile_tolerance_mm",
+    "axial_location_from",
+    "tolerance_policy",
+    "thread",
+    "surface_texture",
+    "edges",
+)
+VIEW_SELECTORS = (
+    "along_axis",
+    "parallel_to",
+    "perpendicular_to",
+    "opposite",
+    "through",
+    "normal_axis",
+    "toward",
+    "feature",
+)
+STANDARDS = {"dimensioning": "ISO", "tolerancing": "ISO"}
+
+
+def _value(item: object) -> str:
+    return str(getattr(item, "value", item))
+
+
+def _features(drawing: ProjectPartDrawing) -> Iterator[str]:
+    for name, intent in (drawing.features or {}).items():
+        if intent.size is not None and _value(intent.size) != "general":
+            yield f"feature {name}: size {_value(intent.size)}: the sheet draws no fit or interface size yet"
+        if intent.presentation is not None and _value(intent.presentation) != "auto":
+            yield f"feature {name}: presentation {_value(intent.presentation)}: the sheet draws auto only"
+        for field in FEATURE_FIELDS:
+            if getattr(intent, field) is not None:
+                yield f"feature {name}: {field}: the sheet draws no feature {field} yet"
+
+
+def _views(drawing: ProjectPartDrawing) -> Iterator[str]:
+    for view in drawing.views or ():
+        for field in VIEW_SELECTORS:
+            if getattr(view, field) is not None:
+                yield f"view {view.id}: {field}: the sheet draws views normal_to a plane only"
+        if view.sheet not in (None, 1):
+            yield f"view {view.id}: sheet {view.sheet}: the sheet draws one sheet"
+
+
+def _dimensions(drawing: ProjectPartDrawing) -> Iterator[str]:
+    for dimension in drawing.dimensions or ():
+        operation = _value(dimension.operation)
+        if dimension.instance is not None and (operation != "axis_distance" or dimension.instance != 1):
+            yield (
+                f"dimension {dimension.id}: instance {dimension.instance}: the sheet resolves one centre for an "
+                "axis feature, instance 1"
+            )
+        presentation = _value(dimension.presentation) if dimension.presentation is not None else "auto"
+        if presentation not in {"auto", "visible"}:
+            yield f"dimension {dimension.id}: presentation {presentation}: the sheet draws no {presentation} view"
+
+
+def _rest(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) -> Iterator[str]:
+    for label, datum in (drawing.datum_features or {}).items():
+        if _value(datum.role) != "plane":
+            yield f"datum {label}: role {_value(datum.role)}: the sheet draws plane datums only"
+    for index, note in enumerate(drawing.notes or ()):
+        if note.reference is not None:
+            yield f"note {index + 1}: reference: the sheet paints a note's text only"
+    if drawing.sheet is not None and drawing.sheet.multi_sheet:
+        yield "sheet multi_sheet: the sheet draws one sheet"
+    for key, prefix in STANDARDS.items():
+        stated = defaults.standards.get(key)
+        if stated is not None and not stated.startswith(prefix):
+            yield f"standards {key} {stated}: the sheet draws to ISO standards only"
+
+
+def refuse_unhonoured(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) -> None:
+    """``DrawingRefused`` with a ``drawing.unsupported`` finding for every field the sheet wouldn't honour."""
+    messages = [
+        *_features(drawing),
+        *_views(drawing),
+        *_dimensions(drawing),
+        *_rest(drawing, defaults),
+    ]
+    if messages:
+        raise DrawingRefused([Finding(UNSUPPORTED, message) for message in messages])

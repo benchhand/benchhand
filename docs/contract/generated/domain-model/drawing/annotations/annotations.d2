@@ -1,0 +1,70 @@
+...@../../classes
+direction: right
+
+"aggregate__drawing_annotations": {
+  class: aggregate
+  label: "annotations"
+  "drawing_annotations": {
+    class: document
+    label: "annotations  «document»"
+    shape: sql_table
+    "format": "const benchhand.annotations/1" { constraint: "req" }
+    "dimensions": "AnnotationDimension[0..1000]" { constraint: "req" }
+    "frames": "AnnotationFrame[0..1000]" { constraint: "req" }
+    "datums": "AnnotationDatum[0..26]" { constraint: "req" }
+    "texture": "AnnotationTexture"
+    "edges": "AnnotationEdges"
+    "notes": "AnnotationNote[0..100]" { constraint: "req" }
+  }
+  "drawing_annotations__AnnotationDimension": {
+    class: owned
+    label: "AnnotationDimension  «type»"
+    shape: sql_table
+    "id": "SheetSlug" { constraint: "req" }
+    "operation": "enum" { constraint: "req" }
+    "features": "SheetSlug[1..2]" { constraint: "req" }
+    "value_mm": "number" { constraint: "req" }
+    "basic": "boolean" { constraint: "req" }
+    "text": "string" { constraint: "req" }
+  }
+  "drawing_annotations__AnnotationFrame": {
+    class: owned
+    label: "AnnotationFrame  «type»"
+    shape: sql_table
+    "id": "SheetSlug" { constraint: "req" }
+    "characteristic": "enum position|flatness" { constraint: "req" }
+    "feature": "SheetSlug" { constraint: "req" }
+    "zone_mm": "number" { constraint: "req" }
+    "zone": "string" { constraint: "req" }
+    "datums": "AnnotationDatumLabel[0..3]" { constraint: "req" }
+  }
+  "drawing_annotations__AnnotationDatum": {
+    class: owned
+    label: "AnnotationDatum  «type»"
+    shape: sql_table
+    "label": "AnnotationDatumLabel" { constraint: "req" }
+    "feature": "SheetSlug" { constraint: "req" }
+  }
+  "drawing_annotations__AnnotationTexture": {
+    class: owned
+    label: "AnnotationTexture  «type»"
+    shape: sql_table
+    "parameter": "enum Ra|Rz" { constraint: "req" }
+    "limit_um": "number" { constraint: "req" }
+    "process": "enum any|removal_required|removal_prohibited" { constraint: "req" }
+  }
+  "drawing_annotations__AnnotationEdges": {
+    class: owned
+    label: "AnnotationEdges  «type»"
+    shape: sql_table
+    "external": "AnnotationEdgeLimits" { constraint: "req" }
+    "internal": "AnnotationEdgeLimits" { constraint: "req" }
+    "text": "string" { constraint: "req" }
+  }
+}
+
+"aggregate__drawing_annotations"."drawing_annotations"."dimensions" -> "aggregate__drawing_annotations"."drawing_annotations__AnnotationDimension": "dimensions [0..1000]" { class: composition }
+"aggregate__drawing_annotations"."drawing_annotations"."frames" -> "aggregate__drawing_annotations"."drawing_annotations__AnnotationFrame": "frames [0..1000]" { class: composition }
+"aggregate__drawing_annotations"."drawing_annotations"."datums" -> "aggregate__drawing_annotations"."drawing_annotations__AnnotationDatum": "datums [0..26]" { class: composition }
+"aggregate__drawing_annotations"."drawing_annotations"."texture" -> "aggregate__drawing_annotations"."drawing_annotations__AnnotationTexture": "texture [0..1]" { class: composition }
+"aggregate__drawing_annotations"."drawing_annotations"."edges" -> "aggregate__drawing_annotations"."drawing_annotations__AnnotationEdges": "edges [0..1]" { class: composition }

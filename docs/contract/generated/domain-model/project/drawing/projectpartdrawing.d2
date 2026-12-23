@@ -1,0 +1,139 @@
+...@../../classes
+direction: right
+
+"aggregate__project_drawing__ProjectPartDrawing": {
+  class: aggregate
+  label: "ProjectPartDrawing"
+  "project_drawing__ProjectPartDrawing": {
+    class: owned
+    label: "ProjectPartDrawing  «type»"
+    shape: sql_table
+    "type": "type = detail|vendor_specification|source_control" { constraint: "req" }
+    "tolerance_policy": "policy_name"
+    "datum_features": "object by key"
+    "coordinate_frame": "object"
+    "views": "view[1..*]"
+    "features": "feature_intent by key"
+    "dimensions": "dimension_request[1..*]"
+    "geometric_tolerances": "geometric_tolerance[1..*]"
+    "surface_texture": "texture_requirement or object"
+    "notes": "object[1..*]"
+    "sheet": "sheet"
+    "edges": "edges"
+  }
+  "project_drawing__ProjectPartDrawing__datum_features": {
+    class: owned
+    label: "ProjectPartDrawing.datum_features  «type»"
+    shape: sql_table
+    "feature": "semantic_id" { constraint: "req" }
+    "role": "role = plane|axis|point|center_plane|clocking_feature" { constraint: "req" }
+  }
+  "project_drawing__ProjectPartDrawing__coordinate_frame": {
+    class: owned
+    label: "ProjectPartDrawing.coordinate_frame  «type»"
+    shape: sql_table
+    "origin": "object" { constraint: "req" }
+    "x": "direction"
+    "y": "direction"
+    "z": "direction"
+  }
+  "project_drawing__ProjectPartDrawing__coordinate_frame__origin": {
+    class: union
+    label: "ProjectPartDrawing.coordinate_frame.origin  «union»"
+    shape: sql_table
+  }
+  "project_drawing__ProjectPartDrawing__coordinate_frame__origin__1": {
+    class: owned
+    label: "ProjectPartDrawing.coordinate_frame.origin.1  «type»"
+    shape: sql_table
+    "intersection": "reference[2..3]" { constraint: "req" }
+  }
+  "project_drawing__ProjectPartDrawing__coordinate_frame__origin__2": {
+    class: owned
+    label: "ProjectPartDrawing.coordinate_frame.origin.2  «type»"
+    shape: sql_table
+    "at": "reference" { constraint: "req" }
+  }
+  "project_drawing__ProjectPartDrawing__surface_texture": {
+    class: union
+    label: "ProjectPartDrawing.surface_texture  «union»"
+    shape: sql_table
+  }
+  "project_drawing__ProjectPartDrawing__surface_texture__2": {
+    class: owned
+    label: "ProjectPartDrawing.surface_texture.2  «type»"
+    shape: sql_table
+    "open": "string" { constraint: "req" }
+  }
+  "project_drawing__ProjectPartDrawing__notes": {
+    class: owned
+    label: "ProjectPartDrawing.notes  «type»"
+    shape: sql_table
+    "kind": "kind = process|finish|material|inspection|general" { constraint: "req" }
+    "text": "string" { constraint: "req" }
+    "reference": "string"
+  }
+  "project_drawing__ProjectPartDrawing__edges": {
+    class: owned
+    label: "ProjectPartDrawing.edges  «type»"
+    shape: sql_table
+  }
+}
+"stub__record_drawing__dimension_request": {
+  class: stub
+  label: "dimension_request\n(record/drawing)"
+  link: "../../record/drawing/dimension-request.svg"
+}
+"stub__record_drawing__direction": {
+  class: stub
+  label: "direction\n(record/drawing)"
+  link: "../../record/drawing/part-drawing-coordinate-frame.svg"
+}
+"stub__record_drawing__edges": {
+  class: stub
+  label: "edges\n(record/drawing)"
+  link: "../../record/drawing/feature-intent.svg"
+}
+"stub__record_drawing__feature_intent": {
+  class: stub
+  label: "feature_intent\n(record/drawing)"
+  link: "../../record/drawing/feature-intent.svg"
+}
+"stub__record_drawing__geometric_tolerance": {
+  class: stub
+  label: "geometric_tolerance\n(record/drawing)"
+  link: "../../record/drawing/part-drawing.svg"
+}
+"stub__record_drawing__sheet": {
+  class: stub
+  label: "sheet\n(record/drawing)"
+  link: "../../record/drawing/part-drawing.svg"
+}
+"stub__record_drawing__texture_requirement": {
+  class: stub
+  label: "texture_requirement\n(record/drawing)"
+  link: "../../record/drawing/feature-intent.svg"
+}
+"stub__record_drawing__view": {
+  class: stub
+  label: "view\n(record/drawing)"
+  link: "../../record/drawing/part-drawing.svg"
+}
+
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__coordinate_frame__origin__1" -> "aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__coordinate_frame__origin": { class: inheritance }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__coordinate_frame__origin__2" -> "aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__coordinate_frame__origin": { class: inheritance }
+"stub__record_drawing__texture_requirement" -> "aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__surface_texture": { class: inheritance }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__surface_texture__2" -> "aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__surface_texture": { class: inheritance }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__edges" -> "stub__record_drawing__edges": { class: inheritance }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing"."datum_features" -> "aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__datum_features": "datum_features [0..*]" { class: composition }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__coordinate_frame"."origin" -> "aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__coordinate_frame__origin": "origin [1]" { class: composition }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__coordinate_frame" -> "stub__record_drawing__direction": "x, y, z [0..1]" { class: association }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing"."coordinate_frame" -> "aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__coordinate_frame": "coordinate_frame [0..1]" { class: composition }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing"."views" -> "stub__record_drawing__view": "views [0..*]" { class: association }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing"."features" -> "stub__record_drawing__feature_intent": "features [0..*]" { class: association }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing"."dimensions" -> "stub__record_drawing__dimension_request": "dimensions [0..*]" { class: association }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing"."geometric_tolerances" -> "stub__record_drawing__geometric_tolerance": "geometric_tolerances [0..*]" { class: association }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing"."surface_texture" -> "aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__surface_texture": "surface_texture [0..1]" { class: composition }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing"."notes" -> "aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__notes": "notes [0..*]" { class: composition }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing"."sheet" -> "stub__record_drawing__sheet": "sheet [0..1]" { class: association }
+"aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing"."edges" -> "aggregate__project_drawing__ProjectPartDrawing"."project_drawing__ProjectPartDrawing__edges": "edges [0..1]" { class: composition }

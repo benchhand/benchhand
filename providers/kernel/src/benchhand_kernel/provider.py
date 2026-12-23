@@ -15,8 +15,9 @@ contract, ``KernelBuildInput``, ``KernelExportInput`` or ``KernelInspectInput``,
 the provider, its kernel and that kernel's version, never a pass (FR-004). It carries no ``output``: every output of
 the protocol is the served stage's or operation's, so none fits a request that wasn't served. Only the ``parts`` and
 ``assemble`` stages of ``kernel/build`` (``benchhand_kernel.build``, ``benchhand_kernel.assemble``), ``kernel/export``
-(``benchhand_kernel.export``), the operations of ``kernel/inspect`` (``benchhand_kernel.inspection``) and its ``diff``
-(``benchhand_kernel.diff``) are served so far;
+(``benchhand_kernel.export``), the operations of ``kernel/inspect`` (``benchhand_kernel.inspection``), its ``diff``
+(``benchhand_kernel.diff``) and, on kernel-build123d only, its ``draw_sheet`` (``benchhand_kernel.drawing``) are served
+so far;
 each later K4 to K7 task serves its own. A diff's budget runs from the moment the handler reads the request. The kernel
 and its version also go in the ``initialize`` reply's runtime report. The pinned distributions of FR-005 come from the host's resolved environment (FR-072), so the
 provider reports none.
@@ -37,6 +38,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildInput,
     KernelBuildPartsInput,
     KernelDiffInput,
+    KernelDrawSheetInput,
     KernelExportInput,
     KernelIdentity,
     KernelInspectInput,
@@ -177,6 +179,13 @@ def _handler(kernel: KernelIdentity, hook: _Hook) -> Callable[[HookParamsBase, C
             return serve_diff(value.root, params, ctx, kernel, started)
         if isinstance(getattr(value, "root", None), KernelBuildAssembleInput):
             return serve_assemble(value.root, params, ctx, kernel)
+        if (
+            isinstance(getattr(value, "root", None), KernelDrawSheetInput)
+            and kernel.name is KernelName.build123d
+        ):
+            from .drawing.serve import serve_draw_sheet  # noqa: PLC0415 (imports build123d)
+
+            return serve_draw_sheet(value.root, params, ctx, kernel)
         if type(getattr(value, "root", None)) in OPERATIONS:
             return serve_inspect(value.root, params, ctx, kernel)
         return unserved(kernel, hook.asked(value))

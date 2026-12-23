@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 from enum import Enum
-from benchhand_contracts.base import ContractModel
-from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from typing import Annotated, Any, Dict
+from pydantic import ConfigDict, Field, RootModel, StringConstraints
+from benchhand_contracts.base import ContractModel
 from ..common import quantity_schema
 from ..process import fdm_schema
+from . import drawing_schema
 
 
 class PartSupply(Enum):
@@ -28,16 +29,6 @@ class PartSourcingStatus(Enum):
 
     unresolved = "unresolved"
     to_drawing = "to_drawing"
-
-
-class PartDrawing(ContractModel):
-    """
-    The part's drawing table. Its fields are M4.11's: until then the table is kept as it is
-    """
-
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
 
 
 class PartParameterVector(RootModel[list[float]]):
@@ -249,9 +240,9 @@ class PartFile(ContractModel):
     """
     The customer-furnished ranges of an existing part: authored, never checked (design-v8.7 §2, Q3 (c))
     """
-    drawing: PartDrawing | None = None
+    drawing: drawing_schema.ProjectPartDrawing | None = None
     """
-    The part's drawing table, typed by M4.11. The save checks read only whether it is there, as a to_drawing part needs it
+    The part's drawing table, from which the build draws its part sheet (design-v8.7 §10 Part sheets). The save checks also read whether it is there, as a to_drawing part needs it
     """
     parameters: (
         dict[
