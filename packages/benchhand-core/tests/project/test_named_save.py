@@ -256,7 +256,7 @@ def test_eio_after_the_commit_point_publishes_the_version_and_the_next_mutator_s
     )
     drafted = take_draft(opened)  # the handle opened before the save: no open settles it first
     assert isinstance(drafted, Drafted)
-    assert [finding.code for finding in drafted.findings] == ["save.settled"]
+    assert [finding.code for finding in drafted.findings] == ["save.settled", "git.branch_skipped"]
     assert (locks(bracket.root), pending(bracket.root)) == ([], [])
 
 
@@ -930,7 +930,9 @@ def test_a_record_that_passes_its_cap_until_step_8_adds_its_disposition_is_refus
         found = pending_save.read_pending(site)
         assert isinstance(found, tuple)
         record = found[1]
-        updated = record.model_copy(update={"disposition": pending_save.decided(record)})
+        updated = record.model_copy(
+            update={"disposition": pending_save.widest(record), "index_installed": True}
+        )
         sizes.update(initial=len(pending_save._dump(record)), updated=len(pending_save._dump(updated)))  # noqa: SLF001
         raise OSError(errno.ENOSPC, "No space left on device")
 

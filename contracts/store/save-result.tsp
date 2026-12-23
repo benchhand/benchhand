@@ -22,6 +22,18 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `store/save-result.schema.json` version `0.3.0` follows `store/pending-save` 0.3.0 (design-v8.7 §12; bead `bhn-gp6tx.10`, M2.9): the reply's `disposition` refuses the contradictions that version refuses, such as `integrated` with a reason, or a skip with `worktree_conflicts`, and takes the reasons `submodule` and `branch_checked_out`, the latter with `checked_out_in`. A breaking change that a 0.x contract announces with a minor version. Migration note: none, because every result benchhand wrote is one of the shapes `0.3.0` keeps.
+        """,
+    },
+    #{
+      version: "0.2.0",
+      note: """
+        `store/save-result.schema.json` version `0.2.0` is additive (design-v8.7 §12; bead `bhn-gp6tx.10`, M2.9): the reply's `disposition` is `store/pending-save` 0.2.0's, which gains `worktree_conflicts` and `recovered` for an `integrated` outcome and the reasons of a skip or a `checkout_not_updated` outcome that the branch, worktree-file and index update gives. Migration note: none, because a reader of `0.1.0` results reads them unchanged.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `store/save-result.schema.json` (version `0.1.0`) is provisional and new. Its root, `SaveResultRecord`, is the blob that `<P>/results/<wt>/<op_id>` names once a named save finishes, so a retry with the same `op_id` returns the same version and disposition (design-v8.7 §§3, 5 Named save step 9; bead `bhn-gp6tx.9`). It holds `format` (`benchhand.save-result/1`), `op_id`, `kind`, `at` and `reply`: the version, its tag, the tag object, the version commit, `base`, the `disposition` of `store/pending-save`, and the reply's `findings`, save `checks` and `suggestion`, so a retry gives the reply the save gave. Migration note: none, because the contract is new.
@@ -34,7 +46,7 @@ namespace Store.SaveResult;
 /** Provisional: the stored reply of a finished named save. at is when the result was written, in UTC to the second. The object is closed */
 @summary("SaveResultRecord")
 @id("https://benchhand.dev/contracts/store/save-result.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model SaveResultRecord {
   format: "benchhand.save-result/1";
