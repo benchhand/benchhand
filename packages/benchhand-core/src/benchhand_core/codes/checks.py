@@ -48,6 +48,7 @@ CODES: Mapping[str, str] = {
     "output.unplanned": "a process plugin returned an output for a role it didn't plan for that part, so the build doesn't write it and outputs_present fails",
     "process.result_unexpected": "a process plugin returned a result for a pair that isn't one of its own expected pairs for the part it ran on, so the result is dropped and credits nothing",
     "process.unsupported": "a made part's process has no plugin, so its process checks are unknown",
+    "sheet.provider_outdated": "a cad-app/unfold request gives the K table, DIN 6935 or the check block to a provider that doesn't list rich-unfold, so it isn't sent and every check it would have needed is unknown",
     "sweep.clearance_unbounded": "the clearance bound of a joint's sweep reached its floor with neither a collision nor a clear bound on an interval, so its travel isn't certified and the result is unknown",
     "sweep.collision": "a joint's sweep found an unintended overlap at a pose before the end of its range, so the side fails with the travel certified clear up to it",
     "sweep.fit_boundary": "a joint's sweep found an overlap that reaches the face of a fit region, with no collision, so it can't be told inside the region and the result is unknown",

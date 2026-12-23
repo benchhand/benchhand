@@ -29,8 +29,11 @@ The request is refused with ``invalid-params``, before flatmat or OCP sees anyth
   wouldn't follow when it reads the artifact;
 - ``step`` isn't a readable regular file of at most ``MAX_STEP_BYTES``: a link, a pipe or a device is refused.
 
-The provider requires the ``artifacts`` feature, since every flat pattern it makes is a DXF artifact. It takes one
-request at a time, because OCP's STEP reader keeps global state.
+The provider requires the ``artifacts`` feature, since every flat pattern it makes is a DXF artifact. It lists
+``rich-unfold`` as optional: it takes the K table, DIN 6935 and the check block, and a host that offers the feature
+sends them (design-v8.7 §6 Sheet metal, C-24). It needs nothing from a host that doesn't: an older host sends a
+scalar K, which this provider unfolds as before. It takes one request at a time, because OCP's STEP reader keeps
+global state.
 """
 
 from __future__ import annotations
@@ -61,6 +64,8 @@ from benchhand_sheet_flatmat.readback import OVER_BUDGET, read_back
 from benchhand_sheet_flatmat.refusals import invalid
 
 NAME = "sheet-flatmat"
+RICH_UNFOLD = "rich-unfold"
+"""The feature that says this provider's ``cad-app/unfold`` takes the richer input (protocol section 3)."""
 VERSION = "1.0.0"
 INPUT_DEFINITION = "CadAppUnfoldInput"
 OUTPUT_DEFINITION = "CadAppUnfoldOutput"
@@ -86,7 +91,7 @@ provider = Provider(
     ProviderOptions(
         needs=Needs(freecad=False, chromium=False, network=False),
         required_features=("artifacts",),
-        optional_features=("progress", "cancel", "project-root"),
+        optional_features=("progress", "cancel", "project-root", RICH_UNFOLD),
         max_in_flight=1,
     ),
 )
