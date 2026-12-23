@@ -13,9 +13,9 @@ from __future__ import annotations
 
 from benchhand_contracts.models.config.benchhand_schema import ProjectSettings
 
-from benchhand_core.record.identity import Identity, Known, Unknown, of_group
+from benchhand_core.record.identity import Field, Identity, Known, Unknown, of_group
 
-__all__ = ["Identity", "Known", "Unknown", "read_identity"]
+__all__ = ["Field", "Identity", "Known", "Unknown", "read_identity"]
 
 
 def read_identity(settings: ProjectSettings | None) -> Identity:
