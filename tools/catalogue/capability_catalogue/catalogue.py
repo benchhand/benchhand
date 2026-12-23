@@ -78,8 +78,14 @@ class Catalogue:
 
 def read_catalogue(path: Path) -> tuple[dict[str, Any], dict[str, list[tuple[Path, int]]]]:
     """The catalogue at ``path``, a folder of area files (see ``_read_folder``) or one YAML file, read and merged but
-    not checked against the schema, and, per list, the file and index in it of each entry, for the error messages.
-    The lists ``_order.yaml`` names are in its order."""
+    not checked against the schema, with the lists ``_order.yaml`` names in its order."""
+    data, order, origins = _read(path)
+    return _ordered(data, order), origins
+
+
+def _read(path: Path) -> tuple[dict[str, Any], dict[str, list[str]], dict[str, list[tuple[Path, int]]]]:
+    """The merged data in the order read, the order file's lists, and, per list, the file and index in it of each
+    entry, for the error messages."""
     origins: dict[str, list[tuple[Path, int]]] = {}
     if path.is_dir():
         data, order, problems = _read_folder(path, origins)
@@ -87,13 +93,13 @@ def read_catalogue(path: Path) -> tuple[dict[str, Any], dict[str, list[tuple[Pat
         data, order, problems = _read_file(path), {}, []
     if problems or not isinstance(data, dict):
         raise CatalogueError(problems or [f"{path}: the top level is not a mapping"])
-    return _ordered(data, order), origins
+    return data, order, origins
 
 
 def load_catalogue(path: Path) -> Catalogue:
     """Read the catalogue at ``path`` (see ``read_catalogue``) and validate it against the schema; every schema
     violation is reported at once."""
-    data, origins = read_catalogue(path)
+    data, order, origins = _read(path)
     schema = json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
     validator = jsonschema.Draft202012Validator(
         schema, registry=_contract_registry(), format_checker=jsonschema.FormatChecker()
@@ -104,7 +110,7 @@ def load_catalogue(path: Path) -> Catalogue:
     ]
     if problems:
         raise CatalogueError(problems)
-    return Catalogue(data)
+    return Catalogue(_ordered(data, order))
 
 
 def _problem(path: Path, pointer: list[Any], message: str, origins: dict[str, list[tuple[Path, int]]]) -> str:
