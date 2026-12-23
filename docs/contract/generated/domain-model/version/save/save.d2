@@ -1,0 +1,44 @@
+...@../../classes
+direction: right
+
+"version_save": {
+  class: document
+  label: "save  «document»"
+  shape: sql_table
+  "message": "string" { constraint: "req" }
+  "op_id": "Ulid" { constraint: "req" }
+  "version": "ManifestSemver"
+}
+"version_save__VersionSavePayload": {
+  class: owned
+  label: "VersionSavePayload  «type»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "tag": "TagName" { constraint: "req" }
+  "tag_object": "ObjectId" { constraint: "req" }
+  "version_commit": "ObjectId" { constraint: "req" }
+  "base": "ObjectId or null" { constraint: "req" }
+  "disposition": "SaveDisposition" { constraint: "req" }
+  "checks": "check-result[]" { constraint: "req" }
+  "suggestion": "SaveSuggestion" { constraint: "req" }
+  "retried": "boolean" { constraint: "req" }
+}
+"stub__process_check_result": {
+  class: stub
+  label: "check-result\n(process/check-result)"
+  link: "../../process/check-result/check-result.svg"
+}
+"stub__store_pending_save__SaveDisposition": {
+  class: stub
+  label: "SaveDisposition\n(store/pending-save)"
+  link: "../../store/pending-save/pending-save.svg"
+}
+"stub__store_pending_save__SaveSuggestion": {
+  class: stub
+  label: "SaveSuggestion\n(store/pending-save)"
+  link: "../../store/pending-save/pending-save.svg"
+}
+
+"version_save__VersionSavePayload"."disposition" -> "stub__store_pending_save__SaveDisposition": "disposition [1]" { class: association }
+"version_save__VersionSavePayload"."checks" -> "stub__process_check_result": "checks [0..*]" { class: association }
+"version_save__VersionSavePayload"."suggestion" -> "stub__store_pending_save__SaveSuggestion": "suggestion [1]" { class: association }

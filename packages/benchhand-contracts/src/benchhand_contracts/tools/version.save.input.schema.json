@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/version.save.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/version/save.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand version.save arguments, provisional",
+  "description": "Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "message",
+    "op_id"
+  ],
+  "properties": {
+    "message": {
+      "description": "What the version holds, in a line or a few: it goes into the manifest and the version commit's message",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 65536,
+      "pattern": "[^ \\t\\n\\r]"
+    },
+    "op_id": {
+      "description": "A ULID you make for each new save; a retry with the same op_id returns the first reply",
+      "$ref": "#/$defs/store.intent.Ulid"
+    },
+    "version": {
+      "description": "The version to save as, over the suggestion: a valid semver above the previous version",
+      "maxLength": 256,
+      "$ref": "#/$defs/store.manifest.ManifestSemver"
+    }
+  },
+  "examples": [
+    {
+      "message": "Raise the knuckle radius to 9.5 mm",
+      "op_id": "01JH0000000000000000000002"
+    }
+  ],
+  "$defs": {
+    "store.intent.Ulid": {
+      "description": "A ULID, 26 characters of Crockford's base 32",
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "store.manifest.ManifestSemver": {
+      "description": "A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+    }
+  }
+}

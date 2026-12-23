@@ -905,6 +905,58 @@ tools:
       or else the latest sealed one, against their manifests (ADR-0026,
       cut 7). A whole-history pass needs the job path (spec 011,
       FR-011). Spec 003 owns its behaviour.
+  - name: version.save
+    capability: version-snapshots
+    access: write
+    input: version/save.schema.json
+    output: version/save.schema.json#/$defs/VersionSavePayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/version/save.tsp#versionSaveTool
+    note: The named save over MCP (design-v8.7 §5 Named save, M2.11); a retry with the op_id returns the first reply.
+  - name: version.list
+    capability: version-snapshots
+    access: read
+    input: version/list.schema.json
+    output: version/list.schema.json#/$defs/VersionListPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/version/list.tsp#versionListTool
+    note: The saved versions of the open project, from their tags and manifests (design-v8.7 §§3, 4, M2.11).
+  - name: version.diff
+    capability: version-snapshots
+    access: read
+    input: version/diff.schema.json
+    output: version/diff.schema.json#/$defs/VersionDiffPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/version/diff.tsp#versionDiffTool
+    note: The entity diff of two saved versions and their machine snapshots, each change with its bump reasons (design-v8.7 §8, M2.11).
+  - name: version.restore
+    capability: version-snapshots
+    access: write
+    input: version/restore.schema.json
+    output: version/restore.schema.json#/$defs/VersionRestorePayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/version/restore.tsp#versionRestoreTool
+    note: Restores a saved version over a write plan, after a draft of every file it changes (design-v8.7 §5 Restore, M2.11).
 
 cli:
   - name: record migrate

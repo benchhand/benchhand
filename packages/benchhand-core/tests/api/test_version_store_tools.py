@@ -1,0 +1,346 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``version.save``, ``version.list``, ``version.diff`` and ``version.restore`` through the shipped registry, wiring
+and chain on the ``mcp`` surface (design-v8.7 §§4, 5, 8; bead bhn-gp6tx.12, M2.11).
+
+The acceptance: create a machine, save, change one parameter, save again; the diff shows the old and new values with
+the bump reason, and the first version's snapshot is unchanged. "One parameter" is read both ways here: a part's
+parameter, changed with ``record.edit``, and a field of the machine, changed with ``machine.edit``, whose new
+snapshot the next save records with ``machine.changed``. The project is a one-part bracket, opened with init in a
+repository of its own, and the machine library lives in the test's home folder."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pygit2
+import pytest
+from benchhand_contracts import Finding
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_core.config.limits import ResolvedLimits, resolve_limits
+from benchhand_core.config.load import ConfigRead
+from benchhand_core.middleware import (
+    CallContext,
+    CallState,
+    Chain,
+    Envelope,
+    JobServicePort,
+    NoJobService,
+    ProjectSession,
+    ServerSession,
+    Surface,
+    build_chain,
+)
+from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.ulid import new_ulid
+from git_support import git, plain_git
+
+__all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
+
+REPOSITORY = Path(__file__).resolve().parents[4]
+FLAGS = defined_flags(REPOSITORY / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml")
+PART = "parts/P-0001/part.toml"
+BRACKET = {
+    "benchhand.toml": '[project]\ntitle = "Bracket"\nunits = "mm"\n\n[machines]\nfdm = "h2d"\n',
+    "materials.toml": '[petg]\nname = "PETG"\ndensity_g_cm3 = 1.27\n',
+    "spec.md": "A bracket.\n",
+    PART: (
+        'title = "Bracket"\nsupply = "make"\nmaterial = "petg"\nprocess = "fdm"\nmodel = "model.py"\n\n'
+        "[parameters]\nwidth = 20.0\n"
+    ),
+    "parts/P-0001/model.py": "# the bracket's model\n",
+}
+H2D = {"build_volume_mm": [325, 320, 325], "nozzle_mm": [0.4], "hotend_max_c": 350}
+VERSION_DIR = ".benchhand/version/"
+
+
+@dataclass
+class Inputs:
+    """A run's inputs whose home folder a test swaps, so the registry and chain are built once."""
+
+    session: ProjectSession = field(default_factory=ServerSession)
+    home: Path | None = None
+    project_root: Path | None = None
+    config_files: tuple[ConfigRead, ...] = ()
+    yaml_max_bytes: int | None = None
+    jobs: JobServicePort = field(default_factory=NoJobService)
+    config_findings: tuple[Finding, ...] = ()
+    environ: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def limits(self) -> ResolvedLimits:
+        return resolve_limits(())
+
+    def config(self) -> BenchhandConfig:
+        return BenchhandConfig()
+
+    def report_config(self, call: CallState) -> None:
+        return None
+
+
+@pytest.fixture(scope="module")
+def run() -> tuple[Inputs, Chain]:
+    inputs = Inputs()
+    _registry, chain = build_chain(inputs, defined_flags=FLAGS, enabled_flags=())
+    return inputs, chain
+
+
+@pytest.fixture(scope="module")
+def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The bracket in a repository of its own, opened with init and committed, before any save."""
+    root = tmp_path_factory.mktemp("template") / "bracket"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    for path, text in BRACKET.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text, encoding="utf-8")
+    assert isinstance(open_project(root.resolve(), init=True, adopt_repository=True), Opened)
+    return root.resolve()
+
+
+@dataclass
+class World:
+    chain: Chain
+    root: Path
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        context = CallContext(
+            project_root=self.root,
+            session_id="s",
+            call_id="c",
+            benchhand_version="0.0.0",
+            surface=Surface.mcp,
+        )
+        result: Envelope = self.chain.call(tool, json.dumps(arguments).encode(), context)
+        return result.model_dump(mode="json", exclude_none=True)
+
+    def save(self, message: str, op_id: str | None = None) -> dict[str, Any]:
+        return self.call("version.save", {"message": message, "op_id": op_id or new_ulid()})
+
+    def edit_part(self, old: str, new: str) -> None:
+        read = self.call("record.read", {"path": PART})["payload"]
+        assert old in read["text"]
+        text = read["text"].replace(old, new)
+        edited = self.call("record.edit", {"path": PART, "start": read["sha256"], "text": text})
+        assert edited["status"] == "ok", edited
+
+    def version_tree(self, tag: str) -> dict[str, bytes]:
+        """Every file under ``.benchhand/version/`` in the tree of the version ``tag``, by its path."""
+        repo = pygit2.Repository(str(self.root))
+        tree = repo.revparse_single(f"{tag}^{{commit}}").peel(pygit2.Tree)
+        files: dict[str, bytes] = {}
+
+        def walk(folder: pygit2.Tree, base: str) -> None:
+            for entry in folder:
+                path = f"{base}{entry.name}"
+                if isinstance(entry, pygit2.Tree):
+                    walk(entry, f"{path}/")
+                else:
+                    files[path] = repo[entry.id].peel(pygit2.Blob).data
+
+        folder = tree[VERSION_DIR.rstrip("/")]
+        assert isinstance(folder, pygit2.Tree)
+        walk(folder, VERSION_DIR)
+        return files
+
+
+@pytest.fixture
+def world(run: tuple[Inputs, Chain], template: Path, tmp_path: Path) -> World:
+    """A copy of the template, its repository included, and a home with an empty machine library folder; the
+    machine is created through ``machine.new``, as the acceptance has it."""
+    inputs, chain = run
+    inputs.home = tmp_path / "home"
+    inputs.session = ServerSession()
+    root = tmp_path / "bracket"
+    shutil.copytree(template, root, symlinks=True)
+    made = World(chain, root.resolve())
+    created = made.call("machine.new", {"process": "fdm", "id": "h2d", "fields": H2D})
+    assert created["status"] == "ok", created
+    return made
+
+
+def _codes(result: dict[str, Any]) -> list[str]:
+    return [finding["code"] for finding in result.get("findings", [])]
+
+
+def _ok(result: dict[str, Any]) -> dict[str, Any]:
+    assert result["status"] == "ok", result
+    return result["payload"]
+
+
+PARAMETER_REASON = {"code": "semver.parameter_changed", "bump": "patch", "subject": "P-0001/width"}
+MACHINE_REASON = {"code": "machine.changed", "bump": "patch", "subject": "fdm", "ambiguous": True}
+
+
+def test_after_a_parameter_change_the_diff_shows_the_old_and_new_value_with_the_bump_reason(
+    world: World,
+) -> None:
+    first = _ok(world.save("the first bracket"))
+    world.edit_part("width = 20.0", "width = 22.5")
+    second = _ok(world.save("a wider bracket"))
+
+    assert (first["version"], second["version"]) == ("0.1.0", "0.1.1")
+    assert second["suggestion"] == {
+        "previous": "0.1.0",
+        "suggested": "0.1.1",
+        "bump": "patch",
+        "reasons": [PARAMETER_REASON],
+    }
+    diff = _ok(world.call("version.diff", {"from": "0.1.0", "to": "0.1.1"}))
+    assert diff == {
+        "from": {"version": "0.1.0", "version_commit": first["version_commit"]},
+        "to": {"version": "0.1.1", "version_commit": second["version_commit"]},
+        "changes": [
+            {
+                "kind": "parameter",
+                "key": "P-0001/width",
+                "field": "value",
+                "op": "changed",
+                "before": 20,
+                "after": 22.5,
+                "reasons": [PARAMETER_REASON],
+            }
+        ],
+        "machines": [],
+        "reasons": [PARAMETER_REASON],
+        "bump": "patch",
+    }
+
+
+def test_the_first_versions_snapshot_is_unchanged_by_the_second_save(world: World) -> None:
+    _ok(world.save("the first bracket"))
+    before = world.version_tree("v0.1.0")
+    world.edit_part("width = 20.0", "width = 22.5")
+    _ok(world.save("a wider bracket"))
+
+    assert world.version_tree("v0.1.0") == before
+    parameter = json.loads(before[f"{VERSION_DIR}entities/parameter/P-0001/width.json"])
+    assert parameter["value"] == 20
+    assert json.loads(before[f"{VERSION_DIR}machines/fdm.json"])["machine"]["hotend_max_c"] == 350
+
+
+def test_after_a_machine_edit_the_diff_shows_the_snapshot_field_with_machine_changed(world: World) -> None:
+    _ok(world.save("the first bracket"))
+    snapshot = world.version_tree("v0.1.0")[f"{VERSION_DIR}machines/fdm.json"]
+    edited = world.call("machine.edit", {"id": "h2d", "fields": {"hotend_max_c": 300}})
+    assert edited["status"] == "ok", edited
+    second = _ok(world.save("the printer runs cooler"))
+
+    assert (second["version"], second["suggestion"]["reasons"]) == ("0.1.1", [MACHINE_REASON])
+    diff = _ok(world.call("version.diff", {"from": "0.1.0", "to": "0.1.1"}))
+    assert (diff["changes"], diff["reasons"], diff["bump"]) == ([], [MACHINE_REASON], "patch")
+    assert diff["machines"] == [
+        {
+            "process": "fdm",
+            "field": "hotend_max_c",
+            "op": "changed",
+            "before": 350,
+            "after": 300,
+            "reasons": [MACHINE_REASON],
+        }
+    ]
+    assert world.version_tree("v0.1.0")[f"{VERSION_DIR}machines/fdm.json"] == snapshot
+
+
+def test_version_list_gives_each_version_with_its_message_and_bump_and_the_one_the_next_save_follows(
+    world: World,
+) -> None:
+    first = _ok(world.save("the first bracket"))
+    world.edit_part("width = 20.0", "width = 22.5")
+    second = _ok(world.save("a wider bracket"))
+
+    listed = world.call("version.list", {})
+
+    assert listed["findings"] == []
+    versions = _ok(listed)["versions"]
+    assert [
+        (
+            each["version"],
+            each["tag"],
+            each["version_commit"],
+            each["previous"],
+            each["message"],
+            each["author"],
+        )
+        for each in versions
+    ] == [
+        ("0.1.0", "v0.1.0", first["version_commit"], None, "the first bracket", "agent"),
+        ("0.1.1", "v0.1.1", second["version_commit"], "0.1.0", "a wider bracket", "agent"),
+    ]
+    assert "bump" not in versions[0]
+    assert versions[1]["bump"] == {"suggested": "patch", "chosen": "patch", "reasons": [PARAMETER_REASON]}
+    assert _ok(listed)["previous"] == "0.1.1"
+
+
+def test_version_list_of_a_project_with_no_version_is_empty(world: World) -> None:
+    assert _ok(world.call("version.list", {})) == {"versions": [], "previous": None}
+
+
+def test_a_save_retried_with_its_op_id_returns_the_first_reply_and_makes_no_second_version(
+    world: World,
+) -> None:
+    op_id = new_ulid()
+    first = _ok(world.save("the first bracket", op_id))
+    world.edit_part("width = 20.0", "width = 22.5")
+
+    again = _ok(world.save("the first bracket", op_id))
+
+    assert again == {**first, "retried": True}
+    assert first["retried"] is False
+    assert git(world.root, "tag", "--list") == "v0.1.0"
+
+
+def test_a_save_with_nothing_changed_is_save_no_change_and_makes_no_version(world: World) -> None:
+    _ok(world.save("the first bracket"))
+
+    result = world.save("nothing new")
+
+    assert (result["status"], _codes(result)[0]) == ("error", "save.no_change")
+    assert git(world.root, "tag", "--list") == "v0.1.0"
+
+
+def test_a_save_whose_message_is_only_white_space_is_refused_before_anything_is_written(world: World) -> None:
+    result = world.save("\u00a0\u2003")
+
+    assert (result["status"], _codes(result)) == ("error", ["chain.validation.argument_invalid"])
+    assert git(world.root, "tag", "--list") == ""
+
+
+def test_a_diff_naming_a_version_the_project_has_not_saved_is_version_unknown(world: World) -> None:
+    _ok(world.save("the first bracket"))
+
+    result = world.call("version.diff", {"from": "0.1.0", "to": "0.2.0"})
+
+    assert (result["status"], _codes(result)) == ("error", ["version.unknown"])
+
+
+def test_version_restore_puts_the_first_versions_files_back_and_a_retry_returns_the_same_reply(
+    world: World,
+) -> None:
+    first = _ok(world.save("the first bracket"))
+    world.edit_part("width = 20.0", "width = 22.5")
+    _ok(world.save("a wider bracket"))
+    op_id = new_ulid()
+
+    restored = _ok(world.call("version.restore", {"version": "0.1.0", "op_id": op_id}))
+
+    assert restored == {"version": "0.1.0", "to": first["version_commit"]}
+    assert (world.root / PART).read_text(encoding="utf-8") == BRACKET[PART]
+    again = world.call("version.restore", {"version": "0.1.1", "op_id": op_id})
+    assert _ok(again) == restored
+    assert (world.root / PART).read_text(encoding="utf-8") == BRACKET[PART]
+
+
+def test_version_restore_of_a_version_the_project_has_not_saved_changes_nothing(world: World) -> None:
+    result = world.call("version.restore", {"version": "0.1.0", "op_id": new_ulid()})
+
+    assert (result["status"], _codes(result)) == ("error", ["restore.version_unknown"])
+    assert (world.root / PART).read_text(encoding="utf-8") == BRACKET[PART]

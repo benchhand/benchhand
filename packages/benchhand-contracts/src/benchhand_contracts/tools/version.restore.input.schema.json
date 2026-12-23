@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/version.restore.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/version/restore.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand version.restore arguments, provisional",
+  "description": "Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, and the payload is VersionRestorePayload",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "op_id"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version to restore, such as 0.1.0",
+      "maxLength": 256,
+      "$ref": "#/$defs/store.manifest.ManifestSemver"
+    },
+    "op_id": {
+      "description": "A ULID you make for each new call; a retry with the same op_id returns the first reply",
+      "$ref": "#/$defs/store.intent.Ulid"
+    }
+  },
+  "examples": [
+    {
+      "version": "0.1.0",
+      "op_id": "01JH0000000000000000000003"
+    }
+  ],
+  "$defs": {
+    "store.intent.Ulid": {
+      "description": "A ULID, 26 characters of Crockford's base 32",
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "store.manifest.ManifestSemver": {
+      "description": "A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+    }
+  }
+}

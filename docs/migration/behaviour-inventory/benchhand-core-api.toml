@@ -117,6 +117,12 @@ disposition = "retire"
 reason = "the seal, collect and verify path on a copy of the lamp record is replaced by the M5.6 journey; its parts are M2.8, M4.7 and M5.2 tests"
 
 [[module]]
+path = "packages/benchhand-core/tests/api/test_version_store_tools.py"
+disposition = "keep"
+bead = "M2.11"
+reason = "new v8 test module: version.save, version.list, version.diff and version.restore through the shipped chain on an opened project with a machine (M2.11, bhn-gp6tx.12)"
+
+[[module]]
 path = "packages/benchhand-core/tests/api/test_version_tools.py"
 disposition = "retire"
 reason = "version.seal and version.parts are old tools (M5.7b); named save (M2.8) and version.verify (M4.7) replace them"

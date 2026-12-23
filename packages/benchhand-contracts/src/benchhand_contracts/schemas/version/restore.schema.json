@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/version/restore.schema.json",
+  "title": "benchhand version.restore arguments, provisional",
+  "description": "Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, and the payload is VersionRestorePayload",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "op_id"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version to restore, such as 0.1.0",
+      "maxLength": 256,
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "op_id": {
+      "description": "A ULID you make for each new call; a retry with the same op_id returns the first reply",
+      "$ref": "../store/intent.schema.json#/$defs/Ulid"
+    }
+  },
+  "examples": [
+    {
+      "version": "0.1.0",
+      "op_id": "01JH0000000000000000000003"
+    }
+  ],
+  "$defs": {
+    "VersionRestorePayload": {
+      "description": "What version.restore returns once its plan finished: the version restored and to, the version commit the project's files now match",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "to"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "to": {
+          "$ref": "../store/intent.schema.json#/$defs/ObjectId"
+        }
+      },
+      "examples": [
+        {
+          "version": "0.1.0",
+          "to": "2222222222222222222222222222222222222222"
+        }
+      ]
+    }
+  }
+}

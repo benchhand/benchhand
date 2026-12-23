@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/version/save.schema.json",
+  "title": "benchhand version.save arguments, provisional",
+  "description": "Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "message",
+    "op_id"
+  ],
+  "properties": {
+    "message": {
+      "description": "What the version holds, in a line or a few: it goes into the manifest and the version commit's message",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 65536,
+      "pattern": "[^ \\t\\n\\r]"
+    },
+    "op_id": {
+      "description": "A ULID you make for each new save; a retry with the same op_id returns the first reply",
+      "$ref": "../store/intent.schema.json#/$defs/Ulid"
+    },
+    "version": {
+      "description": "The version to save as, over the suggestion: a valid semver above the previous version",
+      "maxLength": 256,
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    }
+  },
+  "examples": [
+    {
+      "message": "Raise the knuckle radius to 9.5 mm",
+      "op_id": "01JH0000000000000000000002"
+    }
+  ],
+  "$defs": {
+    "VersionSavePayload": {
+      "description": "What version.save returns: the version and its tag, the tag object and the version commit, base, the commit the version follows in git, or null in an unborn repository, the disposition of the branch, worktree-file and index update, the save checks, the suggestion, and retried, true when the op_id found the reply of an earlier save",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "tag",
+        "tag_object",
+        "version_commit",
+        "base",
+        "disposition",
+        "checks",
+        "suggestion",
+        "retried"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "tag": {
+          "$ref": "../store/pending-save.schema.json#/$defs/TagName"
+        },
+        "tag_object": {
+          "$ref": "../store/intent.schema.json#/$defs/ObjectId"
+        },
+        "version_commit": {
+          "$ref": "../store/intent.schema.json#/$defs/ObjectId"
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "../store/intent.schema.json#/$defs/ObjectId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "disposition": {
+          "$ref": "../store/pending-save.schema.json#/$defs/SaveDisposition"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "../process/check-result.schema.json"
+          }
+        },
+        "suggestion": {
+          "$ref": "../store/pending-save.schema.json#/$defs/SaveSuggestion"
+        },
+        "retried": {
+          "type": "boolean"
+        }
+      },
+      "examples": [
+        {
+          "version": "0.1.1",
+          "tag": "v0.1.1",
+          "tag_object": "1111111111111111111111111111111111111111",
+          "version_commit": "2222222222222222222222222222222222222222",
+          "base": "3333333333333333333333333333333333333333",
+          "disposition": {
+            "outcome": "skipped",
+            "reason": "tag_only"
+          },
+          "checks": [],
+          "suggestion": {
+            "previous": "0.1.0",
+            "suggested": "0.1.1",
+            "bump": "patch",
+            "reasons": [
+              {
+                "code": "semver.parameter_changed",
+                "bump": "patch",
+                "subject": "LMP-0004/knuckle_r"
+              }
+            ]
+          },
+          "retried": false
+        }
+      ]
+    }
+  }
+}

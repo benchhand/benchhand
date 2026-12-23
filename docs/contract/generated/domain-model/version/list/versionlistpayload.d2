@@ -1,0 +1,35 @@
+...@../../classes
+direction: right
+
+"aggregate__version_list__VersionListPayload": {
+  class: aggregate
+  label: "VersionListPayload"
+  "version_list__VersionListPayload": {
+    class: owned
+    label: "VersionListPayload  «type»"
+    shape: sql_table
+    "versions": "ListedVersion[0..10000]" { constraint: "req" }
+    "previous": "ManifestSemver or null" { constraint: "req" }
+  }
+  "version_list__ListedVersion": {
+    class: owned
+    label: "ListedVersion  «type»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "tag": "TagName" { constraint: "req" }
+    "version_commit": "ObjectId" { constraint: "req" }
+    "previous": "ManifestSemver or null" { constraint: "req" }
+    "message": "string" { constraint: "req" }
+    "author": "ManifestAuthor = user|agent" { constraint: "req" }
+    "created_at": "UtcTimestamp" { constraint: "req" }
+    "bump": "ManifestBump"
+  }
+}
+"stub__store_manifest__ManifestBump": {
+  class: stub
+  label: "ManifestBump\n(store/manifest)"
+  link: "../../store/manifest/manifest.svg"
+}
+
+"aggregate__version_list__VersionListPayload"."version_list__ListedVersion"."bump" -> "stub__store_manifest__ManifestBump": "bump [0..1]" { class: association }
+"aggregate__version_list__VersionListPayload"."version_list__VersionListPayload"."versions" -> "aggregate__version_list__VersionListPayload"."version_list__ListedVersion": "versions [0..10000]" { class: composition }

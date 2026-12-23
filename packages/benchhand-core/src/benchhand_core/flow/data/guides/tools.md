@@ -44,6 +44,22 @@ Use it to read a file of the project by its path in the project folder: `spec.md
 
 Use it to change a project file that exists and has a contract: `benchhand.toml`, `requirements.toml`, `assembly.toml`, `interfaces.toml`, `materials.toml`, `machines.toml`, `flow.toml` or a part's `parts/<PN>/part.toml`. Read the file with `record.read` first, and pass the `sha256` it returned as `start`, with the whole new text. Pass the `sha256` the edit returns as the next edit's `start`. When it gives `write.conflict`, someone saved the file after your read: read it again and make your change on what it holds now. Your own editor creates a new file, such as a new part's `part.toml`, since `record.edit` changes only a file that exists. Your editor also changes `spec.md` and a part's `model.py`, and `record.write_decision` writes a decision.
 
+## version.save
+
+Use it when the user wants to keep the project as it is now, after a change worth naming: pass a short `message` that says what changed, and a new `op_id`, a ULID you make for this save. Leave `version` out to take the suggested one, unless the user asks for another. When the reply is lost, call it again with the same `op_id`: it returns the first reply and makes no second version. Read the `suggestion`'s reasons: one that is `ambiguous` is a change to confirm with the user. `save.no_change` means nothing changed since the last version. Create a machine with `machine.new` first when the reply says `machine.missing`.
+
+## version.list
+
+Use it to find the saved versions before you compare or restore one, and to see which version the next save follows.
+
+## version.diff
+
+Use it to show the user what changed between two saved versions, such as before a save or a restore: each change with the old and new value and the reason for its bump.
+
+## version.restore
+
+Use it only when the user asks to go back to a saved version: it replaces the project's files with that version's. Benchhand drafts the files first, so nothing is lost. Pass a new `op_id`; a retry with the same one returns the first reply. When it gives `write.conflict`, an editor saved a file meanwhile: tell the user, who finishes the restore with benchhand's `--resume` or goes back with `--abort`.
+
 ## record.validate
 
 Use it after you change the record, and before you ask for a gate, to find every error and fix it.
