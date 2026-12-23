@@ -3119,19 +3119,6 @@ class KernelJointSweepOutput(ContractModel):
     values: Values6
 
 
-class KernelDrawSheetValues1(ContractModel):
-    """
-    A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    sheet: sheet_schema.DrawingSheet
-    annotations: annotations_schema.DrawingAnnotations
-
-
 class KernelStepQueryInput(ContractModel):
     """
     A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
@@ -3149,21 +3136,17 @@ class KernelStepQueryInput(ContractModel):
     """
 
 
-class KernelDrawSheetOutput(ContractModel):
+class KernelDrawSheetValues1(ContractModel):
     """
-    A drawn sheet: the painted list and its annotation model; or a refused one: the findings that refused it, at least one. A refused sheet is never painted (design-v8.7 §10 Part sheets)
+    A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    operation: Literal["draw_sheet"]
-    kernel: KernelIdentity
-    values: KernelDrawSheetValues1 | KernelSheetRefused
-    """
-    A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
-    """
+    sheet: sheet_schema.DrawingSheet
+    annotations: annotations_schema.DrawingAnnotations
 
 
 class KernelInspectInput(
@@ -3240,6 +3223,23 @@ class KernelInspectInput(
     ]
     """
     What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
+    """
+
+
+class KernelDrawSheetOutput(ContractModel):
+    """
+    A drawn sheet: the painted list and its annotation model; or a refused one: the findings that refused it, at least one. A refused sheet is never painted (design-v8.7 §10 Part sheets)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["draw_sheet"]
+    kernel: KernelIdentity
+    values: KernelDrawSheetValues1 | KernelSheetRefused
+    """
+    A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
     """
 
 

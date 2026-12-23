@@ -321,6 +321,24 @@ export type SheetVec31 = [number, number, number];
  */
 export type SheetPoint = [number, number];
 /**
+ * @minItems 3
+ * @maxItems 3
+ *
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetVec3".
+ */
+export type SheetVec32 = [number, number, number];
+/**
+ * A closed loop of sheet points in sheet millimetres; the last point joins the first without repeating it
+ *
+ * @minItems 3
+ * @maxItems 2048
+ *
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetLoop".
+ */
+export type SheetLoop = [SheetPoint, SheetPoint, SheetPoint, ...SheetPoint[]];
+/**
  * ISO 13715 edge size limits [lower, upper] in mm, as the record states them
  *
  * @minItems 2
@@ -2341,6 +2359,137 @@ export interface DrawingSheet {
    * via the `definition` "SheetItem".
    */
   items: (SheetLine | SheetPolygon | SheetCircle | SheetRect | SheetText)[];
+  /**
+   * The section views, in view order; omitted when the sheet has none. Each also has its entry in `views`
+   *
+   * @maxItems 16
+   */
+  sections?:
+    | []
+    | [SheetSection]
+    | [SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ];
 }
 /**
  * An ISO 216 sheet in landscape
@@ -2397,7 +2546,7 @@ export interface SheetView {
    * via the `definition` "SheetSlug".
    */
   id: string;
-  beside: "principal" | "above" | "below" | "left" | "right";
+  beside: "principal" | "above" | "below" | "left" | "right" | "section";
   direction: SheetVec3;
   up: SheetVec31;
   origin_mm: SheetPoint;
@@ -2426,7 +2575,7 @@ export interface SheetBox {
 export interface SheetLine {
   kind: "line";
   /**
-   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block; hatch a section view's lining or solid fill, and section its cutting-plane line, arrows and letters and its label
    *
    * This interface was referenced by `DrawingSheet`'s JSON-Schema
    * via the `definition` "SheetRole".
@@ -2446,7 +2595,9 @@ export interface SheetLine {
     | "note"
     | "furniture"
     | "cell"
-    | "label";
+    | "label"
+    | "hatch"
+    | "section";
   /**
    * The annotation or furniture an item belongs to, such as a dimension id, datum_A or title_block
    *
@@ -2475,7 +2626,7 @@ export interface SheetLine {
 export interface SheetPolygon {
   kind: "polygon";
   /**
-   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block; hatch a section view's lining or solid fill, and section its cutting-plane line, arrows and letters and its label
    *
    * This interface was referenced by `DrawingSheet`'s JSON-Schema
    * via the `definition` "SheetRole".
@@ -2495,7 +2646,9 @@ export interface SheetPolygon {
     | "note"
     | "furniture"
     | "cell"
-    | "label";
+    | "label"
+    | "hatch"
+    | "section";
   /**
    * The annotation or furniture an item belongs to, such as a dimension id, datum_A or title_block
    *
@@ -2524,7 +2677,7 @@ export interface SheetPolygon {
 export interface SheetCircle {
   kind: "circle";
   /**
-   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block; hatch a section view's lining or solid fill, and section its cutting-plane line, arrows and letters and its label
    *
    * This interface was referenced by `DrawingSheet`'s JSON-Schema
    * via the `definition` "SheetRole".
@@ -2544,7 +2697,9 @@ export interface SheetCircle {
     | "note"
     | "furniture"
     | "cell"
-    | "label";
+    | "label"
+    | "hatch"
+    | "section";
   /**
    * The annotation or furniture an item belongs to, such as a dimension id, datum_A or title_block
    *
@@ -2569,7 +2724,7 @@ export interface SheetCircle {
 export interface SheetRect {
   kind: "rect";
   /**
-   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block; hatch a section view's lining or solid fill, and section its cutting-plane line, arrows and letters and its label
    *
    * This interface was referenced by `DrawingSheet`'s JSON-Schema
    * via the `definition` "SheetRole".
@@ -2589,7 +2744,9 @@ export interface SheetRect {
     | "note"
     | "furniture"
     | "cell"
-    | "label";
+    | "label"
+    | "hatch"
+    | "section";
   /**
    * The annotation or furniture an item belongs to, such as a dimension id, datum_A or title_block
    *
@@ -2615,7 +2772,7 @@ export interface SheetRect {
 export interface SheetText {
   kind: "text";
   /**
-   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block
+   * What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block; hatch a section view's lining or solid fill, and section its cutting-plane line, arrows and letters and its label
    *
    * This interface was referenced by `DrawingSheet`'s JSON-Schema
    * via the `definition` "SheetRole".
@@ -2635,7 +2792,9 @@ export interface SheetText {
     | "note"
     | "furniture"
     | "cell"
-    | "label";
+    | "label"
+    | "hatch"
+    | "section";
   /**
    * The annotation or furniture an item belongs to, such as a dimension id, datum_A or title_block
    *
@@ -2647,6 +2806,160 @@ export interface SheetText {
   size_mm: number;
   box: SheetBox;
   rotated: boolean;
+}
+/**
+ * One section view: its view and its parent view's ids in `views`, its letter, its cutting plane in the coordinates of the part's STEP, and its cut faces. The view keeps the side of the part that lies behind the plane, seen along `plane.normal` from the removed side; the arrows on the parent view point the way the section is seen
+ *
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetSection".
+ */
+export interface SheetSection {
+  /**
+   * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+   */
+  view: string;
+  /**
+   * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+   */
+  parent: string;
+  /**
+   * Letters run A, B, C in view order and skip I, O and Q, so the view is labelled "A-A"
+   */
+  letter: string;
+  plane: SheetPlane;
+  /**
+   * The faces the plane cuts in the part, the material the lining covers; at least one
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  faces: [SheetCutFace, ...SheetCutFace[]];
+}
+/**
+ * A cutting plane: a point on it and its unit normal, in the coordinates of the part's STEP, in mm
+ *
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetPlane".
+ */
+export interface SheetPlane {
+  origin_mm: SheetVec32;
+  normal: SheetVec32;
+}
+/**
+ * One cut face: its outer loop first, then the loops of its own holes
+ *
+ * This interface was referenced by `DrawingSheet`'s JSON-Schema
+ * via the `definition` "SheetCutFace".
+ */
+export interface SheetCutFace {
+  /**
+   * @minItems 1
+   * @maxItems 16
+   */
+  loops:
+    | [SheetLoop]
+    | [SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop, SheetLoop]
+    | [
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop
+      ]
+    | [
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop
+      ]
+    | [
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop
+      ]
+    | [
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop
+      ]
+    | [
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop
+      ]
+    | [
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop,
+        SheetLoop
+      ];
 }
 /**
  * A finding that refused a sheet: its stable code, such as drawing.feature_unknown or extension.gap, and a message that names the annotation

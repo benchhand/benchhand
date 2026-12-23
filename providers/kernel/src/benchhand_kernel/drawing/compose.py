@@ -11,6 +11,9 @@ smallest of the sheet sizes that holds the views, the annotations and the notes:
 sizes, or ``benchhand.toml``'s default ones, in order of area whatever order they are listed in. None holding them
 is ``drawing.sheet_too_small``. The sheet then runs every check, and any finding refuses it.
 
+Each ``section`` view (M4.13) is drawn after the others, with the cutting-plane marks on its parent view kept clear of the
+annotations, and placed in a row to the right of everything else, centred on the principal view.
+
 The title block names the part's own tolerance policy, or the product's general one when the part names none, with
 the angular limit of a limits policy, each limit as the policy states it. A view's own scale must be the sheet's. The
 work is bounded before it is done: at most 16 views, the annotation model's own bounds on dimensions, frames, datums
@@ -21,7 +24,7 @@ out and before any sheet size is tried, and again with the furniture. Past any o
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import build123d as bd
@@ -57,6 +60,8 @@ from benchhand_kernel.drawing.primitives import (
     text_at,
 )
 from benchhand_kernel.drawing.resolve import resolve_features
+from benchhand_kernel.drawing.section import build_section, cutting_plane
+from benchhand_kernel.drawing.sectionview import LETTERS, SectionView, plane_marks, section_primitives
 from benchhand_kernel.drawing.sheet import Cell, Sheet
 from benchhand_kernel.drawing.titleblock import Field, Title, title_block_fields
 from benchhand_kernel.drawing.views import draw_view
@@ -207,13 +212,59 @@ def _placed_views(shape: bd.Shape, plans: list[ViewPlan], scale: float) -> dict[
     return placed
 
 
-def _extent(views: dict[str, View], primitives: list[Primitive]) -> Box:
-    box = next(iter(views.values())).box
-    for view in views.values():
-        box = box.union(view.box)
+def _extent(views: Iterable[View], primitives: list[Primitive]) -> Box:
+    boxes = [view.box for view in views]
+    box = boxes[0]
+    for other in boxes[1:]:
+        box = box.union(other)
     for p in primitives:
         box = box.union(p.box)
     return box
+
+
+SECTION_GAP_MM = 15.0  # between the drawing so far and a section view, and between section views
+
+
+def _is_section(view: Any) -> bool:
+    return _text(view.kind) == "section"
+
+
+def _sections(
+    shape: bd.Shape,
+    drawing: ProjectPartDrawing,
+    features: Mapping[str, Any],
+    plans: Sequence[ViewPlan],
+    scale: float,
+) -> list[SectionView]:
+    """Each section view of the record, drawn at the origin, lettered A, B, C in view order."""
+    records = [view for view in drawing.views or () if _is_section(view)]
+    datums = drawing.datum_features or {}
+    return [
+        build_section(shape, record, letter, cutting_plane(record, features, datums, plans), scale)
+        for letter, record in zip(LETTERS, records, strict=False)
+    ]
+
+
+def _marks(sections: Sequence[SectionView], views: dict[str, View]) -> list[Primitive]:
+    """The cutting-plane marks on the parent views, which the placer keeps the annotations clear of."""
+    return [mark for section in sections for mark in plane_marks(views[section.parent], section)]
+
+
+def _arranged(
+    sections: Sequence[SectionView], views: dict[str, View], painted: list[Primitive]
+) -> list[SectionView]:
+    """The section views in a row to the right of everything drawn so far, centred on the principal view."""
+    if not sections:
+        return []
+    principal = next(iter(views.values())).box
+    x, y = _extent(views.values(), painted).x1 + SECTION_GAP_MM, (principal.y0 + principal.y1) / 2
+    placed = []
+    for section in sections:
+        box = section.view.box
+        moved = section.moved(Point(x - box.x0, y - (box.y0 + box.y1) / 2))
+        placed.append(moved)
+        x = moved.view.box.x1 + SECTION_GAP_MM
+    return placed
 
 
 def _border(width: float, height: float) -> tuple[Box, list[Primitive]]:
@@ -343,11 +394,15 @@ def compose(
     annotations = annotations_from_record(drawing, features)
     tolerance = general_tolerance(drawing, defaults)
     projection = _text(defaults.projection)
-    local = _placed_views(shape, plan_views(drawing.views or (), features, projection), scale)
-    chosen = place(annotations, local, features)
+    plans = plan_views([v for v in drawing.views or () if not _is_section(v)], features, projection)
+    local = _placed_views(shape, plans, scale)
+    drawn = _sections(shape, drawing, features, plans, scale)
+    chosen = place(annotations, local, features, _marks(drawn, local))
     laid_out = lay_out(annotations, local, features, chosen).primitives
-    _item_budget(len(laid_out))  # before any sheet size is tried
-    extent = _extent(local, laid_out)
+    placed = _arranged(drawn, local, laid_out + _marks(drawn, local))
+    painted = laid_out + section_primitives(placed, local)
+    _item_budget(len(painted))  # before any sheet size is tried
+    extent = _extent([*local.values(), *(s.view for s in placed)], painted)
     fields = title_block_fields(title, _text(drawing.type), tolerance, scale_text)
     for size in sizes:
         (width, height, frame, area, block, cells), furniture, extra = _furniture(
@@ -360,11 +415,12 @@ def compose(
             round((area.y0 + area.y1 - extent.y0 - extent.y1) / 2, 3),
         )
         views = {k: v.moved(shift) for k, v in local.items()}
+        sections = [section.moved(shift) for section in placed]
         laid = lay_out(annotations, views, features, chosen)
         return _sheet_budget(Sheet(
             title.pn, size, width, height, scale_text, projection, frame, area, block, views,
-            laid.primitives + extra, furniture, laid.dimensions, laid.frames, fields, cells, title.date,
-            features, drawing, annotations,
+            laid.primitives + section_primitives(sections, views) + extra, furniture, laid.dimensions,
+            laid.frames, fields, cells, title.date, features, drawing, annotations, sections,
         ))  # fmt: skip
     message = f"no sheet of {', '.join(sizes)} holds the views and annotations ({extent.width:.0f} x {extent.height:.0f} mm)"
     raise refused(SHEET_TOO_SMALL, message)

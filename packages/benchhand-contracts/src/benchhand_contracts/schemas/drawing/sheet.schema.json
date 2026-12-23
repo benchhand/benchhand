@@ -4,7 +4,7 @@
   "title": "DrawingSheet",
   "description": "Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets)",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -66,6 +66,14 @@
       "maxItems": 20000,
       "items": {
         "$ref": "#/$defs/SheetItem"
+      }
+    },
+    "sections": {
+      "description": "The section views, in view order; omitted when the sheet has none. Each also has its entry in `views`",
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/SheetSection"
       }
     }
   },
@@ -262,7 +270,8 @@
             "above",
             "below",
             "left",
-            "right"
+            "right",
+            "section"
           ]
         },
         "direction": {
@@ -357,7 +366,7 @@
       ]
     },
     "SheetRole": {
-      "description": "What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block",
+      "description": "What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; furniture, cell and label the border and the title block; hatch a section view's lining or solid fill, and section its cutting-plane line, arrows and letters and its label",
       "enum": [
         "dimension",
         "extension",
@@ -373,7 +382,9 @@
         "note",
         "furniture",
         "cell",
-        "label"
+        "label",
+        "hatch",
+        "section"
       ]
     },
     "SheetOwner": {
@@ -592,6 +603,93 @@
           "message": "no sheet of A4 holds the views and annotations (180 x 150 mm)"
         }
       ]
+    },
+    "SheetSection": {
+      "description": "One section view: its view and its parent view's ids in `views`, its letter, its cutting plane in the coordinates of the part's STEP, and its cut faces. The view keeps the side of the part that lies behind the plane, seen along `plane.normal` from the removed side; the arrows on the parent view point the way the section is seen",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "view",
+        "parent",
+        "letter",
+        "plane",
+        "faces"
+      ],
+      "properties": {
+        "view": {
+          "description": "The section's own entry in `views`, which holds the image of the kept side without hidden edges",
+          "$ref": "#/$defs/SheetSlug"
+        },
+        "parent": {
+          "description": "The view the cutting-plane line, arrows and letters are painted on: the first one that shows the plane edge-on",
+          "$ref": "#/$defs/SheetSlug"
+        },
+        "letter": {
+          "description": "Letters run A, B, C in view order and skip I, O and Q, so the view is labelled \"A-A\"",
+          "$ref": "#/$defs/SheetSectionLetter"
+        },
+        "plane": {
+          "$ref": "#/$defs/SheetPlane"
+        },
+        "faces": {
+          "description": "The faces the plane cuts in the part, the material the lining covers; at least one",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/SheetCutFace"
+          }
+        }
+      }
+    },
+    "SheetSectionLetter": {
+      "description": "A section's letter: A to Z without I, O and Q",
+      "type": "string",
+      "pattern": "^[A-HJ-NPR-Z]$"
+    },
+    "SheetPlane": {
+      "description": "A cutting plane: a point on it and its unit normal, in the coordinates of the part's STEP, in mm",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin_mm",
+        "normal"
+      ],
+      "properties": {
+        "origin_mm": {
+          "$ref": "#/$defs/SheetVec3"
+        },
+        "normal": {
+          "$ref": "#/$defs/SheetVec3"
+        }
+      }
+    },
+    "SheetCutFace": {
+      "description": "One cut face: its outer loop first, then the loops of its own holes",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "loops"
+      ],
+      "properties": {
+        "loops": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/SheetLoop"
+          }
+        }
+      }
+    },
+    "SheetLoop": {
+      "description": "A closed loop of sheet points in sheet millimetres; the last point joins the first without repeating it",
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 2048,
+      "items": {
+        "$ref": "#/$defs/SheetPoint"
+      }
     }
   }
 }

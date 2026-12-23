@@ -8,7 +8,7 @@ as ``drawing/sheet`` ``DrawingSheet`` (design-v8.7 §10 Part sheets; ported from
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
@@ -28,6 +28,7 @@ from benchhand_kernel.drawing.primitives import (
     Text,
 )
 from benchhand_kernel.drawing.resolved import Feature
+from benchhand_kernel.drawing.sectionview import SectionView
 from benchhand_kernel.drawing.titleblock import Field
 
 
@@ -60,6 +61,14 @@ class Sheet:
     features: dict[str, Feature]  # the resolved features, which the reconciliation projects on each view
     record: ProjectPartDrawing  # the [drawing] table the reconciliation holds the painted list to
     model: Annotations  # the measured annotation model
+    sections: list[SectionView] = field(
+        default_factory=list
+    )  # the section views, each also painted as a view
+
+    @property
+    def drawn_views(self) -> list[View]:
+        """Every view the sheet draws: the orthographic ones, then the sections."""
+        return [*self.views.values(), *(s.view for s in self.sections)]
 
 
 def _n(value: float) -> float:
@@ -120,8 +129,28 @@ def _view(view: View) -> dict[str, Any]:
     }
 
 
+def _section(section: SectionView) -> dict[str, Any]:
+    return {
+        "view": section.id,
+        "parent": section.parent,
+        "letter": section.letter,
+        "plane": {
+            "origin_mm": [c + 0.0 for c in section.origin],
+            "normal": [c + 0.0 for c in section.normal],
+        },
+        "faces": [{"loops": [[_xy(p) for p in loop] for loop in face]} for face in section.faces],
+    }
+
+
 def painted_list(sheet: Sheet) -> dict[str, Any]:
     """The sheet as ``DrawingSheet``: lengths rounded to 0.1 µm, annotations before furniture."""
+    painted = _painted(sheet)
+    if sheet.sections:
+        painted["sections"] = [_section(s) for s in sheet.sections]
+    return painted
+
+
+def _painted(sheet: Sheet) -> dict[str, Any]:
     return {
         "format": "benchhand.sheet/1",
         "pn": sheet.pn,
@@ -130,6 +159,6 @@ def painted_list(sheet: Sheet) -> dict[str, Any]:
         "projection": sheet.projection,
         "font": FONT,
         "fields": [{"key": f.key, "label": f.label, "value": f.value} for f in sheet.fields],
-        "views": [_view(view) for view in sheet.views.values()],
+        "views": [_view(view) for view in sheet.drawn_views],
         "items": [item(p) for p in sheet.annotations + sheet.furniture],
     }

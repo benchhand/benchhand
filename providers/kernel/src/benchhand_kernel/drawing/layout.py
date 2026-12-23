@@ -598,10 +598,16 @@ def _along_another(new: Sequence[Line], old: Sequence[Line]) -> bool:
     )
 
 
-def place(annotations: Annotations, views: dict[str, View], features: dict[str, Feature]) -> list[Place]:
-    """The first placement of each annotation, in placing order, that clashes with nothing placed before it.
+def place(
+    annotations: Annotations,
+    views: dict[str, View],
+    features: dict[str, Feature],
+    fixed: Sequence[Primitive] = (),
+) -> list[Place]:
+    """The first placement of each annotation, in placing order, that clashes with nothing placed before it, nor
+    with the ``fixed`` primitives, which are already painted, such as a section's cutting-plane marks.
     ``DrawingRefused`` with ``drawing.layout_unplaced`` names the first annotation that has none."""
-    centre = _centre_lines(views, features, annotations)
+    centre = [*_centre_lines(views, features, annotations), *fixed]
     board = _Board(views, features, centre, lint.strokes(views.values()), _geometry(views))
     chosen: list[Place] = []
     for item in _items(annotations, views, features):

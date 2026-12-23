@@ -17,6 +17,7 @@ direction: right
     "fields": "SheetField[1..32]" { constraint: "req" }
     "views": "SheetView[1..16]" { constraint: "req" }
     "items": "SheetItem[0..20000]" { constraint: "req" }
+    "sections": "SheetSection[0..16]"
   }
   "drawing_sheet__SheetPage": {
     class: owned
@@ -39,7 +40,7 @@ direction: right
     label: "SheetView  «type»"
     shape: sql_table
     "id": "SheetSlug" { constraint: "req" }
-    "beside": "enum principal|above|below|left|right" { constraint: "req" }
+    "beside": "enum principal|above|below|left|right|section" { constraint: "req" }
     "direction": "SheetVec3" { constraint: "req" }
     "up": "SheetVec3" { constraint: "req" }
     "origin_mm": "SheetPoint" { constraint: "req" }
@@ -55,79 +56,41 @@ direction: right
     "x1": "number" { constraint: "req" }
     "y1": "number" { constraint: "req" }
   }
-  "drawing_sheet__SheetItem": {
-    class: union
-    label: "SheetItem  «abstract»"
-    shape: sql_table
-    "kind": "discriminator" { constraint: "req" }
-  }
-  "drawing_sheet__SheetLine": {
+  "drawing_sheet__SheetSection": {
     class: owned
-    label: "SheetLine  «type»"
+    label: "SheetSection  «type»"
     shape: sql_table
-    "kind": "const line" { constraint: "req" }
-    "role": "SheetRole" { constraint: "req" }
-    "owner": "SheetOwner" { constraint: "req" }
-    "a": "SheetPoint" { constraint: "req" }
-    "b": "SheetPoint" { constraint: "req" }
-    "width_mm": "SheetStroke" { constraint: "req" }
-    "dash": "enum dashed|chain"
+    "view": "SheetSlug" { constraint: "req" }
+    "parent": "SheetSlug" { constraint: "req" }
+    "letter": "SheetSectionLetter" { constraint: "req" }
+    "plane": "SheetPlane" { constraint: "req" }
+    "faces": "SheetCutFace[1..64]" { constraint: "req" }
   }
-  "drawing_sheet__SheetPolygon": {
+  "drawing_sheet__SheetPlane": {
     class: owned
-    label: "SheetPolygon  «type»"
+    label: "SheetPlane  «type»"
     shape: sql_table
-    "kind": "const polygon" { constraint: "req" }
-    "role": "SheetRole" { constraint: "req" }
-    "owner": "SheetOwner" { constraint: "req" }
-    "points": "SheetPoint[3..64]" { constraint: "req" }
-    "filled": "boolean" { constraint: "req" }
-    "width_mm": "SheetStroke" { constraint: "req" }
+    "origin_mm": "SheetVec3" { constraint: "req" }
+    "normal": "SheetVec3" { constraint: "req" }
   }
-  "drawing_sheet__SheetCircle": {
+  "drawing_sheet__SheetCutFace": {
     class: owned
-    label: "SheetCircle  «type»"
+    label: "SheetCutFace  «type»"
     shape: sql_table
-    "kind": "const circle" { constraint: "req" }
-    "role": "SheetRole" { constraint: "req" }
-    "owner": "SheetOwner" { constraint: "req" }
-    "centre": "SheetPoint" { constraint: "req" }
-    "radius_mm": "number" { constraint: "req" }
-    "width_mm": "SheetStroke" { constraint: "req" }
-  }
-  "drawing_sheet__SheetRect": {
-    class: owned
-    label: "SheetRect  «type»"
-    shape: sql_table
-    "kind": "const rect" { constraint: "req" }
-    "role": "SheetRole" { constraint: "req" }
-    "owner": "SheetOwner" { constraint: "req" }
-    "box": "SheetBox" { constraint: "req" }
-    "width_mm": "SheetStroke" { constraint: "req" }
-  }
-  "drawing_sheet__SheetText": {
-    class: owned
-    label: "SheetText  «type»"
-    shape: sql_table
-    "kind": "const text" { constraint: "req" }
-    "role": "SheetRole" { constraint: "req" }
-    "owner": "SheetOwner" { constraint: "req" }
-    "text": "string" { constraint: "req" }
-    "size_mm": "number" { constraint: "req" }
-    "box": "SheetBox" { constraint: "req" }
-    "rotated": "boolean" { constraint: "req" }
+    "loops": "SheetLoop[1..16]" { constraint: "req" }
   }
 }
+"stub__drawing_sheet__SheetItem": {
+  class: stub
+  label: "SheetItem"
+  link: "./sheetitem.svg"
+}
 
-"aggregate__drawing_sheet"."drawing_sheet__SheetLine" -> "aggregate__drawing_sheet"."drawing_sheet__SheetItem": { class: inheritance }
-"aggregate__drawing_sheet"."drawing_sheet__SheetPolygon" -> "aggregate__drawing_sheet"."drawing_sheet__SheetItem": { class: inheritance }
-"aggregate__drawing_sheet"."drawing_sheet__SheetCircle" -> "aggregate__drawing_sheet"."drawing_sheet__SheetItem": { class: inheritance }
-"aggregate__drawing_sheet"."drawing_sheet__SheetRect" -> "aggregate__drawing_sheet"."drawing_sheet__SheetItem": { class: inheritance }
-"aggregate__drawing_sheet"."drawing_sheet__SheetText" -> "aggregate__drawing_sheet"."drawing_sheet__SheetItem": { class: inheritance }
 "aggregate__drawing_sheet"."drawing_sheet"."page" -> "aggregate__drawing_sheet"."drawing_sheet__SheetPage": "page [1]" { class: composition }
 "aggregate__drawing_sheet"."drawing_sheet"."fields" -> "aggregate__drawing_sheet"."drawing_sheet__SheetField": "fields [1..32]" { class: composition }
 "aggregate__drawing_sheet"."drawing_sheet__SheetView"."box" -> "aggregate__drawing_sheet"."drawing_sheet__SheetBox": "box [1]" { class: composition }
 "aggregate__drawing_sheet"."drawing_sheet"."views" -> "aggregate__drawing_sheet"."drawing_sheet__SheetView": "views [1..16]" { class: composition }
-"aggregate__drawing_sheet"."drawing_sheet__SheetRect"."box" -> "aggregate__drawing_sheet"."drawing_sheet__SheetBox": "box [1]" { class: composition }
-"aggregate__drawing_sheet"."drawing_sheet__SheetText"."box" -> "aggregate__drawing_sheet"."drawing_sheet__SheetBox": "box [1]" { class: composition }
-"aggregate__drawing_sheet"."drawing_sheet"."items" -> "aggregate__drawing_sheet"."drawing_sheet__SheetItem": "items [0..20000]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet"."items" -> "stub__drawing_sheet__SheetItem": "items [0..20000]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet__SheetSection"."plane" -> "aggregate__drawing_sheet"."drawing_sheet__SheetPlane": "plane [1]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet__SheetSection"."faces" -> "aggregate__drawing_sheet"."drawing_sheet__SheetCutFace": "faces [1..64]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet"."sections" -> "aggregate__drawing_sheet"."drawing_sheet__SheetSection": "sections [0..16]" { class: composition }

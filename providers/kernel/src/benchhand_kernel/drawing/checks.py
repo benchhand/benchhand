@@ -13,6 +13,8 @@ features are, and the painted list decides whether it is there and attached.
 - **The frame attachment**: a frame on a feature of size beneath that feature's size dimension and on its shoulder,
   with no leader of its own; a frame on a surface on its own leader to the surface's edge.
 - **The title block**: no placeholder, no claim of approval, a scale every view is drawn at, every value in its cell.
+- **The section checks** (``sectioncheck``): ``section.no_material``, ``section.hatch`` and ``section.plane_marked``
+  on each section view's cut faces and painted marks; the four checks above read the section's primitives too.
 - **Reconciliation [C-21]**: each ``[drawing]`` dimension painted on its own features with its value, its
   dimension line and its two arrows on its extension lines, its basic box when it is basic, and for a diameter or
   radius a leader that ends with its arrow where the view draws the feature's circle and a shoulder under its value;
@@ -63,6 +65,7 @@ from benchhand_kernel.drawing.primitives import (
     Text,
 )
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature
+from benchhand_kernel.drawing.sectioncheck import check_sections
 from benchhand_kernel.drawing.sheet import Sheet, item
 from benchhand_kernel.drawing.titleblock import check_title_block
 
@@ -77,7 +80,7 @@ def _area_findings(sheet: Sheet) -> list[Finding]:
             findings.append(
                 Finding("sheet.outside", f"{lint.name(p)} is outside the drawing frame or on the title block")
             )
-    views = list(sheet.views.values())
+    views = sheet.drawn_views
     for index, view in enumerate(views):
         if not sheet.drawing_area.contains(view.box):
             findings.append(Finding("sheet.outside", f"view {view.plan.id} is outside the drawing area"))
@@ -92,8 +95,8 @@ def lint_overlaps(sheet: Sheet) -> list[Finding]:
     """Text and frames over each other, over view geometry or over any annotation line; dimension lines across the
     geometry; anything outside the frame or on the title block; views on one another."""
     crossing = lint.lines(sheet.annotations)
-    findings = lint.box_findings(lint.solids(sheet.annotations), lint.strokes(sheet.views.values()), crossing)
-    geometry = [s for view in sheet.views.values() for s in (*view.visible, *view.hidden)]
+    findings = lint.box_findings(lint.solids(sheet.annotations), lint.strokes(sheet.drawn_views), crossing)
+    geometry = [s for view in sheet.drawn_views for s in (*view.visible, *view.hidden)]
     return findings + lint.dimension_line_findings(crossing, geometry) + _area_findings(sheet)
 
 
@@ -186,7 +189,7 @@ def _scale_findings(sheet: Sheet, painted: dict[str, Text]) -> list[Finding]:
     stated = int(numerator) / int(denominator)
     return [
         Finding("title.scale", f"scale {text} but view {view_id} is drawn at {view.scale:g}")
-        for view_id, view in sheet.views.items()
+        for view_id, view in ((v.plan.id, v) for v in sheet.drawn_views)
         if abs(view.scale - stated) > 1e-9 * stated
     ]
 
@@ -550,4 +553,5 @@ def check_sheet(sheet: Sheet) -> list[Finding]:
         + check_frame_attachment(sheet)
         + check_title(sheet)
         + reconcile(sheet)
+        + check_sections(sheet)
     )
