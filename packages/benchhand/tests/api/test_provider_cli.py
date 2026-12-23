@@ -788,14 +788,19 @@ SEEDED = "SEEDED-SECRET-MARKER-7f3a"
 @pytest.fixture
 def at(monkeypatch: pytest.MonkeyPatch) -> Any:
     """Make ``where`` the run's host: its project the working directory, its user folder the user configuration,
-    and its ``builtin`` folder where the built-in providers' module lies, which ``Host.current`` reads."""
+    and its ``builtin`` folder where the built-in providers' module lies, which ``Host.current`` reads, and the only
+    built-in folder: the checkout's other built-in manifests aren't read."""
 
     def place(where: World) -> None:
         (where.project / "design").mkdir(exist_ok=True)
         monkeypatch.chdir(where.project)
         monkeypatch.setattr(builtin_package, "__file__", str(where.root / "builtin" / "__init__.py"))
         real = Host.current
-        monkeypatch.setattr(Host, "current", lambda: dataclasses.replace(real(), user_config_dir=where.user))
+        monkeypatch.setattr(
+            Host,
+            "current",
+            lambda: dataclasses.replace(real(), user_config_dir=where.user, checkout_manifests=()),
+        )
 
     return place
 

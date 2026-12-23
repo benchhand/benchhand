@@ -5,8 +5,10 @@
 """The shipped manifest and lock started through the real host (spec 010, FR-030, FR-060, FR-076).
 
 These run in the root workspace's environment, which has ``benchhand_core`` and not scikit-topt: ``task
-provider-topopt-scikit`` runs them after the provider's own suite. The host finds the shipped manifest built-in, at
-the path its ``CHECKOUT_PROVIDERS`` entry names (``benchhand_core.freecad.workspace``), and builds the environment
+provider-topopt-scikit`` runs them after the provider's own suite. The host is the one ``benchhand`` builds from this
+checkout, through its edge (``build_edge`` over ``Host.current()``), given no built-in folder: it finds the shipped
+manifest built-in, at the path its ``CHECKOUT_PROVIDERS`` entry names (``benchhand_core.freecad.workspace``,
+``checkout_builtins``), and builds the environment
 from the lock's bytes through spec 010's builder: the index's pins as they are, and benchhand's own distributions and
 the provider's package as wheels built from this checkout in place of their placeholder pins. A copy of the manifest
 listed elsewhere gets its lock as it is, and no checkout wheel. The provider then starts from that
@@ -23,17 +25,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.config import ConfigPaths, load_config
+from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand_core.freecad.workspace import WHEELS_FOLDER
 from benchhand_core.middleware.step import CallContext, Surface, ToolReport
-from benchhand_core.providers import InputRoots, ProviderHost
+from benchhand_core.providers import ProviderHost
 from benchhand_core.providers.calls import HookOutcome
-from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.discovery import Source
 from benchhand_core.providers.environments.lock import parse_resolved_set
 from benchhand_core.providers.environments.store import MARKER_FILE, environments_folder
 
 FOLDER = Path(__file__).resolve().parents[1]
-PROVIDERS = FOLDER.parent
 MANIFEST = FOLDER / "benchhand-provider.toml"
 FIXTURES = FOLDER / "tests" / "fixtures"
 NAME = "topopt-scikit"
@@ -55,26 +56,20 @@ def test_the_shipped_lock_is_a_resolved_set_the_host_can_key() -> None:
     assert all(entry.sha256 for entry in resolved)
 
 
-def _host(root: Path, cache: Path) -> ProviderHost:
-    """The host over this checkout's ``providers/`` as its built-in root, so it finds the shipped manifest and its
-    lock where they are."""
-    user, project = root / "user", root / "project"
-    user.mkdir()
-    project.mkdir()
-    loaded = load_config(
-        ConfigPaths(
-            user_file=user / "benchhand.toml", project_file=project / "benchhand.toml", home=root / "home"
-        )
-    )
-    assert UV is not None
-    return ProviderHost(
-        loaded,
-        project_root=project,
-        builtin_root=PROVIDERS,
-        roots=[],
-        builder=EnvironmentBuilder(UV, cache, build_timeout_s=BUILD_WAIT_S),
-        input_roots=InputRoots(project=project, user_config=user, package=(PROVIDERS,)),
-    )
+def _edge(root: Path, monkeypatch: pytest.MonkeyPatch) -> Edge:
+    """The edge ``benchhand`` builds from this checkout in a project of the user's: ``Host.current()``, given no
+    built-in folder or manifest, with the user's folders, the environment cache and the project in ``root``, all
+    fresh. It reads the user's file as it is, so nothing lists the manifest."""
+    project = root / "project"
+    (project / "design").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(root / "home"))
+    for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"):
+        monkeypatch.setenv(name, str(root / "home" / name.lower()))
+    monkeypatch.setenv("BENCHHAND_CACHE_DIR", str(root / "cache"))
+    for name in ("BENCHHAND_STATE_DIR", "BENCHHAND_WHEELHOUSE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(project)
+    return build_edge(None, Host.current())
 
 
 def _call(host: ProviderHost, root: Path, density_input: dict[str, Any]) -> tuple[HookOutcome, Path]:
@@ -101,9 +96,13 @@ def _call(host: ProviderHost, root: Path, density_input: dict[str, Any]) -> tupl
     return lease.call(METHOD, params).result(BUILD_WAIT_S), out_dir
 
 
-def test_the_host_builds_the_shipped_lock_and_the_provider_answers_a_density_call(tmp_path: Path) -> None:
-    cache = tmp_path / "cache"
-    host = _host(tmp_path, cache)
+def test_the_checkout_edge_finds_the_shipped_manifest_built_in_and_the_provider_answers_a_density_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    edge = _edge(tmp_path, monkeypatch)
+    host = edge.providers
+    assert host is not None
+    cache = (tmp_path / "cache").resolve()
     mesh = tmp_path / "project" / "mesh.msh"
     shutil.copyfile(FIXTURES / "cantilever.msh", mesh)
     groups = tmp_path / "project" / "groups.json"
@@ -120,6 +119,8 @@ def test_the_host_builds_the_shipped_lock_and_the_provider_answers_a_density_cal
         "maxIterations": 2,
     }
     try:
+        found = {each.name: (each.source, each.path) for each in host.discover().providers}
+        assert found[NAME] == (Source.BUILTIN, MANIFEST)
         outcome, _ = _call(host, tmp_path, density_input)
     finally:
         host.close()

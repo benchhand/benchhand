@@ -28,7 +28,9 @@ A ``uv`` provider's lock may pin benchhand's own distributions the same way, one
 ``providers/solver-calculix/locks/requirements.txt`` and ``providers/topopt-scikit/locks/requirements.txt`` do. Only
 a provider ``CHECKOUT_PROVIDERS`` names, found built-in at the manifest that entry names in the checkout, gets wheels
 in their place, and only for the distributions that entry lists: the host decides that (``providers/host.py``), and
-every other lock goes to the builder as it is.
+every other lock goes to the builder as it is. The checkout's solver-calculix and topopt-scikit manifests lie under
+``providers/``, outside the built-in providers' folder: ``checkout_builtins`` names them, and the edge has discovery
+read them as built-in, so a user's checkout host starts them. A copy of one that a user lists stays theirs.
 ``uv_lock_with_workspace_wheels`` gives the lock text with each of those lines replaced by a direct pin of the wheel
 built from the entry's member of that name, so the host launches the provider from its shipped manifest in a
 checkout. Only the empty file's sha256 marks a pin as unpublished: a pin at ``0.0.0`` with a real wheel's sha256 is
@@ -126,6 +128,20 @@ CHECKOUT_PROVIDERS: Mapping[str, CheckoutProvider] = MappingProxyType(
     }
 )
 """Each ``uv`` provider, by name, whose lock a source checkout's wheels may stand in for, and which of its pins."""
+
+
+def checkout_builtins(package: Path | None = None) -> tuple[Path, ...]:
+    """The manifests discovery reads as built-in besides those of the built-in providers' folder: when the
+    ``benchhand_core`` at ``package`` (by default the one in use) runs from a source checkout that holds an entry's
+    members, the manifest each ``CHECKOUT_PROVIDERS`` entry names in that checkout, unless it lies in
+    ``benchhand_core``'s own package data, the built-in folder discovery reads anyway. An installed release has none.
+    A manifest that is missing is still named, so discovery records that it looked there."""
+    found: list[Path] = []
+    for entry in CHECKOUT_PROVIDERS.values():
+        checkout = source_checkout(package, members=entry.members)
+        if checkout is not None and not entry.manifest.is_relative_to(CORE_PACKAGE):
+            found.append(checkout / entry.manifest)
+    return tuple(found)
 
 
 def source_checkout(

@@ -81,7 +81,18 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
     report: dict[str, Any],
 ) -> None:
     manifests = _checks(report, "provider.manifest.")
-    assert list(manifests) == ["provider.manifest.freecad", "provider.manifest.sheet_flatmat"]
+    # From a checkout, the solver and topopt providers' manifests in providers/ are built-in too (checkout_builtins).
+    assert list(manifests) == [
+        "provider.manifest.freecad",
+        "provider.manifest.sheet_flatmat",
+        "provider.manifest.solver_calculix",
+        "provider.manifest.topopt_scikit",
+    ]
+    for name in ("solver_calculix", "topopt_scikit"):
+        assert (
+            manifests[f"provider.manifest.{name}"]["status"],
+            _facts(manifests[f"provider.manifest.{name}"])["source"],
+        ) == ("pass", "builtin")
     check = manifests["provider.manifest.freecad"]
     assert check["title"] == "freecad manifest"
     assert check["status"] == "pass"
@@ -104,7 +115,12 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
 
 def test_doctor_json_lists_the_environment_state_of_each_built_in_provider(report: dict[str, Any]) -> None:
     environments = _checks(report, "provider.environment.")
-    assert list(environments) == ["provider.environment.freecad", "provider.environment.sheet_flatmat"]
+    assert list(environments) == [
+        "provider.environment.freecad",
+        "provider.environment.sheet_flatmat",
+        "provider.environment.solver_calculix",
+        "provider.environment.topopt_scikit",
+    ]
     check = environments["provider.environment.freecad"]
     assert check["title"] == "freecad environment"
     assert check["status"] == "skip"

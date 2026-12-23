@@ -613,7 +613,7 @@ reason = "new v8 test module: the sheet-bracket record (hints, material sub-tabl
 [[module]]
 path = "tests/test_solver_calculix_host.py"
 disposition = "keep"
-reason = "new v8 test module: the provider host starts solver-calculix from its shipped manifest and lock (design-v8.7 §6 Install, M3.14)"
+reason = "new v8 test module: the checkout CLI finds solver-calculix built-in and its host starts it from the shipped manifest and lock (design-v8.7 §6 Install, M3.14)"
 
 [[module]]
 path = "tests/test_solver_calculix_pins.py"

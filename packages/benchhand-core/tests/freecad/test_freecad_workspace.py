@@ -24,6 +24,7 @@ from benchhand_core.freecad.workspace import (
     TOPOPT_MEMBERS,
     WHEELS_FOLDER,
     WORKSPACE_MEMBERS,
+    checkout_builtins,
     checkout_wheels,
     source_checkout,
     unpublished_pins,
@@ -81,6 +82,20 @@ def test_an_installed_benchhand_core_has_no_checkout(tmp_path: Path) -> None:
 
 def test_a_checkout_whose_member_has_another_name_is_none(tmp_path: Path) -> None:
     assert source_checkout(checkout_like(tmp_path, rename="benchhand-freecad")) is None
+
+
+def test_this_checkout_adds_the_built_in_manifests_that_lie_outside_the_built_in_folder() -> None:
+    """sheet-flatmat's manifest lies in the built-in folder, which discovery reads anyway, so it isn't named twice."""
+    assert checkout_builtins() == (
+        REPO / "providers/solver-calculix/benchhand-provider.toml",
+        REPO / "providers/topopt-scikit/benchhand-provider.toml",
+    )
+
+
+def test_an_installed_benchhand_core_adds_no_built_in_manifest(tmp_path: Path) -> None:
+    installed = tmp_path / "venv/lib/python3.13/site-packages/benchhand_core"
+    installed.mkdir(parents=True)
+    assert checkout_builtins(installed) == ()
 
 
 def test_the_shipped_lock_pins_each_workspace_distribution_at_the_placeholder() -> None:
