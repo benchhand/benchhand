@@ -1,0 +1,489 @@
+capabilities:
+  - id: model-build
+    title: Build a version
+    purpose: Build a version from the agent's model.py in the CadQuery
+      or build123d kernel provider and return STEP AP242, GLB and
+      the build manifest as artifacts. The agent writes geometry,
+      and nothing else is scripted. Each version exports product.step
+      and product.glb with product occurrences only, and scene.step
+      and scene.glb with all of them (plan section 12a).
+    layer: providers
+    container: containers.md:kernels
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - providers/kernel
+    contracts:
+      - provider/protocol.schema.json#/$defs/KernelBuildParams
+      - provider/protocol.schema.json#/$defs/KernelBuildResult
+    prototype:
+      - skills/cad-model/scripts/cad_model.py
+      - skills/cad-model/scripts/cadmodel/build.py
+      - skills/cad-model/scripts/cadmodel/agreement.py
+      - skills/cad-model/scripts/cadmodel/stepfile.py
+      - skills/cad-model/scripts/cadmodel/manufacture.py
+      - skills/cad-model/scripts/run_cadquery.py
+      - skills/cad-model/scripts/run_build123d.py
+      - skills/cad-design/scripts/build_reference.py
+    depends_on:
+      - provider-host
+      - provider-environments
+      - version-snapshots
+      - existing-equipment
+    note: The owner decided on 2026-11-28 that building and checking run at any
+      stage, so model.build is not checked against flow.stage
+      (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
+      Spec 016 specs it. The owner decided on 2026-12-03 (clarify Q4)
+      that model.build writes its verified outputs into spec 003's staging
+      folder and spec 003's seal moves them, which resolves artifact-placement.
+    adrs:
+      - 7
+      - 13
+  - id: model-export
+    title: Mesh exports
+    purpose: Export a version's parts as STL and 3MF.
+    layer: providers
+    container: containers.md:kernels
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - providers/kernel
+    contracts:
+      - provider/protocol.schema.json#/$defs/KernelExportParams
+      - provider/protocol.schema.json#/$defs/KernelExportResult
+    prototype:
+      - skills/cad-model/scripts/cadmodel/threemf.py
+      - skills/cad-model/scripts/cadmodel/mesh.py
+    depends_on:
+      - model-build
+    adrs:
+      - 7
+  - id: model-inspect
+    title: Inspect geometry
+    purpose: Measure, section, mass properties and interference on
+      a built version, and a static inspection of a version, through
+      the kernel inspect hook.
+    layer: providers
+    container: containers.md:kernels
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - providers/kernel
+    contracts:
+      - provider/protocol.schema.json#/$defs/KernelInspectParams
+      - provider/protocol.schema.json#/$defs/KernelInspectResult
+    prototype:
+      - skills/cad-model/scripts/cad_model.py
+      - skills/cad-model/scripts/cadmodel/check.py
+      - skills/cad-model/scripts/cadmodel/occ.py
+    depends_on:
+      - model-build
+    note: Spec 016 specs it. The owner decided on 2026-12-03 (clarify
+      Q1) that a kernel provider measures and never judges, so model.check
+      and every verdict over the record move to list item 31, checks
+      (check-orchestration).
+    adrs:
+      - 7
+  - id: model-diff
+    title: Version diff
+    purpose: Compare two versions part by part. The plan homes the
+      prototype's diff in the kernel providers; the CAD-libraries
+      study proposes the tool and a result contract (a STEP-sha256
+      fast path, an exact partition under a time budget, a labelled
+      voxel fallback, the changed fingerprint domains).
+    layer: providers
+    container: containers.md:kernels
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: architecture
+      ref: docs/architecture/reference-map.yaml#skills/cad-model/scripts/cadmodel/diff.py
+    owner:
+      - providers/kernel
+    contracts_planned:
+      - a version-diff result contract (spec 016)
+    prototype:
+      - skills/cad-model/scripts/cad_model.py
+      - skills/cad-model/scripts/cadmodel/diff.py
+    depends_on:
+      - model-inspect
+      - version-snapshots
+    note: Spec 016 specs model.diff and publishes the version-diff result
+      contract, as an operation on the kernel inspect hook (owner, 2026-12-03,
+      clarify Q3). List item 30's edit loop reuses the contract.
+    adrs:
+      - 7
+  - id: part-sdk
+    title: Part SDK
+    purpose: 'The package model.py imports: safe booleans with volume-envelope
+      checks, holes, fillets, components and fonts with stable imports.
+      sdk://describe lists the signatures.'
+    layer: providers
+    container: containers.md:sdk
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-sdk
+    mcp:
+      resources:
+        - sdk://describe
+      phase: 4
+      sources:
+        - kind: plan
+          ref: docs/design-plan.md#12-build-api-d7
+      baseline:
+        - sdk.describe
+    prototype:
+      - skills/cad-model/scripts/cadmodel/safe.py
+      - skills/cad-model/scripts/cadmodel/holes.py
+      - skills/cad-model/scripts/cadmodel/fillets.py
+      - skills/cad-model/scripts/cadmodel/components.py
+      - skills/cad-model/scripts/cadmodel/fonts.py
+      - skills/cad-model/scripts/cadmodel/occ_derived.py
+      - skills/cad-model/scripts/cadmodel/orientation.py
+      - skills/cad-model/NOTICE
+    adrs:
+      - 7
+      - 12
+  - id: generators
+    title: Parametric generators
+    purpose: Generators for ISO and ASME holes and counterbores, purchased
+      fasteners and bearings (bd_warehouse), and bosses, ribs and
+      sheet flanges. They emit reviewable model.py fragments.
+    layer: providers
+    container: containers.md:sdk
+    phase: 4
+    status: planned
+    scope: baseline
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
+    owner:
+      - packages/benchhand-sdk
+    depends_on:
+      - part-sdk
+    note: The owner decided on 2026-12-03 (spec 016 clarify Q2) that list
+      item 33, part sourcing, specs the fragment generators, with sheet
+      flanges in list item 34, sheet metal. Spec 016 keeps the SDK's hole
+      helper and the bd_warehouse pin.
+    adrs:
+      - 7
+  - id: sheet-metal-unfold
+    title: Sheet-metal unfold
+    purpose: Unfold a sheet-metal part with flatmat, pinned exactly,
+      through cad-app/unfold into a DXF and a bend table with the flat
+      size and area, and a flat STEP when the request asks for one, with
+      K-factors per thickness from the supplier capability profile, and
+      compare them with the manufacturing build. A part flatmat refuses
+      is a fail, and a flat it warns about isn't a pass. FreeCAD SheetMetal
+      is the oracle for the golden fixtures. A trial behind
+      process.sheet_forming.*.
+    layer: providers
+    container: containers.md:sheetProvider
+    phase: 4
+    status: planned
+    scope: baseline
+    note: The engine moved from the SheetMetal addon to flatmat on
+      2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The
+      sheet-flatmat provider runs it, in a uv project of its own so OCP stays
+      out of the root workspace (bhn-1uncx). The host can't start a uv
+      provider yet, and the golden fixtures against SheetMetal and the flat
+      STEP aren't built.
+    source:
+      kind: plan
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
+    owner:
+      - providers/sheet-flatmat
+      - providers/checks-process
+    contracts:
+      - provider/protocol.schema.json#/$defs/CadAppUnfoldParams
+      - provider/protocol.schema.json#/$defs/CadAppUnfoldResult
+      - provider/protocol.schema.json#/$defs/CadAppUnfoldInput
+      - provider/protocol.schema.json#/$defs/CadAppUnfoldOutput
+    depends_on:
+      - freecad-runtime
+      - supplier-calibration
+      - process-checks
+    adrs:
+      - 6
+      - 13
+  - id: step-import
+    title: Supplier STEP import
+    purpose: Freeze supplier STEP bytes and their sha256 into sources/,
+      read them back, inspect them, and draft the procurement entry.
+    layer: core
+    container: containers.md:recordOps
+    phase: 4
+    status: proposed
+    scope: deferred
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 6, item 8
+    owner:
+      - packages/benchhand-core
+    depends_on:
+      - model-inspect
+      - record-ops
+    adrs:
+      - 17
+  - id: sketch-mode
+    title: Sketch mode
+    purpose: A quick iterative build that seals nothing and runs none
+      of the slow checks, giving conceptual renders and high-level
+      checks only. Nothing it produces is a version or counts as
+      evidence, and a sketch can be promoted into a normal design
+      build.
+    layer: providers
+    container: containers.md:kernels
+    phase: 4
+    status: proposed
+    scope: deferred
+    source:
+      kind: design
+      ref: docs/design/edit-loop-performance.md#sketch-mode-owner-decision-2026-11-28
+    owner:
+      - packages/benchhand-core
+      - providers/kernel-cadquery
+      - providers/kernel-build123d
+    depends_on:
+      - model-build
+      - render-output
+      - job-service
+    open_questions:
+      - sketch-mode-checks
+    adrs:
+      - 18
+
+tools:
+  - name: model.build
+    capability: model-build
+    access: write
+    input: model/build.schema.json
+    output: model/build.schema.json#/$defs/BuildPayload
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    flag: kernel-tools
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/model/build.tsp#ModelBuildTool
+    replaces:
+      - cad_model.py run
+  - name: model.export
+    capability: model-export
+    access: write
+    input: model/export.schema.json
+    output: model/export.schema.json#/$defs/ExportPayload
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    flag: kernel-tools
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/model/export.tsp#ModelExportTool
+  - name: model.measure
+    capability: model-inspect
+    access: read
+    input: model/inspect.schema.json#/$defs/MeasureInput
+    output: model/inspect.schema.json#/$defs/MeasurePayload
+    envelope: sync
+    gate: none
+    phase: 4
+    flag: kernel-tools
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/model/inspect.tsp#ModelMeasureTool
+  - name: model.section
+    capability: model-inspect
+    access: read
+    input: model/inspect.schema.json#/$defs/SectionInput
+    output: model/inspect.schema.json#/$defs/SectionPayload
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    flag: kernel-tools
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/model/inspect.tsp#ModelSectionTool
+  - name: model.mass_props
+    capability: model-inspect
+    access: read
+    input: model/inspect.schema.json#/$defs/MassPropsInput
+    output: model/inspect.schema.json#/$defs/MassPropsPayload
+    envelope: sync
+    gate: none
+    phase: 4
+    flag: kernel-tools
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/model/inspect.tsp#ModelMassPropsTool
+  - name: model.interference
+    capability: model-inspect
+    access: read
+    input: model/inspect.schema.json#/$defs/InterferenceInput
+    output: model/inspect.schema.json#/$defs/InterferencePayload
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    flag: kernel-tools
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/model/inspect.tsp#ModelInterferenceTool
+  - name: model.inspect
+    capability: model-inspect
+    access: read
+    input: model/inspect.schema.json#/$defs/InspectInput
+    output: model/inspect.schema.json#/$defs/InspectPartsPayload
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    flag: kernel-tools
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/model/inspect.tsp#ModelInspectTool
+    note: The study extends model.measure to any STEP and adds layered
+      validity under a time budget.
+  - name: model.diff
+    capability: model-diff
+    access: read
+    input: model/diff.schema.json#/$defs/DiffInput
+    output: model/diff.schema.json
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    flag: kernel-tools
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/model/diff.tsp#ModelDiffTool
+    replaces:
+      - cad_model.py diff
+  - name: sdk.describe
+    capability: part-sdk
+    access: read
+    input: sdk/describe.schema.json
+    output: sdk/describe.schema.json#/$defs/SdkDescription
+    envelope: sync
+    gate: none
+    phase: 4
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/sdk/describe.tsp#SdkDescribeTool
+    note: The baseline tool of sdk://describe (spec 016, FR-049). It reads the
+      SDK's generated signature listing and starts no kernel.
+  - name: part.import_step
+    capability: step-import
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync-or-job
+    gate: none
+    phase: 4
+    status: proposed
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 6, item 8
+
+cli:
+  - name: inspect
+    capability: model-inspect
+    status: proposed
+    phase: 3
+    mcp:
+      - model.inspect
+    access: read
+    role: read-only-adapter
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 3
+    open_questions:
+      - read-only-cli
+  - name: measure
+    capability: model-inspect
+    status: proposed
+    phase: 3
+    mcp:
+      - model.measure
+    access: read
+    role: read-only-adapter
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 3
+    open_questions:
+      - read-only-cli
+  - name: diff
+    capability: model-diff
+    status: proposed
+    phase: 3
+    mcp:
+      - model.diff
+    access: read
+    role: read-only-adapter
+    source:
+      kind: study
+      ref: lane8-agentcad.md section 3
+    open_questions:
+      - read-only-cli
+
+prototype_commands:
+  - command: build_reference.py
+    path: skills/cad-design/scripts/build_reference.py
+    capability: model-build
+    note: Builds the cad-design reference parts in one kernel; a development
+      fixture, so no tool.
+    replaced_without_tool: internal
+  - command: cad_model.py run
+    path: skills/cad-model/scripts/cad_model.py
+    capability: model-build
+  - command: cad_model.py check
+    path: skills/cad-model/scripts/cad_model.py
+    capability: model-inspect
+  - command: cad_model.py diff
+    path: skills/cad-model/scripts/cad_model.py
+    capability: model-diff
+  - command: cad_model.py latest
+    path: skills/cad-model/scripts/cad_model.py
+    capability: model-build
+    note: Repoints hw/versions/latest.json at the newest sealed version
+      after a run that sealed one and could not write it.
+  - command: cad_model.py store
+    path: skills/cad-model/scripts/cad_model.py
+    capability: model-build
+    note: Maintains the part store under hw/.cad/cache.
+  - command: run_build123d.py
+    path: skills/cad-model/scripts/run_build123d.py
+    capability: model-build
+    note: The build123d kernel runner that cad_model.py starts; the
+      kernel build hook replaces it.
+    replaced_without_tool: internal
+  - command: run_cadquery.py
+    path: skills/cad-model/scripts/run_cadquery.py
+    capability: model-build
+    note: The CadQuery kernel runner that cad_model.py starts; the
+      kernel build hook replaces it.
+    replaced_without_tool: internal

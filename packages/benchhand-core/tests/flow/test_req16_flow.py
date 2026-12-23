@@ -44,6 +44,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.evidence.reader import version_digest
 from benchhand_core.record.store import decision_from_text, read_record, render_new_decision
 from benchhand_core.record.validate import validate
+from capability_catalogue.catalogue import load_catalogue
 from record.evidence.conftest import build_legacy as build
 
 from .conftest import PROTOTYPE_FLOW
@@ -458,7 +459,7 @@ def test_the_engine_signs_nothing_the_contract_has_no_signature_field_and_the_ap
 
 def test_spec_012_adds_no_mcp_tool_and_no_cli_command_to_the_capability_catalogue() -> None:
     repo = Path(__file__).resolve().parents[4]
-    catalogue = yaml.safe_load((repo / "docs/architecture/capabilities.yaml").read_text(encoding="utf-8"))
+    catalogue = load_catalogue(repo / "docs/architecture/capabilities").data
     spec_012 = {"decision-records", "scoped-reapproval", "decision-manifest-hash"}
 
     live = [

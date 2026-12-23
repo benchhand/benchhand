@@ -1,0 +1,128 @@
+open_questions:
+  - id: no-phase
+    blocking: true
+    owner: project-owner
+    decision_needed: 'The phase that delivers policy-default and
+      the recheck and work modules.'
+    origin: existing
+    question: The plan names policy-default and the recheck and work
+      modules, and no phase of its Steps delivers them.
+    pointers:
+      - docs/architecture/containers.md
+  - id: artifact-placement
+    blocking: false
+    origin: existing
+    question: Which component moves a provider's verified artifacts
+      into hw/; the record store writes YAML, CSV and decisions only.
+      Resolved by spec 016 (owner, 2026-12-03, clarify Q4) - model.build,
+      in the server, writes the host's verified copies into spec 003's
+      staging folder with build.json last, and spec 003's version.seal
+      moves them into .benchhand/sealed/ and the object store. No provider
+      writes into the record (specs/016-build-kernel-interface/spec.md).
+    pointers:
+      - docs/architecture/data-flow.md
+  - id: release-refusals
+    blocking: true
+    owner: project-owner
+    decision_needed: 'The full list of release refusal checks.'
+    origin: existing
+    question: The full list of release refusal checks; the plan names
+      the acceptance digest and the context and tooling refusal only.
+    pointers:
+      - docs/architecture/data-flow.md
+  - id: envelope-phase
+    blocking: false
+    origin: existing
+    question: Phase 1 writes the envelope contract and Phase 2 lists
+      the result envelope and next_actions.
+    pointers:
+      - docs/architecture/layers.md#where-the-plan-and-the-code-differ
+  - id: sarif-export
+    blocking: false
+    origin: catalogue
+    question: The prototype's emit.py ENVELOPE.json --sarif exported
+      a stored envelope's findings as SARIF 2.1.0. The reference map
+      homes only the library module sarif.py (Phase 3), and no source
+      names a tool or CLI command that replaces the export or says
+      it is intentionally omitted.
+    pointers:
+      - docs/architecture/prototype-inventory.json
+      - docs/architecture/reference-map.yaml
+  - id: annotation-set-phase
+    blocking: true
+    owner: maintainer
+    decision_needed: 'Which phase publishes the annotation-set contract,
+      Phase 2 or Phase 4, with the plan and layers.md made to agree.'
+    origin: existing
+    question: Phase 2 lists the annotation set as a record contract
+      addition, and Phase 4 lists the annotation-set contract.
+    pointers:
+      - docs/architecture/layers.md
+      - docs/design-plan.md#steps-phased
+  - id: validate-surface
+    blocking: true
+    owner: project-owner
+    decision_needed: 'The record.* tools for validate and evidence, named
+      one by one.'
+    origin: existing
+    question: Neither CLI list names validate or evidence; they arrive
+      as record.* tools, which no source names one by one.
+    pointers:
+      - docs/phases/phase-0-1.md
+  - id: guideline-asset
+    blocking: false
+    origin: existing
+    question: The shipped guideline sets become a package asset when
+      the guideline catalog is ported; until then the caller names
+      the directory.
+    pointers:
+      - docs/design-plan.md#open-questions
+  - id: user-bundle-location
+    blocking: false
+    origin: existing
+    question: Where a project's and a provider's rules bundle lives,
+      and how a scope is declared; Phase 2 picks.
+    pointers:
+      - docs/adr/0020-cel-rule-pipeline.md
+  - id: container-launcher-phase
+    blocking: true
+    owner: project-owner
+    decision_needed: 'The phase that delivers the --container launcher.'
+    origin: existing
+    question: No phase of the Steps delivers the --container launcher;
+      Phase 6 lists install --container and Phase 7 the image.
+    pointers:
+      - docs/architecture/overview.md
+      - docs/design-plan.md#steps-phased
+  - id: read-only-cli
+    blocking: false
+    origin: catalogue
+    question: Which read-only CLI adapters over the MCP tools' core does
+      the CLI carry (inspect, measure, parts, diff, view, docs, standards,
+      docset)? The owner accepted the ADR-0001 amendment on 2026-11-27
+      (CAD-libraries decision D-28), which allows read-only subcommands
+      such as docset and inspect and leaves the list to the cli-app
+      spec.
+    pointers:
+      - docs/adr/0001-mcp-only-interface.md#amendment-2026-11-27
+      - docs/client-support.md
+  - id: hazards-phase
+    blocking: false
+    origin: existing
+    question: Which phase builds the hazards and risk-assessment contract?
+      ADR-0022 places it after Phase 4, and no phase of the Steps
+      names it.
+    pointers:
+      - docs/adr/0022-hazards-risk-assessment.md
+      - docs/design-plan.md
+  - id: sketch-mode-checks
+    blocking: false
+    owner: project-owner
+    decision_needed: Which checks count as high-level in sketch mode,
+      how a promoted sketch carries its geometry into the record, and
+      how its renders are stamped.
+    origin: existing
+    question: The owner set sketch mode in Phase 4 on 2026-11-28 and left
+      these details to the CONCEPT stage spec's clarify step.
+    pointers:
+      - docs/design/edit-loop-performance.md#sketch-mode-owner-decision-2026-11-28

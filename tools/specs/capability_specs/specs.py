@@ -15,11 +15,12 @@ from typing import Any
 
 import jsonschema
 import yaml
+from capability_catalogue.catalogue import read_catalogue
 
 SPECS_DIR = "docs/specs"
 INDEX_FILE = "docs/specs/README.md"
 PAGE_FILE = "docs/specs/phase-2.md"
-CATALOGUE_FILE = "docs/architecture/capabilities.yaml"
+CATALOGUE_FILE = "docs/architecture/capabilities"
 REGISTER_FILE = "docs/migration/issue-register.yaml"
 SPECKIT_DIR = "specs"
 SPEC_SCHEMA = Path(__file__).with_name("spec.schema.json")
@@ -267,7 +268,7 @@ def load_specs(repo_root: Path, index: Index) -> list[Spec]:
 
 
 def load_sources(repo_root: Path) -> Sources:
-    catalogue = yaml.safe_load((repo_root / CATALOGUE_FILE).read_text(encoding="utf-8"))
+    catalogue, _origins = read_catalogue(repo_root / CATALOGUE_FILE)
     register = yaml.safe_load((repo_root / REGISTER_FILE).read_text(encoding="utf-8"))
     return Sources(
         capabilities={item["id"]: item for item in catalogue["capabilities"]},

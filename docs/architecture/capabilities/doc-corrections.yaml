@@ -1,0 +1,19 @@
+doc_corrections:
+  - pointer: docs/contract/envelope.md#long-calls
+    says: the design documents give two long-call thresholds, about
+      50 s in plan section 11 and about 30 s in ADR-0018, and Phase
+      3 settles it.
+    correction: the threshold is about 30 s; plan section 11 and the
+      provider protocol follow ADR-0018 since 2026-11-26.
+    settled_by:
+      - docs/design-plan.md
+      - docs/adr/0018-baseline-and-no-forms.md
+      - docs/architecture/data-flow.md
+  - pointer: docs/architecture/data-flow.md
+    says: the plan's CLI list (D1) still has no `record migrate`, an
+      open question `cli-command-list`.
+    correction: the question is closed; the CLI list is spec 009's
+      FR-001, which includes `record migrate` behind the
+      `record-migration` flag.
+    settled_by:
+      - specs/009-cli-setup-doctor/spec.md

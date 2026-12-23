@@ -24,7 +24,7 @@ The generated pages come from their own generator. Don't edit them by hand.
 
 ## The capability catalogue
 
-[`capabilities.yaml`](capabilities.yaml) is the one source for benchhand's features, MCP tools and CLI commands. The per-feature specs split it into work blocks. `task capabilities` checks it and `task capabilities -- --write` writes [capabilities.md](capabilities.md).
+[`capabilities/`](capabilities/) is the one source for benchhand's features, MCP tools and CLI commands. It holds one YAML file per area, which a loader merges, so two changes in different areas touch different files. The per-feature specs split it into work blocks. `task capabilities` checks it and `task capabilities -- --write` writes [capabilities.md](capabilities.md).
 
 Its shape is a JSON Schema, `tools/catalogue/capability_catalogue/capabilities.schema.json`, and not a TypeSpec contract. ADR-0017 covers the shapes that cross a product boundary: the provider protocol, the MCP tools, the envelope, the record, flow and policy. The catalogue crosses none. Nothing reads it at run time, and no model or type is generated from it. As a contract it would get a published `$id`, a version and the breaking-change check, which internal tooling data doesn't need. The schema is the only copy of the shape, and the checker reads it, as `tools/map` reads `reference-map.yaml`.
 

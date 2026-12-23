@@ -1,0 +1,215 @@
+# The order the catalogue listed these entries in before it was split into one file per area, which the page
+# (capabilities.md) keeps. The loader sorts the merged lists by it: an entry named here comes first, in this order;
+# every other entry follows in file-name order, then file order. Nothing needs adding here for a new entry, and an
+# entry deleted from the catalogue may stay listed.
+capabilities:
+- contracts-pipeline
+- contract-validation
+- provider-protocol-contract
+- client-capability-probe
+- record-store
+- record-validate
+- record-migrate
+- evidence-assessment
+- job-service
+- flow-engine
+- cel-rule-pipeline
+- rule-lists
+- gate-policy
+- decision-records
+- scoped-reapproval
+- result-envelope
+- guide-service
+- version-snapshots
+- state-database
+- managed-ignores
+- object-store
+- job-journal
+- run-leases
+- project-profile
+- selection-assessment
+- change-impact
+- existing-equipment
+- assembly-steps-and-coupons
+- annotation-set
+- middleware-chain
+- design-recheck
+- scratch-workspaces
+- mcp-server
+- cli-app
+- project-session
+- env-doctor
+- setup
+- record-ops
+- machine-profile
+- interaction-chat-fallbacks
+- gate-packet
+- provider-runtime
+- provider-host
+- provider-environments
+- provider-cli
+- freecad-runtime
+- model-build
+- model-export
+- model-inspect
+- model-diff
+- part-sdk
+- generators
+- process-checks
+- check-orchestration
+- fits-calculators
+- fea-analysis
+- motion-analysis
+- render-output
+- drawings
+- bom
+- release-packaging
+- documentation-set
+- store-provider
+- policy-provider
+- preview-host
+- viewer
+- concept-scene
+- draft-preview
+- layout-skeleton
+- flow-view
+- rich-interactions
+- harness-install
+- skills-over-mcp
+- container-launcher
+- distribution
+- golden-parity
+- part-source-provider
+- sheet-metal-unfold
+- freecad-environment-pins
+- purchased-part-fidelity
+- supplier-calibration
+- product-identity
+- decision-manifest-hash
+- hazards-risk-assessment
+- viewer-ocp
+- bounded-results
+- docs-index
+- standards-parts-data
+- step-import
+- live-project-viewer
+- product-docs
+- fact-cache
+- resident-kernels
+- edit-loop
+- product-scene-structure
+- sketch-mode
+- concept-overlay
+- shared-parts
+- units-model
+- design-parameters
+cli:
+- version
+- record migrate
+- mcp
+- mcp --http
+- mcp --container
+- serve
+- install
+- install --container
+- doctor
+- doctor --clean
+- doctor --warm
+- setup
+- config list
+- config get
+- config set
+- policy get
+- policy set
+- rules compile
+- debug call
+- <provider> <cmd>
+- <provider> <admin-cmd>
+- freecad probe
+- inspect
+- measure
+- parts list
+- parts show
+- diff
+- view
+- docs
+- standards search
+- standards show
+- docset list
+- docset show
+- docset unknowns
+- docset preview
+prototype_commands:
+- fea_static.py
+- stop_reaction.py
+- bom.py
+- concept.py check
+- concept.py handoff
+- serve.py
+- build_reference.py
+- form_check.py
+- review_render.py
+- assembly_check.py
+- assembly_drawing.py
+- drawing_draft.py
+- drawing_merge.py
+- drawing.py
+- fits.py
+- stackup.py
+- clean_envs.py
+- flow_profile.py questions
+- flow_profile.py record
+- flow_profile.py check
+- preflight.py
+- process_lifecycle.py strays
+- run.py
+- scratch.py init
+- scratch.py build
+- scratch.py deliver
+- setup.py
+- cad_model.py run
+- cad_model.py check
+- cad_model.py diff
+- cad_model.py latest
+- cad_model.py store
+- run_build123d.py
+- run_cadquery.py
+- access.py
+- freecad_assembly.py
+- merge_sweeps.py
+- motion.py plan
+- motion.py render
+- play.py
+- pose.py
+- spot_check.py
+- sweep.py
+- stamp.py
+- stamp.py --verify
+- stamp.py --verify --committed
+- build_guide.py
+- emit.py --sarif
+- evidence.py check
+- evidence.py digest
+- evidence.py run
+- impact.py
+- layout.py
+- machine_profile.py check
+- machine_profile.py write
+- release.py
+- selection.py
+- validate.py
+- compare_renders.py
+- render.py
+- viewer.py serve
+- viewer.py stop
+- viewer.py gallery
+- viewer.py host
+- viewer.py show
+- viewer.py compare
+- viewer.py mode
+- viewer.py parts
+- viewer.py animate
+- viewer.py studio
+- viewer.py capture
+- generate.py
+- install.py
