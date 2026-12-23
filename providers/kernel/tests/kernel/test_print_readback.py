@@ -206,6 +206,13 @@ CASES: dict[str, tuple[Callable[[bytes, bytes], tuple[bytes, bytes]], list[str]]
         lambda stl, package: (_stl_edited(stl, _rediagonal), package),
         ["stl.triangles"],
     ),
+    "an STL with a corner that is not a number": (
+        lambda stl, package: (
+            _stl_edited(stl, lambda v, t: ([(float("nan"), v[0][1], v[0][2]), *v[1:]], t)),
+            package,
+        ),
+        ["stl.read"],
+    ),
     "an STL with every face reversed": (
         lambda stl, package: (_stl_edited(stl, lambda v, t: (v, [each[::-1] for each in t])), package),
         ["stl.volume", "stl.triangles"],

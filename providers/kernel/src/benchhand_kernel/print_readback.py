@@ -13,7 +13,8 @@ opens both again: lib3mf reads the 3MF, trimesh the STL. Each field found wrong 
 - ``3mf.build_items``: the model has other than one build item (the first is read on);
 - ``3mf.transform``: the build item's transform isn't the part's rotation, within ``TRANSFORM_TOLERANCE`` an entry;
 - ``3mf.volume``: the mesh's volume is farther from the STEP's than ``Expected.volume_tolerance_mm3``;
-- ``stl.read``: trimesh can't read the STL, or it holds no triangle;
+- ``stl.read``: trimesh can't read the STL, it holds no triangle, or a corner isn't a finite number (and
+  ``3mf.read`` likewise for the 3MF);
 - ``stl.closed``, ``stl.winding``, ``stl.degenerate``: the STL is open, wound inconsistently, or has a face of no area;
 - ``stl.volume``: the STL's signed volume isn't positive, so its faces are wound inward;
 - ``stl.bounds``: a side of its bounding box is more than ``BOUNDS_TOLERANCE_MM`` from the 3MF mesh's, turned by
@@ -102,10 +103,8 @@ def _transform_failure(item: Any, expected: Matrix) -> Failure | None:
     """The 3MF multiplies a row vector by its transform, so its rows are the rotation's columns."""
     written = _transform(item)
     wanted = [[expected[column][row] for column in range(3)] for row in range(3)] + [[0.0, 0.0, 0.0]]
-    off = max(
-        abs(a - b) for got, want in zip(written, wanted, strict=True) for a, b in zip(got, want, strict=True)
-    )
-    if off <= TRANSFORM_TOLERANCE:
+    pairs = (pair for got, want in zip(written, wanted, strict=True) for pair in zip(got, want, strict=True))
+    if all(abs(a - b) <= TRANSFORM_TOLERANCE for a, b in pairs):  # a NaN entry is never within it
         return None
     return ("3mf.transform", f"the build item's transform {written} isn't the part's rotation {wanted}")
 
@@ -125,6 +124,8 @@ def _mesh_of(model: Any, item: Any) -> tuple[Any, Any]:
     faces = numpy.array([list(each.Indices) for each in found.GetTriangleIndices()], dtype=int)
     if vertices.ndim != 2 or faces.ndim != 2 or len(faces) == 0:
         raise ValueError("the build item's mesh has no triangle")
+    if not numpy.isfinite(vertices).all():
+        raise ValueError("the build item's mesh has a corner that isn't a finite number")
     return vertices, faces
 
 
@@ -155,7 +156,7 @@ def _read_3mf(package: bytes, expected: Expected, oracles: tuple[Any, Any, Any])
     wrong = _transform_failure(item, expected.rotation)
     failures += [wrong] if wrong is not None else []
     volume = _signed_volume(vertices, faces)
-    if abs(volume - expected.volume_mm3) > expected.volume_tolerance_mm3:
+    if not abs(volume - expected.volume_mm3) <= expected.volume_tolerance_mm3:  # NaN is never within it
         failures.append(
             (
                 "3mf.volume",
@@ -197,7 +198,7 @@ def _against_3mf(found: Any, placed: tuple[Any, Any]) -> list[Failure]:
     failures: list[Failure] = []
     low, high = vertices.min(axis=0), vertices.max(axis=0)
     off = float(max(abs(found.bounds[0] - low).max(), abs(found.bounds[1] - high).max()))
-    if off > BOUNDS_TOLERANCE_MM:
+    if not off <= BOUNDS_TOLERANCE_MM:  # NaN is never within it
         failures.append(("stl.bounds", f"the STL's bounding box is {off:.6g} mm from the 3MF's"))
     difference = mesh.same_triangles(
         (found.vertices.tolist(), found.faces.tolist()), (vertices.tolist(), faces.tolist())
@@ -208,9 +209,13 @@ def _against_3mf(found: Any, placed: tuple[Any, Any]) -> list[Failure]:
 
 
 def _read_stl(stl: bytes, placed: tuple[Any, Any] | None, trimesh: Any) -> list[Failure]:
+    import numpy  # noqa: PLC0415
+
     found = _load_stl(stl, trimesh)
     if found is None:
         return [("stl.read", "trimesh can't read a mesh from the STL")]
+    if not numpy.isfinite(found.vertices).all():
+        return [("stl.read", "the STL has a corner that isn't a finite number")]
     return _stl_shape(found) + (_against_3mf(found, placed) if placed is not None else [])
 
 
