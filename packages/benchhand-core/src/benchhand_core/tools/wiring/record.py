@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``record.*`` tools' body factories."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from types import MappingProxyType
+
+from benchhand_core.middleware.build import BodyFactory
+from benchhand_core.tools.record_read import record_read_body
+from benchhand_core.tools.record_validate import record_validate_body
+from benchhand_core.tools.record_write_decision import record_write_decision_body
+from benchhand_core.tools.wiring.shared import built_factory
+
+_record_read = built_factory(record_read_body)
+"""The ``record.read`` body, the baseline tool of spec 014's record resources (bhn-1co8s)."""
+
+_record_write_decision = built_factory(record_write_decision_body)
+"""Spec 012's ``record.write_decision`` body."""
+
+_record_validate = built_factory(record_validate_body)
+"""Spec 007's ``record.validate`` body, which reads the packaged flow the record pins."""
+
+BODIES: Mapping[str, BodyFactory] = MappingProxyType(
+    {
+        "record.read": _record_read,
+        "record.validate": _record_validate,
+        "record.write_decision": _record_write_decision,
+    }
+)
