@@ -1,0 +1,37 @@
+...@../../classes
+direction: right
+
+"aggregate__project_drawing__ProjectProductDrawing": {
+  class: aggregate
+  label: "ProjectProductDrawing"
+  "project_drawing__ProjectProductDrawing": {
+    class: owned
+    label: "ProjectProductDrawing  «type»"
+    shape: sql_table
+    "definition": "const model_and_drawing" { constraint: "req" }
+    "projection": "projection = first_angle|third_angle" { constraint: "req" }
+    "standards": "additionalProperties by key" { constraint: "req" }
+    "tolerance_policies": "tolerance_policy by key" { constraint: "req" }
+    "general_tolerance_policy": "policy_name" { constraint: "req" }
+    "default_sheet": "sheet" { constraint: "req" }
+  }
+  "project_drawing__ProjectProductDrawing__default_sheet": {
+    class: owned
+    label: "ProjectProductDrawing.default_sheet  «type»"
+    shape: sql_table
+  }
+}
+"stub__record_drawing__sheet": {
+  class: stub
+  label: "sheet\n(record/drawing)"
+  link: "../../record/drawing/part-drawing.svg"
+}
+"stub__record_drawing__tolerance_policy": {
+  class: stub
+  label: "tolerance_policy\n(record/drawing)"
+  link: "../../record/drawing/product-drawing.svg"
+}
+
+"aggregate__project_drawing__ProjectProductDrawing"."project_drawing__ProjectProductDrawing__default_sheet" -> "stub__record_drawing__sheet": { class: inheritance }
+"aggregate__project_drawing__ProjectProductDrawing"."project_drawing__ProjectProductDrawing"."tolerance_policies" -> "stub__record_drawing__tolerance_policy": "tolerance_policies [1..*]" { class: association }
+"aggregate__project_drawing__ProjectProductDrawing"."project_drawing__ProjectProductDrawing"."default_sheet" -> "aggregate__project_drawing__ProjectProductDrawing"."project_drawing__ProjectProductDrawing__default_sheet": "default_sheet [1]" { class: composition }

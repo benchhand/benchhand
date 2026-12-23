@@ -7,6 +7,7 @@
 
 import "./assembly.tsp";
 import "./decision.tsp";
+import "./drawing.tsp";
 import "./flow.tsp";
 import "./interfaces.tsp";
 import "./machines.tsp";

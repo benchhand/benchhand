@@ -17,17 +17,28 @@ looked up when this module loads: a release that renames it fails generation her
 silently, and ``tests/test_contracts_gen.py`` fails if a referenced file root goes missing.
 
 Run as a script, with datamodel-code-generator's own arguments: ``python keep_file_roots.py --input ...``.
+
+The runner also reads the input directory in path order. The generator sorts its input files by file name only
+and leaves files of one name, such as ``project/drawing.schema.json`` and ``record/drawing.schema.json``, in the
+order ``Path.rglob`` yields them: the order the file system lists a directory in, which differs between file
+systems and between two directories with the same files. Which of those files is parsed first decides the
+numbers of the classes that two files both name (``Origin1`` or ``Origin7``) and which module holds a shared
+model, so without the sort the models would depend on where the scratch directory lies.
 """
 
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
+from datamodel_code_generator import _paths
 from datamodel_code_generator.__main__ import main
 from datamodel_code_generator.parser._passes import modules
 
 _collapse_root_models_in_scope = modules.collapse_root_models_in_scope
+_iter_input_files = _paths.iter_input_files
 
 
 def is_file_root(reference_path: str) -> bool:
@@ -44,6 +55,14 @@ def _collapse_keeping_file_roots(parser: Any, models: Any, unused_models: list[A
     ]
 
 
+def _input_files_in_path_order(
+    directory: Path, pattern: str = "*", encoding: str = "utf-8"
+) -> Iterator[Path]:
+    """The generator's input files of ``directory``, sorted by path instead of in the file system's order."""
+    return iter(sorted(_iter_input_files(directory, pattern, encoding)))
+
+
 if __name__ == "__main__":
     modules.collapse_root_models_in_scope = _collapse_keeping_file_roots
+    _paths.iter_input_files = _input_files_in_path_order
     sys.exit(main(sys.argv[1:]))
