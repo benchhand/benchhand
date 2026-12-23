@@ -17,13 +17,26 @@ from benchhand_contracts.models.provider.protocol_schema import (
     CadAppDocumentExportInput,
     CadAppDocumentExportOutput,
 )
-from benchhand_core.freecad.document_tree import DocumentTreeError, expected_document_tree
+from benchhand_core.freecad.document_tree import (
+    BOUND_BOX_TOLERANCE_MM,
+    DocumentTreeError,
+    bound_boxes_agree,
+    expected_document_tree,
+)
 from benchhand_core.kernel.scene import Built, build_scene
 
 COMMIT = "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
 IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 SOLIDS = {"LMP-0001": 1, "LMP-0004": 1}
 """Each part's measured solid count (``PartBuildMetrics.solids``): one."""
+
+
+def structure(
+    body: CadAppDocumentExportInput, solids: dict[str, int], poses: dict[str, list[list[float]]] | None = None
+) -> CadAppDocumentExportOutput:
+    """The tree of a structure-only expectation: the tests of the tree's rows, labels, parents and placements need no
+    box, and say so by name."""
+    return expected_document_tree(body, solids, poses, structure_only=True)
 
 
 def occurrence(id_: str, **fields: Any) -> dict[str, Any]:
@@ -63,7 +76,7 @@ def scene(**fields: Any) -> CadAppDocumentExportInput:
 
 
 def rows() -> list[tuple[str, str, str | None]]:
-    tree = expected_document_tree(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    tree = structure(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
     return [(each["label"], each["typeId"], each["parent"]) for each in tree["objects"]]
 
 
@@ -89,7 +102,7 @@ def test_the_tree_holds_the_assembly_the_parts_the_subassemblies_and_a_link_per_
 def test_a_subassembly_that_an_occurrence_places_is_a_hidden_definition_and_one_that_none_places_is_shown() -> (
     None
 ):
-    tree = expected_document_tree(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    tree = structure(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
     shown = {
         each["label"]: each["properties"]["Visibility"]
         for each in tree["objects"]
@@ -105,7 +118,7 @@ def test_a_subassembly_that_an_occurrence_places_is_a_hidden_definition_and_one_
 
 
 def test_the_document_is_labelled_with_the_project_and_stamped_draft() -> None:
-    tree = expected_document_tree(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    tree = structure(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
 
     assert tree["label"] == "lamp-fdm"
     assert tree["meta"] == {
@@ -118,7 +131,7 @@ def test_the_document_is_labelled_with_the_project_and_stamped_draft() -> None:
 
 
 def test_a_link_names_the_app_part_of_its_part_or_the_assembly_of_its_subassembly() -> None:
-    tree = expected_document_tree(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    tree = structure(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
     linked = {
         each["label"]: each["properties"]["LinkedObject"]
         for each in tree["objects"]
@@ -136,7 +149,7 @@ def test_a_link_names_the_app_part_of_its_part_or_the_assembly_of_its_subassembl
 
 
 def test_a_link_sits_at_its_at_and_rot_as_a_row_major_matrix() -> None:
-    tree = expected_document_tree(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    tree = structure(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
     placement = {
         each["label"]: each["properties"]["Placement"]
         for each in tree["objects"]
@@ -152,7 +165,7 @@ def test_a_link_sits_at_its_at_and_rot_as_a_row_major_matrix() -> None:
 def test_a_rotation_about_an_axis_that_is_not_a_unit_vector_turns_by_the_same_angle() -> None:
     body = scene().model_dump(mode="json", by_alias=True, exclude_unset=True)
     body["occurrences"][0]["rot"] = {"axis": [0, 0, 5], "deg": 90}
-    tree = expected_document_tree(CadAppDocumentExportInput.model_validate(body), SOLIDS)
+    tree = structure(CadAppDocumentExportInput.model_validate(body), SOLIDS)
     base = next(
         each
         for each in tree.model_dump(mode="json", by_alias=True, exclude_unset=True)["objects"]
@@ -163,7 +176,7 @@ def test_a_rotation_about_an_axis_that_is_not_a_unit_vector_turns_by_the_same_an
 
 
 def test_each_kind_has_only_its_own_properties() -> None:
-    tree = expected_document_tree(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    tree = structure(scene(), SOLIDS).model_dump(mode="json", by_alias=True, exclude_unset=True)
     properties = {each["label"]: each["properties"] for each in tree["objects"]}
 
     assert properties["LMP-0001 solid"] == {
@@ -238,7 +251,7 @@ def kernel_instances(body: CadAppDocumentExportInput) -> dict[str, tuple[str, li
 
 
 def assert_same_instances(body: CadAppDocumentExportInput) -> None:
-    shown = read_instances(expected_document_tree(body, {part.pn: 1 for part in body.parts}))
+    shown = read_instances(structure(body, {part.pn: 1 for part in body.parts}))
     kernel = kernel_instances(body)
 
     assert sorted(shown) == sorted(kernel)
@@ -251,7 +264,7 @@ def test_the_instances_of_the_expected_tree_are_the_kernels_for_a_subassembly_pl
     None
 ):
     assert_same_instances(scene())
-    assert sorted(read_instances(expected_document_tree(scene(), SOLIDS))) == [
+    assert sorted(read_instances(structure(scene(), SOLIDS))) == [
         "arm/elbow/cap",
         "arm/head",
         "arm/rail",
@@ -270,7 +283,7 @@ def test_a_subassembly_placed_twice_has_two_instances_and_none_at_its_definition
     )
 
     assert_same_instances(body)
-    assert sorted(read_instances(expected_document_tree(body, SOLIDS))) == ["arm-l/ring", "arm-r/ring"]
+    assert sorted(read_instances(structure(body, SOLIDS))) == ["arm-l/ring", "arm-r/ring"]
 
 
 def test_a_subassembly_defined_under_one_it_is_placed_in_is_a_chain_and_not_a_cycle() -> None:
@@ -286,7 +299,7 @@ def test_a_subassembly_defined_under_one_it_is_placed_in_is_a_chain_and_not_a_cy
     )
 
     assert_same_instances(body)
-    assert list(read_instances(expected_document_tree(body, SOLIDS))) == ["top-a/in-a/pin"]
+    assert list(read_instances(structure(body, SOLIDS))) == ["top-a/in-a/pin"]
 
 
 def test_an_unplaced_subassembly_in_a_placed_one_moves_with_each_instance_of_it() -> None:
@@ -303,11 +316,11 @@ def test_an_unplaced_subassembly_in_a_placed_one_moves_with_each_instance_of_it(
     )
 
     assert_same_instances(body)
-    assert sorted(read_instances(expected_document_tree(body, SOLIDS))) == ["o1/pin", "o2/pin"]
+    assert sorted(read_instances(structure(body, SOLIDS))) == ["o1/pin", "o2/pin"]
 
 
 def test_a_part_of_several_solids_has_a_solid_numbered_for_each_and_each_holds_the_material() -> None:
-    tree = expected_document_tree(scene(), {"LMP-0001": 3, "LMP-0004": 1}).model_dump(
+    tree = structure(scene(), {"LMP-0001": 3, "LMP-0004": 1}).model_dump(
         mode="json", by_alias=True, exclude_unset=True
     )
     solids = {
@@ -337,7 +350,7 @@ def solid_placements(tree: CadAppDocumentExportOutput) -> dict[str, list[float] 
 def test_each_solid_sits_at_its_pose_in_the_step_and_a_part_whose_poses_are_not_given_at_the_identity() -> (
     None
 ):
-    tree = expected_document_tree(scene(), {"LMP-0001": 2, "LMP-0004": 1}, {"LMP-0001": [IDENTITY, SHIFTED]})
+    tree = structure(scene(), {"LMP-0001": 2, "LMP-0004": 1}, {"LMP-0001": [IDENTITY, SHIFTED]})
 
     assert solid_placements(tree) == {
         "LMP-0001 solid 1": IDENTITY,
@@ -359,13 +372,113 @@ def test_poses_that_dont_number_the_solids_or_arent_matrices_give_no_tree(
     poses: dict[str, list[list[float]]], mentions: str
 ) -> None:
     with pytest.raises(DocumentTreeError, match=mentions):
-        expected_document_tree(scene(), {"LMP-0001": 2, "LMP-0004": 1}, poses)
+        structure(scene(), {"LMP-0001": 2, "LMP-0004": 1}, poses)
+
+
+BOX = [0.0, 0.0, 0.0, 10.0, 10.0, 10.0]
+RAISED = [0.0, 0.0, 5.0, 10.0, 10.0, 15.0]
+"""A solid's bounding box in its STEP, and the same solid 5 mm up along z: a move baked into its geometry."""
+TWO = {"LMP-0001": 2, "LMP-0004": 1}
+EVERY_BOX = {"LMP-0001": [BOX, RAISED], "LMP-0004": [BOX]}
+
+
+def solid_boxes(tree: CadAppDocumentExportOutput) -> dict[str, list[float] | None]:
+    return {each.label: each.properties.bound_box for each in tree.objects if each.type_id == "Part::Feature"}
+
+
+def test_each_solid_has_the_bounding_box_measured_of_it_in_the_step() -> None:
+    tree = expected_document_tree(scene(), TWO, bounds=EVERY_BOX)
+
+    assert solid_boxes(tree) == {"LMP-0001 solid 1": BOX, "LMP-0001 solid 2": RAISED, "LMP-0004 solid": BOX}
+    assert solid_placements(tree) == dict.fromkeys(solid_placements(tree), IDENTITY)
+
+
+def test_a_structure_only_tree_has_no_box_and_is_not_the_tree_of_a_box() -> None:
+    plain = structure(scene(), SOLIDS)
+    boxed = expected_document_tree(scene(), SOLIDS, bounds={"LMP-0001": [BOX], "LMP-0004": [BOX]})
+
+    assert set(solid_boxes(plain).values()) == {None}
+    assert plain.model_dump(mode="json") != boxed.model_dump(mode="json")
+
+
+def test_a_solid_moved_by_its_geometry_with_its_placement_at_the_identity_is_not_the_expected_tree() -> None:
+    """The document of a builder that bakes a 5 mm move into a solid's shape keeps its Placement at the identity, as
+    the expectation has it, and reports the moved box: only the box tells the two trees apart."""
+    expected = expected_document_tree(scene(), SOLIDS, bounds={"LMP-0001": [BOX], "LMP-0004": [BOX]})
+    baked = expected_document_tree(scene(), SOLIDS, bounds={"LMP-0001": [RAISED], "LMP-0004": [BOX]})
+
+    assert solid_placements(baked) == solid_placements(expected)
+    assert expected.model_dump(mode="json") != baked.model_dump(mode="json")
+    assert solid_boxes(baked) == {"LMP-0001 solid": RAISED, "LMP-0004 solid": BOX}
+
+
+@pytest.mark.parametrize(
+    ("bounds", "mentions"),
+    [
+        (None, "needs the box of each solid"),
+        ({}, "LMP-0001 has no measured boxes"),
+        ({"LMP-0001": [BOX, RAISED]}, "LMP-0004 has no measured boxes"),
+        ({"LMP-0001": [BOX], "LMP-0004": [BOX]}, "2 measured solids and 1 boxes"),
+        ({"LMP-0001": [BOX, BOX, BOX], "LMP-0004": [BOX]}, "2 measured solids and 3 boxes"),
+        ({"LMP-0001": [BOX, BOX[:5]], "LMP-0004": [BOX]}, "finite numbers"),
+        ({"LMP-0001": [BOX, [*BOX, 0.0]], "LMP-0004": [BOX]}, "finite numbers"),
+        ({"LMP-0001": [BOX, [0.0, 0.0, 0.0, math.inf, 1.0, 1.0]], "LMP-0004": [BOX]}, "finite numbers"),
+        ({"LMP-0001": [BOX, [0.0, 0.0, 0.0, math.nan, 1.0, 1.0]], "LMP-0004": [BOX]}, "finite numbers"),
+        ({"LMP-0001": [BOX, [0.0, 0.0, 10.0, 1.0, 1.0, 0.0]], "LMP-0004": [BOX]}, "finite numbers"),
+        ({"LMP-0001": [BOX, [True, 0, 0, 1, 1, 1]], "LMP-0004": [BOX]}, "finite numbers"),
+        ({"LMP-0001": [BOX, ["0", "0", "0", "1", "1", "1"]], "LMP-0004": [BOX]}, "finite numbers"),
+        ({"LMP-0001": [BOX, "000111"], "LMP-0004": [BOX]}, "finite numbers"),
+    ],
+)
+def test_a_tree_that_checks_the_geometry_has_a_box_for_every_solid_or_gives_no_tree(
+    bounds: dict[str, list[Any]] | None, mentions: str
+) -> None:
+    with pytest.raises(DocumentTreeError, match=mentions):
+        expected_document_tree(scene(), TWO, bounds=bounds)
+
+
+def test_a_structure_only_tree_takes_no_boxes() -> None:
+    with pytest.raises(DocumentTreeError, match="structure-only"):
+        expected_document_tree(scene(), TWO, bounds=EVERY_BOX, structure_only=True)
+
+
+class Counted(list[Any]):
+    """A box that counts how many of its numbers were read."""
+
+    reads = 0
+
+    def __iter__(self) -> Any:
+        type(self).reads += 1
+        return super().__iter__()
+
+
+def test_the_count_of_boxes_is_checked_before_any_box_is_read() -> None:
+    Counted.reads = 0
+    boxes = [Counted(BOX) for _ in range(3)]
+
+    with pytest.raises(DocumentTreeError, match="2 measured solids and 3 boxes"):
+        expected_document_tree(scene(), TWO, bounds={"LMP-0001": boxes, "LMP-0004": [BOX]})
+
+    assert Counted.reads == 0
+
+
+def test_boxes_agree_within_the_tolerance_and_not_at_or_past_it() -> None:
+    just_under = [value + 0.9 * BOUND_BOX_TOLERANCE_MM for value in BOX]
+    just_over = [*BOX[:5], BOX[5] + 1.1 * BOUND_BOX_TOLERANCE_MM]
+    at = [BOUND_BOX_TOLERANCE_MM, *BOX[1:]]
+
+    assert bound_boxes_agree(BOX, BOX)
+    assert bound_boxes_agree(BOX, just_under)
+    assert not bound_boxes_agree(BOX, just_over)
+    assert not bound_boxes_agree(BOX, at)
+    assert not bound_boxes_agree(BOX, BOX[:5])
+    assert not bound_boxes_agree(BOX, [math.nan, *BOX[1:]])
 
 
 @pytest.mark.parametrize("solids", [{"LMP-0001": 1}, {"LMP-0001": 1, "LMP-0004": 0}])
 def test_a_part_with_no_measured_solid_has_no_expected_tree(solids: dict[str, int]) -> None:
     with pytest.raises(DocumentTreeError, match="LMP-0004"):
-        expected_document_tree(scene(), solids)
+        structure(scene(), solids)
 
 
 def test_a_subassembly_label_of_265_characters_is_a_label_a_link_a_parent_and_a_target() -> None:
@@ -378,7 +491,7 @@ def test_a_subassembly_label_of_265_characters_is_a_label_a_link_a_parent_and_a_
         occurrences=[occurrence("hold", sub=outer), occurrence("pin", pn="LMP-0004", parent=inner)],
     )
 
-    tree = expected_document_tree(body, SOLIDS)
+    tree = structure(body, SOLIDS)
     dumped = CadAppDocumentExportOutput.model_validate(
         tree.model_dump(mode="json", by_alias=True, exclude_unset=True)
     ).model_dump(mode="json", by_alias=True, exclude_unset=True)
@@ -408,4 +521,4 @@ def test_a_scene_that_refers_to_what_it_doesnt_list_or_turns_about_no_axis_has_n
     change: dict[str, Any], mentions: str
 ) -> None:
     with pytest.raises(DocumentTreeError, match=mentions):
-        expected_document_tree(scene(**change), SOLIDS)
+        structure(scene(**change), SOLIDS)
