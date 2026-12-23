@@ -14,9 +14,9 @@ from typing import Any
 
 import pytest
 import yaml
-from benchhand_core.record.evidence import reader
 from benchhand_core.record.evidence.ledger import target_refusal
 from benchhand_core.record.evidence.obligations import required_checks
+from benchhand_core.record.evidence.reading import folder
 from benchhand_core.record.evidence.service_downgrade import ServiceClassDowngrade, service_class_downgrade
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.impact import sides
@@ -203,7 +203,7 @@ def test_validate_hashes_the_frozen_version_once_for_the_anchor_and_the_downgrad
     root = _frozen_as(lamp_arm, "safety_critical")
     _now(root, "production")
     verified: list[str] = []
-    for module in (reader, sides):
+    for module in (folder, sides):
         original = module.confirm_version_folder
 
         def spy(*args: Any, _original: Any = original, **kwargs: Any) -> Any:

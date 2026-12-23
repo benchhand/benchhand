@@ -105,6 +105,7 @@ from benchhand_contracts.models.record.change_impact_schema import (
 from benchhand_contracts.models.record.common_schema import Obligation, Stage
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.evidence import fingerprints as fp
+from benchhand_core.record.evidence.fingerprinting import values_build
 from benchhand_core.record.evidence.obligations import required_checks
 from benchhand_core.record.evidence.reader import current_geometry
 from benchhand_core.record.evidence.view import view
@@ -1785,7 +1786,8 @@ def fingerprint_work(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Work,
         write_text(self, value)
 
     with monkeypatch.context() as patch:
-        patch.setattr(fp, "digest", counting)
+        for module in (fp, values_build):
+            patch.setattr(module, "digest", counting)
         patch.setattr(fp._Values, "__init__", counting_view)  # noqa: SLF001
         patch.setattr(fp.Canonical, "__init__", counting_text)
         result = one_comparison(root)

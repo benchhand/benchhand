@@ -331,7 +331,7 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/records.py:error_findings": {
         "record_error.code": "a record-layer code (`record.*`) that the record store gives its error; no flow code"
     },
-    "record/rules/assembly_steps.py:validator_findings": {
+    "record/rules/steps/validate.py:validator_findings": {
         "item['code']": "the `assembly.*` code of a producer finding, set where an order rule builds its Problem; no flow code"
     },
 }
