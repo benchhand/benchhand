@@ -133,6 +133,539 @@
           }
         }
       ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/project/assembly.schema.json#/$defs/ProjectOperation",
+      "valid": [
+        {
+          "id": "place_head",
+          "kind": "place",
+          "part": "LMP-0004",
+          "into": "LMP-0003",
+          "interface": "IF-006",
+          "direction": [
+            0,
+            0,
+            -1
+          ],
+          "acceptance": {
+            "kind": "engaged",
+            "features": [
+              "knuckle_seating_face"
+            ]
+          },
+          "retained_by": [
+            "press_head_pin"
+          ],
+          "instructions": [
+            "Set the head's knuckle into the upper link's clevis and hold it there"
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "kind": "place",
+            "part": "LMP-0004",
+            "into": "LMP-0003",
+            "interface": "IF-006",
+            "direction": [
+              0,
+              0,
+              -1
+            ],
+            "acceptance": {
+              "kind": "engaged",
+              "features": [
+                "knuckle_seating_face"
+              ]
+            },
+            "retained_by": [
+              "press_head_pin"
+            ],
+            "instructions": [
+              "Set the head's knuckle into the upper link's clevis and hold it there"
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "place_head",
+            "kind": "place",
+            "part": "LMP-0004",
+            "into": "LMP-0003",
+            "interface": "IF-006",
+            "direction": [
+              0,
+              0,
+              -1
+            ],
+            "acceptance": {
+              "kind": "engaged",
+              "features": [
+                "knuckle_seating_face"
+              ]
+            },
+            "retained_by": [
+              "press_head_pin"
+            ],
+            "instructions": [
+              "Set the head's knuckle into the upper link's clevis and hold it there"
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "place",
+            "part": "LMP-0004",
+            "into": "LMP-0003",
+            "interface": "IF-006",
+            "direction": [
+              0,
+              0,
+              -1
+            ],
+            "acceptance": {
+              "kind": "engaged",
+              "features": [
+                "knuckle_seating_face"
+              ]
+            },
+            "retained_by": [
+              "press_head_pin"
+            ],
+            "instructions": [
+              "Set the head's knuckle into the upper link's clevis and hold it there"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/project/assembly.schema.json#/$defs/ProjectAcceptance",
+      "valid": [
+        {
+          "kind": "seated",
+          "features": [
+            "head_underside",
+            "counterbore_floor"
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/kind",
+          "instance": {
+            "features": [
+              "head_underside",
+              "counterbore_floor"
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "kind": "seated",
+            "features": [
+              "head_underside",
+              "counterbore_floor"
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/kind",
+          "instance": {
+            "kind": 12345,
+            "features": [
+              "head_underside",
+              "counterbore_floor"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/project/assembly.schema.json#/$defs/ProjectToolAccess",
+      "valid": [
+        {
+          "tool": "M3 heat-set tip",
+          "approach": [
+            0,
+            -1,
+            0
+          ],
+          "reach": {
+            "status": "known",
+            "value": {
+              "value": 40,
+              "units": "mm"
+            },
+            "basis": "measured",
+            "sources": [
+              {
+                "kind": "user",
+                "reference": "Tip length measured on the bench iron",
+                "origin": "product owner",
+                "date": "2026-12-23"
+              }
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/tool",
+          "instance": {
+            "approach": [
+              0,
+              -1,
+              0
+            ],
+            "reach": {
+              "status": "known",
+              "value": {
+                "value": 40,
+                "units": "mm"
+              },
+              "basis": "measured",
+              "sources": [
+                {
+                  "kind": "user",
+                  "reference": "Tip length measured on the bench iron",
+                  "origin": "product owner",
+                  "date": "2026-12-23"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "tool": "M3 heat-set tip",
+            "approach": [
+              0,
+              -1,
+              0
+            ],
+            "reach": {
+              "status": "known",
+              "value": {
+                "value": 40,
+                "units": "mm"
+              },
+              "basis": "measured",
+              "sources": [
+                {
+                  "kind": "user",
+                  "reference": "Tip length measured on the bench iron",
+                  "origin": "product owner",
+                  "date": "2026-12-23"
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/tool",
+          "instance": {
+            "tool": 12345,
+            "approach": [
+              0,
+              -1,
+              0
+            ],
+            "reach": {
+              "status": "known",
+              "value": {
+                "value": 40,
+                "units": "mm"
+              },
+              "basis": "measured",
+              "sources": [
+                {
+                  "kind": "user",
+                  "reference": "Tip length measured on the bench iron",
+                  "origin": "product owner",
+                  "date": "2026-12-23"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/project/assembly.schema.json#/$defs/ProjectEdgeDistance",
+      "valid": [
+        {
+          "criterion": {
+            "property": "edge_distance",
+            "operator": ">=",
+            "value": 2.4,
+            "units": "mm",
+            "source": {
+              "kind": "datasheet",
+              "reference": "Heat-set insert installation guide, minimum wall around the hole",
+              "url": "https://example.com/insert-guide",
+              "accessed": "2026-12-23"
+            }
+          },
+          "distance": {
+            "status": "unknown",
+            "reason": "the boss wall isn't measured on the built model yet"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/criterion",
+          "instance": {
+            "distance": {
+              "status": "unknown",
+              "reason": "the boss wall isn't measured on the built model yet"
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "criterion": {
+              "property": "edge_distance",
+              "operator": ">=",
+              "value": 2.4,
+              "units": "mm",
+              "source": {
+                "kind": "datasheet",
+                "reference": "Heat-set insert installation guide, minimum wall around the hole",
+                "url": "https://example.com/insert-guide",
+                "accessed": "2026-12-23"
+              }
+            },
+            "distance": {
+              "status": "unknown",
+              "reason": "the boss wall isn't measured on the built model yet"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/criterion",
+          "instance": {
+            "criterion": [
+              "not-an-object"
+            ],
+            "distance": {
+              "status": "unknown",
+              "reason": "the boss wall isn't measured on the built model yet"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/project/assembly.schema.json#/$defs/ProjectInsertionPath",
+      "valid": [
+        {
+          "start": [
+            0,
+            0,
+            30
+          ],
+          "via": [
+            [
+              0,
+              0,
+              10
+            ]
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/start",
+          "instance": {
+            "via": [
+              [
+                0,
+                0,
+                10
+              ]
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "start": [
+              0,
+              0,
+              30
+            ],
+            "via": [
+              [
+                0,
+                0,
+                10
+              ]
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/start",
+          "instance": {
+            "start": {
+              "not": "an-array"
+            },
+            "via": [
+              [
+                0,
+                0,
+                10
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/project/assembly.schema.json#/$defs/ProjectCure",
+      "valid": [
+        {
+          "time": {
+            "status": "known",
+            "value": {
+              "value": 20,
+              "units": "min"
+            },
+            "basis": "supplier_typical",
+            "sources": [
+              {
+                "kind": "datasheet",
+                "reference": "Adhesive technical data sheet, fixture time at 23 deg C",
+                "url": "https://example.com/adhesive-tds",
+                "accessed": "2026-12-23"
+              }
+            ]
+          },
+          "temperature": {
+            "status": "unknown",
+            "reason": "the bench temperature isn't recorded"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/time",
+          "instance": {
+            "temperature": {
+              "status": "unknown",
+              "reason": "the bench temperature isn't recorded"
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "time": {
+              "status": "known",
+              "value": {
+                "value": 20,
+                "units": "min"
+              },
+              "basis": "supplier_typical",
+              "sources": [
+                {
+                  "kind": "datasheet",
+                  "reference": "Adhesive technical data sheet, fixture time at 23 deg C",
+                  "url": "https://example.com/adhesive-tds",
+                  "accessed": "2026-12-23"
+                }
+              ]
+            },
+            "temperature": {
+              "status": "unknown",
+              "reason": "the bench temperature isn't recorded"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/time",
+          "instance": {
+            "time": [
+              "not-an-object"
+            ],
+            "temperature": {
+              "status": "unknown",
+              "reason": "the bench temperature isn't recorded"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/project/assembly.schema.json#/$defs/ProjectRetainingSteps",
+      "valid": [
+        [
+          "press_head_pin",
+          "fit_head_rings"
+        ]
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "",
+          "instance": {
+            "not": "an-array"
+          }
+        }
+      ]
     }
   ]
 }

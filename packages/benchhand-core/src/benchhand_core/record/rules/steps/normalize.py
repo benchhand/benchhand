@@ -327,7 +327,10 @@ def cure_sourced(fact: Any) -> bool:
     sources = fact.get("sources")
     if not isinstance(sources, list):
         return False
-    return any(isinstance(source, Mapping) and source.get("kind") in CURE_SOURCES for source in sources)
+    return any(
+        isinstance(source, Mapping) and isinstance(source.get("kind"), str) and source["kind"] in CURE_SOURCES
+        for source in sources
+    )
 
 
 def _reversed(value: Any, where: str) -> Unknown | None:

@@ -470,7 +470,7 @@ export interface AssemblyFile {
     [k: string]: ProjectKitLine;
   };
   /**
-   * The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps
+   * The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps, and the sequence takes each assembly/<sub>.toml in name order, then assembly.toml, so a unit is built before the top installs it
    */
   operation?: ProjectOperation[];
 }

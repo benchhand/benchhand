@@ -29,6 +29,7 @@ from benchhand_contracts.models.project.machines_schema import ProjectMachines
 from benchhand_contracts.models.project.materials_schema import MaterialsFile
 from benchhand_contracts.models.project.part_schema import PartFile, PartParameterRange
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
+from benchhand_contracts.validation import schema_at
 from benchhand_core.config.lines import parse_error_position
 from benchhand_core.project.toml import parse_toml
 from pydantic import BaseModel, ValidationError
@@ -388,3 +389,25 @@ def test_a_measured_value_without_its_quantity_value_or_unit_is_refused(field: s
     result = RESULT | {"measured": _without(RESULT["measured"], field)}
 
     assert _refusals("process/check-result", result) == [("/measured", "required", field)]
+
+
+OPERATION_SHAPES = (
+    "ProjectOperation",
+    "ProjectAcceptance",
+    "ProjectToolAccess",
+    "ProjectEdgeDistance",
+    "ProjectInsertionPath",
+    "ProjectCure",
+    "ProjectRetainingSteps",
+)
+"""The shapes project/assembly 0.2.0 adds for ADR-0021's operations (M4.8)."""
+
+
+@pytest.mark.parametrize("name", OPERATION_SHAPES)
+def test_each_operation_shape_has_an_example_of_its_own_that_its_schema_accepts(name: str) -> None:
+    """Each shape's own example, not only a whole file's, gives it conformance fixtures."""
+    schema_id = f"{CONTRACTS}project/assembly.schema.json#/$defs/{name}"
+    examples = schema_at(schema_id).get("examples", [])
+
+    assert examples
+    assert [violations(schema_id, each) for each in examples] == [[]] * len(examples)

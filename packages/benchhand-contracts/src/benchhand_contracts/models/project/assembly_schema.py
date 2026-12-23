@@ -244,7 +244,8 @@ class ProjectRetainingSteps(
     """
 
     root: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]], Field(min_length=1)
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]],
+        Field(examples=[["press_head_pin", "fit_head_rings"]], min_length=1),
     ]
     """
     The ids of the joining steps that retain a placed part, each once
@@ -547,5 +548,5 @@ class AssemblyFile(ContractModel):
     """
     operation: list[ProjectOperation] | None = None
     """
-    The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps
+    The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps, and the sequence takes each assembly/<sub>.toml in name order, then assembly.toml, so a unit is built before the top installs it
     """

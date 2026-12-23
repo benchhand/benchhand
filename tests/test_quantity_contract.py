@@ -213,9 +213,12 @@ QUANTITY_PROPERTIES = {
     "record/manufacturing-selection.schema.json": 4,
     "record/requirements.schema.json": 1,
     "record/selection-assessment.schema.json": 1,
+    "project/assembly.schema.json": 7,
 }
-"""The twelve record contracts that hold a quantity, and how many quantity properties each declares, a list of
-quantities or of loads counted once, on its items."""
+"""The twelve record contracts and the one project contract that hold a quantity, and how many quantity properties
+each declares, a list of quantities or of loads counted once, on its items. project/assembly's seven are the
+operation's, as record/assembly's are: a step's engagement, torque and duration, a tool's reach, the edge distance's
+distance, and the cure's time and temperature."""
 
 LOAD = "record/common.schema.json#/$defs/load"
 """record/common's load: several quantities, each declaring its own dimension."""
@@ -341,7 +344,7 @@ def _declarations(node: Any, pointer: str) -> Iterator[tuple[str, Any]]:
             yield from _declarations(value, f"{pointer}/{key}")
 
 
-def test_x_dimension_on_every_quantity_property_of_the_ten_record_contracts() -> None:
+def test_x_dimension_on_every_quantity_property_of_the_contracts_that_hold_one() -> None:
     """FR-053: each field that takes a quantity declares the dimension it expects, so 0 lack it."""
     found = {file: _quantity_properties(file) for file in QUANTITY_PROPERTIES}
     assert [
@@ -351,7 +354,7 @@ def test_x_dimension_on_every_quantity_property_of_the_ten_record_contracts() ->
 
 
 def test_x_dimension_sits_only_on_a_quantity_property() -> None:
-    """No contract declares `x-dimension` anywhere else, the twelve contracts' quantity definitions included."""
+    """No contract declares `x-dimension` anywhere else, the thirteen contracts' quantity definitions included."""
     declared = {
         f"{file}#{pointer}" for file, schema in PUBLISHED.items() for pointer, _ in _declarations(schema, "")
     }

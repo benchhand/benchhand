@@ -19,9 +19,10 @@ Three things can't be one document per key and are refused with ``save.invalid``
 - an operation id that two ``[[operation]]`` tables give, in one file or in two.
 
 ``[[operation]]`` is an array of tables, not a keyed table, because its order is the assembly sequence (design-v8.7
-§2, Assembly operations; M4.8). The merged document's ``operation`` holds the operations of ``assembly.toml``, then
-those of each ``assembly/<sub>.toml`` in name order, the order the files are read in, so a subassembly file holds
-its own steps.
+§2, Assembly operations; M4.8). A subassembly file holds its own steps, and a unit is built before it is installed,
+so the sequence (:func:`in_sequence`) takes the operations of each ``assembly/<sub>.toml`` in name order, then those of
+``assembly.toml``: a sub-build in its own file comes before the top's step that installs its unit. The merged
+document's ``operation`` holds them in that order.
 
 A reference to an id that no file defines is representable but wrong, so it is the references check's finding
 (M2.7), not this loader's. A file that is only schema-wrong keeps everything it parsed in the merged document, as a
@@ -37,6 +38,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -61,6 +63,13 @@ TABLES = {"subassembly": "subassembly", "occurrence": "occurrence", "joint": "jo
 MAX_SPLIT_ENTRIES = 1024
 """The most entries of ``assembly/`` the loader lists, whatever their names, before it refuses the folder."""
 _SPLIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.toml\Z")
+
+
+def in_sequence(paths: Iterable[str]) -> list[str]:
+    """The assembly files ``paths`` in the order of the assembly sequence: each ``assembly/<sub>.toml`` in name
+    order, then ``assembly.toml``. The loader, the ``assembly_operations`` check and the entity ``order`` read the
+    steps in this order."""
+    return sorted(paths, key=lambda path: (path == ASSEMBLY_FILE, path))
 
 
 def is_assembly_file(relative: str) -> bool:
@@ -257,8 +266,13 @@ def _merge(sources: list[_Source]) -> tuple[dict[str, Any], list[Finding]]:
             owners.setdefault(name, []).append(source)
             if name in TABLES and isinstance(value, dict):
                 _union(merged.setdefault(name, {}), name, value, source, seen)
-            elif name == OPERATIONS and isinstance(value, list) and isinstance(merged.get(name, []), list):
-                merged.setdefault(name, []).extend(value)
+    steps = {
+        source.path: tables
+        for source in sources
+        if isinstance(tables := source.document.get(OPERATIONS), list)
+    }
+    if steps:
+        merged[OPERATIONS] = [table for path in in_sequence(steps) for table in steps[path]]
     for source in sources:
         for name, value in source.document.items():
             merged.setdefault(name, value)
@@ -293,7 +307,7 @@ def _union(
 
 def _keyed_in_each(name: str, holders: list[_Source]) -> bool:
     """Whether ``name`` is a keyed table of entries in each of ``holders``, which the union merges, or the
-    ``[[operation]]`` array in each, which the merge joins in file order."""
+    ``[[operation]]`` array in each, which the merge joins in the order of the sequence."""
     if name == OPERATIONS:
         return all(isinstance(holder.document[name], list) for holder in holders)
     return name in TABLES and all(isinstance(holder.document[name], dict) for holder in holders)

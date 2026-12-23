@@ -63,7 +63,7 @@ In diagram 1.
 | `occurrence` | `ProjectOccurrence by key` | no | The occurrences, by id |
 | `joint` | `ProjectJoint by key` | no | The joints, by id |
 | `kit` | `ProjectKitLine by key` | no | The kit lines, unplaced items that ship with the product, by id |
-| `operation` | `ProjectOperation[]` | no | The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps |
+| `operation` | `ProjectOperation[]` | no | The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps, and the sequence takes each assembly/\<sub>.toml in name order, then assembly.toml, so a unit is built before the top installs it |
 
 ### `ProjectSubassembly`
 

@@ -17,7 +17,7 @@ Type: object
 | `occurrence` | object | no | The occurrences, by id |
 | `joint` | object | no | The joints, by id |
 | `kit` | object | no | The kit lines, unplaced items that ship with the product, by id |
-| `operation` | array of [`ProjectOperation`](#projectoperation) | no | The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps |
+| `operation` | array of [`ProjectOperation`](#projectoperation) | no | The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps, and the sequence takes each assembly/\<sub>.toml in name order, then assembly.toml, so a unit is built before the top installs it |
 
 No other properties are allowed.
 
@@ -593,6 +593,35 @@ Condition:
 }
 ```
 
+Example:
+
+```json
+{
+  "id": "place_head",
+  "kind": "place",
+  "part": "LMP-0004",
+  "into": "LMP-0003",
+  "interface": "IF-006",
+  "direction": [
+    0,
+    0,
+    -1
+  ],
+  "acceptance": {
+    "kind": "engaged",
+    "features": [
+      "knuckle_seating_face"
+    ]
+  },
+  "retained_by": [
+    "press_head_pin"
+  ],
+  "instructions": [
+    "Set the head's knuckle into the upper link's clevis and hold it there"
+  ]
+}
+```
+
 ### `ProjectOperationKind`
 
 An operation's kind: ADR-0021's 13
@@ -611,6 +640,18 @@ Type: object
 | `features` | array of [`ProjectFeatureName`](#projectfeaturename) | yes | `minItems: 1`, `maxItems: 2` |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "kind": "seated",
+  "features": [
+    "head_underside",
+    "counterbore_floor"
+  ]
+}
+```
 
 ### `ProjectFeatureName`
 
@@ -637,6 +678,35 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "tool": "M3 heat-set tip",
+  "approach": [
+    0,
+    -1,
+    0
+  ],
+  "reach": {
+    "status": "known",
+    "value": {
+      "value": 40,
+      "units": "mm"
+    },
+    "basis": "measured",
+    "sources": [
+      {
+        "kind": "user",
+        "reference": "Tip length measured on the bench iron",
+        "origin": "product owner",
+        "date": "2026-12-23"
+      }
+    ]
+  }
+}
+```
+
 ### `ProjectEdgeDistance`
 
 A joint's edge distance: the criterion (property edge_distance, a length bound with its source) and the distance the design gives
@@ -649,6 +719,29 @@ Type: object
 | `distance` | [`quantity_fact`](../record/common.md#quantity_fact) | yes |  |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "criterion": {
+    "property": "edge_distance",
+    "operator": ">=",
+    "value": 2.4,
+    "units": "mm",
+    "source": {
+      "kind": "datasheet",
+      "reference": "Heat-set insert installation guide, minimum wall around the hole",
+      "url": "https://example.com/insert-guide",
+      "accessed": "2026-12-23"
+    }
+  },
+  "distance": {
+    "status": "unknown",
+    "reason": "the boss wall isn't measured on the built model yet"
+  }
+}
+```
 
 ### `ProjectInsertionPath`
 
@@ -663,6 +756,25 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "start": [
+    0,
+    0,
+    30
+  ],
+  "via": [
+    [
+      0,
+      0,
+      10
+    ]
+  ]
+}
+```
+
 ### `ProjectCure`
 
 A hold's cure: the time and, optionally, the temperature
@@ -676,6 +788,33 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "time": {
+    "status": "known",
+    "value": {
+      "value": 20,
+      "units": "min"
+    },
+    "basis": "supplier_typical",
+    "sources": [
+      {
+        "kind": "datasheet",
+        "reference": "Adhesive technical data sheet, fixture time at 23 deg C",
+        "url": "https://example.com/adhesive-tds",
+        "accessed": "2026-12-23"
+      }
+    ]
+  },
+  "temperature": {
+    "status": "unknown",
+    "reason": "the bench temperature isn't recorded"
+  }
+}
+```
+
 ### `ProjectRetainingSteps`
 
 The ids of the joining steps that retain a placed part, each once
@@ -683,3 +822,12 @@ The ids of the joining steps that retain a placed part, each once
 Type: array of [`ProjectEntityId`](shared.md#projectentityid)
 
 Constraints: `minItems: 1`, `uniqueItems: true`
+
+Example:
+
+```json
+[
+  "press_head_pin",
+  "fit_head_rings"
+]
+```

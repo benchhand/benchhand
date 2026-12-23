@@ -24,7 +24,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.2.0",
       note: """
-        `project/assembly.schema.json` 0.2.0 adds ADR-0021's operations, `[[operation]]`, an array of `ProjectOperation` tables whose order is the assembly sequence (design-v8.7 §2, Assembly operations; M4.8, bead `bhn-hdcaj.8`). An operation has an `id`, one of the 13 kinds (`press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble`, `place`, `bench` and `hold`) and a `part`, then the fields of `record/assembly`'s `assembly_operation`, with the same per-kind rules, moved here. `part`, `into` and `closes` name a part number with one occurrence or `@` and an occurrence id, and `part` may also name the subassembly a unit builds. `interface` is an `IF-nnn`, `verify_joint` a joint id, and the facts are `record/common`'s. `instructions` is a list of non-blank strings. The new property is optional, so the change is additive. Migration note: none.
+        `project/assembly.schema.json` 0.2.0 adds ADR-0021's operations, `[[operation]]`, an array of `ProjectOperation` tables whose order is the assembly sequence, each `assembly/<sub>.toml` in name order and then `assembly.toml` (design-v8.7 §2, Assembly operations; M4.8, bead `bhn-hdcaj.8`). An operation has an `id`, one of the 13 kinds (`press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble`, `place`, `bench` and `hold`) and a `part`, then the fields of `record/assembly`'s `assembly_operation`, with the same per-kind rules, moved here. `part`, `into` and `closes` name a part number with one occurrence or `@` and an occurrence id, and `part` may also name the subassembly a unit builds. `interface` is an `IF-nnn`, `verify_joint` a joint id, and the facts are `record/common`'s. `instructions` is a list of non-blank strings. The new property is optional, so the change is additive. Migration note: none.
         """,
     },
     #{
@@ -59,7 +59,7 @@ model AssemblyFile {
   @extension("propertyNames", Project.Shared.ProjectEntityId)
   kit?: Record<ProjectKitLine>;
 
-  /** The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps */
+  /** The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps, and the sequence takes each assembly/<sub>.toml in name order, then assembly.toml, so a unit is built before the top installs it */
   operation?: ProjectOperation[];
 }
 
@@ -501,3 +501,95 @@ model ProjectRetainingSteps is Project.Shared.ProjectEntityId[];
     ],
   }
 );
+
+@@example(
+  ProjectOperation,
+  #{
+    id: "place_head",
+    kind: "place",
+    part: "LMP-0004",
+    into: "LMP-0003",
+    `interface`: "IF-006",
+    direction: #[0, 0, -1],
+    acceptance: #{ kind: "engaged", features: #["knuckle_seating_face"] },
+    retained_by: #["press_head_pin"],
+    instructions: #[
+      "Set the head's knuckle into the upper link's clevis and hold it there"
+    ],
+  }
+);
+
+@@example(
+  ProjectAcceptance,
+  #{ kind: "seated", features: #["head_underside", "counterbore_floor"] }
+);
+
+@@example(
+  ProjectToolAccess,
+  #{
+    tool: "M3 heat-set tip",
+    approach: #[0, -1, 0],
+    reach: #{
+      status: "known",
+      value: #{ value: 40, units: "mm" },
+      basis: "measured",
+      sources: #[
+        #{
+          kind: "user",
+          reference: "Tip length measured on the bench iron",
+          origin: "product owner",
+          date: "2026-12-23",
+        }
+      ],
+    },
+  }
+);
+
+@@example(
+  ProjectEdgeDistance,
+  #{
+    criterion: #{
+      property: "edge_distance",
+      operator: ">=",
+      value: 2.4,
+      units: "mm",
+      source: #{
+        kind: "datasheet",
+        reference: "Heat-set insert installation guide, minimum wall around the hole",
+        url: "https://example.com/insert-guide",
+        accessed: "2026-12-23",
+      },
+    },
+    distance: #{
+      status: "unknown",
+      reason: "the boss wall isn't measured on the built model yet",
+    },
+  }
+);
+
+@@example(ProjectInsertionPath, #{ start: #[0, 0, 30], via: #[#[0, 0, 10]] });
+
+@@example(
+  ProjectCure,
+  #{
+    time: #{
+      status: "known",
+      value: #{ value: 20, units: "min" },
+      basis: "supplier_typical",
+      sources: #[
+        #{
+          kind: "datasheet",
+          reference: "Adhesive technical data sheet, fixture time at 23 deg C",
+          url: "https://example.com/adhesive-tds",
+          accessed: "2026-12-23",
+        }
+      ],
+    },
+    temperature: #{
+      status: "unknown",
+      reason: "the bench temperature isn't recorded",
+    },
+  }
+);
+
+@@example(ProjectRetainingSteps, #["press_head_pin", "fit_head_rings"]);
