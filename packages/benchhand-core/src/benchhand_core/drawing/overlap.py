@@ -18,8 +18,8 @@ the value of one cell have one owner, and two values of two fields have two. A c
 collision, because it encloses its texts.
 
 An annotation's owner is its kind and its id (``_owner``): a section's items, of role ``section`` or ``hatch``, a
-detail view's, of role ``detail``, and a dimension's may name one id, since a drawing keeps its view ids and its
-dimension ids apart, and they are still two annotations.
+detail view's, of role ``detail`` or ``label``, and a dimension's may name one id, since a drawing keeps its view ids
+and its dimension ids apart, and they are still two annotations.
 
 The solids sit in a grid of ``CELL_MM`` cells, so the tests run on neighbours and not on every pair."""
 
@@ -39,12 +39,14 @@ from benchhand_core.drawing.extent import Box, Point, box_of, extent, name
 EPSILON_MM = 0.05
 VIEW_CLEARANCE_MM = 5.0
 CELL_MM = 25.0
-FURNITURE_ROLES = frozenset({"furniture", "cell", "label"})
-"""The roles of the border and the title block, which the list holds after the annotations."""
+FURNITURE_ROLES = frozenset({"furniture", "cell"})
+"""The roles that start the border and the title block, which the list holds after the annotations. A ``label`` does
+not: a detail view's label is an annotation, and the title block's labels follow its border."""
 SECTION_ROLES = frozenset({"section", "hatch"})
 """The roles of a section view's items, which no other annotation paints."""
-DETAIL_ROLES = frozenset({"detail"})
-"""The roles of a detail view's circle and letter on its parent view, which no other annotation paints."""
+DETAIL_ROLES = frozenset({"detail", "label"})
+"""The roles of a detail view's items among the annotations, which no other annotation paints: its circle and letter on
+its parent view, and its label, as the kernel's lint reads them."""
 
 Owner = tuple[str, str]
 
@@ -71,7 +73,9 @@ class Stroke:
 
 
 def annotation_items(items: Sequence[Mapping[str, Any]]) -> Sequence[Mapping[str, Any]]:
-    """The items before the border and the title block: the list's annotations first, then the furniture."""
+    """The items before the border and the title block: the list's annotations first, then the furniture, which starts
+    at its first item of role ``furniture`` or ``cell``. A detail view's label, of role ``label``, is among the
+    annotations, so the items after it are held to the annotations' policy too."""
     stop = next((i for i, item in enumerate(items) if item["role"] in FURNITURE_ROLES), len(items))
     return items[:stop]
 

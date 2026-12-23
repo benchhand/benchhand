@@ -71,6 +71,13 @@ class Sheet:
         """Every view the sheet draws: the orthographic ones, then the sections."""
         return [*self.views.values(), *(s.view for s in self.sections)]
 
+    def shared_letters(self) -> list[str]:
+        """The letters that more than one detail or section view of the sheet takes, in order: a letter names one
+        view of the sheet, whatever its kind."""
+        taken = [v.letter for v in self.views.values() if isinstance(v, DetailView)]
+        taken += [s.letter for s in self.sections]
+        return sorted({letter for letter in taken if taken.count(letter) > 1})
+
 
 def _n(value: float) -> float:
     return round(value, 4) + 0.0  # + 0.0 turns -0.0 into 0.0, so the bytes are stable

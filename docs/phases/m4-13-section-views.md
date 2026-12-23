@@ -85,6 +85,15 @@ The real section sheet, drawn through the real provider host, is painted by the 
 
 The detail views landed first and took `drawing/sheet` 0.2.0, so the section views now make it 0.3.0, with its own history entry above 0.2.0. Each shape keeps both: `SheetView.beside` takes `detail` and `section`, and `SheetRole` takes `detail`, `hatch` and `section`. The compose stage draws the ordinary views, then the detail views and the sections, and holds every view's SVG to both bounds before any annotation is placed. The placer keeps the annotations clear of the detail circles and of the cutting-plane marks. The detail views stand to the right of the drawing, clear of both, and the sections to the right of them. An owner is a kind and an id for a detail view too, in the lint, the placer and the painter. A detail's circle, letter and label are the detail's, so a dimension with the detail view's id is another annotation. One check refuses a repeated view id, the one in `intent`, with its message. One reply bound holds a sheet: the smaller of the negotiated message limit and 12 MiB.
 
+### Review of the re-cut (PR #1110)
+
+Each fix has its regression test, and each test fails on b9f46a71:
+
+- **One letter sequence for the sheet.** Detail and section views take their letters from one sequence, A, B, C in view order (`detail.letters`). A sheet with only details or only sections keeps its letters. The detail check (`detail.label`) and the section check (`section.plane_marked`) each refuse a letter that a detail and a section share. The tests: BRK-0001 on A2 with the hole's detail at 5:1 before the section passes coverage, the detail reads `A` and `A (5:1)`, and the section reads `B`, `B` and `B-B`. The sequence runs over both kinds only. A sheet painted with both views lettered `A` gets exactly the two letter findings.
+- **The painter's split after a detail label.** The core's overlap policy now starts the furniture at its first `furniture` or `cell` item. A detail view's label, of role `label`, is an annotation of the detail, as the kernel's lint reads it. The test: on a mixed sheet that passes the preflight, a section letter moved onto `length`'s value before the detail's label is refused by `paint_sheet` with `overlap.annotation`. The fixture is `packages/benchhand-core/tests/drawing/fixtures/BRK-0001-mixed.sheet.json`, drawn by the real provider.
+- **A dimension named `scale`.** This fix came out of the split. A detail's dimension named `scale` is painted after the detail's label, and it is no longer read as a second Scale value of the title block.
+- **The 8 MiB bound on the views' SVG** counts the detail views, as each is drawn, with the ordinary views before them and the sections after. The test: with the bound 1 byte short of the three kinds together, the sheet is refused. With the bound 1 byte short of the ordinary views and the details, it is refused before any section is built.
+
 ## Known gaps
 
 - **Section views in one row.** They stand to the right of the drawing, not in projection with their parent. A sheet with a long row of sections can need a larger size.

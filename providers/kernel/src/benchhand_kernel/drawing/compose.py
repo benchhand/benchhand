@@ -30,7 +30,7 @@ before any sheet size is tried, and again with the furniture. Past any of them t
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
 import build123d as bd
@@ -71,7 +71,6 @@ from benchhand_kernel.drawing.resolve import resolve_features
 from benchhand_kernel.drawing.resolved import Feature
 from benchhand_kernel.drawing.section import build_section, cutting_plane
 from benchhand_kernel.drawing.sectionview import (
-    LETTERS,
     SectionView,
     plane_marks,
     section_fills,
@@ -268,19 +267,36 @@ def _sections(
     features: Mapping[str, Any],
     placed: Mapping[str, View],
     scale: float,
-) -> list[SectionView]:
-    """Each section view of the record, drawn at the origin, lettered A, B, C in view order, with the SVG of the
-    ``placed`` orthographic views, the principal first, and of the sections so far within one sheet's."""
+) -> Iterator[SectionView]:
+    """Each section view of the record, drawn at the origin, each yielded as it is drawn, with its letter in the
+    sheet's one sequence of detail and section letters."""
     plans = [view.plan for view in placed.values()]
-    records = [view for view in drawing.views or () if _is_section(view)]
+    lettered = detail.letters(drawing)
     datums = drawing.datum_features or {}
-    drawn: list[SectionView] = []
-    for letter, record in zip(LETTERS, records, strict=False):
-        drawn.append(
-            build_section(shape, record, letter, cutting_plane(record, features, datums, plans), scale)
-        )
-        svg_budget([*placed.values(), *(section.view for section in drawn)])
-    return drawn
+    for record in drawing.views or ():
+        if _is_section(record):
+            plane = cutting_plane(record, features, datums, plans)
+            yield build_section(shape, record, lettered[record.id], plane, scale)
+
+
+def _drawn(
+    shape: bd.Shape,
+    drawing: ProjectPartDrawing,
+    features: dict[str, Feature],
+    local: Mapping[str, View],
+    scale: float,
+) -> tuple[list[DetailView], list[SectionView]]:
+    """The detail views and the section views, drawn after the ``local`` orthographic views, the principal first,
+    with the SVG of every view drawn so far, of all three kinds, within one sheet's as each is drawn."""
+    details: list[DetailView] = []
+    for view in detail_draw.draw_details(shape, drawing, dict(local), features, _scale):
+        details.append(view)
+        svg_budget([*local.values(), *details])
+    sections: list[SectionView] = []
+    for section in _sections(shape, drawing, features, local, scale):
+        sections.append(section)
+        svg_budget([*local.values(), *details, *(s.view for s in sections)])
+    return details, sections
 
 
 def _marks(sections: Sequence[SectionView], views: dict[str, View]) -> list[Primitive]:
@@ -467,8 +483,7 @@ def compose(
     projection = _text(defaults.projection)
     ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]
     local = _placed_views(shape, plan_views(ordinary, features, projection), scale)
-    drawn = detail_draw.draw_details(shape, drawing, local, features, _scale)
-    sections = _sections(shape, drawing, features, local, scale)
+    drawn, sections = _drawn(shape, drawing, features, local, scale)
     _svg_budget(
         [*local.values(), *drawn, *(section.view for section in sections)]
     )  # before any annotation is placed

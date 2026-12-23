@@ -35,8 +35,20 @@ if SUITE != "build123d":
 
 import build123d as bd  # noqa: E402
 from benchhand_contracts.models.provider.protocol_schema import KernelDrawSheetInput  # noqa: E402
-from benchhand_kernel.drawing import checks, hatch, layout, lint, resolve, section, serve, views  # noqa: E402
+from benchhand_kernel.drawing import (  # noqa: E402
+    checks,
+    detail,
+    detail_draw,
+    hatch,
+    layout,
+    lint,
+    resolve,
+    section,
+    serve,
+    views,
+)
 from benchhand_kernel.drawing import compose as compose_module  # noqa: E402
+from benchhand_kernel.drawing.detail import DetailView  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.geometry import Point, Segment, distance_to_segment  # noqa: E402
 from benchhand_kernel.drawing.plan import ViewPlan  # noqa: E402
@@ -747,3 +759,120 @@ def test_a_plate_s_studs_cut_at_its_top_are_the_cut_faces() -> None:
     plane = bd.Plane(origin=(0, 0, 2), z_dir=(0, 0, 1))
     _, faces = section.split(_studded(6), plane, "section_a", (0.0, 0.0, 1.0))
     assert (len(faces), sum(face.area for face in faces)) == (6, pytest.approx(96.0))
+
+
+DETAIL_HOLE = {"id": "detail_hole", "kind": "detail", "feature": "hole", "scale": "5:1"}
+
+
+def _mixed() -> dict[str, Any]:
+    """BRK-0001's section table with the 6 mm hole's detail at 5:1 before the section, on A2 to leave room."""
+    table = copy.deepcopy(_table("BRK-0001"))
+    at = next(index for index, view in enumerate(table["views"]) if view["id"] == "section_a")
+    table["views"].insert(at, DETAIL_HOLE)
+    table["sheet"]["sizes"] = ["A2"]
+    return table
+
+
+@pytest.fixture(scope="module")
+def mixed(brk_0001: Built) -> Sheet:
+    return compose_sheet("BRK-0001", brk_0001, _mixed())
+
+
+def _texts(painted: dict[str, Any], role: str, owner: str) -> list[str]:
+    return sorted(
+        i["text"]
+        for i in painted["items"]
+        if i["kind"] == "text" and i["role"] == role and i["owner"] == owner
+    )
+
+
+def test_a_detail_and_a_section_on_one_sheet_take_two_letters_of_one_sequence(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    """A detail and a section of one sheet are lettered in view order from one sequence, so ``A`` names one view: the
+    detail's circle letter and label read ``A``, the section's two plane letters and label ``B``."""
+    painted = _painted(draw(tmp_path, "BRK-0001", brk_0001, _mixed()))
+    assert painted["page"]["size"] == "A2"
+    (detail,), (section,) = painted["details"], painted["sections"]
+    assert (detail["view"], detail["letter"], detail["scale"]) == ("detail_hole", "A", "5:1")
+    assert (section["view"], section["letter"]) == ("section_a", "B")
+    assert _texts(painted, "detail", "detail_hole") == ["A"]
+    assert _texts(painted, "label", "detail_hole") == ["A (5:1)"]
+    assert _texts(painted, "section", "section_a") == ["B", "B", "B-B"]
+
+
+def test_the_sheet_s_letters_run_in_view_order_over_details_and_sections_only() -> None:
+    """A detail-only and a section-only sheet keep the letters each kind took on its own; a mixed one runs one
+    sequence over both kinds, in view order, past the orthographic views."""
+
+    def record(*kinds: str) -> types.SimpleNamespace:
+        views = [types.SimpleNamespace(id=f"{kind}_{index}", kind=kind) for index, kind in enumerate(kinds)]
+        return types.SimpleNamespace(views=views)
+
+    assert detail.letters(record("orthographic", "detail", "detail")) == {"detail_1": "A", "detail_2": "B"}
+    assert detail.letters(record("section", "orthographic", "section")) == {
+        "section_0": "A",
+        "section_2": "B",
+    }
+    assert detail.letters(record("detail", "section", "orthographic", "detail")) == {
+        "detail_0": "A",
+        "section_1": "B",
+        "detail_3": "C",
+    }
+
+
+def test_a_detail_and_a_section_that_share_a_letter_refuse_the_sheet(
+    brk_0001: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both views lettered ``A``, painted as their letters say, so only the shared letter is wrong: the detail check
+    and the section check each refuse it. ``raising=False`` lets a code without one sequence, which letters both
+    ``A`` itself, fail on the findings it doesn't give."""
+    shared = {"detail_hole": "A", "section_a": "A"}
+    monkeypatch.setattr(detail, "letters", lambda drawing: shared, raising=False)
+    monkeypatch.setattr(detail_draw, "letters", lambda drawing: shared, raising=False)
+    sheet = compose_sheet("BRK-0001", brk_0001, _mixed())
+    assert [(f.code, f.message) for f in checks.check_sheet(sheet)] == [
+        (
+            "detail.label",
+            "letter A: a detail view shares it with another detail or section view of the sheet",
+        ),
+        (
+            "section.plane_marked",
+            "letter A: a section view shares it with another section or detail view of the sheet",
+        ),
+    ]
+
+
+def _raw(views: Any) -> int:
+    return sum(len(view.svg.encode()) for view in views)
+
+
+def test_the_raw_svg_bound_counts_the_detail_views_with_the_orthographic_and_section_views(
+    brk_0001: Built, mixed: Sheet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bound on every view's SVG, one byte short of the three kinds together, refuses the sheet, and holds before
+    a section is drawn once the details alone pass it."""
+    ordinary = [v for v in mixed.views.values() if not isinstance(v, DetailView)]
+    details = [v for v in mixed.views.values() if isinstance(v, DetailView)]
+    sections = [s.view for s in mixed.sections]
+    assert details and sections
+    total = _raw(ordinary) + _raw(details) + _raw(sections)
+    monkeypatch.setattr(compose_module, "MAX_SHEET_SVG_BYTES", total)
+    compose_sheet("BRK-0001", brk_0001, _mixed())
+    monkeypatch.setattr(compose_module, "MAX_SHEET_SVG_BYTES", total - 1)
+    with pytest.raises(DrawingRefused) as raised:
+        compose_sheet("BRK-0001", brk_0001, _mixed())
+    assert [f.code for f in raised.value.findings] == ["drawing.over_budget"]
+    built = []
+    original = compose_module.build_section
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        built.append(args[1].id)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(compose_module, "build_section", counted)
+    monkeypatch.setattr(compose_module, "MAX_SHEET_SVG_BYTES", _raw(ordinary) + _raw(details) - 1)
+    with pytest.raises(DrawingRefused) as raised:
+        compose_sheet("BRK-0001", brk_0001, _mixed())
+    assert [f.code for f in raised.value.findings] == ["drawing.over_budget"]
+    assert built == []

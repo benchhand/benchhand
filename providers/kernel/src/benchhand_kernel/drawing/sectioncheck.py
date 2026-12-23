@@ -8,7 +8,8 @@ A section view's cutting-plane line, its arrowheads and its letters must be pain
 plane stands edge-on, and its label "A-A" beneath it. The marks are drawn again from the painted parent view and the
 plane (``sectionview.plane_marks``), and the painted marks of role ``section`` the section owns must be exactly those
 strokes, polygons and texts and its label, each as often as it is drawn, so a mark left out, moved to another view or
-painted beside them, such as a third arrowhead pointing the other way, is a finding. The cutting-plane line and its
+painted beside them, such as a third arrowhead pointing the other way, is a finding, and so is a letter that the section
+shares with another section or a detail view. The cutting-plane line and its
 arrowheads may cross their parent view only: one that paints into another view's geometry is ``overlap.geometry``.
 ``section.no_material`` and ``section.hatch`` are ``hatchcheck``'s; a hatch or section item that no section of the
 sheet owns, or hatch that is neither a line nor a filled polygon, is a finding of its own. Each reads the painted
@@ -152,4 +153,18 @@ def check_sections(sheet: Sheet) -> list[Finding]:
             continue
         findings += section_findings(section, parent, sheet.annotations)
         findings += mark_overlap_findings(section, sheet.drawn_views, sheet.annotations)
-    return findings + _unowned_findings(sheet)
+    return findings + _letter_findings(sheet) + _unowned_findings(sheet)
+
+
+def _letter_findings(sheet: Sheet) -> list[Finding]:
+    """A letter that a section shares with another section or with a detail view: one sequence letters both kinds,
+    so a letter on the sheet names one view."""
+    letters = {section.letter for section in sheet.sections}
+    return [
+        Finding(
+            PLANE_MARKED,
+            f"letter {letter}: a section view shares it with another section or detail view of the sheet",
+        )
+        for letter in sheet.shared_letters()
+        if letter in letters
+    ]

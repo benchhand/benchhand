@@ -15,7 +15,7 @@ from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
     "detail.boundary": "a detail view the [drawing] table asks for isn't on the part sheet, or a detail has no circle or no letter on its parent view, a circle that doesn't hold its feature or isn't the feature's circle with the 20 % margin, a parent view that doesn't draw the feature's own rim, or a view that isn't clipped and cropped to that circle",
-    "detail.label": "a detail view on a part sheet has no label reading its letter and scale, one that reads another letter or scale than the view has or isn't painted beside its view, or shares its letter with another detail, or its record states no scale",
+    "detail.label": "a detail view on a part sheet has no label reading its letter and scale, one that reads another letter or scale than the view has or isn't painted beside its view, or shares its letter with another detail or a section view, or its record states no scale",
     "drawing.characteristic_missing": "a part sheet's painted list leaves out a [drawing] dimension or tolerance, drops its value or tolerance, or paints it on another feature, so the sheet is refused",
     "drawing.feature_unknown": "a [drawing] feature id names no feature of the part's features.json, or no face of the part's STEP holds its witness points, so the sheet is refused",
     "drawing.layout_unplaced": "the part sheet's automatic placer finds no placement for an annotation that passes the overlap lint, so the sheet is refused",
@@ -41,7 +41,7 @@ CODES: Mapping[str, str] = {
     "overlap.view": "two views on a part sheet are closer than 5 mm",
     "section.hatch": "a section view's cut faces on a part sheet aren't lined as one part: a face with no fill, a part lined two ways, a lining over a face's own hole, a lining off the 45 degree angle or the spacing that fits the typical width, a lining under the least spacing or density, a solid fill where a lining is due, or a solid fill that leaves its face bare, paints over a hole or past the outline, or paints twice",
     "section.no_material": "a section view's cutting plane on a part sheet cuts no material of the part",
-    "section.plane_marked": "a section view's cutting-plane line, arrowheads, letters or label are missing from its painted parent view or beneath it, or painted beside marks it doesn't draw",
+    "section.plane_marked": "a section view's cutting-plane line, arrowheads, letters or label are missing from its painted parent view or beneath it, or painted beside marks it doesn't draw, or its letter is another section's or a detail view's",
     "sheet.field_mismatch": "a part sheet's title block field holds another value or label than the one painted for it, or the sheet's scale is not its Scale field's, so the PDF's date and title or its attachment would disagree with its page, and the painter refuses the sheet",
     "sheet.glyph_missing": "a text on a part sheet holds a character that the sheet's font lacks, so the painter refuses the sheet instead of painting a box",
     "sheet.image_metrics": "Typst sets a part sheet's view image at another size than the painted list's box, or measures another number of images, so the painter refuses the sheet",

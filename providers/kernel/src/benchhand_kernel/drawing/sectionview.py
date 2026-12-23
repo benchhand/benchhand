@@ -33,8 +33,6 @@ from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import Polygon, Primitive, Tag, line, text_at, text_size
 from benchhand_kernel.drawing.resolved import Vector, dot
 
-LETTERS = "ABCDEFGHJKLMNPRSTUVWXYZ"
-"""A, B, C in view order, skipping I, O and Q."""
 NARROW_MM, WIDE_MM = 0.25, 0.5  # ISO 128-20 line widths of the 0.5 group
 END_LENGTH_MM = 8.0  # the wide stroke at each end of the cutting-plane line
 OVERSHOOT_MM = 8.0  # how far the cutting-plane line runs past the parent view's outline
