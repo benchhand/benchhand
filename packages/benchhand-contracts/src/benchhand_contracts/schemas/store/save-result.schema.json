@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/save-result.schema.json",
+  "title": "SaveResultRecord",
+  "description": "Provisional: the stored reply of a finished named save. at is when the result was written, in UTC to the second. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "op_id",
+    "kind",
+    "at",
+    "reply"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.save-result/1"
+    },
+    "op_id": {
+      "$ref": "intent.schema.json#/$defs/Ulid"
+    },
+    "kind": {
+      "const": "save"
+    },
+    "at": {
+      "$ref": "result.schema.json#/$defs/ResultTimestamp"
+    },
+    "reply": {
+      "$ref": "#/$defs/SaveReply"
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.save-result/1",
+      "op_id": "01JH0000000000000000000001",
+      "kind": "save",
+      "at": "2026-12-23T10:00:00Z",
+      "reply": {
+        "version": "0.1.0",
+        "tag": "v0.1.0",
+        "tag_object": "1111111111111111111111111111111111111111",
+        "version_commit": "2222222222222222222222222222222222222222",
+        "base": "3333333333333333333333333333333333333333",
+        "disposition": {
+          "outcome": "skipped",
+          "reason": "tag_only"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "SaveReply": {
+      "description": "The reply of a named save: the version and its tag, the tag object and the version commit, base, the commit the version follows in git (H0, its parent), or null in an unborn repository, and the disposition step 8 recorded",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "tag",
+        "tag_object",
+        "version_commit",
+        "base",
+        "disposition"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "tag": {
+          "$ref": "pending-save.schema.json#/$defs/TagName"
+        },
+        "tag_object": {
+          "$ref": "intent.schema.json#/$defs/ObjectId"
+        },
+        "version_commit": {
+          "$ref": "intent.schema.json#/$defs/ObjectId"
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "intent.schema.json#/$defs/ObjectId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "disposition": {
+          "$ref": "pending-save.schema.json#/$defs/SaveDisposition"
+        }
+      }
+    }
+  }
+}
