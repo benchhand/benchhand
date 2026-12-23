@@ -439,7 +439,7 @@ SOURCE_B = {"kind": "vendor", "ref": "the steel mill's sheet", "date": "2026-12-
 RULES_TOML = '\n[brake-a.rules]\nmin_flange_v = 0.8\nsource = { kind = "shop", ref = "the shop\'s table", date = "2026-12-21" }\n'
 
 
-def test_a_project_rules_override_with_the_same_source_keeps_the_librarys_thresholds() -> None:
+def test_a_project_rules_override_with_the_same_source_keeps_the_library_thresholds() -> None:
     library = _brake(rules={"min_flange_v": 0.8, "source": SOURCE_A})
 
     resolved = resolve("brake-a", library, {"rules": {"hole_to_bend_t": 3, "source": SOURCE_A}})
