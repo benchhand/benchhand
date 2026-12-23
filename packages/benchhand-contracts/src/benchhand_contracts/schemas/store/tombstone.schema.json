@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/tombstone.schema.json",
+  "title": "TombstoneRecord",
+  "description": "Provisional: a deleted version, the blob that <P>/deleted/<tag-object-oid> names (design-v8.7 §5 Delete). version is the deleted version's semver, a name no save of the project takes again; tag_object and version_commit are what its tag named and peeled to; build_commit its build, or null with none; deleted_at when it was deleted, in UTC to the second; previous and merged its line edges, or null. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "tag_object",
+    "version_commit",
+    "build_commit",
+    "deleted_at",
+    "previous",
+    "merged"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.tombstone/1"
+    },
+    "version": {
+      "$ref": "manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "tag_object": {
+      "$ref": "intent.schema.json#/$defs/ObjectId"
+    },
+    "version_commit": {
+      "$ref": "intent.schema.json#/$defs/ObjectId"
+    },
+    "build_commit": {
+      "anyOf": [
+        {
+          "$ref": "intent.schema.json#/$defs/ObjectId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "deleted_at": {
+      "$ref": "result.schema.json#/$defs/ResultTimestamp"
+    },
+    "previous": {
+      "anyOf": [
+        {
+          "$ref": "manifest.schema.json#/$defs/LineEdge"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "merged": {
+      "anyOf": [
+        {
+          "$ref": "manifest.schema.json#/$defs/LineEdge"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.tombstone/1",
+      "version": "0.2.0",
+      "tag_object": "1111111111111111111111111111111111111111",
+      "version_commit": "2222222222222222222222222222222222222222",
+      "build_commit": null,
+      "deleted_at": "2026-12-23T10:00:00Z",
+      "previous": {
+        "version": "0.1.0",
+        "version_commit": "3333333333333333333333333333333333333333"
+      },
+      "merged": null
+    }
+  ]
+}

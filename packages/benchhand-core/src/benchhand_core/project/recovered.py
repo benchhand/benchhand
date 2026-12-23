@@ -15,8 +15,9 @@ draft or version holds those bytes. The commit ``start_held_by`` names is looked
 while it is still in the repository with a blob of start's sha256 at the slot's path, since a draft can be pruned
 after its slot was made (design-v8.7 §9). The listing takes no lock, so a slot that ``clear`` deletes while it runs
 is listed without its file, or left out once its record or its plan's folder is gone. :func:`clear_slots` deletes one
-plan's slots with their records and its kept goals, or every plan's, under the project lock. It is refused while a
-plan is interrupted in this worktree, whose replay reads them, and with ``recovered.write_pending`` while a one-path
+plan's slots with their records and its kept goals, or every plan's, under the project lock, after every mutator's
+admission (:mod:`~benchhand_core.project.admission`), which settles a named save a crash interrupted. It is refused
+while a plan is interrupted in this worktree, whose replay reads them, and with ``recovered.write_pending`` while a one-path
 write that a kill interrupted still has its ``plan.json``: the next open rolls that write back from its slots, which
 can hold the only copy of the file. Both refuse a ``.benchhand/recovered/`` that is a link or not a folder with
 ``write.path_outside``, so neither reads nor deletes outside the project. ``clear`` holds each plan's folder open,
@@ -40,10 +41,10 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.recovered_schema import KeptGoalReport, RecoveredSlots, SlotReport
 from benchhand_contracts.models.store.slot_schema import SlotRecord
 
+from benchhand_core.project.admission import admit
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.onepath import WRITE_PREFIX, pending_path, pending_paths
 from benchhand_core.project.pause import pause
-from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.slots import (
     OTHER,
@@ -225,9 +226,9 @@ def clear_slots(site: PlanSite, plan_id: str | None, layout: Layout = PROJECT) -
     it would delete. Every record is read before anything is deleted, so one it can't read deletes nothing."""
     try:
         with hold_store_lock(site.store.common_dir, site.project_id):
-            pending = interrupted(site)
-            if pending is not None:
-                return pending.model_copy(update={"severity": Severity.error})
+            admitted = admit(site)
+            if isinstance(admitted, Finding):
+                return admitted
             if (needed := _one_path_pending(site, plan_id, layout)) is not None:
                 return needed
             with fault_hook(_quiet):  # the fault points a test acts at are those of the pass that deletes

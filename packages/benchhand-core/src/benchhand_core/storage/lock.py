@@ -83,7 +83,27 @@ def hold_store_lock(common_dir: Path, project_id: str) -> Iterator[Path]:
     yields the lock file. `<common_dir>/benchhand/` and the file are created when missing, and `common_dir` never
     is: a missing one raises `FileNotFoundError`. A wait past the bound raises `StorageBusyError` naming the file.
     Like `ProjectLock`, it binds benchhand processes only, and a step never takes it while it holds it."""
-    path = store_lock_path(common_dir, project_id)
+    with _hold_common(common_dir, store_lock_path(common_dir, project_id)) as path:
+        yield path
+
+
+TAG_LOCK = (
+    "tags.lock"  # the tag publication lock's file in `<common_dir>/benchhand/`; no project id is this name
+)
+
+
+@contextlib.contextmanager
+def hold_tag_lock(common_dir: Path) -> Iterator[Path]:
+    """Take the repository's tag publication lock, `<common_dir>/benchhand/tags.lock`, as `hold_store_lock` takes a
+    project's, and hold it for the block: version tags are one namespace that every project of the repository
+    shares, so a save checks the tags under its prefix again and creates its tag under this lock (design-v8.7 §4).
+    It is taken while a project's store lock is held, and never the other way round, so the two can't deadlock."""
+    with _hold_common(common_dir, common_dir / STORE_LOCK_FOLDER / TAG_LOCK) as path:
+        yield path
+
+
+@contextlib.contextmanager
+def _hold_common(common_dir: Path, path: Path) -> Iterator[Path]:
     if not path.parent.is_dir():
         with contextlib.suppress(FileExistsError):  # another process made it first
             path.parent.mkdir()
