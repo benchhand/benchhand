@@ -861,6 +861,15 @@ def test_the_host_names_its_download_platform(
     assert (host.platform.value if host.platform else None) == expected
 
 
+def test_a_test_reads_no_managed_freecad_of_the_machine_it_runs_on() -> None:
+    """The suite's own data folder: a FreeCAD installed on the host, or ``BENCHHAND_FREECAD_ROOT`` or ``FREECADCMD``
+    set in the run's environment, is not the one the test sees (bead bhn-2w2vg)."""
+    host = Host.current()
+    assert host.managed_root == Path.home() / ".local" / "share" / "benchhand" / "freecad"
+    assert "FREECADCMD" not in host.environ
+    assert ROOT_VARIABLE not in host.environ
+
+
 def test_the_current_host_reads_the_machine_through_platformdirs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

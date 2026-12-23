@@ -29,12 +29,16 @@ MakeEdge = Callable[..., Edge]
 @pytest.fixture(autouse=True)
 def private_user_state(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Keep HOME and the XDG folders in a folder of the test's own, and leave ``BENCHHAND_STATE_DIR`` unset: a
-    chain call with no project writes its audit entry under the user state folder (spec 011, FR-045)."""
+    chain call with no project writes its audit entry under the user state folder (spec 011, FR-045). The managed
+    FreeCAD root lies in the data folder, so a FreeCAD installed on the host, or a root a lane exports, is never the
+    one a test reads."""
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
     for name in ("XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
         monkeypatch.setenv(name, str(home / name.lower()))
     monkeypatch.delenv("BENCHHAND_STATE_DIR", raising=False)
+    for name in ("BENCHHAND_FREECAD_ROOT", "FREECADCMD"):
+        monkeypatch.delenv(name, raising=False)
     return home
 
 

@@ -35,12 +35,16 @@ def posix_only() -> None:
 
 @pytest.fixture(autouse=True)
 def private_user_state(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the platform's user state folder in a folder of the test's own, apart from its project: a chain call
-    with no project writes its audit entry there (spec 011, FR-045)."""
+    """Keep the platform's user state and data folders in a folder of the test's own, apart from its project: a
+    chain call with no project writes its audit entry there (spec 011, FR-045), and the managed FreeCAD root lies in
+    the data folder, so a FreeCAD installed on the host, or a root a lane exports, is never the one a test reads."""
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_STATE_HOME", str(home / ".local" / "state"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(home / ".local" / "share"))
     monkeypatch.delenv("BENCHHAND_STATE_DIR", raising=False)
+    for name in ("BENCHHAND_FREECAD_ROOT", "FREECADCMD"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture

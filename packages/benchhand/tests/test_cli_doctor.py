@@ -24,6 +24,7 @@ import pytest
 import yaml
 from benchhand.cli import main
 from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge
+from benchhand_core.freecad.host import ROOT_VARIABLE, Host
 from benchhand_core.middleware import findings as codes
 from benchhand_core.providers import builtin as builtin_providers
 from benchhand_core.record.migrate import MigrationStatus, migrate
@@ -152,6 +153,15 @@ def test_allow_unsupported_is_the_tools_argument(
     _run(["doctor", "--json"], capsys)
     _run(["doctor", "--json", "--allow-unsupported"], capsys)
     assert [json.loads(raw) for raw in given] == [{"allow_unsupported": False}, {"allow_unsupported": True}]
+
+
+def test_doctor_reads_the_managed_freecad_root_of_the_tests_own_data_folder(private_user_state: Path) -> None:
+    """A FreeCAD installed on the host, or ``BENCHHAND_FREECAD_ROOT`` or ``FREECADCMD`` set in the run's environment,
+    is not the one ``doctor`` finds (bead bhn-2w2vg)."""
+    host = Host.current()
+    assert host.managed_root == private_user_state / "xdg_data_home" / "benchhand" / "freecad"
+    assert "FREECADCMD" not in host.environ
+    assert ROOT_VARIABLE not in host.environ
 
 
 def test_doctor_reports_spec28_freecad_check(
