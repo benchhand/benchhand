@@ -40,7 +40,7 @@ def main() -> int:
     try:
         raw = sys.stdin.buffer.read(MAX_SHEET_BYTES + 1)
         if len(raw) > MAX_SHEET_BYTES:
-            raise SheetRefusedError.of(OVER_BUDGET, f"the sheet's text is over {MAX_SHEET_BYTES} bytes")
+            raise SheetRefusedError.with_finding(OVER_BUDGET, f"the sheet's text is over {MAX_SHEET_BYTES} bytes")
         reply = {"pdf": base64.b64encode(render(raw.decode("utf-8"))).decode("ascii")}
     except SheetRefusedError as refused:
         reply = {"findings": [f.model_dump(mode="json") for f in refused.findings]}

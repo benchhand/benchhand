@@ -74,13 +74,13 @@ class SheetRefusedError(Exception):
         self.findings = tuple(findings)
 
     @classmethod
-    def of(cls, code: str, message: str) -> SheetRefusedError:
+    def with_finding(cls, code: str, message: str) -> SheetRefusedError:
         """A refusal with the one finding."""
         return cls([SheetFinding(code=code, message=message[:4000])])
 
 
 def _refused(code: str, message: str) -> SheetRefusedError:
-    return SheetRefusedError.of(code, message)
+    return SheetRefusedError.with_finding(code, message)
 
 
 def sheet_text(document: Mapping[str, Any], max_bytes: int | None = None) -> str:
