@@ -1,0 +1,16 @@
+title = "Cantilever beam"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+length = 100.0
+width = 10.0
+height = 10.0
+
+# Fixed at the x = 0 end face, 10 N down on the x = length end face (design-v8.7 §14, M3.13).
+[[load_case]]
+id = "tip"
+fixed = ["fixed_end"]
+forces = [{ feature = "load_end", n = [0.0, 0.0, -10.0] }]

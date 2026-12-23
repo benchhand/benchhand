@@ -18,6 +18,11 @@
                 90
               ],
               "enclosure": "none"
+            },
+            "mechanical": {
+              "e_mpa": 2000,
+              "nu": 0.35,
+              "strength_mpa": 40
             }
           }
         }
@@ -41,6 +46,11 @@
                   90
                 ],
                 "enclosure": "none"
+              },
+              "mechanical": {
+                "e_mpa": 2000,
+                "nu": 0.35,
+                "strength_mpa": 40
               }
             },
             "x-conformance-unknown": true
@@ -54,6 +64,39 @@
             "petg": [
               "not-an-object"
             ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/project/materials.schema.json#/$defs/MaterialMechanical",
+      "valid": [
+        {
+          "e_mpa": 2000,
+          "nu": 0.35,
+          "strength_mpa": 40
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "e_mpa": 2000,
+            "nu": 0.35,
+            "strength_mpa": 40,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/e_mpa",
+          "instance": {
+            "e_mpa": "not-a-number",
+            "nu": 0.35,
+            "strength_mpa": 40
           }
         }
       ]

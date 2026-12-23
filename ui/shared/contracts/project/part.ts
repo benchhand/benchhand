@@ -35,6 +35,14 @@ export type PartInputName = string;
  */
 export type ProjectVec3 = [number, number, number];
 /**
+ * A load case id, which with the part number names its checks, as BEAM-0001/tip. Lower case, digits, _ and -, starting with a letter
+ */
+export type LoadCaseId = string;
+/**
+ * A feature id of the part's `features.json`, as `drawing_features` names it. Whether the part has the feature is the build's check (`fea.feature_unknown`), not the schema's
+ */
+export type LoadCaseFeature = string;
+/**
  * A file in the part's folder or below it, with / separators: not absolute, and no . or .. segment
  */
 export type PartFilePath = string;
@@ -110,6 +118,10 @@ export interface PartFile {
     [k: string]: PartInputName;
   };
   hints?: PartHints;
+  /**
+   * The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis)
+   */
+  load_case?: LoadCase[];
 }
 /**
  * Why a bought part has no supplier, mpn or eligible designation yet, or that it is ordered against its own drawing (design-v8.7 §2, C-10)
@@ -252,6 +264,37 @@ export interface FdmHints {
 export interface ProjectRotation {
   axis: ProjectVec3;
   deg: number;
+}
+/**
+ * One static load case of a part: the faces held in every direction, and the forces on others. It is solved alone, in the part's own frame, with no contact (design-v8.7 §6 Static analysis). The object is closed
+ */
+export interface LoadCase {
+  id: LoadCaseId;
+  /**
+   * The features whose faces are held in every direction. At least one: a part with nothing held has no solution
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  fixed: [LoadCaseFeature, ...LoadCaseFeature[]];
+  /**
+   * The forces, each spread evenly over the faces of its feature. At least one
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  forces: [LoadCaseForce, ...LoadCaseForce[]];
+  /**
+   * The size in mm of the zone round a held or loaded face that stress is not judged in, because a fully held face gives a singularity at its edge. Omitted, the solver's default of 5 mm (design-v8.7 §6 Convergence)
+   */
+  exclude_mm?: number;
+}
+/**
+ * A total force on the faces of one feature: n is [x, y, z] in newtons, in the part's frame
+ */
+export interface LoadCaseForce {
+  feature: LoadCaseFeature;
+  n: ProjectVec3;
 }
 /**
  * How a bought part is sourced when it has no supplier, mpn or eligible designation: unresolved, or to_drawing, ordered against its own drawing

@@ -220,6 +220,17 @@ NOT_SENT: dict[str, str] = {
     "CadAppUnfoldFlatSize": "it is inside a CadAppUnfoldOutput, which the host's cad-app/unfold check refuses",
     "CadAppUnfoldBend": "it is inside a CadAppUnfoldOutput, which the host's cad-app/unfold check refuses",
     "CadAppUnfoldWarning": "it is inside a CadAppUnfoldOutput, which the host's cad-app/unfold check refuses",
+    "SolverMeshInput": "it is inside the open `input` of a solver hook, which the host carries as it is (FR-063)",
+    "SolverGroupRequest": "it is inside the open `input` of a solver hook, which the host carries as it is (FR-063)",
+    "SolverMeshOutput": "it is inside the open `output` of a solver hook result, which the host carries as it is (FR-063)",
+    "SolverGroupCount": "it is inside the open `output` of a solver hook result, which the host carries as it is (FR-063)",
+    "SolverGroupMap": "it is the group map file a solver/mesh hook writes, which the host carries as a path and never reads",
+    "SolverGroup": "it is the group map file a solver/mesh hook writes, which the host carries as a path and never reads",
+    "SolverDensityInput": "it is inside the open `input` of a solver hook, which the host carries as it is (FR-063)",
+    "SolverElasticMaterial": "it is inside the open `input` of a solver hook, which the host carries as it is (FR-063)",
+    "SolverDensityCase": "it is inside the open `input` of a solver hook, which the host carries as it is (FR-063)",
+    "SolverDensityLoad": "it is inside the open `input` of a solver hook, which the host carries as it is (FR-063)",
+    "SolverDensityOutput": "it is inside the open `output` of a solver hook result, which the host carries as it is (FR-063)",
 }
 """The definitions with invalid examples that this provider doesn't send to the host, each with its reason."""
 

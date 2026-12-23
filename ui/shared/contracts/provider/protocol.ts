@@ -22,6 +22,8 @@ export type Method =
   | "cad-app/fem"
   | "cad-app/unfold"
   | "solver/solve"
+  | "solver/mesh"
+  | "solver/density"
   | "collision/check"
   | "collision/sweep"
   | "renderer/render"
@@ -181,6 +183,33 @@ export type KernelRefusalCode =
   | "kernel.input_unreadable"
   | "kernel.input_too_large"
   | "kernel.geometry_mismatch";
+/**
+ * A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
+ */
+export type SolverGroupId = number;
+/**
+ * A node or an element of the mesh, by the id the mesh file gives it
+ */
+export type SolverMeshId = number;
+/**
+ * A feature id of the part's `features.json`, as a load case names it
+ */
+export type SolverFeatureId = string;
+/**
+ * What a group of faces is for. held: fixed in every direction. loaded: carries a force. keep: stays solid in the topology run
+ */
+export type SolverGroupRole = "held" | "loaded" | "keep";
+/**
+ * A vector [x, y, z]
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type SolverVec3 = [number, number, number];
+/**
+ * The code of a run that isn't a plain converged run. `topopt.not_converged` keeps its field. The other two are refusals before any iteration
+ */
+export type SolverDensityCode = "topopt.not_converged" | "topopt.no_support" | "topopt.cases_unsupported";
 /**
  * Numeric code for each data.code.
  */
@@ -1371,6 +1400,374 @@ export interface CadAppUnfoldOutput {
   bends: CadAppUnfoldBend[];
   warnings: CadAppUnfoldWarning[];
 }
+/**
+ * What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The
+ * host checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap`
+ * that isn't a plain path beneath the request's `outDir`. A feature that resolves to no face is a `fail` with no
+ * `output`, as `fea.feature_unknown`.
+ */
+export interface SolverMeshInput {
+  /**
+   * Absolute POSIX path.
+   */
+  step: string;
+  /**
+   * Absolute POSIX path.
+   */
+  features: string;
+  /**
+   * The target element size in mm
+   */
+  sizeMm: number;
+  /**
+   * The element order: 1 for linear tetrahedra, 2 for second-order ones
+   */
+  order: number;
+  /**
+   * The groups to mark, one per feature and role. At least one
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  groups: [SolverGroupRequest, ...SolverGroupRequest[]];
+  /**
+   * Absolute POSIX path.
+   */
+  mesh: string;
+  /**
+   * Absolute POSIX path.
+   */
+  groupMap: string;
+}
+/**
+ * One group to mark: the faces of one feature, under an id the core chose
+ */
+export interface SolverGroupRequest {
+  id: SolverGroupId;
+  role: SolverGroupRole;
+  feature: SolverFeatureId;
+}
+/**
+ * What a `solver/mesh` result carries in `output`. The counts let the core refuse a group that holds no node,
+ * as `fea.load_unapplied`, before it reads the group map.
+ */
+export interface SolverMeshOutput {
+  /**
+   * The gmsh version that wrote the mesh
+   */
+  gmshVersion: string;
+  order: number;
+  /**
+   * The nodes of the mesh
+   */
+  nodes: number;
+  /**
+   * The volume elements of the mesh
+   */
+  elements: number;
+  /**
+   * One count per requested group, in the request's order
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  groups: [SolverGroupCount, ...SolverGroupCount[]];
+}
+/**
+ * How many nodes and volume elements one group holds
+ */
+export interface SolverGroupCount {
+  id: SolverGroupId;
+  nodes: number;
+  elements: number;
+}
+/**
+ * The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: which nodes and volume elements
+ * belong to each group. The core checks it against the mesh and passes its own copy to `solver/density`.
+ * `topopt-scikit` refuses a request with `invalid-params` when a group id of the request isn't in the map, when
+ * a node or element id of the map isn't in the mesh, or when the mesh's digest isn't `meshSha256`.
+ */
+export interface SolverGroupMap {
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  meshSha256: string;
+  /**
+   * @minItems 1
+   * @maxItems 64
+   */
+  groups: [SolverGroup, ...SolverGroup[]];
+}
+/**
+ * One group: the nodes on its faces, and the volume elements that own a face of it
+ */
+export interface SolverGroup {
+  id: SolverGroupId;
+  role: SolverGroupRole;
+  feature: SolverFeatureId;
+  nodes: SolverMeshId[];
+  elements: SolverMeshId[];
+}
+/**
+ * What a `solver/density` request carries in `input`: the core's own verified copy of a mesh and its group map,
+ * the material, one or more load cases in terms of the map's groups, and the run's targets. The provider
+ * returns a density field and never a solid or a check result. The host checks `input` against this definition
+ * before it sends the request, and refuses a `field` that isn't a plain path beneath the request's `outDir`.
+ */
+export interface SolverDensityInput {
+  /**
+   * Absolute POSIX path.
+   */
+  mesh: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  meshSha256: string;
+  /**
+   * Absolute POSIX path.
+   */
+  groupMap: string;
+  material: SolverElasticMaterial;
+  /**
+   * The load cases to optimise for. More than the provider supports is `topopt.cases_unsupported`
+   *
+   * @minItems 1
+   * @maxItems 16
+   */
+  cases:
+    | [SolverDensityCase]
+    | [SolverDensityCase, SolverDensityCase]
+    | [SolverDensityCase, SolverDensityCase, SolverDensityCase]
+    | [SolverDensityCase, SolverDensityCase, SolverDensityCase, SolverDensityCase]
+    | [SolverDensityCase, SolverDensityCase, SolverDensityCase, SolverDensityCase, SolverDensityCase]
+    | [SolverDensityCase, SolverDensityCase, SolverDensityCase, SolverDensityCase, SolverDensityCase, SolverDensityCase]
+    | [
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase
+      ]
+    | [
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase
+      ]
+    | [
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase
+      ]
+    | [
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase
+      ]
+    | [
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase
+      ]
+    | [
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase
+      ]
+    | [
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase
+      ]
+    | [
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase
+      ]
+    | [
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase
+      ]
+    | [
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase,
+        SolverDensityCase
+      ];
+  /**
+   * The groups whose elements stay solid at density 1
+   *
+   * @maxItems 64
+   */
+  keep: SolverGroupId[];
+  /**
+   * The share of the design space's volume the field may keep, above 0 and up to 1
+   */
+  volumeFraction: number;
+  /**
+   * The density filter's radius in mm
+   */
+  filterRadiusMm: number;
+  /**
+   * The iteration limit, at most 200
+   */
+  maxIterations: number;
+  /**
+   * Absolute POSIX path.
+   */
+  field: string;
+}
+/**
+ * The isotropic, linear elastic data of the design space, from the part's material
+ */
+export interface SolverElasticMaterial {
+  /**
+   * Young's modulus in MPa
+   */
+  eMpa: number;
+  /**
+   * Poisson's ratio, from 0 up to but not including 0.5
+   */
+  nu: number;
+}
+/**
+ * One load case in terms of the group map: the groups held, and a force on each loaded group, in N and in the part's frame
+ */
+export interface SolverDensityCase {
+  /**
+   * The load case's id in the part's `[[load_case]]` tables
+   */
+  id: string;
+  /**
+   * At least one group, or the case has no support (`topopt.no_support`)
+   *
+   * @maxItems 64
+   */
+  held: SolverGroupId[];
+  /**
+   * @minItems 1
+   * @maxItems 64
+   */
+  loads: [SolverDensityLoad, ...SolverDensityLoad[]];
+}
+/**
+ * A total force on one group of nodes, spread evenly over them
+ */
+export interface SolverDensityLoad {
+  group: SolverGroupId;
+  forceN: SolverVec3;
+}
+export interface SolverDensityOutput {
+  /**
+   * The run stopped on its criteria: the largest density change under 0.01 and the compliance change under 0.1 %
+   */
+  converged: boolean;
+  code?: SolverDensityCode;
+  /**
+   * The iterations run
+   */
+  iterations?: number;
+  /**
+   * The compliance at each iteration
+   *
+   * @maxItems 200
+   */
+  compliance?: number[];
+  /**
+   * The share of the design space's volume the field keeps, from 0 to 1
+   */
+  achievedVolumeFraction?: number;
+  /**
+   * The values in the field, one per volume element of the mesh
+   */
+  elements?: number;
+  /**
+   * The scikit-topt version that ran
+   */
+  libraryVersion: string;
+}
 export interface CliRunInput {
   command: CliCommandName;
   /**
@@ -1399,6 +1796,10 @@ export type CadAppUnfoldParams = HookParamsBase;
 export type CadAppUnfoldResult = HookResultBase;
 export type SolverSolveParams = HookParamsBase;
 export type SolverSolveResult = HookResultBase;
+export type SolverMeshParams = HookParamsBase;
+export type SolverMeshResult = HookResultBase;
+export type SolverDensityParams = HookParamsBase;
+export type SolverDensityResult = HookResultBase;
 export type CollisionCheckParams = HookParamsBase;
 export type CollisionCheckResult = HookResultBase;
 export type CollisionSweepParams = HookParamsBase;

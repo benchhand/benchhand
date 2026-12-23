@@ -1,0 +1,103 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__CliRunParams": {
+  class: aggregate
+  label: "CliRunParams"
+  "provider_protocol__CliRunInput": {
+    class: owned
+    label: "CliRunInput  «type»"
+    shape: sql_table
+    "command": "CliCommandName" { constraint: "req" }
+    "args": "string[]" { constraint: "req" }
+  }
+  "provider_protocol__CliRunParams": {
+    class: owned
+    label: "CliRunParams  «type»"
+    shape: sql_table
+    "projectRoot": "AbsPath" { constraint: "req" }
+    "outDir": "AbsPath" { constraint: "req" }
+    "input": "CliRunInput" { constraint: "req" }
+  }
+}
+"provider_protocol__CancelParams": {
+  class: owned
+  label: "CancelParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+}
+"provider_protocol__ProgressParams": {
+  class: owned
+  label: "ProgressParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+  "fraction": "number"
+  "message": "string"
+  "stage": "string"
+}
+"provider_protocol__LogParams": {
+  class: owned
+  label: "LogParams  «type»"
+  shape: sql_table
+  "level": "enum debug|info|warning|error" { constraint: "req" }
+  "message": "string" { constraint: "req" }
+  "data": "any"
+}
+"provider_protocol__KernelBuildPart": {
+  class: owned
+  label: "KernelBuildPart  «type»"
+  shape: sql_table
+  "pn": "string" { constraint: "req" }
+  "name": "string"
+  "model": "AbsPath" { constraint: "req" }
+  "modelFrame": "string"
+  "step": "AbsPath" { constraint: "req" }
+  "manufactureStep": "AbsPath"
+}
+"provider_protocol__KernelBuildPartResult": {
+  class: owned
+  label: "KernelBuildPartResult  «type»"
+  shape: sql_table
+  "pn": "string" { constraint: "req" }
+  "status": "enum pass|fail" { constraint: "req" }
+  "error": "string"
+  "seconds": "number"
+}
+"provider_protocol__CadAppUnfoldInput": {
+  class: owned
+  label: "CadAppUnfoldInput  «type»"
+  shape: sql_table
+  "step": "AbsPath" { constraint: "req" }
+  "kFactor": "number" { constraint: "req" }
+  "dxf": "AbsPath" { constraint: "req" }
+  "flatStep": "AbsPath"
+}
+"provider_protocol__SolverDensityOutput": {
+  class: owned
+  label: "SolverDensityOutput  «type»"
+  shape: sql_table
+  "converged": "boolean" { constraint: "req" }
+  "code": "SolverDensityCode = topopt.not_converged|topopt.no_support|…"
+  "iterations": "integer"
+  "compliance": "number[0..200]"
+  "achievedVolumeFraction": "number"
+  "elements": "integer"
+  "libraryVersion": "string" { constraint: "req" }
+}
+"provider_protocol__PartGeometry": {
+  class: owned
+  label: "PartGeometry  «type»"
+  shape: sql_table
+  "pn": "KernelPartNumber" { constraint: "req" }
+  "step": "KernelFileRef" { constraint: "req" }
+  "glb": "KernelFileRef" { constraint: "req" }
+  "source": "enum built|reused" { constraint: "req" }
+}
+"stub__provider_protocol__KernelFileRef": {
+  class: stub
+  label: "KernelFileRef"
+  link: "./kernelbuildoutput.svg"
+}
+
+"provider_protocol__PartGeometry" -> "stub__provider_protocol__KernelFileRef": "step, glb [1]" { class: composition }
+"aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

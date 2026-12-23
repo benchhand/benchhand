@@ -18,3 +18,7 @@ export declare const validatePartParameterVector: ValidateFunction;
 export declare const validatePartParameterText: ValidateFunction;
 export declare const validatePartParameterRange: ValidateFunction;
 export declare const validatePartHints: ValidateFunction;
+export declare const validateLoadCaseId: ValidateFunction;
+export declare const validateLoadCaseFeature: ValidateFunction;
+export declare const validateLoadCase: ValidateFunction;
+export declare const validateLoadCaseForce: ValidateFunction;

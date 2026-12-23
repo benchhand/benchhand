@@ -15,6 +15,7 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | ProjectMaterial | association via `fdm` | FdmMaterial (process/fdm) | 0..1 |
+| ProjectMaterial | composition via `mechanical` | MaterialMechanical | 0..1 |
 
 Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md).
 
@@ -29,4 +30,15 @@ One material. Every other key is a [\<id>.\<process>] sub-table, a table: one fo
 | `name` | `string` | yes |  |
 | `density_g_cm3` | `number` | yes | The density in g/cm3 |
 | `fdm` | `FdmMaterial` | no |  |
+| `mechanical` | `MaterialMechanical` | no | The elastic data of static analysis, the `[<id>.mechanical]` sub-table (design-v8.7 §6 Static analysis) |
 | `[key]` | `object` | no |  |
+
+### `MaterialMechanical`
+
+The isotropic, linear elastic data of a material for static analysis. Every field is optional: a field a load case needs and the table lacks gives `unknown` with `fea.material_missing`, which is a check result, not a schema refusal. The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `e_mpa` | `number` | no | Young's modulus in MPa |
+| `nu` | `number` | no | Poisson's ratio, from 0 up to but not including 0.5. A value of 0.5 or more makes the solid incompressible and the stiffness matrix singular |
+| `strength_mpa` | `number` | no | The strength in MPa the safety factor is judged against: the user's figure for the part as printed, not a datasheet value for the filament |

@@ -1,0 +1,6 @@
+[project]
+title = "FEA beam"
+units = "mm"
+
+[build]
+kernel = "cadquery"
