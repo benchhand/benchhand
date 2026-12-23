@@ -41,6 +41,40 @@ def report(
 
 
 REQUIRED = list(freecad_evidence.REQUIRED_CASES)
+BASE = "test_base_cases_freecad"
+BASE_NAMES = (
+    "test_the_list_pins_an_archive_of_the_candidate_for_this_platform",
+    "test_the_lookup_reads_exactly_the_version_and_follows_its_status",
+    "test_freecad_starts_headless_and_reports_its_version",
+    "test_part_techdraw_and_assembly_import",
+    "test_the_techdraw_templates_are_there_and_a_page_loads_one",
+)
+TOOLS_MODULE = "test_solver_tools_freecad"
+SOLVER = [
+    (
+        TOOLS_MODULE,
+        "test_the_bundle_holds_the_tool_beside_freecadcmd_and_it_starts_with_nothing_but_path[ccx]",
+    ),
+    (
+        TOOLS_MODULE,
+        "test_the_bundle_holds_the_tool_beside_freecadcmd_and_it_starts_with_nothing_but_path[gmsh]",
+    ),
+    (
+        TOOLS_MODULE,
+        "test_the_tool_loads_the_bundles_libraries_through_its_own_rpath_with_no_library_path_set[ccx]",
+    ),
+    (
+        TOOLS_MODULE,
+        "test_the_tool_loads_the_bundles_libraries_through_its_own_rpath_with_no_library_path_set[gmsh]",
+    ),
+    (TOOLS_MODULE, "test_each_shipped_version_is_one_that_setup_and_the_provider_accept"),
+    (TOOLS_MODULE, "test_setup_finds_both_tools_in_the_managed_install_and_plans_no_step"),
+    (
+        "test_solver_calculix_host",
+        "test_the_host_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_of_the_managed_freecad",
+    ),
+]
+"""The bundle's solver cases, by name as pytest's JUnit report gives each, with its parameter."""
 PASSED = report(REQUIRED)
 SKIPPED = report(REQUIRED, skipped=tuple(name for _, name in REQUIRED[:5]))
 
@@ -107,14 +141,15 @@ def test_a_leg_whose_steps_succeeded_and_whose_tests_all_passed_is_a_pass_keyed_
         "lockSha256": hashlib.sha256(lock).hexdigest(),
         "suiteRevision": freecad_evidence.digest(ROOT, freecad_evidence.SUITE_PATHS),
     }
-    assert evidence["tests"] == {"total": 6, "failures": 0, "errors": 0, "skipped": 0}
+    assert evidence["tests"] == {"total": len(REQUIRED), "failures": 0, "errors": 0, "skipped": 0}
 
 
 def test_skipped_tests_are_no_evidence(tmp_path: Path) -> None:
     code, evidence = run(tmp_path, SKIPPED, "install=success", "tests=success")
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
-        "the tests ran 6 with 0 failed, 0 errors and 5 skipped; a pass needs at least one, all passed and none skipped",
+        f"the tests ran {len(REQUIRED)} with 0 failed, 0 errors and 5 skipped; a pass needs at least one, all passed "
+        "and none skipped",
         *(f"the required case {module}::{name} skipped" for module, name in REQUIRED[:5]),
     ]
 
@@ -130,15 +165,32 @@ def test_a_failed_install_and_no_junit_report_fail_the_leg(tmp_path: Path) -> No
     assert evidence["tests"] is None
 
 
-def test_the_required_cases_are_the_version_base_checks_and_the_host_export_and_read_back() -> None:
-    assert [name for _, name in REQUIRED] == [
-        "test_the_list_pins_an_archive_of_the_candidate_for_this_platform",
-        "test_the_lookup_reads_exactly_the_version_and_follows_its_status",
-        "test_freecad_starts_headless_and_reports_its_version",
-        "test_part_techdraw_and_assembly_import",
-        "test_the_techdraw_templates_are_there_and_a_page_loads_one",
-        EXPORT,
+def test_the_required_cases_are_the_base_checks_the_export_and_read_back_and_the_bundles_solver_tools() -> (
+    None
+):
+    assert REQUIRED[:6] == [*((BASE, name) for name in BASE_NAMES), ("test_document_export_freecad", EXPORT)]
+    assert REQUIRED[6:] == SOLVER
+
+
+def test_a_green_leg_without_solver_cases_is_not_qualified(tmp_path: Path) -> None:
+    """The six cases of FreeCAD itself, all passed, with both steps a success: no evidence that the bundle's gmsh
+    and ccx start, so no pass."""
+    code, evidence = run(tmp_path, report(REQUIRED[:6]), "install=success", "tests=success")
+    assert (code, evidence["result"]) == (1, "fail")
+    assert evidence["reasons"] == [
+        f"the required case {module}::{name} is not in the report" for module, name in SOLVER
     ]
+
+
+@pytest.mark.parametrize("missing", SOLVER, ids=lambda case: case[1])
+def test_a_green_leg_without_any_one_solver_case_is_not_qualified(
+    tmp_path: Path, missing: tuple[str, str]
+) -> None:
+    code, evidence = run(
+        tmp_path, report([case for case in REQUIRED if case != missing]), "install=success", "tests=success"
+    )
+    assert (code, evidence["result"]) == (1, "fail")
+    assert evidence["reasons"] == [f"the required case {missing[0]}::{missing[1]} is not in the report"]
 
 
 def test_a_missing_install_outcome_fails_the_leg(tmp_path: Path) -> None:

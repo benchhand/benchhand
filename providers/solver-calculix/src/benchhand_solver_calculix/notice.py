@@ -5,8 +5,9 @@
 """The notice the provider gives with its reports: which GPL programs it starts, and where upstream publishes them.
 
 benchhand is MPL-2.0. gmsh and CalculiX are GPL programs that the provider runs as separate processes and never
-links or imports, and benchhand fetches them from upstream only at the user's request and never bundles or rehosts
-them (design-v8.7 §17 Licence notes). Their obligations stay with upstream.
+links or imports. They come in the FreeCAD that benchhand downloads from upstream at the user's request, or from
+``PATH``, and benchhand never bundles or rehosts them (design-v8.7 §17 Licence notes). Their obligations stay with
+upstream.
 """
 
 from __future__ import annotations
@@ -19,5 +20,6 @@ NOTICE = (
         f"{tool.title} is licensed {tool.licence}; upstream publishes its source at {tool.source}."
         for tool in TOOLS
     )
-    + " benchhand neither bundles nor rehosts them: they come from upstream, at the user's request or from PATH."
+    + " benchhand neither bundles nor rehosts them: they come in the FreeCAD download from upstream, which the user "
+    "asks for, or from PATH."
 )

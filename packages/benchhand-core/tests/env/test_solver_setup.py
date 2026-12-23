@@ -2,145 +2,126 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The gmsh and CalculiX steps of ``benchhand setup`` (design-v8.7 §6 Install, OA-19; M3.14, bead bhn-ni4ib.30).
+"""The gmsh and CalculiX step of ``benchhand setup`` (design-v8.7 §6 Install, OA-19; M3.14, bead bhn-u9dh5).
 
-``fea-beam`` is the project that needs a solver: its part has a ``[[load_case]]``. The download is a double that
-writes a built archive, so no network is used. Each stand-in ``gmsh`` and ``ccx`` is a script that prints a version.
-What the double can't stand in for is the pinned SHA-256: the source checks the archive's bytes itself, and the
-refusal tests give it bytes that don't match."""
+``fea-beam`` is the project that needs a solver: its part has a ``[[load_case]]``. The tools come from the pinned
+FreeCAD install, which ships ``gmsh`` and ``ccx`` beside its ``freecadcmd``, or from PATH, and setup downloads neither
+on its own. The FreeCAD install here is a folder laid out as FreeCAD's AppImage is, and each stand-in ``gmsh`` and
+``ccx`` is a script that prints a version. The real programs of the real bundles are checked in
+``providers/freecad/tests/test_solver_tools_freecad.py``, which runs in the FreeCAD qualification workflow."""
 
 from __future__ import annotations
 
 import contextlib
-import hashlib
-import io
+import json
 import os
 import shutil
 import signal
 import stat
 import subprocess
 import sys
-import tarfile
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-from benchhand_contracts.models.provider.manifest_schema import PinnedFile
+from benchhand_contracts.models.env.freecad_versions_schema import FreecadPlatformName
+from benchhand_contracts.models.env.setup_schema import SetupInput as ContractSetupInput
 from benchhand_core.env import solvers
 from benchhand_core.env.setup import (
-    CONSENT_MISSING,
-    SOLVER_DECLINED,
     SOLVER_UNVERIFIED,
     SOURCE_FAILED,
     SetupInput,
     SetupPlanner,
 )
-from benchhand_core.env.solvers import (
-    DOWNLOAD_FAILED,
-    REFUSED,
-    UNUSABLE,
-    HostPin,
-    Pin,
-    SolverHost,
-    SolverSource,
-    load_pins,
-    reported_version,
-)
-from benchhand_core.providers.environments.downloads import DownloadFailed
+from benchhand_core.env.solvers import SOLVER_STEP, SolverSource, reported_version
+from benchhand_core.freecad.host import Host
+from benchhand_core.freecad.versions import download_for, shipped
+from pydantic import ValidationError
 
 BEAM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "fea-beam"
-URL = "https://example.invalid/tool.tar.bz2"
 
 
-def _script(version_output: str) -> bytes:
-    return f"#!{sys.executable}\nimport sys\nsys.stdout.write({version_output!r})\n".encode()
+def pinned_record(version: str = "1.1.4") -> dict[str, str]:
+    """The ``install.json`` that the download step writes for ``version`` on Linux x86-64, the machine's platform."""
+    entry = shipped().find(version)
+    assert entry is not None
+    pin = download_for(entry, FreecadPlatformName.linux_x86_64)
+    assert pin is not None
+    return {
+        "version": version,
+        "platform": pin.name.value,
+        "kind": pin.kind.value,
+        "url": pin.url,
+        "sha256": pin.sha256,
+        "freecadcmd": "usr/bin/freecadcmd",
+        "installed_at": "2026-12-23T12:00:00Z",
+    }
 
 
-def _archive(member: str, body: bytes) -> bytes:
-    """A tar.bz2 that holds ``member``, an executable file with ``body``."""
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:bz2") as bundle:
-        info = tarfile.TarInfo(member)
-        info.size = len(body)
-        info.mode = 0o755
-        bundle.addfile(info, io.BytesIO(body))
-    return buffer.getvalue()
+def _script(version_output: str, *, record: Path | None = None) -> bytes:
+    """A program that prints ``version_output``, and writes its own ``LD_LIBRARY_PATH`` to ``record`` first."""
+    note = (
+        f"import os\nopen({str(record)!r}, 'w').write(os.environ.get('LD_LIBRARY_PATH', ''))\n"
+        if record
+        else ""
+    )
+    return f"#!{sys.executable}\nimport sys\n{note}sys.stdout.write({version_output!r})\n".encode()
 
 
-GMSH_OUTPUT = "5.0.0\n"
-CCX_OUTPUT = "\n  This is Version 2.24\n"
-ARCHIVES = {
-    "gmsh": _archive("gmsh-x/bin/gmsh", _script(GMSH_OUTPUT)),
-    "ccx": _archive("ccx-x/src/ccx", _script(CCX_OUTPUT)),
-}
-MEMBERS = {"gmsh": "gmsh-x/bin/gmsh", "ccx": "ccx-x/src/ccx"}
-VERSIONS = {"gmsh": "5.0.0", "ccx": "2.24"}
-
-
-def _pins(*, with_host: bool = True, member: dict[str, str] | None = None) -> tuple[Pin, ...]:
-    pins = []
-    for name in ("gmsh", "ccx"):
-        body = ARCHIVES[name]
-        archive = HostPin(
-            name=f"{name}-test.tar.bz2",
-            url=URL.replace("tool", name),
-            sha256=hashlib.sha256(body).hexdigest(),
-            size_bytes=len(body),
-            member=(member or MEMBERS)[name],
-        )
-        hosts = {"linux-x86_64": archive} if with_host else {}
-        pins.append(
-            Pin(name, name.upper(), VERSIONS[name], "GPL-2.0", f"https://example.invalid/{name}/", hosts)
-        )
-    return tuple(pins)
-
-
-class Upstream:
-    """The download double: writes ``bodies[name]`` under the file's name, as the real download keeps a file whose
-    bytes match, and records what it was asked for."""
-
-    def __init__(self, bodies: dict[str, bytes] | None = None, failure: Exception | None = None) -> None:
-        self.bodies = bodies or {name: ARCHIVES[name] for name in ARCHIVES}
-        self.failure = failure
-        self.asked: list[tuple[str, str, int]] = []
-
-    def __call__(self, pinned: PinnedFile, folder: Path, max_bytes: int) -> None:
-        self.asked.append((pinned.name, pinned.url, max_bytes))
-        if self.failure is not None:
-            raise self.failure
-        (folder / pinned.name).write_bytes(self.bodies[pinned.name.split("-")[0]])
+GMSH_OUTPUT = "4.15.0\n"
+CCX_OUTPUT = "\n  This is Version 2.23\n"
 
 
 class Machine:
-    """A project, a PATH folder, a managed folder and a planner over a ``SolverSource`` on a linux-x86_64 host."""
+    """A project, a PATH folder, a folder of FreeCAD installs and a planner over a ``SolverSource``."""
 
-    def __init__(self, tmp_path: Path, **source: object) -> None:
+    def __init__(self, tmp_path: Path) -> None:
         self.project = tmp_path / "project"
         shutil.copytree(BEAM, self.project)
         self.path = tmp_path / "bin"
-        self.managed = tmp_path / "managed"
+        self.installs = tmp_path / "freecad"
         self.path.mkdir()
-        environ = {"PATH": str(self.path), "BENCHHAND_SOLVER_ROOT": str(self.managed)}
-        self.host = SolverHost("linux", "x86_64", environ, tmp_path / "data")
-        self.upstream = Upstream()
-        defaults: dict[str, object] = {"pins": _pins(), "download": self.upstream}
-        self.source = SolverSource(self.host, **(defaults | source))  # type: ignore[arg-type]
-        self.planner = SetupPlanner([self.source], tmp_path)
+        self.installs.mkdir()
+        environ = {"PATH": str(self.path), "BENCHHAND_FREECAD_ROOT": str(self.installs)}
+        host = Host("linux", "x86_64", tmp_path, environ, tmp_path / "data")
+        self.planner = SetupPlanner([SolverSource(host)], tmp_path)
 
     def plan(self):  # noqa: ANN201
         return self.planner.plan(self.project)
 
-    def apply(self, *, download_solver: bool, consent: bool = True):  # noqa: ANN201
+    def apply(self, *, consent: bool = True):  # noqa: ANN201
         digest = self.plan().result.plan_sha256
-        arguments = SetupInput(
-            apply=True, consent=consent, download_solver=download_solver, plan_sha256=digest
-        )
-        return self.planner.call(self.project, arguments)
+        return self.planner.call(self.project, SetupInput(apply=True, consent=consent, plan_sha256=digest))
 
     def tool_on_path(self, name: str, output: str) -> None:
-        path = self.path / name
-        path.write_bytes(_script(output))
-        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        _write(self.path / name, _script(output))
+
+    def install(
+        self,
+        folder: str = "1.1.4",
+        *,
+        gmsh: str | None = GMSH_OUTPUT,
+        ccx: str | None = CCX_OUTPUT,
+        record: Mapping[str, object] | None = None,
+    ) -> Path:
+        """A FreeCAD install with the tools beside its ``freecadcmd``, a ``lib`` folder and the record the download
+        step writes for the pinned FreeCAD, or ``record``; returns its ``usr``."""
+        usr = self.installs / folder / "usr"
+        _write(usr / "bin" / "freecadcmd", _script("FreeCAD 1.1.4\n"))
+        (usr / "lib").mkdir(exist_ok=True)
+        for name, output in (("gmsh", gmsh), ("ccx", ccx)):
+            if output is not None:
+                _write(usr / "bin" / name, _script(output))
+        written = pinned_record() if record is None else record
+        (usr.parent / "install.json").write_text(json.dumps(written), encoding="utf-8")
+        return usr
+
+
+def _write(path: Path, body: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(body)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
 @pytest.fixture
@@ -148,31 +129,43 @@ def machine(tmp_path: Path) -> Machine:
     return Machine(tmp_path)
 
 
-def test_a_part_with_a_load_case_plans_one_download_for_each_missing_tool_and_fetches_nothing(
-    machine: Machine,
-) -> None:
-    result = machine.plan().result
-    assert [(s.id, s.kind.value, s.state.value) for s in result.steps] == [
-        ("solver.gmsh", "automatic", "planned"),
-        ("solver.ccx", "automatic", "planned"),
-    ]
-    gmsh = result.steps[0]
-    assert gmsh.title == "Download GMSH 5.0.0"
-    assert [(d.url, d.sha256, d.size_bytes) for d in gmsh.downloads or ()] == [
-        (
-            "https://example.invalid/gmsh.tar.bz2",
-            hashlib.sha256(ARCHIVES["gmsh"]).hexdigest(),
-            len(ARCHIVES["gmsh"]),
-        )
-    ]
-    assert machine.upstream.asked == []
-    assert not machine.managed.exists()
-
-
-def test_a_project_with_no_load_case_plans_no_solver_step(machine: Machine) -> None:
+def _without_load_cases(machine: Machine) -> None:
     part = machine.project / "parts" / "BEAM-0001" / "part.toml"
     text = part.read_text(encoding="utf-8")
     part.write_text(text[: text.index("# Fixed at")], encoding="utf-8")
+
+
+def test_a_part_with_a_load_case_and_no_tool_plans_one_manual_step_that_names_path_and_the_verified_platforms(
+    machine: Machine,
+) -> None:
+    """The bundled tools have run on Linux aarch64 only, so the step promises no stock host, and gives the usable
+    fallback, the accepted versions on PATH."""
+    (step,) = machine.plan().result.steps
+    assert (step.id, step.kind.value, step.state.value) == (SOLVER_STEP, "manual", "planned")
+    assert step.id == "solver.freecad"
+    assert (
+        step.title
+        == "Put gmsh and ccx on PATH, or install FreeCAD 1.1.4 (about 1 GB), which carries gmsh and ccx"
+    )
+    assert "Put gmsh 4.15.0 or 5.0.0 and ccx 2.23 or 2.24 on PATH" in step.reason
+    assert "run on Linux aarch64 only, and not yet on Linux x86-64 and macOS arm64" in step.reason
+    assert "stock host" not in step.reason
+    assert "CalculiX is licensed GPL-2.0" in step.reason
+    assert (step.downloads, step.destination) == (None, None)
+
+
+def test_setup_downloads_nothing_of_gmsh_or_calculix_and_the_flag_that_agreed_to_it_is_gone(
+    machine: Machine,
+) -> None:
+    outcome = machine.apply()
+    assert [(s.id, s.state.value) for s in outcome.result.steps] == [(SOLVER_STEP, "planned")]
+    assert not (machine.installs / "1.1.4").exists()
+    with pytest.raises(ValidationError):
+        ContractSetupInput.model_validate({"download_solver": True})
+
+
+def test_a_project_with_no_load_case_plans_no_solver_step(machine: Machine) -> None:
+    _without_load_cases(machine)
     assert machine.plan().result.steps == []
 
 
@@ -185,279 +178,252 @@ def test_a_part_file_that_does_not_parse_fails_the_plan_and_is_never_read_as_no_
     assert [f.code for f in outcome.findings] == [SOURCE_FAILED]
 
 
-def test_an_apply_without_consent_is_refused_and_nothing_is_fetched(machine: Machine) -> None:
-    outcome = machine.apply(download_solver=True, consent=False)
-    assert outcome.refusal == CONSENT_MISSING
-    assert machine.upstream.asked == []
-    assert not machine.managed.exists()
-
-
-def test_a_declined_download_skips_both_steps_warns_and_leaves_fea_unavailable(machine: Machine) -> None:
-    outcome = machine.apply(download_solver=False)
-    assert [(s.id, s.state.value) for s in outcome.result.steps] == [
-        ("solver.gmsh", "skipped"),
-        ("solver.ccx", "skipped"),
-    ]
-    assert [(f.code, f.severity.value) for f in outcome.findings] == [
-        (SOLVER_UNVERIFIED, "info"),
-        (SOLVER_DECLINED, "warning"),
-    ]
-    assert outcome.result.unavailable == ["FEA"]
-    assert machine.upstream.asked == []
-    assert not machine.managed.exists()
-
-
-def test_with_consent_each_pinned_archive_is_fetched_checked_and_published_and_the_tools_are_found_after(
-    machine: Machine,
-) -> None:
-    outcome = machine.apply(download_solver=True)
-    assert [(s.id, s.state.value) for s in outcome.result.steps] == [
-        ("solver.gmsh", "done"),
-        ("solver.ccx", "done"),
-    ]
-    assert [(f.code, f.severity.value) for f in outcome.findings] == [(SOLVER_UNVERIFIED, "info")]
-    assert outcome.result.unavailable == ["FEA"]
-    assert sorted(p.name for p in machine.managed.iterdir()) == ["ccx-2.24", "gmsh-5.0.0"]
-    published = machine.managed / "gmsh-5.0.0" / "bin" / "gmsh"
-    assert stat.S_IMODE(published.stat().st_mode) == 0o755
-    assert published.read_bytes() == _script(GMSH_OUTPUT)
-    assert [asked[:2] for asked in machine.upstream.asked] == [
-        ("gmsh-test.tar.bz2", "https://example.invalid/gmsh.tar.bz2"),
-        ("ccx-test.tar.bz2", "https://example.invalid/ccx.tar.bz2"),
-    ]
-    assert machine.plan().result.steps == []
-
-
-def test_the_download_is_capped_at_the_size_the_pin_gives(machine: Machine) -> None:
-    machine.apply(download_solver=True)
-    assert [asked[2] for asked in machine.upstream.asked] == [len(ARCHIVES["gmsh"]), len(ARCHIVES["ccx"])]
-
-
-def test_a_download_whose_sha256_differs_is_refused_and_nothing_is_kept_under_its_name(
-    machine: Machine,
-) -> None:
-    machine.upstream.bodies["gmsh"] = ARCHIVES["gmsh"] + b"x"
-    outcome = machine.apply(download_solver=True)
-    gmsh, ccx = outcome.result.steps
-    assert (gmsh.state.value, ccx.state.value) == ("failed", "done")
-    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED, REFUSED]
-    assert sorted(p.name for p in machine.managed.iterdir()) == ["ccx-2.24"]
-    assert outcome.result.unavailable == ["FEA"]
-
-
-def test_an_archive_without_the_pinned_member_is_refused_and_nothing_is_kept(tmp_path: Path) -> None:
-    machine = Machine(tmp_path, pins=_pins(member={"gmsh": "gmsh-x/bin/other", "ccx": MEMBERS["ccx"]}))
-    outcome = machine.apply(download_solver=True)
-    assert [(s.id, s.state.value) for s in outcome.result.steps] == [
-        ("solver.gmsh", "failed"),
-        ("solver.ccx", "done"),
-    ]
-    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED, REFUSED]
-    assert sorted(p.name for p in machine.managed.iterdir()) == ["ccx-2.24"]
-
-
-def test_a_download_that_fails_is_its_own_finding_and_keeps_nothing(tmp_path: Path) -> None:
-    machine = Machine(tmp_path)
-    machine.source = SolverSource(machine.host, _pins(), Upstream(failure=DownloadFailed("offline")))
-    machine.planner = SetupPlanner([machine.source], tmp_path)
-    outcome = machine.apply(download_solver=True)
-    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED, DOWNLOAD_FAILED, DOWNLOAD_FAILED]
-    assert list(machine.managed.iterdir()) == []
-
-
-def test_tools_on_path_at_the_pinned_versions_plan_no_step_and_are_installed_and_unverified(
-    machine: Machine,
-) -> None:
-    machine.tool_on_path("gmsh", GMSH_OUTPUT)
-    machine.tool_on_path("ccx", CCX_OUTPUT)
+def test_the_tools_of_a_freecad_install_plan_no_step_and_are_found_and_unverified(machine: Machine) -> None:
+    machine.install()
     planned = machine.plan()
     assert planned.result.steps == []
     (note,) = planned.findings
     assert (note.code, note.severity.value, note.subject) == (SOLVER_UNVERIFIED, "info", "solver.binaries")
-    assert "Installed and unverified: GMSH 5.0.0 on PATH; CCX 2.24 on PATH." in note.message
+    assert (
+        "Installed and unverified: gmsh 4.15.0 in the FreeCAD install; CalculiX 2.23 in the FreeCAD install."
+        in (note.message)
+    )
 
 
-def test_an_apply_that_finds_both_tools_on_path_still_names_fea_unavailable(machine: Machine) -> None:
-    """A tool that only printed the pinned version is installed, never available: no check has asked it to mesh or
-    solve."""
+def _supervisor_environments(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
+    """The environment each version read gives spec 004's supervisor, whose Python starts before the tool does."""
+    seen: list[dict[str, str]] = []
+    real = solvers.SupervisedProcess
+
+    def recording(command, **kwargs):  # noqa: ANN001, ANN202
+        seen.append(dict(kwargs["env"]))
+        return real(command, **kwargs)
+
+    monkeypatch.setattr(solvers, "SupervisedProcess", recording)
+    return seen
+
+
+def test_neither_the_supervisor_nor_a_tool_of_a_freecad_install_gets_its_lib_folder_in_the_library_path(
+    tmp_path: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bundled tools find their libraries through their own RPATH, so no library path is set: one set for the
+    tool would reach the supervisor's Python, which the loader starts first."""
+    usr = machine.install()
+    seen = tmp_path / "seen"
+    _write(usr / "bin" / "ccx", _script(CCX_OUTPUT, record=seen))
+    supervisors = _supervisor_environments(monkeypatch)
+    assert machine.plan().result.steps == []
+    assert seen.read_text() == ""
+    assert len(supervisors) == 2
+    assert not any("LD_LIBRARY_PATH" in env or any(k.startswith("DYLD_") for k in env) for env in supervisors)
+
+
+def test_a_tool_on_path_after_a_refused_bundle_tool_gets_no_library_path(
+    tmp_path: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    machine.install(gmsh="4.13.1\n")
+    seen = tmp_path / "seen"
+    _write(machine.path / "gmsh", _script("5.0.0\n", record=seen))
+    supervisors = _supervisor_environments(monkeypatch)
+    planned = machine.plan()
+    assert "gmsh 5.0.0 on PATH" in planned.findings[0].message
+    assert seen.read_text() == ""
+    assert [("LD_LIBRARY_PATH" in env) for env in supervisors] == [False, False, False]
+
+
+def _marking(machine: Machine, usr: Path, marks: Path) -> None:
+    """Tools in ``usr/bin`` that print an accepted version and leave a file in ``marks``, so a test can tell
+    whether either ran, and the accepted tools on PATH."""
+    marks.mkdir()
+    for name, output in (("gmsh", GMSH_OUTPUT), ("ccx", CCX_OUTPUT)):
+        body = f"import pathlib, sys\npathlib.Path({str(marks)!r}, {name!r}).touch()\nsys.stdout.write({output!r})\n"
+        _write(usr / "bin" / name, f"#!{sys.executable}\n{body}".encode())
+        machine.tool_on_path(name, output)
+
+
+def _skipped_for_path(tmp_path: Path, machine: Machine, usr: Path) -> str:
+    """The note of a plan with accepted tools on PATH and an install at ``usr`` whose own tools must never run."""
+    marks = tmp_path / "marks"
+    _marking(machine, usr, marks)
+    planned = machine.plan()
+    assert planned.result.steps == []
+    (note,) = planned.findings
+    assert "Installed and unverified: gmsh 4.15.0 on PATH; CalculiX 2.23 on PATH." in note.message
+    assert list(marks.iterdir()) == []
+    return note.message
+
+
+def test_the_tools_of_a_pinned_freecad_install_win_over_those_on_path(
+    tmp_path: Path, machine: Machine
+) -> None:
+    """The control of the skipped installs below: the record the download step writes for the pinned FreeCAD."""
+    machine.install()
+    machine.tool_on_path("gmsh", "5.0.0\n")
+    machine.tool_on_path("ccx", "\n  This is Version 2.24\n")
+    (note,) = machine.plan().findings
+    assert "gmsh 4.15.0 in the FreeCAD install; CalculiX 2.23 in the FreeCAD install." in note.message
+    assert "Skipped" not in note.message
+
+
+def test_an_install_whose_record_is_incomplete_and_has_no_freecadcmd_is_skipped_and_path_wins(
+    tmp_path: Path, machine: Machine
+) -> None:
+    """The record names a ``freecadcmd`` that isn't there and none of where the install came from."""
+    usr = machine.install(record={"version": "1.1.4", "freecadcmd": "usr/bin/freecadcmd"})
+    (usr / "bin" / "freecadcmd").unlink()
+    message = _skipped_for_path(tmp_path, machine, usr)
+    assert (
+        f"Skipped FreeCAD installs, whose tools weren't run: {usr.parent}: its install.json breaks" in message
+    )
+
+
+def test_an_install_whose_valid_record_names_an_unpinned_freecad_is_skipped_and_path_wins(
+    tmp_path: Path, machine: Machine
+) -> None:
+    record = pinned_record() | {
+        "version": "1.2.0",
+        "url": "https://github.com/FreeCAD/FreeCAD/releases/download/1.2.0/FreeCAD_1.2.0.AppImage",
+        "sha256": "1" * 64,
+    }
+    usr = machine.install(record=record)
+    message = _skipped_for_path(tmp_path, machine, usr)
+    assert f"{usr.parent}: it is FreeCAD 1.2.0, and the tools are taken only from FreeCAD 1.1.4." in message
+
+
+def test_an_install_of_the_pinned_version_from_another_archive_or_platform_is_skipped(
+    tmp_path: Path, machine: Machine
+) -> None:
+    usr = machine.install(record=pinned_record() | {"sha256": "1" * 64})
+    message = _skipped_for_path(tmp_path, machine, usr)
+    assert "isn't the one pinned for FreeCAD 1.1.4 on linux-x86_64" in message
+    arm = download_for(shipped().find("1.1.4"), FreecadPlatformName.linux_aarch64)  # type: ignore[arg-type]
+    assert arm is not None
+    record = pinned_record() | {"platform": "linux-aarch64", "url": arm.url, "sha256": arm.sha256}
+    (usr.parent / "install.json").write_text(json.dumps(record), encoding="utf-8")
+    (note,) = machine.plan().findings
+    assert "it is FreeCAD for linux-aarch64, and this machine is linux-x86_64" in note.message
+
+
+def test_a_pinned_record_whose_freecadcmd_is_missing_is_skipped(tmp_path: Path, machine: Machine) -> None:
+    usr = machine.install(record=pinned_record() | {"freecadcmd": "usr/bin/nothing"})
+    message = _skipped_for_path(tmp_path, machine, usr)
+    assert "its freecadcmd usr/bin/nothing isn't an executable file inside it" in message
+
+
+PLAN_IN_A_CHILD = """
+import sys
+from pathlib import Path
+from benchhand_core.env.setup import SetupPlanner
+from benchhand_core.env.solvers import SolverSource
+from benchhand_core.freecad.host import Host
+tmp = Path(sys.argv[1])
+environ = {"PATH": str(tmp / "bin"), "BENCHHAND_FREECAD_ROOT": str(tmp / "freecad")}
+host = Host("linux", "x86_64", tmp, environ, tmp / "data")
+print(SetupPlanner([SolverSource(host)], tmp).plan(tmp / "project").findings[0].message)
+"""
+
+
+def test_a_fifo_with_no_writer_as_the_record_is_skipped_at_once_and_path_wins(
+    tmp_path: Path, machine: Machine
+) -> None:
+    """Opening a FIFO that no process writes to waits for a writer: a plan that did would never reach PATH."""
+    usr = machine.install()
     machine.tool_on_path("gmsh", GMSH_OUTPUT)
     machine.tool_on_path("ccx", CCX_OUTPUT)
-    outcome = machine.apply(download_solver=True)
+    (usr.parent / "install.json").unlink()
+    os.mkfifo(usr.parent / "install.json")
+    finished = subprocess.run(  # noqa: S603 - this interpreter and the test's own script
+        [sys.executable, "-c", PLAN_IN_A_CHILD, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    assert "gmsh 4.15.0 on PATH; CalculiX 2.23 on PATH." in finished.stdout
+    assert f"{usr.parent}: its install.json isn't a regular file" in finished.stdout
+
+
+def test_an_apply_that_finds_both_tools_still_names_fea_unavailable(machine: Machine) -> None:
+    """A tool that only printed an accepted version is found, never available: no check has asked it to mesh or
+    solve."""
+    machine.install()
+    outcome = machine.apply()
     assert outcome.refusal is None
     assert outcome.result.steps == []
     assert outcome.result.unavailable == ["FEA"]
     assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED]
-    assert machine.upstream.asked == []
+
+
+def test_tools_on_path_at_accepted_versions_plan_no_step_and_are_found_and_unverified(
+    machine: Machine,
+) -> None:
+    machine.tool_on_path("gmsh", "5.0.0\n")
+    machine.tool_on_path("ccx", "\n  This is Version 2.24\n")
+    planned = machine.plan()
+    assert planned.result.steps == []
+    (note,) = planned.findings
+    assert "Installed and unverified: gmsh 5.0.0 on PATH; CalculiX 2.24 on PATH." in note.message
+
+
+def test_the_step_names_only_the_tool_that_is_missing(machine: Machine) -> None:
+    machine.install(ccx=None)
+    (step,) = machine.plan().result.steps
+    assert step.title == "Put ccx on PATH, or install FreeCAD 1.1.4 (about 1 GB), which carries ccx"
+
+
+def test_a_tool_of_an_install_at_another_version_falls_back_to_the_one_on_path(machine: Machine) -> None:
+    machine.install(gmsh="4.13.1\n")
+    machine.tool_on_path("gmsh", "5.0.0\n")
+    planned = machine.plan()
+    assert planned.result.steps == []
+    assert "gmsh 5.0.0 on PATH" in planned.findings[0].message
+
+
+def test_a_ccx_that_exits_201_after_its_banner_is_found_as_the_real_one_does_and_a_gmsh_that_does_is_not(
+    machine: Machine,
+) -> None:
+    """CalculiX exits with 201 after it prints its banner for ``-v``: measured on FreeCAD 1.1.4's ccx 2.23."""
+    for name, output in (("gmsh", GMSH_OUTPUT), ("ccx", CCX_OUTPUT)):
+        _write(
+            machine.path / name,
+            f"#!{sys.executable}\nimport sys\nsys.stdout.write({output!r})\nsys.exit(201)\n".encode(),
+        )
+    (step,) = machine.plan().result.steps
+    assert step.title.endswith("which carries gmsh")
+
+
+def test_a_tool_that_reports_a_longer_version_than_the_accepted_one_is_not_that_version(
+    machine: Machine,
+) -> None:
+    machine.tool_on_path("gmsh", GMSH_OUTPUT)
+    machine.tool_on_path("ccx", "\n  This is Version 2.23.1\n")
+    (step,) = machine.plan().result.steps
+    assert step.title.endswith("which carries ccx")
+
+
+def test_a_tool_that_resolves_outside_its_install_is_not_credited(tmp_path: Path, machine: Machine) -> None:
+    usr = machine.install()
+    machine.tool_on_path("gmsh", GMSH_OUTPUT)
+    elsewhere = tmp_path / "elsewhere" / "ccx"
+    _write(elsewhere, _script(CCX_OUTPUT))
+    (usr / "bin" / "ccx").unlink()
+    (usr / "bin" / "ccx").symlink_to(elsewhere)
+    (step,) = machine.plan().result.steps
+    assert step.title.endswith("which carries ccx")
+
+
+def test_a_manual_step_leaves_fea_unavailable_after_an_apply(machine: Machine) -> None:
+    assert machine.apply().result.unavailable == ["FEA"]
+
+
+def test_an_apply_without_consent_is_refused(machine: Machine) -> None:
+    assert machine.apply(consent=False).refusal == "setup.consent_missing"
 
 
 def test_a_project_with_no_load_case_has_no_unverified_note(machine: Machine) -> None:
-    part = machine.project / "parts" / "BEAM-0001" / "part.toml"
-    text = part.read_text(encoding="utf-8")
-    part.write_text(text[: text.index("# Fixed at")], encoding="utf-8")
-    outcome = machine.apply(download_solver=True)
+    _without_load_cases(machine)
+    outcome = machine.apply()
     assert (outcome.findings, outcome.result.unavailable) == ((), [])
-
-
-def test_a_tool_on_path_at_another_version_still_plans_its_download(machine: Machine) -> None:
-    machine.tool_on_path("gmsh", GMSH_OUTPUT)
-    machine.tool_on_path("ccx", "\n  This is Version 2.21\n")
-    assert [s.id for s in machine.plan().result.steps] == ["solver.ccx"]
-
-
-def test_a_host_with_no_pinned_archive_gets_a_manual_step_that_apply_never_runs(tmp_path: Path) -> None:
-    machine = Machine(tmp_path, pins=_pins(with_host=False))
-    steps = machine.plan().result.steps
-    assert [(s.id, s.kind.value, s.destination, s.downloads) for s in steps] == [
-        ("solver.gmsh", "manual", None, None),
-        ("solver.ccx", "manual", None, None),
-    ]
-    outcome = machine.apply(download_solver=True)
-    assert [s.state.value for s in outcome.result.steps] == ["planned", "planned"]
-    assert machine.upstream.asked == []
-
-
-def test_the_shipped_pins_are_upstreams_own_archives_for_linux_x86_64_only() -> None:
-    pins = {pin.name: pin for pin in load_pins()}
-    assert {name: pin.version for name, pin in pins.items()} == {"gmsh": "5.0.0", "ccx": "2.24"}
-    assert sorted(pins["gmsh"].hosts) == sorted(pins["ccx"].hosts) == ["linux-x86_64"]
-    assert pins["gmsh"].hosts["linux-x86_64"].url == "https://gmsh.info/bin/Linux/gmsh-5.0.0-Linux64.tgz"
-    assert pins["gmsh"].hosts["linux-x86_64"].sha256 == (
-        "7ad95c372448bd334273e7a7a3a2d6d1ee971cfaa5f7a962384a4ba6eb51c4d3"
-    )
-    assert pins["ccx"].hosts["linux-x86_64"].url == "https://www.dhondt.de/ccx_2.24.tar.bz2"
-    assert pins["ccx"].hosts["linux-x86_64"].sha256 == (
-        "bc8625a6db3aa2db66c842c2ebeaf730428fa7bc77dfa53220488c3125c6ba17"
-    )
-
-
-# What setup credits: a tool that starts and reports the pinned version ------------------------------------------
-
-
-def test_an_empty_destination_is_never_credited_and_is_left_for_the_user_to_repair(tmp_path: Path) -> None:
-    machine = Machine(tmp_path)
-    (machine.managed / "gmsh-5.0.0").mkdir(parents=True)
-    outcome = machine.apply(download_solver=True)
-    gmsh, ccx = outcome.result.steps
-    assert (gmsh.state.value, ccx.state.value) == ("failed", "done")
-    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED, UNUSABLE]
-    assert "gmsh-5.0.0" in (outcome.findings[1].message + (outcome.findings[1].action or ""))
-    assert list((machine.managed / "gmsh-5.0.0").iterdir()) == []
-    assert outcome.result.unavailable == ["FEA"]
-
-
-def test_a_destination_that_appears_during_the_download_is_credited_only_when_its_tool_runs(
-    tmp_path: Path,
-) -> None:
-    machine = Machine(tmp_path)
-    inner = machine.upstream
-
-    def appears_unusable(pinned: PinnedFile, folder: Path, max_bytes: int) -> None:
-        inner(pinned, folder, max_bytes)
-        if pinned.name.startswith("gmsh"):
-            (machine.managed / "gmsh-5.0.0" / "bin").mkdir(parents=True)
-
-    machine.source = SolverSource(machine.host, _pins(), appears_unusable)
-    machine.planner = SetupPlanner([machine.source], tmp_path)
-    outcome = machine.apply(download_solver=True)
-    assert [(s.id, s.state.value) for s in outcome.result.steps] == [
-        ("solver.gmsh", "failed"),
-        ("solver.ccx", "done"),
-    ]
-    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED, UNUSABLE]
-
-
-def test_a_destination_published_by_another_run_during_the_download_stands_when_its_tool_runs(
-    tmp_path: Path,
-) -> None:
-    machine = Machine(tmp_path)
-    inner = machine.upstream
-
-    def another_run_wins(pinned: PinnedFile, folder: Path, max_bytes: int) -> None:
-        inner(pinned, folder, max_bytes)
-        if pinned.name.startswith("gmsh"):
-            shutil.copytree(
-                _installed(tmp_path / "other", "gmsh", GMSH_OUTPUT), machine.managed / "gmsh-5.0.0"
-            )
-
-    machine.source = SolverSource(machine.host, _pins(), another_run_wins)
-    machine.planner = SetupPlanner([machine.source], tmp_path)
-    outcome = machine.apply(download_solver=True)
-    assert [s.state.value for s in outcome.result.steps] == ["done", "done"]
-    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED]
-
-
-def _installed(root: Path, name: str, output: str) -> Path:
-    """A published tool as setup leaves it: ``<root>/bin/<name>`` holding a script that prints ``output``."""
-    (root / "bin").mkdir(parents=True)
-    tool = root / "bin" / name
-    tool.write_bytes(_script(output))
-    tool.chmod(0o755)
-    return root
-
-
-def test_a_staged_tool_that_does_not_report_the_pinned_version_is_refused_before_it_is_published(
-    tmp_path: Path,
-) -> None:
-    wrong = _archive(MEMBERS["gmsh"], _script("4.13.1\n"))
-    machine = Machine(tmp_path)
-    machine.upstream.bodies["gmsh"] = wrong
-    pins = tuple(
-        Pin(p.name, p.title, p.version, p.licence, p.source, {"linux-x86_64": _rehash(p, wrong)})
-        if p.name == "gmsh"
-        else p
-        for p in _pins()
-    )
-    machine.source = SolverSource(machine.host, pins, machine.upstream)
-    machine.planner = SetupPlanner([machine.source], tmp_path)
-    outcome = machine.apply(download_solver=True)
-    assert [(s.id, s.state.value) for s in outcome.result.steps] == [
-        ("solver.gmsh", "failed"),
-        ("solver.ccx", "done"),
-    ]
-    assert [f.code for f in outcome.findings] == [SOLVER_UNVERIFIED, REFUSED]
-    assert sorted(p.name for p in machine.managed.iterdir()) == ["ccx-2.24"]
-
-
-def _rehash(pin: Pin, body: bytes) -> HostPin:
-    host = pin.hosts["linux-x86_64"]
-    return HostPin(host.name, host.url, hashlib.sha256(body).hexdigest(), len(body), host.member)
-
-
-def test_a_manual_step_leaves_fea_unavailable_after_an_apply(tmp_path: Path) -> None:
-    machine = Machine(tmp_path, pins=_pins(with_host=False))
-    outcome = machine.apply(download_solver=True)
-    assert outcome.result.unavailable == ["FEA"]
-
-
-def test_a_tool_that_reports_a_longer_version_than_the_pin_is_not_the_pinned_one(machine: Machine) -> None:
-    machine.tool_on_path("gmsh", GMSH_OUTPUT)
-    machine.tool_on_path("ccx", "\n  This is Version 2.24.1\n")
-    assert [s.id for s in machine.plan().result.steps] == ["solver.ccx"]
-
-
-def test_a_managed_tool_that_resolves_outside_the_managed_folder_is_not_credited(machine: Machine) -> None:
-    machine.tool_on_path("gmsh", GMSH_OUTPUT)
-    machine.tool_on_path("ccx", CCX_OUTPUT)
-    elsewhere = machine.path.parent / "elsewhere"
-    elsewhere.mkdir()
-    real = elsewhere / "ccx"
-    real.write_bytes(_script(CCX_OUTPUT))
-    real.chmod(0o755)
-    (machine.managed / "ccx-2.24" / "bin").mkdir(parents=True)
-    (machine.managed / "ccx-2.24" / "bin" / "ccx").symlink_to(real)
-    (machine.path / "ccx").unlink()
-    assert [s.id for s in machine.plan().result.steps] == ["solver.ccx"]
-
-
-def test_the_managed_folder_is_resolved_and_a_relative_override_is_not_used(tmp_path: Path) -> None:
-    real = tmp_path / "real"
-    real.mkdir()
-    (tmp_path / "link").symlink_to(real)
-    data = tmp_path / "data"
-    linked = SolverHost("linux", "x86_64", {solvers.ROOT_VARIABLE: str(tmp_path / "link")}, data)
-    assert linked.managed_root == real.resolve()
-    relative = SolverHost("linux", "x86_64", {solvers.ROOT_VARIABLE: "managed"}, data)
-    assert relative.managed_root == (data / "solvers").resolve()
 
 
 # What a version read is bounded by ------------------------------------------------------------------------------

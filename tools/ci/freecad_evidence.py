@@ -65,16 +65,22 @@ lock, the workspace lock and this workflow."""
 SUITE_PATHS = (
     "providers/freecad/tests/test_base_cases_freecad.py",
     "providers/freecad/tests/test_document_export_freecad.py",
+    "providers/freecad/tests/test_solver_tools_freecad.py",
+    "tests/test_solver_calculix_host.py",
     "providers/freecad/tests/freecad_stand_in.py",
     "tools/ci/install_freecad.py",
     "tools/ci/freecad_evidence.py",
     WORKFLOW,
 )
-"""The suite the workflow runs: the base cases, the document export and read-back case, and the steps around them."""
+"""The suite the workflow runs: the base cases, the document export and read-back case, the gmsh and CalculiX of the
+bundle, and the steps around them."""
 REQUIRED_STEPS = ("install", "tests")
 """The steps a leg has to give, each ``success``: the pinned archive's install, and the tests run on it."""
 BASE_CASES = "test_base_cases_freecad"
 EXPORT_CASES = "test_document_export_freecad"
+SOLVER_CASES = "test_solver_tools_freecad"
+SOLVER_HOST_CASES = "test_solver_calculix_host"
+SOLVER_TOOLS = ("ccx", "gmsh")
 REQUIRED_CASES = (
     (BASE_CASES, "test_the_list_pins_an_archive_of_the_candidate_for_this_platform"),
     (BASE_CASES, "test_the_lookup_reads_exactly_the_version_and_follows_its_status"),
@@ -82,9 +88,24 @@ REQUIRED_CASES = (
     (BASE_CASES, "test_part_techdraw_and_assembly_import"),
     (BASE_CASES, "test_the_techdraw_templates_are_there_and_a_page_loads_one"),
     (EXPORT_CASES, "test_the_host_builds_the_shipped_lock_and_exports_a_read_back_document"),
+    *(
+        (SOLVER_CASES, f"{case}[{tool}]")
+        for case in (
+            "test_the_bundle_holds_the_tool_beside_freecadcmd_and_it_starts_with_nothing_but_path",
+            "test_the_tool_loads_the_bundles_libraries_through_its_own_rpath_with_no_library_path_set",
+        )
+        for tool in SOLVER_TOOLS
+    ),
+    (SOLVER_CASES, "test_each_shipped_version_is_one_that_setup_and_the_provider_accept"),
+    (SOLVER_CASES, "test_setup_finds_both_tools_in_the_managed_install_and_plans_no_step"),
+    (
+        SOLVER_HOST_CASES,
+        "test_the_host_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_of_the_managed_freecad",
+    ),
 )
-"""The cases a pass needs, as (test module, test function): each in the JUnit report and passed. Counts alone would
-let a base-only run, or any other green tests, qualify a leg without the host's export and read-back."""
+"""The cases a pass needs, as (test module, test function, with its parameter): each in the JUnit report and passed.
+Counts alone would let a base-only run, or any other green tests, qualify a leg without the host's export and
+read-back, or without the bundle's gmsh and ccx started, by setup and through the real provider host."""
 
 
 def digest(root: Path, paths: tuple[str, ...]) -> str:

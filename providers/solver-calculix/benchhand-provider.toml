@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The solver-calculix provider (design-v8.7 §6 Static analysis; M3.14). gmsh and ccx aren't part of its environment:
-# `benchhand setup` downloads them, pinned and checked, with the user's consent, or the provider finds them on PATH.
+# the provider finds them beside `freecadcmd` in the managed FreeCAD install, which carries both, or on PATH.
 name = "solver-calculix"
 version = "0.1.0"
 summary = "Linear static FEA with gmsh and CalculiX, run as separate processes."

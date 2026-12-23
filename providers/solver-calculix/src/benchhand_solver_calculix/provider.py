@@ -7,7 +7,7 @@ Static analysis; M3.14).
 
 What this provider does so far:
 
-- It finds gmsh and ccx, in the managed folder that ``benchhand setup`` fills or on ``PATH``, and accepts only the
+- It finds gmsh and ccx, in the pinned FreeCAD install that ``benchhand setup`` manages or on ``PATH``, and accepts only the
   versions of ``catalogue`` (``locate``). It keys its environment over both binaries' bytes and versions (``key``).
 - Its ``probe`` entry reports both versions, the environment key and the GPL notice. It is never ``pass`` yet: a
   version is what a program prints about itself, and nothing has asked either tool to mesh or solve. With both tools
@@ -71,7 +71,8 @@ def _located(environ: Mapping[str, str], out_dir: str, ctx: Context) -> Located:
 
 def report(located: Located) -> dict[str, Any]:
     """What ``probe`` says: each tool found with its version, the sha256 of its bytes and where it came from, each
-    one missing with why, the environment key when both are there, and the notice."""
+    one missing with why, each FreeCAD install folder skipped with why, the environment key when both are there,
+    and the notice."""
     tools = {
         found.tool.name: {
             "reportedVersion": found.version,
@@ -85,6 +86,7 @@ def report(located: Located) -> dict[str, Any]:
     body: dict[str, Any] = {
         "tools": tools,
         "missing": {item.tool.name: {"code": item.code, "reason": item.reason} for item in located.missing},
+        "skippedInstalls": [{"folder": str(item.folder), "reason": item.reason} for item in located.skipped],
         "verified": False,
         "notice": NOTICE,
     }

@@ -617,7 +617,7 @@ reason = "new v8 test module: the provider host starts solver-calculix from its 
 [[module]]
 path = "tests/test_solver_calculix_pins.py"
 disposition = "keep"
-reason = "new v8 test module: the core's gmsh and CalculiX download pins agree with the solver-calculix provider's accepted tools (design-v8.7 §6 Install, M3.14)"
+reason = "new v8 test module: the core's gmsh and CalculiX tools, versions and FreeCAD folder agree with the solver-calculix provider's (design-v8.7 §6 Install, M3.14)"
 
 [[module]]
 path = "tests/test_spec013_tool_contracts.py"

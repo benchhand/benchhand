@@ -60,7 +60,7 @@ CONFORMANCE = {
         "access": "admin",
         "input": SETUP_ID,
         "payload": RESULT_ID,
-        "version": "0.3.0",
+        "version": "0.4.0",
         "phase": 3,
         "annotations": {"read_only": False, "destructive": False, "idempotent": True, "open_world": True},
     },
@@ -305,6 +305,11 @@ def test_a_plan_call_and_an_apply_without_consent_pass_the_contract_for_the_body
     arguments: dict[str, Any],
 ) -> None:
     assert violations(SETUP_ID, arguments | {"download_freecad": True}) == []
+
+
+def test_the_agreement_to_a_gmsh_and_calculix_download_is_no_longer_an_argument() -> None:
+    """Both tools come from the FreeCAD install or PATH (bead bhn-u9dh5), so there is no download to agree to."""
+    assert violations(SETUP_ID, {"download_solver": True}) != []
 
 
 def test_the_plan_digest_is_on_the_input_and_the_result_as_the_protocol_sha256() -> None:
