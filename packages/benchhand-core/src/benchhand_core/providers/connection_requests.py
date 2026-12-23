@@ -16,14 +16,16 @@ from typing import TYPE_CHECKING, Any
 from benchhand_provider import contract, framing
 
 from benchhand_core.providers import deadlines as timers
-from benchhand_core.providers import wire
+from benchhand_core.providers import negotiation, wire
 from benchhand_core.providers.admission import busy_out_dir
 from benchhand_core.providers.connection_waiters import (
+    HOST_VERSION,
     WRITABLE_POLL_SECONDS,
     _closed_failure,
     _each_on_its_own_thread,
     _fail,
     _fail_unsent,
+    _handshake_timeout,
     _headroom_timeout,
     _in_turn,
     _Pending,
@@ -40,13 +42,6 @@ from benchhand_core.providers.diagnostics import (
     host_failure,
     provider_failure,
 )
-
-if TYPE_CHECKING:
-    from benchhand_core.providers.connection import Connection
-from typing import TYPE_CHECKING
-
-from benchhand_core.providers import negotiation
-from benchhand_core.providers.connection_waiters import HOST_VERSION, _handshake_timeout
 
 if TYPE_CHECKING:
     from benchhand_core.providers.connection import Connection

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobJournalEntry, JobStatus
 
-from benchhand_core.jobs.errors import RecordError, TooManyRunning, UnknownJob
+from benchhand_core.jobs.errors import LaunchFailed, RecordError, TooManyRunning, UnknownJob
 from benchhand_core.jobs.journal import (
     JournalBusy,
     JournalError,
@@ -38,13 +38,6 @@ from benchhand_core.jobs.specs import (
     _UnconfirmedStart,
 )
 from benchhand_core.jobs.work import JobWork, WorkLauncher
-
-if TYPE_CHECKING:
-    from benchhand_core.jobs.service import JobService
-
-from typing import TYPE_CHECKING
-
-from benchhand_core.jobs.errors import LaunchFailed
 
 if TYPE_CHECKING:
     from benchhand_core.jobs.service import JobService
