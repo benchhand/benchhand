@@ -50,6 +50,8 @@ type reporter struct {
 	// places maps a position of the YAML text that the policy compiler read to the list's TOML; nil before the list
 	// is read.
 	places places
+	// choices is the place of each choice of the match block in the list's TOML, in order: its first key.
+	choices []location
 }
 
 // finding is a finding at a TOML line and column of the list.
@@ -106,7 +108,7 @@ func Compile(env *cel.Env, scope, path, name string, source []byte, kind contrac
 	if err != nil {
 		return nil, err
 	}
-	r.places = list.places
+	r.places, r.choices = list.places, list.choices()
 	if findings := check(r, list.doc); len(findings) > 0 {
 		return nil, r.refuse(findings...)
 	}
@@ -209,13 +211,12 @@ func compileOne(env *cel.Env, r reporter, parsed *celpolicy.Policy) (*cel.Ast, e
 // conditionTypes refuses each condition whose type isn't bool, at its choice.
 func conditionTypes(r reporter, parsed *celpolicy.Policy, rule *celpolicy.CompiledRule) []contracts.Finding {
 	var findings []contracts.Finding
-	for _, match := range rule.Matches() {
+	for i, match := range rule.Matches() {
 		condition := match.Condition()
-		if condition == nil || condition.OutputType().IsExactType(cel.BoolType) {
+		if condition == nil || condition.OutputType().IsExactType(cel.BoolType) || i >= len(r.choices) {
 			continue
 		}
-		at := parsed.SourceInfo().GetStartLocation(match.SourceID())
-		findings = append(findings, r.yamlFinding(codeCheck, at.Line(), at.Column()+1, "the condition of this choice isn't bool"))
+		findings = append(findings, r.finding(codeCheck, r.choices[i].line, r.choices[i].column, "the condition of this choice isn't bool"))
 	}
 	return findings
 }

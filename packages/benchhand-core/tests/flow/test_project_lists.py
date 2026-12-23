@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The project's rule lists as `load_flow` takes them (spec 001, FR-005; bead bhn-9jzur): a synthetic project whose
-`design/rules/` holds the lists flow.yaml names loads with origin `project`, through the real compile tool, and a
-missing or invalid list refuses with `load_bundle`'s findings."""
+"""The project's rule lists under ``rules/`` (design-v8.7 section 5; spec 001, FR-005; spec 002, FR-013; M2.14): a
+synthetic project whose ``rules/`` holds the lists flow.toml's ``[rules.<name>]`` tables name is loaded with origin
+``project`` through the real compile tool, each list compiled once and its bundle judged again, and a missing or
+invalid list refuses with ``load_bundle``'s findings."""
 
 from __future__ import annotations
 
@@ -14,137 +15,171 @@ from io import BufferedIOBase
 from pathlib import Path
 
 import pytest
+from benchhand_contracts.models.cel.bundle_schema import CompileReason, RuleListCompile, RuleListKind
 from benchhand_core.cel import CelHost
-from benchhand_core.cel.bundle import BundleRefused
-from benchhand_core.cel.compile import ENVIRONMENT_VARIABLE
+from benchhand_core.cel.bundle import BundleRefused, RuleListSource
+from benchhand_core.cel.compile import ENVIRONMENT_VARIABLE, compile_rule_list
+from benchhand_core.cel.profile import ScopeProfile
 from benchhand_core.flow.cel import ScopeSlot
-from benchhand_core.flow.definition import RuleListKind
-from benchhand_core.gateflow.project_lists import load_project_rule_lists
+from benchhand_core.flow.project_lists import load_project_rule_lists
 
-from flow.legacy_loader import load_flow
+REPO_ROOT = Path(__file__).resolve().parents[4]
+SHIPPED = REPO_ROOT / "packages" / "benchhand-core" / "src" / "benchhand_core" / "flow" / "data"
+DISPATCH = REPO_ROOT / "tests" / "fixtures" / "cel" / "stale" / "dispatch.cel.toml"
 
-from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel
+FLOW = b"""[rules.dispatch]
+path = "rules/dispatch.cel.toml"
 
-LISTS = {
-    RuleListKind.checks_by_iteration: "checks-by-iteration.celpolicy",
-    RuleListKind.dispatch: "dispatch.celpolicy",
-    RuleListKind.fidelity: "fidelity.celpolicy",
-    RuleListKind.rigor: "rigor.celpolicy",
-}
+[rules.fidelity]
+path = "rules/fidelity.cel.toml"
+"""
+
+
+class Compiles:
+    """The production compile, counting its calls."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, CompileReason]] = []
+
+    def __call__(
+        self, source: RuleListSource, text: bytes, reason: CompileReason, profile: ScopeProfile
+    ) -> RuleListCompile:
+        self.calls.append((source.file, reason))
+        return compile_rule_list(source, text, reason, profile)
 
 
 @pytest.fixture
 def project(tmp_path: Path, celcheck: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A synthetic project: the prototype's lists under design/rules/, and the real tool selected."""
+    """A synthetic project: a fidelity list and a dispatch list under rules/, and the real tool selected."""
     monkeypatch.setenv(ENVIRONMENT_VARIABLE, str(celcheck))
     root = tmp_path / "project"
-    (root / "design" / "rules").mkdir(parents=True)
-    for file in LISTS.values():
-        shutil.copy(PROTOTYPE_FLOW / file, root / "design" / "rules" / file)
+    (root / "rules").mkdir(parents=True)
+    shutil.copy(SHIPPED / "fidelity.cel.toml", root / "rules" / "fidelity.cel.toml")
+    shutil.copy(DISPATCH, root / "rules" / "dispatch.cel.toml")
     return root
 
 
 @pytest.fixture
-def flow_bytes() -> bytes:
-    return (PROTOTYPE_FLOW / "flow.yaml").read_bytes()
-
-
-@pytest.fixture
 def host() -> CelHost:
-    return CelHost({ScopeSlot(kind.value): f"rule_list.{kind.value}" for kind in LISTS})
+    return CelHost({ScopeSlot(kind.value): f"rule_list.{kind.value}" for kind in RuleListKind})
 
 
-def refusal(host: CelHost, project: Path, flow_bytes: bytes, **kwargs: object) -> BundleRefused:
+def refusal(host: CelHost, project: Path, flow: bytes = FLOW, **kwargs: object) -> BundleRefused:
     with pytest.raises(BundleRefused) as raised:
-        load_project_rule_lists(host, project, flow_bytes, **kwargs)  # type: ignore[arg-type]
+        load_project_rule_lists(host, project, flow, **kwargs)  # type: ignore[arg-type]
     return raised.value
 
 
-def test_a_project_with_its_lists_loads_through_load_flow_with_origin_project(
-    project: Path, flow_bytes: bytes, host: CelHost
-) -> None:
-    lists = load_project_rule_lists(host, project, flow_bytes)
-    load = load_flow(flow_bytes, cel=SyntaxOnlyCel(), rule_lists=lists)
+def test_a_project_with_its_lists_loads_with_origin_project(project: Path, host: CelHost) -> None:
+    lists = load_project_rule_lists(host, project, FLOW)
 
-    assert load.issues == ()
-    assert load.flow is not None
-    assert sorted(kind.value for kind in load.flow.rule_lists) == [
-        "checks_by_iteration",
-        "dispatch",
-        "fidelity",
-        "rigor",
-    ]
-    dispatch = load.flow.rule_lists[RuleListKind.dispatch]
-    assert dispatch.source == (project / "design/rules/dispatch.celpolicy").read_bytes()
-    assert dispatch.bundle.rule_list.file == "dispatch.celpolicy"
-    # A project's bundle is the compile tool's, written under .benchhand/rules/ (origin project).
-    written = json.loads((project / ".benchhand/rules/dispatch.celbundle.json").read_text(encoding="utf-8"))
-    assert written["rule_list"]["file"] == "dispatch.celpolicy"
+    assert sorted(kind.value for kind in lists) == ["dispatch", "fidelity"]
+    fidelity = lists[RuleListKind.fidelity]
+    assert fidelity.source.origin.value == "project"
+    assert fidelity.text == (project / "rules/fidelity.cel.toml").read_bytes()
+    assert fidelity.bundle.rule_list.file == "fidelity.cel.toml"
+
+
+def test_a_project_bundle_is_the_compile_tools_and_sits_beside_its_list(project: Path, host: CelHost) -> None:
+    load_project_rule_lists(host, project, FLOW)
+
+    written = json.loads((project / "rules/fidelity.celbundle.json").read_text(encoding="utf-8"))
+    assert written["rule_list"]["file"] == "fidelity.cel.toml"
     assert written["checker"]["engine"] == "benchhand-celcheck"
+    assert not (project / ".benchhand").exists()
 
 
-def test_a_list_flow_yaml_doesnt_name_is_not_loaded(project: Path, flow_bytes: bytes, host: CelHost) -> None:
-    (project / "design/rules/dispatch.celpolicy").unlink()
-    only = flow_bytes.replace(b"  dispatch: {file: dispatch.celpolicy, rules_version: 1}\n", b"")
+def test_a_list_is_compiled_once_and_judged_again(project: Path, host: CelHost) -> None:
+    compiles = Compiles()
 
-    assert sorted(kind.value for kind in load_project_rule_lists(host, project, only)) == [
-        "checks_by_iteration",
-        "fidelity",
-        "rigor",
+    load_project_rule_lists(host, project, FLOW, compiler=compiles)
+    load_project_rule_lists(host, project, FLOW, compiler=compiles)
+
+    assert compiles.calls == [
+        ("dispatch.cel.toml", CompileReason.missing),
+        ("fidelity.cel.toml", CompileReason.missing),
     ]
 
 
-def test_a_missing_list_refuses_with_cel_bundle_missing_and_its_path(
-    project: Path, flow_bytes: bytes, host: CelHost
-) -> None:
-    (project / "design/rules/rigor.celpolicy").unlink()
+def test_a_list_flow_toml_doesnt_name_is_not_loaded(project: Path, host: CelHost) -> None:
+    (project / "rules/dispatch.cel.toml").unlink()
+    only = b'[rules.fidelity]\npath = "rules/fidelity.cel.toml"\n'
 
-    refused = refusal(host, project, flow_bytes)
+    assert sorted(kind.value for kind in load_project_rule_lists(host, project, only)) == ["fidelity"]
+
+
+def test_a_missing_list_refuses_with_cel_bundle_missing_and_its_path(project: Path, host: CelHost) -> None:
+    (project / "rules/dispatch.cel.toml").unlink()
+
+    refused = refusal(host, project)
 
     assert [(finding.code, finding.path, finding.subject) for finding in refused.findings] == [
-        ("cel.bundle.missing", "design/rules/rigor.celpolicy", "rule_list.rigor")
+        ("cel.bundle.missing", "rules/dispatch.cel.toml", "rule_list.dispatch")
     ]
 
 
-def test_an_invalid_list_refuses_with_the_compile_tools_code(
-    project: Path, flow_bytes: bytes, host: CelHost
-) -> None:
-    (project / "design/rules/fidelity.celpolicy").write_text("rule: [\n", encoding="utf-8")
+def test_an_invalid_list_refuses_with_the_compile_tools_code_and_its_line(project: Path, host: CelHost) -> None:
+    (project / "rules/fidelity.cel.toml").write_text("name = 'x'\nrule = [\n", encoding="utf-8")
 
-    refused = refusal(host, project, flow_bytes)
+    refused = refusal(host, project)
 
-    assert [(finding.code, finding.path) for finding in refused.findings] == [
-        ("cel.compile.failed", "design/rules/fidelity.celpolicy")
+    assert [(finding.code, finding.path, finding.line) for finding in refused.findings] == [
+        ("cel.compile.failed", "rules/fidelity.cel.toml", 2)
     ]
-    assert not (project / ".benchhand/rules/fidelity.celbundle.json").exists()
+    assert not (project / "rules/fidelity.celbundle.json").exists()
 
 
-def test_a_bundle_that_isnt_valid_is_compiled_again(project: Path, flow_bytes: bytes, host: CelHost) -> None:
-    load_project_rule_lists(host, project, flow_bytes)
-    bundle = project / ".benchhand/rules/rigor.celbundle.json"
+def test_a_bundle_that_isnt_valid_is_compiled_again(project: Path, host: CelHost) -> None:
+    load_project_rule_lists(host, project, FLOW)
+    bundle = project / "rules/dispatch.celbundle.json"
     good = bundle.read_bytes()
     bundle.write_text("not json", encoding="utf-8")
 
-    load_project_rule_lists(host, project, flow_bytes)
+    load_project_rule_lists(host, project, FLOW)
 
     assert bundle.read_bytes() == good
 
 
-def test_each_list_is_read_once_through_the_opener(project: Path, flow_bytes: bytes, host: CelHost) -> None:
+def test_a_changed_list_is_compiled_again_for_its_changed_source(project: Path, host: CelHost) -> None:
+    load_project_rule_lists(host, project, FLOW)
+    changed = project / "rules/fidelity.cel.toml"
+    changed.write_bytes(changed.read_bytes() + b"\n")
+    compiles = Compiles()
+
+    load_project_rule_lists(host, project, FLOW, compiler=compiles)
+
+    assert compiles.calls == [("fidelity.cel.toml", CompileReason.source_changed)]
+
+
+def test_a_name_that_is_no_kind_refuses_before_anything_is_read(project: Path, host: CelHost) -> None:
+    flow = b'[rules.mine]\npath = "rules/fidelity.cel.toml"\n'
+
+    refused = refusal(host, project, flow)
+
+    assert [(finding.code, finding.subject) for finding in refused.findings] == [
+        ("rules.compile.kind_unknown", "flow.toml")
+    ]
+    assert refused.read == ()
+
+
+@pytest.mark.parametrize("path", ["fidelity.cel.toml", "lists/fidelity.cel.toml", "rules/fidelity.celpolicy"])
+def test_a_path_outside_rules_refuses(project: Path, host: CelHost, path: str) -> None:
+    refused = refusal(host, project, f'[rules.fidelity]\npath = "{path}"\n'.encode())
+
+    assert [finding.code for finding in refused.findings] == ["cel.path.outside_root"]
+
+
+def test_each_list_is_read_once_through_the_opener(project: Path, host: CelHost) -> None:
     opened: list[str] = []
 
     def opener(path: Path) -> BufferedIOBase:
-        if path.is_relative_to(
-            project
-        ):  # the scope's profile files are the package's, and read through it too
+        if path.is_relative_to(project):  # the scope's profile files are the package's, and read through it too
             opened.append(path.relative_to(project).as_posix())
         return path.open("rb")
 
-    load_project_rule_lists(host, project, flow_bytes, opener=opener)
+    load_project_rule_lists(host, project, FLOW, opener=opener)
 
-    assert sorted(name for name in opened if name.startswith("design/")) == [
-        "design/rules/checks-by-iteration.celpolicy",
-        "design/rules/dispatch.celpolicy",
-        "design/rules/fidelity.celpolicy",
-        "design/rules/rigor.celpolicy",
+    assert sorted(name for name in opened if name.startswith("rules/") and name.endswith(".cel.toml")) == [
+        "rules/dispatch.cel.toml",
+        "rules/fidelity.cel.toml",
     ]

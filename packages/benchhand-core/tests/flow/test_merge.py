@@ -2,14 +2,17 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The merge of a kind's rule lists and of a gate step's requirements (spec 001, US8; FR-022, FR-031, FR-035,
-FR-036; spec 002, FR-030).
+"""The merge of a kind's rule lists and of a gate step's requirements (spec 001, US8; FR-022, FR-035, FR-036;
+spec 002, FR-030; design-v8.7 section 14, M2.14).
 
-The flow's lists are benchhand's shipped lists, loaded from their bundles, and the contributions are lists
-written for these tests and compiled by the real compile tool, as a project's list is. Every contributed condition
-reads the activation, as the policy compiler refuses a literal false and a literally true choice before the last
-one. Each list is evaluated by spec 002's `evaluate_rule_list` on the typed activation of its scope, with no
+The one list benchhand ships is ``fidelity``, loaded from its bundle as the flow's own list. The contributions are
+lists written for these tests and compiled by the real compile tool, as a project's list is. Every contributed
+condition reads the activation, as the policy compiler refuses a literal false and a literally true choice before
+the last one. Each list is evaluated by spec 002's `evaluate_rule_list` on the typed activation of its scope, with no
 variable `dyn` (FR-034), and gives the host's `Evaluation`; the tests assert on the merge only.
+
+The cases of the retired lists, ``rigor``, ``dispatch`` and ``checks-by-iteration``, retired with them. The merge of
+those kinds goes with the gate machinery (M5.7e), as does ``merge_rule_lists``' rigor path, which `policy.py` calls.
 """
 
 from __future__ import annotations
@@ -17,9 +20,10 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 import pytest
+import tomlkit
 import yaml
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.cel_schema import CelExpression
@@ -31,10 +35,7 @@ from benchhand_core.cel.rule_lists import evaluate_rule_list, load_rule_lists
 from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.flow.definition import RuleListKind
 from benchhand_core.flow.merge import (
-    DISPATCH_NO_HANDLER,
-    DISPATCH_UNKNOWN,
     FIDELITY_OUT_OF_RANGE,
-    HOST_DISPATCH_UNKNOWN,
     MERGE_FIDELITY_NONE,
     NO_VALUE,
     OUTPUT_TYPE,
@@ -53,47 +54,38 @@ from flow.legacy_loader import load_flow
 from .conftest import PROTOTYPE_FLOW, REPOSITORY, SyntaxOnlyCel, flow_source, verified_bundles
 
 SHIPPED = REPOSITORY / "packages" / "benchhand-core" / "src" / "benchhand_core" / "flow" / "data"
-STEMS = {kind: kind.value.replace("_", "-") for kind in RuleListKind}
-
-
-def _value(value: object) -> bool | str | tuple[str, ...]:
-    if isinstance(value, list):
-        return tuple(str(item) for item in value)
-    assert isinstance(value, bool | str), value
-    return value
+FIDELITY = RuleListKind.fidelity
 
 
 class Lab:
     """Compiles and loads the lists of a merge, and evaluates each on its typed activation. A contributed list is
-    written to the project's `design/rules/` and compiled once by the real tool; the flow's own list is the
-    shipped list's bundle unless the test gives another."""
+    written to the project's `rules/` and compiled once by the real tool; the flow's own list is the shipped
+    list's bundle unless the test gives another."""
 
     def __init__(self, project: Path) -> None:
         self.project = project
-        self.host = CelHost({ScopeSlot(kind.value): f"rule_list.{kind.value}" for kind in RuleListKind})
+        self.host = CelHost({ScopeSlot(FIDELITY.value): f"rule_list.{FIDELITY.value}"})
         self.count = 0
 
-    def _source(self, kind: RuleListKind, rule_list: dict[str, Any] | None) -> RuleListSource:
+    def _source(self, rule_list: dict[str, Any] | None) -> RuleListSource:
         if rule_list is None:
-            return RuleListSource(Origin.benchhand, kind, f"{STEMS[kind]}.celpolicy", SHIPPED)
+            return RuleListSource(Origin.benchhand, FIDELITY, "fidelity.cel.toml", SHIPPED)
         self.count += 1
-        file = f"{STEMS[kind]}-{self.count}.celpolicy"
-        folder = self.project / "design" / "rules"
+        file = f"fidelity-{self.count}.cel.toml"
+        folder = self.project / "rules"
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / file).write_text(yaml.safe_dump(rule_list), encoding="utf-8")
-        return RuleListSource(Origin.project, kind, file, self.project)
+        (folder / file).write_text(tomlkit.dumps(rule_list), encoding="utf-8")
+        return RuleListSource(Origin.project, FIDELITY, file, self.project)
 
-    def _loaded(self, kind: RuleListKind, rule_list: dict[str, Any] | None) -> LoadedBundle:
-        report = load_rule_lists(self.host, [self._source(kind, rule_list)], compiler=compile_rule_list)
+    def _loaded(self, rule_list: dict[str, Any] | None) -> LoadedBundle:
+        report = load_rule_lists(self.host, [self._source(rule_list)], compiler=compile_rule_list)
         assert report.findings == (), [finding.message for finding in report.findings]
         (loaded,) = report.lists
         return loaded
 
-    def evaluator(
-        self, kind: RuleListKind, rule_list: dict[str, Any] | None, data: dict[str, Any]
-    ) -> Evaluate:
+    def evaluator(self, rule_list: dict[str, Any] | None, data: dict[str, Any]) -> Evaluate:
         """The list's evaluation on `data`, which runs only when the merge reaches it."""
-        loaded = self._loaded(kind, rule_list)
+        loaded = self._loaded(rule_list)
 
         def evaluate() -> Evaluation:
             result = evaluate_rule_list(self.host, loaded, data)
@@ -114,50 +106,29 @@ def _lab(tmp_path: Path, celcheck: Path, monkeypatch: pytest.MonkeyPatch) -> Ite
     _LAB.pop()
 
 
-NO_MATCH_TEXT = {"checks_by_iteration": "[]", "dispatch": '"unknown"', "fidelity": '"none"', "rigor": "[]"}
-# The no-match value as a first choice's output: a bare `[]` is a `list(dyn)`, which the slot refuses unless a
-# typed output stands in the same list.
-EMPTY_LIST = '["x"].filter(item, false)'
-TYPED_NO_MATCH = {**NO_MATCH_TEXT, "checks_by_iteration": EMPTY_LIST, "rigor": EMPTY_LIST}
-
-
-def _contributed(kind: str, condition: str, output: str) -> dict[str, Any]:
-    """A contributed list: one conditional choice, then its kind's no-match value."""
+def _contributed(condition: str, output: str) -> dict[str, Any]:
+    """A contributed fidelity list: one conditional choice, then the kind's no-match value."""
     return {
-        "name": f"welding.{kind}",
-        "rule": {"match": [{"condition": condition, "output": output}, {"output": NO_MATCH_TEXT[kind]}]},
+        "name": "welding.fidelity",
+        "rule": {"match": [{"condition": condition, "output": output}, {"output": '"none"'}]},
     }
 
 
 def _merge(
-    kind: str,
-    contributed: dict[str, dict[str, Any]],
-    data: dict[str, Any],
-    *,
-    flow_list: dict[str, Any] | None = None,
-    handlers: frozenset[str] = frozenset(),
+    contributed: dict[str, dict[str, Any]], data: dict[str, Any], *, flow_list: dict[str, Any] | None = None
 ) -> Merged:
-    """The engine's merge of `kind` on `data`, over the contributed lists by provider name and the flow's list,
+    """The engine's merge of fidelity on `data`, over the contributed lists by provider name and the flow's list,
     each evaluated only when the merge runs it."""
     lab = _LAB[-1]
-    evaluators = {
-        provider: lab.evaluator(RuleListKind(kind), rule_list, data)
-        for provider, rule_list in contributed.items()
-    }
-    flow = lab.evaluator(RuleListKind(kind), flow_list, data)
-    return merge_rule_lists(RuleListKind(kind), evaluators, flow, handlers=handlers)
+    evaluators = {provider: lab.evaluator(rule_list, data) for provider, rule_list in contributed.items()}
+    return merge_rule_lists(FIDELITY, evaluators, lab.evaluator(flow_list, data))
 
 
-def _failing_flow_list(kind: str) -> dict[str, Any]:
-    """A list of `kind` whose condition fails to evaluate on every activation below, and whose result is `kind`'s
-    no-match value either way."""
-    no_match = NO_MATCH_TEXT[kind]
-    return {
-        "name": kind,
-        "rule": {
-            "match": [{"condition": FAILING[kind], "output": TYPED_NO_MATCH[kind]}, {"output": no_match}]
-        },
-    }
+def _value(value: object) -> bool | str | tuple[str, ...]:
+    if isinstance(value, list):
+        return tuple(str(item) for item in value)
+    assert isinstance(value, bool | str), value
+    return value
 
 
 def _given(result: Evaluation) -> Evaluate:
@@ -165,190 +136,56 @@ def _given(result: Evaluation) -> Evaluate:
     return lambda: result
 
 
-# A contribution's condition reads a made part, which the checks and rigor scopes' record holds.
-WELDED = "record.made_parts.size() > 0"
-# The dispatch handler ids that exist in these tests: one of the prototype's, and the welding provider's.
-HANDLERS = frozenset({"route.operation_plan", "process.welding.bead"})
 STAGES = ("ground", "intent", "specify", "concept", "layout", "parts", "detail")
 STAGES += ("bom", "analysis", "critique", "reconcile", "design_freeze", "release")
 STAGE_ORDER = {"entries": {name: index for index, name in enumerate(STAGES)}}
-# A condition that fails to evaluate on every activation below, one for each kind: it indexes a one-item list
-# past its end by a size the activation holds, which is never 0.
-FAILING = {
-    "checks_by_iteration": "[1][record.made_parts.size() + 5] == 1",
-    "dispatch": "[1][obligation.family.size()] == 1",
-    "fidelity": "[1][stage.size()] == 1",
-    "rigor": "[1][policy.rigor.size()] == 1",
-}
-MADE_PART = {"pn": "LMP-0101", "manufacturing_outputs": {"complete": True}}
+# A condition that fails to evaluate on every activation below: it indexes a one-item list past its end by the
+# size of the stage's name, which is never 0.
+FAILING = "[1][stage.size()] == 1"
+CONDITION = 'stage == "parts"'
+OUTPUT = '"F3"'
+MATCHING = {"stage": "parts", "stage_order": STAGE_ORDER}
+MISSING = {"stage": "layout", "stage_order": STAGE_ORDER}
+# The flow's own value on `MISSING`: never the no-match value, so a merge that stopped at the contribution's
+# no-match can't give it.
+FLOW_VALUE = "F1"
 
 
-def _record(*, welded: bool = False, turns_check_off: bool = False) -> dict[str, Any]:
-    return {
-        "use_case": {"present": True},
-        "requirements": [],
-        "interfaces": {"present": True},
-        "selection": {"decision": {"present": True}},
-        "concept": {},
-        "bom": {"reconciled": True},
-        "made_parts": [MADE_PART] if welded else [],
-        "frozen": {"present": False},
-        "flow": {"profile": [{"turns_check_off": True}] if turns_check_off else []},
-        "profile": {"findings": []},
-    }
+def test_the_flow_runs_its_own_fidelity_list() -> None:
+    assert _merge({}, MISSING) == Merged(FIDELITY, FLOW_VALUE, None, None)
 
 
-def _checks(*, welded: bool, approved: bool = True) -> dict[str, Any]:
-    """A release iteration: with the release gate approved the flow's list gives its four release checks, and
-    before the approval none."""
-    return {
-        "iteration": "release",
-        "stage": "release",
-        "stage_order": STAGE_ORDER,
-        "unit": {"moving_pairs_changed": False, "role": "cad-part-designer"},
-        "record": _record(welded=welded),
-        "stale": {"items": []},
-        "version": {"has_independent_joint": False, "git_commit": False},
-        "gates": {"entries": {"release": {"approved": approved}}},
-    }
+def test_a_contributed_list_that_does_not_match_gives_its_no_match_value_and_falls_through() -> None:
+    contributed = {"welding": _contributed(CONDITION, OUTPUT)}
+    assert _merge(contributed, MISSING) == Merged(FIDELITY, FLOW_VALUE, None, None)
 
 
-def _dispatch(family: str) -> dict[str, Any]:
-    """A dispatch activation for a part's obligation of `family` and no operation."""
-    subject = {"PN": "LMP-0002"}
-    obligation = {
-        "id": f"{family}@LMP-0002",
-        "family": family,
-        "subject": subject,
-        "level": "process_planned",
-        "stage": "parts",
-        "basis": "the route operation print",
-    }
-    return {"obligation": obligation, "operation": {}}
+def test_a_contributed_list_that_matches_gives_the_value() -> None:
+    contributed = {"welding": _contributed(CONDITION, OUTPUT)}
+    assert _merge({}, MATCHING).value != "F3"
+    assert _merge(contributed, MATCHING) == Merged(FIDELITY, "F3", "welding", None)
 
 
-def _fidelity(stage: str) -> dict[str, Any]:
-    return {"stage": stage, "stage_order": STAGE_ORDER}
+def test_contributions_run_in_ascending_provider_name_before_the_flow() -> None:
+    contributed = {"zinc": _contributed(CONDITION, '"F2"'), "alpha": _contributed(CONDITION, OUTPUT)}
+    merged = _merge(contributed, MATCHING)
+    assert (merged.value, merged.origin) == ("F3", "alpha")
 
 
-class FallThrough(NamedTuple):
-    """A contributed choice of a fall-through kind, an activation it matches, and one it doesn't match."""
-
-    condition: str
-    output: str
-    value: Any
-    matching: dict[str, Any]
-    missing: dict[str, Any]
-    # The flow's own value on `missing`: never the kind's no-match value, so a merge that stopped at the
-    # contribution's no-match can't give it.
-    flow_value: Any
-
-
-FALL_THROUGH = {
-    "checks_by_iteration": FallThrough(
-        WELDED,
-        '["weld.bead"]',
-        ("weld.bead",),
-        _checks(welded=True),
-        _checks(welded=False),
-        ("validate", "bom.reconcile", "build_guide", "release.seal"),
-    ),
-    "dispatch": FallThrough(
-        'obligation.family.startsWith("process.welding.")',
-        "obligation.family",
-        "process.welding.bead",
-        _dispatch("process.welding.bead"),
-        _dispatch("route.operation_plan"),
-        "route.operation_plan",
-    ),
-    "fidelity": FallThrough(
-        'stage == "parts"',
-        '"F3"',
-        "F3",
-        _fidelity("parts"),
-        _fidelity("layout"),
-        "F1",
-    ),
-}
-KINDS = sorted(FALL_THROUGH)
-
-
-@pytest.mark.parametrize("kind", KINDS)
-def test_the_flow_runs_its_own_list_of_each_kind(kind: str) -> None:
-    case = FALL_THROUGH[kind]
-    assert _merge(kind, {}, case.missing, handlers=HANDLERS) == Merged(
-        RuleListKind(kind), case.flow_value, None, None
-    )
-
-
-@pytest.mark.parametrize("kind", KINDS)
-def test_a_contributed_list_that_does_not_match_gives_its_no_match_value_and_falls_through(kind: str) -> None:
-    # Spec 002 FR-030: a contributed dispatch "unknown" carries cel.dispatch.unknown, and still falls through.
-    case = FALL_THROUGH[kind]
-    contributed = {"welding": _contributed(kind, case.condition, case.output)}
-    assert _merge(kind, contributed, case.missing, handlers=HANDLERS) == Merged(
-        RuleListKind(kind), case.flow_value, None, None
-    )
-
-
-@pytest.mark.parametrize("kind", KINDS)
-def test_a_contributed_list_that_matches_gives_the_value(kind: str) -> None:
-    case = FALL_THROUGH[kind]
-    contributed = {"welding": _contributed(kind, case.condition, case.output)}
-    assert _merge(kind, {}, case.matching, handlers=HANDLERS).value != case.value
-    assert _merge(kind, contributed, case.matching, handlers=HANDLERS) == Merged(
-        RuleListKind(kind), case.value, "welding", None
-    )
-
-
-@pytest.mark.parametrize("kind", KINDS)
-def test_contributions_run_in_ascending_provider_name_before_the_flow(kind: str) -> None:
-    case = FALL_THROUGH[kind]
-    later = _contributed(kind, case.condition, '["other"]' if kind == "checks_by_iteration" else '"F2"')
-    contributed = {"zinc": later, "alpha": _contributed(kind, case.condition, case.output)}
-    merged = _merge(kind, contributed, case.matching, handlers=HANDLERS)
-    assert (merged.value, merged.origin) == (case.value, "alpha")
-
-
-@pytest.mark.parametrize("kind", KINDS)
-def test_a_failed_contributed_evaluation_never_falls_through_and_is_unknown(kind: str) -> None:
+def test_a_failed_contributed_evaluation_never_falls_through_and_is_unknown() -> None:
     # Spec 002 FR-030: a failed evaluation is never a no-match, even when the flow's own list would give a value.
-    case = FALL_THROUGH[kind]
-    contributed = {"welding": _contributed(kind, FAILING[kind], case.output)}
-    merged = _merge(kind, contributed, case.missing, handlers=HANDLERS)
+    merged = _merge({"welding": _contributed(FAILING, OUTPUT)}, MISSING)
     assert (merged.value, merged.origin) == (None, "welding")
     assert merged.unknown is not None
     assert merged.unknown.code == EVAL_UNKNOWN
 
 
-@pytest.mark.parametrize("kind", KINDS)
-def test_a_failed_evaluation_of_the_flows_own_list_is_unknown(kind: str) -> None:
-    merged = _merge(kind, {}, FALL_THROUGH[kind].missing, flow_list=_failing_flow_list(kind))
+def test_a_failed_evaluation_of_the_flows_own_list_is_unknown() -> None:
+    flow_list = {"name": "fidelity", "rule": {"match": [{"condition": FAILING, "output": '"F1"'}, {"output": '"F0"'}]}}
+    merged = _merge({}, MISSING, flow_list=flow_list)
     assert merged.value is None
     assert merged.unknown is not None
     assert merged.unknown.code == EVAL_UNKNOWN
-
-
-def test_the_flows_unknown_dispatch_is_final_and_means_unknown_coverage() -> None:
-    merged = _merge("dispatch", {}, FALL_THROUGH["dispatch"].matching, handlers=HANDLERS)
-    assert (merged.value, merged.origin) == ("unknown", None)
-    assert merged.unknown is not None
-    assert merged.unknown.code == HOST_DISPATCH_UNKNOWN
-
-
-def test_an_unknown_dispatch_without_its_own_finding_is_still_unknown() -> None:
-    # Fail closed: the merge records UNKNOWN on a final "unknown" whose result carries no finding.
-    merged = merge_rule_lists(
-        RuleListKind.dispatch, {}, _given(Evaluation("unknown", None)), handlers=HANDLERS
-    )
-    assert merged.unknown is not None
-    assert merged.unknown.code == DISPATCH_UNKNOWN
-    assert "unknown" not in merged.unknown.message
-
-
-def test_the_flows_empty_checks_list_is_final_and_runs_no_check() -> None:
-    data = _checks(welded=False, approved=False)
-    assert _merge("checks_by_iteration", {}, data) == Merged(RuleListKind.checks_by_iteration, (), None, None)
 
 
 def _no_value_quoted(finding: Finding, value: str) -> None:
@@ -358,49 +195,26 @@ def _no_value_quoted(finding: Finding, value: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("kind", "output", "value", "code"),
+    ("output", "value"),
     [
-        pytest.param("fidelity", '"F4"', "F4", FIDELITY_OUT_OF_RANGE, id="fidelity-F4"),
-        pytest.param(
-            "fidelity",
-            'stage + "-fidelity"',
-            "layout-fidelity",
-            FIDELITY_OUT_OF_RANGE,
-            id="fidelity-computed",
-        ),
-        pytest.param(
-            "dispatch",
-            '"process.welding.seam"',
-            "process.welding.seam",
-            DISPATCH_NO_HANDLER,
-            id="dispatch-no-such-handler",
-        ),
-        pytest.param(
-            "dispatch",
-            'obligation.family + ".v2"',
-            "process.welding.bead.v2",
-            DISPATCH_NO_HANDLER,
-            id="dispatch-computed",
-        ),
+        pytest.param('"F4"', "F4", id="fidelity-F4"),
+        pytest.param('stage + "-fidelity"', "parts-fidelity", id="fidelity-computed"),
     ],
 )
-def test_a_result_outside_its_kinds_domain_is_unknown_never_a_pass(
-    kind: str, output: str, value: str, code: str
-) -> None:
+def test_a_result_outside_its_kinds_domain_is_unknown_never_a_pass(output: str, value: str) -> None:
     # rules.tsp: the slot type is only string, so the merge checks the value and records UNKNOWN with a finding.
-    case = FALL_THROUGH[kind]
-    contributed = {"welding": _contributed(kind, case.condition, output)}
-    merged = _merge(kind, contributed, case.matching, handlers=HANDLERS)
+    contributed = {"welding": _contributed(CONDITION, output)}
+    merged = _merge(contributed, MATCHING)
     assert (merged.value, merged.origin) == (None, "welding")
     assert merged.unknown is not None
-    assert (merged.unknown.code, merged.unknown.severity) == (code, Severity.error)
+    assert (merged.unknown.code, merged.unknown.severity) == (FIDELITY_OUT_OF_RANGE, Severity.error)
     assert "welding" not in merged.unknown.message  # a provider's name is open text; `origin` carries it
     _no_value_quoted(merged.unknown, value)
 
 
 def test_an_out_of_range_fidelity_from_the_flows_own_list_is_unknown() -> None:
     flow_list = {"name": "fidelity", "rule": {"match": [{"output": '"F9"'}]}}
-    merged = _merge("fidelity", {}, FALL_THROUGH["fidelity"].missing, flow_list=flow_list)
+    merged = _merge({}, MISSING, flow_list=flow_list)
     assert merged.value is None
     assert merged.unknown is not None
     assert merged.unknown.code == FIDELITY_OUT_OF_RANGE
@@ -410,7 +224,7 @@ def test_an_out_of_range_fidelity_from_the_flows_own_list_is_unknown() -> None:
 def test_a_none_fidelity_from_the_flows_own_list_is_unknown() -> None:
     # The flow loader can refuse only a literal "none"; a computed one is out of the domain when it is evaluated.
     flow_list = {"name": "fidelity", "rule": {"match": [{"output": 'stage == "layout" ? "none" : "F0"'}]}}
-    merged = _merge("fidelity", {}, FALL_THROUGH["fidelity"].missing, flow_list=flow_list)
+    merged = _merge({}, MISSING, flow_list=flow_list)
     assert (merged.value, merged.origin) == (None, None)
     assert merged.unknown is not None
     assert merged.unknown.code == MERGE_FIDELITY_NONE
@@ -420,22 +234,13 @@ def test_a_none_fidelity_from_the_flows_own_list_is_unknown() -> None:
 
 
 def test_a_contributed_none_fidelity_falls_through_to_the_flows_stage_fidelity() -> None:
-    case = FALL_THROUGH["fidelity"]
-    contributed = {"welding": _contributed("fidelity", case.condition, case.output)}
-    assert _merge("fidelity", contributed, case.missing) == Merged(RuleListKind.fidelity, "F1", None, None)
+    contributed = {"welding": _contributed(CONDITION, OUTPUT)}
+    assert _merge(contributed, MISSING) == Merged(FIDELITY, "F1", None, None)
 
 
-@pytest.mark.parametrize(
-    ("kind", "value"),
-    [
-        pytest.param(RuleListKind.fidelity, ("F1",), id="fidelity-list"),
-        pytest.param(RuleListKind.checks_by_iteration, "validate", id="checks-string"),
-        pytest.param(RuleListKind.dispatch, True, id="dispatch-bool"),
-    ],
-)
-def test_a_value_of_another_type_is_unknown(kind: RuleListKind, value: bool | str | tuple[str, ...]) -> None:
+def test_a_value_of_another_type_is_unknown() -> None:
     merged = merge_rule_lists(
-        kind, {"welding": _given(Evaluation(value, None))}, _given(Evaluation(None, None))
+        FIDELITY, {"welding": _given(Evaluation(("F1",), None))}, _given(Evaluation(None, None))
     )
     assert (merged.value, merged.origin) == (None, "welding")
     assert merged.unknown is not None
@@ -443,30 +248,16 @@ def test_a_value_of_another_type_is_unknown(kind: RuleListKind, value: bool | st
 
 
 def test_a_result_with_no_value_and_no_finding_is_unknown() -> None:
-    merged = merge_rule_lists(RuleListKind.fidelity, {}, _given(Evaluation(None, None)))
+    merged = merge_rule_lists(FIDELITY, {}, _given(Evaluation(None, None)))
     assert merged.unknown is not None
     assert merged.unknown.code == NO_VALUE
 
 
 def test_a_value_that_carries_an_unknown_finding_is_unknown() -> None:
-    # Fail closed: only a dispatch "unknown" has a value beside its finding (spec 002, FR-030).
+    # Fail closed: a value beside an unknown finding is no value (spec 002, FR-030).
     finding = eval_finding(EVAL_UNKNOWN, "rules.fidelity", "the evaluation failed")
-    merged = merge_rule_lists(RuleListKind.fidelity, {}, _given(Evaluation("F1", finding)))
+    merged = merge_rule_lists(FIDELITY, {}, _given(Evaluation("F1", finding)))
     assert (merged.value, merged.unknown) == (None, finding)
-
-
-# Spec 002 FR-030 and analyze check T8: a failed evaluation is never a no-match, whatever value it holds. The
-# values below are each kind's no-match value and a value that would decide, both in each kind's domain.
-NO_MATCH_VALUES: dict[str, bool | str | tuple[str, ...]] = {
-    "checks_by_iteration": (),
-    "dispatch": "unknown",
-    "fidelity": "none",
-}
-DECIDING_VALUES: dict[str, bool | str | tuple[str, ...]] = {
-    "checks_by_iteration": ("weld.bead",),
-    "dispatch": "process.welding.bead",
-    "fidelity": "F3",
-}
 
 
 def _failure() -> Finding:
@@ -483,151 +274,50 @@ def _recorded(calls: list[str], name: str, result: Evaluation) -> Evaluate:
     return evaluate
 
 
-@pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("values", [NO_MATCH_VALUES, DECIDING_VALUES], ids=["no-match", "deciding"])
-def test_a_contributed_value_that_carries_a_failure_is_unknown_and_the_flow_never_runs(
-    kind: str, values: dict[str, bool | str | tuple[str, ...]]
-) -> None:
-    # The deciding dispatch value is a registered handler id, which must not erase the failure.
+@pytest.mark.parametrize("value", ["none", "F3"], ids=["no-match", "deciding"])
+def test_a_contributed_value_that_carries_a_failure_is_unknown_and_the_flow_never_runs(value: str) -> None:
     calls: list[str] = []
-    contributed = {"welding": _recorded(calls, "welding", Evaluation(values[kind], _failure()))}
-    flow = _recorded(calls, "flow", Evaluation(DECIDING_VALUES[kind], None))
-    merged = merge_rule_lists(RuleListKind(kind), contributed, flow, handlers=HANDLERS)
+    contributed = {"welding": _recorded(calls, "welding", Evaluation(value, _failure()))}
+    flow = _recorded(calls, "flow", Evaluation("F3", None))
+    merged = merge_rule_lists(FIDELITY, contributed, flow)
     assert (merged.value, merged.origin) == (None, "welding")
     assert merged.unknown is not None
     assert merged.unknown.code == EVAL_UNKNOWN
     assert calls == ["welding"]
 
 
-def test_the_flows_dispatch_to_a_registered_handler_that_carries_a_failure_is_unknown() -> None:
-    merged = merge_rule_lists(
-        RuleListKind.dispatch, {}, _given(Evaluation("process.welding.bead", _failure())), handlers=HANDLERS
-    )
-    assert merged.value is None
-    assert merged.unknown is not None
-    assert merged.unknown.code == EVAL_UNKNOWN
-
-
-def test_only_the_hosts_dispatch_no_match_finding_falls_through() -> None:
-    host = eval_finding(HOST_DISPATCH_UNKNOWN, "rules.dispatch", "no handler")
-    flow = _given(Evaluation("route.operation_plan", None))
-    passed = merge_rule_lists(
-        RuleListKind.dispatch, {"welding": _given(Evaluation("unknown", host))}, flow, handlers=HANDLERS
-    )
-    assert (passed.value, passed.origin, passed.unknown) == ("route.operation_plan", None, None)
-    # The host's code on a value other than "unknown" is no no-match: it stops the merge.
-    stopped = merge_rule_lists(
-        RuleListKind.dispatch,
-        {"welding": _given(Evaluation("process.welding.bead", host))},
-        flow,
-        handlers=HANDLERS,
-    )
-    assert (stopped.value, stopped.origin) == (None, "welding")
-
-
-@pytest.mark.parametrize("kind", KINDS)
-def test_every_list_runs_in_ascending_provider_name_then_the_flow_when_each_passes(kind: str) -> None:
+def test_every_list_runs_in_ascending_provider_name_then_the_flow_when_each_passes() -> None:
     calls: list[str] = []
-    passing = Evaluation(NO_MATCH_VALUES[kind], None)
+    passing = Evaluation("none", None)
     contributed = {name: _recorded(calls, name, passing) for name in ("zinc", "alpha", "mid")}
-    flow = _recorded(calls, "flow", Evaluation(DECIDING_VALUES[kind], None))
-    merged = merge_rule_lists(RuleListKind(kind), contributed, flow, handlers=HANDLERS)
+    flow = _recorded(calls, "flow", Evaluation("F3", None))
+    merged = merge_rule_lists(FIDELITY, contributed, flow)
     assert calls == ["alpha", "mid", "zinc", "flow"]
-    assert (merged.value, merged.origin) == (DECIDING_VALUES[kind], None)
+    assert (merged.value, merged.origin) == ("F3", None)
 
 
-@pytest.mark.parametrize("kind", KINDS)
-def test_no_list_runs_after_the_first_deciding_result(kind: str) -> None:
+def test_no_list_runs_after_the_first_deciding_result() -> None:
     # FR-035: the first value that isn't the no-match value is the result, so neither a later provider's list nor
     # the flow's runs.
     calls: list[str] = []
     contributed = {
-        "zinc": _recorded(calls, "zinc", Evaluation(DECIDING_VALUES[kind], None)),
-        "alpha": _recorded(calls, "alpha", Evaluation(NO_MATCH_VALUES[kind], None)),
-        "mid": _recorded(calls, "mid", Evaluation(DECIDING_VALUES[kind], None)),
+        "zinc": _recorded(calls, "zinc", Evaluation("F3", None)),
+        "alpha": _recorded(calls, "alpha", Evaluation("none", None)),
+        "mid": _recorded(calls, "mid", Evaluation("F3", None)),
     }
-    flow = _recorded(calls, "flow", Evaluation(DECIDING_VALUES[kind], None))
-    merged = merge_rule_lists(RuleListKind(kind), contributed, flow, handlers=HANDLERS)
+    flow = _recorded(calls, "flow", Evaluation("F3", None))
+    merged = merge_rule_lists(FIDELITY, contributed, flow)
     assert calls == ["alpha", "mid"]
     assert merged.origin == "mid"
 
 
-def test_rigor_runs_every_list_in_ascending_provider_name_then_the_flow() -> None:
-    calls: list[str] = []
-    contributed = {
-        name: _recorded(calls, name, Evaluation((f"{name} message",), None)) for name in ("zinc", "alpha")
-    }
-    flow = _recorded(calls, "flow", Evaluation(("flow message",), None))
-    merged = merge_rule_lists(RuleListKind.rigor, contributed, flow)
-    assert calls == ["alpha", "zinc", "flow"]
-    assert merged.value == ("alpha message", "zinc message", "flow message")
-
-
-@pytest.mark.parametrize(
-    ("kind", "value"),
-    [
-        pytest.param(RuleListKind.fidelity, None, id="fidelity-failed"),
-        pytest.param(RuleListKind.dispatch, "unknown", id="dispatch-unknown"),
-        pytest.param(RuleListKind.rigor, None, id="rigor-failed"),
-    ],
-)
-def test_a_merged_finding_is_a_copy_of_the_input_finding(kind: RuleListKind, value: str | None) -> None:
-    given = eval_finding(HOST_DISPATCH_UNKNOWN if value else EVAL_UNKNOWN, "rules", "the original message")
-    merged = merge_rule_lists(kind, {}, _given(Evaluation(value, given)), handlers=HANDLERS)
+def test_a_merged_finding_is_a_copy_of_the_input_finding() -> None:
+    given = eval_finding(EVAL_UNKNOWN, "rules", "the original message")
+    merged = merge_rule_lists(FIDELITY, {}, _given(Evaluation(None, given)))
     assert merged.unknown == given
     given.message = "changed after the merge"
     assert merged.unknown is not None
     assert merged.unknown.message == "the original message"
-
-
-def _rigor_activation(rigor: str, *, turns_check_off: bool, welded: bool) -> dict[str, Any]:
-    return {
-        "policy": {"rigor": rigor},
-        "record": _record(welded=welded, turns_check_off=turns_check_off),
-    }
-
-
-REGULATED_OFF_WELDED = _rigor_activation("regulated", turns_check_off=True, welded=True)
-FLOW_RIGOR_MESSAGE = "regulated rigor refuses a flow profile that turns a check off"
-
-
-def test_rigor_gives_the_union_of_every_lists_messages_each_once_in_evaluation_order() -> None:
-    # A message two lists give is in the union once, where it first appears.
-    contributed = {
-        "zinc": _contributed("rigor", WELDED, f'["{FLOW_RIGOR_MESSAGE}", "a weld map is reviewed"]'),
-        "alpha": _contributed(
-            "rigor",
-            'policy.rigor == "regulated"',
-            '["every part names its material", "a weld map is reviewed"]',
-        ),
-    }
-    assert _merge("rigor", contributed, REGULATED_OFF_WELDED) == Merged(
-        RuleListKind.rigor,
-        ("every part names its material", "a weld map is reviewed", FLOW_RIGOR_MESSAGE),
-        None,
-        None,
-    )
-
-
-def test_a_contribution_cannot_waive_the_flows_rigor_requirements() -> None:
-    contributed = {"welding": _contributed("rigor", WELDED, EMPTY_LIST)}
-    assert _merge("rigor", contributed, REGULATED_OFF_WELDED).value == (FLOW_RIGOR_MESSAGE,)
-
-
-def test_rigor_holds_only_when_no_list_gives_a_message() -> None:
-    contributed = {"welding": _contributed("rigor", WELDED, '["a weld map is reviewed"]')}
-    unwelded = _rigor_activation("standard", turns_check_off=False, welded=False)
-    welded = _rigor_activation("standard", turns_check_off=False, welded=True)
-    assert _merge("rigor", contributed, unwelded) == Merged(RuleListKind.rigor, (), None, None)
-    assert _merge("rigor", contributed, welded).value == ("a weld map is reviewed",)
-
-
-def test_a_failed_rigor_list_is_unknown_and_keeps_every_other_lists_messages() -> None:
-    contributed = {"welding": _contributed("rigor", FAILING["rigor"], '["a weld map is reviewed"]')}
-    merged = _merge("rigor", contributed, REGULATED_OFF_WELDED)
-    assert merged.value == (FLOW_RIGOR_MESSAGE,)
-    assert merged.unknown is not None
-    assert merged.unknown.code == EVAL_UNKNOWN
 
 
 # A gate's requirements: flow.yaml's own, then each contribution's in ascending provider name (FR-036). The flow
@@ -815,17 +505,6 @@ def test_a_provider_file_that_is_no_project_path_is_never_named(file: str) -> No
     )
     assert merged.unknown is not None
     assert merged.unknown.path == "provider/alpha"
-
-
-def test_rigor_gives_a_providers_fallback_finding_its_path_too() -> None:
-    merged = merge_rule_lists(
-        RuleListKind.rigor,
-        {"alpha": _given(Evaluation(None, None)), "welding": _given(Evaluation(None, None))},
-        _given(Evaluation((), None)),
-        files=FILES,
-    )
-    assert merged.unknown is not None
-    assert merged.unknown.path == "provider/alpha/rules/fidelity.yaml"
 
 
 # FR-004: a requirement is evaluated from the checked program the loader gave it, never from its text.

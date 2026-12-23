@@ -22,4 +22,4 @@ cases:
   - {file: slot-dispatch, kind: dispatch, code: cel.policy.slot_type, line: 7, column: 1}
   - {file: slot-dispatch-dyn, kind: dispatch, code: cel.policy.slot_type, line: 7, column: 1}
   - {file: slot-fidelity, kind: fidelity, code: cel.policy.slot_type, line: 7, column: 1}
-  - {file: condition-type, kind: dispatch, code: cel.check.failed, line: 10, column: 2}
+  - {file: condition-type, kind: dispatch, code: cel.check.failed, line: 10, column: 1}

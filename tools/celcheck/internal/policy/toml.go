@@ -81,8 +81,9 @@ func validTOML(source []byte) error {
 	return &tomlRefusal{}
 }
 
-// yamlText is the YAML text of the tree: a string with a line break as a literal block, any other as a double-quoted
-// string, so no text of the list reads as another type.
+// yamlText is the YAML text of the tree: a string with a line break as a literal block, any other as the encoder
+// writes it, plain when that reads as the same string and quoted when it doesn't, so no text of the list reads as
+// another type, and an expression sits where the YAML lists the prototype wrote had it.
 func yamlText(root *yaml.Node) ([]byte, error) {
 	copied := cloneForYAML(root, false)
 	var out bytes.Buffer
@@ -100,11 +101,8 @@ func yamlText(root *yaml.Node) ([]byte, error) {
 // cloneForYAML copies the tree with the styles of the YAML text. A key stays plain.
 func cloneForYAML(node *yaml.Node, key bool) *yaml.Node {
 	copied := &yaml.Node{Kind: node.Kind, Tag: node.Tag, Value: node.Value}
-	if node.Kind == yaml.ScalarNode && node.Tag == "!!str" && !key {
-		copied.Style = yaml.DoubleQuotedStyle
-		if strings.Contains(node.Value, "\n") {
-			copied.Style = yaml.LiteralStyle
-		}
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!str" && !key && strings.Contains(node.Value, "\n") {
+		copied.Style = yaml.LiteralStyle
 	}
 	for i, child := range node.Content {
 		copied.Content = append(copied.Content, cloneForYAML(child, node.Kind == yaml.MappingNode && i%2 == 0))
@@ -303,4 +301,30 @@ func (b *builder) text(node *unstable.Node, line, column int) *yaml.Node {
 	}
 	b.shapes[scalar] = shape
 	return scalar
+}
+
+// choices is the place of the first key of each choice of the match block, in order. A list the walker accepts
+// has a match sequence of mappings, each with at least an output.
+func (l *tomlList) choices() []location {
+	var found []location
+	for _, rule := range mappingValues(l.doc.Content[0], "rule") {
+		for _, match := range mappingValues(rule, "match") {
+			for _, choice := range match.Content {
+				if len(choice.Content) > 0 {
+					found = append(found, location{choice.Content[0].Line, choice.Content[0].Column})
+				}
+			}
+		}
+	}
+	return found
+}
+
+func mappingValues(node *yaml.Node, name string) []*yaml.Node {
+	if node.Kind != yaml.MappingNode {
+		return nil
+	}
+	if value := lookup(node, name); value != nil {
+		return []*yaml.Node{value}
+	}
+	return nil
 }

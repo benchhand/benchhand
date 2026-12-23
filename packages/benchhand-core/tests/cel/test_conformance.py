@@ -247,7 +247,7 @@ def _provider_list(tool: Path, work: Path, case: dict[str, Any]) -> RuleListSour
     """A provider's list of an explanation case, compiled by the tool beside the list."""
     root = work / case["file"]
     root.mkdir(parents=True)
-    name = f"{case['file']}.celpolicy"
+    name = f"{case['file']}.cel.toml"
     shutil.copy(CASES / "explanations" / name, root / name)
     _compile(tool, case["kind"], root / name)
     return RuleListSource(Origin.provider, RuleListKind(case["kind"]), name, root)
@@ -435,9 +435,9 @@ def _stale_cases() -> list[dict[str, Any]]:
 def _provider_bundle(work: Path, name: str) -> RuleListSource:
     root = work / f"provider-{name}"
     root.mkdir(parents=True)
-    shutil.copy(STALE / "dispatch.celpolicy", root)
+    shutil.copy(STALE / "dispatch.cel.toml", root)
     shutil.copy(STALE / f"{name}.celbundle.json", root / "dispatch.celbundle.json")
-    return RuleListSource(Origin.provider, RuleListKind.dispatch, "dispatch.celpolicy", root)
+    return RuleListSource(Origin.provider, RuleListKind.dispatch, "dispatch.cel.toml", root)
 
 
 def _refused(source: RuleListSource) -> BundleRefused:
@@ -476,7 +476,7 @@ def _tool_compiler(
             {
                 "file": source.file,
                 "reason": reason.value,
-                "bundle": f".benchhand/rules/{source.bundle_file}",
+                "bundle": f"rules/{source.bundle_file}",
                 "sha256": hashlib.sha256(bundle.read_bytes()).hexdigest(),
             }
         )
@@ -486,11 +486,11 @@ def _tool_compiler(
 
 def _project_source(work: Path, file: str) -> RuleListSource:
     source = RuleListSource(
-        Origin.project, RuleListKind.dispatch, "dispatch.celpolicy", work / f"project-{file}"
+        Origin.project, RuleListKind.dispatch, "dispatch.cel.toml", work / f"project-{file}"
     )
     source.list_root.mkdir(parents=True)
     source.bundle_root.mkdir(parents=True)
-    shutil.copy(STALE / "dispatch.celpolicy", source.list_root)
+    shutil.copy(STALE / "dispatch.cel.toml", source.list_root)
     shutil.copy(STALE / f"{file}.celbundle.json", source.bundle_root / "dispatch.celbundle.json")
     return source
 

@@ -49,9 +49,9 @@ from benchhand_core.record.formats import MAX_TEXT_BYTES
 from .conftest import REPO_ROOT
 
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "cel"
-DISPATCH = FIXTURES / "stale" / "dispatch.celpolicy"
-TYPE_ERROR = FIXTURES / "policy-refusals" / "condition-type.celpolicy"
-CHECKS = FIXTURES / "explanations" / "checks-all-explained.celpolicy"
+DISPATCH = FIXTURES / "stale" / "dispatch.cel.toml"
+TYPE_ERROR = FIXTURES / "policy-refusals" / "condition-type.cel.toml"
+CHECKS = FIXTURES / "explanations" / "checks-all-explained.cel.toml"
 VARIABLE = celcompile.ENVIRONMENT_VARIABLE
 PROFILE_DIR = Path(str(PACKAGED_PROFILES))
 
@@ -176,21 +176,21 @@ def written(root: Path) -> set[str]:
 
 def test_provider_lists_compile_beside_them(tmp_path: Path, selected: Path) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
-    listing(provider, "checks_by_iteration.celpolicy", CHECKS)
+    listing(provider, "dispatch.cel.toml")
+    listing(provider, "checks_by_iteration.cel.toml", CHECKS)
 
     envelope = run(provider)
 
     assert (envelope.status, findings_of(envelope)) == (EnvelopeStatus.ok, [])
     assert bundles_of(envelope) == [
         {
-            "file": "checks_by_iteration.celpolicy",
+            "file": "checks_by_iteration.cel.toml",
             "reason": "requested",
             "bundle": "checks_by_iteration.celbundle.json",
             "sha256": sha256_of(provider / "checks_by_iteration.celbundle.json"),
         },
         {
-            "file": "dispatch.celpolicy",
+            "file": "dispatch.cel.toml",
             "reason": "requested",
             "bundle": "dispatch.celbundle.json",
             "sha256": sha256_of(provider / "dispatch.celbundle.json"),
@@ -201,7 +201,7 @@ def test_provider_lists_compile_beside_them(tmp_path: Path, selected: Path) -> N
 
 def test_a_list_in_a_folder_gets_its_bundle_in_that_folder(tmp_path: Path, selected: Path) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "sub/dispatch.celpolicy")
+    listing(provider, "sub/dispatch.cel.toml")
 
     envelope = run(provider)
 
@@ -213,17 +213,17 @@ def test_a_type_error_gives_its_place_and_the_other_list_still_compiles(
     tmp_path: Path, selected: Path
 ) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
-    listing(provider, "bad/dispatch.celpolicy", TYPE_ERROR)
+    listing(provider, "dispatch.cel.toml")
+    listing(provider, "bad/dispatch.cel.toml", TYPE_ERROR)
 
     envelope = run(provider)
 
     assert envelope.status == EnvelopeStatus.error
     assert findings_of(envelope) == [
-        ("cel.compile.failed", "provider:bad/dispatch.celpolicy", None, None),
-        ("cel.check.failed", "provider:bad/dispatch.celpolicy", 8, 7),
+        ("cel.compile.failed", "provider:bad/dispatch.cel.toml", None, None),
+        ("cel.check.failed", "provider:bad/dispatch.cel.toml", 8, 7),
     ]
-    assert [b["file"] for b in bundles_of(envelope)] == ["dispatch.celpolicy"]
+    assert [b["file"] for b in bundles_of(envelope)] == ["dispatch.cel.toml"]
     assert written(provider) == {"dispatch.celbundle.json"}
 
 
@@ -247,7 +247,7 @@ def test_a_root_that_is_no_directory_is_refused(tmp_path: Path, selected: Path) 
 
 
 def test_a_relative_root_needs_a_project(tmp_path: Path, selected: Path) -> None:
-    envelope = compile_root("design/rules", provider_context(tmp_path))[0]
+    envelope = compile_root("rules", provider_context(tmp_path))[0]
 
     assert [f.code for f in envelope.findings] == ["rules.compile.root_invalid"]
 
@@ -272,19 +272,19 @@ def refused_root(envelope: Envelope) -> tuple[EnvelopeStatus, list[str]]:
 
 def test_root_escapes_are_refused_before_the_walk(tmp_path: Path, selected: Path, walked: list[str]) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
+    listing(provider, "dispatch.cel.toml")
     elsewhere = tmp_path / "elsewhere"
-    listing(elsewhere, "dispatch.celpolicy")
+    listing(elsewhere, "dispatch.cel.toml")
     (provider / "out").symlink_to(elsewhere)
-    project = project_with(tmp_path / "project", "dispatch.celpolicy")
+    project = project_with(tmp_path / "project", "dispatch.cel.toml")
 
     dotted = compile_root(f"{provider}/../elsewhere", provider_context(provider))[0]
     absolute = compile_root(elsewhere, provider_context(provider))[0]
     linked = compile_root(provider / "out", provider_context(provider))[0]
     relative = compile_root("../elsewhere", project_context(project))[0]
-    linked_list = project / "design" / "rules" / "out"
+    linked_list = project / "rules" / "out"
     linked_list.symlink_to(elsewhere)
-    from_lists = compile_root("design/rules/out", project_context(project))[0]
+    from_lists = compile_root("rules/out", project_context(project))[0]
 
     for envelope in (dotted, absolute, linked, relative, from_lists):
         assert refused_root(envelope) == (EnvelopeStatus.error, ["rules.compile.root_invalid"])
@@ -296,7 +296,7 @@ def test_root_escapes_are_refused_before_the_walk(tmp_path: Path, selected: Path
 def test_a_project_folder_outside_design_rules_is_refused(
     tmp_path: Path, selected: Path, walked: list[str], root: str
 ) -> None:
-    project = project_with(tmp_path / "project", "dispatch.celpolicy", "sub/dispatch.celpolicy")
+    project = project_with(tmp_path / "project", "dispatch.cel.toml", "sub/dispatch.cel.toml")
     before = tree(project)
 
     envelope = compile_root(root, project_context(project, provider_root=project))[0]
@@ -308,14 +308,14 @@ def test_a_project_folder_outside_design_rules_is_refused(
 
 def test_a_list_named_for_no_kind_is_a_finding_and_no_entry(tmp_path: Path, selected: Path) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
-    listing(provider, "extras.celpolicy")
+    listing(provider, "dispatch.cel.toml")
+    listing(provider, "extras.cel.toml")
 
     envelope = run(provider)
 
     assert envelope.status == EnvelopeStatus.error
     assert [f.code for f in envelope.findings] == ["rules.compile.kind_unknown"]
-    assert [b["file"] for b in bundles_of(envelope)] == ["dispatch.celpolicy"]
+    assert [b["file"] for b in bundles_of(envelope)] == ["dispatch.cel.toml"]
 
 
 # --- a project's own lists: the compile a host load runs (FR-043, owner 009 Q6) --------------------------------
@@ -323,7 +323,7 @@ def test_a_list_named_for_no_kind_is_a_finding_and_no_entry(tmp_path: Path, sele
 
 def project_with(root: Path, *files: str) -> Path:
     for file in files:
-        listing(root / "design" / "rules", file)
+        listing(root / "rules", file)
     for name in ("design/product.yaml", "out/sealed/lamp.bin", ".benchhand/flow.json"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(f"untouched {name}".encode())
@@ -339,20 +339,20 @@ def tree(root: Path, *, under: str = "") -> dict[str, bytes]:
 
 
 def test_project_list_matches_host_compile(tmp_path: Path, selected: Path) -> None:
-    names = ("dispatch.celpolicy", "sub/dispatch.celpolicy")
+    names = ("dispatch.cel.toml", "sub/dispatch.cel.toml")
     ran = project_with(tmp_path / "ran", *names)
     loaded = project_with(tmp_path / "loaded", *names)
     before = tree(ran)
 
-    envelope, _report = compile_root("design/rules", project_context(ran))
+    envelope, _report = compile_root("rules", project_context(ran))
 
     assert (envelope.status, findings_of(envelope)) == (EnvelopeStatus.ok, [])
     assert bundles_of(envelope) == [
         {
             "file": file,
             "reason": "requested",
-            "bundle": f".benchhand/rules/{file.replace('.celpolicy', '.celbundle.json')}",
-            "sha256": sha256_of(ran / ".benchhand/rules" / file.replace(".celpolicy", ".celbundle.json")),
+            "bundle": f"rules/{file.replace('.cel.toml', '.celbundle.json')}",
+            "sha256": sha256_of(ran / "rules" / file.replace(".cel.toml", ".celbundle.json")),
         }
         for file in names
     ]
@@ -360,26 +360,26 @@ def test_project_list_matches_host_compile(tmp_path: Path, selected: Path) -> No
     for file in names:
         source = RuleListSource(Origin.project, RuleListKind.dispatch, file, loaded)
         load_bundle(host, source, compiler=celcompile.compile_rule_list)
-    assert tree(ran, under=".benchhand/rules") == tree(loaded, under=".benchhand/rules")
-    assert set(tree(ran, under=".benchhand/rules")) == {
-        ".benchhand/rules/dispatch.celbundle.json",
-        ".benchhand/rules/sub/dispatch.celbundle.json",
+    assert tree(ran, under="rules") == tree(loaded, under="rules")
+    assert set(tree(ran, under="rules")) == {
+        "rules/dispatch.celbundle.json",
+        "rules/sub/dispatch.celbundle.json",
     }
-    after = {name: data for name, data in tree(ran).items() if not name.startswith(".benchhand/rules/")}
+    after = {name: data for name, data in tree(ran).items() if not name.startswith("rules/")}
     assert after == before  # design/, the sealed output and the flow state, byte for byte
 
 
 def test_a_root_below_design_rules_compiles_its_lists_at_their_path_from_design_rules(
     tmp_path: Path, selected: Path
 ) -> None:
-    project = project_with(tmp_path / "project", "dispatch.celpolicy", "sub/dispatch.celpolicy")
+    project = project_with(tmp_path / "project", "dispatch.cel.toml", "sub/dispatch.cel.toml")
 
-    envelope, _report = compile_root(project / "design" / "rules" / "sub", project_context(project))
+    envelope, _report = compile_root(project / "rules" / "sub", project_context(project))
 
     assert [(b["file"], b["reason"]) for b in bundles_of(envelope)] == [
-        ("sub/dispatch.celpolicy", "requested")
+        ("sub/dispatch.cel.toml", "requested")
     ]
-    assert set(tree(project, under=".benchhand/rules")) == {".benchhand/rules/sub/dispatch.celbundle.json"}
+    assert set(tree(project, under="rules")) == {"rules/sub/dispatch.celbundle.json"}
 
 
 # --- the tool: found first, trusted, of record (FR-044, FR-045) -----------------------------------------------
@@ -387,7 +387,7 @@ def test_a_root_below_design_rules_compiles_its_lists_at_their_path_from_design_
 
 def test_a_missing_tool_is_the_only_finding_and_writes_no_bundle(tmp_path: Path) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
+    listing(provider, "dispatch.cel.toml")
 
     envelope = run(provider)
 
@@ -403,8 +403,8 @@ def test_a_tool_that_is_not_of_record_is_the_only_finding_and_writes_no_bundle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
-    listing(provider, "checks_by_iteration.celpolicy", CHECKS)
+    listing(provider, "dispatch.cel.toml")
+    listing(provider, "checks_by_iteration.cel.toml", CHECKS)
     other = {"engine": "benchhand-celcheck", "version": "0.0.1", "cel_go": "v0.0.1"}
     monkeypatch.setenv(VARIABLE, str(fake_tool(tmp_path / "tool", checker=other)))
 
@@ -421,7 +421,7 @@ def test_repository_build_needs_selection(
     tmp_path: Path, celcheck: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
+    listing(provider, "dispatch.cel.toml")
     monkeypatch.chdir(tmp_path)  # a build in the working folder and on PATH is never taken
     shutil.copy(celcheck, tmp_path / "benchhand-celcheck")
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin")
@@ -434,7 +434,7 @@ def test_repository_build_needs_selection(
 
 def test_untrusted_binary_refused(tmp_path: Path, celcheck: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
+    listing(provider, "dispatch.cel.toml")
     log = tmp_path / "ran"
     inside = fake_tool(provider / "bin", f"open({str(log)!r}, 'w').write('ran')")
     monkeypatch.setenv(VARIABLE, str(inside))  # a build inside the provider's own tree
@@ -467,7 +467,7 @@ def test_a_selected_build_inside_the_loaded_project_is_refused_for_a_provider_ro
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
+    listing(provider, "dispatch.cel.toml")
     project = project_with(tmp_path / "project")
     log = tmp_path / "ran"
     monkeypatch.setenv(VARIABLE, str(fake_tool(project / "bin", f"open({str(log)!r}, 'w').write('ran')")))
@@ -484,10 +484,10 @@ def test_a_selected_build_inside_the_loaded_project_is_refused_for_a_provider_ro
 
 def test_link_leaving_root_refused(tmp_path: Path, selected: Path) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
-    elsewhere = listing(tmp_path / "elsewhere", "dispatch.celpolicy", CHECKS)
-    (provider / "checks_by_iteration.celpolicy").symlink_to(elsewhere)
-    (provider / "rigor.celpolicy").symlink_to(tmp_path / "elsewhere" / "absent.celpolicy")
+    listing(provider, "dispatch.cel.toml")
+    elsewhere = listing(tmp_path / "elsewhere", "dispatch.cel.toml", CHECKS)
+    (provider / "checks_by_iteration.cel.toml").symlink_to(elsewhere)
+    (provider / "rigor.cel.toml").symlink_to(tmp_path / "elsewhere" / "absent.cel.toml")
 
     envelope = run(provider)
 
@@ -496,14 +496,14 @@ def test_link_leaving_root_refused(tmp_path: Path, selected: Path) -> None:
         ("cel.path.outside_root", None, None, None),
         ("cel.path.outside_root", None, None, None),
     ]
-    assert [b["file"] for b in bundles_of(envelope)] == ["dispatch.celpolicy"]
+    assert [b["file"] for b in bundles_of(envelope)] == ["dispatch.cel.toml"]
     assert written(tmp_path / "elsewhere") == set()
     assert written(provider) == {"dispatch.celbundle.json"}
 
 
 def test_bundle_write_stays_in_the_root(tmp_path: Path, selected: Path) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
+    listing(provider, "dispatch.cel.toml")
     victim = tmp_path / "victim"
     victim.write_text("not a bundle")
     (provider / "dispatch.celbundle.json").symlink_to(victim)
@@ -513,20 +513,20 @@ def test_bundle_write_stays_in_the_root(tmp_path: Path, selected: Path) -> None:
     assert victim.read_text() == "not a bundle"
     assert envelope.status == EnvelopeStatus.error
     assert findings_of(envelope) == [
-        ("cel.compile.failed", "provider:dispatch.celpolicy", None, None),
-        ("cel.path.outside_root", "provider:dispatch.celpolicy", None, None),
+        ("cel.compile.failed", "provider:dispatch.cel.toml", None, None),
+        ("cel.path.outside_root", "provider:dispatch.cel.toml", None, None),
     ]
     assert bundles_of(envelope) == []
 
 
 def test_a_project_bundle_folder_that_leaves_the_project_is_refused(tmp_path: Path, selected: Path) -> None:
-    project = project_with(tmp_path / "project", "dispatch.celpolicy")
+    project = project_with(tmp_path / "project", "dispatch.cel.toml")
     outside = tmp_path / "outside"
     outside.mkdir()
     (project / ".benchhand").mkdir(exist_ok=True)
     (project / ".benchhand" / "rules").symlink_to(outside)
 
-    envelope, _report = compile_root("design/rules", project_context(project))
+    envelope, _report = compile_root("rules", project_context(project))
 
     assert (envelope.status, [f.code for f in envelope.findings]) == (
         EnvelopeStatus.error,
@@ -537,16 +537,16 @@ def test_a_project_bundle_folder_that_leaves_the_project_is_refused(tmp_path: Pa
 
 def test_directory_link_not_followed(tmp_path: Path, selected: Path) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
+    listing(provider, "dispatch.cel.toml")
     elsewhere = tmp_path / "elsewhere"
-    listing(elsewhere, "dispatch.celpolicy")
+    listing(elsewhere, "dispatch.cel.toml")
     (provider / "out").symlink_to(elsewhere)
     (provider / "again").symlink_to(provider)  # a link that stays inside is reached by its target, once
 
     envelope = run(provider)
 
     assert [(f.code, f.severity.value) for f in envelope.findings] == [("cel.path.outside_root", "error")]
-    assert [b["file"] for b in bundles_of(envelope)] == ["dispatch.celpolicy"]
+    assert [b["file"] for b in bundles_of(envelope)] == ["dispatch.cel.toml"]
     assert written(elsewhere) == set()
 
 
@@ -555,21 +555,21 @@ def test_directory_link_not_followed(tmp_path: Path, selected: Path) -> None:
 
 def test_list_source_limit(tmp_path: Path, selected: Path) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
-    big = listing(provider, "big/dispatch.celpolicy")
+    listing(provider, "dispatch.cel.toml")
+    big = listing(provider, "big/dispatch.cel.toml")
     big.write_bytes(big.read_bytes() + b"#" * MAX_TEXT_BYTES)
 
     envelope = run(provider)
 
     assert envelope.status == EnvelopeStatus.error
-    assert findings_of(envelope) == [("cel.limit.exceeded", "provider:big/dispatch.celpolicy", None, None)]
-    assert [b["file"] for b in bundles_of(envelope)] == ["dispatch.celpolicy"]
+    assert findings_of(envelope) == [("cel.limit.exceeded", "provider:big/dispatch.cel.toml", None, None)]
+    assert [b["file"] for b in bundles_of(envelope)] == ["dispatch.cel.toml"]
     assert written(provider) == {"dispatch.celbundle.json"}
 
 
 def test_compile_timeout_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
+    listing(provider, "dispatch.cel.toml")
     monkeypatch.setenv(VARIABLE, str(fake_tool(tmp_path / "tool", "time.sleep(60)")))
     monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 0.5)
 
@@ -577,7 +577,7 @@ def test_compile_timeout_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
     assert (envelope.status, findings_of(envelope)) == (
         EnvelopeStatus.error,
-        [("cel.compile.timeout", "provider:dispatch.celpolicy", None, None)],
+        [("cel.compile.timeout", "provider:dispatch.cel.toml", None, None)],
     )
     assert bundles_of(envelope) == []
     assert written(provider) == set()
@@ -585,7 +585,7 @@ def test_compile_timeout_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 def test_compile_diagnostic_has_no_raw_stderr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
+    listing(provider, "dispatch.cel.toml")
     refusal = {"code": "cel.check.failed", "line": 8, "column": 7, "message": "seeded-secret-in-stdout"}
     body = f"sys.stderr.write('seeded-secret-in-stderr')\nprint({json.dumps(refusal)!r})\nsys.exit(1)"
     monkeypatch.setenv(VARIABLE, str(fake_tool(tmp_path / "tool", body)))
@@ -593,8 +593,8 @@ def test_compile_diagnostic_has_no_raw_stderr(tmp_path: Path, monkeypatch: pytes
     envelope = run(provider)
 
     assert findings_of(envelope) == [
-        ("cel.compile.failed", "provider:dispatch.celpolicy", None, None),
-        ("cel.check.failed", "provider:dispatch.celpolicy", 8, 7),
+        ("cel.compile.failed", "provider:dispatch.cel.toml", None, None),
+        ("cel.check.failed", "provider:dispatch.cel.toml", 8, 7),
     ]
     assert "seeded-secret" not in envelope.model_dump_json()
 
@@ -619,8 +619,8 @@ def test_the_stamp_lists_each_profile_file_and_each_list_under_its_root(
     tmp_path: Path, selected: Path
 ) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
-    listing(provider, "sub/dispatch.celpolicy")
+    listing(provider, "dispatch.cel.toml")
+    listing(provider, "sub/dispatch.cel.toml")
     context = provider_context(provider, package_root=PROFILE_DIR.parent)
 
     envelope, report = compile_root(provider, context)
@@ -629,14 +629,14 @@ def test_the_stamp_lists_each_profile_file_and_each_list_under_its_root(
     assert stamped(report) == [
         *PROFILE_FILES,
         # the stamp names a provider's file from its package folder's name on (spec 011, FR-065)
-        ("provider", "provider/dispatch.celpolicy"),
-        ("provider", "provider/sub/dispatch.celpolicy"),
+        ("provider", "provider/dispatch.cel.toml"),
+        ("provider", "provider/sub/dispatch.cel.toml"),
     ]
     assert report.refusals == []
 
 
 def test_the_stamp_names_a_project_list_by_its_project_path(tmp_path: Path, selected: Path) -> None:
-    project = project_with(tmp_path / "project", "dispatch.celpolicy")
+    project = project_with(tmp_path / "project", "dispatch.cel.toml")
     context = CallContext(
         project_root=project,
         session_id="s",
@@ -646,23 +646,23 @@ def test_the_stamp_names_a_project_list_by_its_project_path(tmp_path: Path, sele
         package_roots=(PROFILE_DIR.parent,),
     )
 
-    _envelope, report = compile_root("design/rules", context)
+    _envelope, report = compile_root("rules", context)
 
-    assert stamped(report) == [*PROFILE_FILES, (None, "design/rules/dispatch.celpolicy")]
+    assert stamped(report) == [*PROFILE_FILES, (None, "rules/dispatch.cel.toml")]
 
 
 def test_a_manifest_outside_every_root_refuses_its_lists(tmp_path: Path, selected: Path) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
-    listing(provider, "sub/dispatch.celpolicy")
+    listing(provider, "dispatch.cel.toml")
+    listing(provider, "sub/dispatch.cel.toml")
 
     envelope, report = compile_root(provider, provider_context(provider, package_root=None))
 
     assert (envelope.status, findings_of(envelope)) == (
         EnvelopeStatus.error,
         [
-            ("rules.compile.manifest_unreported", "provider:dispatch.celpolicy", None, None),
-            ("rules.compile.manifest_unreported", "provider:sub/dispatch.celpolicy", None, None),
+            ("rules.compile.manifest_unreported", "provider:dispatch.cel.toml", None, None),
+            ("rules.compile.manifest_unreported", "provider:sub/dispatch.cel.toml", None, None),
         ],
     )
     assert bundles_of(envelope) == []
@@ -683,16 +683,16 @@ def test_the_tool_runs_through_the_chain_and_stamps_every_profile_file_it_read(
     tmp_path: Path, selected: Path, chain: Any
 ) -> None:
     provider = tmp_path / "provider"
-    listing(provider, "dispatch.celpolicy")
+    listing(provider, "dispatch.cel.toml")
     arguments = json.dumps({"root": str(provider)}).encode()
 
     result = chain.call("rules.compile", arguments, provider_context(provider, package_root=PACKAGE))
 
     assert (result.status, findings_of(result)) == (EnvelopeStatus.ok, [])
-    assert [b["file"] for b in bundles_of(result)] == ["dispatch.celpolicy"]
+    assert [b["file"] for b in bundles_of(result)] == ["dispatch.cel.toml"]
     assert result.provenance is not None
     inputs = result.provenance.model_dump(mode="json", exclude_none=True)["inputs"]
-    expected = [*PROFILE_FILES, ("provider", "provider/dispatch.celpolicy")]
+    expected = [*PROFILE_FILES, ("provider", "provider/dispatch.cel.toml")]
     assert sorted((i["root"], i["path"]) for i in inputs) == sorted(expected)
     for item in inputs:
         if item["root"] == "package":
