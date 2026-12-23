@@ -327,6 +327,7 @@ class _Save:
         crossed("checkout.checked")
         named = self._name(versions, derived, source)
         tree, commit, tag_object = self._objects(pin, captured, derived, named)
+        crossed("step5.written")
         record = PendingSaveRecord(
             format="benchhand.pending-save/1",
             op_id=self.request.op_id,
@@ -561,8 +562,8 @@ class _Save:
     def _after_commit(
         self, pending: pygit2.Oid, record: PendingSaveRecord, named: _Named
     ) -> Saved | SaveStopped:
-        crossed("published")
         try:
+            crossed("published")
             record = record.model_copy(update={"disposition": decided(record)})
             pending = update_pending(self.site, pending, record)
             crossed("step8.recorded")

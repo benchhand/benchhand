@@ -16,6 +16,7 @@ CODES: Mapping[str, str] = {
     "save.git_busy": "git holds HEAD.lock or index.lock in this worktree, so the save wrote nothing; retry once the git command ends",
     "save.lock_left": "the save couldn't remove its own git lock, so the next open or mutator removes it",
     "save.path_not_portable": "a captured path has a name that Windows or a case-insensitive volume can't hold, so no version was made",
+    "save.result_expired": "a tag carries this op_id and its stored reply is gone, so a retry gives only the version",
     "save.settled": "an open or a mutator finished or cleared a named save that a crash interrupted",
     "save.version_taken": "another tag holds the version's name, so no version was made",
     "save.write_failed": "an object or ref of the save couldn't be written, so no version was published",
