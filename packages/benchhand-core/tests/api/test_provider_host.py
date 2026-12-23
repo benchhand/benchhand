@@ -30,6 +30,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import benchhand_contracts
 import benchhand_core.providers as providers
 import benchhand_core.providers.connection as connection_module
 import benchhand_core.providers.deadlines as deadlines_module
@@ -4067,100 +4068,6 @@ TOLERATED = {  # an unknown property is allowed (additive change): the example i
     ("SuccessResponse", 1),
     ("ErrorResponse", 1),
 }
-REFUSED_NOT_SENT = {  # the definitions the host never receives, with how many invalid examples each has
-    "InitializeParams": 3,
-    "CancelParams": 3,
-    "HookParamsBase": 3,
-    "CliRunParams": 3,
-    "CliRunInput": 3,
-    "KernelBuildPart": 3,
-    "KernelBuildPartResult": 6,
-    "KernelFileRef": 3,
-    "KernelIdentity": 3,
-    "KernelBuildInput": 6,
-    "KernelBuildPartsInput": 3,
-    "KernelPartRequest": 3,
-    "KernelBuildAssembleInput": 3,
-    "PartGeometry": 3,
-    "ExportTree": 3,
-    "ExportTreeNode": 3,
-    "ExportTreeLeaf": 3,
-    "KernelInterferenceOccurrence": 3,
-    "KernelBuildOutput": 3,
-    "KernelBuildPartsOutput": 3,
-    "KernelPartResult": 9,
-    "KernelPartDiagnostics": 6,
-    "KernelBuildAssembleOutput": 3,
-    "KernelExportInput": 3,
-    "KernelExportOutput": 3,
-    "KernelInspectInput": 6,
-    "KernelPartRef": 3,
-    "KernelFaceRef": 3,
-    "KernelPointRef": 3,
-    "KernelMeasureInput": 3,
-    "KernelSectionInput": 3,
-    "KernelMassPropsInput": 3,
-    "KernelInterferenceInput": 3,
-    "KernelInspectPartsInput": 3,
-    "KernelWallThicknessInput": 3,
-    "KernelJointSweepInput": 3,
-    "KernelSweepJoint": 3,
-    "KernelSweepFit": 3,
-    "KernelStepQueryInput": 6,
-    "KernelStepFaces": 3,
-    "KernelStepBounds": 3,
-    "KernelStepDistance": 3,
-    "KernelStepFace": 3,
-    "KernelDiffInput": 3,
-    "KernelDiffPair": 3,
-    "KernelMeasureOutput": 3,
-    "KernelSectionOutput": 3,
-    "KernelMassPropsOutput": 3,
-    "KernelInterferenceOutput": 3,
-    "KernelInspectPartsOutput": 3,
-    "KernelWallThicknessPart": 6,
-    "KernelWallThicknessOutput": 3,
-    "KernelJointSweepOutput": 3,
-    "KernelSweepRun": 3,
-    "KernelSweepPass": 3,
-    "KernelSweepFail": 3,
-    "KernelSweepBoundary": 3,
-    "KernelSweepUnknown": 3,
-    "KernelSweepFixed": 3,
-    "KernelStepQueryOutput": 6,
-    "KernelStepFacesValue": 3,
-    "KernelStepBoundsValue": 3,
-    "KernelStepDistanceValue": 3,
-    "KernelDiffOutput": 3,
-    "KernelQueryInvalidOutput": 6,
-    "CadAppUnfoldInput": 3,
-    "CadAppUnfoldFlatSize": 3,
-    "CadAppUnfoldBend": 3,
-    "CadAppUnfoldWarning": 3,
-    "CadAppUnfoldOutput": 3,
-    "CadAppRotation": 3,
-    "CadAppDocumentVersion": 3,
-    "CadAppDocumentMaterial": 3,
-    "CadAppDocumentPart": 3,
-    "CadAppDocumentSubassembly": 3,
-    "CadAppDocumentOccurrence": 3,
-    "CadAppDocumentJoint": 3,
-    "CadAppDocumentExportInput": 3,
-    "CadAppDocumentProperties": 3,
-    "CadAppDocumentObject": 3,
-    "CadAppDocumentExportOutput": 3,
-    "SolverMeshInput": 3,
-    "SolverGroupRequest": 3,
-    "SolverMeshOutput": 3,
-    "SolverGroupCount": 3,
-    "SolverGroupMap": 3,
-    "SolverGroup": 3,
-    "SolverDensityInput": 3,
-    "SolverElasticMaterial": 3,
-    "SolverDensityCase": 3,
-    "SolverDensityLoad": 3,
-    "SolverDensityOutput": 6,
-}
 
 
 def schema_invalid_examples() -> list[tuple[str, int, str]]:
@@ -4168,11 +4075,37 @@ def schema_invalid_examples() -> list[tuple[str, int, str]]:
     return [(each.definition, each.index, each.mutation) for each in messages.invalid_examples()]
 
 
+PROTOCOL_SCHEMA_FILE = (
+    Path(benchhand_contracts.__file__).parent / "schemas" / "provider" / "protocol.schema.json"
+)
+
+
+def test_fake_provider_derives_what_it_never_sends_from_the_schema() -> None:
+    # bhn-3y56y: a definition no message the fake sends refers to is not sent, with no row of its own: here a new
+    # kernel input inside a hook's open `input`, and its part. One that InitializeResult refers to is sent.
+    schema = json.loads(PROTOCOL_SCHEMA_FILE.read_text(encoding="utf-8"))
+    schema["$defs"]["KernelWidgetInput"] = {
+        "type": "object",
+        "properties": {"part": {"$ref": "#/$defs/KernelWidgetPart"}},
+    }
+    schema["$defs"]["KernelWidgetPart"] = {"type": "string"}
+    schema["$defs"]["WidgetLimit"] = {"type": "integer"}
+    schema["$defs"]["InitializeResult"]["properties"]["widget"] = {"$ref": "#/$defs/WidgetLimit"}
+    given = {"KernelWidgetInput", "KernelWidgetPart", "WidgetLimit", "HookDecl", "InitializeParams"}
+    assert fake_provider.not_sent(schema, given) == {
+        "KernelWidgetInput",
+        "KernelWidgetPart",
+        "InitializeParams",
+    }
+    assert {"KernelInspectInput", "KernelSweepJoint", "SolverDensityOutput"} <= fake_provider.NOT_SENT
+    assert not {"HookDecl", "Limits", "Coverage", "ErrorObject"} & fake_provider.NOT_SENT
+
+
 def test_fake_provider_every_invalid_example_of_the_schema_is_sent_tolerated_or_not_sent_by_name() -> None:
-    # a new example, or a removed one, in any definition fails here until the three tables name it
+    # a new example, or a removed one, of a definition the fake sends fails here until the two tables name it; one
+    # that no message the fake sends refers to is not sent, which the schema decides (fake_provider.NOT_SENT)
     found = {(name, index) for name, index, _ in schema_invalid_examples()}
-    not_sent = {(name, index) for name, count in REFUSED_NOT_SENT.items() for index in range(count)}
-    assert set(fake_provider.NOT_SENT) == set(REFUSED_NOT_SENT)
+    not_sent = {(name, index) for name, index in found if name in fake_provider.NOT_SENT}
     assert not (set(REFUSED) & TOLERATED | set(REFUSED) & not_sent | TOLERATED & not_sent)
     assert found == set(REFUSED) | TOLERATED | not_sent
     # what the fake sends is exactly the refused ones; what is tolerated carries an unknown property
