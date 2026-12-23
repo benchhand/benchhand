@@ -4344,6 +4344,90 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelReadbackFailure",
+      "valid": [
+        {
+          "field": "3mf.unit",
+          "message": "the 3MF's unit is Inch, not the millimetre"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/field",
+          "instance": {
+            "message": "the 3MF's unit is Inch, not the millimetre"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "field": "3mf.unit",
+            "message": "the 3MF's unit is Inch, not the millimetre",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/field",
+          "instance": {
+            "field": 12345,
+            "message": "the 3MF's unit is Inch, not the millimetre"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelPrintReadback",
+      "valid": [
+        {
+          "pn": "LMP-0003",
+          "status": "unknown",
+          "failures": [],
+          "reason": "readback.oracle_missing"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "status": "unknown",
+            "failures": [],
+            "reason": "readback.oracle_missing"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0003",
+            "status": "unknown",
+            "failures": [],
+            "reason": "readback.oracle_missing",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "status": "unknown",
+            "failures": [],
+            "reason": "readback.oracle_missing"
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelExportOutput",
       "valid": [
         {

@@ -236,3 +236,18 @@ model KernelExportOutput {
     ],
   }
 );
+
+@@example(
+  KernelReadbackFailure,
+  #{ field: "3mf.unit", message: "the 3MF's unit is Inch, not the millimetre" }
+);
+
+@@example(
+  KernelPrintReadback,
+  #{
+    pn: "LMP-0003",
+    status: "unknown",
+    failures: #[],
+    reason: "readback.oracle_missing",
+  }
+);

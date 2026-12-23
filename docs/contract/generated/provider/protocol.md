@@ -1814,6 +1814,15 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "field": "3mf.unit",
+  "message": "the 3MF's unit is Inch, not the millimetre"
+}
+```
+
 ### `KernelPrintReadback`
 
 One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL. `pass` with no failure, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64)
@@ -1828,6 +1837,17 @@ Type: object
 | `reason` | [`KernelCode`](#kernelcode) | no |  |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "pn": "LMP-0003",
+  "status": "unknown",
+  "failures": [],
+  "reason": "readback.oracle_missing"
+}
+```
 
 ### `KernelExportOutput`
 
