@@ -6,11 +6,9 @@ Provisional: the inspect tools' arguments and payloads (spec 016, FR-034 to FR-0
 
 ## Diagrams
 
-19 types in 2 diagrams.
-
 ### 1. `inspect`
 
-![Diagram 1 of model/inspect, inspect: the table below lists its relationships](inspect/01-inspect.svg)
+![Diagram 1 of model/inspect, inspect: the table below lists its relationships](inspect/inspect.svg)
 
 Relationships in diagram 1:
 
@@ -31,7 +29,7 @@ Relationships in diagram 1:
 
 ### 2. `SectionInput`
 
-![Diagram 2 of model/inspect, SectionInput: the table below lists its relationships](inspect/02-sectioninput.svg)
+![Diagram 2 of model/inspect, SectionInput: the table below lists its relationships](inspect/sectioninput.svg)
 
 Relationships in diagram 2:
 

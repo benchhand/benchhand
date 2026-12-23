@@ -6,11 +6,9 @@ Provisional: the runtime shapes every benchhand contract shares. tool/provenance
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `RuntimeReport`
 
-![Diagram 1 of common/runtime, RuntimeReport: the table below lists its relationships](runtime/01-runtimereport.svg)
+![Diagram 1 of common/runtime, RuntimeReport: the table below lists its relationships](runtime/runtimereport.svg)
 
 Relationships in diagram 1:
 

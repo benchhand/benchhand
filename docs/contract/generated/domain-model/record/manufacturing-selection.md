@@ -6,11 +6,9 @@ Whole candidate routes compared together: architecture, per-part material profil
 
 ## Diagrams
 
-11 types in 1 diagrams.
-
 ### 1. `manufacturing-selection`
 
-![Diagram 1 of record/manufacturing-selection, manufacturing-selection: the table below lists its relationships](manufacturing-selection/01-manufacturing-selection.svg)
+![Diagram 1 of record/manufacturing-selection, manufacturing-selection: the table below lists its relationships](manufacturing-selection/manufacturing-selection.svg)
 
 Relationships in diagram 1:
 

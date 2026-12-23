@@ -6,11 +6,9 @@ The YAML front matter between the two --- lines at the top of a decision record;
 
 ## Diagrams
 
-12 types in 1 diagrams.
-
 ### 1. `decision`
 
-![Diagram 1 of record/decision, decision: the table below lists its relationships](decision/01-decision.svg)
+![Diagram 1 of record/decision, decision: the table below lists its relationships](decision/decision.svg)
 
 Relationships in diagram 1:
 

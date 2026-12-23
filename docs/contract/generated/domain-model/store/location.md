@@ -6,11 +6,9 @@ Provisional: where this worktree's project lives, the blob that \<W>/location na
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `location`
 
-![Diagram 1 of store/location, location: the table below lists its relationships](location/01-location.svg)
+![Diagram 1 of store/location, location: the table below lists its relationships](location/location.svg)
 
 Diagram 1 has no relationships.
 

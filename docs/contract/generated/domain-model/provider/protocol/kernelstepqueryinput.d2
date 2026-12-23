@@ -1,0 +1,120 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelStepQueryInput": {
+  class: aggregate
+  label: "KernelStepQueryInput"
+  "provider_protocol__KernelStepSelect": {
+    class: union
+    label: "KernelStepSelect  «abstract»"
+    shape: sql_table
+    "kind": "discriminator" { constraint: "req" }
+  }
+  "provider_protocol__KernelStepFaces": {
+    class: owned
+    label: "KernelStepFaces  «type»"
+    shape: sql_table
+    "kind": "const faces" { constraint: "req" }
+  }
+  "provider_protocol__KernelStepBounds": {
+    class: owned
+    label: "KernelStepBounds  «type»"
+    shape: sql_table
+    "kind": "const bounds" { constraint: "req" }
+  }
+  "provider_protocol__KernelStepDistance": {
+    class: owned
+    label: "KernelStepDistance  «type»"
+    shape: sql_table
+    "kind": "const distance" { constraint: "req" }
+    "from": "KernelStepEndpoint" { constraint: "req" }
+    "to": "KernelStepEndpoint" { constraint: "req" }
+  }
+  "provider_protocol__KernelStepEndpoint": {
+    class: union
+    label: "KernelStepEndpoint  «union»"
+    shape: sql_table
+  }
+  "provider_protocol__KernelStepFace": {
+    class: owned
+    label: "KernelStepFace  «type»"
+    shape: sql_table
+    "face": "integer" { constraint: "req" }
+  }
+  "provider_protocol__KernelStepQueryInput": {
+    class: owned
+    label: "KernelStepQueryInput  «type»"
+    shape: sql_table
+    "operation": "const step_query" { constraint: "req" }
+    "step": "KernelFileRef" { constraint: "req" }
+    "select": "KernelStepSelect" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__KernelMeasureInput": {
+  class: aggregate
+  label: "KernelMeasureInput"
+  "provider_protocol__KernelMeasureRef": {
+    class: union
+    label: "KernelMeasureRef  «union»"
+    shape: sql_table
+  }
+  "provider_protocol__KernelPartRef": {
+    class: owned
+    label: "KernelPartRef  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+  }
+  "provider_protocol__KernelFaceRef": {
+    class: owned
+    label: "KernelFaceRef  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "face": "integer" { constraint: "req" }
+  }
+  "provider_protocol__KernelPointRef": {
+    class: owned
+    label: "KernelPointRef  «type»"
+    shape: sql_table
+    "point": "number[3]" { constraint: "req" }
+  }
+  "provider_protocol__KernelMeasureInput": {
+    class: owned
+    label: "KernelMeasureInput  «type»"
+    shape: sql_table
+    "operation": "const measure" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "from": "KernelMeasureRef" { constraint: "req" }
+    "to": "KernelMeasureRef" { constraint: "req" }
+  }
+}
+"stub__provider_protocol__KernelFileRef": {
+  class: stub
+  label: "KernelFileRef"
+  link: "./kernelbuildoutput.svg"
+}
+"stub__provider_protocol__KernelInspectInput": {
+  class: stub
+  label: "KernelInspectInput"
+  link: "./kernelinspectinput.svg"
+}
+"stub__provider_protocol__PartGeometry": {
+  class: stub
+  label: "PartGeometry"
+  link: "./kernelinspectinput.svg"
+}
+
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelPartRef" -> "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureRef": { class: inheritance }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelFaceRef" -> "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureRef": { class: inheritance }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelPointRef" -> "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureRef": { class: inheritance }
+"aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepFaces" -> "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepSelect": { class: inheritance }
+"aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepBounds" -> "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepSelect": { class: inheritance }
+"aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepFace" -> "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepEndpoint": { class: inheritance }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelPointRef" -> "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepEndpoint": { class: inheritance }
+"aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepDistance" -> "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepSelect": { class: inheritance }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
+"aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepQueryInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
+"aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepDistance" -> "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepEndpoint": "from, to [1]" { class: composition }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureInput" -> "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureRef": "from, to [1]" { class: composition }
+"aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepQueryInput"."step" -> "stub__provider_protocol__KernelFileRef": "step [1]" { class: composition }
+"aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepQueryInput"."select" -> "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepSelect": "select [1]" { class: composition }

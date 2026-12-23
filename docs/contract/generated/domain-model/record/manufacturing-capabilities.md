@@ -6,11 +6,9 @@ What the user's actual machines, operators and suppliers can do, kept apart from
 
 ## Diagrams
 
-31 types in 3 diagrams.
-
 ### 1. `manufacturing-capabilities`
 
-![Diagram 1 of record/manufacturing-capabilities, manufacturing-capabilities: the table below lists its relationships](manufacturing-capabilities/01-manufacturing-capabilities.svg)
+![Diagram 1 of record/manufacturing-capabilities, manufacturing-capabilities: the table below lists its relationships](manufacturing-capabilities/manufacturing-capabilities.svg)
 
 Relationships in diagram 1:
 
@@ -60,7 +58,7 @@ Relationships in diagram 1:
 
 ### 2. `qty_nozzle_diameter`
 
-![Diagram 2 of record/manufacturing-capabilities, qty_nozzle_diameter: the table below lists its relationships](manufacturing-capabilities/02-qty-nozzle-diameter.svg)
+![Diagram 2 of record/manufacturing-capabilities, qty_nozzle_diameter: the table below lists its relationships](manufacturing-capabilities/qty-nozzle-diameter.svg)
 
 Relationships in diagram 2:
 
@@ -71,7 +69,7 @@ Relationships in diagram 2:
 
 ### 3. `qty_bridge_span`
 
-![Diagram 3 of record/manufacturing-capabilities, qty_bridge_span: the table below lists its relationships](manufacturing-capabilities/03-qty-bridge-span.svg)
+![Diagram 3 of record/manufacturing-capabilities, qty_bridge_span: the table below lists its relationships](manufacturing-capabilities/qty-bridge-span.svg)
 
 Diagram 3 has no relationships.
 

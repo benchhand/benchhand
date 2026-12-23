@@ -6,11 +6,9 @@ The one quantity type of every benchhand contract: a value or a closed interval,
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `quantity`
 
-![Diagram 1 of common/quantity, quantity: the table below lists its relationships](quantity/01-quantity.svg)
+![Diagram 1 of common/quantity, quantity: the table below lists its relationships](quantity/quantity.svg)
 
 Relationships in diagram 1:
 

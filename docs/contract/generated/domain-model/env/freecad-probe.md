@@ -6,11 +6,9 @@ Provisional: the FreeCAD probe's report (spec 015, FR-036 to FR-039, FR-057; ADR
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `freecad-probe`
 
-![Diagram 1 of env/freecad-probe, freecad-probe: the table below lists its relationships](freecad-probe/01-freecad-probe.svg)
+![Diagram 1 of env/freecad-probe, freecad-probe: the table below lists its relationships](freecad-probe/freecad-probe.svg)
 
 Relationships in diagram 1:
 

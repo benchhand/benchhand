@@ -6,11 +6,9 @@ Provisional: a decision's front matter. The object is closed (design-v8.3 §2)
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `decision`
 
-![Diagram 1 of project/decision, decision: the table below lists its relationships](decision/01-decision.svg)
+![Diagram 1 of project/decision, decision: the table below lists its relationships](decision/decision.svg)
 
 Relationships in diagram 1:
 

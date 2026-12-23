@@ -1,0 +1,131 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelMassPropsOutput": {
+  class: aggregate
+  label: "KernelMassPropsOutput"
+  "provider_protocol__KernelMassPropsOutput": {
+    class: owned
+    label: "KernelMassPropsOutput  «type»"
+    shape: sql_table
+    "operation": "const mass_props" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelMassPropsOutput__values": {
+    class: owned
+    label: "KernelMassPropsOutput.values  «type»"
+    shape: sql_table
+    "parts": "object[0..5000]" { constraint: "req" }
+  }
+  "provider_protocol__KernelMassPropsOutput__values__parts": {
+    class: owned
+    label: "KernelMassPropsOutput.values.parts  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "volume_mm3": "number" { constraint: "req" }
+    "mass_g": "number"
+    "centre_mm": "number[3]" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__KernelPartDiagnostics": {
+  class: aggregate
+  label: "KernelPartDiagnostics"
+  "provider_protocol__KernelPartDiagnostics": {
+    class: owned
+    label: "KernelPartDiagnostics  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "status": "KernelPartStatus = pass|fail" { constraint: "req" }
+    "seconds": "number"
+    "error": "object"
+    "warnings": "KernelText[0..64]" { constraint: "req" }
+  }
+  "provider_protocol__KernelPartDiagnostics__error": {
+    class: owned
+    label: "KernelPartDiagnostics.error  «type»"
+    shape: sql_table
+    "code": "KernelCode" { constraint: "req" }
+    "message": "KernelText" { constraint: "req" }
+    "file": "string"
+    "line": "integer"
+  }
+}
+"aggregate__provider_protocol__CliRunParams": {
+  class: aggregate
+  label: "CliRunParams"
+  "provider_protocol__CliRunInput": {
+    class: owned
+    label: "CliRunInput  «type»"
+    shape: sql_table
+    "command": "CliCommandName" { constraint: "req" }
+    "args": "string[]" { constraint: "req" }
+  }
+  "provider_protocol__CliRunParams": {
+    class: owned
+    label: "CliRunParams  «type»"
+    shape: sql_table
+    "projectRoot": "AbsPath" { constraint: "req" }
+    "outDir": "AbsPath" { constraint: "req" }
+    "input": "CliRunInput" { constraint: "req" }
+  }
+}
+"provider_protocol__HookParamsBase": {
+  class: owned
+  label: "HookParamsBase  «type»"
+  shape: sql_table
+  "projectRoot": "AbsPath" { constraint: "req" }
+  "outDir": "AbsPath" { constraint: "req" }
+  "input": "object" { constraint: "req" }
+}
+"provider_protocol__CancelParams": {
+  class: owned
+  label: "CancelParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+}
+"provider_protocol__ProgressParams": {
+  class: owned
+  label: "ProgressParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+  "fraction": "number"
+  "message": "string"
+  "stage": "string"
+}
+"provider_protocol__LogParams": {
+  class: owned
+  label: "LogParams  «type»"
+  shape: sql_table
+  "level": "enum debug|info|warning|error" { constraint: "req" }
+  "message": "string" { constraint: "req" }
+  "data": "any"
+}
+"provider_protocol__KernelBuildPart": {
+  class: owned
+  label: "KernelBuildPart  «type»"
+  shape: sql_table
+  "pn": "string" { constraint: "req" }
+  "name": "string"
+  "model": "AbsPath" { constraint: "req" }
+  "modelFrame": "string"
+  "step": "AbsPath" { constraint: "req" }
+  "manufactureStep": "AbsPath"
+}
+"stub__provider_protocol__KernelIdentity": {
+  class: stub
+  label: "KernelIdentity"
+  link: "./kernelinspectoutput.svg"
+}
+"stub__provider_protocol__KernelInspectOutput": {
+  class: stub
+  label: "KernelInspectOutput"
+  link: "./kernelinspectoutput.svg"
+}
+
+"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics"."error" -> "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics__error": "error [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values"."parts" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values__parts": "parts [0..5000]" { class: composition }
+"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }
+"aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

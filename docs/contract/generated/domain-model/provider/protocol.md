@@ -6,11 +6,9 @@ Message shapes of the benchhand provider protocol. Prose rules: docs/contract/pr
 
 ## Diagrams
 
-110 types in 13 diagrams.
-
 ### 1. `protocol`
 
-![Diagram 1 of provider/protocol, protocol: the table below lists its relationships](protocol/01-protocol.svg)
+![Diagram 1 of provider/protocol, protocol: the table below lists its relationships](protocol/protocol.svg)
 
 Relationships in diagram 1:
 
@@ -26,7 +24,7 @@ Relationships in diagram 1:
 
 ### 2. `KernelBuildInput`
 
-![Diagram 2 of provider/protocol, KernelBuildInput: the table below lists its relationships](protocol/02-kernelbuildinput.svg)
+![Diagram 2 of provider/protocol, KernelBuildInput: the table below lists its relationships](protocol/kernelbuildinput.svg)
 
 Relationships in diagram 2:
 
@@ -50,7 +48,7 @@ Relationships in diagram 2:
 
 ### 3. `KernelInspectInput`
 
-![Diagram 3 of provider/protocol, KernelInspectInput: the table below lists its relationships](protocol/03-kernelinspectinput.svg)
+![Diagram 3 of provider/protocol, KernelInspectInput: the table below lists its relationships](protocol/kernelinspectinput.svg)
 
 Relationships in diagram 3:
 
@@ -79,7 +77,7 @@ Relationships in diagram 3:
 
 ### 4. `KernelInspectOutput`
 
-![Diagram 4 of provider/protocol, KernelInspectOutput: the table below lists its relationships](protocol/04-kernelinspectoutput.svg)
+![Diagram 4 of provider/protocol, KernelInspectOutput: the table below lists its relationships](protocol/kernelinspectoutput.svg)
 
 Relationships in diagram 4:
 
@@ -107,7 +105,7 @@ Relationships in diagram 4:
 
 ### 5. `KernelStepQueryInput`
 
-![Diagram 5 of provider/protocol, KernelStepQueryInput: the table below lists its relationships](protocol/05-kernelstepqueryinput.svg)
+![Diagram 5 of provider/protocol, KernelStepQueryInput: the table below lists its relationships](protocol/kernelstepqueryinput.svg)
 
 Relationships in diagram 5:
 
@@ -133,7 +131,7 @@ Relationships in diagram 5:
 
 ### 6. `KernelBuildOutput`
 
-![Diagram 6 of provider/protocol, KernelBuildOutput: the table below lists its relationships](protocol/06-kernelbuildoutput.svg)
+![Diagram 6 of provider/protocol, KernelBuildOutput: the table below lists its relationships](protocol/kernelbuildoutput.svg)
 
 Relationships in diagram 6:
 
@@ -150,7 +148,7 @@ Relationships in diagram 6:
 
 ### 7. `KernelStepQueryOutput`
 
-![Diagram 7 of provider/protocol, KernelStepQueryOutput: the table below lists its relationships](protocol/07-kernelstepqueryoutput.svg)
+![Diagram 7 of provider/protocol, KernelStepQueryOutput: the table below lists its relationships](protocol/kernelstepqueryoutput.svg)
 
 Relationships in diagram 7:
 
@@ -166,7 +164,7 @@ Relationships in diagram 7:
 
 ### 8. `InitializeResult`
 
-![Diagram 8 of provider/protocol, InitializeResult: the table below lists its relationships](protocol/08-initializeresult.svg)
+![Diagram 8 of provider/protocol, InitializeResult: the table below lists its relationships](protocol/initializeresult.svg)
 
 Relationships in diagram 8:
 
@@ -181,7 +179,7 @@ Relationships in diagram 8:
 
 ### 9. `KernelInspectPartsOutput`
 
-![Diagram 9 of provider/protocol, KernelInspectPartsOutput: the table below lists its relationships](protocol/09-kernelinspectpartsoutput.svg)
+![Diagram 9 of provider/protocol, KernelInspectPartsOutput: the table below lists its relationships](protocol/kernelinspectpartsoutput.svg)
 
 Relationships in diagram 9:
 
@@ -196,7 +194,7 @@ Relationships in diagram 9:
 
 ### 10. `CadAppUnfoldOutput`
 
-![Diagram 10 of provider/protocol, CadAppUnfoldOutput: the table below lists its relationships](protocol/10-cadappunfoldoutput.svg)
+![Diagram 10 of provider/protocol, CadAppUnfoldOutput: the table below lists its relationships](protocol/cadappunfoldoutput.svg)
 
 Relationships in diagram 10:
 
@@ -208,7 +206,7 @@ Relationships in diagram 10:
 
 ### 11. `HookResultBase`
 
-![Diagram 11 of provider/protocol, HookResultBase: the table below lists its relationships](protocol/11-hookresultbase.svg)
+![Diagram 11 of provider/protocol, HookResultBase: the table below lists its relationships](protocol/hookresultbase.svg)
 
 Relationships in diagram 11:
 
@@ -229,7 +227,7 @@ Relationships in diagram 11:
 
 ### 12. `KernelMassPropsOutput`
 
-![Diagram 12 of provider/protocol, KernelMassPropsOutput: the table below lists its relationships](protocol/12-kernelmasspropsoutput.svg)
+![Diagram 12 of provider/protocol, KernelMassPropsOutput: the table below lists its relationships](protocol/kernelmasspropsoutput.svg)
 
 Relationships in diagram 12:
 
@@ -244,7 +242,7 @@ Relationships in diagram 12:
 
 ### 13. `KernelBuildPartResult`
 
-![Diagram 13 of provider/protocol, KernelBuildPartResult: the table below lists its relationships](protocol/13-kernelbuildpartresult.svg)
+![Diagram 13 of provider/protocol, KernelBuildPartResult: the table below lists its relationships](protocol/kernelbuildpartresult.svg)
 
 Diagram 13 has no relationships.
 

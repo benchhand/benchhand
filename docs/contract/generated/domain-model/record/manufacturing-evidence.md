@@ -6,11 +6,9 @@ Accepted evidence per requirement, part, component, interface or operation, one 
 
 ## Diagrams
 
-5 types in 1 diagrams.
-
 ### 1. `manufacturing-evidence`
 
-![Diagram 1 of record/manufacturing-evidence, manufacturing-evidence: the table below lists its relationships](manufacturing-evidence/01-manufacturing-evidence.svg)
+![Diagram 1 of record/manufacturing-evidence, manufacturing-evidence: the table below lists its relationships](manufacturing-evidence/manufacturing-evidence.svg)
 
 Relationships in diagram 1:
 

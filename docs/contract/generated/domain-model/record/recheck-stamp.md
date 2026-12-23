@@ -6,11 +6,9 @@ Provisional: the recheck stamp, .benchhand/recheck.json, tool state outside the 
 
 ## Diagrams
 
-3 types in 1 diagrams.
-
 ### 1. `recheck-stamp`
 
-![Diagram 1 of record/recheck-stamp, recheck-stamp: the table below lists its relationships](recheck-stamp/01-recheck-stamp.svg)
+![Diagram 1 of record/recheck-stamp, recheck-stamp: the table below lists its relationships](recheck-stamp/recheck-stamp.svg)
 
 Relationships in diagram 1:
 

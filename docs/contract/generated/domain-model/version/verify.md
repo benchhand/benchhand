@@ -6,11 +6,9 @@ Provisional: the arguments of version.verify, which re-hashes the sealed bundles
 
 ## Diagrams
 
-3 types in 1 diagrams.
-
 ### 1. `verify`
 
-![Diagram 1 of version/verify, verify: the table below lists its relationships](verify/01-verify.svg)
+![Diagram 1 of version/verify, verify: the table below lists its relationships](verify/verify.svg)
 
 Relationships in diagram 1:
 

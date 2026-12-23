@@ -6,11 +6,9 @@ One problem a service reports, such as a record validation finding. code is stab
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `finding`
 
-![Diagram 1 of common/finding, finding: the table below lists its relationships](finding/01-finding.svg)
+![Diagram 1 of common/finding, finding: the table below lists its relationships](finding/finding.svg)
 
 Relationships in diagram 1:
 

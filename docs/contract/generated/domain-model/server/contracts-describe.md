@@ -6,11 +6,9 @@ Provisional: the arguments of contracts.describe, which reads a schema bundled w
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `contracts-describe`
 
-![Diagram 1 of server/contracts-describe, contracts-describe: the table below lists its relationships](contracts-describe/01-contracts-describe.svg)
+![Diagram 1 of server/contracts-describe, contracts-describe: the table below lists its relationships](contracts-describe/contracts-describe.svg)
 
 Diagram 1 has no relationships.
 

@@ -6,11 +6,9 @@ Provisional: the payload of flow.impact, computed and never stored (spec 013, FR
 
 ## Diagrams
 
-7 types in 1 diagrams.
-
 ### 1. `change-impact`
 
-![Diagram 1 of record/change-impact, change-impact: the table below lists its relationships](change-impact/01-change-impact.svg)
+![Diagram 1 of record/change-impact, change-impact: the table below lists its relationships](change-impact/change-impact.svg)
 
 Relationships in diagram 1:
 

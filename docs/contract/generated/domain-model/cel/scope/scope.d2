@@ -1,0 +1,70 @@
+...@../../classes
+direction: right
+
+"aggregate__cel_scope": {
+  class: aggregate
+  label: "scope"
+  "cel_scope": {
+    class: document
+    label: "scope  «document»"
+    shape: sql_table
+    "profile": "ProfileSettings" { constraint: "req" }
+    "scopes": "ScopeDeclaration[1..*]" { constraint: "req" }
+  }
+  "cel_scope__ProfileSettings": {
+    class: owned
+    label: "ProfileSettings  «type»"
+    shape: sql_table
+    "extensions": "Extension[]" { constraint: "req" }
+    "options": "CheckerOptions" { constraint: "req" }
+    "checkers_of_record": "Checker[1..*]" { constraint: "req" }
+    "container": "Container" { constraint: "req" }
+  }
+  "cel_scope__ScopeDeclaration": {
+    class: owned
+    label: "ScopeDeclaration  «type»"
+    shape: sql_table
+    "name": "ScopeName" { constraint: "req" }
+    "slot": "ScopeSlot" { constraint: "req" }
+    "variables": "ScopeVariable[1..*]" { constraint: "req" }
+    "omit": "OmittedField[]" { constraint: "req" }
+  }
+  "cel_scope__ScopeVariable": {
+    class: owned
+    label: "ScopeVariable  «type»"
+    shape: sql_table
+    "name": "VariableName" { constraint: "req" }
+    "schema": "string" { constraint: "req" }
+    "pointer": "string" { constraint: "req" }
+  }
+  "cel_scope__OmittedField": {
+    class: owned
+    label: "OmittedField  «type»"
+    shape: sql_table
+    "variable": "VariableName" { constraint: "req" }
+    "path": "string" { constraint: "req" }
+  }
+}
+"stub__cel_profile__Checker": {
+  class: stub
+  label: "Checker\n(cel/profile)"
+  link: "../profile/profile.svg"
+}
+"stub__cel_profile__CheckerOptions": {
+  class: stub
+  label: "CheckerOptions\n(cel/profile)"
+  link: "../profile/profile.svg"
+}
+"stub__cel_profile__Extension": {
+  class: stub
+  label: "Extension\n(cel/profile)"
+  link: "../profile/profile.svg"
+}
+
+"aggregate__cel_scope"."cel_scope__ProfileSettings"."extensions" -> "stub__cel_profile__Extension": "extensions [0..*]" { class: association }
+"aggregate__cel_scope"."cel_scope__ProfileSettings"."options" -> "stub__cel_profile__CheckerOptions": "options [1]" { class: association }
+"aggregate__cel_scope"."cel_scope__ProfileSettings"."checkers_of_record" -> "stub__cel_profile__Checker": "checkers_of_record [1..*]" { class: association }
+"aggregate__cel_scope"."cel_scope"."profile" -> "aggregate__cel_scope"."cel_scope__ProfileSettings": "profile [1]" { class: composition }
+"aggregate__cel_scope"."cel_scope__ScopeDeclaration"."variables" -> "aggregate__cel_scope"."cel_scope__ScopeVariable": "variables [1..*]" { class: composition }
+"aggregate__cel_scope"."cel_scope__ScopeDeclaration"."omit" -> "aggregate__cel_scope"."cel_scope__OmittedField": "omit [0..*]" { class: composition }
+"aggregate__cel_scope"."cel_scope"."scopes" -> "aggregate__cel_scope"."cel_scope__ScopeDeclaration": "scopes [1..*]" { class: composition }

@@ -6,11 +6,9 @@ Provisional: the arguments of env.doctor, which benchhand doctor and the MCP too
 
 ## Diagrams
 
-4 types in 1 diagrams.
-
 ### 1. `doctor`
 
-![Diagram 1 of env/doctor, doctor: the table below lists its relationships](doctor/01-doctor.svg)
+![Diagram 1 of env/doctor, doctor: the table below lists its relationships](doctor/doctor.svg)
 
 Relationships in diagram 1:
 

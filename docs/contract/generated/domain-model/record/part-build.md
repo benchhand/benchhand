@@ -6,11 +6,9 @@ Provisional: one part's build record, parts/\<PN>.build.json in a staged build (
 
 ## Diagrams
 
-7 types in 1 diagrams.
-
 ### 1. `part-build`
 
-![Diagram 1 of record/part-build, part-build: the table below lists its relationships](part-build/01-part-build.svg)
+![Diagram 1 of record/part-build, part-build: the table below lists its relationships](part-build/part-build.svg)
 
 Relationships in diagram 1:
 

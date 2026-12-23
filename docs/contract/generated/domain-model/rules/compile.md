@@ -6,11 +6,9 @@ Provisional: the arguments of rules.compile, which benchhand rules compile runs 
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `compile`
 
-![Diagram 1 of rules/compile, compile: the table below lists its relationships](compile/01-compile.svg)
+![Diagram 1 of rules/compile, compile: the table below lists its relationships](compile/compile.svg)
 
 Relationships in diagram 1:
 

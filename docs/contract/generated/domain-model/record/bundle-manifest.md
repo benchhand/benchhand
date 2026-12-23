@@ -6,11 +6,9 @@ The manifest.json of a sealed bundle under .benchhand/sealed/\<kind>/, a version
 
 ## Diagrams
 
-3 types in 1 diagrams.
-
 ### 1. `bundle-manifest`
 
-![Diagram 1 of record/bundle-manifest, bundle-manifest: the table below lists its relationships](bundle-manifest/01-bundle-manifest.svg)
+![Diagram 1 of record/bundle-manifest, bundle-manifest: the table below lists its relationships](bundle-manifest/bundle-manifest.svg)
 
 Relationships in diagram 1:
 

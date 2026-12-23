@@ -6,11 +6,9 @@ A provider's manifest, benchhand-provider.toml: its name and version, the protoc
 
 ## Diagrams
 
-10 types in 1 diagrams.
-
 ### 1. `manifest`
 
-![Diagram 1 of provider/manifest, manifest: the table below lists its relationships](manifest/01-manifest.svg)
+![Diagram 1 of provider/manifest, manifest: the table below lists its relationships](manifest/manifest.svg)
 
 Relationships in diagram 1:
 

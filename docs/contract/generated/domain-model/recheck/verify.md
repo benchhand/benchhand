@@ -6,11 +6,9 @@ Provisional: the verdict of recheck.verify, its payload (spec 013, FR-034 to FR-
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `verify`
 
-![Diagram 1 of recheck/verify, verify: the table below lists its relationships](verify/01-verify.svg)
+![Diagram 1 of recheck/verify, verify: the table below lists its relationships](verify/verify.svg)
 
 Relationships in diagram 1:
 
