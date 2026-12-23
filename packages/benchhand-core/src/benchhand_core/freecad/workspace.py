@@ -20,12 +20,20 @@ anything is built.
 The checkout is the folder ``benchhand_core`` runs from, when that folder is the workspace's
 ``packages/benchhand-core/src/benchhand_core`` and each member above is there under its own name: an editable install
 of the workspace. An installed wheel's ``benchhand_core`` lives in a ``site-packages`` folder and has no checkout.
+
+A ``uv`` provider's lock may pin its own workspace distributions the same way, one to a line,
+``<name>==<version> --hash=sha256:<the empty file's>``, as ``providers/solver-calculix/locks/requirements.txt`` does.
+``uv_lock_with_workspace_wheels`` gives the lock text with each of those lines replaced by a direct pin of the wheel
+built from the workspace member of that name (a folder under ``packages/`` or ``providers/`` whose ``pyproject.toml``
+names it), so the host launches the provider from its shipped manifest in a checkout. A release's lock has real
+pins and none of those lines, and goes to the builder unchanged.
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+import re
 import tempfile
 import threading
 import time
@@ -41,6 +49,7 @@ from benchhand_core.freecad.lock import (
     read_lock,
 )
 from benchhand_core.providers.environments.builder import EnvironmentBuilder, EnvironmentBuildFailure
+from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
 from benchhand_core.providers.environments.runner import Bounds, ToolStopped, run_tool
 
 CORE_PACKAGE = Path("packages/benchhand-core/src/benchhand_core")
@@ -151,3 +160,91 @@ def _kept(wheel: Path, store: Path) -> Path:
         partial.write_bytes(data)
         partial.replace(final)
     return final
+
+
+_UNPUBLISHED_LINE = re.compile(
+    rf"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>[^\s;\\]+) --hash=sha256:{UNPUBLISHED_SHA256}[ \t]*\n",
+    re.MULTILINE,
+)
+MEMBER_FOLDERS = ("packages", "providers")
+"""Where the workspace's members are, relative to the checkout's root."""
+
+
+def _normalised(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _members(checkout: Path) -> dict[str, Path]:
+    """The workspace member of each distribution name under ``MEMBER_FOLDERS`` of ``checkout``."""
+    found: dict[str, Path] = {}
+    for folder in MEMBER_FOLDERS:
+        for project in sorted((checkout / folder).glob("*/pyproject.toml")):
+            try:
+                name = tomllib.loads(project.read_text(encoding="utf-8")).get("project", {}).get("name")
+            except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+                continue
+            if isinstance(name, str):
+                found[_normalised(name)] = project.parent
+    return found
+
+
+def uv_lock_with_workspace_wheels(
+    builder: EnvironmentBuilder, lock: str, *, cancel: threading.Event, checkout: Path | None
+) -> str:
+    """``lock``, a ``uv`` provider's lock text, with each distribution it pins at the unpublished placeholder
+    (``<name>==<version> --hash=sha256:<the empty file's>`` on a line of its own) replaced by a direct pin of the
+    wheel built from the workspace member of that name, with the wheel's sha256. ``lock`` itself when it pins none.
+    Raises ``EnvironmentBuildFailure`` for a placeholder with no checkout, with no workspace member, at another
+    version than the member's wheel, or on a line that isn't of that form."""
+    try:
+        resolved = parse_resolved_set(lock, default_index=builder.default_index)
+    except ResolvedSetError:
+        return lock  # the builder refuses a lock it can't read, with its own message
+    pinned = sorted(d.name for d in resolved if d.sha256 == (UNPUBLISHED_SHA256,))
+    lines = list(_UNPUBLISHED_LINE.finditer(lock))
+    if not pinned:
+        return lock
+    if len(lines) != len(pinned):
+        raise EnvironmentBuildFailure(
+            f"the lock pins {', '.join(pinned)} at the unpublished placeholder, each of which must be a line of "
+            "its own: <name>==<version> --hash=sha256:<the empty file's>",
+            state="finished",
+        )
+    if checkout is None:
+        raise EnvironmentBuildFailure(
+            f"the lock pins {', '.join(pinned)} at the unpublished placeholder, which only a source checkout's "
+            "workspace wheels replace, and benchhand doesn't run from one; a release's lock pins its own wheels",
+            state="finished",
+        )
+    wheels = _wheels_of(builder, checkout, {_normalised(m["name"]): m["version"] for m in lines}, cancel)
+    pins = "".join(f"{wheel.name} @ {wheel.path.as_uri()} --hash=sha256:{wheel.sha256}\n" for wheel in wheels)
+    return pins + _UNPUBLISHED_LINE.sub("", lock)
+
+
+def _wheels_of(
+    builder: EnvironmentBuilder, checkout: Path, versions: dict[str, str], cancel: threading.Event
+) -> list[WorkspaceWheel]:
+    """A wheel of each of ``versions``' distributions from its workspace member, which must be at that version."""
+    members = _members(checkout)
+    missing = sorted(set(versions) - set(members))
+    if missing:
+        raise EnvironmentBuildFailure(
+            f"the lock pins {', '.join(missing)} at the unpublished placeholder, and the checkout has no "
+            "workspace member of that name",
+            state="finished",
+        )
+    builder.cache.mkdir(parents=True, exist_ok=True)
+    bounds = Bounds(time.monotonic() + builder.build_timeout_s, cancel)
+    store = builder.cache / WHEELS_FOLDER
+    wheels: list[WorkspaceWheel] = []
+    with tempfile.TemporaryDirectory(prefix="benchhand-workspace-wheels-") as scratch:
+        for name in sorted(versions):
+            wheel = _built_wheel(builder, members[name], Path(scratch, name), store, bounds)
+            if wheel.version != versions[name]:
+                raise EnvironmentBuildFailure(
+                    f"the lock pins {name} {versions[name]}, but the workspace wheel {wheel.path.name} is "
+                    f"{wheel.version}",
+                    state="finished",
+                )
+            wheels.append(wheel)
+    return wheels

@@ -1456,3 +1456,4 @@ tools/eval/tests/test_fuzz_paths_cel.py::test_every_generated_expression_says_wh
 tools/eval/tests/test_oracles_containment.py::test_a_child_past_its_deadline_is_killed_and_recorded_as_o2  # 1.0 s slowest case
 tools/eval/tests/test_oracles_containment.py::test_a_fixture_whose_grandchild_passes_the_cap_is_killed_and_recorded_as_o2  # 1.1 s slowest case
 tools/eval/tests/test_oracles_containment.py::test_a_session_call_past_its_deadline_reaps_the_server  # 1.2 s slowest case
+tests/test_solver_calculix_host.py::test_the_host_starts_the_provider_from_its_shipped_manifest_and_lock_and_probe_answers  # 3.2 s warm, a cold cache installs from the index: builds three wheels with uv and the provider environment

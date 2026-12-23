@@ -151,12 +151,9 @@ def test_the_package_is_mpl_2_0_with_pypi_metadata_python_3_11_and_the_document_
 def test_the_one_manifest_is_built_in_package_data_with_the_probe_entry_the_document_hook_and_needs_freecad() -> (
     None
 ):
-    assert (
-        sorted(
-            path.relative_to(REPO).as_posix() for path in REPO.glob("providers/**/benchhand-provider.toml")
-        )
-        == []
-    )
+    assert sorted(
+        path.relative_to(REPO).as_posix() for path in REPO.glob("providers/**/benchhand-provider.toml")
+    ) == ["providers/solver-calculix/benchhand-provider.toml"]
     assert MANIFEST.relative_to(REPO).as_posix() == (
         "packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml"
     )
