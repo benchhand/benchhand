@@ -120,10 +120,10 @@ def lock_of(text: str) -> FreecadLock:
     return read_lock(data, expected_sha256=sha(data))
 
 
-def install(tmp_path: Path, text: str, override: dict[str, Any]) -> Path:
+def install(tmp_path: Path, text: str, override: dict[str, Any], wheelhouse: Path | None = None) -> Path:
     site = tmp_path / "site"
     tags = freecad_tags(tmp_path, override)
-    install_packages(lock_of(text), tags, site, uv=uv(), bounds=bounds(), cwd=tmp_path)
+    install_packages(lock_of(text), tags, site, uv=uv(), bounds=bounds(), cwd=tmp_path, wheelhouse=wheelhouse)
     return site
 
 
@@ -405,6 +405,32 @@ def test_cp312_only_lock_refused(tmp_path: Path, wheels: Path) -> None:
     }
     assert refused.value.code == "infra.provider.environment_failed"
     assert not (tmp_path / "site" / "purepkg").exists(), "nothing is installed from a refused lock"
+
+
+def test_a_pin_on_no_index_installs_from_the_wheelhouse_and_fails_without_it(
+    tmp_path: Path, wheels: Path
+) -> None:
+    """An installed candidate's lock pins benchhand's own wheels, which no index has and which carry no
+    ``--find-links`` line: the downloaded wheelhouse is where the installer finds them by their sha256."""
+    compiled = make_wheel(wheels, "fastcore", "1.0", "cp311-cp311-manylinux_2_17_x86_64")
+    text = f"fastcore==1.0 --hash=sha256:{compiled}\n"
+    with pytest.raises(EnvironmentBuildFailure) as refused:
+        install(tmp_path, text, LINUX)
+    assert not isinstance(refused.value, LockAbiMismatch)
+    assert not (tmp_path / "site" / "fastcore").exists()
+    site = install(tmp_path, text, LINUX, wheelhouse=wheels)
+    assert installed_tag(site, "fastcore") == "cp311-cp311-manylinux_2_17_x86_64"
+
+
+def test_a_wheelhouse_wheel_for_another_abi_is_still_the_lock_abi_mismatch(
+    tmp_path: Path, wheels: Path
+) -> None:
+    """The diagnostic retry of each distribution reads the wheelhouse too: a pin whose only wheel there is for
+    cp312 is named as the ABI mismatch, not reported as an install that found nothing."""
+    compiled = make_wheel(wheels, "fastcore", "1.0", "cp312-cp312-manylinux_2_17_x86_64")
+    with pytest.raises(LockAbiMismatch) as refused:
+        install(tmp_path, f"fastcore==1.0 --hash=sha256:{compiled}\n", LINUX, wheelhouse=wheels)
+    assert "fastcore" in refused.value.message
 
 
 @pytest.mark.parametrize(
