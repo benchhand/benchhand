@@ -110,6 +110,8 @@ __all__ = [
     "retained_goal",
     "retained_goals",
     "slots_named",
+    "sync_displaced",
+    "sync_nearest",
 ]
 
 CROSS_DEVICE = "write.cross_device"
@@ -356,10 +358,11 @@ def displace(folder: Path, path: str, plan: PlanRef, *, start: str, start_mode: 
 
 def displace_record(folder: Path, plan: PlanRef, record: SlotRecord) -> Slot | Finding | None:
     """Move the file at ``record.path``, relative to ``folder``, into a fresh slot of plan ``plan``: write the
-    slot record, synced, then make the slot folder and rename the path into it, then sync both folders. None when
-    the path, or a folder above it, was gone by the rename, which leaves no slot; ``write.cross_device`` when the
-    path is on another file system than ``.benchhand/``, and ``write.path_outside`` when a folder on the way to the
-    path or to the slot is a link or not a folder; either way nothing moves."""
+    slot record, synced, then make the slot folder and rename the path into it, then sync the slot folder, which
+    holds the file's new name, before the path's folder, which loses its old one. None when the path, or a folder
+    above it, was gone by the rename, which leaves no slot; ``write.cross_device`` when the path is on another file
+    system than ``.benchhand/``, and ``write.path_outside`` when a folder on the way to the path or to the slot is a
+    link or not a folder; either way nothing moves."""
     slot = Slot(folder, plan.plan_id, new_ulid(), record, layout=plan.layout)
     path = record.path
     try:
@@ -396,10 +399,32 @@ def _fill(slot: Slot) -> Slot | Finding | None:
                 raise
             remove_unfilled(slot, empty_folder=True)
             return None if failed.errno == errno.ENOENT else cross_device(slot.record.path)
-        sync_fd(source_fd)
         sync_fd(slot_fd)
+        sync_fd(source_fd)
     fault_point("displaced")
     return slot
+
+
+def sync_displaced(slot: Slot) -> None:
+    """Sync both folders of a filled slot's rename again, the slot folder first, then the nearest folder of its path
+    that exists: a run that renamed the path into the slot and then failed either sync leaves the move in memory
+    only, and its replay, which settles the slot and may retire the intent, must not leave a power loss to take the
+    displaced file's only name. ``PathOutsideError`` when a folder on either way is a link or not a folder."""
+    with contained(slot.folder, slot.parts, slot.record.path) as slot_fd:
+        if slot_fd is not None:
+            sync_fd(slot_fd)
+    sync_nearest(slot.folder, slot.record.path)
+
+
+def sync_nearest(folder: Path, path: str) -> None:
+    """Sync the nearest folder of the project path ``path`` below ``folder`` that exists, each folder opened with no
+    link followed. ``PathOutsideError`` when one on the way is a link or not a folder."""
+    parts = PurePosixPath(path).parts[:-1]
+    for depth in range(len(parts), -1, -1):
+        with contained(folder, parts[:depth], path) as fd:
+            if fd is not None:
+                sync_fd(fd)
+                return
 
 
 def cross_device(path: str) -> Finding:

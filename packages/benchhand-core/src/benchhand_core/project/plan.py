@@ -13,14 +13,17 @@ Everything runs under the project's store lock. Each path, in plan order:
 The slots are the one-path write's (:mod:`~benchhand_core.project.slots`): a slot record names the sha256 of the
 start bytes, so a path is classified by the sha256 of its bytes against those of the plan's start and goal blobs.
 
-0. **Settle** each slot record of the path with no check record: run step 3 on it against its recorded start,
-   whatever the direction. A record whose rename never happened names only benchhand's own file and is removed.
+0. **Settle** each slot record of the path with no check record: sync the slot folder, then the path's folder, since
+   the run that made it may have failed between its rename and either sync, then run step 3 on it against its
+   recorded start, whatever the direction. A record whose rename never happened names only benchhand's own file
+   and is removed.
 1. **Classify** by the bytes X at the path: X = goal is done, once the path's folder is synced, since an earlier
    run may have put it there and failed before its own sync; X = start, or X absent, runs steps 2 to 4; anything
    else is ``write.conflict``, and nothing moves.
 2. **Displace** (skipped when X is absent): the slot record, synced, then ``mkdir`` of a fresh slot folder, then the
-   rename of the path into it. No slot is reused, and a slot is never deleted. A displaced entry that isn't a
-   regular file, which a checkout put there after step 1, is put back, never replaced, as ``write.conflict``.
+   rename of the path into it, then the sync of the slot folder before the path's folder. No slot is reused, and a
+   slot is never deleted. A displaced entry that isn't a regular file, which a checkout put there after step 1, is
+   put back, never replaced, as ``write.conflict``.
 3. **Check**: a displaced file that differs from start is linked back to the path, and the slot keeps its name
    [FI-1]; then the check record, synced. A mismatch is ``write.conflict`` naming the path and the slot.
 4. **Install** the goal with ``write_new`` at the plan's mode, which publishes it by the no-replace rename and
@@ -116,6 +119,8 @@ from benchhand_core.project.slots import (
     remove_unfilled,
     retained_goal,
     retained_goals,
+    sync_displaced,
+    sync_nearest,
 )
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage.atomic import sync_fd, write_new
@@ -408,7 +413,9 @@ def _steps(
     current = _current(site.folder, entry.path)
     fault_point("classified")
     if current.sha256 == sides.goal_sha256:
-        _sync_reached(site.folder, entry.path)
+        # An earlier run may have put the path there and failed before its folder sync: sync it before the
+        # completion retires the intent, so no power loss brings the old entry back with no intent to undo it.
+        sync_nearest(site.folder, entry.path)
         return []
     if current.sha256 is not None and current.sha256 != sides.start_sha256:
         return [
@@ -434,18 +441,6 @@ def _current(folder: Path, path: str) -> Observed:
         return Observed(None) if fd is None else observe_at(fd, parts[-1])
 
 
-def _sync_reached(folder: Path, path: str) -> None:
-    """Sync the nearest folder of a path found at its goal that exists, through descriptors. An earlier run may have
-    put the path there and then failed to sync its folder, so the change may still be in memory only; completion
-    retires the intent after this, and no power loss may bring the old entry back with no intent to undo it."""
-    parts = PurePosixPath(path).parts[:-1]
-    for depth in range(len(parts), -1, -1):
-        with contained(folder, parts[:depth], path) as fd:
-            if fd is not None:
-                sync_fd(fd)
-                return
-
-
 def _conflict(path: str, why: str, slot: Slot | None = None) -> Finding:
     where = "" if slot is None else f"; the bytes benchhand displaced are kept in {slot.shown}"
     message = (
@@ -456,11 +451,13 @@ def _conflict(path: str, why: str, slot: Slot | None = None) -> Finding:
 
 
 def _settle(slot: Slot) -> Finding | None:
-    """Step 0 for a slot record with no check record: check it against its recorded start, or remove a record
-    whose rename never happened, which names no user bytes."""
+    """Step 0 for a slot record with no check record: sync both folders of its rename, since the run that made it
+    may have failed between the rename and either sync, then check it against its recorded start; or remove a
+    record whose rename never happened, which names no user bytes."""
     if not slot.filled():
         remove_unfilled(slot, empty_folder=os.path.lexists(slot.slot_dir))
         return None
+    sync_displaced(slot)
     return _check(slot)
 
 

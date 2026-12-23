@@ -8,8 +8,9 @@ bhn-dvcjf.4).
 Each test ports one case of ``tests/record/test_record_transaction.py``: a writer killed after its first write, a
 recovery that put a path back and then failed before its folder sync, and a write built from bytes an editor has
 since saved over. The journal is ``<W>/intent``, the store open's recovery is a replay, and the plan is WB1's
-two-path fixture (``plan_support``). The linked-elsewhere variant of the second case retires: a path that resolves
-through a link is ``write.path_outside`` before anything moves (``test_write_plan_containment.py``)."""
+two-path fixture (``plan_support``). The linked-elsewhere variant of the second case retires: a path whose parent
+folder is a link is ``write.path_outside`` before anything moves (``test_write_plan_containment.py``), and a path
+that is itself a link holds neither the plan's start nor its goal, so it is ``write.conflict``."""
 
 from __future__ import annotations
 
@@ -61,7 +62,7 @@ from .plan_support import (
 
 pytestmark = pytest.mark.usefixtures(plain_git.__name__)
 
-ADDED = "parts/c.toml"
+ADDED = "extra/c.toml"  # in a folder of its own, which no other path of the plan syncs
 TC = b'name = "Tc"\n'
 
 
@@ -105,7 +106,7 @@ def _put_back_earlier_bytes(tmp_path: Path) -> tuple[TwoPaths, str, Callable[[Pa
 
 
 def _removed_addition(tmp_path: Path) -> tuple[TwoPaths, str, Callable[[Path], bool]]:
-    """A plan that also adds ``parts/c.toml``, killed after that install; the abort moves the new file to a slot."""
+    """A plan that also adds ``extra/c.toml``, killed after that install; the abort moves the new file to a slot."""
     fixture = two_paths(tmp_path)
     repo = site_at(fixture.folder).store.repo
     tree = repo[fixture.t].peel(pygit2.Tree)
@@ -129,6 +130,33 @@ def _identity_of(folder: Path) -> tuple[int, int]:
     return status.st_dev, status.st_ino
 
 
+def _aborts_slots(folder: Path, path: str) -> list[tuple[int, int]]:
+    """The identity of each slot folder the ``--abort`` moved ``path`` into."""
+    return [
+        _identity_of(entry.slot_dir)
+        for entry in slots(folder)
+        if entry.record.path == path and entry.record.direction.value == ABORT
+    ]
+
+
+def _recording(events: list[object], real_sync: Callable[[int], None]) -> Callable[[int], None]:
+    def recording(fd: int) -> None:
+        real_sync(fd)
+        events.append(_identity(fd))
+
+    return recording
+
+
+def _deleting(events: list[object]) -> Callable[..., None]:
+    real_delete = plan.delete_ref
+
+    def deleting(*args: Any) -> None:
+        events.append("intent deleted")
+        real_delete(*args)
+
+    return deleting
+
+
 @pytest.mark.parametrize(
     "case", [_put_back_earlier_bytes, _removed_addition], ids=["earlier-bytes", "absent-before"]
 )
@@ -141,17 +169,21 @@ def test_a_put_back_whose_folder_sync_failed_has_that_folder_synced_before_the_i
     retired``: the plan is killed after an install, and the ``--abort`` that follows puts the path back, by a new
     file of its earlier bytes or by moving a file the plan created to a slot, then fails to sync the path's folder.
     The intent stays. The next ``--abort`` finds the path at its goal and moves nothing, yet syncs that folder
-    before it deletes the intent, so no power loss brings the plan's entry back with no intent to undo it."""
+    before it deletes the intent, so no power loss brings the plan's entry back with no intent to undo it. The slot
+    folder the abort moved the path's file into was synced too, by one run or the other, before the intent went,
+    so the file the plan displaced keeps a name a power loss can't take."""
     fixture, path, put_back = case(tmp_path)
     killed_at(fixture, f"installed({path})")
     folder = fixture.folder
     parent = folder / path.rsplit("/", 1)[0]
     real_sync = atomic._sync
+    events: list[object] = []
+    recording = _recording(events, real_sync)
 
     def failing(fd: int) -> None:
         if _identity(fd) == _identity_of(parent) and put_back(folder):
             raise OSError(errno.EIO, "injected")
-        real_sync(fd)
+        recording(fd)
 
     with monkeypatch.context() as patched:
         patched.setattr(atomic, "_sync", failing)
@@ -160,27 +192,69 @@ def test_a_put_back_whose_folder_sync_failed_has_that_folder_synced_before_the_i
     assert caught.value.errno == errno.EIO
     assert put_back(folder) and intent_exists(folder)
     moved = (files(folder), [(entry.record.path, entry.file.read_bytes()) for entry in slots(folder)])
-
-    events: list[object] = []
-    real_delete = plan.delete_ref
-
-    def recording(fd: int) -> None:
-        events.append(_identity(fd))
-        real_sync(fd)
-
-    def deleting(*args: Any) -> None:
-        events.append("intent deleted")
-        real_delete(*args)
+    failed_at = len(events)
 
     monkeypatch.setattr(atomic, "_sync", recording)
-    monkeypatch.setattr(plan, "delete_ref", deleting)
+    monkeypatch.setattr(plan, "delete_ref", _deleting(events))
     again = replay(site_at(folder), ABORT)
 
     assert isinstance(again, Replayed) and again.finished and again.findings == ()
     assert (files(folder), [(entry.record.path, entry.file.read_bytes()) for entry in slots(folder)]) == moved
     assert files(folder) == {A: EA, B: EB}
     assert not intent_exists(folder)
-    assert _identity_of(parent) in events[: events.index("intent deleted")]
+    before_delete = events[: events.index("intent deleted")]
+    assert _identity_of(parent) in before_delete[failed_at:]
+    displaced = _aborts_slots(folder, path)
+    assert displaced and set(displaced) <= set(before_delete)
+
+
+def test_a_displacement_whose_first_folder_sync_failed_keeps_the_intent_until_both_folders_are_synced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ``--abort`` of a plan that added ``extra/c.toml`` moves that file into a slot, and the first folder sync
+    after the rename fails. A replay whose sync of the slot folder fails keeps the intent. The next replay syncs the
+    slot folder, which holds the file's only name, and ``extra/``, which lost it, before it deletes the intent."""
+    fixture, path, _ = _removed_addition(tmp_path)
+    killed_at(fixture, f"installed({path})")
+    folder = fixture.folder
+    real_sync = atomic._sync
+
+    def first_fails(fd: int) -> None:
+        if not os.path.lexists(folder / path):
+            raise OSError(errno.EIO, "injected")
+        real_sync(fd)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(atomic, "_sync", first_fails)
+        with pytest.raises(OSError) as caught:
+            replay(site_at(folder), ABORT)
+    assert caught.value.errno == errno.EIO
+    [slot_dir] = _aborts_slots(folder, path)
+
+    def slot_fails(fd: int) -> None:
+        if _identity(fd) == slot_dir:
+            raise OSError(errno.EIO, "injected")
+        real_sync(fd)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(atomic, "_sync", slot_fails)
+        with pytest.raises(OSError) as caught:
+            replay(site_at(folder), ABORT)
+    assert caught.value.errno == errno.EIO
+    assert intent_exists(folder) and not os.path.lexists(folder / path)
+
+    events: list[object] = []
+    monkeypatch.setattr(atomic, "_sync", _recording(events, real_sync))
+    monkeypatch.setattr(plan, "delete_ref", _deleting(events))
+    again = replay(site_at(folder), ABORT)
+
+    assert isinstance(again, Replayed) and again.finished and again.findings == ()
+    assert not intent_exists(folder)
+    assert [
+        (entry.record.path, entry.file.read_bytes()) for entry in slots(folder) if entry.record.path == path
+    ] == [(path, TC)]
+    before_delete = events[: events.index("intent deleted")]
+    assert {slot_dir, _identity_of(folder / "extra")} <= set(before_delete)
 
 
 def test_a_plan_built_from_bytes_an_editor_has_since_saved_over_writes_nothing_and_lands_once_they_are_back(
