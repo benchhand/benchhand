@@ -1,5 +1,5 @@
 {
-  "entities_sha256": "6b4aed9ee1dc3380042c552c71f54d70d4ab92b70c7b23937684deac758c593d",
+  "entities_sha256": "28499b85dc26e11ee253ebcabab2ba5dfa4ea48d6362532517dbb0f7a2402f34",
   "inputs": {
     "font": {
       "path": "assets/fonts/base-engraving.ttf",
@@ -12,11 +12,11 @@
     "LMP-0004": "b94c6140ca7a38817e7d7fe302447f1a9055f2570fcea4a150e27edc4c52fd23",
     "LMP-0008": "f8b990accd8d5fb31642a21b0ec4038ffa23b418e02d9dfddba824d1ec16a24a",
     "LMP-0009": "916f21161413590b77efbd1bb23550db54eeebda79f15d72de62896f29159297",
-    "LMP-0010": "c96fedb6535799ecd556c5f631ed1aa07d61f2f82c6cf0e1e6ea6c2d6030936a"
+    "LMP-0010": "06f4f7b32b7ebbda8ec2d1ad31cb1778dae108547fbe7f5f23fdad20070feae1"
   },
   "source": {
-    "MAPPING.md": "9172720946bfcb364e38f2606777018fab6775dbd74b56637acaca23dec37fda",
-    "README.md": "44e52c2c6ee2cab54e7a8ebd8958fd6b45bc24723ae993b7069fe3700ebf3d4a",
+    "MAPPING.md": "de5686f563602f6873bb87fb4c3204ca0b00b791fd8f1c3108218657a36c3686",
+    "README.md": "3904f310780aba4b4eeed26bdeb289872660aa9f02eb29d183b755a2f60cc3b6",
     "assembly.toml": "e097ec4164e9e2adb0c91462d1ee17deb91d6700aed056e05d1ffc53664ce8a9",
     "assets/fonts/base-engraving.ttf": "2f529a3e60c007979d95d29794c3660694217fb882429fb33919d2245fe969e9",
     "benchhand.toml": "4573873bd7e92ceaea78d039b6bbf68527a8932ea003df4f74872e96cd924aed",
@@ -34,7 +34,7 @@
     "parts/LMP-0009/model.py": "35be467bce109ba0e5c99be5611cbcdee4bce5c64d08d523a2e27010b36aafe4",
     "parts/LMP-0009/part.toml": "1b415f7aff2d980741997bd25bffb192c237178a435442ebe844bd44b90ccbe9",
     "parts/LMP-0010/model.py": "dd340fd83b6d7c093af8276a0b805b7809e23584d649174fc3e0cbb55e2c5599",
-    "parts/LMP-0010/part.toml": "3666c8ea6f82249b633b479c9074e1345f8fbb6990cd761bb3dd83f1ce19e41d",
+    "parts/LMP-0010/part.toml": "39b6594eb4ca7a9ea9ee2f5c8efaf9b32f82f5c853e265afc99e94fdf2d7611e",
     "requirements.toml": "d116f0450c4e60e79101049b8e0797e58680f12459e91abda73052fe2ac5a308",
     "spec.md": "cab87129d5a54974875302b07ef6ff4d9b34c16982c42fcd9b30096b685691d1"
   }
