@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/record.read.input.schema.json",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/record/read.schema.json",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "title": "benchhand record.read arguments, provisional",
   "description": "Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033; bead bhn-yxm1r.7). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside the project folder and out of .git/ and of .benchhand/ other than .benchhand/version/ is a tool rule: a path that breaks it is an error with record.path_outside, and is never read",

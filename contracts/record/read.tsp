@@ -18,6 +18,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.0",
+      note: """
+        `record/read.schema.json` 0.5.0 adds the optional `decision_sha256` to the payload, given for a file under `decisions/` that reads as a decision: the digest of its content that `record.approve_decision` binds (design-v8.7 §5 Decisions; bead `bhn-gp6tx.13`). The new property is optional, so every 0.4.0 payload stays valid, and at 0.x the minor version goes up. Migration note: a reader that compared the whole payload sees the new field.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         `record/read.schema.json` 0.4.0 adds `sha256` to `RecordReadPayload`: the sha256 of the file's bytes, the text as UTF-8, which `record.edit` takes as the `start` of an edit (design-v8.7 §5, One-path writes; bead `bhn-gp6tx.17`). A 0.3.0 payload lacks the required `sha256`, so at 0.x the minor version goes up. Migration note: a reader of the payload takes the new key; a call is unchanged.
@@ -61,7 +67,7 @@ scalar record_path extends string;
 /** Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033; bead bhn-yxm1r.7). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside the project folder and out of .git/ and of .benchhand/ other than .benchhand/version/ is a tool rule: a path that breaks it is an error with record.path_outside, and is never read */
 @summary("benchhand record.read arguments, provisional")
 @id("https://benchhand.dev/contracts/record/read.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordReadTool)
 @extension("x-tool-payload", RecordReadPayload)
@@ -70,7 +76,7 @@ model RecordReadInput {
   path: record_path;
 }
 
-/** What record.read returns: the file's path as the call named it, its text as written and the sha256 of its bytes */
+/** What record.read returns: the file's path as the call named it, its text as written and the sha256 of its bytes, the start a write of the file names. A decision file under decisions/ that reads as a decision also gives decision_sha256, the digest of its content that record.approve_decision binds (design-v8.7 §5 Decisions; bead bhn-gp6tx.13) */
 model RecordReadPayload {
   /** The path the call named */
   path: record_path;
@@ -80,6 +86,9 @@ model RecordReadPayload {
 
   /** The sha256 of the file's bytes, the text as UTF-8: an edit with record.edit starts from it */
   sha256: Records.Common.sha256;
+
+  /** For a decision: the sha256 of the RFC 8785 bytes of its entity without status and approval */
+  decision_sha256?: Records.Common.sha256;
 }
 
 @@example(RecordReadInput, #{ path: "benchhand.toml" });

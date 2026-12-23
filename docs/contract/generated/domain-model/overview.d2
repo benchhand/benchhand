@@ -6,6 +6,11 @@ direction: right
   label: "annotations"
   link: "./record/annotations/annotations.svg"
 }
+"record/approve-decision": {
+  class: overview_document
+  label: "approve-decision"
+  link: "./record/approve-decision/approve-decision.svg"
+}
 "record/assembly": {
   class: overview_document
   label: "assembly"
@@ -205,7 +210,7 @@ direction: right
 "record/product" -> "record/common": "76 refs" { class: reference }
 "record/product" -> "record/decision": "1 ref" { class: reference }
 "record/product" -> "record/drawing": "1 ref" { class: reference }
-"record/read" -> "record/common": "1 ref" { class: reference }
+"record/read" -> "record/common": "2 refs" { class: reference }
 "record/recheck-stamp" -> "record/common": "11 refs" { class: reference }
 "record/requirements" -> "record/assembly": "2 refs" { class: reference }
 "record/requirements" -> "record/common": "29 refs" { class: reference }
@@ -218,5 +223,3 @@ direction: right
 "record/trial" -> "record/bundle-manifest": "1 ref" { class: reference }
 "record/trial" -> "record/common": "10 refs" { class: reference }
 "record/verification-row" -> "record/common": "2 refs" { class: reference }
-"record/write-decision" -> "record/common": "7 refs" { class: reference }
-"record/write-decision" -> "record/decision": "4 refs" { class: reference }

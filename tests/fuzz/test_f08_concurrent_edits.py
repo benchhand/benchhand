@@ -35,8 +35,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.record.model import as_json
-from benchhand_core.record.store import decision_from_text
 from benchhand_core.storage import seal
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.seal import SealOutcome, SealRefused
@@ -49,7 +47,6 @@ from release_eval.concurrent_edits import (
     SCRIPTED,
     WINDOW_SHARE,
     EditCell,
-    EditExample,
     EditorSave,
     Ordering,
     TwoSessionCell,
@@ -66,6 +63,13 @@ pytestmark = pytest.mark.fuzz
 
 WRITE_TOOLS = sorted(name for name, entry in ENTRIES.items() if entry["descriptor"]["access"] == "write")
 SNAPSHOT_MOVED = "recheck.snapshot_moved"
+_DECISIONS = (
+    "it writes decisions/ of a v8 project, and the F8 seed holds design/, the prototype's layout, where the call ends "
+    "in decision.no_project before any write; its editor-save orderings run on a v8 project in "
+    "packages/benchhand-core/tests/project/: a save before the read in test_decision_write.py, a save or a move "
+    "during the write, at plan.synced, classified and displaced, in test_decision_races.py, and a save after the "
+    "install and during the next open's recovery in test_decision_kills.py (bead bhn-gp6tx.13)"
+)
 UNSEEDED = {
     "machine.edit": (
         "it writes the user's machine library, outside the project, and the worker's host has no home folder, so the "
@@ -82,6 +86,8 @@ UNSEEDED = {
         "project.old_layout before any write; the editor-save orderings run on a v8 project in "
         "packages/benchhand-core/tests/record/test_record_edit_tool.py"
     ),
+    "record.approve_decision": _DECISIONS,
+    "record.write_decision": _DECISIONS,
     "project.record_profile": (
         "the tool is bound (bhn-6bia) but its F8 fixture isn't written: its scripted orderings need one run of the "
         "fuzz suite to fix the files it writes"
@@ -111,12 +117,6 @@ def stamped_or_moved(_value: Any, envelope: Mapping[str, Any] | None) -> str | N
     if envelope is not None and envelope.get("status") == "refused" and codes == [SNAPSHOT_MOVED]:
         return None
     return stamped(_value, envelope)
-
-
-def decided(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
-    if envelope is not None and envelope.get("status") != "ok":
-        return f"record.write_decision gave {envelope.get('status')}, not ok: {envelope.get('findings')}"
-    return None
 
 
 STAGE_UNKNOWN = "chain.policy.stage_unknown"
@@ -168,18 +168,6 @@ def old_layout_refusal(_value: Any, envelope: Mapping[str, Any] | None) -> str |
 
 
 SEEDS = {
-    "record.write_decision": WriteToolSeed(
-        tool="record.write_decision",
-        arguments={"title": "Use press-fit pivot pins", "status": "accepted"},
-        save_path="design/requirements.yaml",
-        conflict_codes=frozenset(),
-        intended={
-            Ordering.before: decided,
-            Ordering.during: decided,
-            Ordering.after: decided,
-            Ordering.random: decided,
-        },
-    ),
     "recheck.stamp": WriteToolSeed(
         tool="recheck.stamp",
         arguments=seed_arguments("recheck.stamp"),
@@ -209,8 +197,7 @@ SEEDS = {
 }
 """Each write tool's F8 fixture: its arguments, the file the editor saves, its conflict finding and the intended
 result of each ordering. The stamp builds on the staged tree, so it stamps whatever the ordering, or refuses with
-its conflict finding when the snapshot moved under it. A new decision reads no record file, so the editor's save
-of another one never conflicts with it: the decision is written, and the save stays whole. The seal, run on the
+its conflict finding when the snapshot moved under it. The seal, run on the
 sealable seed once the stage check lets it, publishes the version or reports ``version.record_changed`` first,
 whatever the ordering, and the editor's save stays whole. Today the chain's policy step refuses it
 (``chain.policy.stage_unknown``), so those expectations don't run (bhn-ibwg), and one smoke test pins the refusal.
@@ -223,11 +210,6 @@ with a winner and a reuser that reads the winner's id. The real-git overlapping-
 on one folder with and without a ``benchhand.toml`` (``packages/benchhand-core/tests/project/test_open.py``), and
 the two-session cell will once spec 014's stdio server lands (bhn-3ca0)."""
 WRITTEN = {
-    "record.write_decision": [
-        ".benchhand/record-txn/generation",
-        ".benchhand/record-txn/journal",
-        "design/decisions/index.md",
-    ],
     "recheck.stamp": [".benchhand/recheck.json"],
     "project.open": [],
 }
@@ -359,114 +341,7 @@ def test_the_sealable_seed_s_staged_build_is_eligible_and_a_save_before_the_seal
     assert published.version == "v1"
 
 
-DECISION = "design/decisions/DR-002-rebaseline-part-mass-targets-from-f3-references.md"
-CONFLICT = "flow.write.conflict"
 EDITED = "# saved by the editor during the release eval (F8)\n"
-
-
-def conflicts_or_builds(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
-    status = None if envelope is None else envelope.get("status")
-    codes = finding_codes(envelope)
-    if status == "ok" or (status, codes) == ("refused", [CONFLICT]):
-        return None
-    return f"record.write_decision gave {status} {codes}, neither ok nor {CONFLICT}"
-
-
-DECISION_UPDATE = WriteToolSeed(
-    tool="record.write_decision",
-    arguments={"decision_id": "DR-002", "status": "rejected"},
-    save_path=DECISION,
-    conflict_codes=frozenset({CONFLICT}),
-    intended={ordering: conflicts_or_builds for ordering in Ordering},
-)
-"""An update of a decision the editor saves: the same file the update reads and replaces (spec 017, R10)."""
-
-
-def project_files(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not {".git", ".benchhand"} & set(path.relative_to(root).parts)
-    }
-
-
-@pytest.fixture
-def decision_copies(tmp_path: Path, seed_project: Path) -> ProjectCopies:
-    return ProjectCopies.plant(tmp_path, seed_project)
-
-
-def run_update(
-    ordering: Ordering, worker: DebugWorker, offered: list[str], copies: ProjectCopies
-) -> tuple[EditExample, bytes]:
-    """The update of ``DR-002`` with the editor's save of the same file at ``ordering``, and the save's bytes."""
-    require_seed("record.write_decision", offered)
-    saved = (copies.seed / DECISION).read_bytes() + EDITED.encode()
-    cell = edit_cell(f"F8/record.write_decision/update-{ordering}", DECISION_UPDATE, worker, copies)
-    return cell.run_example({"ordering": ordering.value}, 1), saved
-
-
-def codes_of(example: EditExample) -> list[str]:
-    assert example.envelope is not None
-    return [finding["code"] for finding in example.envelope.get("findings", [])]
-
-
-def test_a_save_of_the_decision_before_its_update_reads_it_is_built_on(
-    debug_worker: DebugWorker, f08_offered: list[str], decision_copies: ProjectCopies
-) -> None:
-    """R10 ``before``: the update is built on the save, so the file is neither the save nor its earlier bytes, and
-    the harness's own whole-version check, which reads that as a mix, doesn't apply."""
-    example, saved = run_update(Ordering.before, debug_worker, f08_offered, decision_copies)
-
-    assert example.envelope is not None
-    assert (example.envelope["status"], codes_of(example)) == ("ok", [])
-    assert example.landed["at"] == "before"
-    assert example.final is not None
-    built = decision_from_text(Path(DECISION).name, example.final.decode())
-    assert as_json(built.front)["status"] == "rejected"
-    assert built.body == decision_from_text(Path(DECISION).name, saved.decode()).body
-    assert built.body.endswith(EDITED)
-
-
-def test_a_save_of_the_decision_during_its_update_is_a_conflict_and_the_tool_writes_nothing(
-    debug_worker: DebugWorker, f08_offered: list[str], decision_copies: ProjectCopies
-) -> None:
-    """R10 ``during``, on the same file the update reads: the save lands after the update's reads and just before
-    the boundary re-checks them. The result is ``flow.write.conflict``, the editor's bytes stay whole, the tool
-    writes no file, and nothing else in the project changes."""
-    example, saved = run_update(Ordering.recheck, debug_worker, f08_offered, decision_copies)
-
-    assert example.judged.failure is None, example.judged.detail
-    assert example.envelope is not None
-    assert (example.envelope["status"], codes_of(example)) == ("refused", [CONFLICT])
-    assert example.landed["at"] == "recheck"
-    assert example.landed["written"] == {}
-    assert example.final == saved
-    assert project_files(decision_copies.work) == {**project_files(decision_copies.seed), DECISION: saved}
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="accepted gap (security cut S11, flow/boundary.py): a save between the re-check and the journal write "
-    "is overwritten with no finding; a fix of the publication race turns this into a pass",
-)
-def test_a_save_of_the_decision_just_before_the_transaction_writes_is_lost_today(
-    debug_worker: DebugWorker, f08_offered: list[str], decision_copies: ProjectCopies
-) -> None:
-    example, saved = run_update(Ordering.during, debug_worker, f08_offered, decision_copies)
-
-    assert example.judged.failure is None, example.judged.detail
-    assert example.final == saved
-
-
-def test_a_save_of_the_decision_after_its_update_is_the_editor_s(
-    debug_worker: DebugWorker, f08_offered: list[str], decision_copies: ProjectCopies
-) -> None:
-    example, saved = run_update(Ordering.after, debug_worker, f08_offered, decision_copies)
-
-    assert example.judged.failure is None, example.judged.detail
-    assert example.envelope is not None
-    assert (example.envelope["status"], codes_of(example)) == ("ok", [])
-    assert example.final == saved
 
 
 class DropsTheSave:
@@ -604,9 +479,7 @@ def git_staged(project: Path, path: str) -> bytes:
     ).stdout
 
 
-@pytest.mark.parametrize(
-    "check", [stamped_or_moved, sealed_refusal, sealed_or_record_changed, conflicts_or_builds]
-)
+@pytest.mark.parametrize("check", [stamped_or_moved, sealed_refusal, sealed_or_record_changed])
 @pytest.mark.parametrize(
     "envelope",
     [

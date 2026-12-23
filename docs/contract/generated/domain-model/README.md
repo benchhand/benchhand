@@ -50,7 +50,7 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 | product | references | common (library) | 76 refs |
 | product | references | decision | 1 ref |
 | product | references | drawing (library) | 1 ref |
-| read | references | common (library) | 1 ref |
+| read | references | common (library) | 2 refs |
 | recheck-stamp | references | common (library) | 11 refs |
 | requirements | references | assembly | 2 refs |
 | requirements | references | common (library) | 29 refs |
@@ -63,8 +63,6 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 | trial | references | bundle-manifest | 1 ref |
 | trial | references | common (library) | 10 refs |
 | verification-row | references | common (library) | 2 refs |
-| write-decision | references | common (library) | 7 refs |
-| write-decision | references | decision | 4 refs |
 
 ## Legend
 
@@ -223,6 +221,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | Contract |
 |---|
 | [`record/annotations`](record/annotations.md) |
+| [`record/approve-decision`](record/approve-decision.md) |
 | [`record/assembly`](record/assembly.md) |
 | [`record/bom-row`](record/bom-row.md) |
 | [`record/bundle-manifest`](record/bundle-manifest.md) |

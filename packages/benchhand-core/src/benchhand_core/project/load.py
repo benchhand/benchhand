@@ -132,6 +132,11 @@ def load_decision(root: Path, relative: str) -> Loaded[DecisionFile]:
     text = read_text(root, relative)
     if isinstance(text, Finding):
         return Loaded(relative, None, None, (text,))
+    return parse_decision(relative, text)
+
+
+def parse_decision(relative: str, text: str) -> Loaded[DecisionFile]:
+    """The text ``text`` of the decision file ``relative``, as :func:`load_decision` reads it."""
     match = FRONT_MATTER.match(text)
     if match is None:
         refusal = error(
