@@ -58,7 +58,7 @@ tasks:
       - |
         set +e
         set -uo pipefail
-        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck reuse lint spell lint-toml lint-workflows dead-code complexity import-lint"
+        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat provider-topopt-scikit test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck reuse lint spell lint-toml lint-workflows dead-code complexity import-lint"
         # The tasks run side by side, so reuse must not see bytecode the tests write mid-scan: its ignore list
         # is read once at the start, and a .pyc created after it counts as an unlicensed file.
         export PYTHONDONTWRITEBYTECODE=1
@@ -653,6 +653,14 @@ tasks:
     desc: The sheet-flatmat provider's tests, in its own uv project.
     cmds:
       - uv run --project providers/sheet-flatmat --locked pytest providers/sheet-flatmat/tests -n 4
+
+  # The topopt-scikit provider's tests, in its own uv project: scikit-topt brings numba and matplotlib, which stay out
+  # of the root workspace (providers/topopt-scikit/README.md). They start the provider and drive it with the
+  # conformance kit, with real scikit-topt runs on the topopt-cantilever fixture.
+  provider-topopt-scikit:
+    desc: The topopt-scikit provider's tests, in its own uv project.
+    cmds:
+      - uv run --project providers/topopt-scikit --locked pytest providers/topopt-scikit/tests -n 4
 
   # The FreeCAD provider's lock (spec 015, FR-046; providers/freecad/README.md): `uv lock` providers/freecad/lock/,
   # export

@@ -434,8 +434,8 @@ jobs:
         run: task test-wheel
 
   # Every built-in provider and the reference provider pass the conformance kit (spec 010 FR-060, SC-001). The
-  # providers with a real kernel run their own suites here too, each in its own environment: sheet-flatmat, and the
-  # CadQuery, build123d and standalone suites of providers/kernel (spec 016, FR-006), then the kit's typed call cases against
+  # providers with a real kernel run their own suites here too, each in its own environment: sheet-flatmat,
+  # topopt-scikit, and the CadQuery, build123d and standalone suites of providers/kernel (spec 016, FR-006), then the kit's typed call cases against
   # both kernel providers (`task kernel-conformance`, spec 016 T039). The pull request jobs stay
   # kernel-free (docs/testing.md). Hosted, and in the heavy tier only: an unlabelled pull request and a merge group skip it.
   # It starts beside `lint` and the shards, not after them.
@@ -454,6 +454,8 @@ jobs:
         run: task provider-conformance
       - name: The sheet-flatmat provider's tests, in its own uv project
         run: task provider-sheet-flatmat
+      - name: The topopt-scikit provider's tests, in its own uv project
+        run: task provider-topopt-scikit
       # The `gate_run` tests (a whole project through the gate tools, 1.5 to 2 s each) stay off the pull request and the
       # merge group: `addopts` leaves them out, so the heavy tier runs them here, in the nightly run and in every
       # release candidate's run.

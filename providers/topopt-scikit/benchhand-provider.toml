@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+name = "topopt-scikit"
+version = "1.0.0"
+summary = "Optimises a design space's density field with scikit-topt 0.3.15, a suggestion and never a check."
+kinds = ["solver"]
+command = ["python", "-m", "benchhand_topopt_scikit"]
+
+[protocol]
+min = 1
+max = 1
+
+[[hooks]]
+kind = "solver"
+id = "density"
+
+[environment]
+kind = "uv"
+requires-python = ">=3.13,<3.14"
+dependencies = ["benchhand-topopt-scikit"]
+
+[environment.lock]
+path = "locks/requirements.txt"
+sha256 = "07a23c5b0073ef91ff8f7d6b9e5f7698fffeb11a3324d530a7e08fc2818bc218"
+
+[needs]
+freecad = false
+chromium = false
+network = false
