@@ -1,0 +1,565 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The print orientation of ``kernel/export`` and ``fdm.print_readback`` (design-v8.7 §6 FDM, C-12; M3.20a). Each
+case runs in the provider's environment (``task kernel-test -- build123d``): the provider exports a real part, and
+lib3mf and trimesh read its files back.
+
+A part with a rotation gets an STL turned by it and a 3MF that keeps the mesh and carries the rotation as its build
+item's transform, and both read back as a pass. Then C-12's cases, each a generated file changed in one way, each
+failing by the field it breaks; pairs exported from a wrong shape, which agree with each other and fail against the
+intended STEP; a 3MF whose transform is a little off; the readback's limits; a part exported in one format, which
+earns no readback; and a Linux arm64 host, where build123d's ``py-lib3mf`` is installed and the readback is unknown
+and never a pass. The cases that read files back with lib3mf don't run on Linux arm64, which has no lib3mf; the
+arm64 workflow runs the module there (``.github/workflows/print-oracles.yml``)."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import io
+import os
+import platform
+import sys
+import zipfile
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts.models.project.part_schema import PartFile
+from benchhand_contracts.models.provider.protocol_schema import KernelExportOutput
+from benchhand_core.process.fdm import FdmPlugin
+from benchhand_core.process.fdm import readback as fdm_readback
+from benchhand_core.process.plugin import Part
+from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
+from benchhand_core.providers.manifests import load_manifest
+from benchhand_kernel import export, mesh, print_readback, rotation, step, threemf
+from OCP.BRep import BRep_Builder
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf
+from OCP.TopoDS import TopoDS_Compound
+from provider_driver import Host, provider
+
+if os.environ.get("BENCHHAND_KERNEL_SUITE") != "build123d":
+    pytest.skip("lib3mf and trimesh are in the build123d lock only", allow_module_level=True)
+
+LINUX_ARM64 = sys.platform == "linux" and platform.machine().lower() in {"aarch64", "arm64"}
+needs_oracle = pytest.mark.skipif(LINUX_ARM64, reason="Linux arm64 has no lib3mf: its readback is unknown")
+
+PN = "TST-0001"
+TURNED = {"axis": [1, 0, 0], "deg": 90}
+TURNED_TRANSFORM = "1.000000 0.000000 0.000000 0.000000 0.000000 1.000000 0.000000 -1.000000 0.000000 0.000000 0.000000 0.000000"
+SIZE = (10.0, 20.0, 30.0)
+MANIFEST = Path(__file__).resolve().parents[2] / "manifests" / "kernel-build123d.toml"
+PASS = {"pn": PN, "status": "pass", "failures": []}
+
+
+def box(size: tuple[float, float, float] = SIZE, at: tuple[float, float, float] = (0, 0, 0)) -> Any:
+    return BRepPrimAPI_MakeBox(gp_Pnt(*at), *size).Shape()
+
+
+def cylinder(radius: float, height: float, at: tuple[float, float, float] = (0, 0, 0)) -> Any:
+    return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*at), gp_Dir(0, 0, 1)), radius, height).Shape()
+
+
+def moved(shape: Any, trsf: gp_Trsf) -> Any:
+    return BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+
+
+def scaled(shape: Any, factor: float) -> Any:
+    trsf = gp_Trsf()
+    trsf.SetScale(gp_Pnt(0, 0, 0), factor)
+    return moved(shape, trsf)
+
+
+def compound(*shapes: Any) -> Any:
+    found, builder = TopoDS_Compound(), BRep_Builder()
+    builder.MakeCompound(found)
+    for each in shapes:
+        builder.Add(found, each)
+    return found
+
+
+def plate() -> Any:
+    """A 100 by 100 by 2 mm plate."""
+    return box((100.0, 100.0, 2.0))
+
+
+def holed_plate() -> Any:
+    """The plate with a through hole of radius 5 mm at its centre: 19,843 mm3, where an area times the deflection
+    would admit 1,035 mm3."""
+    return BRepAlgoAPI_Cut(plate(), cylinder(5.0, 4.0, (50.0, 50.0, -1.0))).Shape()
+
+
+def small_body() -> Any:
+    """A separate 5 by 5 by 4 mm body above the plate."""
+    return box((5.0, 5.0, 4.0), (10.0, 10.0, 5.0))
+
+
+def ell() -> Any:
+    """An asymmetric L, off the origin."""
+    return BRepAlgoAPI_Fuse(
+        box((30.0, 10.0, 10.0), (20.0, 30.0, 5.0)), box((10.0, 25.0, 10.0), (20.0, 30.0, 5.0))
+    ).Shape()
+
+
+def mirrored_ell() -> Any:
+    """The L mirrored across the middle of its bounding box: the same box and volume, another part."""
+    trsf = gp_Trsf()
+    trsf.SetMirror(gp_Ax2(gp_Pnt(35.0, 0, 0), gp_Dir(1, 0, 0)))
+    return moved(ell(), trsf)
+
+
+def turned_ell() -> Any:
+    """The L turned a quarter about z before it is placed."""
+    trsf = gp_Trsf()
+    trsf.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 1.5707963267948966)
+    return moved(ell(), trsf)
+
+
+def prepared(
+    base: Path, part: dict[str, Any], shape: Any = None, formats: tuple[str, ...] = ("stl", "3mf")
+) -> dict[str, Any]:
+    """The ``kernel/export`` input of ``shape`` (the box by default) as ``part`` declares it, its STEP in a snapshot
+    under ``base``, its files under ``base/out/exports``."""
+    project, snapshot, out = base / "project", base / "snapshot", base / "out"
+    for folder in (project, snapshot, base / "tmp", out / "exports"):
+        folder.mkdir(parents=True)
+    path = snapshot / f"{PN}.step"
+    step.write_step(box() if shape is None else shape, "part", path)
+    (snapshot / f"{PN}.glb").write_bytes(b"glTF")
+    geometry = {
+        "pn": PN,
+        "step": {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
+        "glb": {"path": str(snapshot / f"{PN}.glb"), "sha256": hashlib.sha256(b"glTF").hexdigest()},
+        "source": "built",
+    }
+    return {
+        "geometry": [geometry],
+        "parts": [part],
+        "formats": list(formats),
+        "outputs": [
+            {"pn": PN, "format": fmt, "path": str(out / "exports" / f"{PN}.{fmt}")} for fmt in formats
+        ],
+    }
+
+
+def export_box(base: Path, part: dict[str, Any], shape: Any = None) -> dict[str, Any]:
+    """The result of exporting ``shape`` (the box by default) as ``part`` declares it, through the provider."""
+    request = prepared(base, part, shape)
+    with provider(base / "project", base / "tmp") as host:
+        return host.export(base / "out", request).result
+
+
+def files(base: Path) -> tuple[bytes, bytes]:
+    exports = base / "out" / "exports"
+    return (exports / f"{PN}.stl").read_bytes(), (exports / f"{PN}.3mf").read_bytes()
+
+
+@pytest.fixture(scope="module")
+def turned(tmp_path_factory: pytest.TempPathFactory) -> tuple[bytes, bytes, dict[str, Any]]:
+    """The STL and the 3MF of the box exported turned 90° about x, and the result that wrote them."""
+    base = tmp_path_factory.mktemp("turned")
+    result = export_box(base, {"pn": PN, "rotation": TURNED})
+    return (*files(base), result)
+
+
+def matrix(stated: dict[str, Any] | None) -> rotation.Matrix:
+    if stated is None:
+        return rotation.IDENTITY
+    turn = rotation.matrix(stated["axis"], stated["deg"])
+    assert turn is not None
+    return turn
+
+
+def expected(shape: Any = None, stated: dict[str, Any] | None = TURNED) -> print_readback.Expected:
+    return export.readback_expected(box() if shape is None else shape, matrix(stated))
+
+
+def _bounds(vertices: list[tuple[float, float, float]]) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    return tuple(min(each[i] for each in vertices) for i in range(3)), tuple(
+        max(each[i] for each in vertices) for i in range(3)
+    )
+
+
+@needs_oracle
+def test_a_turned_part_has_its_stl_turned_and_its_3mf_placed_by_the_rotation_and_both_read_back(
+    turned: tuple[bytes, bytes, dict[str, Any]],
+) -> None:
+    stl, package, result = turned
+    model = threemf.read(package)
+    assert [each.transform for each in model.build] == [TURNED_TRANSFORM]
+    assert _bounds(model.objects[0].vertices) == ((0.0, 0.0, 0.0), (10.0, 20.0, 30.0))
+    assert _bounds(mesh.read_stl(stl)[0]) == ((0.0, -30.0, 0.0), (10.0, 0.0, 20.0))
+    assert result["coverage"] == {"status": "pass"}
+    assert result["output"]["readback"] == [PASS]
+
+
+@needs_oracle
+def test_a_part_without_a_rotation_is_exported_as_modelled_with_no_transform(tmp_path: Path) -> None:
+    result = export_box(tmp_path, {"pn": PN})
+    stl, package = files(tmp_path)
+    assert [each.transform for each in threemf.read(package).build] == [None]
+    assert _bounds(mesh.read_stl(stl)[0]) == ((0.0, 0.0, 0.0), (10.0, 20.0, 30.0))
+    assert result["output"]["readback"] == [PASS]
+
+
+def test_a_rotation_about_an_axis_of_no_length_is_refused_and_writes_nothing(tmp_path: Path) -> None:
+    result = export_box(tmp_path, {"pn": PN, "rotation": {"axis": [0, 0, 0], "deg": 90}})
+    assert result["coverage"] == {
+        "status": "unknown",
+        "reason": f"kernel.export_failed: the rotation of {PN} is about an axis of no length",
+    }
+    assert result["output"]["files"] == result["output"]["readback"] == []
+    assert sorted((tmp_path / "out" / "exports").iterdir()) == []
+
+
+def _model_edited(package: bytes, edit: Callable[[str], str]) -> bytes:
+    """``package`` with its model part rewritten by ``edit``."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(package)) as source, zipfile.ZipFile(out, "w") as target:
+        for name in source.namelist():
+            data = source.read(name)
+            target.writestr(
+                name, edit(data.decode("utf-8")).encode("utf-8") if name == threemf.MODEL_PART else data
+            )
+    return out.getvalue()
+
+
+def _stl_edited(stl: bytes, edit: Callable[[list[Any], list[Any]], tuple[list[Any], list[Any]]]) -> bytes:
+    vertices, triangles = mesh.read_stl(stl)
+    return export.stl_bytes(*edit(list(vertices), list(triangles)))
+
+
+def _rediagonal(vertices: list[Any], triangles: list[Any]) -> tuple[list[Any], list[Any]]:
+    """The mesh with one of the box's square faces split along its other diagonal: the same closed, outward box,
+    with two triangles the 3MF doesn't hold."""
+    first = triangles[0]
+    for index, other in enumerate(triangles[1:], start=1):
+        shared = set(first) & set(other)
+        if len(shared) == 2:
+            a = next(each for each in first if each not in shared)
+            d = next(each for each in other if each not in shared)
+            b, c = (first[(first.index(a) + step) % 3] for step in (1, 2))
+            rest = [each for position, each in enumerate(triangles) if position not in (0, index)]
+            return vertices, [*rest, (a, b, d), (a, d, c)]
+    raise AssertionError("no two triangles of the box share an edge")
+
+
+INCH = ('unit="millimeter"', 'unit="inch"')
+CASES: dict[str, tuple[Callable[[bytes, bytes], tuple[bytes, bytes]], list[str]]] = {
+    "a 3MF rewritten in inches": (
+        lambda stl, package: (stl, _model_edited(package, lambda text: text.replace(*INCH))),
+        ["3mf.unit"],
+    ),
+    "a 3MF with a second build item": (
+        lambda stl, package: (
+            stl,
+            _model_edited(package, lambda text: text.replace("</build>", '<item objectid="1"/></build>')),
+        ),
+        ["3mf.build_items"],
+    ),
+    "a 3MF whose transform isn't the hinted orientation": (
+        lambda stl, package: (
+            stl,
+            _model_edited(package, lambda text: text.replace(f' transform="{TURNED_TRANSFORM}"', "")),
+        ),
+        ["3mf.transform", "stl.bounds", "stl.triangles"],
+    ),
+    "an STL with one face removed": (
+        lambda stl, package: (_stl_edited(stl, lambda v, t: (v, t[1:])), package),
+        ["stl.closed", "stl.triangles"],
+    ),
+    "an STL with one face flipped": (
+        lambda stl, package: (_stl_edited(stl, lambda v, t: (v, [t[0][::-1], *t[1:]])), package),
+        ["stl.winding", "stl.triangles"],
+    ),
+    "an STL moved 0.01 mm from its 3MF": (
+        lambda stl, package: (
+            _stl_edited(stl, lambda v, t: ([(x + 0.01, y, z) for x, y, z in v], t)),
+            package,
+        ),
+        ["stl.bodies", "stl.bounds", "stl.triangles"],
+    ),
+    "an STL whose triangles differ from the 3MF's": (
+        lambda stl, package: (_stl_edited(stl, _rediagonal), package),
+        ["stl.triangles"],
+    ),
+    "an STL with a corner that is not a number": (
+        lambda stl, package: (
+            _stl_edited(stl, lambda v, t: ([(float("nan"), v[0][1], v[0][2]), *v[1:]], t)),
+            package,
+        ),
+        ["stl.read"],
+    ),
+    "an STL with every face reversed": (
+        lambda stl, package: (_stl_edited(stl, lambda v, t: (v, [each[::-1] for each in t])), package),
+        ["stl.volume", "stl.bodies", "stl.triangles"],
+    ),
+}
+
+
+@needs_oracle
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_a_print_file_changed_in_one_way_fails_the_readback_by_the_field_it_breaks(
+    case: str, turned: tuple[bytes, bytes, dict[str, Any]]
+) -> None:
+    change, fields = CASES[case]
+    stl, package = change(*turned[:2])
+    found = print_readback.read_back(PN, stl, package, expected())
+    assert found["status"] == "fail"
+    assert [each["field"] for each in found["failures"]] == fields
+
+
+@needs_oracle
+def test_the_files_as_written_read_back_as_a_pass(turned: tuple[bytes, bytes, dict[str, Any]]) -> None:
+    assert print_readback.read_back(PN, turned[0], turned[1], expected()) == PASS
+
+
+@pytest.fixture(scope="module")
+def exporter(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[Callable[..., tuple[bytes, bytes, dict[str, Any]]]]:
+    """Exports a shape with a rotation through one provider, and gives its STL, its 3MF and the result."""
+    base = tmp_path_factory.mktemp("shapes")
+    (base / "project").mkdir()
+    (base / "tmp").mkdir()
+    made = iter(range(1_000_000))
+    with provider(base / "project", base / "tmp") as host:
+
+        def run(shape: Any, stated: dict[str, Any] | None = TURNED) -> tuple[bytes, bytes, dict[str, Any]]:
+            return _export_with(host, base / f"export-{next(made)}", shape, stated)
+
+        yield run
+
+
+def _export_with(
+    host: Host, base: Path, shape: Any, stated: dict[str, Any] | None
+) -> tuple[bytes, bytes, dict[str, Any]]:
+    part: dict[str, Any] = {"pn": PN} if stated is None else {"pn": PN, "rotation": stated}
+    request = prepared(base, part, shape)
+    result = host.export(base / "out", request).result
+    return (*files(base), result)
+
+
+WRONG: dict[str, tuple[Callable[[], Any], Callable[[], Any]]] = {
+    "the plate's hole filled": (holed_plate, plate),
+    "a separate body removed": (lambda: compound(holed_plate(), small_body()), holed_plate),
+    "a separate body added": (holed_plate, lambda: compound(holed_plate(), small_body())),
+    "the plate shrunk by 1 %": (holed_plate, lambda: scaled(holed_plate(), 0.99)),
+    "a thin plate written in inches as millimetres": (
+        lambda: box((100.0, 100.0, 0.05)),
+        lambda: scaled(box((100.0, 100.0, 0.05)), 1 / 25.4),
+    ),
+    "the L mirrored before it is placed": (ell, mirrored_ell),
+    "the L turned before it is placed": (ell, turned_ell),
+}
+
+
+@needs_oracle
+@pytest.mark.parametrize("case", sorted(WRONG))
+def test_a_pair_made_from_a_wrong_shape_agrees_with_itself_and_fails_against_the_intended_step(
+    case: str, exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]]
+) -> None:
+    """Both files come from the wrong shape, so they hold the same triangles; the readback holds each against the
+    STEP the request meant, and both fail on their bodies."""
+    intended, wrong = WRONG[case]
+    stl, package, _ = exporter(wrong())
+    found = print_readback.read_back(PN, stl, package, expected(intended()))
+    fields = {each["field"] for each in found["failures"]}
+    assert found["status"] == "fail"
+    assert {"3mf.bodies", "stl.bodies"} <= fields
+    assert not fields & {"stl.triangles", "stl.bounds", "3mf.transform"}  # the pair agrees with itself
+
+
+@needs_oracle
+@pytest.mark.parametrize(
+    "case",
+    ["the plate with its hole", "the plate and a separate body", "a thin plate", "the L", "a 10 mm cylinder"],
+)
+def test_the_intended_shapes_and_a_real_cylinder_read_back_as_a_pass(
+    case: str, exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]]
+) -> None:
+    """The intended shapes of the wrong pairs pass, and so does a cylinder 10 mm across and 10 mm high, whose mesh
+    holds 0.114 % less than its B-rep: past the 0.1 %, within its curved area times the deflection."""
+    shape = {
+        "the plate with its hole": holed_plate,
+        "the plate and a separate body": lambda: compound(holed_plate(), small_body()),
+        "a thin plate": lambda: box((100.0, 100.0, 0.05)),
+        "the L": ell,
+        "a 10 mm cylinder": lambda: cylinder(5.0, 10.0),
+    }[case]()
+    _, _, result = exporter(shape)
+    assert result["output"]["readback"] == [PASS]
+
+
+@needs_oracle
+def test_a_part_far_from_the_origin_turned_30_degrees_reads_back_as_a_pass(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
+) -> None:
+    """The export turns the corners by the rotation at six decimals, and the readback places the 3MF by the same
+    numbers: unrounded, a box near x = 10,000 mm turned 30° about z would be 0.004 mm off."""
+    _, _, result = exporter(box((10.0, 20.0, 30.0), (10_000.0, 0.0, 0.0)), {"axis": [0, 0, 1], "deg": 30})
+    assert result["output"]["readback"] == [PASS]
+
+
+@needs_oracle
+def test_a_3mf_whose_transform_is_a_little_off_is_held_against_the_stl_as_it_places_the_mesh(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
+) -> None:
+    """A 4000 mm box exported as modelled, with only the 3MF's x coefficient set to 1.0000005: an entry within 1e-6
+    of the rotation, and a 3MF placed about 0.0019 mm wider than the unchanged STL."""
+    stl, package, result = exporter(box((4000.0, 20.0, 30.0)), None)
+    assert result["output"]["readback"] == [PASS]
+    off = _model_edited(
+        package,
+        lambda text: text.replace(
+            '<item objectid="1"/>',
+            '<item objectid="1" transform="1.0000005 0 0 0 1 0 0 0 1 0 0 0"/>',
+        ),
+    )
+    found = print_readback.read_back(PN, stl, off, expected(box((4000.0, 20.0, 30.0)), None))
+    assert found["status"] == "fail"
+    assert "stl.bounds" in {each["field"] for each in found["failures"]}
+
+
+LIMITED: dict[str, tuple[dict[str, int], list[str]]] = {
+    "an STL past the bytes": ({"file_bytes": 600}, ["3mf.read", "stl.read"]),
+    "a 3MF past the bytes": ({"file_bytes": 1000}, ["3mf.read"]),
+    "a 3MF past what it unpacks to": ({"unpacked_bytes": 1000}, ["3mf.read"]),
+    "a 3MF past its entries": ({"entries": 2}, ["3mf.read"]),
+    "a 3MF past its build items": ({"build_items": 0}, ["3mf.read"]),
+    "a mesh past its triangles": ({"triangles": 11}, ["3mf.read", "stl.read"]),
+    "a mesh past its bodies": ({"bodies": 0}, ["3mf.bodies", "stl.bodies"]),
+}
+
+
+@needs_oracle
+@pytest.mark.parametrize("case", sorted(LIMITED))
+def test_a_file_past_the_readbacks_limits_fails_on_its_field_and_is_not_read_on(
+    case: str, turned: tuple[bytes, bytes, dict[str, Any]]
+) -> None:
+    """The box's STL is 684 bytes, and its 3MF about 2 kB in 3 entries, which unpack to more than 1 kB; the box has
+    1 build item, 12 triangles and 1 body."""
+    limits, fields = LIMITED[case]
+    found = print_readback.read_back(PN, turned[0], turned[1], expected(), print_readback.Limits(**limits))
+    assert found["status"] == "fail"
+    assert [each["field"] for each in found["failures"]] == fields
+
+
+@needs_oracle
+def test_an_stl_of_another_size_than_its_triangle_count_is_not_read_on(
+    turned: tuple[bytes, bytes, dict[str, Any]],
+) -> None:
+    found = print_readback.read_back(PN, turned[0] + b"\0" * 50, turned[1], expected())
+    assert [(each["field"], each["message"]) for each in found["failures"]] == [
+        ("stl.read", "the STL is 734 bytes, and a binary STL of 12 triangles is another size")
+    ]
+
+
+@needs_oracle
+def test_without_lib3mf_the_readback_is_unknown_with_oracle_missing_and_never_a_pass(
+    turned: tuple[bytes, bytes, dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host whose lib3mf doesn't import: unknown, as on a host without it."""
+    monkeypatch.setitem(sys.modules, "lib3mf", None)
+    assert print_readback.read_back(PN, turned[0], turned[1], expected()) == {
+        "pn": PN,
+        "status": "unknown",
+        "failures": [],
+        "reason": "readback.oracle_missing",
+    }
+
+
+def hinted() -> Part:
+    return Part(
+        PN,
+        PartFile.model_validate(
+            {
+                "title": "Box",
+                "supply": "make",
+                "material": "petg",
+                "process": "fdm",
+                "hints": {"fdm": {"orientation": TURNED}},
+            }
+        ),
+    )
+
+
+def through_host(base: Path, request: dict[str, Any]) -> Any:
+    """The reply to ``request`` from the provider the real host starts from its shipped manifest."""
+    connection = start_provider(
+        load_manifest(MANIFEST), [sys.executable, "-m", "benchhand_kernel"], project_root=base / "project"
+    )
+    assert not isinstance(connection, ProviderFailure), connection
+    try:
+        params = {"projectRoot": str(base / "project"), "outDir": str(base / "out"), "input": request}
+        found = call_hook([connection], HookRequest("kernel", "export", params)).result(timeout=300)
+    finally:
+        connection.close()
+    assert found.failure is None, found.failure
+    assert found.result is not None
+    return found
+
+
+def _rotations() -> list[dict[str, Any] | None]:
+    return [
+        fdm_readback.export_rotation(each.arguments["orientation"])
+        for each in FdmPlugin().outputs(hinted(), None, None, {})
+    ]
+
+
+@needs_oracle
+def test_a_hinted_fdm_part_exports_through_the_real_host_and_its_print_readback_passes(
+    tmp_path: Path,
+) -> None:
+    """M3.6's hinted orientation becomes the export's rotation; the real host starts the provider from its shipped
+    manifest, checks the files it lists as it copies them, and the readback the provider sends back makes
+    ``fdm.print_readback`` pass."""
+    rotations = _rotations()
+    assert rotations == [{"axis": [1.0, 0.0, 0.0], "deg": 90.0}] * 2  # the 3MF's and the STL's
+    found = through_host(tmp_path, prepared(tmp_path, {"pn": PN, "rotation": rotations[0]}))
+    assert found.coverage == "pass"
+    output = KernelExportOutput.model_validate(found.result["output"])
+    assert sorted((each.name, each.role) for each in found.artifacts) == [
+        ("exports/TST-0001.3mf", "export-3mf"),
+        ("exports/TST-0001.stl", "export-stl"),
+    ]
+    package = next(each.data for each in found.artifacts if each.role == "export-3mf")
+    assert [each.transform for each in threemf.read(package).build] == [TURNED_TRANSFORM]
+    result = fdm_readback.print_readback(PN, output.readback)
+    assert (result.check, result.status.value, result.reason) == ("fdm.print_readback", "pass", None)
+
+
+@pytest.mark.parametrize("fmt", ["stl", "3mf"])
+def test_a_part_exported_in_one_format_through_the_real_host_earns_no_print_readback(
+    fmt: str, tmp_path: Path
+) -> None:
+    """The export still holds the two files against each other, but only the one asked for is written, so no
+    readback is sent and ``fdm.print_readback`` is unknown."""
+    found = through_host(tmp_path, prepared(tmp_path, {"pn": PN, "rotation": TURNED}, formats=(fmt,)))
+    assert [(each.name, each.role) for each in found.artifacts] == [
+        (f"exports/TST-0001.{fmt}", f"export-{fmt}")
+    ]
+    output = KernelExportOutput.model_validate(found.result["output"])
+    assert output.readback == []
+    result = fdm_readback.print_readback(PN, output.readback)
+    assert (result.status.value, result.reason) == ("unknown", "readback.missing")
+
+
+@pytest.mark.skipif(not LINUX_ARM64, reason="Linux arm64 only: build123d installs py-lib3mf there")
+def test_on_linux_arm64_the_export_writes_both_files_and_the_readback_is_unknown(tmp_path: Path) -> None:
+    """build123d's ``py-lib3mf`` gives a ``lib3mf`` module with another interface on Linux arm64; the readback is
+    unknown there, and the files are still written. Nothing is hidden: the locked environment as it is."""
+    assert (
+        importlib.util.find_spec("lib3mf") is not None
+    )  # py-lib3mf's module, which the readback must not use
+    found = through_host(tmp_path, prepared(tmp_path, {"pn": PN, "rotation": TURNED}))
+    assert sorted(each.name for each in found.artifacts) == ["exports/TST-0001.3mf", "exports/TST-0001.stl"]
+    assert found.result["output"]["readback"] == [
+        {"pn": PN, "status": "unknown", "failures": [], "reason": "readback.oracle_missing"}
+    ]

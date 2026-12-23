@@ -12,6 +12,7 @@ import importlib
 import importlib.metadata
 import importlib.util
 import os
+import platform
 import sys
 from pathlib import Path
 
@@ -47,3 +48,25 @@ def test_benchhand_kernel_comes_from_the_wheel_not_the_checkout() -> None:
 
 def test_the_other_kernel_is_not_in_the_environment() -> None:
     assert importlib.util.find_spec(OTHER[SUITE]) is None
+
+
+@pytest.mark.skipif(SUITE != "build123d", reason="lib3mf and trimesh are in the build123d lock only")
+def test_the_print_readback_oracles_load_on_every_host_but_linux_arm64() -> None:
+    """fdm.print_readback reads the 3MF with lib3mf and the STL with trimesh (design-v8.7 §6 FDM, M3.20a). lib3mf has
+    no Linux arm64 wheel, so the lock leaves the official distribution out there, and build123d's py-lib3mf may give a
+    module of the same name with another interface: the readback isn't available. On macOS arm64 and Linux x86-64 the
+    official distribution must load, or CI fails."""
+    import trimesh
+    from benchhand_kernel import print_readback
+
+    assert trimesh.__version__ == "5.2.6"
+    if sys.platform == "linux" and platform.machine().lower() in {"aarch64", "arm64"}:
+        with pytest.raises(importlib.metadata.PackageNotFoundError):
+            importlib.metadata.distribution("lib3mf")
+        assert print_readback.oracle_available() is False
+        return
+    assert importlib.metadata.version("lib3mf") == "2.5.0"
+    import lib3mf
+
+    assert lib3mf.get_wrapper().GetLibraryVersion() == (2, 5, 0)
+    assert print_readback.oracle_available() is True

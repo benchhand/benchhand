@@ -1,0 +1,63 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelExportOutput": {
+  class: aggregate
+  label: "KernelExportOutput"
+  "provider_protocol__KernelReadbackFailure": {
+    class: owned
+    label: "KernelReadbackFailure  «type»"
+    shape: sql_table
+    "field": "KernelReadbackField" { constraint: "req" }
+    "message": "string" { constraint: "req" }
+  }
+  "provider_protocol__KernelPrintReadback": {
+    class: owned
+    label: "KernelPrintReadback  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "status": "KernelReadbackStatus = pass|fail|unknown" { constraint: "req" }
+    "failures": "KernelReadbackFailure[0..14]" { constraint: "req" }
+    "reason": "KernelCode"
+  }
+  "provider_protocol__KernelExportOutput": {
+    class: owned
+    label: "KernelExportOutput  «type»"
+    shape: sql_table
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "files": "object[0..10000]" { constraint: "req" }
+    "checks": "object[0..10000]" { constraint: "req" }
+    "readback": "KernelPrintReadback[0..5000]"
+  }
+  "provider_protocol__KernelExportOutput__files": {
+    class: owned
+    label: "KernelExportOutput.files  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "format": "KernelExportFormat = stl|3mf" { constraint: "req" }
+    "path": "KernelAbsPath" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+    "bytes": "integer" { constraint: "req" }
+  }
+  "provider_protocol__KernelExportOutput__checks": {
+    class: owned
+    label: "KernelExportOutput.checks  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "format": "KernelExportFormat = stl|3mf" { constraint: "req" }
+    "closed": "boolean" { constraint: "req" }
+    "outward": "boolean" { constraint: "req" }
+    "crack": "string"
+  }
+}
+"stub__provider_protocol__KernelIdentity": {
+  class: stub
+  label: "KernelIdentity"
+  link: "./kernelinspectoutput.svg"
+}
+
+"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelPrintReadback"."failures" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelReadbackFailure": "failures [0..14]" { class: composition }
+"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."files" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput__files": "files [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."checks" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput__checks": "checks [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."readback" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelPrintReadback": "readback [0..5000]" { class: composition }

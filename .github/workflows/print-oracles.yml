@@ -1,0 +1,73 @@
+# yamllint disable rule:line-length
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Each action is pinned to a full SHA with its version as a comment, which zizmor and Renovate read; those lines
+# exceed 80 columns.
+name: print-oracles
+# The print-file readback's oracles on the arm64 hosts (design-v8.7 §6 FDM, §13 Libraries; C-12; M3.20a, bead
+# bhn-ni4ib.34). fdm.print_readback reads the 3MF with lib3mf and the STL with trimesh, both in kernel-build123d's lock.
+# ci.yml's heavy tier runs the build123d suite on Linux x86-64; this workflow builds the same locked environment on
+# the two arm64 hosts and runs the environment smoke test and the readback suite in it:
+# - macOS arm64: the official lib3mf must load and every readback case must pass, so the job fails without it;
+# - Linux arm64: lib3mf has no wheel, and build123d installs py-lib3mf, whose `lib3mf` module has another interface.
+#   The export must still write both files, with the readback unknown with `readback.oracle_missing`.
+#
+# It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. Hosted
+# macOS capacity is scarce and the environment downloads OCP, so a pull request runs it only when it changes the
+# readback, the export, the kernel's locks or manifests, or this file; the nightly run, a release-candidate tag and a
+# dispatch run it too. `merge_group` takes no path filter, so a queue entry doesn't.
+on:
+  pull_request:
+    paths:
+      - providers/kernel/src/benchhand_kernel/print_readback.py
+      - providers/kernel/src/benchhand_kernel/print_bodies.py
+      - providers/kernel/src/benchhand_kernel/export.py
+      - providers/kernel/src/benchhand_kernel/threemf.py
+      - providers/kernel/src/benchhand_kernel/rotation.py
+      - providers/kernel/tests/kernel/test_print_readback.py
+      - providers/kernel/tests/kernel/test_environment.py
+      - providers/kernel/locks/**
+      - providers/kernel/manifests/**
+      - tools/kernel_env/**
+      - .github/workflows/print-oracles.yml
+  schedule:
+    - cron: "41 3 * * *"
+  push:
+    tags: ["rc/v[0-9]*"]
+  workflow_dispatch:
+
+concurrency:
+  group: print-oracles-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  oracles:
+    name: print oracles (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - platform: macos-arm64
+            runner: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+      - run: uv sync --all-packages --locked
+      - name: CPython 3.12, which the kernel environments' locks name
+        run: uv python install 3.12
+      - name: The environment smoke test and the readback suite, in kernel-build123d's locked environment
+        run: >-
+          task kernel-test -- build123d
+          providers/kernel/tests/kernel/test_environment.py
+          providers/kernel/tests/kernel/test_print_readback.py

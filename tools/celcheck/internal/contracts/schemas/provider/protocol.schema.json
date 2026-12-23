@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.5.0",
+  "x-version": "2.6.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -2182,6 +2182,10 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 128
+              },
+              "rotation": {
+                "description": "The part's print orientation, its `[hints.fdm]` orientation (design-v8.7 §6 FDM, M3.20a): the STL's corners are turned by it about the origin, and the 3MF keeps the part's mesh as modelled with the rotation as its one build item's transform. Absent, the part is exported as modelled. A rotation about an axis of no length is refused with `kernel.export_failed`",
+                "$ref": "../project/shared.schema.json#/$defs/ProjectRotation"
               }
             },
             "required": [
@@ -2255,7 +2259,15 @@
             {
               "pn": "LMP-0003",
               "colour": "#FF8000",
-              "material": "PETG"
+              "material": "PETG",
+              "rotation": {
+                "axis": [
+                  1,
+                  0,
+                  0
+                ],
+                "deg": 90
+              }
             }
           ],
           "formats": [
@@ -2277,8 +2289,138 @@
         }
       ]
     },
+    "KernelReadbackField": {
+      "description": "A field of a print file that `fdm.print_readback` found wrong",
+      "anyOf": [
+        {
+          "description": "The 3MF doesn't open, isn't a mesh lib3mf reads, or is past the readback's limits on bytes, entries, build items or triangles",
+          "const": "3mf.read"
+        },
+        {
+          "description": "The 3MF's unit isn't the millimetre",
+          "const": "3mf.unit"
+        },
+        {
+          "description": "The 3MF has other than one build item",
+          "const": "3mf.build_items"
+        },
+        {
+          "description": "The build item's transform isn't the part's rotation as the export writes it, at six decimals, with no shift",
+          "const": "3mf.transform"
+        },
+        {
+          "description": "The 3MF's volume differs from the STEP's by more than the tolerance",
+          "const": "3mf.volume"
+        },
+        {
+          "description": "The 3MF's mesh, as modelled, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds",
+          "const": "3mf.bodies"
+        },
+        {
+          "description": "The STL isn't the binary STL the export writes, is past the readback's limits, has a corner that isn't a finite number, or isn't a mesh trimesh reads",
+          "const": "stl.read"
+        },
+        {
+          "description": "The STL is open",
+          "const": "stl.closed"
+        },
+        {
+          "description": "The STL's faces aren't wound consistently",
+          "const": "stl.winding"
+        },
+        {
+          "description": "The STL has a face of no area",
+          "const": "stl.degenerate"
+        },
+        {
+          "description": "The STL's bounding box is more than 0.001 mm from that of the 3MF's mesh placed by the transform the 3MF carries",
+          "const": "stl.bounds"
+        },
+        {
+          "description": "The STL and the placed 3MF don't hold the same triangles",
+          "const": "stl.triangles"
+        },
+        {
+          "description": "The STL's signed volume isn't positive",
+          "const": "stl.volume"
+        },
+        {
+          "description": "The STL, turned back by the part's rotation, doesn't hold the STEP's shells, each with its volume, centre of mass and bounds",
+          "const": "stl.bodies"
+        }
+      ]
+    },
+    "KernelReadbackStatus": {
+      "description": "What a print-file readback found",
+      "enum": [
+        "pass",
+        "fail",
+        "unknown"
+      ]
+    },
+    "KernelReadbackFailure": {
+      "description": "One field of a print file found wrong, and what was found",
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/KernelReadbackField"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "field",
+        "message"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "field": "3mf.unit",
+          "message": "the 3MF's unit is Inch, not the millimetre"
+        }
+      ]
+    },
+    "KernelPrintReadback": {
+      "description": "One part's print files read back by libraries other than their writer (`fdm.print_readback`, design-v8.7 §6 FDM, C-12): lib3mf reads the 3MF and trimesh the STL, and each file is held against the request's STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code when an oracle isn't installed (`readback.oracle_missing`, on Linux arm64). A `pass` with a `reason` is no pass",
+      "type": "object",
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/KernelPartNumber"
+        },
+        "status": {
+          "$ref": "#/$defs/KernelReadbackStatus"
+        },
+        "failures": {
+          "type": "array",
+          "maxItems": 14,
+          "items": {
+            "$ref": "#/$defs/KernelReadbackFailure"
+          }
+        },
+        "reason": {
+          "$ref": "#/$defs/KernelCode"
+        }
+      },
+      "required": [
+        "pn",
+        "status",
+        "failures"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "pn": "LMP-0003",
+          "status": "unknown",
+          "failures": [],
+          "reason": "readback.oracle_missing"
+        }
+      ]
+    },
     "KernelExportOutput": {
-      "description": "What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, and each mesh check (FR-033)",
+      "description": "What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, each mesh check (FR-033), and each part's print-file readback",
       "type": "object",
       "properties": {
         "kernel": {
@@ -2350,6 +2492,14 @@
             ],
             "additionalProperties": false
           }
+        },
+        "readback": {
+          "description": "One per part exported in both formats whose two files were written, when the provider reads its print files back; a part exported in one format has none, and a provider before 2.6.0 sends none",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelPrintReadback"
+          }
         }
       },
       "required": [
@@ -2393,6 +2543,18 @@
               "closed": false,
               "outward": true,
               "crack": "edge (12, 13) has one triangle"
+            }
+          ],
+          "readback": [
+            {
+              "pn": "LMP-0003",
+              "status": "fail",
+              "failures": [
+                {
+                  "field": "stl.closed",
+                  "message": "trimesh finds the STL open"
+                }
+              ]
             }
           ]
         }
