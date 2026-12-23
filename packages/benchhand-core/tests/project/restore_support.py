@@ -66,10 +66,12 @@ class Restorable:
         return restore_version(self.open(), self.version, op_id or new_ulid())
 
 
-def build(root: Path, edit: Callable[[Path], None] | None = None) -> Restorable:
-    """The bracket at ``root/repo`` saved with Ta and Tb as T, then Ea and Eb on disk; ``edit`` changes the
-    folder further before the save."""
-    project = world(root)
+def build(
+    root: Path, edit: Callable[[Path], None] | None = None, *, subfolder: str | None = None
+) -> Restorable:
+    """The bracket at ``root/repo``, or at ``subfolder`` in it, saved with Ta and Tb as T, then Ea and Eb on disk;
+    ``edit`` changes the folder further before the save."""
+    project = world(root, subfolder=subfolder)
     _write(project.folder, {A: TA, B: TB})
     if edit is not None:
         edit(project.folder)
@@ -81,7 +83,8 @@ def build(root: Path, edit: Callable[[Path], None] | None = None) -> Restorable:
 def clone(template: Restorable, root: Path) -> Restorable:
     """A copy of ``template``'s repository and machine library under ``root``."""
     shutil.copytree(template.world.root.parent, root, symlinks=True)
-    world_copy = World(root / "repo", root / "repo", root / "config" / "benchhand")
+    folder = root / "repo" / template.folder.relative_to(template.world.root)
+    world_copy = World(root / "repo", folder, root / "config" / "benchhand")
     return Restorable(world_copy, template.version, template.t)
 
 
