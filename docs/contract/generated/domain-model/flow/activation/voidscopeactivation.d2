@@ -1,0 +1,132 @@
+...@../../classes
+direction: right
+
+"aggregate__flow_activation__VoidScopeActivation": {
+  class: aggregate
+  label: "VoidScopeActivation"
+  "flow_activation__VoidScopeActivation": {
+    class: owned
+    label: "VoidScopeActivation  «type»"
+    shape: sql_table
+    "stage": "VoidScopeStage" { constraint: "req" }
+    "voided": "VoidedFacts" { constraint: "req" }
+  }
+  "flow_activation__VoidScopeStage": {
+    class: owned
+    label: "VoidScopeStage  «type»"
+    shape: sql_table
+    "id": "stage" { constraint: "req" }
+    "index": "integer" { constraint: "req" }
+    "built_on": "version"
+  }
+  "flow_activation__VoidedFacts": {
+    class: owned
+    label: "VoidedFacts  «type»"
+    shape: sql_table
+    "stage": "StagePosition" { constraint: "req" }
+    "version": "version" { constraint: "req" }
+  }
+}
+"aggregate__flow_activation__DispatchActivation": {
+  class: aggregate
+  label: "DispatchActivation"
+  "flow_activation__DispatchActivation": {
+    class: owned
+    label: "DispatchActivation  «type»"
+    shape: sql_table
+    "obligation": "obligation" { constraint: "req" }
+    "operation": "DispatchOperation" { constraint: "req" }
+  }
+  "flow_activation__DispatchOperation": {
+    class: owned
+    label: "DispatchOperation  «type»"
+    shape: sql_table
+    "kind": "semantic_id"
+  }
+}
+"aggregate__flow_activation__RigorActivation": {
+  class: aggregate
+  label: "RigorActivation"
+  "flow_activation__RigorActivation": {
+    class: owned
+    label: "RigorActivation  «type»"
+    shape: sql_table
+    "policy": "RigorPolicy" { constraint: "req" }
+    "record": "RecordFacts" { constraint: "req" }
+  }
+  "flow_activation__RigorPolicy": {
+    class: owned
+    label: "RigorPolicy  «type»"
+    shape: sql_table
+    "rigor": "rigor = standard|regulated" { constraint: "req" }
+  }
+}
+"aggregate__flow_activation__DesignParametersActivation": {
+  class: aggregate
+  label: "DesignParametersActivation"
+  "flow_activation__DesignParametersActivation": {
+    class: owned
+    label: "DesignParametersActivation  «type»"
+    shape: sql_table
+    "part": "DesignParameterFacts" { constraint: "req" }
+  }
+  "flow_activation__DesignParameterFacts": {
+    class: owned
+    label: "DesignParameterFacts  «type»"
+    shape: sql_table
+    "parameters": "parameter_spec by key" { constraint: "req" }
+  }
+}
+"flow_activation__FidelityActivation": {
+  class: owned
+  label: "FidelityActivation  «type»"
+  shape: sql_table
+  "stage": "stage" { constraint: "req" }
+  "stage_order": "StageOrderEntries" { constraint: "req" }
+}
+"flow_activation__StagePosition": {
+  class: owned
+  label: "StagePosition  «type»"
+  shape: sql_table
+  "id": "stage" { constraint: "req" }
+  "index": "integer" { constraint: "req" }
+}
+"flow_activation__GateStateFacts": {
+  class: owned
+  label: "GateStateFacts  «type»"
+  shape: sql_table
+  "id": "gate_id" { constraint: "req" }
+  "kind": "enum single-human|provisional+full+human" { constraint: "req" }
+  "approved": "boolean" { constraint: "req" }
+}
+"stub__flow_activation__RecordFacts": {
+  class: stub
+  label: "RecordFacts"
+  link: "./recordfacts.svg"
+}
+"stub__flow_activation__StageOrderEntries": {
+  class: stub
+  label: "StageOrderEntries"
+  link: "./checksbyiterationactivation.svg"
+}
+"stub__record_common__obligation": {
+  class: stub
+  label: "obligation\n(record/common)"
+  link: "../../record/common/fact.svg"
+}
+"stub__record_part__parameter_spec": {
+  class: stub
+  label: "parameter_spec\n(record/part)"
+  link: "../../record/part/part.svg"
+}
+
+"aggregate__flow_activation__VoidScopeActivation"."flow_activation__VoidScopeActivation"."stage" -> "aggregate__flow_activation__VoidScopeActivation"."flow_activation__VoidScopeStage": "stage [1]" { class: composition }
+"aggregate__flow_activation__VoidScopeActivation"."flow_activation__VoidedFacts"."stage" -> "flow_activation__StagePosition": "stage [1]" { class: composition }
+"aggregate__flow_activation__VoidScopeActivation"."flow_activation__VoidScopeActivation"."voided" -> "aggregate__flow_activation__VoidScopeActivation"."flow_activation__VoidedFacts": "voided [1]" { class: composition }
+"aggregate__flow_activation__DispatchActivation"."flow_activation__DispatchActivation"."obligation" -> "stub__record_common__obligation": "obligation [1]" { class: association }
+"aggregate__flow_activation__DispatchActivation"."flow_activation__DispatchActivation"."operation" -> "aggregate__flow_activation__DispatchActivation"."flow_activation__DispatchOperation": "operation [1]" { class: composition }
+"flow_activation__FidelityActivation"."stage_order" -> "stub__flow_activation__StageOrderEntries": "stage_order [1]" { class: composition }
+"aggregate__flow_activation__RigorActivation"."flow_activation__RigorActivation"."policy" -> "aggregate__flow_activation__RigorActivation"."flow_activation__RigorPolicy": "policy [1]" { class: composition }
+"aggregate__flow_activation__RigorActivation"."flow_activation__RigorActivation"."record" -> "stub__flow_activation__RecordFacts": "record [1]" { class: composition }
+"aggregate__flow_activation__DesignParametersActivation"."flow_activation__DesignParameterFacts"."parameters" -> "stub__record_part__parameter_spec": "parameters [0..*]" { class: association }
+"aggregate__flow_activation__DesignParametersActivation"."flow_activation__DesignParametersActivation"."part" -> "aggregate__flow_activation__DesignParametersActivation"."flow_activation__DesignParameterFacts": "part [1]" { class: composition }

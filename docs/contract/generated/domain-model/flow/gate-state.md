@@ -6,11 +6,9 @@ Provisional: the state of one flow gate. The object is closed
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `gate-state`
 
-![Diagram 1 of flow/gate-state, gate-state: the table below lists its relationships](gate-state/01-gate-state.svg)
+![Diagram 1 of flow/gate-state, gate-state: the table below lists its relationships](gate-state/gate-state.svg)
 
 Diagram 1 has no relationships.
 

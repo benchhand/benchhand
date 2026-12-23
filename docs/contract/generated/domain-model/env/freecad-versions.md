@@ -6,11 +6,9 @@ Provisional: freecad-versions.toml (spec 015, FR-001 to FR-004; ADR-0005), every
 
 ## Diagrams
 
-3 types in 1 diagrams.
-
 ### 1. `freecad-versions`
 
-![Diagram 1 of env/freecad-versions, freecad-versions: the table below lists its relationships](freecad-versions/01-freecad-versions.svg)
+![Diagram 1 of env/freecad-versions, freecad-versions: the table below lists its relationships](freecad-versions/freecad-versions.svg)
 
 Relationships in diagram 1:
 

@@ -6,11 +6,9 @@ Provisional: the payload of selection.assess, computed from the record and never
 
 ## Diagrams
 
-10 types in 1 diagrams.
-
 ### 1. `selection-assessment`
 
-![Diagram 1 of record/selection-assessment, selection-assessment: the table below lists its relationships](selection-assessment/01-selection-assessment.svg)
+![Diagram 1 of record/selection-assessment, selection-assessment: the table below lists its relationships](selection-assessment/selection-assessment.svg)
 
 Relationships in diagram 1:
 

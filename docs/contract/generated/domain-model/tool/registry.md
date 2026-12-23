@@ -6,11 +6,9 @@ Provisional: every built benchhand tool, as the generator lifts it from the cont
 
 ## Diagrams
 
-3 types in 1 diagrams.
-
 ### 1. `registry`
 
-![Diagram 1 of tool/registry, registry: the table below lists its relationships](registry/01-registry.svg)
+![Diagram 1 of tool/registry, registry: the table below lists its relationships](registry/registry.svg)
 
 Relationships in diagram 1:
 

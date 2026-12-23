@@ -1,0 +1,77 @@
+...@../../classes
+direction: right
+
+"aggregate__project_profile": {
+  class: aggregate
+  label: "profile"
+  "project_profile": {
+    class: document
+    label: "profile  «document»"
+    shape: sql_table
+    "answers": "ProfileAnswers" { constraint: "req" }
+    "decision": "decision"
+  }
+  "project_profile__ProfileAnswers": {
+    class: owned
+    label: "ProfileAnswers  «type»"
+    shape: sql_table
+    "fea": "ProfileFeaAnswer"
+    "stack_up": "ProfileStackUpAnswer"
+    "critique": "ProfileCritiqueAnswer"
+    "processes": "ProfileProcessAnswers"
+    "storage": "ProfileStorageAnswers"
+  }
+  "project_profile__ProfileFeaAnswer": {
+    class: owned
+    label: "ProfileFeaAnswer  «type»"
+    shape: sql_table
+    "value": "fea"
+    "accepted_default": "const true"
+  }
+  "project_profile__ProfileStackUpAnswer": {
+    class: owned
+    label: "ProfileStackUpAnswer  «type»"
+    shape: sql_table
+    "value": "stack_up = auto|on|off"
+    "accepted_default": "const true"
+  }
+  "project_profile__ProfileCritiqueAnswer": {
+    class: owned
+    label: "ProfileCritiqueAnswer  «type»"
+    shape: sql_table
+    "value": "critique = full|light|off"
+    "accepted_default": "const true"
+  }
+  "project_profile__ProfileStorageAnswers": {
+    class: owned
+    label: "ProfileStorageAnswers  «type»"
+    shape: sql_table
+    "sealed_binaries": "ProfileSealedBinariesAnswer"
+  }
+  "project_profile__ProfileSealedBinariesAnswer": {
+    class: owned
+    label: "ProfileSealedBinariesAnswer  «type»"
+    shape: sql_table
+    "value": "sealed_binaries = ignored|lfs|git"
+    "accepted_default": "const true"
+  }
+}
+"stub__project_profile__ProfileProcessAnswers": {
+  class: stub
+  label: "ProfileProcessAnswers"
+  link: "./profileprocessanswers.svg"
+}
+"stub__record_product__fea": {
+  class: stub
+  label: "fea\n(record/product)"
+  link: "../../record/product/profile.svg"
+}
+
+"aggregate__project_profile"."project_profile__ProfileFeaAnswer"."value" -> "stub__record_product__fea": "value [0..1]" { class: association }
+"aggregate__project_profile"."project_profile__ProfileAnswers"."fea" -> "aggregate__project_profile"."project_profile__ProfileFeaAnswer": "fea [0..1]" { class: composition }
+"aggregate__project_profile"."project_profile__ProfileAnswers"."stack_up" -> "aggregate__project_profile"."project_profile__ProfileStackUpAnswer": "stack_up [0..1]" { class: composition }
+"aggregate__project_profile"."project_profile__ProfileAnswers"."critique" -> "aggregate__project_profile"."project_profile__ProfileCritiqueAnswer": "critique [0..1]" { class: composition }
+"aggregate__project_profile"."project_profile__ProfileAnswers"."processes" -> "stub__project_profile__ProfileProcessAnswers": "processes [0..1]" { class: composition }
+"aggregate__project_profile"."project_profile__ProfileStorageAnswers"."sealed_binaries" -> "aggregate__project_profile"."project_profile__ProfileSealedBinariesAnswer": "sealed_binaries [0..1]" { class: composition }
+"aggregate__project_profile"."project_profile__ProfileAnswers"."storage" -> "aggregate__project_profile"."project_profile__ProfileStorageAnswers": "storage [0..1]" { class: composition }
+"aggregate__project_profile"."project_profile"."answers" -> "aggregate__project_profile"."project_profile__ProfileAnswers": "answers [1]" { class: composition }

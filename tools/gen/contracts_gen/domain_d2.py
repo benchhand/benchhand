@@ -29,6 +29,7 @@ the overview's documents and libraries have different shapes.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import posixpath
 import re
@@ -276,6 +277,9 @@ class Diagram:
     """One-based, within the contract."""
     title: str
     aggregates: tuple[Aggregate, ...]
+    key: str
+    """The file name, with no position in it: the slug of the first type, so that adding a type elsewhere in
+    the contract renames no file. A slug that two diagrams share gets a short hash of the first type's id."""
 
     @property
     def owned(self) -> list[str]:
@@ -283,8 +287,8 @@ class Diagram:
 
     @property
     def path(self) -> str:
-        """Where the diagram is written, without a suffix: ``record/part/01-part``."""
-        return f"{self.stem}/{self.number:02d}-{_slug(self.title)}"
+        """Where the diagram is written, without a suffix: ``record/part/part``."""
+        return f"{self.stem}/{self.key}"
 
 
 @dataclass(frozen=True)
@@ -320,10 +324,24 @@ def _diagrams_of(model: DomainModel, stem: str) -> list[Diagram]:
     root = next((class_ for class_ in ids if class_ == _root_id(stem)), None)
     aggregates = _aggregates(ids, parents, root)
     pages = _pack(aggregates, links, root)
+    slugs = [_slug(model.classes[page[0].root].label) for page in pages]
+    shared = {slug for slug, count in Counter(slugs).items() if count > 1}
     return [
-        Diagram(stem, number, model.classes[page[0].root].label, tuple(page))
-        for number, page in enumerate(pages, start=1)
+        Diagram(
+            stem,
+            number,
+            model.classes[page[0].root].label,
+            tuple(page),
+            _diagram_key(slug, page[0].root, slug in shared),
+        )
+        for number, (page, slug) in enumerate(zip(pages, slugs, strict=True), start=1)
     ]
+
+
+def _diagram_key(slug: str, root: str, shared: bool) -> str:
+    if not shared:
+        return slug
+    return f"{slug}-{hashlib.sha256(root.encode()).hexdigest()[:6]}"
 
 
 def _root_id(stem: str) -> str:
@@ -562,7 +580,7 @@ def _refs_label(count: int) -> str:
 
 def diagram_caption(model: DomainModel, diagram: Diagram) -> Caption:
     """The title and description of one diagram's SVG: its types, then each relationship."""
-    title = f"{diagram.stem}, diagram {diagram.number}: {diagram.title}"
+    title = f"{diagram.stem}: {diagram.title}"
     types = ", ".join(model.classes[member].label for member in diagram.owned)
     rows = relationship_rows(model, diagram)
     arrows = f"{len(rows)} relationships: {_spelled_out(rows)}." if rows else "No relationships."

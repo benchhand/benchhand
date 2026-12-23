@@ -6,17 +6,15 @@ Provisional: the arguments of the flow.migrate tool (spec 001, FR-075). Without 
 
 ## Diagrams
 
-10 types in 2 diagrams.
-
 ### 1. `migration`
 
-![Diagram 1 of flow/migration, migration: the table below lists its relationships](migration/01-migration.svg)
+![Diagram 1 of flow/migration, migration: the table below lists its relationships](migration/migration.svg)
 
 Diagram 1 has no relationships.
 
 ### 2. `MigrationResult`
 
-![Diagram 2 of flow/migration, MigrationResult: the table below lists its relationships](migration/02-migrationresult.svg)
+![Diagram 2 of flow/migration, MigrationResult: the table below lists its relationships](migration/migrationresult.svg)
 
 Relationships in diagram 2:
 

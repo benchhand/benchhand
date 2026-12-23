@@ -6,11 +6,9 @@ Provisional: what a benchhand tool declares about itself. Every MCP tool and eve
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `descriptor`
 
-![Diagram 1 of tool/descriptor, descriptor: the table below lists its relationships](descriptor/01-descriptor.svg)
+![Diagram 1 of tool/descriptor, descriptor: the table below lists its relationships](descriptor/descriptor.svg)
 
 Relationships in diagram 1:
 

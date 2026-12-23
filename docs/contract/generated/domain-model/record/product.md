@@ -6,11 +6,9 @@ The product record, design/product.yaml: the product's identity, units, regime a
 
 ## Diagrams
 
-36 types in 5 diagrams.
-
 ### 1. `product`
 
-![Diagram 1 of record/product, product: the table below lists its relationships](product/01-product.svg)
+![Diagram 1 of record/product, product: the table below lists its relationships](product/product.svg)
 
 Relationships in diagram 1:
 
@@ -30,7 +28,7 @@ Relationships in diagram 1:
 
 ### 2. `use_case`
 
-![Diagram 2 of record/product, use_case: the table below lists its relationships](product/02-use-case.svg)
+![Diagram 2 of record/product, use_case: the table below lists its relationships](product/use-case.svg)
 
 Relationships in diagram 2:
 
@@ -86,7 +84,7 @@ Relationships in diagram 2:
 
 ### 3. `product.flow`
 
-![Diagram 3 of record/product, product.flow: the table below lists its relationships](product/03-product-flow.svg)
+![Diagram 3 of record/product, product.flow: the table below lists its relationships](product/product-flow.svg)
 
 Relationships in diagram 3:
 
@@ -103,7 +101,7 @@ Relationships in diagram 3:
 
 ### 4. `profile`
 
-![Diagram 4 of record/product, profile: the table below lists its relationships](product/04-profile.svg)
+![Diagram 4 of record/product, profile: the table below lists its relationships](product/profile.svg)
 
 Relationships in diagram 4:
 
@@ -116,7 +114,7 @@ Relationships in diagram 4:
 
 ### 5. `use_case.consequences`
 
-![Diagram 5 of record/product, use_case.consequences: the table below lists its relationships](product/05-use-case-consequences.svg)
+![Diagram 5 of record/product, use_case.consequences: the table below lists its relationships](product/use-case-consequences.svg)
 
 Relationships in diagram 5:
 

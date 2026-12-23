@@ -6,11 +6,9 @@ Provisional: what the caller of `benchhand <provider> <cmd>` gives, which both i
 
 ## Diagrams
 
-3 types in 1 diagrams.
-
 ### 1. `cli`
 
-![Diagram 1 of provider/cli, cli: the table below lists its relationships](cli/01-cli.svg)
+![Diagram 1 of provider/cli, cli: the table below lists its relationships](cli/cli.svg)
 
 Diagram 1 has no relationships.
 

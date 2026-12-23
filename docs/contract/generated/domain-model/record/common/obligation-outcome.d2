@@ -1,0 +1,155 @@
+...@../../classes
+direction: right
+
+"record_common__obligation_outcome": {
+  class: owned
+  label: "obligation_outcome  «type»"
+  shape: sql_table
+  "obligation": "obligation_id" { constraint: "req" }
+  "outcome": "outcome = pass|fail|unknown|not_applicable|not_assessed" { constraint: "req" }
+  "reason": "not_assessed_reason = calibration_off|no_capability_profile"
+  "level": "evidence_level = cad_valid|geometrically_manufacturable|pro…"
+  "method": "text" { constraint: "req" }
+  "source": "source"
+  "uncertainty": "text"
+  "coverage": "text" { constraint: "req" }
+  "findings": "semantic_ids"
+}
+"record_common__target": {
+  class: owned
+  label: "target  «type»"
+  shape: sql_table
+  "feature": "semantic_id" { constraint: "req" }
+  "region": "semantic_id"
+  "component": "semantic_id"
+}
+"record_common__texts_fact": {
+  class: union
+  label: "texts_fact  «abstract»"
+  shape: sql_table
+  "status": "discriminator" { constraint: "req" }
+}
+"record_common__boolean_fact": {
+  class: union
+  label: "boolean_fact  «abstract»"
+  shape: sql_table
+  "status": "discriminator" { constraint: "req" }
+}
+"record_common__waiver": {
+  class: owned
+  label: "waiver  «type»"
+  shape: sql_table
+  "decision": "decision" { constraint: "req" }
+  "subject": "subject" { constraint: "req" }
+  "obligation": "obligation_id"
+  "criterion": "text" { constraint: "req" }
+  "operating_envelope": "text" { constraint: "req" }
+  "valid_until": "date"
+  "until_change": "text"
+  "reason": "text" { constraint: "req" }
+  "consequence": "text" { constraint: "req" }
+  "authority": "text" { constraint: "req" }
+}
+"record_common__fact_not_applicable": {
+  class: owned
+  label: "fact_not_applicable  «type»"
+  shape: sql_table
+  "status": "const not_applicable" { constraint: "req" }
+  "reason": "text" { constraint: "req" }
+  "decision": "decision"
+}
+"record_common__text_fact__known": {
+  class: owned
+  label: "text_fact.known  «type»"
+  shape: sql_table
+  "value": "text" { constraint: "req" }
+}
+"record_common__quantity_fact__known": {
+  class: owned
+  label: "quantity_fact.known  «type»"
+  shape: sql_table
+  "value": "quantity" { constraint: "req" }
+}
+"record_common__texts_fact__known": {
+  class: owned
+  label: "texts_fact.known  «type»"
+  shape: sql_table
+  "value": "texts" { constraint: "req" }
+}
+"record_common__boolean_fact__known": {
+  class: owned
+  label: "boolean_fact.known  «type»"
+  shape: sql_table
+  "value": "boolean" { constraint: "req" }
+}
+"stub__common_quantity__quantity": {
+  class: stub
+  label: "quantity\n(common/quantity)"
+  link: "../../common/quantity/quantity.svg"
+}
+"stub__record_common__fact": {
+  class: stub
+  label: "fact"
+  link: "./fact.svg"
+}
+"stub__record_common__fact_known": {
+  class: stub
+  label: "fact_known"
+  link: "./fact.svg"
+}
+"stub__record_common__fact_open": {
+  class: stub
+  label: "fact_open"
+  link: "./fact.svg"
+}
+"stub__record_common__fact_unknown": {
+  class: stub
+  label: "fact_unknown"
+  link: "./finding.svg"
+}
+"stub__record_common__money_fact": {
+  class: stub
+  label: "money_fact"
+  link: "./fact.svg"
+}
+"stub__record_common__quantity_fact": {
+  class: stub
+  label: "quantity_fact"
+  link: "./fact.svg"
+}
+"stub__record_common__source": {
+  class: stub
+  label: "source"
+  link: "./finding.svg"
+}
+"stub__record_common__subject": {
+  class: stub
+  label: "subject"
+  link: "./finding.svg"
+}
+"stub__record_common__text_fact": {
+  class: stub
+  label: "text_fact"
+  link: "./fact.svg"
+}
+
+"record_common__fact_not_applicable" -> "stub__record_common__fact_open": { class: inheritance }
+"record_common__text_fact__known" -> "stub__record_common__fact_known": { class: inheritance }
+"record_common__text_fact__known" -> "stub__record_common__text_fact": { class: inheritance }
+"record_common__fact_not_applicable" -> "stub__record_common__text_fact": { class: inheritance }
+"record_common__quantity_fact__known" -> "stub__record_common__fact_known": { class: inheritance }
+"record_common__quantity_fact__known" -> "stub__record_common__quantity_fact": { class: inheritance }
+"record_common__fact_not_applicable" -> "stub__record_common__quantity_fact": { class: inheritance }
+"record_common__fact_not_applicable" -> "stub__record_common__money_fact": { class: inheritance }
+"record_common__fact_not_applicable" -> "stub__record_common__fact": { class: inheritance }
+"record_common__texts_fact__known" -> "stub__record_common__fact_known": { class: inheritance }
+"record_common__texts_fact__known" -> "record_common__texts_fact": { class: inheritance }
+"stub__record_common__fact_unknown" -> "record_common__texts_fact": { class: inheritance }
+"record_common__fact_not_applicable" -> "record_common__texts_fact": { class: inheritance }
+"record_common__boolean_fact__known" -> "stub__record_common__fact_known": { class: inheritance }
+"record_common__boolean_fact__known" -> "record_common__boolean_fact": { class: inheritance }
+"stub__record_common__fact_unknown" -> "record_common__boolean_fact": { class: inheritance }
+"record_common__fact_not_applicable" -> "record_common__boolean_fact": { class: inheritance }
+"record_common__quantity_fact__known"."value" -> "stub__common_quantity__quantity": "value [1]" { class: association }
+"record_common__obligation_outcome"."source" -> "stub__record_common__source": "source [0..1]" { class: composition }
+"record_common__waiver"."subject" -> "stub__record_common__subject": "subject [1]" { class: composition }

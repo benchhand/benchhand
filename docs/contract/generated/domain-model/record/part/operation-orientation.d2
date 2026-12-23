@@ -1,0 +1,51 @@
+...@../../classes
+direction: right
+
+"aggregate__record_part__operation__orientation": {
+  class: aggregate
+  label: "operation.orientation"
+  "record_part__operation__orientation": {
+    class: union
+    label: "operation.orientation  «union»"
+    shape: sql_table
+  }
+  "record_part__orientation": {
+    class: owned
+    label: "orientation  «type»"
+    shape: sql_table
+    "status": "enum proposed|approved" { constraint: "req" }
+    "rotation": "object" { constraint: "req" }
+    "decision": "decision"
+    "selection": "semantic_id"
+    "note": "text"
+  }
+  "record_part__orientation__rotation": {
+    class: union
+    label: "orientation.rotation  «union»"
+    shape: sql_table
+  }
+  "record_part__orientation__rotation__1": {
+    class: owned
+    label: "orientation.rotation.1  «type»"
+    shape: sql_table
+    "quaternion": "number[4]" { constraint: "req" }
+  }
+  "record_part__orientation__rotation__2": {
+    class: owned
+    label: "orientation.rotation.2  «type»"
+    shape: sql_table
+    "axis": "vector" { constraint: "req" }
+    "angle_deg": "number" { constraint: "req" }
+  }
+}
+"stub__record_common__fact_open": {
+  class: stub
+  label: "fact_open\n(record/common)"
+  link: "../common/fact.svg"
+}
+
+"aggregate__record_part__operation__orientation"."record_part__orientation__rotation__1" -> "aggregate__record_part__operation__orientation"."record_part__orientation__rotation": { class: inheritance }
+"aggregate__record_part__operation__orientation"."record_part__orientation__rotation__2" -> "aggregate__record_part__operation__orientation"."record_part__orientation__rotation": { class: inheritance }
+"aggregate__record_part__operation__orientation"."record_part__orientation" -> "aggregate__record_part__operation__orientation"."record_part__operation__orientation": { class: inheritance }
+"stub__record_common__fact_open" -> "aggregate__record_part__operation__orientation"."record_part__operation__orientation": { class: inheritance }
+"aggregate__record_part__operation__orientation"."record_part__orientation"."rotation" -> "aggregate__record_part__operation__orientation"."record_part__orientation__rotation": "rotation [1]" { class: composition }

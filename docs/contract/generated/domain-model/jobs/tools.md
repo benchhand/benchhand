@@ -6,11 +6,9 @@ Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, whic
 
 ## Diagrams
 
-6 types in 1 diagrams.
-
 ### 1. `tools`
 
-![Diagram 1 of jobs/tools, tools: the table below lists its relationships](tools/01-tools.svg)
+![Diagram 1 of jobs/tools, tools: the table below lists its relationships](tools/tools.svg)
 
 Relationships in diagram 1:
 

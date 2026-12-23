@@ -6,11 +6,9 @@ Provisional: requirements.toml, the requirements by id. The object is closed (de
 
 ## Diagrams
 
-3 types in 1 diagrams.
-
 ### 1. `ProjectRequirement`
 
-![Diagram 1 of project/requirements, ProjectRequirement: the table below lists its relationships](requirements/01-projectrequirement.svg)
+![Diagram 1 of project/requirements, ProjectRequirement: the table below lists its relationships](requirements/projectrequirement.svg)
 
 Relationships in diagram 1:
 

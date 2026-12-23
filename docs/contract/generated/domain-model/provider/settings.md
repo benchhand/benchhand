@@ -6,11 +6,9 @@ Provisional: the providers table of the user's and the project's benchhand.toml,
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `settings`
 
-![Diagram 1 of provider/settings, settings: the table below lists its relationships](settings/01-settings.svg)
+![Diagram 1 of provider/settings, settings: the table below lists its relationships](settings/settings.svg)
 
 Relationships in diagram 1:
 

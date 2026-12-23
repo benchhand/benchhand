@@ -6,11 +6,9 @@ Provisional: the rule-scope file, contracts/cel/scopes.yaml (ADR-0020). It decla
 
 ## Diagrams
 
-5 types in 1 diagrams.
-
 ### 1. `scope`
 
-![Diagram 1 of cel/scope, scope: the table below lists its relationships](scope/01-scope.svg)
+![Diagram 1 of cel/scope, scope: the table below lists its relationships](scope/scope.svg)
 
 Relationships in diagram 1:
 

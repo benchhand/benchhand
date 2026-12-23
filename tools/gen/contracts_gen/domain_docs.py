@@ -15,7 +15,6 @@ the pages. ``domain-model.md`` is a stub that points at the README, so earlier l
 from __future__ import annotations
 
 import posixpath
-from collections import Counter
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -140,10 +139,9 @@ def render_stub() -> str:
 def render_readme(model: DomainModel, plan: DiagramPlan, contracts: list[Contract]) -> str:
     lines = ["# Domain model", "", f"{GENERATED_NOTICE} Source: the published schemas of `contracts/`.", ""]
     lines += [
-        f"{len(model.classes)} types of {len(contracts)} contracts, in "
-        f"{sum(len(found) for found in plan.diagrams.values())} diagrams of at most "
-        f"{MAX_DIAGRAM_NODES} types each. The overview shows the record documents and the libraries they "
-        "refer to. Every contract has a page with its diagrams and a table of the fields of each type.",
+        f"Every diagram has at most {MAX_DIAGRAM_NODES} types. The overview shows the record documents and "
+        "the libraries they refer to. Every contract has a page with its diagrams and a table of the fields "
+        "of each type. The README holds no running totals, so that a change to one contract leaves it alone.",
         "",
         f"![The record documents and libraries, with the number of `$ref`s between them]({OVERVIEW_FILE}.svg)",
         "",
@@ -154,7 +152,7 @@ def render_readme(model: DomainModel, plan: DiagramPlan, contracts: list[Contrac
         *_relationship_table(overview_rows(model, ref_counts(contracts))),
     ]
     lines += _legend()
-    lines += _index(model, plan, contracts)
+    lines += _index(contracts)
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
@@ -196,19 +194,14 @@ def _legend() -> list[str]:
     ]
 
 
-def _index(model: DomainModel, plan: DiagramPlan, contracts: list[Contract]) -> list[str]:
-    counts = Counter(node.stem for node in model.classes.values())
+def _index(contracts: list[Contract]) -> list[str]:
     groups: dict[str, list[Contract]] = {}
     for contract in contracts:
         groups.setdefault(contract.stem.split("/")[0], []).append(contract)
     lines = ["## Contracts", ""]
     for group, members in groups.items():
-        lines += [f"### `{group}`", "", "| Contract | Types | Diagrams |", "|---|---|---|"]
-        for contract in members:
-            diagrams = len(plan.diagrams.get(contract.stem, []))
-            lines.append(
-                f"| [`{contract.stem}`]({contract.stem}.md) | {counts[contract.stem]} | {diagrams} |"
-            )
+        lines += [f"### `{group}`", "", "| Contract |", "|---|"]
+        lines += [f"| [`{contract.stem}`]({contract.stem}.md) |" for contract in members]
         lines.append("")
     return lines
 
@@ -237,12 +230,7 @@ def _diagram_section(
 ) -> list[str]:
     if not diagrams:
         return ["This contract has no types: it holds no object or union.", ""]
-    lines = [
-        "## Diagrams",
-        "",
-        f"{sum(len(d.owned) for d in diagrams)} types in {len(diagrams)} diagrams.",
-        "",
-    ]
+    lines = ["## Diagrams", ""]
     for diagram in diagrams:
         image = posixpath.relpath(f"{MODEL_DIR}/{diagram.path}.svg", posixpath.dirname(page))
         lines += [

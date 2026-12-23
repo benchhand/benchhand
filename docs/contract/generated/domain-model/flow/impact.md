@@ -6,11 +6,9 @@ Provisional: the arguments of flow.impact (spec 013, FR-019 to FR-028, FR-039, F
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `impact`
 
-![Diagram 1 of flow/impact, impact: the table below lists its relationships](impact/01-impact.svg)
+![Diagram 1 of flow/impact, impact: the table below lists its relationships](impact/impact.svg)
 
 Diagram 1 has no relationships.
 

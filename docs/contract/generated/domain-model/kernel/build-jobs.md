@@ -6,11 +6,9 @@ Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is 
 
 ## Diagrams
 
-12 types in 2 diagrams.
-
 ### 1. `build-jobs`
 
-![Diagram 1 of kernel/build-jobs, build-jobs: the table below lists its relationships](build-jobs/01-build-jobs.svg)
+![Diagram 1 of kernel/build-jobs, build-jobs: the table below lists its relationships](build-jobs/build-jobs.svg)
 
 Relationships in diagram 1:
 
@@ -30,7 +28,7 @@ Relationships in diagram 1:
 
 ### 2. `PartsJobInput`
 
-![Diagram 2 of kernel/build-jobs, PartsJobInput: the table below lists its relationships](build-jobs/02-partsjobinput.svg)
+![Diagram 2 of kernel/build-jobs, PartsJobInput: the table below lists its relationships](build-jobs/partsjobinput.svg)
 
 Relationships in diagram 2:
 

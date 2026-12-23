@@ -6,11 +6,9 @@ Provisional: one assembly file, assembly.toml or assembly/\<sub>.toml. Every tab
 
 ## Diagrams
 
-6 types in 1 diagrams.
-
 ### 1. `assembly`
 
-![Diagram 1 of project/assembly, assembly: the table below lists its relationships](assembly/01-assembly.svg)
+![Diagram 1 of project/assembly, assembly: the table below lists its relationships](assembly/assembly.svg)
 
 Relationships in diagram 1:
 

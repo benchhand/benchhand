@@ -1,0 +1,22 @@
+...@../../classes
+direction: right
+
+"rules_compile": {
+  class: document
+  label: "compile  «document»"
+  shape: sql_table
+  "root": "string" { constraint: "req" }
+}
+"rules_compile__RulesCompilePayload": {
+  class: owned
+  label: "RulesCompilePayload  «type»"
+  shape: sql_table
+  "bundles": "RuleListCompile[]" { constraint: "req" }
+}
+"stub__cel_bundle__RuleListCompile": {
+  class: stub
+  label: "RuleListCompile\n(cel/bundle)"
+  link: "../../cel/bundle/rulelistcompile.svg"
+}
+
+"rules_compile__RulesCompilePayload"."bundles" -> "stub__cel_bundle__RuleListCompile": "bundles [0..*]" { class: association }

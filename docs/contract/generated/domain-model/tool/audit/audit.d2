@@ -1,0 +1,35 @@
+...@../../classes
+direction: right
+
+"tool_audit": {
+  class: document
+  label: "audit  «document»"
+  shape: sql_table
+  "time": "Timestamp" { constraint: "req" }
+  "call_id": "string" { constraint: "req" }
+  "tool": "ToolName"
+  "unknown_tool": "const true"
+  "access": "Access = read|write|admin"
+  "stage_gate_class": "StageGateClass = none|seal|freeze|release"
+  "arguments_sha256": "Sha256"
+  "status": "EnvelopeStatus = ok|refused|pending|error" { constraint: "req" }
+  "reason_code": "FindingCode"
+  "finding_codes": "FindingCode[]" { constraint: "req" }
+  "duration_ms": "integer" { constraint: "req" }
+  "job_id": "JobId"
+  "provenance": "provenance"
+}
+"tool_audit__AuditSettings": {
+  class: owned
+  label: "AuditSettings  «type»"
+  shape: sql_table
+  "retention_days": "integer"
+  "rotate_bytes": "integer"
+}
+"stub__tool_provenance": {
+  class: stub
+  label: "provenance\n(tool/provenance)"
+  link: "../provenance/provenance.svg"
+}
+
+"tool_audit"."provenance" -> "stub__tool_provenance": "provenance [0..1]" { class: association }

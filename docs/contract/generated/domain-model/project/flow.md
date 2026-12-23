@@ -6,11 +6,9 @@ Provisional: one flow.toml. The save and build checks only record; the release c
 
 ## Diagrams
 
-6 types in 1 diagrams.
-
 ### 1. `flow`
 
-![Diagram 1 of project/flow, flow: the table below lists its relationships](flow/01-flow.svg)
+![Diagram 1 of project/flow, flow: the table below lists its relationships](flow/flow.svg)
 
 Relationships in diagram 1:
 

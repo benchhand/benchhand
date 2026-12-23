@@ -6,11 +6,9 @@ A library of definitions, with no document of its own: the drawing intent that t
 
 ## Diagrams
 
-36 types in 7 diagrams.
-
 ### 1. `part_drawing`
 
-![Diagram 1 of record/drawing, part_drawing: the table below lists its relationships](drawing/01-part-drawing.svg)
+![Diagram 1 of record/drawing, part_drawing: the table below lists its relationships](drawing/part-drawing.svg)
 
 Relationships in diagram 1:
 
@@ -35,7 +33,7 @@ Relationships in diagram 1:
 
 ### 2. `part_drawing.coordinate_frame`
 
-![Diagram 2 of record/drawing, part_drawing.coordinate_frame: the table below lists its relationships](drawing/02-part-drawing-coordinate-frame.svg)
+![Diagram 2 of record/drawing, part_drawing.coordinate_frame: the table below lists its relationships](drawing/part-drawing-coordinate-frame.svg)
 
 Relationships in diagram 2:
 
@@ -50,7 +48,7 @@ Relationships in diagram 2:
 
 ### 3. `product_drawing`
 
-![Diagram 3 of record/drawing, product_drawing: the table below lists its relationships](drawing/03-product-drawing.svg)
+![Diagram 3 of record/drawing, product_drawing: the table below lists its relationships](drawing/product-drawing.svg)
 
 Relationships in diagram 3:
 
@@ -63,7 +61,7 @@ Relationships in diagram 3:
 
 ### 4. `feature_intent`
 
-![Diagram 4 of record/drawing, feature_intent: the table below lists its relationships](drawing/04-feature-intent.svg)
+![Diagram 4 of record/drawing, feature_intent: the table below lists its relationships](drawing/feature-intent.svg)
 
 Relationships in diagram 4:
 
@@ -77,7 +75,7 @@ Relationships in diagram 4:
 
 ### 5. `dimension_request`
 
-![Diagram 5 of record/drawing, dimension_request: the table below lists its relationships](drawing/05-dimension-request.svg)
+![Diagram 5 of record/drawing, dimension_request: the table below lists its relationships](drawing/dimension-request.svg)
 
 Relationships in diagram 5:
 
@@ -89,7 +87,7 @@ Relationships in diagram 5:
 
 ### 6. `procurement`
 
-![Diagram 6 of record/drawing, procurement: the table below lists its relationships](drawing/06-procurement.svg)
+![Diagram 6 of record/drawing, procurement: the table below lists its relationships](drawing/procurement.svg)
 
 Relationships in diagram 6:
 
@@ -101,7 +99,7 @@ Relationships in diagram 6:
 
 ### 7. `fit`
 
-![Diagram 7 of record/drawing, fit: the table below lists its relationships](drawing/07-fit.svg)
+![Diagram 7 of record/drawing, fit: the table below lists its relationships](drawing/fit.svg)
 
 Relationships in diagram 7:
 

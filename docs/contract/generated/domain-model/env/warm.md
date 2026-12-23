@@ -6,11 +6,9 @@ Provisional: the arguments of env.warm, the admin tool that benchhand doctor --w
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `WarmReport`
 
-![Diagram 1 of env/warm, WarmReport: the table below lists its relationships](warm/01-warmreport.svg)
+![Diagram 1 of env/warm, WarmReport: the table below lists its relationships](warm/warmreport.svg)
 
 Relationships in diagram 1:
 

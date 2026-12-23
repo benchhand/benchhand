@@ -6,11 +6,9 @@ Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033; bea
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `read`
 
-![Diagram 1 of record/read, read: the table below lists its relationships](read/01-read.svg)
+![Diagram 1 of record/read, read: the table below lists its relationships](read/read.svg)
 
 Diagram 1 has no relationships.
 

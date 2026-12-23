@@ -6,11 +6,9 @@ Provisional: the trials of a project, design/trials.yaml (spec 001, FR-073). A t
 
 ## Diagrams
 
-5 types in 1 diagrams.
-
 ### 1. `trial`
 
-![Diagram 1 of record/trial, trial: the table below lists its relationships](trial/01-trial.svg)
+![Diagram 1 of record/trial, trial: the table below lists its relationships](trial/trial.svg)
 
 Relationships in diagram 1:
 

@@ -6,11 +6,9 @@ Provisional: the arguments of result.retrieve. The object is closed. The payload
 
 ## Diagrams
 
-2 types in 1 diagrams.
-
 ### 1. `retrieve`
 
-![Diagram 1 of envelope/retrieve, retrieve: the table below lists its relationships](retrieve/01-retrieve.svg)
+![Diagram 1 of envelope/retrieve, retrieve: the table below lists its relationships](retrieve/retrieve.svg)
 
 Relationships in diagram 1:
 

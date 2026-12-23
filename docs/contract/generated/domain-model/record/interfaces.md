@@ -6,11 +6,9 @@ The interfaces record, design/interfaces.yaml: each interface between two parts,
 
 ## Diagrams
 
-14 types in 2 diagrams.
-
 ### 1. `interfaces`
 
-![Diagram 1 of record/interfaces, interfaces: the table below lists its relationships](interfaces/01-interfaces.svg)
+![Diagram 1 of record/interfaces, interfaces: the table below lists its relationships](interfaces/interfaces.svg)
 
 Relationships in diagram 1:
 
@@ -26,7 +24,7 @@ Relationships in diagram 1:
 
 ### 2. `functional`
 
-![Diagram 2 of record/interfaces, functional: the table below lists its relationships](interfaces/02-functional.svg)
+![Diagram 2 of record/interfaces, functional: the table below lists its relationships](interfaces/functional.svg)
 
 Relationships in diagram 2:
 

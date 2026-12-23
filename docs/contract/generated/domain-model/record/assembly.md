@@ -6,11 +6,9 @@ The assembly record, design/assembly.yaml: subassemblies and the joints between 
 
 ## Diagrams
 
-24 types in 3 diagrams.
-
 ### 1. `assembly`
 
-![Diagram 1 of record/assembly, assembly: the table below lists its relationships](assembly/01-assembly.svg)
+![Diagram 1 of record/assembly, assembly: the table below lists its relationships](assembly/assembly.svg)
 
 Relationships in diagram 1:
 
@@ -33,7 +31,7 @@ Relationships in diagram 1:
 
 ### 2. `assembly_operation`
 
-![Diagram 2 of record/assembly, assembly_operation: the table below lists its relationships](assembly/02-assembly-operation.svg)
+![Diagram 2 of record/assembly, assembly_operation: the table below lists its relationships](assembly/assembly-operation.svg)
 
 Relationships in diagram 2:
 
@@ -60,7 +58,7 @@ Relationships in diagram 2:
 
 ### 3. `assembly.joints`
 
-![Diagram 3 of record/assembly, assembly.joints: the table below lists its relationships](assembly/03-assembly-joints.svg)
+![Diagram 3 of record/assembly, assembly.joints: the table below lists its relationships](assembly/assembly-joints.svg)
 
 Relationships in diagram 3:
 

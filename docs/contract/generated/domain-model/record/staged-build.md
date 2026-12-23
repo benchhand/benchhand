@@ -6,11 +6,9 @@ Provisional: build.json, the staged build manifest of .benchhand/staging/\<job-i
 
 ## Diagrams
 
-1 types in 1 diagrams.
-
 ### 1. `staged-build`
 
-![Diagram 1 of record/staged-build, staged-build: the table below lists its relationships](staged-build/01-staged-build.svg)
+![Diagram 1 of record/staged-build, staged-build: the table below lists its relationships](staged-build/staged-build.svg)
 
 Relationships in diagram 1:
 
