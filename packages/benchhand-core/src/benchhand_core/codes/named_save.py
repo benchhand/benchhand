@@ -21,6 +21,7 @@ CODES: Mapping[str, str] = {
     "save.path_not_portable": "a captured path, or one the version keeps beside it, has a name that Windows or a case-insensitive volume can't hold, so no version was made",
     "save.pending_elsewhere": "a retried save's version is published, and its settlement waits in the worktree that ran it, whose next open or mutator finishes it",
     "save.result_expired": "a tag carries this op_id and its stored reply is gone, so a retry gives only the version",
+    "save.result_stale": "a tag of this project carries this op_id and its stored reply names another tag object than its ref does now, so the tag was made again since and the retry credits no version",
     "save.saved_elsewhere": "a tag of this project holds no manifest of this project's version in the folder it records, or in this one when it records none, so its version line can't be followed and no version was made",
     "save.settled": "an open or a mutator finished or cleared a named save that a crash interrupted",
     "save.too_large": "the save's message or a record it writes is past the cap its reader reads, so no version was made",

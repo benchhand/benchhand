@@ -24,13 +24,15 @@ whose settlement keeps failing finds it:
    that ``op_id`` that another worktree still settles is ``save.pending_elsewhere`` with ``published: true``, and
    its state is left to that worktree; a result another worktree's settlement wrote is the reply. Each tag's version
    is read in the folder its message records, so a version saved before the project folder was renamed is this
-   project's, and the save follows it. A tag of this project whose message records no folder, as a 0.1.0 writer
-   wrote it, and whose version holds no manifest in this folder was saved from a folder no record names:
-   ``save.saved_elsewhere``, unless it carries the ``op_id`` and its stored result names the tag object its ref
-   names now. One whose version holds no manifest in the folder its message records, or another project's manifest
-   there, or one that isn't what a save writes, is damaged: ``save.saved_elsewhere`` too, with no stored reply and
-   ``published: false``, so it never starts a new line and never reads as this ``op_id``'s version, at step 1 or in
-   a refusal before it.
+   project's, and the save follows it. A stored result that names another tag object than the tag's ref names now,
+   as a tag made again on another commit leaves, is stale: ``save.result_stale`` with ``published: false``. A tag
+   of this project whose message records no folder, as a 0.1.0 writer wrote it, and whose version holds no manifest
+   in this folder was saved from a folder no record names: ``save.saved_elsewhere``, unless it carries the
+   ``op_id`` and its stored result names the tag object its ref names now; with no stored result left to compare,
+   as once it expired, it says ``published: false``. One whose version holds no manifest in the folder its message
+   records, or another project's manifest there, or one that isn't what a save writes, is damaged:
+   ``save.saved_elsewhere`` too, with no stored reply and ``published: false``, so it never starts a new line and
+   never reads as this ``op_id``'s version, at step 1 or in a refusal before it.
 2. **Lock HEAD, then pin.** Benchhand's token goes into ``<gitdir>/HEAD.lock`` by ``link()``; one that is there
    already is ``save.git_busy`` with nothing written. While the lock exists, git refuses every command in this
    worktree that moves ``HEAD``. The pin reads what ``HEAD`` names: a branch B, an unborn B or a detached ``HEAD``,
@@ -206,6 +208,7 @@ __all__ = [
     "MESSAGE_CAP_BYTES",
     "PENDING_ELSEWHERE",
     "PROJECT_FILES_CAP",
+    "RESULT_STALE",
     "SAVED_ELSEWHERE",
     "STALE_OPEN",
     "SYNC_FAILED",
@@ -230,6 +233,7 @@ TAG_PREFIX_INVALID = "git.tag_prefix_invalid"
 LOCK_LEFT = "save.lock_left"
 TOO_LARGE = "save.too_large"
 RESULT_EXPIRED = "save.result_expired"
+RESULT_STALE = "save.result_stale"
 PENDING_ELSEWHERE = "save.pending_elsewhere"
 SAVED_ELSEWHERE = "save.saved_elsewhere"
 PROJECT_FILES_CAP = 256 * 1024 * 1024
@@ -445,12 +449,17 @@ class _Save:
             if found is not None and found.target == pygit2.Oid(hex=pending[1].tag_object):
                 return True
         saved = saved_versions(self.repo, self.site.project_id, self.site.project_path)
-        return saved.with_op_id(op_id) is not None or any(self._credited(tag)[0] for tag in saved.elsewhere)
+        own = saved.with_op_id(op_id)
+        if own is not None:
+            return not _stale(self._stored(), own.target)
+        return any(self._credited(tag)[0] for tag in saved.elsewhere)
 
     def _retried(self, tag: VersionTag) -> Saved | SaveStopped:
         """Step 1: the tag of this ``op_id``, whichever worktree saved it, synced again before it counts (B2). A
         save another worktree still settles is ``save.pending_elsewhere``, and that worktree's state is left to it;
-        a result another worktree's settlement wrote is the reply."""
+        a result another worktree's settlement wrote is the reply. A stored reply that names another tag object than
+        the tag's ref does now is stale, since the tag was made again since: ``save.result_stale``, crediting no
+        version."""
         try:
             sync_ref(self.store, f"{TAGS}{tag.name}", published=True)
         except RefSyncError as failed:
@@ -474,6 +483,8 @@ class _Save:
                 (*self.settled, expired),
                 retried=True,
             )
+        if _stale(stored, tag.target):
+            return SaveStopped(_result_stale(tag.name, stored, tag.target), self.settled)
         return _replied(stored.reply, self.settled)
 
     def _stored(self) -> SaveResultRecord | Finding | None:
@@ -498,14 +509,14 @@ class _Save:
 
     def _credited(self, tag: ElsewhereTag | None) -> tuple[bool, SaveResultRecord | None]:
         """Whether ``tag``, saved from a folder no record names, shows that this ``op_id``'s save published it, and
-        the stored reply to give. A damaged tag never does, since a save never writes one. Nor does one whose stored
-        reply names another tag object than its ref does now: the tag was made again since, and the reply is stale."""
+        the stored reply to give. A damaged tag never does, since a save never writes one. Nor does one with no stored
+        reply to read, as once it expired, since nothing then ties the tag to this ``op_id``'s save, or one whose
+        stored reply names another tag object than its ref does now: the tag was made again since, and the reply is
+        stale."""
         if tag is None or tag.op_id != self.request.op_id or tag.damaged:
             return False, None
         stored = self._stored()
-        if not isinstance(stored, SaveResultRecord):
-            return True, None
-        if stored.reply.tag_object != str(tag.target):
+        if not isinstance(stored, SaveResultRecord) or _stale(stored, tag.target):
             return False, None
         return True, stored
 
@@ -1093,6 +1104,20 @@ def _overlap(clash: str, tag: str) -> Finding:
         "[git] tag_prefix that no other tag starts with"
     )
     return error(TAG_PREFIX_CONFLICT, PROJECT, message, subject=clash)
+
+
+def _stale(stored: SaveResultRecord | Finding | None, target: pygit2.Oid) -> bool:
+    """Whether ``stored`` is a reply naming another tag object than ``target``, the one the tag's ref names now."""
+    return isinstance(stored, SaveResultRecord) and stored.reply.tag_object != str(target)
+
+
+def _result_stale(tag: str, stored: SaveResultRecord, target: pygit2.Oid) -> Finding:
+    message = (
+        f"{tag} carries this op_id, and its stored reply names the tag object {stored.reply.tag_object}, not "
+        f"{target}, the one its ref names now: the tag was made again since, so the reply is stale and no version "
+        "is credited to this op_id; save again with a new op_id"
+    )
+    return error(RESULT_STALE, PROJECT, message, subject=tag)
 
 
 def _pending_elsewhere(tag: str) -> Finding:

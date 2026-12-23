@@ -402,3 +402,64 @@ def test_another_name_of_a_version_outside_the_version_names_is_passed_over(brac
         "version": "0.1.0",
         "version_commit": str(first.version_commit),
     }
+
+
+# --- the retry paths left from #1089 (bead bhn-jnnwd) ------------------------------------------------------------
+
+
+def _expired(bracket: World) -> None:
+    """Every stored result of the repository gone, as their expiry leaves them."""
+    repo = pygit2.Repository(str(bracket.root))
+    for name in [name for name in repo.references if "/results/" in name]:
+        repo.references.delete(name)
+
+
+def _retried(opened: Opened, bracket: World, op_id: str, *, sparse: str | None) -> tuple[str, bool]:
+    """The retry of ``op_id`` in ``opened``, stopped at step 0 by a sparse checkout that hides ``sparse`` when one
+    is named: its finding's code and ``published``."""
+    if sparse is not None:
+        git(opened.folder.parent.parent, "sparse-checkout", "set", "--no-cone", "/*", f"!/{sparse}/")
+    refused = stopped(save_version(opened, SaveRequest("a save", op_id, library=bracket.library)))
+    return refused.finding.code, refused.published
+
+
+_AT = pytest.mark.parametrize("refused_before", [False, True], ids=["step-1", "refused-before-step-1"])
+
+
+@_AT
+def test_a_retry_of_a_tag_that_records_no_folder_and_whose_reply_expired_credits_no_version(
+    bracket: World, monkeypatch: pytest.MonkeyPatch, refused_before: bool
+) -> None:
+    """A 0.1.0 tag, which records no folder, whose stored reply has expired: after the rename nothing ties it to
+    this ``op_id``'s save, so the retry is ``save.saved_elsewhere`` with ``published: false``, at step 1 and in a
+    refusal before it."""
+    with monkeypatch.context() as patched:
+        patched.setattr(named_save, "VersionTagMessage", _LegacyMessage)
+        op_id = new_ulid()
+        _save(bracket.open(), bracket, op_id)
+    moved = _renamed(bracket)
+    _expired(bracket)
+    sparse = "hw/b/parts" if refused_before else None
+    expected = "git.sparse_checkout" if refused_before else "save.saved_elsewhere"
+    assert _retried(moved, bracket, op_id, sparse=sparse) == (expected, False)
+    assert tags(bracket.root) == ["v0.1.0"]
+
+
+@_AT
+def test_a_retry_of_this_projects_tag_made_again_on_another_commit_credits_no_version(
+    bracket: World, refused_before: bool
+) -> None:
+    """This project's own tag made again on another commit, with the same message and manifest: its stored reply
+    names the old tag object, so the retry is ``save.result_stale`` with ``published: false``, at step 1 and in a
+    refusal before it, and never the stale reply."""
+    op_id = new_ulid()
+    first = _save(bracket.open(), bracket, op_id)
+    repo = pygit2.Repository(str(bracket.root))
+    tree = repo[first.version_commit].peel(pygit2.Commit).tree_id
+    other = repo.create_commit(None, _SIGNATURE, _SIGNATURE, "another commit\n", tree, [first.version_commit])
+    _retagged(bracket, "v0.1.0", other)
+    assert repo.references["refs/tags/v0.1.0"].target != first.tag_object
+    sparse = "hw/a/parts" if refused_before else None
+    expected = "git.sparse_checkout" if refused_before else "save.result_stale"
+    assert _retried(bracket.open(), bracket, op_id, sparse=sparse) == (expected, False)
+    assert tags(bracket.root) == ["v0.1.0"]

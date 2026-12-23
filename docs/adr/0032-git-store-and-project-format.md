@@ -104,7 +104,7 @@ Prefixes used below: `<P>` = `refs/benchhand/<project-id>`, `<W>` = `<P>/wt/<wti
 ### The named save
 
 30. **Sequence.** `version.save(message, version?, op_id)`:
-    1. A tag of this project that carries `op_id` answers the call with the stored reply. An expired result gives `save.result_expired`.
+    1. A tag of this project that carries `op_id` answers the call with the stored reply. An expired result gives `save.result_expired`. A stored reply that names another tag object than the tag's ref does now, since the tag was made again, gives `save.result_stale` with `published: false`.
     2. Benchhand takes git's `HEAD.lock` by `link()` of a file holding the token `benchhand <project-id> <op_id>`, and holds it until the reply. While it exists, git refuses to move `HEAD` in this worktree. H0 is the OID that `HEAD`'s branch, or a detached `HEAD`, resolves to at that moment; in an unborn repo there is none. The lock keeps `HEAD` naming its branch, but not the branch at H0: a libgit2 writer, or `git update-ref` in another linked worktree, moves it without this worktree's lock. An existing `HEAD.lock` or `index.lock` gives `save.git_busy`.
     3. Capture and parse. Then the checkout is checked: the token still held, no `index.lock`, the index stat unchanged; otherwise `save.checkout_changed`.
     4. The version commit C, with parent H0, and the tag object are written, then B1. A pending-save record goes to `<W>/pending-save`, then B2.
