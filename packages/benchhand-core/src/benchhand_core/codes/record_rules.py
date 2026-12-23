@@ -11,9 +11,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
-    "annotations.duplicate_id": "an annotation edit repeats the id of an earlier edit in its set",
     "annotations.callout_kind": "a callout names a feature kind the record doesn't give that feature",
     "annotations.dangling_reference": "an annotation edit names a part, occurrence, feature, interface, joint or step the record doesn't hold",
+    "annotations.duplicate_id": "an annotation edit repeats the id of an earlier edit in its set",
     "annotations.group_member": "an annotation group holds a part or occurrence whose sourcing or role belongs in another group",
     "annotations.material_mismatch": "an annotation states a material that differs from the part record's",
     "annotations.orphan_edit": "an annotation replace or remove names a key that no derived entry holds (warning)",

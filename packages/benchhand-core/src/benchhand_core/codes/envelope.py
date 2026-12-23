@@ -14,6 +14,6 @@ CODES: Mapping[str, str] = {
     "envelope.handle_expired": "a result handle belongs to an ended session, or its saved result was dropped",
     "envelope.handle_not_saved": "a result handle's result wasn't kept, because it was over the store's size or saving it failed",
     "envelope.handle_unknown": "a result handle names no saved result",
-    "envelope.part_unshowable": "an item is too large for an empty retrieved part, so a stand-in finding takes its place and the part is lossy",
     "envelope.items_left_out": "a result left items out, so its verdict is held at not assessed or weaker",
+    "envelope.part_unshowable": "an item is too large for an empty retrieved part, so a stand-in finding takes its place and the part is lossy",
 }

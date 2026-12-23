@@ -11,11 +11,11 @@ from collections.abc import Mapping
 CODES: Mapping[str, str] = {
     "evidence.version_unbuilt": "a version is not built, or its manifest can't be read",
     "freecad.absent": "no supported FreeCAD is found: no override, no managed install and none on PATH",
+    "freecad.extract_refused": "a FreeCAD download or an addon archive can't be extracted inside its staging folder within the fixed caps",
     "freecad.install_conflict": "a managed FreeCAD version folder has no valid install record, its executable leads out of its install, or its version lock is a link or not a regular file",
     "freecad.unsupported_version": "the FreeCAD found is a version this release doesn't support",
     "freecad.unusable_override": "FREECADCMD or BENCHHAND_FREECAD_ROOT names no executable FreeCAD that can be probed",
     "freecad.version_deprecated": "the FreeCAD selected is a deprecated version; it still runs",
-    "freecad.extract_refused": "a FreeCAD download or an addon archive can't be extracted inside its staging folder within the fixed caps",
     "jobs.executable_not_approved": "a job kind's work runs an executable that its registration doesn't list",
     "jobs.journal_unavailable": "the job journal can't be used, so a start with an idempotency key is refused",
     "jobs.key_conflict": "an idempotency key already belongs to a job with other inputs",

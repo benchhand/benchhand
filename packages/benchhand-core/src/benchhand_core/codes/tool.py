@@ -11,6 +11,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
+    "chain.audit.failed": "the audit step failed",
+    "chain.provenance.failed": "the provenance step failed",
+    "chain.provenance.stamp_saved": "the provenance stamp doesn't fit the fallback result, so it stays in the saved result",
+    "chain.result.already_cut": "a tool body returned a result that already carries the cut's marks, so the result is withheld",
+    "chain.result.cut_failed": "the cut of a result to its size bound failed, so the call ends with an error and no part of the result",
+    "chain.result.over_bound": "a result is over its size bound, so the fallback result stands",
     "tool.admin_name_is_mcp": "an admin command's name equals an MCP tool's",
     "tool.body_without_descriptor": "a tool body has no registry entry",
     "tool.contract_unavailable": "a contract that the tool registry names can't be read",
@@ -34,12 +40,6 @@ CODES: Mapping[str, str] = {
     "tool.schema_unreadable": "a bundled schema can't be read",
     "tool.schema_version_mismatch": "a bundled schema's x-version differs from its registry entry",
     "tool.write_read_only": "a write tool is read-only",
-    "chain.audit.failed": "the audit step failed",
-    "chain.provenance.failed": "the provenance step failed",
-    "chain.result.already_cut": "a tool body returned a result that already carries the cut's marks, so the result is withheld",
-    "chain.result.over_bound": "a result is over its size bound, so the fallback result stands",
-    "chain.result.cut_failed": "the cut of a result to its size bound failed, so the call ends with an error and no part of the result",
-    "chain.provenance.stamp_saved": "the provenance stamp doesn't fit the fallback result, so it stays in the saved result",
 }
 
 UNEMITTED: frozenset[str] = frozenset(

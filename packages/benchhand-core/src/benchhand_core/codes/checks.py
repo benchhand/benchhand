@@ -24,10 +24,10 @@ CODES: Mapping[str, str] = {
     "material.missing": "a made part has no material sub-table for its process, so the process checks that need one are unknown",
     "measurement.missing": "a check's measurement is missing or isn't a finite number, so the check's result is unknown",
     "orientation.unexact": "a part's rotation isn't a whole number of quarter turns about a coordinate axis, so its extent is only an upper bound and a part that exceeds the build volume by it is unknown, or its rotation can't be applied at all",
-    "wall.indeterminate": "a part's wall thickness sampling is indeterminate, because a face went unsampled or fewer than 95 % of its rays hit an opposite face, so no wall limit is judged and the result is unknown until waived",
-    "wall.sampled": "a part's wall thickness is only sampled, which bounds nothing between samples, so a wall check that finds no thin sample is unknown and never a pass",
     "output.missing": "a planned output of a build has no bytes in the build tree",
     "output.unplanned": "a process plugin returned an output for a role it didn't plan for that part, so the build doesn't write it and outputs_present fails",
-    "process.unsupported": "a made part's process has no plugin, so its process checks are unknown",
     "process.result_unexpected": "a process plugin returned a result for a pair that isn't one of its own expected pairs for the part it ran on, so the result is dropped and credits nothing",
+    "process.unsupported": "a made part's process has no plugin, so its process checks are unknown",
+    "wall.indeterminate": "a part's wall thickness sampling is indeterminate, because a face went unsampled or fewer than 95 % of its rays hit an opposite face, so no wall limit is judged and the result is unknown until waived",
+    "wall.sampled": "a part's wall thickness is only sampled, which bounds nothing between samples, so a wall check that finds no thin sample is unknown and never a pass",
 }
