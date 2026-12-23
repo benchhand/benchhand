@@ -86,31 +86,31 @@ packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_state
 packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_answers_the_first_call_before_any_of_three_missing_builds_finishes  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_never_runs_more_builds_or_resolutions_at_once_than_the_pool_bound  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_with_a_full_build_queue_warms_every_provider_once_space_opens  # 1.5 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_a_callback_that_calls_close_again_doesnt_hold_close_off_its_deadlines  # 1.8 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_a_second_close_waits_for_the_first_and_the_handshake_runs_to_exit  # 2.7 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_a_waiter_promoted_as_close_begins_sends_nothing  # 2.7 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_cancel_a_slow_progress_callback_doesnt_hold_off_the_reply_to_the_cancel_and_nothing_is_killed  # 2.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_close_kills_the_group_within_its_deadlines_while_a_hook_write_blocks_on_a_full_pipe  # 1.8 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_close_with_every_slot_taken_for_the_shutdown_timer_skips_shutdown_and_sends_exit  # 1.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_concurrent_sends_reach_the_wire_in_the_order_of_their_ids  # 1.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_connection_a_provider_that_stops_reading_mid_handshake_is_killed_when_the_initialize_timer_runs_out  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_connection_a_queued_request_with_a_reply_headroom_is_sent_when_its_frame_at_the_write_fits_the_limit  # 5.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_connection_the_message_limit_binds_the_frame_sent_with_its_send_budget_not_one_made_before_it  # 5.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_exit_never_overtakes_shutdown_when_a_hook_holds_the_write_lock_past_the_reply_timer  # 2.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_a_callback_that_calls_close_again_doesnt_hold_close_off_its_deadlines  # 1.8 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_a_second_close_waits_for_the_first_and_the_handshake_runs_to_exit  # 2.7 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_a_waiter_promoted_as_close_begins_sends_nothing  # 2.7 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_deadlines.py::test_cancel_a_slow_progress_callback_doesnt_hold_off_the_reply_to_the_cancel_and_nothing_is_killed  # 2.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_close_kills_the_group_within_its_deadlines_while_a_hook_write_blocks_on_a_full_pipe  # 1.8 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_close_with_every_slot_taken_for_the_shutdown_timer_skips_shutdown_and_sends_exit  # 1.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_concurrent_sends_reach_the_wire_in_the_order_of_their_ids  # 1.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_handshake.py::test_connection_a_provider_that_stops_reading_mid_handshake_is_killed_when_the_initialize_timer_runs_out  # 1.3 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_messages.py::test_connection_a_queued_request_with_a_reply_headroom_is_sent_when_its_frame_at_the_write_fits_the_limit  # 5.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_messages.py::test_connection_the_message_limit_binds_the_frame_sent_with_its_send_budget_not_one_made_before_it  # 5.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_close.py::test_exit_never_overtakes_shutdown_when_a_hook_holds_the_write_lock_past_the_reply_timer  # 2.2 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_host.py::test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_timer_plus_1_s_and_the_host_serves_another_provider  # 2.8 s slowest of 22 cases
-packages/benchhand-core/tests/api/test_provider_host.py::test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_request_goes_on  # 1.5 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_outcome_a_reply_accepted_during_the_grace_has_its_artifacts_verified  # 1.8 s slowest of 2 cases
-packages/benchhand-core/tests/api/test_provider_host.py::test_outcome_a_timeout_and_the_kill_after_its_grace_resolve_to_unknown_outcomes_and_raise_nothing  # 1.7 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_requests_a_provider_that_ignores_shutdown_gets_exit_after_5_s_and_its_group_is_killed_2_s_later  # 7.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_requests_a_queued_request_with_a_slot_whose_deadline_passes_behind_a_blocked_write_fails_at_once  # 2.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_requests_close_fails_every_queued_request_that_holds_a_slot_and_wasnt_sent_before_it_returns  # 1.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_requests_close_fails_the_waiting_requests_at_once_and_sends_nothing_for_them  # 2.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_requests_the_callback_of_a_queued_request_that_fails_unsent_can_wait_for_the_request_queued_after_it  # 2.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_timeout_a_deadline_that_passes_before_the_request_is_written_fails_it_unsent  # 2.0 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_timeout_a_request_that_waits_for_the_write_lock_behind_a_blocked_frame_fails_unsent_at_its_deadline  # 2.3 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_timeout_a_request_whose_frame_still_blocks_when_the_grace_kill_comes_ends_with_provider_timeout  # 1.8 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_timeout_an_answered_request_is_never_cancelled_after_its_deadline  # 1.9 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_host.py::test_timeout_callbacks_of_the_timed_out_and_the_displaced_request_that_wait_for_each_other_hold_off_neither  # 1.7 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_fake_provider.py::test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_request_goes_on  # 1.5 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_outcomes.py::test_outcome_a_reply_accepted_during_the_grace_has_its_artifacts_verified  # 1.8 s slowest of 2 cases
+packages/benchhand-core/tests/api/provider_host/test_outcomes.py::test_outcome_a_timeout_and_the_kill_after_its_grace_resolve_to_unknown_outcomes_and_raise_nothing  # 1.7 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_a_provider_that_ignores_shutdown_gets_exit_after_5_s_and_its_group_is_killed_2_s_later  # 7.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_a_queued_request_with_a_slot_whose_deadline_passes_behind_a_blocked_write_fails_at_once  # 2.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_close_fails_every_queued_request_that_holds_a_slot_and_wasnt_sent_before_it_returns  # 1.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_close_fails_the_waiting_requests_at_once_and_sends_nothing_for_them  # 2.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_the_callback_of_a_queued_request_that_fails_unsent_can_wait_for_the_request_queued_after_it  # 2.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_deadlines.py::test_timeout_a_deadline_that_passes_before_the_request_is_written_fails_it_unsent  # 2.0 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_deadlines.py::test_timeout_a_request_that_waits_for_the_write_lock_behind_a_blocked_frame_fails_unsent_at_its_deadline  # 2.3 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_deadlines.py::test_timeout_a_request_whose_frame_still_blocks_when_the_grace_kill_comes_ends_with_provider_timeout  # 1.8 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_deadlines.py::test_timeout_an_answered_request_is_never_cancelled_after_its_deadline  # 1.9 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_host/test_deadlines.py::test_timeout_callbacks_of_the_timed_out_and_the_displaced_request_that_wait_for_each_other_hold_off_neither  # 1.7 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_jobs.py::test_a_cancel_whose_terminate_times_out_on_the_answers_write_keeps_the_job_until_it_ends_cancelled  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_lifetime.py::test_a_provider_dies_with_its_server_killed_mid_call  # 3.0 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_lifetime.py::test_a_provider_holding_the_gil_dies_with_its_killed_server  # 3.3 s slowest of 1 case
@@ -753,7 +753,7 @@ packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_queue
 packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_replacement_for_a_cancelled_lease_whose_wait_has_not_woken_is_admitted_under_a_bound_of_one  # 1.2 s slowest case
 packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_never_resolves_or_builds_an_unauthorized_project_named_provider  # 1.1 s slowest case
 packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_start_while_one_runs_reuses_it_and_says_so  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_provider_host.py::test_fake_provider_an_invalid_example_of_the_schema_is_refused_with_its_schema_path  # 1.3 s slowest case
+packages/benchhand-core/tests/api/provider_host/test_fake_provider.py::test_fake_provider_an_invalid_example_of_the_schema_is_refused_with_its_schema_path  # 1.3 s slowest case
 packages/benchhand-core/tests/api/test_provider_lifetime.py::test_a_provider_that_answers_term_runs_its_cleanup_when_its_server_is_killed_outright  # 1.1 s slowest case
 packages/benchhand-core/tests/api/test_provider_residency.py::test_residency_one_deadline_bounds_the_whole_close_the_kill_of_a_start_included  # 1.5 s slowest case
 packages/benchhand-core/tests/api/test_provider_residency.py::test_residency_the_next_lease_starts_no_replacement_until_the_stopping_process_is_reaped  # 1.1 s slowest case

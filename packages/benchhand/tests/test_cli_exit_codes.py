@@ -815,7 +815,7 @@ def test_provider_start_failure_exits_2(
     provider (``provider_world.manifest_text``, which declares ``cli/run``), made unable to start because its
     interpreter is missing and nothing else changed, gives an ``error`` envelope whose first finding is spec 010's
     ``infra.provider.spawn_failed``, and the command exits 2. Spec 010's own checks of the failure are
-    ``test_provider_host.py -k failure`` (bhn-mh02)."""
+    ``provider_host/ -k failure`` (bhn-mh02)."""
     unstartable = [
         str(tmp_path / "no-such-python"),
         str(SYNTHETIC),
