@@ -9,5 +9,7 @@ It runs stages 1 to 7 of the spike's pipeline on the part's STEP: resolve each `
 ``features.json`` (``resolve``), build the annotation model (``annotations``), plan and draw the views with build123d's
 ``drawing_view`` (``views``), place the annotations with the automatic placer (``layout``), compose the smallest sheet
 that holds them (``compose``), and run the sheet's checks on the painted list (``checks``). A refusal at any stage
-gives the findings that refused it and no sheet. ``geometry``, ``primitives``, ``annotations``, ``layout``,
-``titleblock`` and ``checks`` import no kernel; ``resolve``, ``views`` and ``compose`` need build123d."""
+gives the findings that refused it and no sheet. Detail views (M4.14) are ``detail``, ``detail_draw``,
+``detail_layout`` and ``detail_checks``. ``geometry``, ``primitives``, ``annotations``, ``layout``, ``titleblock``,
+``detail``, ``detail_layout``, ``detail_checks`` and ``checks`` import no kernel; ``resolve``, ``views``,
+``detail_draw`` and ``compose`` need build123d."""

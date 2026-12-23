@@ -75,6 +75,9 @@ class Dimension:
     features: tuple[str, ...]
     value: float
     basic: bool
+    detail: str | None = (
+        None  # the id of the detail view that draws it, for a dimension of presentation detail
+    )
 
     @property
     def text(self) -> str:
@@ -291,6 +294,7 @@ def _dimension(
     features: dict[str, Feature],
     frames: tuple[ToleranceFrame, ...],
     declared: dict[str, str],
+    details: dict[str, str],
 ) -> Dimension:
     basic = _is_basic(dimension, frames, declared)
     if basic and dimension.tolerance is not None:
@@ -301,7 +305,12 @@ def _dimension(
             f"dimension {dimension.id}: the sheet draws no tolerance, reference, at or datum_frame yet",
         )
     value = _measure(dimension, features)
-    return Dimension(dimension.id, _value(dimension.operation), tuple(dimension.features), value, basic)
+    view = details.get(dimension.features[0]) if _value(dimension.presentation) == "detail" else None
+    if _value(dimension.presentation) == "detail" and view is None:
+        raise refused(
+            UNSUPPORTED, f"dimension {dimension.id}: presentation detail: no detail view of its feature"
+        )
+    return Dimension(dimension.id, _value(dimension.operation), tuple(dimension.features), value, basic, view)
 
 
 def _free_part(normal: Vector, feature: Feature) -> Vector:
@@ -387,7 +396,8 @@ def annotations_from_record(drawing: ProjectPartDrawing, features: dict[str, Fea
     frame whose feature's exact location the basic dimensions leave undefined."""
     declared = {label: datum.feature for label, datum in (drawing.datum_features or {}).items()}
     frames = tuple(_frame(t, declared, features) for t in drawing.geometric_tolerances or ())
-    dimensions = tuple(_dimension(d, features, frames, declared) for d in drawing.dimensions or ())
+    details = {v.feature: v.id for v in drawing.views or () if _value(v.kind) == "detail" and v.feature}
+    dimensions = tuple(_dimension(d, features, frames, declared, details) for d in drawing.dimensions or ())
     findings = [
         f
         for frame in frames
@@ -407,11 +417,12 @@ def annotations_from_record(drawing: ProjectPartDrawing, features: dict[str, Fea
 
 
 def named_features(drawing: ProjectPartDrawing) -> set[str]:
-    """Every feature id the table names: its datums, its dimensions' and tolerances' features, its views' normal_to,
+    """Every feature id the table names: its datums, its dimensions' and tolerances' features, its views' normal_to and a detail's feature,
     and each feature it states an intent for."""
     names = {d.feature for d in (drawing.datum_features or {}).values()}
     names |= set(drawing.features or {})
     names |= {f for d in drawing.dimensions or () for f in d.features}
     names |= {f for t in drawing.geometric_tolerances or () for f in t.features}
     names |= {v.normal_to for v in drawing.views or () if isinstance(v.normal_to, str)}
+    names |= {v.feature for v in drawing.views or () if v.feature}
     return names

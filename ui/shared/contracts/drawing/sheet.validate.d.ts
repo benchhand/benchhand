@@ -10,6 +10,8 @@ export declare const validateSheetPage: ValidateFunction;
 export declare const validateSheetField: ValidateFunction;
 export declare const validateSheetFieldKey: ValidateFunction;
 export declare const validateSheetView: ValidateFunction;
+export declare const validateSheetDetail: ValidateFunction;
+export declare const validateSheetLetter: ValidateFunction;
 export declare const validateSheetSlug: ValidateFunction;
 export declare const validateSheetVec3: ValidateFunction;
 export declare const validateSheetPoint: ValidateFunction;

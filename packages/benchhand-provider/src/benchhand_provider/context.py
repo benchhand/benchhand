@@ -20,6 +20,7 @@ from benchhand_contracts.models.provider.protocol_schema import Artifact, LogPar
 
 from .contract import to_wire
 from .errors import RequestCancelled, RuleViolation
+from .framing import DEFAULT_MAX_MESSAGE_BYTES
 
 MAX_ARTIFACT_BYTES = 1024**3
 """The largest file :meth:`Context.artifact` describes: a fixed read cap (ADR-0026), not a setting, so a
@@ -39,6 +40,8 @@ class Request:
     features: frozenset[str]
     """The features the host offered and the provider asked for (protocol section 3)."""
     cancelled: threading.Event
+    max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES
+    """The ``maxMessageBytes`` initialize negotiated, which binds the hook's reply (protocol section 1)."""
 
 
 class Context:
@@ -48,6 +51,7 @@ class Context:
         self.request_id = request.request_id
         self.out_dir = request.out_dir
         self.features = request.features
+        self.max_message_bytes = request.max_message_bytes
         self._cancelled = request.cancelled
         self._notify = notify
         self._fraction = 0.0

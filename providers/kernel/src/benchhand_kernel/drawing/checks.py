@@ -7,11 +7,12 @@ checks and Reconciliation; ported from ``research/drawing-layer/drawing_layer/ch
 primitives, never the layout's intentions: a placed record says only which annotation is expected and where its
 features are, and the painted list decides whether it is there and attached.
 
-- **The overlap lint**: text and frames over each other, over view geometry or crossed by an annotation line;
-  a dimension line across a view; anything outside the frame or on the title block; views closer than 5 mm.
+- **The overlap lint**: text and frames over each other, over view geometry or a detail's circle, or crossed by an
+  annotation line; two detail circles that cross; a dimension line across a view or a detail's circle; anything
+  outside the frame or on the title block; views closer than 5 mm.
 - **The extension lines**: a 1 mm gap, a 2 mm overshoot, square, across the painted dimension line, off the outline.
 - **The frame attachment**: a frame on a feature of size beneath that feature's size dimension and on its shoulder,
-  with no leader of its own; a frame on a surface on its own leader to the surface's edge.
+  or, beneath a detail's diameter, under its dimension line where its extension lines end, with no leader of its own; a frame on a surface on its own leader to the surface's edge.
 - **The title block**: no placeholder, no claim of approval, a scale every view is drawn at, every value in its cell.
 - **Reconciliation [C-21]**: each ``[drawing]`` dimension painted on its own features with its value, its
   dimension line and its two arrows on its extension lines, its basic box when it is basic, and for a diameter or
@@ -28,8 +29,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from benchhand_kernel.drawing import lint
+from benchhand_kernel.drawing import detail, detail_checks, lint
 from benchhand_kernel.drawing.annotations import ToleranceFrame
+from benchhand_kernel.drawing.detail import DetailView, holds
 from benchhand_kernel.drawing.extension import (
     EXTENSION_GAP_MM,
     EXTENSION_TOLERANCE_MM,
@@ -92,8 +94,15 @@ def lint_overlaps(sheet: Sheet) -> list[Finding]:
     """Text and frames over each other, over view geometry or over any annotation line; dimension lines across the
     geometry; anything outside the frame or on the title block; views on one another."""
     crossing = lint.lines(sheet.annotations)
-    findings = lint.box_findings(lint.solids(sheet.annotations), lint.strokes(sheet.views.values()), crossing)
+    circles = detail.circle_strokes(sheet.annotations)  # a detail's circle is painted like a view's edges
+    strokes = lint.strokes(sheet.views.values()) + circles
+    findings = lint.box_findings(lint.solids(sheet.annotations), strokes, crossing)
     geometry = [s for view in sheet.views.values() for s in (*view.visible, *view.hidden)]
+    geometry += [s for s, _ in circles]
+    findings += [
+        Finding("overlap.annotation", f"the detail circle of {later} crosses the detail circle of {earlier}")
+        for later, earlier in detail.crossings(sheet.annotations)
+    ]
     return findings + lint.dimension_line_findings(crossing, geometry) + _area_findings(sheet)
 
 
@@ -129,7 +138,11 @@ def _shoulder_beneath(painted: Sequence[Primitive], size_id: str, frame: Box) ->
 
 
 def _size_frame_findings(
-    frame: PlacedFrame, size: PlacedDimension | None, painted: Sequence[Primitive], stack_top: float
+    frame: PlacedFrame,
+    size: PlacedDimension | None,
+    painted: Sequence[Primitive],
+    stack_top: float,
+    in_detail: bool = False,
 ) -> list[Finding]:
     name = f"tolerance {frame.id}"
     box = _painted_frame(painted, frame.id)
@@ -147,7 +160,10 @@ def _size_frame_findings(
         findings.append(
             Finding("frame.detached", f"{name}: the frame is not directly beneath {size.id}'s value")
         )
-    if not _shoulder_beneath(painted, size.id, box):
+    if in_detail and not detail_checks.under_dimension_line(painted, size.id, box):
+        message = f"{name}: {size.id}'s dimension line does not run above the frame"
+        findings.append(Finding("frame.detached", message))
+    elif not in_detail and not _shoulder_beneath(painted, size.id, box):
         findings.append(
             Finding("frame.detached", f"{name}: {size.id}'s leader does not run beneath the frame")
         )
@@ -170,15 +186,19 @@ def check_frame_attachment(sheet: Sheet) -> list[Finding]:
             findings += leader_findings(frame, sheet.views[frame.view], painted)
             continue
         key = frame.attached_to or ""
+        size = dimensions.get(key)
+        in_detail = size is not None and isinstance(sheet.views.get(size.view), DetailView)
         value = _value_box(painted, key)
-        top = stacks.get(key, value.y1 if value else 0.0)
-        findings += _size_frame_findings(frame, dimensions.get(key), painted, top)
+        start = detail_checks.frame_stack_top(painted, key) if in_detail else (value.y1 if value else 0.0)
+        top = stacks.get(key, start)
+        findings += _size_frame_findings(frame, size, painted, top, in_detail)
         stacks[key] = (boxes[frame.id] or frame.box).y1
     return findings
 
 
 def _scale_findings(sheet: Sheet, painted: dict[str, Text]) -> list[Finding]:
-    """The painted scale ``n:d`` must be the factor every view is drawn at; anything else is a false pass."""
+    """The painted scale ``n:d`` must be the factor every view but a detail view is drawn at, which the detail's own
+    label states (``detail_checks``); anything else is a false pass."""
     text = painted["scale"].text if "scale" in painted else ""
     numerator, _, denominator = text.partition(":")
     if not (numerator.isdigit() and denominator.isdigit() and int(denominator) > 0):
@@ -187,7 +207,7 @@ def _scale_findings(sheet: Sheet, painted: dict[str, Text]) -> list[Finding]:
     return [
         Finding("title.scale", f"scale {text} but view {view_id} is drawn at {view.scale:g}")
         for view_id, view in sheet.views.items()
-        if abs(view.scale - stated) > 1e-9 * stated
+        if not isinstance(view, DetailView) and abs(view.scale - stated) > 1e-9 * stated
     ]
 
 
@@ -246,9 +266,14 @@ def _leader_reaches(sheet: Sheet, owner: str, feature: Feature) -> bool:
     return False
 
 
-def _on_its_features(sheet: Sheet, owner: str, features: Sequence[str], operation: str) -> bool:
+def _on_its_features(
+    sheet: Sheet, owner: str, features: Sequence[str], operation: str, detail: str | None = None
+) -> bool:
     """Whether the dimension's painted lines reach each of its own features in one view: an extension line leaving
-    each, or for a diameter or radius a leader that ends on the feature's drawn circle."""
+    each, or for a diameter or radius a leader that ends on the feature's drawn circle, or for a detail's diameter
+    the extension lines at the two ends of the circle in its detail view."""
+    if detail is not None:
+        return detail_checks.diameter_reaches(sheet, owner, detail, features[0])
     if operation in {"diameter", "radius"}:
         return _leader_reaches(sheet, owner, sheet.features[features[0]])
     starts = [line.segment.a for line in _owned(sheet.annotations, owner, Line, "extension")]
@@ -322,14 +347,16 @@ def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str]) -> st
     if [t.text for t in values] != [measured.text]:
         texts = [t.text for t in values]
         return f"the sheet paints {texts or 'no value'}, not its value {measured.text}"
-    lacking = _drawn_as_dimension(sheet, request_id, measured.operation)
+    drawn_as = "distance" if measured.detail else measured.operation  # a detail's diameter is drawn across
+    lacking = _drawn_as_dimension(sheet, request_id, drawn_as)
     if lacking is not None:
         return f"the sheet paints {lacking} for {measured.text}"
     if measured.basic and not _boxed(sheet, request_id, values[0]):
         return f"the sheet paints its basic value {measured.text} without its box"
-    if measured.operation in {"diameter", "radius"} and not _shouldered(sheet, request_id, values[0]):
+    leader = measured.operation in {"diameter", "radius"} and not measured.detail
+    if leader and not _shouldered(sheet, request_id, values[0]):
         return f"the sheet paints no shoulder under its value {measured.text}"
-    if not _on_its_features(sheet, request_id, features, measured.operation):
+    if not _on_its_features(sheet, request_id, features, measured.operation, measured.detail):
         return f"its painted lines don't reach {', '.join(features)}"
     return None
 
@@ -473,20 +500,21 @@ def _datum_findings(sheet: Sheet) -> list[Finding]:
 
 
 def _centre_findings(sheet: Sheet) -> list[Finding]:
-    """The centre lines of each feature of size, an axis with a diameter or a frame, in every view, stroke for
-    stroke."""
+    """The centre lines of each feature of size, an axis with a diameter or a frame, in every view that holds it
+    (a detail view holds the features inside its circle), stroke for stroke."""
     sized = {d.features[0] for d in sheet.model.dimensions if d.operation == "diameter"}
     sized |= {f.feature for f in sheet.model.frames}
     painted = {repr(item(p)) for p in sheet.annotations if p.role == "centre"}
-    return [
-        Finding(
-            CHARACTERISTIC_MISSING, f"feature {name}: the sheet paints no centre line of it in view {view_id}"
-        )
-        for name in sorted(sized)
-        if isinstance(sheet.features[name], AxisFeature)
-        for view_id, view in sheet.views.items()
-        if not {repr(item(p)) for p in centre_lines(view, sheet.features[name])} <= painted
-    ]
+    findings = []
+    for name in sorted(sized):
+        feature = sheet.features[name]
+        if not isinstance(feature, AxisFeature):
+            continue
+        for view_id, view in sheet.views.items():
+            if holds(view, feature) and not {repr(item(p)) for p in centre_lines(view, feature)} <= painted:
+                message = f"feature {name}: the sheet paints no centre line of it in view {view_id}"
+                findings.append(Finding(CHARACTERISTIC_MISSING, message))
+    return findings
 
 
 def _texts(sheet: Sheet, owner: str, role: str) -> list[str]:
@@ -549,5 +577,6 @@ def check_sheet(sheet: Sheet) -> list[Finding]:
         + check_extension_lines(sheet)
         + check_frame_attachment(sheet)
         + check_title(sheet)
+        + detail_checks.check_details(sheet)
         + reconcile(sheet)
     )
