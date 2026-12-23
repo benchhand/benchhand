@@ -2,7 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The finding codes of drawing: the part sheets of the kernel provider's draw_sheet (design-v8.7 §10 Part sheets, M4.11).
+"""The finding codes of drawing: the part sheets of the kernel provider's draw_sheet (design-v8.7 §10 Part sheets, M4.11),
+and the core's painter of them (``benchhand_core.drawing``, M4.12a), whose ``sheet.*`` codes the core emits, and which
+holds a list to the kernel's overlap policy too, so it emits ``overlap.annotation``, ``overlap.line`` and ``overlap.view``.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 
@@ -33,7 +35,17 @@ CODES: Mapping[str, str] = {
     "overlap.geometry": "a text or frame on a part sheet lies over the view geometry",
     "overlap.line": "a text or frame on a part sheet is crossed by an annotation line",
     "overlap.view": "two views on a part sheet are closer than 5 mm",
-    "sheet.outside": "an annotation or a view on a part sheet is outside the drawing frame or on the title block",
+    "sheet.field_mismatch": "a part sheet's title block field holds another value or label than the one painted for it, or the sheet's scale is not its Scale field's, so the PDF's date and title or its attachment would disagree with its page, and the painter refuses the sheet",
+    "sheet.glyph_missing": "a text on a part sheet holds a character that the sheet's font lacks, so the painter refuses the sheet instead of painting a box",
+    "sheet.image_metrics": "Typst sets a part sheet's view image at another size than the painted list's box, or measures another number of images, so the painter refuses the sheet",
+    "sheet.invalid": "a part sheet's painted list isn't a valid DrawingSheet, so the painter refuses it",
+    "sheet.outside": "an annotation or a view on a part sheet is outside the drawing frame or on the title block, or the painter finds an item or a view image off the page",
+    "sheet.over_budget": "a part sheet passes one of the painter's bounds: the sheet's text, the SVG of all views together, a side of the page or the PDF's size, so the painter refuses the sheet",
+    "sheet.render_limit": "the painter's child process passed its deadline or its memory or CPU limit, or ended with a fault, so the painter refuses the sheet",
+    "sheet.svg_external": "a view's SVG on a part sheet refers to something other than an id of its own, or holds an import, an entity, a doctype or a style sheet, so the painter refuses the sheet",
+    "sheet.text_metrics": "Typst sets a text on a part sheet at another size than the painted list's box, or measures another number of texts, so the painter refuses the sheet",
+    "sheet.typst_error": "Typst refused to set a part sheet for a cause other than a missing glyph, so the painter refuses the sheet",
+    "sheet.typst_warning": "Typst warned while setting a part sheet, so the painter refuses the sheet",
     "title.overflow": "a title block value on a part sheet doesn't fit its cell",
     "title.placeholder": "a title block value on a part sheet is blank or a placeholder",
     "title.scale": "a part sheet's painted scale isn't n:d, or isn't the scale a view is drawn at",
@@ -59,12 +71,8 @@ UNEMITTED: frozenset[str] = frozenset(
         "frame.leader",
         "frame.leader_target",
         "frame.location_undefined",
-        "overlap.annotation",
         "overlap.dimension_line",
         "overlap.geometry",
-        "overlap.line",
-        "overlap.view",
-        "sheet.outside",
         "title.overflow",
         "title.placeholder",
         "title.scale",
