@@ -55,6 +55,18 @@ class Part:
         )
 
 
+def zigzag(bends: int, flat: float) -> Part:
+    """A strip of ``bends`` right-angle bends, up and down in turn: a part with many bends for the bend-order search."""
+    signs = (90.0, -90.0)
+    return Part(
+        t=1.5, width=40.0, flats=(flat,) * (bends + 1), bends=tuple((signs[i % 2], 1.5) for i in range(bends))
+    )
+
+
+SLOW_SEARCH = zigzag(24, 20.0)
+"""Its bend-order search runs to flatmat's limit of 2000 nodes, about 15 s, and finds no order."""
+
+
 def _normal(heading: float) -> Point:
     return (-math.sin(heading), math.cos(heading))
 

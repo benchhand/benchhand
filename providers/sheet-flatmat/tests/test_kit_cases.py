@@ -30,18 +30,12 @@ from typing import Any
 import pytest
 from benchhand_provider.conformance import Timers, load_inputs, load_manifest, run_conformance
 from conftest import COMMAND, MANIFEST
-from parts import Part, folded, write_step
+from parts import SLOW_SEARCH, Part, folded, write_step
 
 pytestmark = pytest.mark.xdist_group("kit-cases")
 METHOD = "cad-app/unfold"
 L_PART = Part(t=2.0, width=20.0, flats=(31.0, 31.0), bends=((90.0, 2.0),))
 SHARP = Part(t=2.0, width=20.0, flats=(30.0, 20.0), bends=((90.0, 0.0),))
-ZIGZAG = Part(
-    t=1.5,
-    width=40.0,
-    flats=(20.0,) * 25,
-    bends=tuple((90.0 if i % 2 == 0 else -90.0, 1.5) for i in range(24)),
-)
 STEEL = {
     "name": "steel",
     "rmMpa": 400.0,
@@ -62,7 +56,7 @@ def inputs_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
     folder = tmp_path_factory.mktemp("kit-inputs")
     steps = {
         name: write_step(folded(part), folder / f"{name}.step")
-        for name, part in {"l": L_PART, "sharp": SHARP, "zigzag": ZIGZAG}.items()
+        for name, part in {"l": L_PART, "sharp": SHARP, "zigzag": SLOW_SEARCH}.items()
     }
     expected_bend = {"id": 1, "kind": "bend", "angle": 90.0, "innerRadius": 2.0, "bendAllowance": 4.523893}
     entry = {
