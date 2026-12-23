@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.5.0",
+  "x-version": "2.6.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -7457,8 +7457,17 @@
       "maxItems": 16,
       "minItems": 16
     },
+    "CadAppBounds": {
+      "description": "A bounding box [xmin, ymin, zmin, xmax, ymax, zmax], in mm",
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "maxItems": 6,
+      "minItems": 6
+    },
     "CadAppDocumentProperties": {
-      "description": "The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are\nthe object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an\nAssembly and an App::Part have a `Placement`, a Part::Feature has its `Placement` and its `ShapeType`, and the\nsolid of a part with a material has `Material`.",
+      "description": "The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are\nthe object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an\nAssembly and an App::Part have a `Placement`, a Part::Feature has its `Placement`, its `ShapeType` and, when it holds a shape, its `BoundBox`, and the\nsolid of a part with a material has `Material`.",
       "type": "object",
       "properties": {
         "Visibility": {
@@ -7486,6 +7495,10 @@
             "Edge",
             "Vertex"
           ]
+        },
+        "BoundBox": {
+          "description": "A Part::Feature's bounding box, in mm and in the frame of its App::Part: the box of the geometry of the shape the feature holds, without the shape's triangulation and without its tolerance (FreeCAD's `optimalBoundingBox(False, False)`). A translation that is baked into the shape leaves its `Placement`, shape type and volume as they were, and moves this. Omitted when the feature holds no shape or a shape with no extent. A check of the geometry treats an omitted box as a mismatch",
+          "$ref": "#/$defs/CadAppBounds"
         },
         "Material": {
           "description": "A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own",
