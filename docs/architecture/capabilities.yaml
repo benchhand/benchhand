@@ -407,7 +407,7 @@ capabilities:
     scope: baseline
     evidence:
       - packages/benchhand-core/src/benchhand_core/record/evidence/assess.py#assess
-      - packages/benchhand-core/src/benchhand_core/record/evidence/reader.py#read_built_version
+      - packages/benchhand-core/src/benchhand_core/record/evidence/reading/built.py#read_built_version
     note: 'Left out: the stage and selection gates (Phase 2), release
       policy, stamped packets and version acceptance (Phase 4), and
       producer orchestration, which goes to check-orchestration (reference-map
