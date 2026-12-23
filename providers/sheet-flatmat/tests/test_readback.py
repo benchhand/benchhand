@@ -12,6 +12,7 @@ DXF with ezdxf, as a faulty writer might have, and reads it back through ``read_
 from __future__ import annotations
 
 import io
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -22,6 +23,7 @@ from benchhand_sheet_flatmat.provider import coverage_of, rendered_dxf
 from benchhand_sheet_flatmat.readback import read_back
 from ezdxf.filemanagement import read
 from ezdxf.math import Matrix44
+from flatmat.model import Arc, FlatPattern, Line, Loop2D
 from parts import Part, drilled, folded, write_step
 
 Z_PART = Part(t=2.0, width=20.0, flats=(40.0, 20.0, 30.0), bends=((90.0, 2.0), (-90.0, 2.0)))
@@ -135,7 +137,7 @@ def _hole_of_no_radius(doc: Any) -> None:
 @pytest.mark.parametrize(
     ("change", "expected"),
     [
-        (_copy_of_the_hole, ["entity-count"]),
+        (_copy_of_the_hole, ["cut-overlap", "entity-count"]),
         (_polyline_on_the_outline, ["entity-unexpected"]),
         (_line_on_a_layer_of_its_own, ["layer-unknown"]),
         (_hole_extruded_the_other_way, ["cuts-differ"]),
@@ -167,6 +169,103 @@ def test_a_narrow_outline_shrunk_within_the_point_tolerance_is_refused_by_its_ar
             )
 
     assert codes(strip, shrink) == ["area-differs"]
+
+
+PLATE_HOLE = ((5.0, 5.0), 2.0)
+
+
+def _plate(folder: Any, hole: tuple[Any, ...]) -> tuple[Any, str]:
+    """A flat 10 mm square whose lower edge is two lines, from x = 0 to 6 and from 6 to 10, with a hole of the
+    ``hole`` segments, and the DXF flatmat draws of it."""
+    corners = [(0.0, 0.0), (6.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+    outer = Loop2D(tuple(Line(a, b) for a, b in zip(corners, [*corners[1:], corners[0]], strict=True)))
+    area = 100.0 - math.pi * PLATE_HOLE[1] ** 2
+    pattern = FlatPattern(outer, (Loop2D(hole),), (), (), 1.0, "K=0.44", area)
+    return pattern, rendered_dxf(pattern, str(folder)).decode()
+
+
+@pytest.fixture(scope="module")
+def square(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, str]:
+    """The square with a round hole: a pattern edge made of two lines along one line."""
+    return _plate(tmp_path_factory.mktemp("square"), (Arc(*PLATE_HOLE, 0.0, 2 * math.pi),))
+
+
+@pytest.fixture(scope="module")
+def plate(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, str]:
+    """The square with a hole of two half circles: two curves along one circle."""
+    centre, radius = PLATE_HOLE
+    return _plate(
+        tmp_path_factory.mktemp("plate"),
+        (Arc(centre, radius, 0.0, math.pi), Arc(centre, radius, math.pi, 2 * math.pi)),
+    )
+
+
+def _lower_edge_drawn_twice_over_4_to_6(doc: Any) -> None:
+    second = next(each for each in on_layer(doc, "OUTER") if each.dxf.start.isclose((6.0, 0.0, 0.0)))
+    second.dxf.start = (4.0, 0.0, 0.0)
+
+
+def test_a_lower_edge_drawn_from_0_to_6_and_4_to_10_is_refused_though_its_count_union_and_area_agree(
+    square,
+) -> None:
+    """The pattern's edge runs from 0 to 6 and from 6 to 10; lines from 0 to 6 and from 4 to 10 have its count, its
+    union and its area, and a cutter would cut 4 to 6 twice."""
+    pattern, text = square
+    assert [(e.dxftype(), e.dxf.start.x) for e in on_layer(read(io.StringIO(text)), "OUTER")][:2] == [
+        ("LINE", 0.0),
+        ("LINE", 6.0),
+    ]
+    assert read_back(text, pattern) == []
+    assert read_back(changed(text, _lower_edge_drawn_twice_over_4_to_6), pattern) == [
+        {
+            "code": "cut-overlap",
+            "message": "two curves on the OUTER layer run along each other for 2.0000 mm, which would be cut twice",
+        }
+    ]
+
+
+def test_a_hole_of_two_half_circles_closes_where_their_sampled_ends_are_an_ulp_apart(plate) -> None:
+    """The lower half's end at 360 degrees is sampled at y = 4.999999999999999, its neighbour's start at y = 5."""
+    pattern, text = plate
+    assert sorted(e.dxf.start_angle for e in on_layer(read(io.StringIO(text)), "INNER")) == [0.0, 180.0]
+    assert read_back(text, pattern) == []
+
+
+def _upper_half_run_on_to_200_degrees(doc: Any) -> None:
+    upper = next(each for each in on_layer(doc, "INNER") if each.dxf.start_angle == 0.0)
+    upper.dxf.end_angle = 200.0
+
+
+def _lower_half_mirrored_onto_itself(doc: Any) -> None:
+    """The same half circle, drawn with its extrusion pointing down: it runs the other way in its own coordinates."""
+    lower = next(each for each in on_layer(doc, "INNER") if each.dxf.start_angle == 180.0)
+    x = PLATE_HOLE[0][0]
+    lower.transform(
+        Matrix44.translate(-x, 0.0, 0.0) @ Matrix44.scale(-1.0, 1.0, 1.0) @ Matrix44.translate(x, 0.0, 0.0)
+    )
+    assert lower.dxf.extrusion.isclose((0.0, 0.0, -1.0))
+
+
+def _both(doc: Any) -> None:
+    _upper_half_run_on_to_200_degrees(doc)
+    _lower_half_mirrored_onto_itself(doc)
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (_upper_half_run_on_to_200_degrees, ["cut-overlap", "cuts-differ"]),
+        (_lower_half_mirrored_onto_itself, []),
+        (_both, ["cut-overlap", "cuts-differ"]),
+    ],
+    ids=["arcs-0-200-and-180-360", "arc-extruded-down", "arc-extruded-down-overlapped"],
+)
+def test_an_arc_run_on_past_its_neighbours_start_is_refused_and_one_extruded_down_is_placed_where_it_runs(
+    plate, change: Callable[[Any], None], expected: list[str]
+) -> None:
+    """An arc from 0 to 200 degrees beside one from 180 to 360 cuts 180 to 200 twice. A half circle drawn with its
+    extrusion down covers the same half as before, so it overlaps nothing until its neighbour runs on."""
+    assert codes(plate, change) == expected
 
 
 class _Reported:

@@ -1546,7 +1546,7 @@ What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6
 
 In diagram 11.
 
-The provider's readback of the DXF it wrote, against the flat pattern: the units, the layers and the entity types on them, the drawing plane, one curve per segment of each loop, the closed outline and holes, the outline's box and the net area against `flatSize` and `flatArea`, and the bend lines and their labels. A DXF over the provider's read cap, or its entity or point budget, disagrees with one problem, and is not published.
+The provider's readback of the DXF it wrote, against the flat pattern: the units, the layers and the entity types on them, the drawing plane, one curve per segment of each loop, no two curves of a cut layer along each other (a length cut twice), the closed outline and holes, the outline's box and the net area against `flatSize` and `flatArea`, and the bend lines and their labels. A DXF over the provider's read cap, or its entity, point or pair budget, disagrees with one problem, and is not published.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

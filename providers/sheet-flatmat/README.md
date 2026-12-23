@@ -29,11 +29,12 @@ The provider reads its own DXF back with ezdxf before it answers, and compares i
 - every entity is on one of flatmat's layers, of a type flatmat draws there: a polyline on `OUTER`, or a line on a layer of its own, is a problem;
 - every point lies on the drawing plane, z = 0, with arcs and circles read through their object coordinate system, so a flipped extrusion moves the hole it belongs to;
 - `OUTER` and `INNER` hold one curve per segment of the pattern's loops, so a duplicated cut shows;
+- on `OUTER` and on `INNER`, no two lines run along one line and no two arcs along one circle for more than 0.0005 mm. This is checked before the line work is joined. A pattern edge of lines from 0 to 6 and 6 to 10, drawn as lines from 0 to 6 and 4 to 10, keeps its count and its union, but a cutter would cut 4 to 6 twice;
 - the `OUTER` layer closes into one ring within 0.0005 mm of the pattern's outline, and the `INNER` layer holds the pattern's holes and slits within the same;
 - the outline's box is the flat size within 0.001 mm, and its area less the holes' is the flat area within 0.01 %;
 - every bend line is on the right layer at the right place, and every bend has its label at the middle of its first line.
 
-The result is the output's `readback`, `{agrees, problems}`. Any problem makes the call a `fail`, whatever flatmat said, and the DXF is still listed so a reviewer can open it. The readback is bounded: a DXF over 64 MiB (`MAX_DXF_BYTES`) isn't read back or published, and one over 50,000 entities or 2,000,000 sampled points, or whose geometry can't be sampled, is one problem. The form and engraving layers and the feature text are checked for their layer and type only.
+The result is the output's `readback`, `{agrees, problems}`. Any problem makes the call a `fail`, whatever flatmat said, and the DXF is still listed so a reviewer can open it. The readback is bounded. A DXF over 64 MiB (`MAX_DXF_BYTES`) isn't read back. One over 50,000 entities, 2,000,000 sampled points or 2,000,000 pairs of curves looked at for an overlap is one problem, `too-complex`. Neither is published, because the provider couldn't compare it with the pattern. A DXF whose geometry can't be sampled is one problem too. The form and engraving layers and the feature text are checked for their layer and type only.
 
 Cancel: flatmat has no cancel point. So each phase (the unfold and check, the DXF's write, its readback) runs with the request's cancel flag watched at every Python call of its thread. A cancel ends the phase within one call (`cancel.py`). The hook looks at the flag again before it publishes the DXF, so a cancelled call writes no artifact.
 
@@ -45,6 +46,7 @@ flatmat's answer sets the coverage:
 | unfolds it with warnings, such as a sharp bend with an assumed radius | `unknown`, with the warning codes | yes | yes |
 | unfolds it with no warnings, and the DXF reads back as the pattern | `pass` | yes | yes |
 | the DXF's readback disagrees with the flat pattern | `fail`, with the first problem | yes | yes |
+| the DXF is over the read cap or the readback's budget | `fail`, with that problem | yes | none |
 
 The provider refuses a request with `invalid-params` before flatmat or OCP reads anything, in these cases:
 
@@ -64,7 +66,7 @@ This is a small, single-purpose provider rather than a hook of the build123d ker
 ## Layout
 
 - `packages/benchhand-core/src/benchhand_core/providers/builtin/sheet-flatmat/benchhand-provider.toml`: the manifest, a built-in one that discovery reads as package data. Its command is `python -m benchhand_sheet_flatmat`, and its environment is `uv` with a hashed lock, `requirements.txt` beside it, written by `lock.py` from `uv.lock`. Its path requirements are relative to that folder.
-- `src/benchhand_sheet_flatmat/provider.py`: the hook. `kmodel.py` reads the K model, `check.py` runs flatmat's rules and bend search, `readback.py` reads the DXF back and `cancel.py` stops flatmat's work on a cancel.
+- `src/benchhand_sheet_flatmat/provider.py`: the hook. `kmodel.py` reads the K model, `check.py` runs flatmat's rules and bend search, `readback.py` reads the DXF back (`overlap.py` finds curves cut twice) and `cancel.py` stops flatmat's work on a cancel.
 - `tests/`: the provider process run through the conformance kit, with STEP parts that OCP writes at test time.
 
 ## Tests

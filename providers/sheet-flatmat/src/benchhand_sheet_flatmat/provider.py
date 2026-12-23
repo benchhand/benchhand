@@ -14,7 +14,9 @@ section in a canonical order (``canonical_dxf``), so the same part gives the sam
 - A flat pattern flatmat warns about is ``unknown``. It carries its output, its warnings and its DXF, so a reviewer
   can see them, but it isn't a pass.
 - A flat pattern with no warnings, whose DXF reads back as the pattern (``readback.py``), is ``pass``.
-- A DXF whose readback disagrees is ``fail``, and one over ``MAX_DXF_BYTES`` is neither read back nor published.
+- A DXF whose readback disagrees is ``fail``. One over ``MAX_DXF_BYTES`` is neither read back nor published, and one
+  over the readback's entity, point or pair budget isn't published either (``OVER_LIMIT``): a DXF the provider
+  couldn't compare with the pattern isn't handed over.
 
 Each phase, flatmat's unfold and check, the DXF's write and its readback, runs under ``cancellable``, and the cancel
 flag is looked at once more before the DXF is published, so a cancelled call writes no artifact.
@@ -55,7 +57,7 @@ from benchhand_provider import (
 from benchhand_sheet_flatmat.cancel import cancellable
 from benchhand_sheet_flatmat.check import checked_spec, rounded, run_check
 from benchhand_sheet_flatmat.kmodel import k_model
-from benchhand_sheet_flatmat.readback import read_back
+from benchhand_sheet_flatmat.readback import OVER_BUDGET, read_back
 from benchhand_sheet_flatmat.refusals import invalid
 
 NAME = "sheet-flatmat"
@@ -67,6 +69,9 @@ MAX_STEP_BYTES = 256 * 1024**2
 """The largest STEP the provider hands to OCP: a fixed read cap (ADR-0026), far above a sheet-metal part's size."""
 MAX_DXF_BYTES = 64 * 1024**2
 """The largest DXF the provider reads back and publishes: a fixed read cap, far above one flat pattern's."""
+TOO_LARGE = "too-large"
+OVER_LIMIT = frozenset({TOO_LARGE, OVER_BUDGET})
+"""The readback problems of a DXF over a limit, which isn't published (``CadAppUnfoldReadback``)."""
 CLASSES_START = "  0\nSECTION\n  2\nCLASSES\n"
 SECTION_END = "  0\nENDSEC\n"
 CLASS_START = "  0\nCLASS\n"
@@ -173,9 +178,16 @@ def checked_dxf(body: bytes | None, pattern: Any) -> list[dict[str, str]]:
     """The readback's problems with the DXF ``body``: one, ``too-large``, for a DXF over the cap."""
     if body is None:
         return [
-            {"code": "too-large", "message": f"the DXF is over {MAX_DXF_BYTES} bytes, so it isn't read back"}
+            {"code": TOO_LARGE, "message": f"the DXF is over {MAX_DXF_BYTES} bytes, so it isn't read back"}
         ]
     return read_back(body.decode(), pattern)
+
+
+def published(body: bytes | None, problems: list[dict[str, str]]) -> bytes | None:
+    """The DXF to hand over: None for one over the read cap or the readback's budget, which wasn't compared."""
+    if body is None or any(problem["code"] in OVER_LIMIT for problem in problems):
+        return None
+    return body
 
 
 def _maybe_rounded(value: float | None) -> float | None:
@@ -285,6 +297,7 @@ def unfold(params: HookParamsBase, ctx: Context) -> HookResultBase:
         output["check"] = check
     output = _checked_output(output)
     ctx.raise_if_cancelled()
+    body = published(body, problems)
     # A new O_EXCL file beside the destination, renamed onto it; described from these bytes, never reopened.
     artifacts = [] if body is None else [ctx.write_artifact(dxf, body, DXF_MEDIA_TYPE, "dxf")]
     return HookResultBase(coverage=coverage_of(output), artifacts=artifacts, output=output)

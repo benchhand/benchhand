@@ -383,6 +383,85 @@ def test_unfold_an_output_without_the_check_its_input_asked_for_is_refused_with_
     )
 
 
+TOOLING = {"punch": "straight_88", "die": "V12"}
+
+
+PLAN = {
+    "feasible": True,
+    "order": [1],
+    "steps": [{"bend": 1, "flip": False, "turned": False}],
+    "collisions": [],
+    "unchecked": [],
+    "nodes": 1,
+}
+
+
+def check_reply(*, plan: bool, collision_not_run: bool) -> dict[str, Any]:
+    """A check block of a reply: with or without a bend plan, and with or without `DFM_TOOL_COLLISION` in
+    `notRun`."""
+    not_run = [{"code": "DFM_TONNAGE", "needs": "check.maxForceKn"}]
+    if collision_not_run:
+        not_run.append({"code": "DFM_TOOL_COLLISION", "needs": "check.tooling"})
+    check = {"material": "steel", "dieV": 12.0, "findings": [], "bends": [], "notRun": not_run}
+    return check | ({"sequence": PLAN} if plan else {})
+
+
+@pytest.mark.parametrize(
+    ("asked", "check", "message"),
+    [
+        (
+            {"tooling": TOOLING},
+            check_reply(plan=False, collision_not_run=False),
+            "a cad-app/unfold check has no bend plan and doesn't list DFM_TOOL_COLLISION as not run",
+        ),
+        (
+            {},
+            check_reply(plan=True, collision_not_run=False),
+            "a cad-app/unfold check has a bend plan, but its input named no tooling",
+        ),
+        (
+            {"tooling": TOOLING},
+            check_reply(plan=True, collision_not_run=True),
+            "a cad-app/unfold check has a bend plan and lists DFM_TOOL_COLLISION as not run",
+        ),
+    ],
+    ids=["tooling-but-neither-plan-nor-not-run", "plan-without-tooling", "plan-and-not-run"],
+)
+def test_unfold_a_check_whose_bend_plan_its_input_doesnt_account_for_is_refused_with_output_invalid(
+    session: Callable[..., Session],
+    tmp_path: Path,
+    asked: dict[str, Any],
+    check: dict[str, Any],
+    message: str,
+) -> None:
+    """A request with `sequence` and `tooling` gets a plan or `DFM_TOOL_COLLISION` in `notRun`, and a plan comes only
+    with the caller's tooling: one against tools of the provider's own is no evidence about the press brake."""
+    outcome, _ = unfold_call(
+        session,
+        tmp_path,
+        {"result": {"output": CHECKED_FLAT | {"check": check}}},
+        check={"material": STEEL, "sequence": True} | asked,
+    )
+    assert assert_output_invalid(outcome).message == message
+
+
+@pytest.mark.parametrize(
+    ("asked", "plan"),
+    [({"tooling": TOOLING}, True), ({"tooling": TOOLING}, False), ({}, False)],
+    ids=["plan-with-tooling", "not-run-with-tooling", "not-run-without-tooling"],
+)
+def test_unfold_a_check_with_its_plan_or_the_collision_rule_not_run_is_handed_over(
+    session: Callable[..., Session], tmp_path: Path, asked: dict[str, Any], plan: bool
+) -> None:
+    output = CHECKED_FLAT | {"check": check_reply(plan=plan, collision_not_run=not plan)}
+    outcome, _ = unfold_call(
+        session, tmp_path, {"result": {"output": output}}, check={"material": STEEL, "sequence": True} | asked
+    )
+    assert (outcome.failure, outcome.coverage) == (None, "pass")
+    assert outcome.result is not None
+    assert outcome.result["output"] == output
+
+
 @pytest.mark.parametrize(
     ("models", "count"),
     [({"kFactor": None}, 0), ({"kStandard": "din6935"}, 2)],

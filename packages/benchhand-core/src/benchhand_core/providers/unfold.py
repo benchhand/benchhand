@@ -19,7 +19,12 @@ schema of `output` can hold them, and they are checked here:
   `flat-step` for the flat STEP;
 - a `readback` agrees exactly when it lists no problem, and a `pass` has none that disagrees;
 - an `output` has the `check` its input asked for: a provider that ignored it, such as an older scalar-only one,
-  returns no evidence for the rules it was asked to run.
+  returns no evidence for the rules it was asked to run;
+- that `check` has a bend plan (`sequence`) only when its input named the press brake's `tooling`: a plan against
+  tools the caller never named is no evidence about the machine (design-v8.7 §6, `bend.tooling_missing`);
+- and it has either a plan or `DFM_TOOL_COLLISION` in `notRun`, never both and never neither: an input with
+  `sequence` and `tooling` gets one of them, and so does any other, so a missing plan never reads as a search
+  without collisions.
 
 A `pass` without a `readback` is an older provider's reply, and stays valid, but its DXF is unchecked: it is handed
 over as UNKNOWN with `UNCHECKED_DXF`, never as a pass.
@@ -59,6 +64,12 @@ PASS_WITH_DISAGREEING_READBACK = (
 )
 CONTRADICTORY_READBACK = "a cad-app/unfold readback's agrees doesn't match its problems"
 CHECK_MISSING = "a cad-app/unfold output lacks the check its input asked for"
+PLAN_WITHOUT_TOOLING = "a cad-app/unfold check has a bend plan, but its input named no tooling"
+COLLISION_UNACCOUNTED = (
+    "a cad-app/unfold check has no bend plan and doesn't list DFM_TOOL_COLLISION as not run"
+)
+PLAN_NOT_RUN = "a cad-app/unfold check has a bend plan and lists DFM_TOOL_COLLISION as not run"
+TOOL_COLLISION = "DFM_TOOL_COLLISION"
 UNCHECKED_DXF = "the cad-app/unfold result has no readback, so its DXF is unchecked"
 K_MODELS = ("kFactor", "kTable", "kStandard")
 
@@ -129,8 +140,9 @@ def checked_result(
     `cad-app/unfold` call; other hooks' results unchanged. `request` is the one sent, whose input passed
     `input_refusal`, and `artifacts` are the result's, verified. Raises `provider-output-invalid` for an output that
     breaks the definition, for a pass without an output, with warnings or without its artifacts, for a readback
-    that contradicts itself or a pass whose readback disagrees, and for an output without the check its input asked
-    for. A pass without a readback comes back as UNKNOWN with `UNCHECKED_DXF`."""
+    that contradicts itself or a pass whose readback disagrees, for an output without the check its input asked
+    for, and for a check with a bend plan its input gave no tooling for, or with both or neither of a plan and
+    `DFM_TOOL_COLLISION` in `notRun`. A pass without a readback comes back as UNKNOWN with `UNCHECKED_DXF`."""
     if not is_unfold(request):
         return result
     passed = result["coverage"]["status"] == "pass"
@@ -158,8 +170,8 @@ def checked_result(
 
 
 def _check_evidence(params: dict[str, Any], output: dict[str, Any]) -> None:
-    """Raise `provider-output-invalid` for a readback whose `agrees` doesn't match its problems, and for an output
-    without the `check` its input asked for."""
+    """Raise `provider-output-invalid` for a readback whose `agrees` doesn't match its problems, for an output
+    without the `check` its input asked for, and for a check whose bend plan the input doesn't account for."""
     readback = output.get("readback")
     if readback is not None and readback["agrees"] == bool(readback["problems"]):
         raise host_failure(
@@ -167,8 +179,25 @@ def _check_evidence(params: dict[str, Any], output: dict[str, Any]) -> None:
             f"{CONTRADICTORY_READBACK}: agrees is {str(readback['agrees']).lower()} with "
             f"{len(readback['problems'])} problems",
         )
-    if "check" in params["input"] and "check" not in output:
+    if "check" not in params["input"]:
+        return
+    if "check" not in output:
         raise host_failure(PROVIDER_OUTPUT_INVALID, CHECK_MISSING)
+    _check_plan(params["input"]["check"], output["check"])
+
+
+def _check_plan(asked: dict[str, Any], check: dict[str, Any]) -> None:
+    """Raise `provider-output-invalid` for a bend plan the input gave no tooling for, and for a check with both or
+    neither of a plan and `DFM_TOOL_COLLISION` in `notRun`."""
+    not_run = any(each["code"] == TOOL_COLLISION for each in check["notRun"])
+    if "sequence" not in check:
+        if not not_run:
+            raise host_failure(PROVIDER_OUTPUT_INVALID, COLLISION_UNACCOUNTED)
+        return
+    if "tooling" not in asked:
+        raise host_failure(PROVIDER_OUTPUT_INVALID, PLAN_WITHOUT_TOOLING)
+    if not_run:
+        raise host_failure(PROVIDER_OUTPUT_INVALID, PLAN_NOT_RUN)
 
 
 def _check_pass(

@@ -6237,7 +6237,7 @@
       ]
     },
     "CadAppUnfoldReadback": {
-      "description": "The provider's readback of the DXF it wrote, against the flat pattern: the units, the layers and the entity types\non them, the drawing plane, one curve per segment of each loop, the closed outline and holes, the outline's box\nand the net area against `flatSize` and `flatArea`, and the bend lines and their labels. A DXF over the\nprovider's read cap, or its entity or point budget, disagrees with one problem, and is not published.",
+      "description": "The provider's readback of the DXF it wrote, against the flat pattern: the units, the layers and the entity types\non them, the drawing plane, one curve per segment of each loop, no two curves of a cut layer along each other (a\nlength cut twice), the closed outline and holes, the outline's box and the net area against `flatSize` and\n`flatArea`, and the bend lines and their labels. A DXF over the provider's read cap, or its entity, point or pair\nbudget, disagrees with one problem, and is not published.",
       "type": "object",
       "properties": {
         "agrees": {

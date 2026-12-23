@@ -17,13 +17,18 @@ ezdxf's path module), and compares that with the flat pattern's loops and bend l
   all refused;
 - the holes and slits (layer ``INNER``): the same, with one curve per segment and the same number of closed rings,
   so a duplicated cut is refused even where it overlaps the first;
+- on each cut layer, before its line work is joined: no two lines along one line, and no two arcs along one circle,
+  that share more than ``TOLERANCE`` of their length (``overlap.py``). A cut drawn twice over part of its length
+  keeps the count and the union of a pattern edge made of two curves;
 - the outline's box and the net area, the outline's area less the holes': within ``SIZE_TOLERANCE`` of the flat size
   and ``AREA_TOLERANCE`` of the flat area (design-v8.7 §6, DXF);
 - each bend line: its layer (``BEND_UP`` or ``BEND_DOWN``) and its two ends;
 - each bend's label, at the middle of its first bend line: flatmat 0.2.1's ``delem`` text, such as ``+90 R2``.
 
-The work is bounded: at most ``MAX_ENTITIES`` entities and ``MAX_POINTS`` sampled points, and a DXF over either, or
-whose geometry can't be sampled (a radius of zero, a coordinate that isn't finite), is one problem. The form and
+The work is bounded: at most ``MAX_ENTITIES`` entities, ``MAX_POINTS`` sampled points and ``MAX_PAIRS`` pairs of
+curves looked at for an overlap. A DXF over any of them is one problem, ``too-complex`` (``OVER_BUDGET``), and the
+provider doesn't publish it; one whose geometry can't be sampled (a radius of zero, a coordinate that isn't finite)
+is one problem too. The form and
 engraving rims and the text of features are checked for their layer and type only.
 """
 
@@ -41,9 +46,12 @@ from ezdxf.entities.dxfgfx import DXFGraphic
 from ezdxf.filemanagement import read
 from ezdxf.lldxf.const import DXFError
 from ezdxf.math import Vec3
+from shapely import unary_union
 from shapely.errors import GEOSException
 from shapely.geometry import LineString, Polygon
-from shapely.ops import polygonize_full, unary_union
+from shapely.ops import polygonize_full
+
+from benchhand_sheet_flatmat import overlap
 
 MM = 4
 """The value of ``$INSUNITS`` for millimetres."""
@@ -54,10 +62,18 @@ SIZE_TOLERANCE = 1e-3
 AREA_TOLERANCE = 1e-4
 """The largest difference between the net area and the flat area, as a fraction of the flat area: 0.01 %."""
 FLATTEN = 1e-5
+GRID = 1e-7
+"""The grid in mm the cut layers' line work is joined on. Two curves that meet are sampled each on its own, so their
+shared end can come out an ulp apart, as where two half circles of a hole meet at 0 degrees, and a union without a
+grid leaves the hole open there. The grid moves a point by at most half of it, far under ``TOLERANCE``."""
 MAX_ENTITIES = 50_000
 """The most entities a DXF of one flat pattern may hold: far above a sheet-metal part's."""
 MAX_POINTS = 2_000_000
 """The most points the readback samples from the curves of the cut layers, all together."""
+MAX_PAIRS = 2_000_000
+"""The most pairs of curves on the cut layers the readback looks at for an overlap, all together."""
+OVER_BUDGET = "too-complex"
+"""The code of the one problem of a DXF over ``MAX_ENTITIES``, ``MAX_POINTS`` or ``MAX_PAIRS``."""
 OUTER, INNER, TEXT = "OUTER", "INNER", "TEXT"
 BEND_LAYERS = {"up": "BEND_UP", "down": "BEND_DOWN"}
 CURVES = frozenset({"LINE", "ARC", "CIRCLE", "SPLINE"})
@@ -91,15 +107,16 @@ class _Refused(Exception):
 
 
 class _Budget:
-    """The points left to sample before the readback refuses the DXF as too complex."""
+    """The points or pairs left to look at before the readback refuses the DXF as too complex."""
 
-    def __init__(self, points: int) -> None:
-        self.left = points
+    def __init__(self, limit: int, what: str) -> None:
+        self.left = limit
+        self.message = f"the DXF's curves need more than {limit} {what} to compare"
 
     def take(self, count: int) -> None:
         self.left -= count
         if self.left < 0:
-            raise _Refused("too-complex", f"the DXF's curves need more than {MAX_POINTS} points to compare")
+            raise _Refused(OVER_BUDGET, self.message)
 
 
 def read_back(text: str, pattern: Any) -> list[Problem]:
@@ -119,13 +136,14 @@ def read_back(text: str, pattern: Any) -> list[Problem]:
 
 def _compared(doc: Drawing, pattern: Any) -> list[Problem]:
     layers = _by_layer(doc)
-    budget = _Budget(MAX_POINTS)
+    budget = _Budget(MAX_POINTS, "points")
     outline, ring = _outline(_lines(layers.get(OUTER, []), budget), pattern)
     cuts, holes = _cuts(_lines(layers.get(INNER, []), budget), pattern)
     return [
         *_units(doc),
         *_layers(layers),
         *_counts(layers, pattern),
+        *_overlaps(layers, _Budget(MAX_PAIRS, "pairs")),
         *outline,
         *cuts,
         *_measures(ring, holes, pattern),
@@ -138,7 +156,7 @@ def _by_layer(doc: Drawing) -> dict[str, list[DXFGraphic]]:
     layers: dict[str, list[DXFGraphic]] = defaultdict(list)
     for count, entity in enumerate(doc.modelspace(), start=1):
         if count > MAX_ENTITIES:
-            raise _Refused("too-complex", f"the DXF holds more than {MAX_ENTITIES} entities")
+            raise _Refused(OVER_BUDGET, f"the DXF holds more than {MAX_ENTITIES} entities")
         layers[entity.dxf.layer].append(entity)
     return layers
 
@@ -192,6 +210,49 @@ def _counts(layers: dict[str, list[DXFGraphic]], pattern: Any) -> list[Problem]:
                 )
             )
     return problems
+
+
+def _overlaps(layers: dict[str, list[DXFGraphic]], budget: _Budget) -> list[Problem]:
+    """A problem for each cut layer where two curves run along each other, looked at before the union joins them.
+    The cut layers' geometry has been sampled by now, so every point here is finite and on the plane."""
+    problems = []
+    for layer in (OUTER, INNER):
+        pieces = [piece for each in layers.get(layer, []) if (piece := _piece(each)) is not None]
+        shared = overlap.first_overlap(pieces, TOLERANCE, budget.take)
+        if shared is not None:
+            problems.append(
+                _problem(
+                    "cut-overlap",
+                    f"two curves on the {layer} layer run along each other for {shared:.4f} mm, "
+                    "which would be cut twice",
+                )
+            )
+    return problems
+
+
+def _piece(entity: DXFGraphic) -> overlap.Piece | None:
+    """A line, arc or circle in drawing coordinates, for the overlap check; None for another type."""
+    kind = entity.dxftype()
+    if kind == "LINE":
+        start, end = _planar((entity.dxf.start, entity.dxf.end), entity)
+        return overlap.Segment(start, end)
+    if kind not in {"ARC", "CIRCLE"}:
+        return None
+    ocs = entity.ocs()
+    [centre] = _planar([ocs.to_wcs(entity.dxf.center)], entity)
+    if kind == "CIRCLE":
+        return overlap.Arc(centre, entity.dxf.radius, 0.0, overlap.TAU)
+    return _arc_piece(entity, centre)
+
+
+def _arc_piece(entity: DXFGraphic, centre: Point) -> overlap.Arc:
+    """An arc as it runs in drawing coordinates. It runs counter-clockwise in its object coordinate system, which
+    is clockwise in the drawing's when its extrusion points down, so there it starts from its end."""
+    sweep = math.radians((entity.dxf.end_angle - entity.dxf.start_angle) % 360.0)
+    ends = _planar(entity.vertices([entity.dxf.start_angle, entity.dxf.end_angle]), entity)
+    first = ends[0] if entity.ocs().uz.z >= 0 else ends[1]
+    start = math.atan2(first[1] - centre[1], first[0] - centre[0])
+    return overlap.Arc(centre, entity.dxf.radius, start, sweep)
 
 
 def _arc_count(radius: float, sweep_deg: float) -> int:
@@ -291,7 +352,7 @@ def _within(expected: Any, found: Any) -> bool:
 
 def _outline(lines: list[LineString], pattern: Any) -> tuple[list[Problem], Polygon | None]:
     """The outline's problems and, when it agrees with the pattern's, its ring as a polygon."""
-    rings, cuts, dangles, invalid = polygonize_full(unary_union(lines))
+    rings, cuts, dangles, invalid = polygonize_full(unary_union(lines, grid_size=GRID))
     if len(rings.geoms) != 1 or cuts.geoms or dangles.geoms or invalid.geoms:
         problem = _problem(
             "outline-open",
@@ -317,11 +378,12 @@ def _cuts(found: list[LineString], pattern: Any) -> tuple[list[Problem], list[Po
         return [
             _problem("cuts-differ", "the INNER layer and the flat pattern differ in having holes or slits")
         ], []
-    holes = list(polygonize_full(unary_union(found))[0].geoms)
+    joined = unary_union(found, grid_size=GRID)
+    holes = list(polygonize_full(joined)[0].geoms)
     if len(holes) != len(pattern.holes):
         message = f"the INNER layer closes {len(holes)} holes, the flat pattern has {len(pattern.holes)}"
         return [_problem("cuts-differ", message)], holes
-    if not _within(unary_union(expected), unary_union(found)):
+    if not _within(unary_union(expected), joined):
         return [_problem("cuts-differ", "the INNER layer's holes or slits are not the flat pattern's")], holes
     return [], holes
 

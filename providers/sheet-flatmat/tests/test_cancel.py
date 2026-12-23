@@ -187,3 +187,30 @@ def test_a_dxf_over_the_read_cap_is_neither_read_back_nor_published_and_fails_th
         "read back",
     }
     assert (result.artifacts, list(out_dir.rglob("*"))) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("bound", "what"),
+    [
+        (("MAX_ENTITIES", 3), "the DXF holds more than 3 entities"),
+        (("MAX_POINTS", 4), "the DXF's curves need more than 4 points to compare"),
+        (("MAX_PAIRS", 0), "the DXF's curves need more than 0 pairs to compare"),
+    ],
+    ids=["entities", "points", "pairs"],
+)
+def test_a_dxf_over_the_readbacks_budget_is_not_published_and_fails_the_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, l_step: Path, bound: tuple[str, int], what: str
+) -> None:
+    """The contract's rule for a DXF the readback couldn't compare: one problem, and no artifact."""
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    ctx, _ = context(out_dir)
+    monkeypatch.setattr(readback, *bound)
+    result = sheet.unfold(_params(out_dir, l_step), ctx)
+    assert result.output is not None
+    assert result.output["readback"] == {
+        "agrees": False,
+        "problems": [{"code": "too-complex", "message": what}],
+    }
+    assert result.model_dump(mode="json", exclude_none=True)["coverage"]["status"] == "fail"
+    assert (result.artifacts, list(out_dir.rglob("*"))) == ([], [])
