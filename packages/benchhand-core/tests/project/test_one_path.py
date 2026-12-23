@@ -373,6 +373,52 @@ def test_a_retry_that_finds_the_goal_an_earlier_write_installed_syncs_its_folder
     assert "decisions synced" in events[: events.index("plan removed")]
 
 
+def test_a_one_path_retry_syncs_the_parent_of_a_folder_left_by_a_failed_mkdir_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write that creates ``extra/deep/new.md`` makes ``extra/deep/``, and the sync of ``extra/`` that follows
+    fails, so the write fails with ``deep/`` visible and no goal. The retry finds both folders there and makes
+    neither, yet syncs ``extra/``, which names ``deep/``, before it installs the goal and removes its plan, so no
+    power loss takes the folder the file it reports is in."""
+    folder = _project(tmp_path)
+    path = "extra/deep/new.md"
+    real_sync = atomic._sync
+
+    def extra_fails(fd: int) -> None:
+        made = (folder / "extra" / "deep").is_dir() and not os.path.lexists(folder / path)
+        if made and os.path.samestat(os.fstat(fd), os.stat(folder / "extra")):
+            raise OSError(errno.EIO, "injected")
+        real_sync(fd)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(atomic, "_sync", extra_fails)
+        with pytest.raises(OSError) as caught:
+            _write(folder, start=None, path=path)
+    assert caught.value.errno == errno.EIO
+    assert (folder / "extra" / "deep").is_dir() and not os.path.lexists(folder / path)
+
+    events: list[object] = []
+    extra = os.stat(folder / "extra")
+
+    def recording(fd: int) -> None:
+        real_sync(fd)
+        events.append("extra synced" if os.path.samestat(os.fstat(fd), extra) else "other")
+
+    real_finish = onepath._finish
+
+    def finishing(tmp: Path) -> None:
+        events.append("plan removed")
+        real_finish(tmp)
+
+    monkeypatch.setattr(atomic, "_sync", recording)
+    monkeypatch.setattr(onepath, "_finish", finishing)
+    result = _write(folder, start=None, path=path)
+
+    assert (result.written, result.findings) == (True, ())
+    assert (folder / path).read_bytes() == GOAL
+    assert "extra synced" in events[: events.index("plan removed")]
+
+
 def test_a_write_that_creates_a_file_installs_it_and_one_an_editor_created_first_is_a_conflict(
     tmp_path: Path,
 ) -> None:

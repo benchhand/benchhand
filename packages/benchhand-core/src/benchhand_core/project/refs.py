@@ -23,7 +23,7 @@
   rewrites ``packed-refs`` when the ref was packed. A failed sync raises :class:`RefSyncError`, whose ``published``
   says whether the ref is a user-visible commit point that is already in place. :func:`sync_ref` runs B2 again on
   a ref in place, for a recovery that finds a ref a dead or failed run wrote and must not take it as durable
-  unsynced.
+  unsynced; it opens each folder and file from the resolved common dir with no link followed.
 - **Tag objects** (:func:`write_tag`): the annotated tag object is written to the object database, with no ref, so
   a create of ``refs/tags/<name>`` after B1 publishes it. A tag object past the cap its reader reads, its tagger
   line included, is never written, so a save refuses a tag its reader would ignore.
@@ -33,7 +33,10 @@ ref (``refs/worktree/``, ``refs/bisect/``, ``refs/rewritten/``) and a pseudo-ref
 
 from __future__ import annotations
 
+import errno
+import os
 import re
+import stat
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,7 +46,8 @@ import pygit2
 from pygit2.enums import ObjectType
 
 from benchhand_core.project.ulid import is_project_id, is_ulid
-from benchhand_core.storage.atomic import sync_file, sync_folder
+from benchhand_core.storage.atomic import sync_fd, sync_file, sync_folder
+from benchhand_core.storage.inside import open_folder_below
 
 if TYPE_CHECKING:
     from benchhand_core.project.store import Store
@@ -76,6 +80,10 @@ _WORKTREE_NAME = re.compile(r"^refs/benchhand/[^/]+/wt/")
 _PER_WORKTREE = ("refs/worktree/", "refs/bisect/", "refs/rewritten/")
 _MOVED = "old reference value does not match"  # libgit2's refusal of a ref that moved since it was read
 _PACKED_REFS = "packed-refs"
+# The common dir is opened as it is resolved, since a linked worktree's may be anywhere; a ref file below it never
+# through a link, and non-blocking, so a FIFO at its name can't hang the barrier.
+_COMMON_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+_REF_FILE = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC
 TAG_MESSAGE_CAP = 64 * 1024
 """Bytes of a tag object's message read, and written; a version tag's message holds four short fields."""
 TAG_OBJECT_CAP = TAG_MESSAGE_CAP + 4 * 1024
@@ -234,24 +242,65 @@ def sync_deleted(store: Store, name: str) -> None:
 
 
 def sync_ref(store: Store, name: str, *, published: bool = False) -> None:
-    """B2 again for the ref ``name`` that is in place: its loose file and each folder from its own up to ``refs/``,
-    or, for a packed ref, ``packed-refs`` and the common dir. A recovery runs it before it takes a ref it finds in
-    place as done, since the run that wrote the ref may have died, or failed, before its own B2. A failed sync
-    raises :class:`RefSyncError`."""
+    """B2 again for the ref ``name`` that is in place: its loose file and each folder from the common dir down to its
+    own, or, for a packed ref, ``packed-refs`` and the common dir. A recovery runs it before it takes a ref it finds in
+    place as done, since the run that wrote the ref may have died, or failed, before its own B2. Each is opened from
+    the resolved common dir with no link followed, so a link below it fails the barrier rather than syncing a file
+    elsewhere. A failed sync, or a link, raises :class:`RefSyncError`."""
     path = _loose_path(name)
     try:
-        loose = store.common_dir / path
-        if loose.is_file():
-            sync_file(loose)
-            folder = loose.parent
-            while folder != store.common_dir:
-                sync_folder(folder)
-                folder = folder.parent
-        else:
-            sync_file(store.common_dir / _PACKED_REFS)
-        sync_folder(store.common_dir)
+        if not _synced_loose(store.common_dir, path):
+            _synced_packed(store.common_dir)
     except OSError as failed:
         raise RefSyncError(name, published, failed) from failed
+
+
+def _synced_loose(common_dir: Path, path: Path) -> bool:
+    """Sync the loose ref file ``path`` and each folder from ``common_dir`` down to its own, in one walk; False when
+    no loose file is there, its folder included."""
+    folder = open_folder_below(common_dir, path.parent.parts, sync_above=True)
+    if folder is None:
+        return False
+    try:
+        if not _synced_entry(folder, path.name, common_dir / path):
+            return False
+        sync_fd(folder)
+    finally:
+        os.close(folder)
+    return True
+
+
+def _synced_packed(common_dir: Path) -> None:
+    """Sync ``packed-refs`` and ``common_dir``; ``FileNotFoundError`` when there is no ``packed-refs``."""
+    common = os.open(common_dir, _COMMON_DIR)
+    try:
+        packed = common_dir / _PACKED_REFS
+        if not _synced_entry(common, _PACKED_REFS, packed):
+            raise FileNotFoundError(errno.ENOENT, "no loose file nor packed-refs holds the ref", str(packed))
+        sync_fd(common)
+    finally:
+        os.close(common)
+
+
+def _synced_entry(folder_fd: int, name: str, path: Path) -> bool:
+    """Sync the regular file ``name`` in the open folder ``folder_fd``, the file ``path``, opened with no link
+    followed: a link is an ``OSError`` (ELOOP), and False when ``name`` is missing or isn't a regular file."""
+    try:
+        fd = os.open(name, _REF_FILE, dir_fd=folder_fd)
+    except FileNotFoundError:
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        _sync_ref_file(fd, path)
+    finally:
+        os.close(fd)
+    return True
+
+
+def _sync_ref_file(fd: int, path: Path) -> None:
+    """Sync the open ref file ``fd``, at ``path``: the one place a test fails a found ref's B2."""
+    sync_fd(fd)
 
 
 def write_tag(

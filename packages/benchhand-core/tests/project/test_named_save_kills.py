@@ -285,7 +285,7 @@ def test_a_ref_whose_sync_failed_is_synced_again_before_the_settlement_counts_it
     succeeds, the failed barrier runs before the record's delete, and a retry returns the same tag."""
     events: list[tuple[str, str]] = []
     fault = {"on": True}
-    synced, deleted = refs.sync_file, pending_save.delete_ref
+    synced, synced_found, deleted = refs.sync_file, refs._sync_ref_file, pending_save.delete_ref
 
     def sync_file(path: Path) -> None:
         events.append(("sync", path.as_posix()))
@@ -293,11 +293,18 @@ def test_a_ref_whose_sync_failed_is_synced_again_before_the_settlement_counts_it
             raise OSError(errno.EIO, "Input/output error")
         synced(path)
 
+    def sync_found(fd: int, path: Path) -> None:  # sync_ref's B2 again on a ref it finds in place
+        events.append(("sync", path.as_posix()))
+        if fault["on"] and failing(path.as_posix()):
+            raise OSError(errno.EIO, "Input/output error")
+        synced_found(fd, path)
+
     def delete_ref(store: object, name: str, old: pygit2.Oid) -> None:
         events.append(("delete", name))
         deleted(store, name, old)  # type: ignore[arg-type]
 
     monkeypatch.setattr(refs, "sync_file", sync_file)
+    monkeypatch.setattr(refs, "_sync_ref_file", sync_found)
     monkeypatch.setattr(pending_save, "delete_ref", delete_ref)
     op_id = new_ulid()
     kept = stopped(bracket.save(op_id=op_id))

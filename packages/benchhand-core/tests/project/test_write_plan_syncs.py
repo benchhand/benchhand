@@ -7,7 +7,8 @@ plans; bead bhn-aece6).
 
 Each case fails one sync of a run with ``EIO``, which leaves the intent, then replays with every sync recorded and
 checks the one that failed ran again before the intent's delete: the sync of the folder above a folder the install
-made, and the sync of the result ref and of ``<W>/head`` once each is in place."""
+made, and the sync of the result ref and of ``<W>/head`` once each is in place. That barrier opens the ref from the
+common dir with no link followed, so a link there at the barrier fails it and keeps the intent."""
 
 from __future__ import annotations
 
@@ -121,18 +122,13 @@ def _head_name(fixture: TwoPaths) -> str:
     return site_at(fixture.folder).state.ref("head")
 
 
-@pytest.mark.parametrize("ref", [_result_name, _head_name], ids=["result", "head"])
-def test_a_ref_whose_sync_failed_once_in_place_is_synced_again_before_the_intent_is_deleted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref: Callable[[TwoPaths], str]
-) -> None:
-    """The plan creates its result, or moves ``<W>/head`` to T, and the sync of that ref's loose file fails: the
-    intent stays, with the ref in place. The ``--resume`` finds the result stored, or the head at T, and writes
-    neither again, yet syncs the ref's loose file before it deletes the intent, so no power loss takes the commit
-    point with no intent left to finish it."""
-    fixture = two_paths(tmp_path)
+def _failed_ref_sync(
+    fixture: TwoPaths, monkeypatch: pytest.MonkeyPatch, ref: Callable[[TwoPaths], str]
+) -> Path:
+    """Run the plan with the B2 of ``ref``'s loose file failing, which leaves the intent and the ref in place, and
+    return that loose file."""
     folder = fixture.folder
-    store = site_at(folder).store
-    loose = store.common_dir.joinpath(*ref(fixture).split("/"))
+    loose = site_at(folder).store.common_dir.joinpath(*ref(fixture).split("/"))
     real_sync_file = refs.sync_file
 
     def loose_fails(path: Path) -> None:
@@ -146,14 +142,29 @@ def test_a_ref_whose_sync_failed_once_in_place_is_synced_again_before_the_intent
             begin_plan(site_at(folder), fixture.plan)
     assert caught.value.errno == errno.EIO
     assert intent_exists(folder) and loose.is_file()
+    return loose
+
+
+@pytest.mark.parametrize("ref", [_result_name, _head_name], ids=["result", "head"])
+def test_a_ref_whose_sync_failed_once_in_place_is_synced_again_before_the_intent_is_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref: Callable[[TwoPaths], str]
+) -> None:
+    """The plan creates its result, or moves ``<W>/head`` to T, and the sync of that ref's loose file fails: the
+    intent stays, with the ref in place. The ``--resume`` finds the result stored, or the head at T, and writes
+    neither again, yet syncs the ref's loose file before it deletes the intent, so no power loss takes the commit
+    point with no intent left to finish it."""
+    fixture = two_paths(tmp_path)
+    folder = fixture.folder
+    loose = _failed_ref_sync(fixture, monkeypatch, ref)
 
     events: list[object] = []
+    real_sync_found = refs._sync_ref_file
 
-    def recording(path: Path) -> None:
-        real_sync_file(path)
+    def recording(fd: int, path: Path) -> None:
+        real_sync_found(fd, path)
         events.append(path)
 
-    monkeypatch.setattr(refs, "sync_file", recording)
+    monkeypatch.setattr(refs, "_sync_ref_file", recording)
     monkeypatch.setattr(plan, "delete_ref", _deleting(events))
     again = replay(site_at(folder), RESUME)
 
@@ -161,3 +172,92 @@ def test_a_ref_whose_sync_failed_once_in_place_is_synced_again_before_the_intent
     assert files(folder) == {A: TA, B: TB}
     assert (head(folder), intent_exists(folder)) == (str(fixture.t), False)
     assert loose in events[: events.index("intent deleted")]
+
+
+def _linking_at_barrier(monkeypatch: pytest.MonkeyPatch, name: str, link: Callable[[], None]) -> None:
+    """Run ``link`` when the replay's barrier for the ref ``name`` begins, after the replay looked the ref up."""
+    real_sync_ref = plan.sync_ref
+
+    def linking(store: Any, synced: str, **options: Any) -> None:
+        if synced == name:
+            link()
+        real_sync_ref(store, synced, **options)
+
+    monkeypatch.setattr(plan, "sync_ref", linking)
+
+
+def _recorded_syncs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, int]]:
+    """The identity of each file and folder synced from now on."""
+    synced: list[tuple[int, int]] = []
+    real_sync = atomic._sync
+
+    def recording(fd: int) -> None:
+        synced.append(_identity(fd))
+        real_sync(fd)
+
+    monkeypatch.setattr(atomic, "_sync", recording)
+    return synced
+
+
+def _moved_behind_link(entry: Path, outside: Path) -> Path:
+    """Move ``entry`` into the folder ``outside`` and leave a link to it at its name; return where it went."""
+    outside.mkdir(exist_ok=True)
+    moved = outside / entry.name
+    entry.rename(moved)
+    entry.symlink_to(moved, target_is_directory=moved.is_dir())
+    return moved
+
+
+@pytest.mark.parametrize("ref", [_result_name, _head_name], ids=["result", "head"])
+def test_a_ref_whose_folder_is_a_link_at_the_retry_barrier_fails_it_syncs_nothing_outside_and_keeps_the_intent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref: Callable[[TwoPaths], str]
+) -> None:
+    """The ref's loose sync failed once; at the replay's barrier for it, its folder in the common dir is a link to a
+    folder elsewhere. The barrier opens each folder with no link followed, so it fails, syncs neither that folder
+    nor the ref file in it, and the intent stays for a replay once the folder is a real one again."""
+    fixture = two_paths(tmp_path)
+    folder = fixture.folder
+    loose = _failed_ref_sync(fixture, monkeypatch, ref)
+    moved: list[Path] = []
+    _linking_at_barrier(
+        monkeypatch,
+        ref(fixture),
+        lambda: moved.append(_moved_behind_link(loose.parent, tmp_path / "outside")),
+    )
+    synced = _recorded_syncs(monkeypatch)
+
+    with pytest.raises(refs.RefSyncError):
+        replay(site_at(folder), RESUME)
+
+    assert moved and loose.parent.is_symlink()
+    assert {_identity_of(moved[0]), _identity_of(moved[0] / loose.name)}.isdisjoint(synced)
+    assert intent_exists(folder)
+
+
+def test_a_packed_ref_whose_packed_refs_is_a_link_at_the_retry_barrier_fails_it_and_keeps_the_intent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The result's loose sync failed once, then the refs were packed, so ``packed-refs`` holds the result. At the
+    replay's barrier for it ``packed-refs`` is a link to a file elsewhere: the barrier opens it with no link followed,
+    so it fails, never syncs that file, and the intent stays."""
+    fixture = two_paths(tmp_path)
+    folder = fixture.folder
+    _failed_ref_sync(fixture, monkeypatch, _result_name)
+    store = site_at(folder).store
+    store.repo.compress_references()
+    packed = store.common_dir / "packed-refs"
+    assert packed.is_file() and not store.common_dir.joinpath(*_result_name(fixture).split("/")).exists()
+    moved: list[Path] = []
+    _linking_at_barrier(
+        monkeypatch,
+        _result_name(fixture),
+        lambda: moved.append(_moved_behind_link(packed, tmp_path / "outside")),
+    )
+    synced = _recorded_syncs(monkeypatch)
+
+    with pytest.raises(refs.RefSyncError):
+        replay(site_at(folder), RESUME)
+
+    assert moved and packed.is_symlink()
+    assert _identity_of(moved[0]) not in synced
+    assert intent_exists(folder)

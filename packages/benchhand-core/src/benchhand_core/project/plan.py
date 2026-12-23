@@ -515,7 +515,8 @@ def _install(site: PlanSite, intent: IntentRecord, path: str, sides: _Sides) -> 
     slots, as ``write.goal_kept``."""
     blob = site.store.repo[pygit2.Oid(hex=sides.goal)]
     assert isinstance(blob, pygit2.Blob)  # a plan's side is a blob id
-    _make_folders(site.folder, path)
+    with contained(site.folder, PurePosixPath(path).parts[:-1], path, create=True, sync_above=True):
+        pass  # every folder above the path is a real one, and each that holds one of them is synced
     try:
         kept = write_new(
             site.folder / path,
@@ -531,19 +532,6 @@ def _install(site: PlanSite, intent: IntentRecord, path: str, sides: _Sides) -> 
         return [cross_device(path)]
     fault_point("installed")
     return [] if kept is None else [goal_kept(site.folder, path, kept)]
-
-
-def _make_folders(folder: Path, path: str) -> None:
-    """Check each folder above ``path`` and make each missing one, then sync each folder that holds one of them,
-    the project folder first: an earlier run may have made one and failed the sync of the folder above it, and
-    ``write_new`` syncs only the path's own folder."""
-    parts = PurePosixPath(path).parts[:-1]
-    with contained(folder, parts, path, create=True):
-        pass  # every folder above the path is a real one
-    for depth in range(len(parts)):
-        with contained(folder, parts[:depth], path) as fd:
-            if fd is not None:
-                sync_fd(fd)
 
 
 def _prune(site: PlanSite, intent: IntentRecord, path: str, sides: _Sides) -> None:

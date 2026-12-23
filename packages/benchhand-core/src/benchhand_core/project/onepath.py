@@ -15,7 +15,9 @@ under the project's store lock, which its caller holds:
    than start is ``write.conflict``, and nothing moves; X = start, or nothing at the path, displaces the file into a
    slot (:mod:`~benchhand_core.project.slots`), checks it, and installs the goal by
    :func:`~benchhand_core.storage.atomic.rename_new_at`, the no-replace rename, which never replaces a name an
-   editor recreated and leaves the installed file no second name in ``tmp/``. The goal takes the permission bits of
+   editor recreated and leaves the installed file no second name in ``tmp/``. The walk to the path's folder syncs each
+   folder that holds the next, the project folder first, so a folder an earlier write made and whose sync failed is
+   on disk before the goal goes into it. The goal takes the permission bits of
    the file it replaces, read from the displaced file, so a mode an editor set after the plan was written stays. A
    displaced entry that isn't a regular file is put back, never replaced, and a goal that can't be moved to the path
    (``EXDEV``) has the displaced file linked back first. A caller's ``recheck`` runs after the classification and
@@ -403,7 +405,7 @@ def _install(
     folder = staged.folder
     parts = PurePosixPath(path).parts
     with (
-        contained(folder, parts[:-1], path, create=create) as target_fd,
+        contained(folder, parts[:-1], path, create=create, sync_above=True) as target_fd,
         contained(folder, staged.parts, path) as tmp_fd,
     ):
         if target_fd is None:
