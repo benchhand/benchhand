@@ -36,6 +36,11 @@ _REDIRECTS = (
 
 @pytest.fixture(autouse=True)
 def plain_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    plain_git_env(monkeypatch)
+
+
+def plain_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What :func:`plain_git` sets, for a fixture of a wider scope than a test's."""
     for name in _REDIRECTS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
