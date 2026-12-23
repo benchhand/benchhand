@@ -28,15 +28,16 @@ from benchhand_core.machines.library import read_library, write_library
 from benchhand_core.project import capture, entities, git_locks, named_save, pending_save, refs, source_read
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.faults import fault_hook
-from benchhand_core.project.named_save import SaveRequest, save_version
+from benchhand_core.project.named_save import Saved, SaveRequest, SaveStopped, save_version
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.project.version_tree import gitignore_bytes
-from git_support import git, plain_git
+from git_support import git, plain_git, snapshot
 
 from .save_support import (
     World,
     codes,
+    killed_at,
     locks,
     pending,
     run_git,
@@ -963,6 +964,177 @@ def test_a_tag_object_past_its_readers_cap_with_its_tagger_line_is_refused_befor
     )
     assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
     assert usable(bracket.root)
+
+
+def _signed_by(repo: pygit2.Repository, version: Saved) -> tuple[list[str], list[str]]:
+    """The author and committer of the version commit, and the tagger of its tag, each as ``name <email>``."""
+    commit = repo[version.version_commit].peel(pygit2.Commit)
+    tag = repo[version.tag_object]
+    assert isinstance(tag, pygit2.Tag)
+    return [f"{who.name} <{who.email}>" for who in (commit.author, commit.committer)], [
+        f"{tag.tagger.name} <{tag.tagger.email}>"
+    ]
+
+
+def test_a_repository_with_neither_user_name_nor_email_signs_as_benchhand(bracket: World) -> None:
+    """The fixture isolates libgit2's search path, so a host identity can't leak into this repository."""
+    version = saved(bracket.save())
+    repo = pygit2.Repository(str(bracket.root))
+    assert _signed_by(repo, version) == (
+        ["benchhand <benchhand@localhost>", "benchhand <benchhand@localhost>"],
+        ["benchhand <benchhand@localhost>"],
+    )
+
+
+def test_a_repository_with_both_user_name_and_email_signs_as_them(bracket: World) -> None:
+    bracket.git("config", "user.name", "Ada Maker")
+    bracket.git("config", "user.email", "ada@example.invalid")
+    version = saved(bracket.save())
+    repo = pygit2.Repository(str(bracket.root))
+    assert _signed_by(repo, version) == (
+        ["Ada Maker <ada@example.invalid>", "Ada Maker <ada@example.invalid>"],
+        ["Ada Maker <ada@example.invalid>"],
+    )
+
+
+def _refused_save(world_: World, opened: Opened | None = None) -> SaveStopped:
+    """A save through a handle opened before the refusal's snapshot, so the open's own writes are not in it."""
+    opened = opened or world_.open()
+    before = snapshot(world_.root / ".git")
+    refused = stopped(save_version(opened, SaveRequest("a save", new_ulid(), library=world_.library)))
+    assert snapshot(world_.root / ".git") == before, "a refused save wrote under .git"
+    return refused
+
+
+@pytest.mark.parametrize(
+    ("config", "missing"),
+    [
+        ({"user.name": "Ada Maker"}, "user.email"),
+        ({"user.email": "ada@example.invalid"}, "user.name"),
+        ({"user.name": "Ada Maker", "user.email": ""}, "user.email"),
+        ({"user.name": "  ", "user.email": "ada@example.invalid"}, "user.name"),
+        ({"user.name": "Ada <Maker>", "user.email": "ada@example.invalid"}, "user.name"),
+        ({"user.name": "Ada Maker", "user.email": "ada>@example.invalid"}, "user.email"),
+    ],
+    ids=["name-only", "email-only", "blank-email", "blank-name", "bracket-name", "bracket-email"],
+)
+def test_a_repository_with_half_an_identity_refuses_the_save_and_names_the_missing_key(
+    bracket: World, config: dict[str, str], missing: str
+) -> None:
+    """git would guess an email from the user and host, which puts the host name into a tag that is pushed; the
+    save refuses, writes nothing, and names the key."""
+    for key, value in config.items():
+        bracket.git("config", key, value)
+    refused = _refused_save(bracket)
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.identity_incomplete",
+        missing,
+        False,
+    )
+    assert f"git config {missing} " in refused.finding.message
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
+    assert usable(bracket.root)
+
+
+def test_incomplete_identity_refuses_without_writing_source_blobs(bracket: World) -> None:
+    """The refusal comes before the capture: an edit of the user's is no blob in the object database, and no ref,
+    lock or object under .git changed."""
+    bracket.git("config", "user.name", "Ada Maker")
+    (bracket.folder / "spec.md").write_bytes(b"A bracket nobody has saved, unique bytes 9f3a\n")
+    oid = run_git(bracket.folder, "hash-object", "spec.md").stdout.strip()
+    assert run_git(bracket.root, "cat-file", "-e", oid).returncode != 0
+    refused = _refused_save(bracket)
+    assert (refused.finding.code, refused.published) == ("save.identity_incomplete", False)
+    assert run_git(bracket.root, "cat-file", "-e", oid).returncode != 0
+
+
+def test_a_refusal_for_an_incomplete_identity_leaves_an_earlier_pending_save_for_the_next_open(
+    bracket: World, tmp_path: Path
+) -> None:
+    """Settling an earlier save writes, so a new op_id's refusal comes before it."""
+    killed_opened = bracket.open()
+    early = SaveRequest("early", new_ulid(), library=bracket.library)
+    killed_at(tmp_path, lambda: save_version(killed_opened, early), "step6.recorded")
+    bracket.git("config", "user.name", "Ada Maker")
+    refused = _refused_save(bracket, killed_opened)
+    assert refused.finding.code == "save.identity_incomplete"
+    assert (len(pending(bracket.root)), locks(bracket.root)) == (1, ["HEAD.lock"])
+
+
+def test_a_retry_of_a_published_save_needs_no_identity(bracket: World) -> None:
+    op_id = new_ulid()
+    first = saved(bracket.save(op_id=op_id))
+    bracket.git("config", "user.name", "Ada Maker")
+    again = saved(bracket.save(op_id=op_id))
+    assert (again.retried, again.version_commit) == (True, first.version_commit)
+
+
+def test_a_retry_of_a_recorded_save_settles_it_and_then_refuses_before_head_lock(
+    bracket: World, tmp_path: Path
+) -> None:
+    """The recovery of the retry's own earlier run is the one write a refusal may follow; the new version needs
+    the identity, so the retry stops before ``HEAD.lock`` and the capture."""
+    op_id = new_ulid()
+    opened = bracket.open()
+    request = SaveRequest("early", op_id, library=bracket.library)
+    killed_at(tmp_path, lambda: save_version(opened, request), "step6.recorded")
+    bracket.git("config", "user.name", "Ada Maker")
+    refused = stopped(save_version(opened, request))
+    assert refused.finding.code == "save.identity_incomplete"
+    assert (tags(bracket.root), locks(bracket.root), pending(bracket.root)) == ([], [], [])
+
+
+_AUTHOR = {"GIT_AUTHOR_NAME": "Au Thor", "GIT_AUTHOR_EMAIL": "author@example.invalid"}
+_COMMITTER = {"GIT_COMMITTER_NAME": "Com Mitter", "GIT_COMMITTER_EMAIL": "committer@example.invalid"}
+
+
+def test_named_save_honors_explicit_git_identity_environment(
+    bracket: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each role takes its own environment pair over the half config, as git does, and nothing is guessed."""
+    bracket.git("config", "user.name", "Ada Maker")
+    for name, value in {**_AUTHOR, **_COMMITTER}.items():
+        monkeypatch.setenv(name, value)
+    version = saved(bracket.save())
+    repo = pygit2.Repository(str(bracket.root))
+    assert _signed_by(repo, version) == (
+        ["Au Thor <author@example.invalid>", "Com Mitter <committer@example.invalid>"],
+        ["Com Mitter <committer@example.invalid>"],
+    )
+
+
+def test_a_role_takes_the_role_config_before_the_user_config(bracket: World) -> None:
+    bracket.git("config", "user.name", "Ada Maker")
+    bracket.git("config", "user.email", "ada@example.invalid")
+    bracket.git("config", "committer.name", "Com Mitter")
+    version = saved(bracket.save())
+    repo = pygit2.Repository(str(bracket.root))
+    assert _signed_by(repo, version)[0] == [
+        "Ada Maker <ada@example.invalid>",
+        "Com Mitter <ada@example.invalid>",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("env", "missing"),
+    [
+        ({"GIT_AUTHOR_NAME": "Au Thor"}, "user.email"),
+        ({"GIT_COMMITTER_EMAIL": "committer@example.invalid"}, "user.name"),
+        ({**_AUTHOR, "GIT_AUTHOR_EMAIL": " "}, "GIT_AUTHOR_EMAIL"),
+    ],
+    ids=["author-name-only", "committer-email-only", "blank-author-email"],
+)
+def test_a_half_environment_identity_refuses_without_writing(
+    bracket: World, monkeypatch: pytest.MonkeyPatch, env: dict[str, str], missing: str
+) -> None:
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    refused = _refused_save(bracket)
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.identity_incomplete",
+        missing,
+        False,
+    )
 
 
 def _is_tag(path: str) -> bool:
