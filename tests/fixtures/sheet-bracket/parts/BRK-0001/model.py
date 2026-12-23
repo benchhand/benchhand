@@ -37,4 +37,3 @@ def build(params: dict) -> cq.Shape:
             bracket = bracket.cut(cq.Workplane("XY").box(zone, relief, rise, centered=False).translate((x, y, t)))
     hole = cq.Workplane("XY").circle(params["hole_diameter"] / 2).extrude(t).translate((width / 2, depth / 2, 0))
     return bracket.cut(hole).val()
-
