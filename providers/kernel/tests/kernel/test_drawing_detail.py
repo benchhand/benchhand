@@ -594,9 +594,7 @@ def test_a_diameter_of_a_hole_behind_a_coaxial_hole_s_rim_has_its_leader_in_the_
 ) -> None:
     """Both holes are on one circle Ø6, in a 10 mm block, 3 mm deep from either face. The top view is listed first and
     draws the top hole's rim on the bottom hole's circle, but sees the bottom hole nowhere."""
-    table = _block_table(
-        BOTH_VIEWS, [_leader_dimension("bottom_hole"), _leader_dimension("top_hole")]
-    )
+    table = _block_table(BOTH_VIEWS, [_leader_dimension("bottom_hole"), _leader_dimension("top_hole")])
     sheet = _compose(coaxial, table)
     assert [(d.id, d.view) for d in sheet.dimensions] == [
         ("bottom_hole_diameter", "bottom"),

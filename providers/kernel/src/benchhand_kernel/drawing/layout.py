@@ -515,7 +515,9 @@ def _diameter_item(
     assert isinstance(feature, AxisFeature)
     frames = on_size.get(feature.id, []) if dimension.operation == "diameter" else []
     if not any(sees_rim(view, feature) for view in views.values()):
-        message = f"dimension {dimension.id}: no view draws {feature.id}'s own rim, so no leader can end on it"
+        message = (
+            f"dimension {dimension.id}: no view draws {feature.id}'s own rim, so no leader can end on it"
+        )
         raise refused(LAYOUT_UNPLACED, message)
 
     def draw(place: Place, placed: dict[str, View]) -> Layout:
