@@ -282,7 +282,7 @@ class TwoSessionCell:
     def check(self, value: Any, _index: int) -> Judged:
         save = fresh_save(self.copies, self.seed.save_path)
         before = tree_snapshot(self.copies.work)
-        calls = self._race(save, float(value["delay"]))
+        calls = self._race(save, value)
         if calls is None:
             hung = OracleResult(
                 OracleId.O2, Outcome.failed, "a session didn't return within its call's bound"
@@ -299,11 +299,9 @@ class TwoSessionCell:
         results = self._results(runs, envelopes, problem, tree)
         return first_failure(results, CaseSite(self.case_id, "F8", self.seed.tool), runs[0] if runs else None)
 
-    def _race(
-        self, save: EditorSave, delay: float
-    ) -> list[tuple[ContainedRun, dict[str, Any] | None]] | None:
-        """The calls of both sessions while the editor saves `delay` seconds in, or None when a thread is still
-        running after its bound."""
+    def _race(self, save: EditorSave, value: Any) -> list[tuple[ContainedRun, dict[str, Any] | None]] | None:
+        """The calls of both sessions while the editor saves `value["delay"]` seconds in, or None when a thread
+        is still running after its bound. The delay is read after the arguments are serialised."""
         calls: list[tuple[ContainedRun, dict[str, Any] | None]] = []
         arguments = json.dumps(self.seed.arguments)
 
@@ -313,7 +311,9 @@ class TwoSessionCell:
             )
 
         threads = [threading.Thread(target=call, args=(session,), daemon=True) for session in self.sessions]
-        editor = threading.Timer(delay, (self.copies.work / save.path).write_bytes, (save.saved,))
+        editor = threading.Timer(
+            float(value["delay"]), (self.copies.work / save.path).write_bytes, (save.saved,)
+        )
         editor.daemon = True
         everyone = [*threads, editor]
         for thread in everyone:

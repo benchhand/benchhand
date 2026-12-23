@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 import yaml
-from capability_specs.checks import joined_issues
+from capability_specs.checks import _pointers, joined_issues
 from capability_specs.cli import REPO_ROOT, run
 from capability_specs.render import waves
 from capability_specs.specs import (
@@ -27,6 +27,7 @@ from capability_specs.specs import (
     load_sources,
     load_specs,
 )
+from capability_specs.specs import Spec as LoadedSpec
 from mermaid_render import mermaid_blocks, needs_mermaid, render_markdown
 
 POINTED = "docs/plan.md"
@@ -528,6 +529,18 @@ def test_a_pointer_that_doesnt_resolve_is_a_problem_on_its_line(
     line = next(number for number, text in enumerate(lines, start=1) if pointer in text)
     assert f"{SPECS_DIR}/engine.md:{line}: {pointer}" in problems
     assert problem in problems
+
+
+def test_a_pointer_problem_is_yielded_before_the_next_span_of_its_line_is_checked(tmp_path: Path) -> None:
+    """The check yields as it goes: the missing file is reported before the unreadable one raises."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "bad.md").write_bytes(b"\xff")
+    spec = LoadedSpec("demo.md", {}, ["`docs/missing.md#x` `docs/bad.md#x`"], 10)
+    problems = _pointers([spec], tmp_path)
+
+    assert next(problems) == "demo.md:10: docs/missing.md#x: no file docs/missing.md"
+    with pytest.raises(UnicodeDecodeError):
+        next(problems)
 
 
 def test_a_typespec_pointer_ending_in_a_dot_is_not_a_source(repo: Repo) -> None:

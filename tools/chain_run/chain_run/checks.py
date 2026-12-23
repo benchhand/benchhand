@@ -103,19 +103,22 @@ def audit_problems(
             for name in AUDITED
             if entry.get(name) != fields.get(name)
         ]
-    found = sum(item in "\n".join(lines) for item in forbidden)
+    text = "\n".join(lines)
+    found = sum(item in text for item in forbidden)
     if found:
         problems.append(f"the audit holds {found} forbidden text(s)")
     return problems
 
 
 def _parse_entry(line: str) -> tuple[dict[str, Any] | None, list[str]]:
-    """The audit entry of a line, or None when the line is not JSON, and each way the entry falls short of its schema
-    and its generated model."""
+    """The audit entry of a line, or None when the line is not JSON or not a JSON object (each with its own
+    diagnostic), and each way the entry falls short of its schema and its generated model."""
     try:
         entry = json.loads(line)
     except ValueError:
         return None, ["an audit line is not JSON"]
+    if not isinstance(entry, dict):
+        return None, ["an audit line is not a JSON object"]
     problems = []
     if violations(AUDIT_SCHEMA_ID, entry):
         problems.append("an audit line fails tool/audit")

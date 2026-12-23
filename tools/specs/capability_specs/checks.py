@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -370,9 +370,16 @@ def _body_pointer_problems(body: list[str], repo_root: Path) -> Iterator[tuple[i
     in_source_list = False
     for offset, line in enumerate(body):
         in_source_list, cited = _source_citation(line, in_source_list)
-        problems = [pointer_problem(repo_root, span) for span in _SPAN.findall(line)]
-        problems += [_source_file_problem(repo_root, span) for span in _SPAN.findall(cited)]
-        yield from ((offset, problem) for problem in problems if problem)
+        for check, text in ((pointer_problem, line), (_source_file_problem, cited)):
+            yield from ((offset, problem) for problem in _span_problems(check, text, repo_root))
+
+
+def _span_problems(check: Callable[[Path, str], str | None], text: str, repo_root: Path) -> Iterator[str]:
+    """The problem of each span of `text` that `check` finds one in, each found as the caller asks for it."""
+    for span in _SPAN.findall(text):
+        problem = check(repo_root, span)
+        if problem:
+            yield problem
 
 
 def _source_citation(line: str, in_source_list: bool) -> tuple[bool, str]:

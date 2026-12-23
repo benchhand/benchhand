@@ -813,6 +813,34 @@ def test_f08_two_sessions_on_one_project(
     assert cell.budget.spent, cell.budget.report()
 
 
+def test_a_two_session_example_serialises_the_arguments_before_it_reads_the_delay(
+    stamp_copies: ProjectCopies,
+) -> None:
+    """The arguments that can't be serialised are the first error, and no session is called."""
+    called: list[str] = []
+
+    class Records:
+        def call_envelope(
+            self, project: Path, tool: str, arguments: str, deadline_seconds: float
+        ) -> tuple[ContainedRun, dict[str, Any] | None]:
+            called.append(tool)
+            return ContainedRun(None, 0.0, 0, b"", b"", 0, returncode=0), None
+
+    seed = replace(SEEDS["recheck.stamp"], arguments={"probe": {1}})
+    cell = TwoSessionCell(
+        "F8/recheck.stamp/two_session",
+        seed,
+        (Records(), Records()),
+        stamp_copies,
+        CallLimit("call", 0.2, None),
+    )
+
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        cell.check({"delay": "not-a-number"}, 1)
+
+    assert called == []
+
+
 def test_a_session_that_never_returns_fails_the_two_session_example_within_its_bound(
     stamp_copies: ProjectCopies, monkeypatch: pytest.MonkeyPatch
 ) -> None:

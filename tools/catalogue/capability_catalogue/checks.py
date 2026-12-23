@@ -91,7 +91,7 @@ def _item_references(where: str, item: dict[str, Any], known: dict[str, set[str]
     mcp = item.get("mcp")
     for name in mcp if isinstance(mcp, list) else []:
         yield from _missing(where, "names the MCP tool", name, known["tools"])
-    for name in item["mcp"]["baseline"] if isinstance(mcp, dict) else []:
+    for name in item["mcp"]["baseline"] if isinstance(item.get("mcp"), dict) else []:
         yield from _missing(where, "names the baseline tool", name, known["tools"])
     for name in item.get("replaces", []):
         yield from _missing(where, "replaces the prototype command", name, known["commands"])
