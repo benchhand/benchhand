@@ -10,38 +10,50 @@
   ``<project>/.benchhand/version/manifest.json`` whose ``project_id`` is this project's. Any other one is foreign:
   its target has no manifest, or the manifest names another project. A foreign tag stops a save before its commit
   point with ``git.tag_prefix_conflict``, so a second project in the repository must take a prefix of its own.
-- **The op_id.** The annotated tag object's message is the ``store/tag-message`` JSON, whose ``op_id`` answers a
-  retried save (§5 Named save, step 1).
+- **The op_id and the fixed prefix** (:func:`saved_versions`). The annotated tag object's message is the
+  ``store/tag-message`` JSON, whose ``op_id`` answers a retried save (§5 Named save, step 1). Every tag of the
+  repository is read for it, whatever the prefix is now: a tag whose message names this project and whose commit
+  holds this project's manifest of the version its name ends in is one this project's saves wrote, so an edit of
+  ``[git] tag_prefix`` never hides a version from its retry. The part of such a name before the version is the
+  project's prefix, fixed after its first version (§4).
 - **Previous.** The mainline version the next save follows is the highest of this project's versions that carries
   no pre-release suffix; in v1 a detached save goes on the mainline too.
 
-Every read is bounded: a manifest or tag message past its cap, or one that isn't what a save writes, is read as
-damaged, never as the source it should have held. The ``<P>/deleted/`` tombstones (M5.3), the ``<P>/retired/`` tag
-objects and the remote tags of the last fetch (M6) aren't written by anything yet, so no name is taken by them."""
+Every read is bounded: a tag object or a manifest past its cap is read before its bytes are, by its header, and one
+past its cap or that isn't what a save writes is read as damaged, never as the source it should have held; the
+entity documents of one version are capped in number and in bytes, and the save writes none past either cap
+(:data:`DOCUMENTS_BYTES_CAP`). A version is parsed by the suggester's parser, which checks its length first. The
+``<P>/deleted/`` tombstones are read by :mod:`~benchhand_core.project.tombstones`. The ``<P>/retired/`` tag objects
+and the remote tags of the last fetch (M6) aren't written by anything yet; their producers must add their reads to
+the taken-name check before they are enabled."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Any
 
 import pygit2
 from benchhand_contracts.models.store.manifest_schema import LineEdge, VersionManifest
 from benchhand_contracts.models.store.tag_message_schema import VersionTagMessage
 from benchhand_contracts.validation import violations
-from pydantic import TypeAdapter, ValidationError
 
 from benchhand_core.project.manifest import ENTITIES_DIR, MANIFEST_FILE, PreviousVersion
-from benchhand_core.project.suggest import DOCUMENT_CAP_BYTES, Baseline
+from benchhand_core.project.suggest import DOCUMENT_CAP_BYTES, Baseline, semver_core
 
 __all__ = [
+    "DOCUMENTS_BYTES_CAP",
+    "DOCUMENTS_CAP",
+    "MANIFEST_CAP",
     "TAGS",
     "ProjectVersions",
+    "SavedVersions",
     "VersionTag",
     "baseline_of",
     "project_versions",
     "read_manifest",
+    "saved_versions",
     "semver_core",
     "tree_prefix",
 ]
@@ -49,20 +61,14 @@ __all__ = [
 TAGS = "refs/tags/"
 _MANIFEST_SCHEMA = "https://benchhand.dev/contracts/store/manifest.schema.json"
 _TAG_MESSAGE_SCHEMA = "https://benchhand.dev/contracts/store/tag-message.schema.json"
-_MANIFEST_CAP = 16 * 1024 * 1024  # bytes of a manifest read; it lists every source file's sha256
+MANIFEST_CAP = 16 * 1024 * 1024
+"""Bytes of a manifest read, and written: it lists every source file's sha256."""
 _MESSAGE_CAP = 64 * 1024  # bytes of a tag message read; a message holds four short fields
-_DOCUMENTS_CAP = 100_000  # entity documents read from one version's tree
-_SEMVER = TypeAdapter(Annotated[str, *LineEdge.model_fields["version"].metadata])
-
-
-def semver_core(version: str) -> tuple[int, int, int] | None:
-    """The (major, minor, patch) of the semver ``version``, or None when it isn't one a manifest can hold."""
-    try:
-        _SEMVER.validate_python(version)
-    except ValidationError:
-        return None
-    major, minor, patch = version.split("-", 1)[0].split(".")
-    return int(major), int(minor), int(patch)
+_TAG_HEADERS = 4 * 1024  # bytes of a tag object's own lines (object, type, tag, tagger) a read allows
+DOCUMENTS_CAP = 100_000
+"""Entity documents read from one version's tree, and written to one."""
+DOCUMENTS_BYTES_CAP = 256 * 1024 * 1024
+"""Bytes of all entity documents read from one version's tree, and written to one."""
 
 
 def tree_prefix(project_path: str) -> str:
@@ -92,10 +98,6 @@ class ProjectVersions:
     own: tuple[VersionTag, ...]
     foreign: tuple[VersionTag, ...]
 
-    def with_op_id(self, op_id: str) -> VersionTag | None:
-        """This project's version whose tag carries ``op_id``."""
-        return next((tag for tag in self.own if tag.message and tag.message.op_id == op_id), None)
-
     def previous(self) -> VersionTag | None:
         """The highest of this project's mainline versions, or None before its first."""
         mainline = [tag for tag in self.own if "-" not in tag.version]
@@ -114,6 +116,42 @@ def project_versions(
     return ProjectVersions(tuple(own), tuple(foreign))
 
 
+@dataclass(frozen=True)
+class SavedVersions:
+    """The tags this project's saves wrote, under any prefix, and the prefixes they hold."""
+
+    tags: tuple[VersionTag, ...]
+
+    def with_op_id(self, op_id: str) -> VersionTag | None:
+        """This project's version whose tag carries ``op_id``."""
+        return next((tag for tag in self.tags if tag.message and tag.message.op_id == op_id), None)
+
+    @property
+    def prefixes(self) -> frozenset[str]:
+        """The tag prefixes of this project's versions: one once it has a version, since the prefix is fixed."""
+        return frozenset(tag.name[: len(tag.name) - len(tag.version)] for tag in self.tags)
+
+
+def saved_versions(repo: pygit2.Repository, project_id: str, project_path: str) -> SavedVersions:
+    """Every tag of the repository that a save of the project ``project_id`` wrote: an annotated tag whose message
+    names the project, peeling to a commit that holds the project's manifest of the version the tag's name ends in.
+    The prefix doesn't matter, so neither does an edit of it."""
+    found: list[VersionTag] = []
+    for ref in repo.references.iterator(pygit2.enums.ReferenceFilter.TAGS):
+        name = ref.name.removeprefix(TAGS)
+        target = ref.resolve().target
+        assert isinstance(target, pygit2.Oid)  # a resolved ref names an object
+        message = _tag_message(repo, target)
+        if "/" in name or message is None or message.project_id != project_id:
+            continue
+        commit = _peeled(repo, repo.get(target))
+        manifest = None if commit is None else read_manifest(repo, commit, project_path)
+        if manifest is None or manifest.project_id != project_id or not name.endswith(manifest.version):
+            continue
+        found.append(VersionTag(name, manifest.version, target, commit, message, manifest))
+    return SavedVersions(tuple(found))
+
+
 def _tag_names(repo: pygit2.Repository, prefix: str) -> Iterator[str]:
     for ref in repo.references.iterator(pygit2.enums.ReferenceFilter.TAGS):
         name = ref.name.removeprefix(TAGS)
@@ -126,9 +164,8 @@ def _read_tag(
 ) -> VersionTag:
     target = repo.references[f"{TAGS}{name}"].resolve().target
     assert isinstance(target, pygit2.Oid)  # a resolved ref names an object
-    found = repo.get(target)
-    message = _tag_message(found) if isinstance(found, pygit2.Tag) else None
-    commit = _peeled(repo, found)
+    message = _tag_message(repo, target)
+    commit = _peeled(repo, repo.get(target))
     document = None if commit is None else _manifest_document(repo, commit, project_path)
     manifest, damaged = _manifest(document, project_id)
     return VersionTag(name, name[len(prefix) :], target, commit, message, manifest, damaged)
@@ -140,8 +177,14 @@ def _peeled(repo: pygit2.Repository, found: object) -> pygit2.Oid | None:
     return found.id if isinstance(found, pygit2.Commit) else None
 
 
-def _tag_message(tag: pygit2.Tag) -> VersionTagMessage | None:
-    raw = tag.raw_message or b""
+def _tag_message(repo: pygit2.Repository, target: pygit2.Oid) -> VersionTagMessage | None:
+    """The ``store/tag-message`` of the annotated tag object ``target``, or None: a tag object past its cap is
+    judged by its header and never read."""
+    kind, size = repo.odb.read_header(target)
+    if kind != pygit2.enums.ObjectType.TAG or size > _MESSAGE_CAP + _TAG_HEADERS:
+        return None
+    tag = repo.get(target)
+    raw = (tag.raw_message or b"") if isinstance(tag, pygit2.Tag) else b""
     if len(raw) > _MESSAGE_CAP:
         return None
     document = _json(raw)
@@ -156,10 +199,12 @@ def _manifest_document(repo: pygit2.Repository, commit: pygit2.Oid, project_path
         entry = tree[tree_prefix(project_path) + MANIFEST_FILE]
     except KeyError:
         return None
-    blob = repo.get(entry.id)
-    if not isinstance(blob, pygit2.Blob):
+    kind, size = repo.odb.read_header(entry.id)
+    if kind != pygit2.enums.ObjectType.BLOB:
         return None
-    return {"oversized": True} if blob.size > _MANIFEST_CAP else _json(blob.data)
+    if size > MANIFEST_CAP:
+        return {"oversized": True}
+    return _json(repo[entry.id].peel(pygit2.Blob).data)
 
 
 def read_manifest(repo: pygit2.Repository, commit: pygit2.Oid, project_path: str) -> VersionManifest | None:
@@ -218,15 +263,18 @@ def _documents(repo: pygit2.Repository, commit: pygit2.Oid, project_path: str) -
     if not isinstance(folder, pygit2.Tree):
         return None
     documents: dict[str, bytes] = {}
+    total = 0
     for path, oid in _blobs(repo, folder, ENTITIES_DIR):
-        blob = repo.get(oid)
+        kind, size = repo.odb.read_header(oid)
+        total += size
         if (
-            len(documents) >= _DOCUMENTS_CAP
-            or not isinstance(blob, pygit2.Blob)
-            or blob.size > DOCUMENT_CAP_BYTES
+            len(documents) >= DOCUMENTS_CAP
+            or kind != pygit2.enums.ObjectType.BLOB
+            or size > DOCUMENT_CAP_BYTES
+            or total > DOCUMENTS_BYTES_CAP
         ):
             return None
-        documents[path] = blob.data
+        documents[path] = repo[oid].peel(pygit2.Blob).data
     return documents
 
 

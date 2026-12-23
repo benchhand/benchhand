@@ -11,8 +11,14 @@ bead bhn-gp6tx.9).
 - **Take** (:func:`take_lock`): write the token to a synced temporary file in ``<gitdir>/benchhand/``, ``link()`` it
   to ``<gitdir>/<name>``, remove the temporary name and sync ``<gitdir>``. ``link()`` is create-only, so the lock
   never exists without its token, and a lock that is there already (git's own, or another save's) is left alone.
+  A sync that fails after the ``link()`` unlinks the lock again before the error is raised, so a take that fails
+  leaves no lock.
 - **Release** (:func:`release_lock`): unlink the lock only while it still holds this token, then sync ``<gitdir>``.
   Benchhand never renames its lock over the file it guards, so the token stays readable for the lock's whole life.
+- **Reads** open the lock with ``O_NONBLOCK`` and no link followed, and read only a regular file, at most a token's
+  length, so a lock that is a FIFO or a link reads as a lock that isn't benchhand's and never blocks.
+- **The hold** of each lock this process took, from just after its ``link()`` to just after its unlink, is logged at
+  ``INFO`` when this process unlinks it (design-v8.7 §21, the lock-cost measurement). No duration is claimed.
 - **Stray tokens** (:func:`stray_tokens`): a lock of this worktree that holds a benchhand token of a project, which
   Open step 3 removes once no pending save names it: the project lock is held, so its writer is gone.
 
@@ -22,8 +28,11 @@ bead bhn-gp6tx.9).
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import secrets
+import stat
+import time
 from pathlib import Path
 
 from benchhand_core.storage.atomic import sync_fd, sync_folder
@@ -48,6 +57,9 @@ _TEMPORARY_FOLDER = "benchhand"
 _TOKEN_CAP = 256  # bytes of a lock read; a token is about 70
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
 _PREFIX = "benchhand "
+_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+_log = logging.getLogger(__name__)
+_linked: dict[tuple[Path, str, bytes], float] = {}  # when this process linked each lock it holds
 
 
 def token(project_id: str, op_id: str) -> bytes:
@@ -69,11 +81,18 @@ def take_lock(git_dir: Path, name: str, held: bytes) -> bool:
         os.close(fd)
     try:
         os.link(temporary, git_dir / name)
+        linked = time.monotonic()
     except FileExistsError:
         return False
     finally:
         temporary.unlink(missing_ok=True)
-    sync_folder(git_dir)
+    try:
+        sync_folder(git_dir)
+    except OSError:
+        with contextlib.suppress(OSError):
+            (git_dir / name).unlink()
+        raise
+    _linked[(git_dir, name, held)] = linked
     return True
 
 
@@ -81,13 +100,13 @@ def read_token(git_dir: Path, name: str) -> bytes | None:
     """What ``<git_dir>/<name>`` holds, at most a token's length, or None when it is absent. A lock that can't be
     read reads as empty, a lock that isn't benchhand's."""
     try:
-        fd = os.open(git_dir / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(git_dir / name, _READ)
     except FileNotFoundError:
         return None
     except OSError:
         return b""
     try:
-        return os.read(fd, _TOKEN_CAP)
+        return os.read(fd, _TOKEN_CAP) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
     except OSError:
         return b""
     finally:
@@ -106,6 +125,9 @@ def release_lock(git_dir: Path, name: str, held: bytes) -> None:
         return
     with contextlib.suppress(FileNotFoundError):
         (git_dir / name).unlink()
+    linked = _linked.pop((git_dir, name, held), None)
+    if linked is not None:
+        _log.info("benchhand held %s for %.1f ms", name, (time.monotonic() - linked) * 1000)
     sync_folder(git_dir)
 
 

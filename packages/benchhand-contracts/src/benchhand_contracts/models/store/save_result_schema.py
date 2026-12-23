@@ -6,12 +6,14 @@ from __future__ import annotations
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field, StringConstraints
 from . import pending_save_schema
+from ..common import finding_schema
+from ..process import check_result_schema
 from typing import Annotated, Literal
 
 
 class SaveReply(ContractModel):
     """
-    The reply of a named save: the version and its tag, the tag object and the version commit, base, the commit the version follows in git (H0, its parent), or null in an unborn repository, and the disposition step 8 recorded
+    The reply of a named save: the version and its tag, the tag object and the version commit, base, the commit the version follows in git (H0, its parent), or null in an unborn repository, the disposition step 8 recorded, and the findings, save checks and suggestion the save replied with: its warnings and notes, git.branch_skipped included, as the save's own settings decided them
     """
 
     model_config = ConfigDict(
@@ -41,6 +43,9 @@ class SaveReply(ContractModel):
     """
     base: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")] | None
     disposition: pending_save_schema.SaveDisposition
+    findings: list[finding_schema.Finding]
+    checks: list[check_result_schema.CheckResult]
+    suggestion: pending_save_schema.SaveSuggestion
 
 
 class SaveResultRecord(ContractModel):

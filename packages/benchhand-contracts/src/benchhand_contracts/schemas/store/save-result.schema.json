@@ -46,13 +46,29 @@
         "disposition": {
           "outcome": "skipped",
           "reason": "tag_only"
+        },
+        "findings": [
+          {
+            "code": "git.branch_skipped",
+            "severity": "warning",
+            "subject": "tag_only",
+            "path": ".",
+            "message": "this benchhand saves the version as its tag only, and the branch, the index and the files are as they were"
+          }
+        ],
+        "checks": [],
+        "suggestion": {
+          "previous": null,
+          "suggested": "0.1.0",
+          "bump": null,
+          "reasons": []
         }
       }
     }
   ],
   "$defs": {
     "SaveReply": {
-      "description": "The reply of a named save: the version and its tag, the tag object and the version commit, base, the commit the version follows in git (H0, its parent), or null in an unborn repository, and the disposition step 8 recorded",
+      "description": "The reply of a named save: the version and its tag, the tag object and the version commit, base, the commit the version follows in git (H0, its parent), or null in an unborn repository, the disposition step 8 recorded, and the findings, save checks and suggestion the save replied with: its warnings and notes, git.branch_skipped included, as the save's own settings decided them",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -61,7 +77,10 @@
         "tag_object",
         "version_commit",
         "base",
-        "disposition"
+        "disposition",
+        "findings",
+        "checks",
+        "suggestion"
       ],
       "properties": {
         "version": {
@@ -88,6 +107,21 @@
         },
         "disposition": {
           "$ref": "pending-save.schema.json#/$defs/SaveDisposition"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "../common/finding.schema.json"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "../process/check-result.schema.json"
+          }
+        },
+        "suggestion": {
+          "$ref": "pending-save.schema.json#/$defs/SaveSuggestion"
         }
       }
     }

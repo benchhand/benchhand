@@ -15,9 +15,12 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | SaveReply | association via `disposition` | SaveDisposition (store/pending-save) | 1 |
+| SaveReply | association via `findings` | finding (common/finding) | 0..* |
+| SaveReply | association via `checks` | check-result (process/check-result) | 0..* |
+| SaveReply | association via `suggestion` | SaveSuggestion (store/pending-save) | 1 |
 | save-result | composition via `reply` | SaveReply | 1 |
 
-Types of other contracts, drawn as stubs: [`store/pending-save`](pending-save.md).
+Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.md), [`process/check-result`](../process/check-result.md), [`store/pending-save`](pending-save.md).
 
 ## Types
 
@@ -33,7 +36,7 @@ Types of other contracts, drawn as stubs: [`store/pending-save`](pending-save.md
 
 ### `SaveReply`
 
-The reply of a named save: the version and its tag, the tag object and the version commit, base, the commit the version follows in git (H0, its parent), or null in an unborn repository, and the disposition step 8 recorded
+The reply of a named save: the version and its tag, the tag object and the version commit, base, the commit the version follows in git (H0, its parent), or null in an unborn repository, the disposition step 8 recorded, and the findings, save checks and suggestion the save replied with: its warnings and notes, git.branch_skipped included, as the save's own settings decided them
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -43,3 +46,6 @@ The reply of a named save: the version and its tag, the tag object and the versi
 | `version_commit` | `ObjectId` | yes |  |
 | `base` | `ObjectId or null` | yes |  |
 | `disposition` | `SaveDisposition` | yes |  |
+| `findings` | `finding[]` | yes |  |
+| `checks` | `check-result[]` | yes |  |
+| `suggestion` | `SaveSuggestion` | yes |  |

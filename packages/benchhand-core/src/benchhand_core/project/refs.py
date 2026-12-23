@@ -21,7 +21,9 @@
   libgit2 made for it, up to the first one that was there; for a delete, the folder that held the loose file (or
   the nearest one left, when libgit2 removed empty ones), then ``packed-refs`` and the common dir, because libgit2
   rewrites ``packed-refs`` when the ref was packed. A failed sync raises :class:`RefSyncError`, whose ``published``
-  says whether the ref is a user-visible commit point that is already in place.
+  says whether the ref is a user-visible commit point that is already in place. :func:`sync_ref` runs B2 again on
+  a ref in place, for a recovery that finds a ref a dead or failed run wrote and must not take it as durable
+  unsynced.
 - **Tag objects** (:func:`write_tag`): the annotated tag object is written to the object database, with no ref, so
   a create of ``refs/tags/<name>`` after B1 publishes it.
 
@@ -55,6 +57,7 @@ __all__ = [
     "create_ref",
     "delete_ref",
     "sync_objects",
+    "sync_ref",
     "update_ref",
     "write_tag",
 ]
@@ -210,6 +213,27 @@ def delete_ref(store: Store, name: str, old: pygit2.Oid) -> None:
             sync_folder(store.common_dir)
     except OSError as failed:
         raise RefSyncError(name, False, failed) from failed
+
+
+def sync_ref(store: Store, name: str, *, published: bool = False) -> None:
+    """B2 again for the ref ``name`` that is in place: its loose file and each folder from its own up to ``refs/``,
+    or, for a packed ref, ``packed-refs`` and the common dir. A recovery runs it before it takes a ref it finds in
+    place as done, since the run that wrote the ref may have died, or failed, before its own B2. A failed sync
+    raises :class:`RefSyncError`."""
+    path = _loose_path(name)
+    try:
+        loose = store.common_dir / path
+        if loose.is_file():
+            sync_file(loose)
+            folder = loose.parent
+            while folder != store.common_dir:
+                sync_folder(folder)
+                folder = folder.parent
+        else:
+            sync_file(store.common_dir / _PACKED_REFS)
+        sync_folder(store.common_dir)
+    except OSError as failed:
+        raise RefSyncError(name, published, failed) from failed
 
 
 def write_tag(

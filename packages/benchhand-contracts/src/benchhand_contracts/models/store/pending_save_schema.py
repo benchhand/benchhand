@@ -3,11 +3,44 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
-from pydantic import ConfigDict, Field, StringConstraints
-from enum import Enum
 from benchhand_contracts.base import ContractModel
-from . import intent_schema
+from pydantic import ConfigDict, Field, StringConstraints
+from . import intent_schema, manifest_schema
+from typing import Annotated, Literal
+from enum import Enum
+from ..common import finding_schema
+from ..process import check_result_schema
+
+
+class SaveSuggestion(ContractModel):
+    """
+    The suggested next version of a save: previous, the version it follows, or null for the first; suggested, the version the suggester gave; bump and reasons, the bump it suggested and why, null and empty for the first version
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    previous: (
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+            ),
+        ]
+        | None
+    )
+    suggested: Annotated[
+        str,
+        Field(
+            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+        ),
+    ]
+    """
+    A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+    """
+    bump: manifest_schema.ManifestBumpLevel | None
+    reasons: list[manifest_schema.ManifestBumpReason]
 
 
 class Kind(Enum):
@@ -59,7 +92,7 @@ class SaveDisposition(ContractModel):
 
 class PendingSaveRecord(ContractModel):
     """
-    Provisional: a running named save, save.json of the commit that <W>/pending-save names (design-v8.7 §5 Named save). op_id is the caller's id of the call, which the tag object carries and which keys its result. tag is the version tag's name, without refs/tags/, and tag_object the annotated tag object its create publishes. version_commit is the version commit C. head is what HEAD named at the pin, and old_tip the commit it resolved to then, H0, or null for an unborn branch. disposition is null until the save decides what step 8 does with the branch, the index and the worktree files; index_installed says whether §12 installed C's entries in the index. worktree_plan is the write plan for .gitignore and .benchhand/version/**. The object is closed
+    Provisional: a running named save, save.json of the commit that <W>/pending-save names (design-v8.7 §5 Named save). op_id is the caller's id of the call, which the tag object carries and which keys its result. tag is the version tag's name, without refs/tags/, and tag_object the annotated tag object its create publishes. version_commit is the version commit C. head is what HEAD named at the pin, and old_tip the commit it resolved to then, H0, or null for an unborn branch. disposition is null until the save decides what step 8 does with the branch, the index and the worktree files; index_installed says whether §12 installed C's entries in the index. worktree_plan is the write plan for .gitignore and .benchhand/version/**. findings, checks, suggestion and branch_never are what the reply says besides the version: the warnings and notes of the capture, the derivation, the machines and the suggestion; the save checks; the suggestion; and whether the captured config's [git] branch is never, so a tag-only skip is what the user asked for and the reply names no git.branch_skipped. The object is closed
     """
 
     model_config = ConfigDict(
@@ -96,3 +129,7 @@ class PendingSaveRecord(ContractModel):
     disposition: SaveDisposition | None
     index_installed: bool
     worktree_plan: list[intent_schema.PlanPath]
+    findings: list[finding_schema.Finding]
+    checks: list[check_result_schema.CheckResult]
+    suggestion: SaveSuggestion
+    branch_never: bool

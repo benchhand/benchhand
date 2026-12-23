@@ -22,8 +22,11 @@ import pygit2
 from benchhand_core.project.named_save import Saved, SaveRequest, SaveStopped, save_version
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
+from benchhand_core.project.plan_records import PlanSite
+from benchhand_core.project.refs import WorktreeState
+from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.ulid import new_ulid
-from git_support import LAMP_FDM, git
+from git_support import LAMP_FDM, git, snapshot
 
 H2D_TOML = b"""[h2d]
 process = "fdm"
@@ -71,6 +74,14 @@ class World:
 
     def git(self, *args: str) -> str:
         return git(self.root, *args)
+
+    def site(self, opened: Opened | None = None) -> PlanSite:
+        """The plan site of the project, as ``opened`` (or a fresh open) names it."""
+        opened = opened or self.open()
+        store = find_store(opened.folder)
+        assert isinstance(store, Store)
+        state = WorktreeState(opened.project_id, opened.worktree_id)
+        return PlanSite(store, state, opened.folder, opened.project_path)
 
 
 def world(tmp_path: Path, *, subfolder: str | None = None, lamp: bool = False) -> World:
@@ -120,6 +131,32 @@ def tags(root: Path) -> list[str]:
 
 def locks(root: Path) -> list[str]:
     return [name for name in ("HEAD.lock", "index.lock") if (root / ".git" / name).exists()]
+
+
+def tokens(root: Path) -> list[str]:
+    """Each git lock of the main worktree that holds a benchhand token."""
+    return [
+        name
+        for name in ("HEAD.lock", "index.lock")
+        if (root / ".git" / name).is_file() and (root / ".git" / name).read_bytes().startswith(b"benchhand ")
+    ]
+
+
+def worktree_files(root: Path) -> dict[str, str]:
+    """Every entry under ``root`` but the git dir, ``.gitignore`` included, by path."""
+    return {
+        path: digest
+        for path, digest in snapshot(root).items()
+        if path != ".git" and not path.startswith(".git/")
+    }
+
+
+def usable(root: Path) -> bool:
+    """Whether ``git add`` and ``git commit`` succeed at once in ``root``."""
+    return (
+        run_git(root, "add", "-A").returncode == 0
+        and run_git(root, "commit", "--allow-empty", "-qm", "probe").returncode == 0
+    )
 
 
 def pending(root: Path) -> list[str]:

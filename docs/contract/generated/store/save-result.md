@@ -38,6 +38,22 @@ Example:
     "disposition": {
       "outcome": "skipped",
       "reason": "tag_only"
+    },
+    "findings": [
+      {
+        "code": "git.branch_skipped",
+        "severity": "warning",
+        "subject": "tag_only",
+        "path": ".",
+        "message": "this benchhand saves the version as its tag only, and the branch, the index and the files are as they were"
+      }
+    ],
+    "checks": [],
+    "suggestion": {
+      "previous": null,
+      "suggested": "0.1.0",
+      "bump": null,
+      "reasons": []
     }
   }
 }
@@ -47,7 +63,7 @@ Example:
 
 ### `SaveReply`
 
-The reply of a named save: the version and its tag, the tag object and the version commit, base, the commit the version follows in git (H0, its parent), or null in an unborn repository, and the disposition step 8 recorded
+The reply of a named save: the version and its tag, the tag object and the version commit, base, the commit the version follows in git (H0, its parent), or null in an unborn repository, the disposition step 8 recorded, and the findings, save checks and suggestion the save replied with: its warnings and notes, git.branch_skipped included, as the save's own settings decided them
 
 Type: object
 
@@ -59,5 +75,8 @@ Type: object
 | `version_commit` | [`ObjectId`](intent.md#objectid) | yes |  |
 | `base` | [`ObjectId`](intent.md#objectid) or null | yes |  |
 | `disposition` | [`SaveDisposition`](pending-save.md#savedisposition) | yes |  |
+| `findings` | array of [`finding.schema.json`](../common/finding.md) | yes |  |
+| `checks` | array of [`check-result.schema.json`](../process/check-result.md) | yes |  |
+| `suggestion` | [`SaveSuggestion`](pending-save.md#savesuggestion) | yes |  |
 
 No other properties are allowed.

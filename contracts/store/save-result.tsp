@@ -7,6 +7,8 @@
 // A restore's result is store/result's; the two share the ref folder and differ in format.
 
 import "@typespec/json-schema";
+import "../common/finding.tsp";
+import "../process/check-result.tsp";
 import "./intent.tsp";
 import "./manifest.tsp";
 import "./pending-save.tsp";
@@ -22,7 +24,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `store/save-result.schema.json` (version `0.1.0`) is provisional and new. Its root, `SaveResultRecord`, is the blob that `<P>/results/<wt>/<op_id>` names once a named save finishes, so a retry with the same `op_id` returns the same version and disposition (design-v8.7 §§3, 5 Named save step 9; bead `bhn-gp6tx.9`). It holds `format` (`benchhand.save-result/1`), `op_id`, `kind`, `at` and `reply`: the version, its tag, the tag object, the version commit, `base` and the `disposition` of `store/pending-save`. Migration note: none, because the contract is new.
+        `store/save-result.schema.json` (version `0.1.0`) is provisional and new. Its root, `SaveResultRecord`, is the blob that `<P>/results/<wt>/<op_id>` names once a named save finishes, so a retry with the same `op_id` returns the same version and disposition (design-v8.7 §§3, 5 Named save step 9; bead `bhn-gp6tx.9`). It holds `format` (`benchhand.save-result/1`), `op_id`, `kind`, `at` and `reply`: the version, its tag, the tag object, the version commit, `base`, the `disposition` of `store/pending-save`, and the reply's `findings`, save `checks` and `suggestion`, so a retry gives the reply the save gave. Migration note: none, because the contract is new.
         """,
     }
   ]
@@ -42,7 +44,7 @@ model SaveResultRecord {
   reply: SaveReply;
 }
 
-/** The reply of a named save: the version and its tag, the tag object and the version commit, base, the commit the version follows in git (H0, its parent), or null in an unborn repository, and the disposition step 8 recorded */
+/** The reply of a named save: the version and its tag, the tag object and the version commit, base, the commit the version follows in git (H0, its parent), or null in an unborn repository, the disposition step 8 recorded, and the findings, save checks and suggestion the save replied with: its warnings and notes, git.branch_skipped included, as the save's own settings decided them */
 model SaveReply {
   version: Store.Manifest.ManifestSemver;
   tag: Store.PendingSave.TagName;
@@ -50,6 +52,9 @@ model SaveReply {
   version_commit: Store.Intent.ObjectId;
   base: Store.Intent.ObjectId | null;
   disposition: Store.PendingSave.SaveDisposition;
+  findings: Common.Finding.Finding[];
+  checks: Process.CheckResult.CheckResult[];
+  suggestion: Store.PendingSave.SaveSuggestion;
 }
 
 @@example(
@@ -66,6 +71,22 @@ model SaveReply {
       version_commit: "2222222222222222222222222222222222222222",
       base: "3333333333333333333333333333333333333333",
       disposition: #{ outcome: "skipped", reason: "tag_only" },
+      findings: #[
+        #{
+          code: "git.branch_skipped",
+          severity: "warning",
+          subject: "tag_only",
+          path: ".",
+          message: "this benchhand saves the version as its tag only, and the branch, the index and the files are as they were",
+        }
+      ],
+      checks: #[],
+      suggestion: #{
+        previous: null,
+        suggested: "0.1.0",
+        bump: null,
+        reasons: #[],
+      },
     },
   }
 );

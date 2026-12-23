@@ -9,7 +9,9 @@ contracts ``store/entities`` and ``store/manifest``; bead bhn-gp6tx.5).
 :func:`~benchhand_core.project.entities.derive_entities` has found it representable. It gives what the source
 alone decides: the entity documents, the sha256 of every captured file and every ``[build.inputs]`` file, each
 part's source hash, and ``entities_sha256``. A ``[build.inputs]`` entry whose file the capture doesn't hold is
-unrepresentable: the manifest can't bind the version to it.
+unrepresentable: the manifest can't bind the version to it. So is one the capture holds as a link: its blob is the
+link's target text, not the bytes a build stages, so it is ``save.input_outside``. A link that is no input is
+source like any other file.
 
 A part's source hash is the sha256 of the RFC 8785 bytes of ``{files, inputs}``: every captured file under
 ``parts/<PN>/`` and ``lib/``, and every ``[build.inputs]`` file the part binds, each by its sha256. Its revision
@@ -103,13 +105,16 @@ def toml_parser() -> Parser:
     return Parser(name="tomllib", version=platform.python_version())
 
 
-def derive_version(capture: Mapping[str, bytes]) -> DerivedVersion | Unrepresentable:
-    """The derived documents of ``capture``, each captured project-relative path with its bytes."""
+def derive_version(
+    capture: Mapping[str, bytes], links: frozenset[str] = frozenset()
+) -> DerivedVersion | Unrepresentable:
+    """The derived documents of ``capture``, each captured project-relative path with its bytes; ``links`` names
+    the paths of it that the capture holds as links."""
     entities = derive_entities(capture)
     if isinstance(entities, Unrepresentable):
         return entities
     refusals: list[Finding] = []
-    entries = _input_paths(entities.settings, capture, refusals)
+    entries = _input_paths(entities.settings, capture, links, refusals)
     if refusals:
         return Unrepresentable(tuple(refusals))
     source = {path: hashlib.sha256(capture[path]).hexdigest() for path in sorted(capture)}
@@ -192,10 +197,10 @@ def manifest_bytes(manifest: VersionManifest) -> bytes:
 
 
 def _input_paths(
-    settings: dict[str, Any], capture: Mapping[str, bytes], refusals: list[Finding]
+    settings: dict[str, Any], capture: Mapping[str, bytes], links: frozenset[str], refusals: list[Finding]
 ) -> dict[str, str]:
     """Each ``[build.inputs]`` entry's captured path, by input name. An entry that names no path, a path out of the
-    project, or a file the capture doesn't hold is refused."""
+    project, a link, or a file the capture doesn't hold is refused."""
     build = settings.get("build")
     entries = build.get("inputs", {}) if isinstance(build, dict) else {}
     if not isinstance(entries, dict):
@@ -204,7 +209,7 @@ def _input_paths(
         return {}
     paths: dict[str, str] = {}
     for name, path in entries.items():
-        refusal = _input_refusal(name, path, capture)
+        refusal = _input_refusal(name, path, capture, links)
         if refusal is None:
             paths[name] = path
         else:
@@ -212,12 +217,20 @@ def _input_paths(
     return paths
 
 
-def _input_refusal(name: str, path: Any, capture: Mapping[str, bytes]) -> Finding | None:
+def _input_refusal(
+    name: str, path: Any, capture: Mapping[str, bytes], links: frozenset[str]
+) -> Finding | None:
     if not isinstance(path, str):
         message = f"build.inputs.{name} in {CONFIG_FILE} names no path, so its file can't be hashed"
         return error(SAVE_INVALID, CONFIG_FILE, message, subject=name)
     if path.startswith("/") or ".." in path.split("/"):
         message = f"build.inputs.{name} in {CONFIG_FILE} names {path}, which isn't inside the project folder"
+        return error("save.input_outside", CONFIG_FILE, message, subject=name)
+    if path in links:
+        message = (
+            f"build.inputs.{name} in {CONFIG_FILE} names {path}, which is a link, so a build wouldn't stage the bytes "
+            "it points to; put the file itself in the project folder"
+        )
         return error("save.input_outside", CONFIG_FILE, message, subject=name)
     if path not in capture:
         message = f"build.inputs.{name} names {path}, which the save didn't capture, so it can't be hashed"

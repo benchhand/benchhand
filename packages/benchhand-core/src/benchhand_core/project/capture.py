@@ -6,7 +6,8 @@
 bead bhn-gp6tx.4).
 
 - **The path set** is the union of the source paths under the current ``benchhand.toml`` and under the one in
-  ``<W>/head``'s tree H, over the files on disk and the paths of H's tree (RI-1). A path of the set that holds no
+  ``<W>/head``'s tree H, over the files on disk and the paths of H's tree (RI-1). A named save widens it
+  (:class:`Widened`) with its ``.gitignore`` and with H0's tree, read as H's is. A path of the set that holds no
   file now is recorded as absent, so H's source that was deleted since leaves the next tree. The current rules
   come from the very bytes of ``benchhand.toml`` that are staged, read once.
 - **Source** is the authored files of §1's tree, the *named paths*: the project files, ``decisions/DR-*.md``,
@@ -85,6 +86,7 @@ __all__ = [
     "Captured",
     "CapturedFile",
     "SourceRules",
+    "Widened",
     "capture",
     "source_rules",
 ]
@@ -189,10 +191,11 @@ def _relative(path: str) -> bool:
 
 @dataclass(frozen=True)
 class CapturedFile:
-    """One captured file: its blob and its git file mode."""
+    """One captured file: its blob, its git file mode and, for a regular file, its permission bits as captured."""
 
     oid: pygit2.Oid
     mode: FileMode
+    permissions: int | None = None
 
 
 @dataclass(frozen=True)
@@ -251,24 +254,34 @@ class _Source:
         return self.named | self.matched
 
 
+@dataclass(frozen=True)
+class Widened:
+    """What a named save adds to a capture: more project-relative paths to capture as named paths (``also``), such
+    as the ``.gitignore`` it writes, and more trees whose source paths and config join the path set as H's do
+    (``history``), such as the H0 it builds on, so a source file of H0 deleted since is recorded as absent."""
+
+    also: tuple[str, ...] = ()
+    history: tuple[pygit2.Tree, ...] = ()
+
+
 def capture(
     repo: pygit2.Repository,
     folder: Path,
     project_path: str,
     head: pygit2.Tree | None,
-    *,
-    also: tuple[str, ...] = (),
+    widened: Widened | None = None,
 ) -> Captured | Finding:
     """Capture the source of the project in ``folder``, which lies at ``project_path`` in the worktree of ``repo``,
-        against H's tree ``head`` (None when ``<W>/head`` is absent). Source that changes on every attempt gives
-        ``save.files_changing`` naming a path that moved; a folder of a source path that is a link
-        ``record.path_refused``; a file past its cap ``record.too_large``; and a folder or file the operating system
-        won't search or read ``record.unreadable``. ``also`` names more project-relative paths to capture as named paths,
-    such as the ``.gitignore`` a named save adds. The caller holds the project lock."""
+    against H's tree ``head`` (None when ``<W>/head`` is absent), and what ``widened`` adds. Source that changes on
+    every attempt gives ``save.files_changing`` naming a path that moved; a folder of a source path that is a link
+    ``record.path_refused``; a file past its cap ``record.too_large``; and a folder or file the operating system
+    won't search or read ``record.unreadable``. The caller holds the project lock."""
     prefix = "" if project_path == "." else f"{project_path}/"
+    widened = widened or Widened()
+    trees = tuple(tree for tree in (head, *widened.history) if tree is not None)
     try:
         with project_root(folder) as root:
-            run = _Capture(repo, root, prefix, head, also)
+            run = _Capture(repo, root, prefix, trees, widened.also)
             moved = ""
             for _ in range(1 + RESTAGES):
                 try:
@@ -288,14 +301,19 @@ class _Capture:
     """One capture's attempts, each a whole snapshot: an attempt that sees anything move raises :class:`Moved`."""
 
     def __init__(
-        self, repo: pygit2.Repository, root: int, prefix: str, head: pygit2.Tree | None, also: tuple[str, ...]
+        self,
+        repo: pygit2.Repository,
+        root: int,
+        prefix: str,
+        trees: tuple[pygit2.Tree, ...],
+        also: tuple[str, ...],
     ) -> None:
         self.repo = repo
         self.also = SourceRules(inputs=also)
         self.root = root
         self.prefix = prefix
-        self.head_paths = _in_head(head, prefix)
-        self.head_rules = _head_rules(head, prefix)
+        self.head_paths = tuple(sorted({path for tree in trees for path in _in_head(tree, prefix)}))
+        self.head_rules = tuple(_head_rules(tree, prefix) for tree in trees)
 
     def attempt(self) -> Captured:
         """Read ``benchhand.toml``, if the project folder lists that exact name, once and take the rules from the
@@ -307,7 +325,7 @@ class _Capture:
         config = _read_source(self.root, CONFIG_FILE) if CONFIG_FILE in entries(self.root) else None
         staged = {CONFIG_FILE: self._staged(CONFIG_FILE, config)} if config is not None else {}
         own = source_rules(config.data if config is not None and config.kind == "file" else None)
-        rules = (own, self.head_rules, self.also)
+        rules = (own, *self.head_rules, self.also)
         source, listing = self._source(rules)
         to_read, absent = self._historical(source, listing, rules)
         if (
@@ -366,7 +384,8 @@ class _Capture:
         if entry.kind != "file":
             return _Staged(None, entry.stamp)
         mode = FileMode.BLOB_EXECUTABLE if entry.mode & stat.S_IXUSR else FileMode.BLOB
-        return _Staged(CapturedFile(self.repo.create_blob(entry.data), mode), entry.stamp)
+        blob = self.repo.create_blob(entry.data)
+        return _Staged(CapturedFile(blob, mode, stat.S_IMODE(entry.mode)), entry.stamp)
 
     def _recheck(
         self, rules: tuple[SourceRules, ...], source: _Source, staged: Mapping[str, _Staged], started: int

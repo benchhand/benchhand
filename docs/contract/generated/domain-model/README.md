@@ -300,6 +300,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`store/slot-check`](store/slot-check.md) |
 | [`store/slot`](store/slot.md) |
 | [`store/tag-message`](store/tag-message.md) |
+| [`store/tombstone`](store/tombstone.md) |
 
 ### `tool`
 

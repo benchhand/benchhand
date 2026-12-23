@@ -18,6 +18,22 @@
             "disposition": {
               "outcome": "skipped",
               "reason": "tag_only"
+            },
+            "findings": [
+              {
+                "code": "git.branch_skipped",
+                "severity": "warning",
+                "subject": "tag_only",
+                "path": ".",
+                "message": "this benchhand saves the version as its tag only, and the branch, the index and the files are as they were"
+              }
+            ],
+            "checks": [],
+            "suggestion": {
+              "previous": null,
+              "suggested": "0.1.0",
+              "bump": null,
+              "reasons": []
             }
           }
         }
@@ -40,6 +56,22 @@
               "disposition": {
                 "outcome": "skipped",
                 "reason": "tag_only"
+              },
+              "findings": [
+                {
+                  "code": "git.branch_skipped",
+                  "severity": "warning",
+                  "subject": "tag_only",
+                  "path": ".",
+                  "message": "this benchhand saves the version as its tag only, and the branch, the index and the files are as they were"
+                }
+              ],
+              "checks": [],
+              "suggestion": {
+                "previous": null,
+                "suggested": "0.1.0",
+                "bump": null,
+                "reasons": []
               }
             }
           }
@@ -62,6 +94,22 @@
               "disposition": {
                 "outcome": "skipped",
                 "reason": "tag_only"
+              },
+              "findings": [
+                {
+                  "code": "git.branch_skipped",
+                  "severity": "warning",
+                  "subject": "tag_only",
+                  "path": ".",
+                  "message": "this benchhand saves the version as its tag only, and the branch, the index and the files are as they were"
+                }
+              ],
+              "checks": [],
+              "suggestion": {
+                "previous": null,
+                "suggested": "0.1.0",
+                "bump": null,
+                "reasons": []
               }
             },
             "x-conformance-unknown": true
@@ -85,6 +133,22 @@
               "disposition": {
                 "outcome": "skipped",
                 "reason": "tag_only"
+              },
+              "findings": [
+                {
+                  "code": "git.branch_skipped",
+                  "severity": "warning",
+                  "subject": "tag_only",
+                  "path": ".",
+                  "message": "this benchhand saves the version as its tag only, and the branch, the index and the files are as they were"
+                }
+              ],
+              "checks": [],
+              "suggestion": {
+                "previous": null,
+                "suggested": "0.1.0",
+                "bump": null,
+                "reasons": []
               }
             }
           }

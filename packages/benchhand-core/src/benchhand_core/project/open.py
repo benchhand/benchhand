@@ -98,6 +98,7 @@ __all__ = [
     "Refused",
     "inspect_project",
     "open_project",
+    "recheck_site",
 ]
 
 OLD_LAYOUT = "project.old_layout"
@@ -223,6 +224,25 @@ def _unrecordable(store: Store | None, project_path: str) -> Refused | None:
         "folder, or turn it off"
     )
     return Refused(_finding(SPARSE_CHECKOUT, message, subject="repository"))
+
+
+def recheck_site(store: Store, opened: Opened) -> Finding | None:
+    """What the open of ``opened`` checked of its site, checked again by a mutator under the project lock, since
+    an already-open handle outlives the checks: the folder's location still recordable and no tracked path of it
+    hidden by sparse checkout (design-v8.7 §1), and this worktree's location ref still naming the folder. None when
+    they hold."""
+    refused = _unrecordable(store, opened.project_path)
+    if refused is not None:
+        return refused.finding
+    recorded = stores.read_location(store, stores.location_ref(opened.project_id, opened.worktree_id))
+    if isinstance(recorded, Finding):
+        return recorded
+    if recorded is None:
+        message = "this folder's project isn't opened in this worktree any more, so nothing was written; open it again"
+        return _finding(NOT_OPENED, message)
+    if recorded != opened.project_path:
+        return _moved(store, recorded, opened.folder).finding
+    return None
 
 
 def _displaced(examined: _Examined, *, init: bool) -> str | Refused | None:
@@ -369,6 +389,8 @@ def _recover_owned(examined: _Examined, owner: str) -> tuple[_Examined, tuple[Fi
     with hold_existing_store_lock(store.common_dir, owner) as held:
         if held is None:
             return _pending_recovery(owner)
+        if (unreadable := _owned_unreadable(examined, store, owner)) is not None:
+            return unreadable
         recovered = recover_one_path_writes(examined.folder)
         if isinstance(recovered, Finding):
             return Refused(recovered)
@@ -378,6 +400,17 @@ def _recover_owned(examined: _Examined, owner: str) -> tuple[_Examined, tuple[Fi
     if again.project_id not in (None, owner) or (again.project_id is None and not again.settings_present):
         return _pending_recovery(owner)
     return again, tuple(recovered)
+
+
+def _owned_unreadable(examined: _Examined, store: Store, owner: str) -> Refused | None:
+    """Before the recovery under the lock of project ``owner`` writes anything: an intent or a pending save of this
+    worktree's state of that project that this benchhand can't read refuses the open, as it does for a named
+    project, so no one-path write is replayed [C-40]."""
+    worktree_id = stores.read_worktree_id(store)
+    if not isinstance(worktree_id, str):
+        return None
+    site = PlanSite(store, WorktreeState(owner, worktree_id), examined.folder, examined.project_path)
+    return _unreadable(site, interrupted(site))
 
 
 def _checked(examined: _Examined, *, init: bool) -> str | Refused | None:

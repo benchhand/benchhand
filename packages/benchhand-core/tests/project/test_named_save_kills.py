@@ -11,19 +11,33 @@ test depends on timing. Every row checks after the reopen that no benchhand toke
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import signal
+import tomllib
+from collections.abc import Callable
 from pathlib import Path
 
 import pygit2
 import pytest
 from benchhand_contracts import Finding
+from benchhand_core.project import pending_save, refs
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.faults import fault_hook
-from benchhand_core.project.open import Refused, open_project
+from benchhand_core.project.named_save import Saved, SaveStopped
+from benchhand_core.project.onepath import OnePathWrite, sha256_of, write_one_path
+from benchhand_core.project.open import Opened, Refused, open_project
+from benchhand_core.project.pending_save import settle_pending
+from benchhand_core.project.plan_records import PlanSite
+from benchhand_core.project.recovered import Recovered, clear_slots
+from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.storage.lock import hold_store_lock
 from git_support import plain_git, snapshot
 
+from .plan_support import A, two_paths
+from .plan_support import killed_at as killed_plan
 from .save_support import (
     Child,
     HeldGit,
@@ -192,12 +206,12 @@ def test_a_switch_held_while_it_moves_head_gives_git_busy_and_no_version(bracket
     assert (tags(bracket.root), pending(bracket.root)) == ([], [])
 
 
-@pytest.mark.parametrize("point", ["step9.result", "step9.head"])
+@pytest.mark.parametrize("point", ["step9.result", "step9.head", "step9.record_deleted"])
 def test_a_kill_in_step_9_is_finished_on_open_with_the_recorded_skip(
     bracket: World, tmp_path: Path, point: str
 ) -> None:
     """WB22, tag only: the result holds the skip, the index and every file are untouched by the settlement, and
-    the record and HEAD.lock are gone."""
+    the record and HEAD.lock are gone. After step 9 (c) only the stray token is left to unlink."""
     op_id = new_ulid()
     killed_at(tmp_path, lambda: bracket.save(op_id=op_id), point)
     git_dir = bracket.root / ".git"
@@ -244,4 +258,155 @@ def test_a_pending_save_of_a_newer_format_refuses_the_open_and_changes_nothing(
     refused = open_project(bracket.folder)
     assert isinstance(refused, Refused)
     assert isinstance(refused.finding, Finding) and refused.finding.code == "store.format_unknown"
+    assert snapshot(bracket.root) == before
+
+
+# --- review fixes of #1033 ---------------------------------------------------------------------------------------
+
+
+def _is_tag(path: str) -> bool:
+    return path.endswith("/refs/tags/v0.1.0")
+
+
+def _is_result(path: str) -> bool:
+    return "/results/" in path
+
+
+def _is_head(path: str) -> bool:
+    return path.endswith("/head") and "/refs/benchhand/" in path
+
+
+@pytest.mark.parametrize("failing", [_is_tag, _is_result, _is_head], ids=["tag", "result", "head"])
+def test_a_ref_whose_sync_failed_is_synced_again_before_the_settlement_counts_it(
+    bracket: World, monkeypatch: pytest.MonkeyPatch, failing: Callable[[str], bool]
+) -> None:
+    """Design §3, B2: while the sync keeps failing, no open settles the save or deletes its record; once it
+    succeeds, the failed barrier runs before the record's delete, and a retry returns the same tag."""
+    events: list[tuple[str, str]] = []
+    fault = {"on": True}
+    synced, deleted = refs.sync_file, pending_save.delete_ref
+
+    def sync_file(path: Path) -> None:
+        events.append(("sync", path.as_posix()))
+        if fault["on"] and failing(path.as_posix()):
+            raise OSError(errno.EIO, "Input/output error")
+        synced(path)
+
+    def delete_ref(store: object, name: str, old: pygit2.Oid) -> None:
+        events.append(("delete", name))
+        deleted(store, name, old)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(refs, "sync_file", sync_file)
+    monkeypatch.setattr(pending_save, "delete_ref", delete_ref)
+    op_id = new_ulid()
+    kept = stopped(bracket.save(op_id=op_id))
+    assert (kept.finding.code, kept.published) == ("store.sync_failed", True)
+    tag = bracket.git("rev-parse", "refs/tags/v0.1.0")
+    refused = open_project(bracket.folder)
+    assert isinstance(refused, Refused) and refused.finding.code == "store.sync_failed"
+    assert (len(pending(bracket.root)), locks(bracket.root), tags(bracket.root)) == (
+        1,
+        ["HEAD.lock"],
+        ["v0.1.0"],
+    )
+    fault["on"] = False
+    events.clear()
+    reopened = bracket.open()
+    assert [finding.code for finding in reopened.findings] == ["save.settled"]
+    barrier = next(index for index, (kind, path) in enumerate(events) if kind == "sync" and failing(path))
+    removed = next(
+        index
+        for index, (kind, name) in enumerate(events)
+        if kind == "delete" and name.endswith("/pending-save")
+    )
+    assert barrier < removed
+    assert (pending(bracket.root), locks(bracket.root)) == ([], [])
+    again = saved(bracket.save(op_id=op_id))
+    assert (again.retried, str(again.tag_object), tags(bracket.root)) == (True, tag, ["v0.1.0"])
+
+
+def _killed_config_write(scratch: Path, folder: Path) -> None:
+    """A one-path write of ``benchhand.toml`` killed once it displaced the file, as an edit tool leaves it."""
+    original = (folder / "benchhand.toml").read_bytes()
+    project_id = tomllib.loads(original.decode())["project"]["id"]
+    store = find_store(folder)
+    assert isinstance(store, Store)
+
+    def write() -> Saved | SaveStopped:
+        with hold_store_lock(store.common_dir, project_id):
+            write_one_path(
+                folder, OnePathWrite("benchhand.toml", sha256_of(original), original + b"\n# edited\n")
+            )
+        raise AssertionError("the write was to be killed")
+
+    def kill(point: str) -> None:
+        if point == "displaced":
+            os.kill(os.getpid(), signal.SIGKILL)
+
+    pid = os.fork()
+    if pid == 0:
+        try:
+            with fault_hook(kill):
+                write()
+        finally:
+            os._exit(1)
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFSIGNALED(status), status
+    del scratch
+
+
+def test_a_pending_save_of_a_newer_format_refuses_the_open_with_the_config_displaced_and_changes_nothing(
+    bracket: World, tmp_path: Path
+) -> None:
+    """C-40 with ``benchhand.toml`` missing: the open finds the project by its location ref, and refuses before the
+    one-path recovery replays anything."""
+    killed_at(tmp_path, lambda: bracket.save(), "step6.recorded")
+    [ref] = pending(bracket.root)
+    repo = pygit2.Repository(str(bracket.root))
+    blob = repo.create_blob(json.dumps({"format": "benchhand.pending-save/2"}).encode())
+    builder = repo.TreeBuilder()
+    builder.insert("save.json", blob, pygit2.enums.FileMode.BLOB)
+    signature = pygit2.Signature("test", "test@example.invalid")
+    newer = repo.create_commit(None, signature, signature, "newer\n", builder.write(), [])
+    bracket.git("update-ref", ref, str(newer))
+    _killed_config_write(tmp_path, bracket.folder)
+    assert not (bracket.folder / "benchhand.toml").exists()
+    before = snapshot(bracket.root)
+    refused = open_project(bracket.folder)
+    assert isinstance(refused, Refused)
+    assert refused.finding.code == "store.format_unknown"
+    assert snapshot(bracket.root) == before
+
+
+def test_a_draft_is_refused_while_a_write_plan_is_interrupted(tmp_path: Path) -> None:
+    fixture = two_paths(tmp_path)
+    killed_plan(fixture, f"installed({A})")
+    opened = open_project(fixture.folder)
+    assert isinstance(opened, Opened)
+    before = snapshot(fixture.folder)
+    refused = take_draft(opened)
+    assert isinstance(refused, Finding) and (refused.code, refused.severity.value) == (
+        "write.interrupted",
+        "error",
+    )
+    assert snapshot(fixture.folder) == before
+
+
+def test_a_recovered_clear_settles_a_killed_save_first(bracket: World, tmp_path: Path) -> None:
+    earlier = bracket.open()
+    killed_at(tmp_path, lambda: bracket.save(), "step9.head")
+    cleared = clear_slots(bracket.site(earlier), None)
+    assert isinstance(cleared, Recovered)
+    assert (pending(bracket.root), locks(bracket.root), len(_results(bracket.root))) == ([], [], 1)
+
+
+def test_a_pending_save_of_another_project_folder_is_left_alone(bracket: World, tmp_path: Path) -> None:
+    """Design §1: a record is settled only in the folder it names; any other site's settlement changes nothing."""
+    opened = bracket.open()
+    killed_at(tmp_path, lambda: bracket.save(), "step6.recorded")
+    site = bracket.site(opened)
+    elsewhere = PlanSite(site.store, site.state, site.folder, "elsewhere")
+    before = snapshot(bracket.root)
+    refused = settle_pending(elsewhere)
+    assert isinstance(refused, Finding) and refused.code == "project.moved"
     assert snapshot(bracket.root) == before

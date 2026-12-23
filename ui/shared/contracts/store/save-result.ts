@@ -2,6 +2,115 @@
 // Source: contracts/store/save-result.tsp
 
 /**
+ * The measured value of a finding about a measured quantity; the message still names it
+ */
+export type Quantity = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
+ * The limit the measured value was judged against; the message still names it
+ */
+export type Quantity1 = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+
+/**
  * Provisional: the stored reply of a finished named save. at is when the result was written, in UTC to the second. The object is closed
  */
 export interface SaveResultRecord {
@@ -18,7 +127,7 @@ export interface SaveResultRecord {
   reply: SaveReply;
 }
 /**
- * The reply of a named save: the version and its tag, the tag object and the version commit, base, the commit the version follows in git (H0, its parent), or null in an unborn repository, and the disposition step 8 recorded
+ * The reply of a named save: the version and its tag, the tag object and the version commit, base, the commit the version follows in git (H0, its parent), or null in an unborn repository, the disposition step 8 recorded, and the findings, save checks and suggestion the save replied with: its warnings and notes, git.branch_skipped included, as the save's own settings decided them
  */
 export interface SaveReply {
   /**
@@ -39,6 +148,9 @@ export interface SaveReply {
   version_commit: string;
   base: string | null;
   disposition: SaveDisposition;
+  findings: Finding[];
+  checks: CheckResult[];
+  suggestion: SaveSuggestion;
 }
 /**
  * What step 8 of a named save decided for the branch, the index and the worktree files. outcome integrated moved them to C; skipped left them, with the reason; checkout_not_updated saved the version and left the checkout, with the reason (design-v8.7 §12)
@@ -46,4 +158,203 @@ export interface SaveReply {
 export interface SaveDisposition {
   outcome: "integrated" | "skipped" | "checkout_not_updated";
   reason: ("detached" | "tag_only") | null;
+}
+/**
+ * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
+ */
+export interface Finding {
+  /**
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   *
+   * This interface was referenced by `Finding`'s JSON-Schema
+   * via the `definition` "FindingCode".
+   */
+  code: string;
+  severity: "error" | "warning" | "info";
+  /**
+   * The project file the finding is about
+   */
+  path?: string;
+  argument?: FindingArgument;
+  /**
+   * A JSON Pointer (RFC 6901) into the document at path; for a CSV file /<row index>/<column>
+   */
+  pointer?: string;
+  /**
+   * The 1-based line in the file at path or at host_path
+   */
+  line?: number;
+  /**
+   * The 1-based column on line
+   */
+  column?: number;
+  /**
+   * A file outside the project, such as one in the user's configuration or a provider's package, shown as read; never with path
+   */
+  host_path?: string;
+  message: string;
+  /**
+   * What fixes it
+   */
+  action?: string;
+  /**
+   * What the finding is about, for grouping: a part number, a document id, or the machine or tool a host diagnostic is about
+   */
+  subject?: string;
+  measured?: Quantity;
+  limit?: Quantity1;
+  /**
+   * The finding stands in for saved items that a part of a cut result doesn't show; only ever true
+   */
+  synthetic?: true;
+  /**
+   * A step of the tool-call chain added the finding after the result was cut, so the saved result doesn't hold it; only ever true
+   */
+  after_cut?: true;
+}
+/**
+ * The tool argument the finding is about
+ */
+export interface FindingArgument {
+  /**
+   * A JSON Pointer (RFC 6901) to the argument in the call's arguments; "" is the whole arguments object
+   */
+  pointer: string;
+  /**
+   * Where the failing rule is: the $id of the schema that holds it, a #, and a JSON Pointer
+   */
+  schema_path: string;
+}
+/**
+ * Provisional: one check's result on one subject. not_applicable needs a reason. The object is closed (design-v8.3 §2 Check results)
+ */
+export interface CheckResult {
+  /**
+   * The milestone whose checks the result belongs to
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   */
+  milestone: "save" | "build" | "release";
+  /**
+   * The check id, such as mass_target or fdm.enclosure
+   */
+  check: string;
+  /**
+   * What the check ran on, such as a part number or a scene pair
+   */
+  subject: string;
+  /**
+   * A result's status: pass, fail, warn, unknown or not_applicable. An aggregate over passes and unknowns is never pass (constitution V)
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   */
+  status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
+  /**
+   * Where a limit came from: the machine's field, its calibration, or a stated generic rule
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   */
+  basis?: "machine" | "calibrated" | "generic";
+  /**
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   */
+  reason?: string;
+  measured?: CheckResultMeasured;
+  /**
+   * What the report shows for this result
+   */
+  message: string;
+  /**
+   * The check's own detail for the report section
+   */
+  report?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * The scalar quantity a check establishes, with its value and unit, such as a part's mass (design-v8.3 §2 Requirements)
+ *
+ * This interface was referenced by `CheckResult`'s JSON-Schema
+ * via the `definition` "CheckResultMeasured".
+ */
+export interface CheckResultMeasured {
+  /**
+   * The quantity's name, as a requirement's quantity names it, such as mass
+   */
+  quantity: string;
+  value: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  unit:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+}
+/**
+ * The suggested next version of a save: previous, the version it follows, or null for the first; suggested, the version the suggester gave; bump and reasons, the bump it suggested and why, null and empty for the first version
+ */
+export interface SaveSuggestion {
+  previous: string | null;
+  /**
+   * A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+   */
+  suggested: string;
+  bump: ("major" | "minor" | "patch") | null;
+  reasons: ManifestBumpReason[];
+}
+/**
+ * One change against previous and the bump it needs. ambiguous marks a case the agent asks the user about, such as semver.interface_part_touched
+ */
+export interface ManifestBumpReason {
+  code: string;
+  /**
+   * A semver bump
+   */
+  bump: "major" | "minor" | "patch";
+  /**
+   * The entity the change is to, by its key
+   */
+  subject?: string;
+  ambiguous?: true;
 }

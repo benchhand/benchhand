@@ -19,3 +19,4 @@ import "./save-result.tsp";
 import "./slot-check.tsp";
 import "./slot.tsp";
 import "./tag-message.tsp";
+import "./tombstone.tsp";

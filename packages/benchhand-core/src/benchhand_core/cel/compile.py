@@ -70,6 +70,7 @@ from benchhand_core.cel.findings import COMPILE_FAILED, LIMIT_EXCEEDED
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.limits import COMPILE_TIMEOUT_SECONDS, MAX_ARTIFACT_BYTES, MAX_OUTPUT_BYTES
 from benchhand_core.cel.profile import PROFILE_SUFFIX, ScopeProfile, ScopeRefused, read_scope_profile
+from benchhand_core.project.admission import admit
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.onepath import OnePathWrite, conflict, sha256_of, write_one_path
 from benchhand_core.project.open import (
@@ -80,6 +81,8 @@ from benchhand_core.project.open import (
     Opened,
     inspect_project,
 )
+from benchhand_core.project.plan_records import PlanSite
+from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.slots import OTHER, OVERSIZE, observe
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.record.finding import Finding, Severity
@@ -603,17 +606,22 @@ def publish_project_bundle(
     (or ``goal`` already): a list an editor saved meanwhile, or a bundle another compile published, is
     ``write.conflict``, and nothing is replaced, so an older compile never overwrites a newer bundle. The list is
     checked before the write and again in it, after the path is classified and before anything moves. Each read
-    of the bundle stops past ``MAX_ARTIFACT_BYTES``."""
+    of the bundle stops past ``MAX_ARTIFACT_BYTES``. Under the store lock it runs every mutator's admission first
+    (:mod:`~benchhand_core.project.admission`): an interrupted write plan refuses it, and a named save a crash
+    interrupted is settled, its ``save.settled`` among the warnings."""
     path = f"{PROJECT_LISTS}/{source.bundle_file}"
     recheck = _source_check(source, text)
-    with _project_lock(source):
+    with _project_lock(source) as site:
+        settled = () if site is None else admit(site)
+        if isinstance(settled, Finding):
+            raise CompileRefused([settled])
         if (changed := recheck()) is not None:
             raise CompileRefused([changed])
         write = OnePathWrite(path, start, goal, limit=MAX_ARTIFACT_BYTES, recheck=recheck)
         written = write_one_path(source.root, write)
     if not written.written:
         raise CompileRefused(list(written.findings))
-    return sha256_of(goal), written.findings
+    return sha256_of(goal), (*settled, *written.findings)
 
 
 def _source_check(source: RuleListSource, text: bytes) -> Callable[[], Finding | None]:
@@ -641,12 +649,13 @@ every open holds while it records a project. Any other refusal of the inspection
 
 
 @contextlib.contextmanager
-def _project_lock(source: RuleListSource) -> Iterator[None]:
+def _project_lock(source: RuleListSource) -> Iterator[PlanSite | None]:
     """Hold the lock a one-path write of ``source``'s project runs under: the store lock of the project an open
     recorded in this worktree, else the folder lock of a folder no open recorded, which every open holds too. The
     folder is inspected again under the folder lock, so an open that recorded it meanwhile has its store lock taken
     as well, in the order an open takes them. A lock held past its wait is ``storage.busy``. The caller holds
-    neither lock."""
+    neither lock. Yields the project's site under its store lock, for the mutator's admission, or None under the
+    folder lock alone, where no open recorded a project that could hold an intent or a pending save."""
     try:
         with contextlib.ExitStack() as held:
             opened = _inspected(source)
@@ -658,7 +667,10 @@ def _project_lock(source: RuleListSource) -> Iterator[None]:
                 if not isinstance(store, Store):
                     raise CompileRefused([store] if isinstance(store, Finding) else [])
                 held.enter_context(hold_store_lock(store.common_dir, opened.project_id))
-            yield
+                state = WorktreeState(opened.project_id, opened.worktree_id)
+                yield PlanSite(store, state, opened.folder, opened.project_path)
+            else:
+                yield None
     except StorageBusyError as busy:
         raise CompileRefused([busy.finding()]) from None
 

@@ -10,9 +10,15 @@ steps 5 and 6; bead bhn-gp6tx.9) [C-55].
   documents, and ``<project>/.gitignore`` holding the lines a named save adds. Every other path keeps its H0 entry,
   so the user's other work is never committed.
 - **``.gitignore``** gets ``.benchhand/*``, ``!.benchhand/version/`` and ``exports/``, each only when no line of the
-  captured file is that rule already; existing rules are never rewritten. A captured link is left as it is.
+  captured file is that rule already, as git reads the line: trailing spaces that no backslash escapes don't count,
+  and leading ones do. Existing rules are never rewritten. A captured link is left as it is.
+- **B1** covers every object the tree adds: the generated blobs and ``.gitignore``'s, and the root tree with every
+  tree along each captured, generated or removed path, so a new subtree under ``parts/``, ``lib/`` or ``assets/`` is
+  synced before a ref names it.
 - **The worktree plan** lists each path of ``.gitignore`` and ``.benchhand/version/**`` whose bytes C changes:
   ``expect`` is the captured ``.gitignore`` blob and H0's blob (or absent) for each generated file, ``target`` C's.
+  A side with a file takes its mode as it is: the captured ``.gitignore``'s permission bits, on both sides, and an H0
+  entry's mode, 0755 when executable; an addition takes 0644 (design-v8.7 §5 Write plans).
 - **Portable names** [O]: a captured path with a character Windows refuses (``<>:"|?*\\`` or a control
   character), a segment that ends in a dot or a space, a Windows device name, or two paths that differ only in case
   are ``save.path_not_portable``."""
@@ -55,13 +61,22 @@ _MODES = {FileMode.BLOB: 0o644, FileMode.BLOB_EXECUTABLE: 0o755}
 def gitignore_bytes(existing: bytes | None) -> bytes:
     """``existing`` with each of :data:`GITIGNORE_RULES` that no line of it holds appended, one per line."""
     text = existing or b""
-    lines = {line.strip() for line in text.decode(errors="replace").splitlines()}
+    lines = {_rule(line) for line in text.decode(errors="replace").splitlines()}
     missing = [rule for rule in GITIGNORE_RULES if rule not in lines]
     if not missing:
         return text
     if text and not text.endswith(b"\n"):
         text += b"\n"
     return text + "".join(f"{rule}\n" for rule in missing).encode()
+
+
+def _rule(line: str) -> str:
+    """The pattern git reads from the ``.gitignore`` line ``line``: its trailing spaces dropped unless a backslash
+    escapes the last one; leading spaces are part of the pattern."""
+    stripped = line.rstrip(" ")
+    if stripped != line and stripped.endswith("\\"):
+        return f"{stripped} "
+    return stripped
 
 
 def not_portable(paths: Iterable[str]) -> Finding | None:
@@ -116,7 +131,7 @@ def version_tree(
     if base is not None:
         index.read_tree(base)
     version_dir = f"{prefix}{VERSION_DIR}/"
-    before = {str(entry.path): entry.id for entry in index if str(entry.path).startswith(version_dir)}
+    before = {str(entry.path): entry for entry in index if str(entry.path).startswith(version_dir)}
     for path in before:
         index.remove(path)
     for path, file in captured.files.items():
@@ -130,7 +145,7 @@ def version_tree(
     written = (
         *generated.values(),
         *ignore_plan[1],
-        *_trees(repo, tree, [*generated, f"{prefix}{GITIGNORE}"]),
+        *_trees(repo, tree, [*generated, *before, *captured.files, f"{prefix}{GITIGNORE}"]),
     )
     plan = (*ignore_plan[0], *_version_plan(prefix, before, generated))
     return VersionTree(tree, tuple(written), tuple(plan))
@@ -156,26 +171,31 @@ def _gitignore(
     mode = FileMode.BLOB if captured is None else captured.mode
     blob = repo.create_blob(goal)
     index.add(pygit2.IndexEntry(f"{prefix}{GITIGNORE}", blob, mode))
+    kept = None if captured is None else _permissions(captured)
     entry = _plan_path(
-        GITIGNORE,
-        None if captured is None else captured.oid,
-        blob,
-        None if captured is None else _MODES[captured.mode],
-        _MODES[mode],
+        GITIGNORE, None if captured is None else captured.oid, blob, kept, kept or _MODES[mode]
     )
     return [entry], [blob]
 
 
+def _permissions(captured: CapturedFile) -> int:
+    """The mode a captured file has on disk: its permission bits as captured, or its git mode's."""
+    return _MODES[captured.mode] if captured.permissions is None else captured.permissions
+
+
 def _version_plan(
-    prefix: str, before: Mapping[str, pygit2.Oid], generated: Mapping[str, pygit2.Oid]
+    prefix: str, before: Mapping[str, pygit2.IndexEntry], generated: Mapping[str, pygit2.Oid]
 ) -> list[PlanPath]:
     plan: list[PlanPath] = []
     for path in sorted({*before, *generated}):
-        expect, target = before.get(path), generated.get(path)
-        if expect == target:
+        held, target = before.get(path), generated.get(path)
+        expect = None if held is None else held.id
+        if expect == target and held is not None and held.mode == FileMode.BLOB:
             continue
-        modes = (None if expect is None else 0o644, None if target is None else 0o644)
-        plan.append(_plan_path(path[len(prefix) :], expect, target, *modes))
+        expect_mode = None if held is None else _MODES.get(FileMode(held.mode), 0o644)
+        plan.append(
+            _plan_path(path[len(prefix) :], expect, target, expect_mode, None if target is None else 0o644)
+        )
     return plan
 
 

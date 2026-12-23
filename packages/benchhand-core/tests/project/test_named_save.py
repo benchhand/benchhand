@@ -10,8 +10,11 @@ save runs at a named fault point, so no test depends on timing."""
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
+import os
 import subprocess
+import tempfile
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -22,12 +25,13 @@ from benchhand_contracts.models.store.manifest_schema import ManifestBumpLevel
 from benchhand_contracts.models.store.pending_save_schema import SkipReason
 from benchhand_core.machines.edit import plan_edit
 from benchhand_core.machines.library import read_library, write_library
-from benchhand_core.project import refs
-from benchhand_core.project.drafts import take_draft
+from benchhand_core.project import capture, entities, git_locks, named_save, pending_save, refs, source_read
+from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.named_save import SaveRequest, save_version
 from benchhand_core.project.ulid import new_ulid
-from git_support import plain_git, snapshot
+from benchhand_core.project.version_tree import gitignore_bytes
+from git_support import plain_git
 
 from .save_support import (
     World,
@@ -38,7 +42,10 @@ from .save_support import (
     saved,
     stopped,
     tags,
+    tokens,
     tree_entry,
+    usable,
+    worktree_files,
     world,
 )
 
@@ -61,8 +68,8 @@ def _at(point: str, action: Callable[[], object]) -> AbstractContextManager[None
 
 
 def _files(root: Path) -> dict[str, str]:
-    """Every file under ``root`` but the git dir, by path."""
-    return {path: digest for path, digest in snapshot(root).items() if not path.startswith(".git")}
+    """Every entry under ``root`` but the git dir, ``.gitignore`` included, by path."""
+    return worktree_files(root)
 
 
 def test_a_save_in_an_existing_repo_builds_on_h0_and_keeps_every_path_outside_the_project(
@@ -235,16 +242,18 @@ def test_eio_after_the_commit_point_publishes_the_version_and_the_next_mutator_s
     def failing() -> None:
         raise OSError(errno.EIO, "Input/output error")
 
+    opened = bracket.open()
     with _at("step8.recorded", failing):
-        kept = stopped(bracket.save())
+        kept = stopped(save_version(opened, SaveRequest("a save", new_ulid(), library=bracket.library)))
     assert (kept.finding.code, kept.published) == ("save.write_failed", True)
     assert (tags(bracket.root), locks(bracket.root), len(pending(bracket.root))) == (
         ["v0.1.0"],
         ["HEAD.lock"],
         1,
     )
-    drafted = take_draft(bracket.open())
-    assert not isinstance(drafted, type(kept.finding))
+    drafted = take_draft(opened)  # the handle opened before the save: no open settles it first
+    assert isinstance(drafted, Drafted)
+    assert [finding.code for finding in drafted.findings] == ["save.settled"]
     assert (locks(bracket.root), pending(bracket.root)) == ([], [])
 
 
@@ -346,3 +355,478 @@ def test_each_refusal_leaves_no_version_no_record_and_no_lock_of_its_own(
         lock.unlink(missing_ok=True)
     assert run_git(bracket.root, "commit", "--allow-empty", "-qm", "probe").returncode == 0
     assert run_git(bracket.root, "add", "-A").returncode == 0
+
+
+# --- review fixes of #1033 ---------------------------------------------------------------------------------------
+
+
+def _b1_before_the_record(monkeypatch: pytest.MonkeyPatch) -> list[list[pygit2.Oid]]:
+    """Record each B1 object list, in order, as the ref helpers pass it."""
+    calls: list[list[pygit2.Oid]] = []
+    synced = refs.sync_objects
+
+    def sync_objects(store: object, oids: object) -> None:
+        listed = list(oids)  # type: ignore[call-overload]
+        calls.append(listed)
+        synced(store, listed)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(refs, "sync_objects", sync_objects)
+    return calls
+
+
+def _synced_before_record(calls: list[list[pygit2.Oid]], commit: pygit2.Oid) -> set[pygit2.Oid]:
+    """Every object B1 covered up to the create of ``<W>/pending-save``, the first B1 that names C."""
+    covered: set[pygit2.Oid] = set()
+    for listed in calls:
+        covered.update(listed)
+        if commit in listed:
+            return covered
+    raise AssertionError("no B1 named the version commit")
+
+
+def _new_font(bracket: World) -> list[str]:
+    (bracket.folder / "assets" / "fonts").mkdir(parents=True)
+    (bracket.folder / "assets" / "fonts" / "font.ttf").write_bytes(b"\x00\x01font")
+    return ["assets", "assets/fonts"]
+
+
+def _deleted_module(bracket: World) -> list[str]:
+    (bracket.folder / "lib" / "a").mkdir(parents=True)
+    (bracket.folder / "lib" / "a" / "one.py").write_text("x = 1\n")
+    (bracket.folder / "lib" / "a" / "two.py").write_text("y = 2\n")
+    bracket.git("add", "-A")
+    bracket.git("commit", "-qm", "lib")
+    (bracket.folder / "lib" / "a" / "two.py").unlink()
+    return ["lib", "lib/a"]
+
+
+@pytest.mark.parametrize("arrange", [_new_font, _deleted_module], ids=["added", "deleted"])
+def test_b1_covers_every_tree_a_changed_source_path_writes_before_the_record(
+    bracket: World, monkeypatch: pytest.MonkeyPatch, arrange: Callable[[World], list[str]]
+) -> None:
+    """Design §3, B1: a new subtree under ``assets/``, and a ``lib/`` subtree a deletion rewrites, are synced
+    before ``<W>/pending-save`` names C."""
+    folders = arrange(bracket)
+    calls = _b1_before_the_record(monkeypatch)
+    version = saved(bracket.save())
+    repo = pygit2.Repository(str(bracket.root))
+    tree = repo[version.version_commit].peel(pygit2.Tree)
+    covered = _synced_before_record(calls, version.version_commit)
+    assert {folder: tree[folder].id in covered for folder in folders} == dict.fromkeys(folders, True)
+
+
+def test_a_source_file_of_h0_deleted_before_the_first_save_leaves_c_and_its_manifest(tmp_path: Path) -> None:
+    """C-55: with no ``<W>/head`` yet, H0's source still joins the path set; a sibling folder keeps its H0 entry."""
+    bracket = world(tmp_path, subfolder="hw/bracket")
+    (bracket.root / "hw" / "sibling").mkdir()
+    (bracket.root / "hw" / "sibling" / "notes.txt").write_text("another project's notes\n")
+    bracket.git("add", "-A")
+    bracket.git("commit", "-qm", "sibling")
+    h0 = bracket.git("rev-parse", "HEAD")
+    (bracket.folder / "spec.md").unlink()  # tracked in H0, not staged
+    version = saved(bracket.save("first"))
+    repo = pygit2.Repository(str(bracket.root))
+    commit = repo[version.version_commit].peel(pygit2.Commit)
+    assert [str(parent) for parent in commit.parent_ids] == [h0]
+    assert tree_entry(repo, str(commit.id), "hw/bracket/spec.md") is None
+    manifest = json.loads(
+        repo[commit.tree["hw/bracket/.benchhand/version/manifest.json"].id].peel(pygit2.Blob).data
+    )
+    assert "spec.md" not in manifest["source"]
+    assert tree_entry(repo, str(commit.id), "hw/sibling/notes.txt") == tree_entry(
+        repo, h0, "hw/sibling/notes.txt"
+    )
+
+
+def test_a_handle_whose_config_names_another_project_now_publishes_nothing(bracket: World) -> None:
+    opened = bracket.open()
+    config = bracket.folder / "benchhand.toml"
+    config.write_text(config.read_text().replace(opened.project_id, new_ulid()))
+    refused = stopped(save_version(opened, SaveRequest("a save", new_ulid(), library=bracket.library)))
+    assert (refused.finding.code, refused.published) == ("project.changed", False)
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
+
+
+def test_a_handle_saved_after_sparse_checkout_hid_a_part_gives_sparse_checkout(bracket: World) -> None:
+    opened = bracket.open()
+    first = saved(save_version(opened, SaveRequest("first", new_ulid(), library=bracket.library)))
+    head = bracket.git("for-each-ref", "--format=%(objectname)", "refs/benchhand/*/wt/*/head")
+    bracket.git("sparse-checkout", "set", "--no-cone", "/*", "!/parts/")
+    assert not (bracket.folder / "parts").exists() and (bracket.folder / "benchhand.toml").exists()
+    refused = stopped(save_version(opened, SaveRequest("second", new_ulid(), library=bracket.library)))
+    assert (refused.finding.code, refused.published) == ("git.sparse_checkout", False)
+    assert tags(bracket.root) == [first.tag]
+    assert bracket.git("for-each-ref", "--format=%(objectname)", "refs/benchhand/*/wt/*/head") == head
+    assert (pending(bracket.root), tokens(bracket.root)) == ([], [])
+
+
+def _prefix(bracket: World, prefix: str) -> None:
+    config = bracket.folder / "benchhand.toml"
+    config.write_text(config.read_text() + f'\n[git]\ntag_prefix = "{prefix}"\n')
+
+
+def test_a_retried_op_id_after_a_prefix_edit_returns_the_same_version(bracket: World) -> None:
+    op_id = new_ulid()
+    first = saved(bracket.save(op_id=op_id))
+    _prefix(bracket, "r")
+    again = saved(bracket.save(op_id=op_id))
+    assert (again.retried, again.tag, again.tag_object, again.version_commit) == (
+        True,
+        "v0.1.0",
+        first.tag_object,
+        first.version_commit,
+    )
+    assert tags(bracket.root) == ["v0.1.0"]
+
+
+def test_a_new_save_after_a_prefix_edit_is_refused(bracket: World) -> None:
+    saved(bracket.save())
+    _prefix(bracket, "r")
+    (bracket.folder / "spec.md").write_text("A bracket, changed.\n")
+    refused = stopped(bracket.save())
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "git.tag_prefix_changed",
+        "r",
+        False,
+    )
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == (["v0.1.0"], [], [])
+
+
+def test_a_prefix_saved_into_the_config_during_capture_names_the_tag(bracket: World) -> None:
+    config = bracket.folder / "benchhand.toml"
+    edited = bracket.folder / ".benchhand.toml.editor"
+
+    def rename_save() -> None:
+        edited.write_text(config.read_text() + '\n[git]\ntag_prefix = "r"\n')
+        edited.rename(config)
+
+    with _at("capture.started", rename_save):
+        version = saved(bracket.save())
+    repo = pygit2.Repository(str(bracket.root))
+    captured = (
+        repo[repo[version.version_commit].peel(pygit2.Tree)["benchhand.toml"].id].peel(pygit2.Blob).data
+    )
+    assert b'tag_prefix = "r"' in captured
+    assert (version.tag, tags(bracket.root)) == ("r0.1.0", ["r0.1.0"])
+
+
+def _font_input(bracket: World) -> Path:
+    config = bracket.folder / "benchhand.toml"
+    config.write_text(config.read_text() + '\n[build.inputs]\nfont = "assets/font.ttf"\n')
+    (bracket.folder / "assets").mkdir()
+    return bracket.folder / "assets" / "font.ttf"
+
+
+def test_a_build_input_that_is_a_link_out_of_the_project_is_refused(bracket: World, tmp_path: Path) -> None:
+    target = tmp_path / "outside" / "font.ttf"
+    target.parent.mkdir()
+    target.write_bytes(b"\x00\x01the real font")
+    link = _font_input(bracket)
+    link.symlink_to(target)
+    opened = bracket.open()
+    refused = stopped(save_version(opened, SaveRequest("a save", new_ulid(), library=bracket.library)))
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.input_outside",
+        "font",
+        False,
+    )
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
+    assert (os.readlink(link), target.read_bytes()) == (str(target), b"\x00\x01the real font")
+
+
+def test_a_build_input_that_is_a_file_is_hashed_from_its_bytes(bracket: World) -> None:
+    font = _font_input(bracket)
+    font.write_bytes(b"\x00\x01the real font")
+    version = saved(bracket.save())
+    repo = pygit2.Repository(str(bracket.root))
+    tree = repo[version.version_commit].peel(pygit2.Tree)
+    manifest = json.loads(repo[tree[".benchhand/version/manifest.json"].id].peel(pygit2.Blob).data)
+    assert manifest["inputs"]["font"] == {
+        "path": "assets/font.ttf",
+        "sha256": hashlib.sha256(b"\x00\x01the real font").hexdigest(),
+    }
+
+
+def test_a_message_past_its_cap_is_refused_before_any_lock(bracket: World) -> None:
+    refused = stopped(bracket.save("m" * (16 * 1024 * 1024 + 1)))
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.too_large",
+        "message",
+        False,
+    )
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
+    assert usable(bracket.root)
+
+
+def test_a_record_past_its_readers_cap_is_refused_before_the_commit_point(
+    bracket: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The writer and the reader share the cap: lowered, the small record of this save is past it."""
+    monkeypatch.setattr(pending_save, "RECORD_CAP", 512)
+    refused = stopped(bracket.save())
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.too_large",
+        "pending-save record",
+        False,
+    )
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
+    assert usable(bracket.root)
+
+
+def _failing_blob(monkeypatch: pytest.MonkeyPatch, failure: OSError) -> Callable[[], None]:
+    """A ``create_blob`` that fails with ``failure`` once armed."""
+    armed = {"on": False}
+    create = pygit2.Repository.create_blob
+
+    def create_blob(self: pygit2.Repository, data: bytes) -> pygit2.Oid:
+        if armed["on"]:
+            raise failure
+        return create(self, data)
+
+    monkeypatch.setattr(pygit2.Repository, "create_blob", create_blob)
+    return lambda: armed.update(on=True)
+
+
+def _failing_view(monkeypatch: pytest.MonkeyPatch, failure: OSError) -> Callable[[], None]:
+    """A private project folder that can't be created once armed."""
+    armed = {"on": False}
+    folder = tempfile.TemporaryDirectory
+
+    def temporary(*args: object, **kwargs: object) -> object:
+        if armed["on"]:
+            raise failure
+        return folder(*args, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(entities.tempfile, "TemporaryDirectory", temporary)
+    return lambda: armed.update(on=True)
+
+
+def _failing_lock_sync(monkeypatch: pytest.MonkeyPatch, failure: OSError) -> Callable[[], None]:
+    """A sync of the git dir, right after the lock's ``link()``, that fails."""
+    synced = git_locks.sync_folder
+    seen = {"calls": 0}
+
+    def sync_folder(path: Path) -> None:
+        seen["calls"] += 1
+        if seen["calls"] == 1:
+            raise failure
+        synced(path)
+
+    monkeypatch.setattr(git_locks, "sync_folder", sync_folder)
+    return lambda: None
+
+
+_ENOSPC = OSError(errno.ENOSPC, "No space left on device")
+_EIO = OSError(errno.EIO, "Input/output error")
+_BEFORE = [
+    ("lock-sync-eio", _failing_lock_sync, _EIO, None),
+    ("source-blob-enospc", _failing_blob, _ENOSPC, "capture.started"),
+    ("project-view-enospc", _failing_view, _ENOSPC, "checkout.checked"),
+]
+
+
+@pytest.mark.parametrize(
+    ("arm", "failure", "point"), [row[1:] for row in _BEFORE], ids=[row[0] for row in _BEFORE]
+)
+def test_a_write_error_before_the_commit_point_leaves_no_version_and_no_lock(
+    bracket: World,
+    monkeypatch: pytest.MonkeyPatch,
+    arm: Callable[[pytest.MonkeyPatch, OSError], Callable[[], None]],
+    failure: OSError,
+    point: str | None,
+) -> None:
+    """FI-9: an ENOSPC or EIO from the lock's take to the commit point is ``save.write_failed``, and the exit runs."""
+    armed = arm(monkeypatch, failure)
+    with _at(point or "-", armed):
+        refused = stopped(bracket.save())
+    monkeypatch.undo()
+    assert (refused.finding.code, refused.published) == ("save.write_failed", False)
+    assert (tags(bracket.root), pending(bracket.root), locks(bracket.root)) == ([], [], [])
+    assert usable(bracket.root)
+
+
+def test_enospc_writing_the_result_after_the_commit_point_keeps_the_version_for_the_next_open(
+    bracket: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    armed = _failing_blob(monkeypatch, _ENOSPC)
+    with _at("step8.recorded", armed):
+        kept = stopped(bracket.save())
+    monkeypatch.undo()
+    assert (kept.finding.code, kept.published) == ("save.write_failed", True)
+    assert (tags(bracket.root), locks(bracket.root), len(pending(bracket.root))) == (
+        ["v0.1.0"],
+        ["HEAD.lock"],
+        1,
+    )
+    bracket.open()
+    assert (tags(bracket.root), locks(bracket.root), pending(bracket.root)) == (["v0.1.0"], [], [])
+
+
+def test_a_prefix_git_refuses_in_a_tag_name_is_refused_before_anything_is_written(bracket: World) -> None:
+    _prefix(bracket, ".test")
+    refused = stopped(bracket.save())
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "git.tag_prefix_invalid",
+        ".test0.1.0",
+        False,
+    )
+    assert (tags(bracket.root), pending(bracket.root), locks(bracket.root)) == ([], [], [])
+
+
+def test_a_retry_returns_the_stored_checks_suggestion_and_findings_whatever_the_config_says_now(
+    bracket: World,
+) -> None:
+    op_id = new_ulid()
+    first = saved(bracket.save(op_id=op_id))
+    config = bracket.folder / "benchhand.toml"
+    config.write_text(config.read_text() + '\n[git]\nbranch = "never"\n')
+    again = saved(bracket.save(op_id=op_id))
+    assert again.retried
+    assert codes(again) == codes(first) == ["git.branch_skipped"]
+    assert again.checks == first.checks and len(first.checks) == 3
+    assert again.suggestion == first.suggestion
+
+
+def test_a_tombstone_of_a_deleted_version_takes_its_name(bracket: World) -> None:
+    opened = bracket.open()
+    repo = pygit2.Repository(str(bracket.root))
+    tombstone = {
+        "format": "benchhand.tombstone/1",
+        "version": "0.1.0",
+        "tag_object": "1" * 40,
+        "version_commit": "2" * 40,
+        "build_commit": None,
+        "deleted_at": "2026-12-23T10:00:00Z",
+        "previous": None,
+        "merged": None,
+    }
+    blob = repo.create_blob(json.dumps(tombstone).encode())
+    repo.references.create(f"refs/benchhand/{opened.project_id}/deleted/{'1' * 40}", blob)
+    refused = stopped(save_version(opened, SaveRequest("a save", new_ulid(), library=bracket.library)))
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.version_taken",
+        "v0.1.0",
+        False,
+    )
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
+
+
+def test_a_lock_that_is_a_fifo_reads_as_gits_own_and_blocks_no_save(bracket: World) -> None:
+    os.mkfifo(bracket.root / ".git" / "HEAD.lock")
+    refused = stopped(bracket.save())
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.git_busy",
+        "HEAD.lock",
+        False,
+    )
+    assert tags(bracket.root) == []
+
+
+def test_files_that_change_on_every_capture_give_files_changing_and_a_usable_checkout(
+    bracket: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WB25: an already-open handle, and the reply itself, with no reopen: no tag, record or token."""
+    opened = bracket.open()
+    _rewritten_on_read(monkeypatch, "spec.md", times=1 + capture.RESTAGES)
+    refused = stopped(save_version(opened, SaveRequest("a save", new_ulid(), library=bracket.library)))
+    assert (refused.finding.code, refused.published) == ("save.files_changing", False)
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
+    assert usable(bracket.root)
+
+
+def test_an_editor_save_between_source_reads_gives_a_version_whose_tree_and_manifest_agree(
+    bracket: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _rewritten_on_read(monkeypatch, "spec.md", times=1)
+    version = saved(bracket.save())
+    repo = pygit2.Repository(str(bracket.root))
+    tree = repo[version.version_commit].peel(pygit2.Tree)
+    spec = repo[tree["spec.md"].id].peel(pygit2.Blob).data
+    manifest = json.loads(repo[tree[".benchhand/version/manifest.json"].id].peel(pygit2.Blob).data)
+    assert spec == (bracket.folder / "spec.md").read_bytes()
+    assert manifest["source"]["spec.md"] == hashlib.sha256(spec).hexdigest()
+
+
+def _rewritten_on_read(monkeypatch: pytest.MonkeyPatch, path: str, times: int) -> None:
+    """Append a byte to the project file ``path`` after each of its first ``times`` reads, as a program still
+    writing it would (``test_capture``'s rewrite)."""
+    read = capture._read_source  # noqa: SLF001 - the read of each staged path
+    seen = {"reads": 0}
+
+    def rewriting(root: int, relative: str) -> source_read.Entry | None:
+        entry = read(root, relative)
+        if relative == path and seen["reads"] < times:
+            seen["reads"] += 1
+            with open(path, "ab", opener=lambda name, flags: os.open(name, flags, dir_fd=root)) as file:
+                file.write(b"#")
+        return entry
+
+    monkeypatch.setattr(capture, "_read_source", rewriting)
+
+
+def _plan_of(bracket: World) -> Callable[[], None]:
+    """At step 6, the pending record's worktree plan by path."""
+    site = bracket.site()
+    found: dict[str, dict[str, object]] = {}
+
+    def read() -> None:
+        pending_record = pending_save.read_pending(site)
+        assert isinstance(pending_record, tuple)
+        found.update((step.path, step.model_dump(mode="json")) for step in pending_record[1].worktree_plan)
+
+    read.found = found  # type: ignore[attr-defined]
+    return read
+
+
+def test_the_worktree_plan_keeps_each_modes_it_finds(bracket: World) -> None:
+    """Design §5 Write plans: ``.gitignore`` keeps its captured permission bits, and an H0 entry its mode."""
+    ignore = bracket.folder / ".gitignore"
+    ignore.write_text("build/\n")
+    ignore.chmod(0o600)
+    checks = bracket.folder / ".benchhand" / "version" / "checks.json"
+    checks.parent.mkdir(parents=True, exist_ok=True)
+    checks.write_text("[]\n")
+    checks.chmod(0o755)
+    bracket.git("add", "-f", ".gitignore", ".benchhand/version/checks.json")
+    bracket.git("commit", "-qm", "modes")
+    read = _plan_of(bracket)
+    with _at("step6.recorded", read):
+        saved(bracket.save())
+    plan = read.found  # type: ignore[attr-defined]
+    assert (plan[".gitignore"]["expect_mode"], plan[".gitignore"]["target_mode"]) == (0o600, 0o600)
+    assert (
+        plan[".benchhand/version/checks.json"]["expect_mode"],
+        plan[".benchhand/version/checks.json"]["target_mode"],
+    ) == (
+        0o755,
+        0o644,
+    )
+
+
+def test_a_rule_with_a_leading_space_is_another_rule() -> None:
+    assert gitignore_bytes(b" exports/\n").endswith(b"\nexports/\n")
+    assert gitignore_bytes(b".benchhand/*  \n!.benchhand/version/\nexports/\n") == (
+        b".benchhand/*  \n!.benchhand/version/\nexports/\n"
+    )
+
+
+def test_the_machine_library_is_read_before_the_project_lock(
+    bracket: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Design §7: the library's read can take the library lock and recover a write, so it runs before the project
+    lock and the git lock."""
+    events: list[str] = []
+    library, held = named_save.open_library, named_save.hold_store_lock
+
+    def open_library(folder: Path) -> object:
+        events.append("library")
+        return library(folder)
+
+    def hold_store_lock(*args: object) -> object:
+        events.append("project lock")
+        return held(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(named_save, "open_library", open_library)
+    monkeypatch.setattr(named_save, "hold_store_lock", hold_store_lock)
+    saved(bracket.save())
+    assert events == ["library", "project lock"]

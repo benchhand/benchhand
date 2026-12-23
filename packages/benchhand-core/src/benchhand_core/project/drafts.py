@@ -15,8 +15,9 @@ update (create-only when H is absent), and B2; the ref helpers run both barriers
 ``main`` for the main worktree, and its folder under ``.git/worktrees/`` for a linked one. Nothing is parsed, so a
 file that isn't valid TOML is drafted as it is.
 
-Autosave and retention arrive with M5.1 and §9. Before it writes, a draft settles a named save a crash interrupted
-(M2.8): every mutator does."""
+Autosave and retention arrive with M5.1 and §9. Before it writes, a draft runs every mutator's admission
+(:mod:`~benchhand_core.project.admission`): an interrupted write plan refuses it with ``write.interrupted``, and a
+named save a crash interrupted is settled (M2.8)."""
 
 from __future__ import annotations
 
@@ -25,9 +26,9 @@ from dataclasses import dataclass
 import pygit2
 from benchhand_contracts import Finding
 
+from benchhand_core.project.admission import admit
 from benchhand_core.project.capture import Captured, capture
 from benchhand_core.project.open import Opened
-from benchhand_core.project.pending_save import settle_pending
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.refs import REF_ROOT, WorktreeState, create_ref, update_ref
 from benchhand_core.project.store import Store, find_store
@@ -71,7 +72,7 @@ def take_draft(opened: Opened) -> Drafted | Finding:
     state = WorktreeState(opened.project_id, opened.worktree_id)
     with hold_store_lock(store.common_dir, opened.project_id):
         site = PlanSite(store, state, opened.folder, opened.project_path)
-        settled = settle_pending(site)
+        settled = admit(site)
         if isinstance(settled, Finding):
             return settled
         head_ref = state.ref("head")

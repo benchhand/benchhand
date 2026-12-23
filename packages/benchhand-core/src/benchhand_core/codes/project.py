@@ -12,7 +12,7 @@ CODES: Mapping[str, str] = {
     "git.enclosing_repo": "the git repository that holds the project folder has its root above it, and this worktree hasn't adopted it yet; project.open with adopt_repository confirms it",
     "git.sparse_checkout": "sparse checkout keeps some of the project folder's tracked paths out of the worktree, so nothing is opened",
     "git.unsupported_repo": "the git repository that holds the project folder is bare, or one libgit2 can't open, such as one with reftable refs, so nothing is opened",
-    "project.changed": "benchhand.toml's project id changed while the open waited for the project's lock, so nothing more was written",
+    "project.changed": "benchhand.toml's project id isn't the one the project was opened with, changed while an open waited for its lock or since a handle opened it, so nothing more was written",
     "project.folder_missing": "the project folder doesn't exist or isn't a folder",
     "project.location_ambiguous": "benchhand.toml is missing or names no project id, and more than one of this worktree's location refs names the folder, so which project to recover is unknown, and nothing is written",
     "project.location_invalid": "this worktree's location ref of the project names no location record, or the folder's path can't be recorded as one",

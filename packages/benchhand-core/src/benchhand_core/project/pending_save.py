@@ -7,15 +7,26 @@ bhn-gp6tx.9) [FI-6, FI-7, C-40].
 
 - **The record**, ``store/pending-save``: ``save.json`` in the commit that ``<W>/pending-save`` names, whose parent
   is the version commit C, so C stays reachable while the save runs. It is created only, moved by matching update
-  when step 8 records its ``disposition``, and deleted by matching delete at step 9.
+  when step 8 records its ``disposition``, and deleted by matching delete at step 9. Besides the save's refs it holds
+  the facts of its reply that no later read can rebuild (its findings, save checks, suggestion and whether
+  ``[git] branch`` is ``never``), so the result is the reply the save gave whichever process writes it.
 - **The result**, ``store/save-result``: the blob ``<P>/results/<wt>/<op_id>`` names, created only.
+- **Writes are bounded as reads are.** The writer refuses a record past :data:`RECORD_CAP`, and a record whose
+  result would be past :data:`RESULT_CAP`, with :class:`RecordTooLarge`, before any ref names it, so a save never
+  publishes a version its own settlement can't read.
 - **Settling** (:func:`settle_pending`) runs under the project lock in Open step 3 and in every mutator before it
-  writes, so the process that left the record is gone. The record is judged by the OID its tag ref holds, never by
-  the name existing: a tag ref that is absent or holds another tag object means nothing was published, and the
+  writes, so the process that left the record is gone. A record of another project folder than the caller's is
+  ``project.moved``, and nothing changes (design-v8.7 §1). The record is judged by the OID its tag ref holds, never
+  by the name existing: a tag ref that is absent or holds another tag object means nothing was published, and the
   record is deleted after benchhand's own locks are unlinked; a tag ref that holds the recorded tag object means
   the version exists, and step 9 runs with the recorded ``disposition``, or, when none is recorded yet, with the
   one an uninterrupted save gives (this benchhand saves tag only: ``detached`` or ``tag_only``). A stray benchhand
   token of the project in this worktree's ``HEAD.lock`` or ``index.lock`` that no record names is unlinked too.
+- **A ref in place is synced again before it counts as done.** The run that wrote the tag, the result or
+  ``<W>/head`` may have died, or failed, before that ref's B2, so settling runs B2 again
+  (:func:`~benchhand_core.project.refs.sync_ref`) on each one it finds in place before it goes on. A sync or write
+  that fails while settling is the refusal (``store.sync_failed`` or ``save.write_failed``), and the record and the
+  locks stay for the next open or mutator.
 - **Format dispatch [C-40].** A record whose format this benchhand doesn't read gives ``store.format_unknown``,
   and no file, ref or lock changes."""
 
@@ -44,38 +55,70 @@ from benchhand_core.project.formats import dispatch
 from benchhand_core.project.git_locks import HEAD_LOCK, INDEX_LOCK, release_lock, stray_tokens, token
 from benchhand_core.project.pause import pause
 from benchhand_core.project.plan_records import PlanSite, result_ref, utc_now
-from benchhand_core.project.refs import create_ref, delete_ref, update_ref
+from benchhand_core.project.refs import (
+    RefMovedError,
+    RefSyncError,
+    create_ref,
+    delete_ref,
+    sync_ref,
+    update_ref,
+)
 from benchhand_core.project.slots import RECORD_INVALID
 from benchhand_core.project.versions import read_manifest
-from benchhand_core.record.finding import info
+from benchhand_core.record.finding import error, info, warning
 
 __all__ = [
+    "BRANCH_SKIPPED",
+    "RECORD_CAP",
+    "RESULT_CAP",
     "SAVE_FILE",
     "SETTLED",
+    "SYNC_FAILED",
+    "WRITE_FAILED",
     "PendingSave",
+    "RecordTooLarge",
     "crossed",
     "decided",
     "delete_pending",
     "finish_save",
+    "parse_record",
     "read_pending",
     "read_save_result",
     "settle_pending",
+    "skipped",
     "update_pending",
     "write_pending",
 ]
 
 SAVE_FILE = "save.json"
 SETTLED = "save.settled"
+SYNC_FAILED = "store.sync_failed"
+WRITE_FAILED = "save.write_failed"
+BRANCH_SKIPPED = "git.branch_skipped"
+MOVED = "project.moved"
 TAGS = "refs/tags/"
 _PENDING = "benchhand.pending-save/1"
 _RESULT = "benchhand.save-result/1"
 _SCHEMA = "https://benchhand.dev/contracts/store/{}.schema.json"
-_RECORD_CAP = 16 * 1024 * 1024  # bytes of a record read; its worktree plan lists every generated file
-_RESULT_CAP = 64 * 1024  # bytes of a result read; a reply holds a few short fields
+RECORD_CAP = 16 * 1024 * 1024
+"""Bytes of a pending-save record read, and written: its worktree plan lists every generated file."""
+RESULT_CAP = 16 * 1024 * 1024
+"""Bytes of a save result read, and written: it holds the record's findings, checks and suggestion."""
 _SIGNATURE = ("benchhand", "benchhand@localhost")
+_PROJECT = "."
 
 PendingSave = tuple[pygit2.Oid, PendingSaveRecord]
 """The commit ``<W>/pending-save`` names, and its record."""
+
+
+class RecordTooLarge(ValueError):
+    """A record the save would write is past the cap its reader reads: nothing was written."""
+
+    def __init__(self, record: str, size: int, cap: int) -> None:
+        super().__init__(f"the {record} would be {size:,} bytes, past the {cap:,} its reader reads")
+        self.record = record
+        self.size = size
+        self.cap = cap
 
 
 def crossed(point: str) -> None:
@@ -91,7 +134,10 @@ def _invalid(record: str, detail: str) -> Finding:
     return Finding(code=RECORD_INVALID, severity=Severity.error, subject=record, message=message)
 
 
-def _parse(record: str, data: bytes, form: str, schema: str, model: Any) -> Any:
+def parse_record(record: str, data: bytes, form: str, schema: str, model: Any) -> Any:
+    """The record ``record``, ``data``, read by its format: ``form`` read as ``model`` once its schema ``schema``
+    (``store/<schema>``) passes, a format this benchhand doesn't read ``store.format_unknown``, and bytes that break
+    the schema ``write.record_invalid``."""
     try:
         document = json.loads(data)
     except RecursionError:
@@ -109,15 +155,28 @@ def _parse(record: str, data: bytes, form: str, schema: str, model: Any) -> Any:
 
 
 def _dump(model: Any) -> bytes:
-    return canonical_json(model.model_dump(mode="json", by_alias=True))
+    return canonical_json(model.model_dump(mode="json", by_alias=True, exclude_unset=True))
+
+
+def _written(model: Any, schema: str, what: str, cap: int) -> bytes:
+    """The bytes of the record ``model`` to write, once they pass the ``store/<schema>`` schema and the cap of its
+    reader; a record its reader would refuse raises :class:`RecordTooLarge` or ``ValueError``, before any write."""
+    data = _dump(model)
+    if len(data) > cap:
+        raise RecordTooLarge(what, len(data), cap)
+    problems = violations(_SCHEMA.format(schema), json.loads(data))
+    if problems:
+        raise ValueError(f"the {what} would break its shape: {problems[0].message}")
+    return data
 
 
 # The record
 
 
 def _record_commit(site: PlanSite, record: PendingSaveRecord) -> tuple[pygit2.Oid, list[pygit2.Oid]]:
+    data = _written(record, "pending-save", "pending-save record", RECORD_CAP)
     repo = site.store.repo
-    blob = repo.create_blob(_dump(record))
+    blob = repo.create_blob(data)
     builder = repo.TreeBuilder()
     builder.insert(SAVE_FILE, blob, pygit2.enums.FileMode.BLOB)
     tree = builder.write()
@@ -130,7 +189,11 @@ def _record_commit(site: PlanSite, record: PendingSaveRecord) -> tuple[pygit2.Oi
 
 def write_pending(site: PlanSite, record: PendingSaveRecord, written: list[pygit2.Oid]) -> pygit2.Oid:
     """Create ``<W>/pending-save``, create-only, naming a new commit of ``record``; B1 covers ``written``, the
-    save's own objects, too. A record that is there raises ``pygit2.AlreadyExistsError``."""
+    save's own objects, too. A record that is there raises ``pygit2.AlreadyExistsError``; a record, or the result
+    it settles to, past its reader's cap raises :class:`RecordTooLarge`, and nothing is written."""
+    _written(
+        _result(site, record, record.disposition or decided(record)), "save-result", "save result", RESULT_CAP
+    )
     commit, objects = _record_commit(site, record)
     create_ref(site.store, site.state.ref("pending-save"), commit, written=[*objects, *written])
     return commit
@@ -152,20 +215,20 @@ def read_pending(site: PlanSite) -> PendingSave | Finding | None:
     """The commit ``<W>/pending-save`` names and its record, or None when no save runs. A record whose format this
     benchhand doesn't read gives ``store.format_unknown``; one that breaks its schema ``write.record_invalid``."""
     name = site.state.ref("pending-save")
-    reference = site.store.repo.references.get(name)
+    repo = site.store.repo
+    reference = repo.references.get(name)
     if reference is None:
         return None
-    commit = site.store.repo.get(reference.target)
-    entry = None
-    if isinstance(commit, pygit2.Commit) and SAVE_FILE in commit.tree:
-        entry = site.store.repo.get(commit.tree[SAVE_FILE].id)
-    if (
-        not isinstance(commit, pygit2.Commit)
-        or not isinstance(entry, pygit2.Blob)
-        or entry.size > _RECORD_CAP
-    ):
-        return _invalid(name, f"its commit holds no {SAVE_FILE}")
-    parsed = _parse(name, entry.data, _PENDING, "pending-save", PendingSaveRecord)
+    commit = repo.get(reference.target)
+    entry = (
+        commit.tree[SAVE_FILE].id if isinstance(commit, pygit2.Commit) and SAVE_FILE in commit.tree else None
+    )
+    header = None if entry is None else repo.odb.read_header(entry)
+    if entry is None or header is None or header[0] != pygit2.enums.ObjectType.BLOB or header[1] > RECORD_CAP:
+        return _invalid(name, f"its commit holds no {SAVE_FILE} of at most {RECORD_CAP:,} bytes")
+    assert isinstance(commit, pygit2.Commit)  # entry is a path of its tree
+    data = repo[entry].peel(pygit2.Blob).data
+    parsed = parse_record(name, data, _PENDING, "pending-save", PendingSaveRecord)
     return parsed if isinstance(parsed, Finding) else (commit.id, parsed)
 
 
@@ -175,17 +238,33 @@ def read_pending(site: PlanSite) -> PendingSave | Finding | None:
 def read_save_result(site: PlanSite, op_id: str) -> SaveResultRecord | Finding | None:
     """The stored result of the save ``op_id``, or None when there is none."""
     name = result_ref(site, op_id)
-    reference = site.store.repo.references.get(name)
+    repo = site.store.repo
+    reference = repo.references.get(name)
     if reference is None:
         return None
-    blob = site.store.repo.get(reference.target)
-    if not isinstance(blob, pygit2.Blob) or blob.size > _RESULT_CAP:
-        return _invalid(name, "it names no result blob")
-    return _parse(name, blob.data, _RESULT, "save-result", SaveResultRecord)
+    kind, size = repo.odb.read_header(reference.target)
+    if kind != pygit2.enums.ObjectType.BLOB or size > RESULT_CAP:
+        return _invalid(name, f"it names no result blob of at most {RESULT_CAP:,} bytes")
+    data = repo[reference.target].peel(pygit2.Blob).data
+    return parse_record(name, data, _RESULT, "save-result", SaveResultRecord)
 
 
-def _write_result(site: PlanSite, record: PendingSaveRecord, disposition: SaveDisposition) -> None:
-    """Step 9 (a): create the result, create-only; one that is there already is the same reply."""
+def skipped(disposition: SaveDisposition, branch_never: bool) -> list[Finding]:
+    """The ``git.branch_skipped`` warning of a skip, or none: a tag-only skip under ``[git] branch = "never"`` is
+    what the user asked for."""
+    if disposition.outcome != Outcome.skipped or (disposition.reason == SkipReason.tag_only and branch_never):
+        return []
+    reason = "detached" if disposition.reason == SkipReason.detached else "tag_only"
+    message = (
+        "HEAD names no branch, so the version is its tag only, and HEAD, the index and the files are as they were"
+        if reason == "detached"
+        else "this benchhand saves the version as its tag only, and the branch, the index and the files are as "
+        "they were"
+    )
+    return [warning(BRANCH_SKIPPED, _PROJECT, message, subject=reason)]
+
+
+def _result(site: PlanSite, record: PendingSaveRecord, disposition: SaveDisposition) -> SaveResultRecord:
     reply = SaveReply(
         version=_version_of(site, record),
         tag=record.tag,
@@ -193,13 +272,22 @@ def _write_result(site: PlanSite, record: PendingSaveRecord, disposition: SaveDi
         version_commit=record.version_commit,
         base=record.old_tip,
         disposition=disposition,
+        findings=[*record.findings, *skipped(disposition, record.branch_never)],
+        checks=record.checks,
+        suggestion=record.suggestion,
     )
-    result = SaveResultRecord(format=_RESULT, op_id=record.op_id, kind="save", at=utc_now(), reply=reply)
-    blob = site.store.repo.create_blob(_dump(result))
-    try:
-        create_ref(site.store, result_ref(site, record.op_id), blob)
-    except pygit2.AlreadyExistsError:
-        pass
+    return SaveResultRecord(format=_RESULT, op_id=record.op_id, kind="save", at=utc_now(), reply=reply)
+
+
+def _write_result(site: PlanSite, record: PendingSaveRecord, disposition: SaveDisposition) -> None:
+    """Step 9 (a): create the result, create-only. One that is there already is the same reply, written by a run
+    that may have died before its B2, so B2 runs again."""
+    name = result_ref(site, record.op_id)
+    if site.store.repo.references.get(name) is not None:
+        sync_ref(site.store, name)
+        return
+    data = _written(_result(site, record, disposition), "save-result", "save result", RESULT_CAP)
+    create_ref(site.store, name, site.store.repo.create_blob(data))
 
 
 def _version_of(site: PlanSite, record: PendingSaveRecord) -> str:
@@ -221,7 +309,8 @@ def decided(record: PendingSaveRecord) -> SaveDisposition:
 
 def finish_save(site: PlanSite, commit: pygit2.Oid, record: PendingSaveRecord) -> SaveDisposition:
     """Step 9 with the recorded disposition: (a) the result, (b) ``<W>/head`` to C, (c) the record deleted, (d)
-    benchhand's own locks unlinked. Each part finds the state an earlier run left and goes on from there."""
+    benchhand's own locks unlinked. Each part finds the state an earlier run left and goes on from there, and a ref
+    it finds in place is synced again first."""
     disposition = record.disposition or decided(record)
     _write_result(site, record, disposition)
     crossed("step9.result")
@@ -242,24 +331,33 @@ def _head_to(site: PlanSite, version: pygit2.Oid) -> None:
         create_ref(site.store, name, version)
     elif reference.target != version:
         update_ref(site.store, name, pygit2.Oid(hex=str(reference.target)), version)
+    else:
+        sync_ref(site.store, name)
 
 
 def settle_pending(site: PlanSite) -> list[Finding] | Finding:
     """Settle the pending save this worktree's ``<W>/pending-save`` names, then unlink each stray benchhand token of
     the project in this worktree's git locks. The caller holds the project lock. A record whose format this
-    benchhand doesn't read, or that breaks its schema, is the refusal, and nothing changes."""
+    benchhand doesn't read, or that breaks its schema, or that another project folder wrote, is the refusal, and
+    nothing changes; a write or sync that fails while settling is the refusal too, and the record and the locks
+    stay."""
     pending = read_pending(site)
     if isinstance(pending, Finding):
         return pending
-    findings: list[Finding] = []
-    if pending is not None:
-        findings.append(_settle(site, *pending))
-    for name, held in stray_tokens(site.store.git_dir, site.project_id):
-        release_lock(site.store.git_dir, name, held)
-    return findings
+    try:
+        settled = None if pending is None else _settle(site, *pending)
+        if isinstance(settled, Finding) and settled.severity == Severity.error:
+            return settled
+        for name, held in stray_tokens(site.store.git_dir, site.project_id):
+            release_lock(site.store.git_dir, name, held)
+    except (OSError, pygit2.GitError, RefMovedError, ValueError) as failed:
+        return _unsettled(None if pending is None else pending[1], failed)
+    return [] if settled is None else [settled]
 
 
 def _settle(site: PlanSite, commit: pygit2.Oid, record: PendingSaveRecord) -> Finding:
+    if record.project_path != site.project_path:
+        return _elsewhere(record, site)
     tag = site.store.repo.references.get(f"{TAGS}{record.tag}")
     if tag is None or tag.target != pygit2.Oid(hex=record.tag_object):
         held = token(site.project_id, record.op_id)
@@ -267,10 +365,36 @@ def _settle(site: PlanSite, commit: pygit2.Oid, record: PendingSaveRecord) -> Fi
         release_lock(site.store.git_dir, HEAD_LOCK, held)
         delete_pending(site, commit)
         message = f"a save of {record.tag} was interrupted before its tag was created, so no version was made"
-        return info(SETTLED, ".", message, subject=record.tag)
+        return info(SETTLED, _PROJECT, message, subject=record.tag)
+    sync_ref(site.store, f"{TAGS}{record.tag}", published=True)
     if record.disposition is None:
         record = record.model_copy(update={"disposition": decided(record)})
         commit = update_pending(site, commit, record)
     finish_save(site, commit, record)
     message = f"a save of {record.tag} was interrupted after its tag was created; the version is saved"
-    return info(SETTLED, ".", message, subject=record.tag)
+    return info(SETTLED, _PROJECT, message, subject=record.tag)
+
+
+def _elsewhere(record: PendingSaveRecord, site: PlanSite) -> Finding:
+    message = (
+        f"this worktree's named save of {record.tag} ran in the project folder {record.project_path}, not in "
+        f"{site.project_path}, so it is settled only there and nothing was changed; open {record.project_path}"
+    )
+    return error(MOVED, _PROJECT, message, subject=record.tag)
+
+
+def _unsettled(record: PendingSaveRecord | None, failed: Exception) -> Finding:
+    """The refusal of a settlement that failed partway: the record and the locks stay for the next try."""
+    what = "a stray lock" if record is None else f"the interrupted save of {record.tag}"
+    if isinstance(failed, RefSyncError):
+        message = (
+            f"{failed.ref} couldn't be synced to disk while settling {what}, so nothing else was written; git commit "
+            "and git switch stay blocked in this worktree until the next open or benchhand write settles it"
+        )
+        return error(SYNC_FAILED, _PROJECT, message, subject=failed.ref)
+    reason = failed.strerror if isinstance(failed, OSError) and failed.strerror else str(failed)
+    message = (
+        f"{what} couldn't be settled ({reason}), so nothing else was written; git commit and git switch stay "
+        "blocked in this worktree until the next open or benchhand write settles it"
+    )
+    return error(WRITE_FAILED, _PROJECT, message)
