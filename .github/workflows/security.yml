@@ -4,16 +4,26 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Each action and the shared workflow are pinned to a full SHA with the version as a comment, which zizmor and
-# Renovate read; those lines exceed 80 columns.
+# The shared workflow is pinned to a full SHA with its version as a comment, which zizmor and Renovate read; that
+# line exceeds 80 columns.
 # yamllint disable rule:line-length
 name: security
-# The dependency audit (the shared supply-chain.yml): osv-scanner over every lockfile, plus pip-audit, govulncheck,
-# zizmor and, on a pull request, dependency-review for the ecosystems a change touches. osv.dev can report a new
-# advisory without a change in this repository, so the audit is not part of ci.yml's gate: it runs on every pull
-# request (the shared planner picks the auditors from the changed files, so no path filter), nightly with every
-# auditor, and on demand. contracts/osv-scanner.toml keeps its waivers for its directory. The secret scan is in
-# secrets.yml.
+# The static checks, in one job (the shared static-checks.yml, which runs the supply-chain, security and secrets-scan
+# workflows as three parts of one job, so the run costs one runner slot against the org's 20-job cap). osv.dev can
+# report a new advisory without a change in this repository, so none of it is part of ci.yml's gate. It runs on every
+# pull request (the shared planner picks the auditors from the changed files, so no path filter), nightly with every
+# auditor, and on demand.
+# - supply-chain: osv-scanner over every lockfile, plus pip-audit, govulncheck, zizmor and, on a pull request,
+#   dependency-review for the ecosystems a change touches. contracts/osv-scanner.toml keeps its waivers for its
+#   directory.
+# - secrets-scan: gitleaks over the whole history, nightly and on demand. The local pre-commit hook scans the staged
+#   changes of every commit (`task secrets`), so a secret is stopped before it is committed; the nightly scan is the
+#   backstop for a commit made without the hooks. On a pull request and a merge group, ci.yml's `lint` job scans only
+#   the new commits (`task secrets-range`, which also scans merge resolutions), so the part is off on a pull request.
+#   .gitleaks.toml and .gitleaksignore list the false positives.
+# - security (actionlint, the pin check, Scorecard, trivy, checkov): off, as before the fold. ci.yml's hooks already
+#   lint the workflows and their pins (`task lint-workflows`), and the repository has no Dockerfile, Kubernetes
+#   manifest or Terraform for the rest.
 on:
   pull_request:
   schedule:
@@ -28,23 +38,27 @@ permissions:
   contents: read
 
 jobs:
-  supply-chain:
-    uses: sjors-agentic/ci-workflows/.github/workflows/supply-chain.yml@0f5f5fbb3b1534fb94e4a5f83448cceb44d39c44 # v3.4.0
+  static-checks:
+    uses: sjors-agentic/ci-workflows/.github/workflows/static-checks.yml@e8f08c94d8e81f04adef68b00203fc6ef20312a6 # v3.5.0
     permissions:
       contents: read
+      actions: read # the security part's Scorecard; the caller must grant what the called workflow declares
     with:
+      security: false
+      secrets-scan: ${{ github.event_name != 'pull_request' }}
       # No workflow here uploads SARIF to code scanning, so no artifact is kept for it.
-      sarif: false
+      supply-chain-sarif: false
+      secrets-scan-sarif: false
       # Any unwaived advisory fails, as `task audit` did: osv-scanner and dependency-review count every severity,
       # unscored included.
-      severity: low
+      supply-chain-severity: low
       # zizmor reports here but does not fail the audit: ci.yml's hooks already fail on its medium findings
       # (`task lint-workflows`), and its low findings are style.
-      report-only: zizmor
+      supply-chain-report-only: zizmor
       # Not audited, as before the shared audit: the research spikes under research/, which ship nothing; the docs
       # site's build tools under site/; and the provider and kernel lock projects, whose path dependencies on the
       # workspace packages pip-audit cannot resolve. The root uv.lock covers those packages' own dependencies.
-      exclude-paths: |
+      supply-chain-exclude-paths: |
         research/*
         site/*
         providers/kernel/locks/*

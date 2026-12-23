@@ -275,6 +275,19 @@ jobs:
           else
             task test-shard-no-cov -- "$GROUP" "$SPLITS"
           fi
+      # The JUnit file the nightly flake-report.yml reads. A pull request's run is not read, so it keeps none. The
+      # step runs after a failed test step too (a failing test is the evidence), and finds no file when the shard
+      # stopped before pytest started. `test-retry` runs this step again for such a shard, hence `overwrite`.
+      - name: JUnit results of this shard
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-shard-${{ matrix.group }}
+          path: junit-shard-${{ matrix.group }}.xml
+          if-no-files-found: ignore
+          overwrite: true
+          # flake-report.yml reads the last 7 days of runs.
+          retention-days: 10
       - name: Coverage data of this shard
         if: needs.changes.outputs.heavy == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -605,8 +618,8 @@ jobs:
       - name: Every hook on every file
         if: matrix.part == 'hooks'
         run: task hooks
-      # The full history scan runs nightly, in secrets.yml. This range scan stays here rather than in the shared
-      # secrets-scan.yml: `task secrets-range` also scans what a merge's resolution added.
+      # The full history scan runs nightly, in security.yml. This range scan stays here rather than in the shared
+      # secrets-scan part: `task secrets-range` also scans what a merge's resolution added.
       - name: Secrets in the commits of this pull request or merge group
         if: matrix.part == 'hooks' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         env:

@@ -504,7 +504,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard takes two arguments: task test-shard -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed=0 --cov --cov-report= --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations
+        uv run pytest -n auto --randomly-seed=0 --cov --cov-report= --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations --junitxml="junit-shard-$1.xml"
 
   # One shard of the tests as `test-shard` deals them, without coverage: the merge queue's `test-shard` matrix job.
   test-shard-no-cov:
@@ -513,7 +513,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard-no-cov takes two arguments: task test-shard-no-cov -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed=0 --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations
+        uv run pytest -n auto --randomly-seed=0 --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations --junitxml="junit-shard-$1.xml"
 
   # One shard of a pull request's tests: the default tests without the `heavy` ones (tests/heavy-tests.txt), without
   # coverage. The merge queue, the nightly run and a release candidate run `test-shard-no-cov` or `test-shard` instead.
@@ -523,7 +523,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard-pr takes two arguments: task test-shard-pr -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations
+        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations --junitxml="junit-shard-$1.xml"
 
   # Fail unless the SPLITS shards of `test-shard` together collect exactly the tests `test` collects: every test
   # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
