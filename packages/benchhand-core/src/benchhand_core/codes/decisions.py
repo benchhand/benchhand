@@ -25,7 +25,6 @@ CODES: Mapping[str, str] = {
     "decision.migrated_gate": "a save adds, changes or removes a migrated_gate trace, which only the migration writes",
     "decision.no_project": "a decision tool was called with no open project, so there is no decisions/ folder",
     "decision.not_approving": "a decision, an anchor, a selection or a verification row cites a decision that doesn't approve",
-    "decision.not_design": "record.write_decision was given a decision that isn't a design decision; gate decisions are written by flow.transition",
     "decision.numbers_exhausted": "decisions/ holds DR-999, so no number is left for a new decision",
     "decision.policy_scope": "a change of design/policy.yaml has no decision that names it",
     "decision.recheck_exclusive": "a recheck decision carries accepts, confirms or migrated_gate, and it is audit only",

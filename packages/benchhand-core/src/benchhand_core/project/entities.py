@@ -383,8 +383,12 @@ def _derive_decision(collector: Collector, path: str, document: dict[str, Any], 
     if not isinstance(decision_id, str):
         collector.refuse(path, ("id",), f"{path} names no decision id, so its decision can't be keyed")
         return
-    status, _ = read_status(document, body)  # an approval that doesn't bind the file reads as proposed (O18)
-    built = envelope("decision", decision_id, document | {"status": status}, body=body)
+    status, unbound = read_status(
+        document, body
+    )  # an approval that doesn't bind the file reads as proposed (O18)
+    built = envelope(
+        "decision", decision_id, document if unbound is None else document | {"status": status}, body=body
+    )
     collector.add(Entity("decision", decision_id, built), path, ("id",))
 
 

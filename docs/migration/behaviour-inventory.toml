@@ -280,6 +280,18 @@ bead = "M2.12"
 reason = "record.write_decision through the chain: numbering, retitle with link rewrite, supersede; rebuilt over the TOML layout (INV-1)"
 
 [[module]]
+path = "packages/benchhand-core/tests/project/test_decision_approve.py"
+disposition = "keep"
+bead = "M2.12"
+reason = "record.approve_decision and the status a decision reads as: the user's approval bound to the decision's digest and status (O18, C-13)"
+
+[[module]]
+path = "packages/benchhand-core/tests/project/test_decision_kills.py"
+disposition = "keep"
+bead = "M2.12"
+reason = "decision writes stopped at their pause points in a real process: id_taken, the result written from plan.json on the next open, and a retitle finished by resume and abort (C-17)"
+
+[[module]]
 path = "packages/benchhand-core/tests/api/test_result_retrieve.py"
 disposition = "port"
 bead = "M5.7a"

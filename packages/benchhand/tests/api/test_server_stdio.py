@@ -12,6 +12,7 @@ copy of ``tests/fixtures/lamp-fdm``, the v8 layout. The installed-wheel run of t
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -235,6 +236,7 @@ def test_an_unbound_server_opens_lamp_fdm_and_names_the_next_action(unbound: Cli
     assert part["payload"] == {
         "path": "parts/LMP-0001/part.toml",
         "text": (lamp / "parts/LMP-0001/part.toml").read_text(encoding="utf-8"),
+        "sha256": hashlib.sha256((lamp / "parts/LMP-0001/part.toml").read_bytes()).hexdigest(),
     }
 
     doctor = unbound.call("env.doctor", {})
@@ -268,15 +270,13 @@ def test_a_server_started_in_lamp_fdm_is_bound_to_it_and_keeps_it(tmp_path: Path
 def test_a_tool_of_the_old_layout_is_an_unknown_tool_and_leaves_a_v8_project_as_it_was(
     tmp_path: Path, lamp: Path
 ) -> None:
-    """A direct call to ``record.write_decision``, which would write ``design/decisions/`` and so turn the folder
-    into the old layout, is refused as an unknown tool: the tree is unchanged and the project opens again."""
+    """A direct call to ``version.seal``, which would write the old layout's state into the folder, is refused as an
+    unknown tool: the tree is unchanged and the project opens again."""
     client = Client(build_edge(None, host(lamp, tmp_path), server=True))
     opened = client.call("project.open", {"init": True})
     before = tree(lamp)
 
-    written = client.call(
-        "record.write_decision", {"title": "Use press-fit pivot pins", "status": "accepted"}
-    )
+    written = client.call("version.seal", {})
     not_built = client.call("selection.assess", {})
     assert client.end_input() == 0
 
