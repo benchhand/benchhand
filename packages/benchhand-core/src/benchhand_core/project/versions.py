@@ -20,10 +20,11 @@
   manifest is read there, so a project folder renamed inside its repository keeps its version line: the next save
   follows the version saved in the old folder (design-v8.7 §1: renaming the folder keeps its history). A message
   that records no folder, as a 0.1.0 writer wrote it, is read in the project's folder now. A tag whose message names
-  this project and whose version holds no manifest in the folder read was saved from a folder no record names
-  (:class:`ElsewhereTag`), and a save refuses rather than start a new version line beside it. So does one whose
-  version holds another project's manifest there, or one that isn't what a save writes: such a tag is never this
-  project's version, and it never lets a save start a new line either.
+  this project, records no folder, and whose version holds no manifest in the project's folder was saved from a
+  folder no record names (:class:`ElsewhereTag`), and a save refuses rather than start a new version line beside
+  it. So does one whose version holds no manifest in the folder its message records, or another project's manifest
+  there, or one that isn't what a save writes: such a tag is damaged, never this project's version, never evidence
+  that its ``op_id``'s save published a version, and it never lets a save start a new line either.
 - **The op_id and the fixed prefix** (:func:`saved_versions`). The annotated tag object's message is the
   ``store/tag-message`` JSON, whose ``op_id`` answers a retried save (§5 Named save, step 1). Every tag of the
   repository is read for it, whatever the prefix is now: a tag whose message names this project and whose commit
@@ -156,9 +157,12 @@ def project_versions(
 @dataclass(frozen=True)
 class ElsewhereTag:
     """A tag whose message names this project and whose version holds no manifest of this project in the folder
-    read, the one its message records or, when it records none, the project's folder now (``folder``): a version
-    saved from a folder no record names, whose line a save can't follow. ``damaged`` when the folder holds a
-    manifest, and ``other`` the project it names when that is another one."""
+    read, the one its message records or, when it records none, the project's folder now (``folder``). One whose
+    message records no folder, as a 0.1.0 writer wrote it, and whose version holds no manifest there (``missing``)
+    is a version saved from a folder no record names, whose line a save can't follow. Any other is ``damaged``:
+    the folder its message records holds no manifest (``missing`` too) or one that isn't this project's version, and
+    ``other`` is the project that manifest names when that is another one. A damaged tag is no evidence that a save
+    of its ``op_id`` published anything: a save never writes one."""
 
     name: str
     target: pygit2.Oid
@@ -166,6 +170,7 @@ class ElsewhereTag:
     folder: str = "."
     other: str | None = None
     damaged: bool = False
+    missing: bool = False
 
 
 @dataclass(frozen=True)
@@ -220,7 +225,9 @@ def _saved_tag(
     folder = _folder(message, project_path)
     document = None if commit is None else _manifest_document(repo, commit, folder)
     if document is _MISSING:
-        return ElsewhereTag(name, target, message.op_id, folder)
+        # a folder the message records holds the manifest of every version a save wrote there
+        recorded = message.project_path is not None
+        return ElsewhereTag(name, target, message.op_id, folder, damaged=recorded, missing=True)
     manifest = _valid_manifest(document)
     if manifest is not None and manifest.project_id != message.project_id:
         return ElsewhereTag(name, target, message.op_id, folder, manifest.project_id, damaged=True)

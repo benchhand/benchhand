@@ -18,6 +18,8 @@ from typing import Any
 
 import pygit2
 import pytest
+from benchhand_contracts.models.store.tag_message_schema import VersionTagMessage
+from benchhand_core.project import named_save
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.named_save import Saved, SaveRequest, save_version
 from benchhand_core.project.open import Opened, open_project
@@ -166,22 +168,22 @@ def test_a_tag_whose_recorded_folder_holds_no_manifest_starts_no_new_line(
 _SIGNATURE = pygit2.Signature("benchhand", "benchhand@localhost")
 
 
-def _recreated(bracket: World) -> tuple[Opened, Opened, Saved]:
+def _recreated(bracket: World, folder: str = "hw/a") -> tuple[Opened, Opened, Saved]:
     """A's folder moved from ``hw/a`` to ``hw/b`` on the branch ``renamed`` in a linked worktree, and a distinct
-    project B made at ``hw/a`` there with ``[git] tag_prefix = "q"`` and saved: A opened at ``hw/b`` with its
-    ``spec.md`` edited, B as opened, and B's version."""
+    project B made at ``folder`` there (A's old folder by default) with ``[git] tag_prefix = "q"`` and saved: A
+    opened at ``hw/b`` with its ``spec.md`` edited, B as opened, and B's version."""
     linked = bracket.root.parent / "linked"
     bracket.git("worktree", "add", "-q", "-b", "renamed", str(linked))
     git(linked, "mv", "hw/a", "hw/b")
     for path, text in BRACKET.items():
-        (linked / "hw" / "a" / path).parent.mkdir(parents=True, exist_ok=True)
-        (linked / "hw" / "a" / path).write_text(text)
-    assert isinstance(open_project(linked / "hw" / "a", init=True, adopt_repository=True), Opened)
-    config = linked / "hw" / "a" / "benchhand.toml"
+        (linked / folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (linked / folder / path).write_text(text)
+    assert isinstance(open_project(linked / folder, init=True, adopt_repository=True), Opened)
+    config = linked / folder / "benchhand.toml"
     config.write_text(config.read_text() + '\n[git]\ntag_prefix = "q"\n')
     git(linked, "add", "-A")
-    git(linked, "commit", "-qm", "rename A and make B in its old folder")
-    other = open_project(linked / "hw" / "a", adopt_repository=True)
+    git(linked, "commit", "-qm", "rename A and make B beside it")
+    other = open_project(linked / folder, adopt_repository=True)
     assert isinstance(other, Opened), other
     version = _save(other, bracket)
     moved = open_project(linked / "hw" / "b", adopt_repository=True)
@@ -194,6 +196,14 @@ def _recreated(bracket: World) -> tuple[Opened, Opened, Saved]:
 def _raw_message(bracket: World, tag: str) -> str:
     repo = pygit2.Repository(str(bracket.root))
     return repo.references[f"refs/tags/{tag}"].peel(pygit2.Tag).message
+
+
+def _retagged(bracket: World, tag: str, commit: pygit2.Oid, message: str | None = None) -> None:
+    """``tag`` made again on ``commit``, a new tag object with its message as it was, or ``message``."""
+    repo = pygit2.Repository(str(bracket.root))
+    text = _raw_message(bracket, tag) if message is None else message
+    repo.references.delete(f"refs/tags/{tag}")
+    repo.create_tag(tag, commit, pygit2.enums.ObjectType.COMMIT, _SIGNATURE, text)
 
 
 def test_a_tag_whose_message_names_another_project_is_no_version_of_this_one(bracket: World) -> None:
@@ -301,3 +311,92 @@ def test_two_captured_folders_that_differ_only_in_case_make_no_version(bracket: 
         False,
     )
     assert tags(bracket.root) == []
+
+
+_B_FOLDERS = pytest.mark.parametrize("folder", ["hw/a", "hw/c"], ids=["b-in-a-s-old-folder", "b-beside-it"])
+
+
+@_B_FOLDERS
+def test_a_retry_of_a_tag_moved_onto_another_projects_version_credits_no_version(
+    bracket: World, folder: str
+) -> None:
+    """A's tag, its message intact, moved onto B's version: in the folder A's message records, B's version holds
+    B's manifest, or none at all. The retry of A's save is ``save.saved_elsewhere`` with ``published: false``: the
+    tag is no evidence of A's version, and the stored reply, of another tag object, isn't given."""
+    op_id = new_ulid()
+    _save(bracket.open(), bracket, op_id)
+    moved, _, version = _recreated(bracket, folder)
+    _retagged(bracket, "v0.1.0", version.version_commit)
+    refused = stopped(save_version(moved, SaveRequest("a save", op_id, library=bracket.library)))
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.saved_elsewhere",
+        "v0.1.0",
+        False,
+    )
+    assert tags(bracket.root) == ["q0.1.0", "v0.1.0"]
+
+
+@_B_FOLDERS
+def test_a_refusal_before_step_1_never_reads_a_moved_tag_as_published(bracket: World, folder: str) -> None:
+    """The same moved tag, and a retry of A's save that a sparse checkout stops at step 0: the refusal says
+    ``published: false``, since the tag is no evidence of A's version."""
+    op_id = new_ulid()
+    _save(bracket.open(), bracket, op_id)
+    moved, _, version = _recreated(bracket, folder)
+    _retagged(bracket, "v0.1.0", version.version_commit)
+    git(moved.folder.parent.parent, "sparse-checkout", "set", "--no-cone", "/*", "!/hw/b/parts/")
+    refused = stopped(save_version(moved, SaveRequest("a save", op_id, library=bracket.library)))
+    assert (refused.finding.code, refused.published) == ("git.sparse_checkout", False)
+    assert tags(bracket.root) == ["q0.1.0", "v0.1.0"]
+
+
+class _LegacyMessage(VersionTagMessage):
+    """The tag message a 0.1.0 writer wrote: no ``project_path``."""
+
+    def model_dump(self, **options: Any) -> dict[str, Any]:
+        document = super().model_dump(**options)
+        document.pop("project_path", None)
+        return document
+
+
+def test_a_retry_of_a_tag_that_records_no_folder_gets_its_reply_only_from_its_own_tag_object(
+    bracket: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A save that writes a 0.1.0 message, which records no folder: after the rename the retry finds the tag's
+    version saved elsewhere and gives its stored reply. Once the tag is made again on another commit, with the same
+    message, that reply names a tag object the ref no longer does: the retry is ``save.saved_elsewhere`` with
+    ``published: false``."""
+
+    with monkeypatch.context() as patched:
+        patched.setattr(named_save, "VersionTagMessage", _LegacyMessage)
+        op_id = new_ulid()
+        first = _save(bracket.open(), bracket, op_id)
+    assert "project_path" not in _tag_message(bracket, "v0.1.0")
+    moved = _renamed(bracket)
+    again = _save(moved, bracket, op_id)
+    assert (again.retried, again.tag_object) == (True, first.tag_object)
+    repo = pygit2.Repository(str(bracket.root))
+    tree = repo[first.version_commit].peel(pygit2.Commit).tree_id
+    other = repo.create_commit(None, _SIGNATURE, _SIGNATURE, "another commit\n", tree, [first.version_commit])
+    _retagged(bracket, "v0.1.0", other)
+    assert repo.references["refs/tags/v0.1.0"].target != first.tag_object
+    refused = stopped(save_version(moved, SaveRequest("a save", op_id, library=bracket.library)))
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (
+        "save.saved_elsewhere",
+        "v0.1.0",
+        False,
+    )
+    assert tags(bracket.root) == ["v0.1.0"]
+
+
+def test_another_name_of_a_version_outside_the_version_names_is_passed_over(bracket: World) -> None:
+    """``git tag stable v0.1.0`` names no version: the next save follows 0.1.0 all the same."""
+    first = _save(bracket.open(), bracket)
+    bracket.git("tag", "stable", "v0.1.0")
+    (bracket.folder / "spec.md").write_text("A bracket, changed.\n")
+    second = _save(bracket.open(), bracket)
+    assert (second.tag, tags(bracket.root)) == ("v0.1.1", ["stable", "v0.1.0", "v0.1.1"])
+    assert _manifest(bracket, second, "hw/a")["previous"] == {
+        "version": "0.1.0",
+        "version_commit": str(first.version_commit),
+    }

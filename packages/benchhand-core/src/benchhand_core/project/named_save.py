@@ -12,8 +12,8 @@ worktree move`` and a new worktree at the old path leave it, or another path is 
 state the save writes is always the worktree's it runs in. The machine library is read then too, before the project
 lock, since its read can take the library's own lock (design-v8.7 §7). Under the project lock, after the admission
 every mutator runs first (:mod:`~benchhand_core.project.admission`); a refusal there, or at step 0, says
-``published: true`` when a tag of the call's ``op_id`` is in place, as a retry of a save whose settlement keeps
-failing finds it:
+``published: true`` when a tag of the call's ``op_id`` is in place and isn't damaged (step 1), as a retry of a save
+whose settlement keeps failing finds it:
 
 0. **The site again.** The open's checks of the folder run again, since a handle outlives them: no tracked path of
    the folder hidden by sparse checkout (``git.sparse_checkout``), and this worktree's location ref still naming the
@@ -24,11 +24,13 @@ failing finds it:
    that ``op_id`` that another worktree still settles is ``save.pending_elsewhere`` with ``published: true``, and
    its state is left to that worktree; a result another worktree's settlement wrote is the reply. Each tag's version
    is read in the folder its message records, so a version saved before the project folder was renamed is this
-   project's, and the save follows it. A tag of this project whose version holds no manifest in the folder read
-   (its recorded one, or this folder for a message that records none) was saved from a folder no record names:
-   ``save.saved_elsewhere``, unless it carries the ``op_id`` and its result is stored. One whose version holds
-   another project's manifest there, or one that isn't what a save writes, is ``save.saved_elsewhere`` too, with
-   no stored reply, so it never starts a new line.
+   project's, and the save follows it. A tag of this project whose message records no folder, as a 0.1.0 writer
+   wrote it, and whose version holds no manifest in this folder was saved from a folder no record names:
+   ``save.saved_elsewhere``, unless it carries the ``op_id`` and its stored result names the tag object its ref
+   names now. One whose version holds no manifest in the folder its message records, or another project's manifest
+   there, or one that isn't what a save writes, is damaged: ``save.saved_elsewhere`` too, with no stored reply and
+   ``published: false``, so it never starts a new line and never reads as this ``op_id``'s version, at step 1 or in
+   a refusal before it.
 2. **Lock HEAD, then pin.** Benchhand's token goes into ``<gitdir>/HEAD.lock`` by ``link()``; one that is there
    already is ``save.git_busy`` with nothing written. While the lock exists, git refuses every command in this
    worktree that moves ``HEAD``. The pin reads what ``HEAD`` names: a branch B, an unborn B or a detached ``HEAD``,
@@ -424,7 +426,7 @@ class _Save:
             if found is not None and found.target == pygit2.Oid(hex=pending[1].tag_object):
                 return True
         saved = saved_versions(self.repo, self.site.project_id, self.site.project_path)
-        return saved.with_op_id(op_id) is not None or any(tag.op_id == op_id for tag in saved.elsewhere)
+        return saved.with_op_id(op_id) is not None or any(self._credited(tag)[0] for tag in saved.elsewhere)
 
     def _retried(self, tag: VersionTag) -> Saved | SaveStopped:
         """Step 1: the tag of this ``op_id``, whichever worktree saved it, synced again before it counts (B2). A
@@ -462,17 +464,31 @@ class _Save:
 
     def _elsewhere(self, tags: tuple[ElsewhereTag, ...]) -> Saved | SaveStopped:
         """A version of this project saved from a folder no record names: a retry of it gets its stored reply, and
-        anything else ``save.saved_elsewhere``, since its line can't be followed."""
+        anything else ``save.saved_elsewhere``, since its line can't be followed. A damaged tag never counts as this
+        ``op_id``'s version (:meth:`_credited`)."""
         mine = next((tag for tag in tags if tag.op_id == self.request.op_id), None)
-        stored = None if mine is None or mine.damaged else self._stored()
-        if isinstance(stored, SaveResultRecord):
+        credited, stored = self._credited(mine)
+        if stored is not None:
             return _replied(stored.reply, self.settled)
         found = mine or tags[0]
         return SaveStopped(
             _saved_elsewhere(found, self.site.project_id, self.site.project_path),
             self.settled,
-            published=bool(mine),
+            published=credited,
         )
+
+    def _credited(self, tag: ElsewhereTag | None) -> tuple[bool, SaveResultRecord | None]:
+        """Whether ``tag``, saved from a folder no record names, shows that this ``op_id``'s save published it, and
+        the stored reply to give. A damaged tag never does, since a save never writes one. Nor does one whose stored
+        reply names another tag object than its ref does now: the tag was made again since, and the reply is stale."""
+        if tag is None or tag.op_id != self.request.op_id or tag.damaged:
+            return False, None
+        stored = self._stored()
+        if not isinstance(stored, SaveResultRecord):
+            return True, None
+        if stored.reply.tag_object != str(tag.target):
+            return False, None
+        return True, stored
 
     # Steps 2 to 9, under HEAD.lock
 
@@ -997,11 +1013,13 @@ def _saved_elsewhere(tag: ElsewhereTag, project_id: str, project_path: str) -> F
             f"its version holds the manifest of another project, {tag.other}, in {tag.folder}, the folder its tag "
             "records, so it is no version of this project"
         )
+    elif tag.damaged and tag.missing:
+        held = f"its version holds no manifest in {tag.folder}, the folder its tag records, so a save never wrote it"
     elif tag.damaged:
         held = f"its version's manifest in {tag.folder}, the folder its tag records, isn't what a save writes"
     else:
         held = (
-            f"its version holds no manifest in {project_path} or in a folder its tag records, so it was saved from a "
+            f"its tag records no folder and its version holds no manifest in {project_path}, so it was saved from a "
             "folder no record names"
         )
     message = (
