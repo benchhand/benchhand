@@ -181,6 +181,21 @@ def _member(expr: Expr) -> tuple[Expr, str | None] | None:
     return None
 
 
+def _of_call(function: str, parts: list[Dimension | None]) -> Dimension | None:
+    """The dimension of a call to ``function`` on arguments of dimension ``parts``, once comparisons, logic and
+    an index into the parameters are dealt with."""
+    if function == "_?_:_" and len(parts) == 3:
+        return _combined(parts[1:])
+    if function in ("_*_", "_/_") and len(parts) == 2:
+        return _product(parts[0], parts[1], 1 if function == "_*_" else -1)
+    if function in _SAME:
+        return _combined(parts)
+    if function in _INDEX or function == _OPTIONAL_SELECT:
+        return parts[0]
+    names = frozenset().union(*(part.names for part in parts if part is not None))
+    return Dimension(None, names) if any(part is not None for part in parts) else None
+
+
 def _combined(dimensions: list[Dimension | None]) -> Dimension | None:
     """The one dimension ``dimensions`` share, with all their names; raises ``_Mismatch`` at the first that differs."""
     found: Dimension | None = None
@@ -322,18 +337,9 @@ class _Walk:
             return None
         if function in _LOGICAL or not parts:
             return None
-        if function == "_?_:_" and len(parts) == 3:
-            return _combined(parts[1:])
-        if function in ("_*_", "_/_") and len(parts) == 2:
-            return _product(parts[0], parts[1], 1 if function == "_*_" else -1)
-        if function in _SAME:
-            return _combined(parts)
         if function in _INDEX and self._is_parameters(_call_parts(expr)[0], scope):
             return Dimension(None, frozenset())
-        if function in _INDEX or function == _OPTIONAL_SELECT:
-            return parts[0]
-        names = frozenset().union(*(part.names for part in parts if part is not None))
-        return Dimension(None, names) if any(part is not None for part in parts) else None
+        return _of_call(function, parts)
 
     def _plain(self, parts: Iterable[Expr], scope: _Scope) -> None:
         """Walk ``parts``, the items of a literal, each of which must carry no dimension; raises ``_Unresolved``

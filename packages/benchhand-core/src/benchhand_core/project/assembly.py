@@ -103,24 +103,8 @@ def load_assembly(root: Path) -> Loaded[AssemblyFile]:
         return Loaded(ASSEMBLY_FILE, None, None, (names,))
     sources: list[_Source] = []
     findings: list[Finding] = []
-    left = TOML_CAP_BYTES
-    for relative in [ASSEMBLY_FILE, *names]:
-        data = read_bytes(root, relative, cap=min(TOML_CAP_BYTES, left))
-        if isinstance(data, Refused):
-            if _past_the_budget(data, left):
-                return _unrepresentable(sources, (_too_large_folder(),))
-            if not (relative == ASSEMBLY_FILE and data.finding.code == "record.missing" and names):
-                findings.append(data.finding)
-            continue
-        left -= len(data)
-        text = decode(relative, data)
-        if isinstance(text, Finding):
-            findings.append(text)
-            continue
-        loaded = judge(relative, text, ASSEMBLY)
-        findings.extend(loaded.findings)
-        if loaded.document is not None:
-            sources.append(_Source(relative, text, loaded.document))
+    if _read_files(root, names, sources, findings):
+        return _unrepresentable(sources, (_too_large_folder(),))
     merged, repeats = _merge(sources)
     findings.extend(repeats)
     findings.extend(_cycles(sources, merged))
@@ -130,6 +114,34 @@ def load_assembly(root: Path) -> Loaded[AssemblyFile]:
     if findings:
         return Loaded(ASSEMBLY_FILE, merged, None, tuple(findings), documents=documents)
     return Loaded(ASSEMBLY_FILE, merged, AssemblyFile.model_validate(merged), (), documents=documents)
+
+
+def _read_files(root: Path, names: list[str], sources: list[_Source], findings: list[Finding]) -> bool:
+    """Read and judge ``assembly.toml`` and each of ``names``, appending the documents read to ``sources`` and the
+    findings to ``findings``. True when the folder's byte budget ran out, with nothing more read."""
+    left = TOML_CAP_BYTES
+    for relative in [ASSEMBLY_FILE, *names]:
+        data = read_bytes(root, relative, cap=min(TOML_CAP_BYTES, left))
+        if isinstance(data, Refused):
+            if _past_the_budget(data, left):
+                return True
+            if not (relative == ASSEMBLY_FILE and data.finding.code == "record.missing" and names):
+                findings.append(data.finding)
+            continue
+        left -= len(data)
+        _judge_file(relative, data, sources, findings)
+    return False
+
+
+def _judge_file(relative: str, data: bytes, sources: list[_Source], findings: list[Finding]) -> None:
+    text = decode(relative, data)
+    if isinstance(text, Finding):
+        findings.append(text)
+        return
+    loaded = judge(relative, text, ASSEMBLY)
+    findings.extend(loaded.findings)
+    if loaded.document is not None:
+        sources.append(_Source(relative, text, loaded.document))
 
 
 def _unrepresentable(sources: list[_Source], findings: tuple[Finding, ...]) -> Loaded[AssemblyFile]:

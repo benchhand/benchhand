@@ -201,14 +201,7 @@ def clean_staging(  # noqa: PLR0913 - the seal's build, claim and bundles, its p
     doomed: list[str] = []
     try:
         _make_durable(claim, bundles)
-        ordered = staged_builds_in_order(layout) if planned is None else []
-        if reads is not None:
-            reads(build_json_reads(layout, ordered))
-        doomed, kept = (
-            _doomed(layout, ordered, sealed)
-            if planned is None
-            else (list(planned.doomed), list(planned.kept))
-        )
+        ordered, doomed, kept = _listed(layout, sealed, planned, reads)
         if kept:
             findings.append(_kept_for_recovery(kept))
         for job_id in doomed:
@@ -231,6 +224,23 @@ def clean_staging(  # noqa: PLR0913 - the seal's build, claim and bundles, its p
         findings.append(_cleanup_failed(left, error))
         retained = None
     return Cleanup(tuple(removed), retained, tuple(findings))
+
+
+def _listed(
+    layout: ProjectLayout,
+    sealed: str,
+    planned: PlannedCleanup | None,
+    reads: Callable[[Mapping[str, str]], None] | None,
+) -> tuple[list[CompletedBuild], list[str], list[str]]:
+    """The staged builds in order (none when ``planned`` gives the cleanup), the job ids to remove and those kept.
+    ``reads`` is handed the ``build.json`` of each build listed."""
+    ordered = staged_builds_in_order(layout) if planned is None else []
+    if reads is not None:
+        reads(build_json_reads(layout, ordered))
+    if planned is None:
+        doomed, kept = _doomed(layout, ordered, sealed)
+        return ordered, doomed, kept
+    return ordered, list(planned.doomed), list(planned.kept)
 
 
 def _retained_bytes(layout: ProjectLayout, left: Sequence[CompletedBuild]) -> int | None:

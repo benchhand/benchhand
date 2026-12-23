@@ -299,31 +299,42 @@ def _derive_file(collector: Collector, loads: _Loads, path: str, document: dict[
         _derive_decision(collector, path, document, loads.bodies.get(path, ""))
 
 
+_OWN = (
+    object()
+)  # what `_part_value` returns for a key that is entities of its own, so nothing stays in the part
+
+
 def _derive_part(collector: Collector, path: str, pn: str, document: dict[str, Any]) -> None:
     """A part's own keys as its ``part`` entity, less the tables that are entities of their own, ``PN/<name>``."""
     part: dict[str, Any] = {}
     for key, value in document.items():
-        if key in _PART_TABLES and isinstance(value, dict):
-            kind, build = _PART_TABLES[key]
-            for name, entry in value.items():
-                collector.add(Entity(kind, f"{pn}/{name}", build(f"{pn}/{name}", entry)), path, (key, name))
-        elif key == "hints" and isinstance(value, dict):
-            kept = _derive_hints(collector, path, pn, value)
-            if kept:
-                part[key] = kept
-        elif key == "drawing" and isinstance(value, dict):
-            collector.add(
-                Entity("drawing", f"{pn}/drawing", envelope("drawing", f"{pn}/drawing", value)), path, (key,)
-            )
-        elif key == "load_case" and _with_ids(value, "id"):
-            for index, entry in enumerate(value):
-                case = f"{pn}/{entry['id']}"
-                collector.add(
-                    Entity("load_case", case, envelope("load_case", case, entry)), path, (key, index)
-                )
-        else:
-            part[key] = value
+        kept = _part_value(collector, path, pn, key, value)
+        if kept is not _OWN:
+            part[key] = kept
     collector.add(Entity("part", pn, envelope("part", pn, part)), path, ())
+
+
+def _part_value(collector: Collector, path: str, pn: str, key: str, value: Any) -> Any:
+    """The value of part key ``key`` that stays in the ``part`` entity, or ``_OWN`` when none of it does because
+    the entries become entities of their own."""
+    if key in _PART_TABLES and isinstance(value, dict):
+        kind, build = _PART_TABLES[key]
+        for name, entry in value.items():
+            collector.add(Entity(kind, f"{pn}/{name}", build(f"{pn}/{name}", entry)), path, (key, name))
+        return _OWN
+    if key == "hints" and isinstance(value, dict):
+        return _derive_hints(collector, path, pn, value) or _OWN
+    if key == "drawing" and isinstance(value, dict):
+        collector.add(
+            Entity("drawing", f"{pn}/drawing", envelope("drawing", f"{pn}/drawing", value)), path, (key,)
+        )
+        return _OWN
+    if key == "load_case" and _with_ids(value, "id"):
+        for index, entry in enumerate(value):
+            case = f"{pn}/{entry['id']}"
+            collector.add(Entity("load_case", case, envelope("load_case", case, entry)), path, (key, index))
+        return _OWN
+    return value
 
 
 def _derive_hints(collector: Collector, path: str, pn: str, tables: dict[str, Any]) -> dict[str, Any]:

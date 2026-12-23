@@ -316,7 +316,6 @@ def _quantities(
     a part number: those the `resolved` roles give product or kit (FR-048). With no resolution (a refused
     inventory) every occurrence counts, as before. A PN with no BOM row is no quantity finding, as the pin's rule
     has it: rules/completeness.py reports it, or names its check as skipped."""
-    findings: list[Finding] = []
     quantities = totals(rows)
     candidates = dict.fromkeys(
         occurrence.pn
@@ -328,24 +327,27 @@ def _quantities(
         for ident, occurrence in placed.occurrences.items()
         if resolved is None or (ident in resolved and resolved[ident].role in BOM_ROLES)
     ]
-    for pn in candidates:
-        occurrences = [occurrence for occurrence in counted if occurrence.pn == pn]
-        quantity = quantities[pn]
-        if quantity == len(occurrences):
-            continue
-        refs = ", ".join(occurrence.ref for occurrence in occurrences)
-        message = f"BOM quantity of {pn} is {quantity}, but assembly.yaml places it {len(occurrences)} times"
-        first = next(index for index, row in enumerate(rows) if row.pn == pn)
-        findings.append(
-            error(
-                "bom.quantity",
-                BOM,
-                message + (f" ({refs})" if refs else ""),
-                pointer=pointer(first, "qty"),
-                subject=pn,
-            )
-        )
-    return findings
+    found = (
+        _quantity_finding(rows, pn, quantities[pn], [each for each in counted if each.pn == pn])
+        for pn in candidates
+    )
+    return [finding for finding in found if finding is not None]
+
+
+def _quantity_finding(rows: list[BomRow], pn: str, quantity: int, occurrences: list[Any]) -> Finding | None:
+    """The `bom.quantity` finding of ``pn`` when its BOM ``quantity`` isn't the number of its ``occurrences``."""
+    if quantity == len(occurrences):
+        return None
+    refs = ", ".join(occurrence.ref for occurrence in occurrences)
+    message = f"BOM quantity of {pn} is {quantity}, but assembly.yaml places it {len(occurrences)} times"
+    first = next(index for index, row in enumerate(rows) if row.pn == pn)
+    return error(
+        "bom.quantity",
+        BOM,
+        message + (f" ({refs})" if refs else ""),
+        pointer=pointer(first, "qty"),
+        subject=pn,
+    )
 
 
 def check(

@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
@@ -130,35 +130,47 @@ def _fail(failure: OSError) -> None:
     raise failure
 
 
+@dataclass
+class _Walk:
+    """What a walk of the legacy folder has found so far."""
+
+    root: Path
+    files: list[str] = field(default_factory=list)
+    links: set[str] = field(default_factory=set)
+    findings: list[Finding] = field(default_factory=list)
+
+    def entry(self, here: Path, name: str, directories: list[str], names: list[str]) -> None:
+        """Take the entry ``name`` of directory ``here``: a junk or own entry is left out, and a directory of
+        that kind is dropped from ``directories`` so the walk doesn't enter it."""
+        path = here / name
+        relative = path.relative_to(self.root).as_posix()
+        if is_junk(PurePosixPath(relative)) or is_own(name):
+            if name in directories:
+                directories.remove(name)
+            return
+        if path.is_symlink():
+            self.links.add(relative)
+            outside = _outside(self.root, path, relative)
+            if outside is not None:
+                self.findings.append(outside)
+        if name in names or (path.is_symlink() and not path.is_dir()):
+            self.files.append(relative)
+
+
 def scan(root: Path, folder: str = documents.LEGACY) -> tuple[Inventory, list[Finding]]:
     """The inventory of `root`/`folder` (hw/ unless named), and a refusal per symbolic link that leaves the
     project. Raises ScanError when a directory cannot be listed, so no subtree is silently left out."""
     root = root.resolve()
-    files: list[str] = []
-    links: set[str] = set()
-    findings: list[Finding] = []
+    walk = _Walk(root)
     try:
         for directory, directories, names in os.walk(root / folder, onerror=_fail):
-            here = Path(directory)
             for name in sorted([*directories, *names]):
-                path = here / name
-                relative = path.relative_to(root).as_posix()
-                if is_junk(PurePosixPath(relative)) or is_own(name):
-                    if name in directories:
-                        directories.remove(name)
-                    continue
-                if path.is_symlink():
-                    links.add(relative)
-                    outside = _outside(root, path, relative)
-                    if outside is not None:
-                        findings.append(outside)
-                if name in names or (path.is_symlink() and not path.is_dir()):
-                    files.append(relative)
+                walk.entry(Path(directory), name, directories, names)
     except OSError as failure:
         where = Path(failure.filename or root / folder)
         relative = where.relative_to(root).as_posix() if root in where.parents else folder
         raise ScanError(relative, failure.strerror or str(failure)) from failure
-    return Inventory(tuple(sorted(files)), frozenset(links)), findings
+    return Inventory(tuple(sorted(walk.files)), frozenset(walk.links)), walk.findings
 
 
 MAX_COPY_BYTES = 512 * 1024 * 1024

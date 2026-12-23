@@ -187,15 +187,25 @@ def unrepresentable_path(descriptor: Descriptor, value: object) -> str | None:
         if not isinstance(member, Mapping):
             continue
         for field in message.fields:
-            if field.name not in member:
-                continue
-            value_field, items = _field_items(field, member[field.name], path)
-            kind = _number_kind(value_field)
-            for item_path, item in items:
-                if kind is not None and not _holds(kind, item):
-                    return item_path
-                if kind is None and value_field.message_type is not None:
-                    pending.append((value_field.message_type, item, item_path))
+            if field.name in member:
+                found = _check_field(field, member[field.name], path, pending)
+                if found is not None:
+                    return found
+    return None
+
+
+def _check_field(
+    field: FieldDescriptor, value: object, path: str, pending: list[tuple[Descriptor, object, str]]
+) -> str | None:
+    """The path of the first item of ``field`` that its number kind can't hold. Items of a message type are queued
+    on ``pending`` for ``unrepresentable_path`` to walk."""
+    value_field, items = _field_items(field, value, path)
+    kind = _number_kind(value_field)
+    for item_path, item in items:
+        if kind is not None and not _holds(kind, item):
+            return item_path
+        if kind is None and value_field.message_type is not None:
+            pending.append((value_field.message_type, item, item_path))
     return None
 
 

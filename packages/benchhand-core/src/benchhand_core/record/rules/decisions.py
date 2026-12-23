@@ -85,16 +85,20 @@ def references(node: Any, *where: str | int) -> Iterator[tuple[Where, str]]:
     if not isinstance(node, dict):
         return
     for key, value in node.items():
-        if key in SINGLE_KEYS:  # a value that is no decision id is one finding of its own, never walked
-            if isinstance(value, str):
-                yield (*where, key), value
-        elif key in LIST_KEYS:
-            if isinstance(value, list):
-                yield from (
-                    ((*where, key, index), item) for index, item in enumerate(value) if isinstance(item, str)
-                )
+        if key in SINGLE_KEYS or key in LIST_KEYS:
+            yield from _own_references(key, value, where)
         else:
             yield from references(value, *where, key)
+
+
+def _own_references(key: str, value: Any, where: tuple[str | int, ...]) -> Iterator[tuple[Where, str]]:
+    """The ids that the value of the citing key ``key`` holds. A value of the wrong shape holds none: it is one
+    finding of its own, never walked."""
+    if key in SINGLE_KEYS:
+        if isinstance(value, str):
+            yield (*where, key), value
+    elif isinstance(value, list):
+        yield from (((*where, key, index), item) for index, item in enumerate(value) if isinstance(item, str))
 
 
 def _cited(read: RecordRead) -> Iterator[tuple[str, Any]]:

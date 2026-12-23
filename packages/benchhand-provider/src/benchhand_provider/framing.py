@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import IO, Any
 
 import msgspec
@@ -87,28 +87,43 @@ def _parse_length(value: bytes) -> int:
     return int(value)
 
 
+def _content_length(line: bytes) -> int | None:
+    """The length a Content-Length header line gives, or None for any other header."""
+    name, sep, value = line.partition(b":")
+    if not sep:
+        raise FramingError("header line has no colon")
+    if name.strip(b" \t").lower() != b"content-length":
+        return None
+    return _parse_length(value.strip(b" \t"))
+
+
+def _header_lines(stream: IO[bytes], line: bytes) -> Iterator[bytes]:
+    """The header lines that start with ``line``, the first read, up to the blank line that ends the block, each
+    read only when the one before it has been taken."""
+    count = 0
+    while line:
+        count += 1
+        if count > MAX_HEADER_LINES:
+            raise FramingError(f"more than {MAX_HEADER_LINES} header lines")
+        yield line
+        following = _read_line(stream)
+        if following is None:
+            raise StreamEnded("stream ended inside a header block")
+        line = following
+
+
 def _read_headers(stream: IO[bytes]) -> int | None:
     """The Content-Length of the next frame, or None at a clean end of stream."""
+    first = _read_line(stream)
+    if first is None:
+        return None
     length: int | None = None
-    lines = 0
-    while True:
-        line = _read_line(stream)
-        if line is None:
-            if lines == 0:
-                return None
-            raise StreamEnded("stream ended inside a header block")
-        if not line:
-            break
-        lines += 1
-        if lines > MAX_HEADER_LINES:
-            raise FramingError(f"more than {MAX_HEADER_LINES} header lines")
-        name, sep, value = line.partition(b":")
-        if not sep:
-            raise FramingError("header line has no colon")
-        if name.strip(b" \t").lower() == b"content-length":
+    for line in _header_lines(stream, first):
+        found = _content_length(line)
+        if found is not None:
             if length is not None:
                 raise FramingError("duplicate Content-Length")
-            length = _parse_length(value.strip(b" \t"))
+            length = found
     if length is None:
         raise FramingError("missing Content-Length")
     return length
