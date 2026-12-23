@@ -21,7 +21,9 @@ steps 5 and 6; bead bhn-gp6tx.9) [C-55].
   entry's mode, 0755 when executable; an addition takes 0644 (design-v8.7 §5 Write plans).
 - **Portable names** [O]: a captured path with a character Windows refuses (``<>:"|?*\\`` or a control
   character), a segment that ends in a dot or a space, a Windows device name, or two paths that differ only in case
-  are ``save.path_not_portable``."""
+  are ``save.path_not_portable``. So is a path the version tree holds, or a folder along it, that differs only in
+  case from another entry of its folder there (:func:`case_clash`): the tree keeps H0's paths beside the captured
+  ones, so a project folder renamed only in case and not committed yet would hold both spellings."""
 
 from __future__ import annotations
 
@@ -43,6 +45,7 @@ __all__ = [
     "GITIGNORE_RULES",
     "PATH_NOT_PORTABLE",
     "VersionTree",
+    "case_clash",
     "gitignore_bytes",
     "not_portable",
     "version_tree",
@@ -106,6 +109,59 @@ def _segment_problem(path: str) -> str | None:
         if segment.split(".", 1)[0].upper() in _DEVICES:
             return f"has a segment, {segment!r}, that is a Windows device name"
     return None
+
+
+def case_clash(
+    repo: pygit2.Repository, tree: pygit2.Oid, paths: Iterable[str], prefix: str
+) -> Finding | None:
+    """``save.path_not_portable`` for the first of ``paths``, the paths a save writes, that the version tree
+    ``tree`` holds and that, or a folder along it, differs only in case from another entry of the same folder; None
+    when there is none. ``prefix`` is the project folder's path in the tree, with its ``/``, or ``""``."""
+    folded: dict[pygit2.Oid, dict[str, list[str]]] = {}
+    root = repo[tree].peel(pygit2.Tree)
+    for path in sorted(set(paths)):
+        clash = _clash(root, path, folded)
+        if clash is None:
+            continue
+        ours, other = clash
+        message = (
+            f"{ours} and {other} differ only in case, and the version would hold both, so a case-insensitive volume "
+            "can't hold it and no version is made; commit or undo a rename that changes only case first"
+        )
+        where = ours[len(prefix) :] if prefix and ours.startswith(prefix) else "."
+        return error(PATH_NOT_PORTABLE, where, message, subject=ours)
+    return None
+
+
+def _clash(
+    root: pygit2.Tree, path: str, folded: dict[pygit2.Oid, dict[str, list[str]]]
+) -> tuple[str, str] | None:
+    """The first folder or file along ``path`` in ``root`` and an entry of its folder whose name differs from it
+    only in case, as tree paths; None when ``path`` reaches no such entry. ``folded`` caches each folder's names by
+    their case fold."""
+    folder, done = root, ""
+    for segment in path.split("/"):
+        if segment not in folder:
+            return None
+        names = folded.get(folder.id)
+        if names is None:
+            names = folded[folder.id] = _folded(folder)
+        other = next((name for name in names[segment.casefold()] if name != segment), None)
+        if other is not None:
+            return f"{done}{segment}", f"{done}{other}"
+        entry = folder[segment]
+        if not isinstance(entry, pygit2.Tree):
+            return None
+        folder, done = entry, f"{done}{segment}/"
+    return None
+
+
+def _folded(folder: pygit2.Tree) -> dict[str, list[str]]:
+    names: dict[str, list[str]] = {}
+    for entry in folder:
+        name = str(entry.name)
+        names.setdefault(name.casefold(), []).append(name)
+    return names
 
 
 @dataclass(frozen=True)

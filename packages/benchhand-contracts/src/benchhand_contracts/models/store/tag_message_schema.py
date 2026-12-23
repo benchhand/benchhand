@@ -4,9 +4,9 @@
 from __future__ import annotations
 
 from benchhand_contracts.base import ContractModel
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, StringConstraints
 from . import manifest_schema
-from typing import Annotated
+from typing import Annotated, Literal
 
 
 class TagBump(ContractModel):
@@ -24,7 +24,7 @@ class TagBump(ContractModel):
 
 class VersionTagMessage(ContractModel):
     """
-    Provisional: the JSON message of a version's annotated tag object. op_id is the save call's id, author who asked for the save, bump the suggested and chosen bumps, null on a line's first version, and project_id the project the version belongs to. The object is closed
+    Provisional: the JSON message of a version's annotated tag object. op_id is the save call's id, author who asked for the save, bump the suggested and chosen bumps, null on a line's first version, project_id the project the version belongs to, and project_path the project folder's path in the worktree where the save ran, absent in a message a 0.1.0 writer wrote. The object is closed
     """
 
     model_config = ConfigDict(
@@ -41,4 +41,12 @@ class VersionTagMessage(ContractModel):
     project_id: Annotated[str, Field(pattern="^[0-9A-HJKMNP-TV-Z]{26}$")]
     """
     The project id, the ULID of benchhand.toml [project] id
+    """
+    project_path: (
+        Literal["."]
+        | Annotated[str, StringConstraints(pattern=r"^[^/\u0000-\u001f\u007f]+(/[^/\u0000-\u001f\u007f]+)*$")]
+        | None
+    ) = None
+    """
+    The project folder's path in the worktree where the save ran, / separated, or . for its root: where the version commit holds the version's manifest
     """

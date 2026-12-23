@@ -11,13 +11,15 @@
             "suggested": "minor",
             "chosen": "minor"
           },
-          "project_id": "01JH0000000000000000000002"
+          "project_id": "01JH0000000000000000000002",
+          "project_path": "hw/lamp"
         },
         {
           "op_id": "01JH0000000000000000000001",
           "author": "user",
           "bump": null,
-          "project_id": "01JH0000000000000000000002"
+          "project_id": "01JH0000000000000000000002",
+          "project_path": "."
         }
       ],
       "invalid": [
@@ -31,7 +33,8 @@
               "suggested": "minor",
               "chosen": "minor"
             },
-            "project_id": "01JH0000000000000000000002"
+            "project_id": "01JH0000000000000000000002",
+            "project_path": "hw/lamp"
           }
         },
         {
@@ -46,6 +49,7 @@
               "chosen": "minor"
             },
             "project_id": "01JH0000000000000000000002",
+            "project_path": "hw/lamp",
             "x-conformance-unknown": true
           }
         },
@@ -60,7 +64,8 @@
               "suggested": "minor",
               "chosen": "minor"
             },
-            "project_id": "01JH0000000000000000000002"
+            "project_id": "01JH0000000000000000000002",
+            "project_path": "hw/lamp"
           }
         },
         {
@@ -70,7 +75,8 @@
           "instance": {
             "author": "user",
             "bump": null,
-            "project_id": "01JH0000000000000000000002"
+            "project_id": "01JH0000000000000000000002",
+            "project_path": "."
           }
         },
         {
@@ -82,6 +88,7 @@
             "author": "user",
             "bump": null,
             "project_id": "01JH0000000000000000000002",
+            "project_path": ".",
             "x-conformance-unknown": true
           }
         },
@@ -93,7 +100,8 @@
             "op_id": 12345,
             "author": "user",
             "bump": null,
-            "project_id": "01JH0000000000000000000002"
+            "project_id": "01JH0000000000000000000002",
+            "project_path": "."
           }
         }
       ]
