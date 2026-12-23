@@ -7,9 +7,9 @@ from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
-from ..project import drawing_schema
 from ..drawing import annotations_schema, sheet_schema
 from ..common import runtime_schema
+from ..project import drawing_schema
 from ..model import diff_schema
 
 
@@ -2639,39 +2639,6 @@ class KernelDiffInput(ContractModel):
     pairs: Annotated[list[KernelDiffPair1 | KernelDiffPair2], Field(max_length=10000, min_length=1)]
 
 
-class KernelDrawSheetInput(ContractModel):
-    """
-    The draw_sheet operation, which kernel-build123d serves: one part's sheet from its STEP, built or reused, so the sheet shows the geometry the zip ships (design-v8.7 §10 Part sheets, M4.11). It resolves each [drawing] feature id to the faces of the STEP that hold that id's witness points in features.json, measures every value on the STEP, draws the views with build123d's drawing_view, lays out the annotations, composes the smallest of the product's sheet sizes that holds them and runs the sheet's checks. A file the provider can't use gives one KernelQueryInvalidOutput finding, as step_query's does
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    operation: Literal["draw_sheet"]
-    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
-    """
-    A part number, as `KernelBuildPart` has it
-    """
-    step: KernelFileRef
-    """
-    The part's STEP file, with its sha256
-    """
-    features: KernelFileRef
-    """
-    A features.json (store/features FeaturesDocument) that holds the part's entry, with its sha256
-    """
-    drawing: drawing_schema.ProjectPartDrawing
-    """
-    The part's [drawing] table
-    """
-    defaults: drawing_schema.ProjectProductDrawing
-    """
-    benchhand.toml's [drawing] defaults
-    """
-    title_block: KernelSheetTitle
-
-
 class KernelSweepRun(ContractModel):
     """
     What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one
@@ -3004,6 +2971,39 @@ class KernelStepDistance(ContractModel):
     """
     A distance's endpoint: a B-rep face of the file by its index, or a point
     """
+
+
+class KernelDrawSheetInput(ContractModel):
+    """
+    The draw_sheet operation, which kernel-build123d serves: one part's sheet from its STEP, built or reused, so the sheet shows the geometry the zip ships (design-v8.7 §10 Part sheets, M4.11). It resolves each [drawing] feature id to the faces of the STEP that hold that id's witness points in features.json, measures every value on the STEP, draws the views with build123d's drawing_view, lays out the annotations, composes the smallest of the product's sheet sizes that holds them and runs the sheet's checks. A file the provider can't use gives one KernelQueryInvalidOutput finding, as step_query's does
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["draw_sheet"]
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    step: KernelFileRef
+    """
+    The part's STEP file, with its sha256
+    """
+    features: KernelFileRef
+    """
+    A features.json (store/features FeaturesDocument) that holds the part's entry, with its sha256
+    """
+    drawing: drawing_schema.ProjectPartDrawing
+    """
+    The part's [drawing] table
+    """
+    defaults: drawing_schema.ProjectProductDrawing
+    """
+    benchhand.toml's [drawing] defaults
+    """
+    title_block: KernelSheetTitle
 
 
 class KernelStepQueryOutput(ContractModel):

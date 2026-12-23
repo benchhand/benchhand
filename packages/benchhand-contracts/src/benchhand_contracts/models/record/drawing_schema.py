@@ -459,7 +459,7 @@ class Origin(ContractModel):
     ]
 
 
-class Origin1(ContractModel):
+class Origin7(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -475,13 +475,13 @@ class CoordinateFrame(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    origin: Origin | Origin1
+    origin: Origin | Origin7
     x: Direction
     y: Direction | None = None
     z: Direction | None = None
 
 
-class Origin2(ContractModel):
+class Origin8(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -492,7 +492,7 @@ class Origin2(ContractModel):
     ]
 
 
-class Origin3(ContractModel):
+class Origin9(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -503,18 +503,18 @@ class Origin3(ContractModel):
     """
 
 
-class CoordinateFrame1(ContractModel):
+class CoordinateFrame4(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    origin: Origin2 | Origin3
+    origin: Origin8 | Origin9
     x: Direction | None = None
     y: Direction
     z: Direction | None = None
 
 
-class Origin4(ContractModel):
+class Origin10(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -525,7 +525,7 @@ class Origin4(ContractModel):
     ]
 
 
-class Origin5(ContractModel):
+class Origin11(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -536,18 +536,18 @@ class Origin5(ContractModel):
     """
 
 
-class CoordinateFrame2(ContractModel):
+class CoordinateFrame5(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    origin: Origin4 | Origin5
+    origin: Origin10 | Origin11
     x: Direction | None = None
     y: Direction | None = None
     z: Direction
 
 
-class Edges1(Edges):
+class Edges3(Edges):
     """
     the general indication of the edges of undefined shape (ISO 13715:2017 §4.5.4); a detail drawing needs it
     """
@@ -807,7 +807,7 @@ class PartDrawing(ContractModel):
         dict[Annotated[str, StringConstraints(pattern=r"^[A-HJ-NPR-Z]{1,2}$")], DatumFeatures] | None,
         Field(min_length=1),
     ] = None
-    coordinate_frame: CoordinateFrame | CoordinateFrame1 | CoordinateFrame2 | None = None
+    coordinate_frame: CoordinateFrame | CoordinateFrame4 | CoordinateFrame5 | None = None
     views: Annotated[list[View] | None, Field(min_length=1)] = None
     features: Annotated[
         dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")], FeatureIntent] | None,
@@ -815,7 +815,7 @@ class PartDrawing(ContractModel):
     ] = None
     dimensions: Annotated[list[DimensionRequest] | None, Field(min_length=1)] = None
     geometric_tolerances: Annotated[list[GeometricTolerance] | None, Field(min_length=1)] = None
-    edges: Edges1 | None = None
+    edges: Edges3 | None = None
     """
     the general indication of the edges of undefined shape (ISO 13715:2017 §4.5.4); a detail drawing needs it
     """

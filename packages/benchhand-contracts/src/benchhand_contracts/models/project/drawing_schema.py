@@ -32,6 +32,27 @@ class ProjectDrawing(RootModel[Any]):
     """
 
 
+class SurfaceTexture(ContractModel):
+    """
+    the general surface texture of the surfaces with no texture of their own (ISO 21920-1 §9.1.2), or open with the reason no value has a basis yet; a detail drawing needs it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    open: Annotated[str, Field(min_length=1)]
+
+
+class DatumFeatures(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    feature: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    role: drawing_schema.Role
+
+
 class Origin(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -43,7 +64,7 @@ class Origin(ContractModel):
     ]
 
 
-class Origin7(ContractModel):
+class Origin1(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -59,13 +80,13 @@ class CoordinateFrame(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    origin: Origin | Origin7
+    origin: Origin | Origin1
     x: drawing_schema.Direction
     y: drawing_schema.Direction | None = None
     z: drawing_schema.Direction | None = None
 
 
-class Origin8(ContractModel):
+class Origin2(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -76,7 +97,7 @@ class Origin8(ContractModel):
     ]
 
 
-class Origin9(ContractModel):
+class Origin3(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -87,18 +108,18 @@ class Origin9(ContractModel):
     """
 
 
-class CoordinateFrame4(ContractModel):
+class CoordinateFrame1(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    origin: Origin8 | Origin9
+    origin: Origin2 | Origin3
     x: drawing_schema.Direction | None = None
     y: drawing_schema.Direction
     z: drawing_schema.Direction | None = None
 
 
-class Origin10(ContractModel):
+class Origin4(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -109,7 +130,7 @@ class Origin10(ContractModel):
     ]
 
 
-class Origin11(ContractModel):
+class Origin5(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -120,27 +141,25 @@ class Origin11(ContractModel):
     """
 
 
-class CoordinateFrame5(ContractModel):
+class CoordinateFrame2(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    origin: Origin10 | Origin11
+    origin: Origin4 | Origin5
     x: drawing_schema.Direction | None = None
     y: drawing_schema.Direction | None = None
     z: drawing_schema.Direction
 
 
-class SurfaceTexture(ContractModel):
-    """
-    the general surface texture of the surfaces with no texture of their own (ISO 21920-1 §9.1.2), or open with the reason no value has a basis yet; a detail drawing needs it
-    """
-
+class Note(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    open: Annotated[str, Field(min_length=1)]
+    kind: drawing_schema.Kind8
+    text: Annotated[str, Field(min_length=1)]
+    reference: Annotated[str | None, Field(min_length=1)] = None
 
 
 class Edges(Edges_1):
@@ -172,63 +191,6 @@ class DefaultSheet(Sheet):
     sizes: Annotated[list[drawing_schema.SheetSize], Field(min_length=1)]
 
 
-class DatumFeatures(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    feature: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    role: drawing_schema.Role
-
-
-class Note(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    kind: drawing_schema.Kind8
-    text: Annotated[str, Field(min_length=1)]
-    reference: Annotated[str | None, Field(min_length=1)] = None
-
-
-class ProjectPartDrawing(ContractModel):
-    """
-    A part's [drawing] table: type, tolerance_policy, datum_features, coordinate_frame, views, features, dimensions, geometric_tolerances, edges, surface_texture, notes and sheet, each as the record's part drawing states it (design-v8.7 §2). The record says what to dimension, never a value: every value is measured on the part's STEP. Feature ids name the features of the part's features.json, which the sheet resolves (drawing.feature_unknown)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    type: drawing_schema.Type
-    tolerance_policy: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
-    datum_features: Annotated[
-        dict[Annotated[str, StringConstraints(pattern=r"^[A-HJ-NPR-Z]{1,2}$")], DatumFeatures] | None,
-        Field(min_length=1),
-    ] = None
-    coordinate_frame: CoordinateFrame | CoordinateFrame4 | CoordinateFrame5 | None = None
-    views: Annotated[list[drawing_schema.View] | None, Field(min_length=1)] = None
-    features: Annotated[
-        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")], drawing_schema.FeatureIntent]
-        | None,
-        Field(min_length=1),
-    ] = None
-    dimensions: Annotated[list[drawing_schema.DimensionRequest] | None, Field(min_length=1)] = None
-    geometric_tolerances: Annotated[list[drawing_schema.GeometricTolerance] | None, Field(min_length=1)] = (
-        None
-    )
-    surface_texture: drawing_schema.TextureRequirement | SurfaceTexture | None = None
-    """
-    the general surface texture of the surfaces with no texture of their own (ISO 21920-1 §9.1.2), or open with the reason no value has a basis yet; a detail drawing needs it
-    """
-    notes: Annotated[list[Note] | None, Field(min_length=1)] = None
-    sheet: drawing_schema.Sheet | None = None
-    edges: Edges | None = None
-    """
-    The general indication of the edges of undefined shape (ISO 13715:2017 §4.5.4), as the record's
-    """
-
-
 class ProjectProductDrawing(ContractModel):
     """
     The product's [drawing] defaults in benchhand.toml: the projection method, the standards, the default sheet sizes and the tolerance policies, with the general one the title block names (design-v8.7 §10 Part sheets, Title block)
@@ -252,4 +214,42 @@ class ProjectProductDrawing(ContractModel):
     default_sheet: DefaultSheet
     """
     The sheet sizes, orientation and scale a part's [drawing] takes when its own sheet table leaves them out
+    """
+
+
+class ProjectPartDrawing(ContractModel):
+    """
+    A part's [drawing] table: type, tolerance_policy, datum_features, coordinate_frame, views, features, dimensions, geometric_tolerances, edges, surface_texture, notes and sheet, each as the record's part drawing states it (design-v8.7 §2). The record says what to dimension, never a value: every value is measured on the part's STEP. Feature ids name the features of the part's features.json, which the sheet resolves (drawing.feature_unknown)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    type: drawing_schema.Type
+    tolerance_policy: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    datum_features: Annotated[
+        dict[Annotated[str, StringConstraints(pattern=r"^[A-HJ-NPR-Z]{1,2}$")], DatumFeatures] | None,
+        Field(min_length=1),
+    ] = None
+    coordinate_frame: CoordinateFrame | CoordinateFrame1 | CoordinateFrame2 | None = None
+    views: Annotated[list[drawing_schema.View] | None, Field(min_length=1)] = None
+    features: Annotated[
+        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")], drawing_schema.FeatureIntent]
+        | None,
+        Field(min_length=1),
+    ] = None
+    dimensions: Annotated[list[drawing_schema.DimensionRequest] | None, Field(min_length=1)] = None
+    geometric_tolerances: Annotated[list[drawing_schema.GeometricTolerance] | None, Field(min_length=1)] = (
+        None
+    )
+    surface_texture: drawing_schema.TextureRequirement | SurfaceTexture | None = None
+    """
+    the general surface texture of the surfaces with no texture of their own (ISO 21920-1 §9.1.2), or open with the reason no value has a basis yet; a detail drawing needs it
+    """
+    notes: Annotated[list[Note] | None, Field(min_length=1)] = None
+    sheet: drawing_schema.Sheet | None = None
+    edges: Edges | None = None
+    """
+    The general indication of the edges of undefined shape (ISO 13715:2017 §4.5.4), as the record's
     """
