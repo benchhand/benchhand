@@ -71,13 +71,14 @@ _SKIPPED = {
     SkipReason.index_too_large: "the index is past the bytes a save reads, so the version is its tag only and the "
     "branch, the index and the files are as they were",
     SkipReason.index_differs: "the index stages something for a path the save changes, or a file where the save "
-    "puts a folder, so what you staged is kept: the version is its tag only and the branch, the index and the files "
-    "are as they were",
+    "puts a folder, or is one benchhand can't read, so what you staged is kept: the version is its tag only and the "
+    "branch, the index and the files are as they were",
     SkipReason.branch_moved: "the branch moved since the save pinned it, so the branch keeps the other commit and "
     "the version, which follows the pinned commit, is its tag only; the index and the files are as they were",
     SkipReason.lock_lost: "a git lock the save held no longer holds its token, so nothing more was written to git: "
     "the version is its tag only and the branch, the index and the files are as they were",
 }
+_TAG_ONLY = "the version is its tag only, and the branch, the index and the files are as they were"
 _NOT_UPDATED = {
     SkipReason.index_lock_lost: "index.lock was deleted while the save held it, so the index keeps what is staged",
     SkipReason.head_moved: "HEAD names another branch than the save pinned, so the checkout keeps it",
@@ -130,7 +131,7 @@ def outcome_findings(
     reason = disposition.reason
     if reason is None or (reason == SkipReason.tag_only and record.branch_never):
         return []
-    message = _SKIPPED.get(reason, _SKIPPED[SkipReason.lock_lost])
+    message = _SKIPPED.get(reason, _TAG_ONLY)
     if reason == SkipReason.lock_lost:
         return [warning(LOCK_LOST, PROJECT, message, subject=reason.value)]
     if reason == SkipReason.filtered_path:

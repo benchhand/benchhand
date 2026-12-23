@@ -30,7 +30,8 @@ merge, rebase, cherry-pick, revert or bisect is in progress (``in_progress``), o
    engine (:func:`~benchhand_core.project.plan.run_path`), its slots under ``.benchhand/recovered/<op_id>/``. A path
    whose bytes are neither start nor goal keeps the user's bytes and is a ``save.worktree_conflict``; every path
    still gets C's blob in the index, so ``git status`` shows it modified.
-5. **Index**: the copy, loaded as a standalone index, gets C's entry for each managed path (or loses it), is written
+5. **Index**: both tokens are checked again, and a lock lost since step 2 is ``checkout_not_updated`` with
+   ``index_lock_lost``, with no index write. The copy, loaded as a standalone index, gets C's entry for each managed path (or loses it), is written
    and synced, and is renamed over ``<gitdir>/index``, then ``<gitdir>`` is synced. Every other entry is as read.
 6. **Mark**: ``<W>/pending-save`` by matching update to ``index_installed`` and ``integrated``, with the paths step 4
    kept and the slots it named, then B2.
@@ -258,6 +259,10 @@ class _Step8:
             crossed("§12.branch")
         conflicts, recovered = self._files()
         crossed("§12.files")
+        if not (holds(self.git_dir, HEAD_LOCK, self.held) and holds(self.git_dir, INDEX_LOCK, self.held)):
+            return self.not_updated(
+                SkipReason.index_lock_lost, files=False
+            )  # the token is checked before each write
         self._write_index(index)
         crossed("§12.index")
         disposition = SaveDisposition(
