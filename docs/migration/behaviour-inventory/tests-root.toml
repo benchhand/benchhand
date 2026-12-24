@@ -37,6 +37,12 @@ bead = "bhn-gp6tx.16"
 reason = "new v8 test module: the M2 gate's rc.6 acceptance, benchhand mcp from installed wheels saving a copy of lamp-fdm twice, diffing, restoring, approving and retitling decisions, and replaying a killed restore both ways"
 
 [[module]]
+path = "tests/test_acceptance_document.py"
+disposition = "keep"
+bead = "M4.18"
+reason = "new v8 test module: M4.18's acceptance from installed wheels: a stamped candidate builds lamp-fdm on the real kernel and FreeCAD, and a fresh freecadcmd reads the published document's tree"
+
+[[module]]
 path = "tests/test_acceptance_m2_11.py"
 disposition = "keep"
 bead = "M2.11"
