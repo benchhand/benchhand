@@ -27,7 +27,17 @@ from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
 
 from ..test_existing_parts import MOUNT, edit, with_mount
-from .test_assembly_evidence import ACCESS, LEVELS, ORDER, PLACE, _add_steps, _assessed, _entries, _grow, _step
+from .test_assembly_evidence import (
+    ACCESS,
+    LEVELS,
+    ORDER,
+    PLACE,
+    _add_steps,
+    _assessed,
+    _entries,
+    _grow,
+    _step,
+)
 from .test_evidence import ledger_entry, write_ledger
 from .test_item_subjects import _write_bytes
 
@@ -499,7 +509,10 @@ def test_a_qualified_access_pass_stamped_before_the_joint_parent_rule_still_pass
             fingerprints=ACCESS_FINGERPRINTS_BEFORE_THE_JOINT_PARENT_RULE,
         ),
     )
-    assert _assessed(root)[f"{ACCESS}@{TIGHTEN_CAP}"] == ("pass", ["EV-001 geometrically_manufacturable pass"])
+    assert _assessed(root)[f"{ACCESS}@{TIGHTEN_CAP}"] == (
+        "pass",
+        ["EV-001 geometrically_manufacturable pass"],
+    )
 
 
 def test_an_edit_to_a_joint_no_step_verifies_leaves_the_order_and_access_evidence_fresh(

@@ -174,7 +174,9 @@ def test_a_joining_install_through_a_joint_with_a_parent_inside_the_unit_keeps_t
     """J-001's child is the base, so the "no base child" advice would send the user back to it: the refusal keeps the
     validator's own text, which names the parent, and its remedy."""
     root = _unit_project(tmp_path, {**FASTEN, "verify_joint": "J-001"})
-    _edit(root, "assembly.yaml", lambda doc: doc["joints"][0].update(parent="LMP-0003"))  # a member of the arm
+    _edit(
+        root, "assembly.yaml", lambda doc: doc["joints"][0].update(parent="LMP-0003")
+    )  # a member of the arm
     result = migrate(root)
     assert result.status == MigrationStatus.refused
     [refusal] = [f for f in result.refusals if f.code.startswith("migrate.")]
