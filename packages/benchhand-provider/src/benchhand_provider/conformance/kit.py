@@ -19,9 +19,10 @@ from .. import contract, framing
 from . import messages, watch
 from .session import CaseFailure, CaseIncomplete, Reply, Session, Timers, expect_error
 
-ALL_FEATURES = ("progress", "artifacts", "project-root", "cancel", "rich-unfold")
+ALL_FEATURES = ("progress", "artifacts", "project-root", "cancel", "rich-unfold", "integer-parameters")
 """Every feature benchhand's host offers (protocol section 3), so a case's host is the real one: a provider that lists
-``rich-unfold`` gets the richer ``cad-app/unfold`` input it negotiated."""
+``rich-unfold`` gets the richer ``cad-app/unfold`` input it negotiated, and one that lists ``integer-parameters`` a
+``kernel/build`` part's integer parameter."""
 PROPOSED_LIMIT = framing.DEFAULT_MAX_MESSAGE_BYTES
 SMALLEST_LIMIT = 65536
 """The lowest ``maxMessageBytes`` the contract allows, which the message-limits case proposes."""

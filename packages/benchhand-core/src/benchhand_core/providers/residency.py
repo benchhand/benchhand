@@ -149,6 +149,17 @@ class ProviderLease:
         """Why the lease holds no provider, or None when it does."""
         return self._failure
 
+    @property
+    def features(self) -> frozenset[str]:
+        """The features the held provider negotiated (protocol section 3), the ones its requests go out under; none
+        when the lease holds no provider or it hasn't negotiated."""
+        if self._process is None:
+            return frozenset()
+        try:
+            return self._process.connection.negotiated.features
+        except RuntimeError:
+            return frozenset()
+
     def call(
         self,
         method: str,

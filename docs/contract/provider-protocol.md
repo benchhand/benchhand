@@ -74,6 +74,7 @@ A provider that crashes fails its pending requests with `provider-exited`. The h
   | `project-root` | `initialize` carries `projectRoot`. |
   | `cancel` | The host sends `$/cancelRequest`. |
   | `rich-unfold` | The host may send `cad-app/unfold` a `kTable`, `kStandard` or `check`, and reads the output's bend ids, `check` and `readback`. A provider lists it to take that input. The host sends a provider that doesn't list it only scalar-K requests without a check. It doesn't send any other unfold request, which is UNKNOWN with `sheet.provider_outdated` (design-v8.7 §6 Sheet metal, C-24). |
+  | `integer-parameters` | The host may send a `kernel/build` part an integer parameter, such as part.toml's `grip_flutes = 20`, as a JSON integer (schema 2.9.0). A kernel provider lists it when its model gets that value as an `int`. The host sends a provider that doesn't list it no part with an integer parameter: such a part fails with `kernel.provider_outdated`, whose fix is to upgrade the provider, and the stage's other parts still go. An older provider would read the integer as a float, and nothing is coerced (bead bhn-ni4ib.43). |
 - **Manifest agreement.** The `initialize` reply must agree with the manifest: the same kinds, no hooks the manifest doesn't list, and the same external needs. A mismatch is `provider-declaration-mismatch`, and the provider isn't used.
 
 ## 4. Hooks
@@ -175,6 +176,7 @@ MCP-level deadlines are separate. A tool whose provider work can run past about 
 - `provider.codeDigest` in the `initialize` reply is provenance that the provider reports, and nobody attests it. The host doesn't verify it. A consumer never treats an absent digest as a match.
 - `runtime` in the `initialize` reply is the provider's runtime report, such as FreeCAD's version and each addon's commit, and it is provenance that the provider reports too. The host keeps it for the process and doesn't verify it. A provider that sends none has none in its stamp.
 - A new hook, feature, optional field or error code is a minor change. Removing or retyping anything needs a new major protocol version.
+- Schema 2.9.0 keeps a kernel parameter's integer an integer, and the wire protocol stays 1, so the feature `integer-parameters` carries the change (section 3). A 2.9.0 host sends an older kernel provider no part with an integer parameter. A host before 2.9.0 turns a part.toml integer into a float, such as `20.0`, before it sends it, and a 2.9.0 provider can't tell that from a declared `20.0`, so its model gets a float. Nothing on the provider's side can fix that pairing. Only the release candidates before 0.3.0 are such hosts: upgrade the host with the provider.
 - The schema's `x-version` is separate from the wire `protocolVersion`: schema 1.2.1, wire protocol 1. Schema 1.2.0 narrowed the `cli/run` params before the first release and before any peer implemented that hook, so the wire protocol stays 1 ([versioning](versioning.md#version-bumps)).
 
 ## 10. Error codes

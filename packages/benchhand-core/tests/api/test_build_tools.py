@@ -670,3 +670,73 @@ def test_a_succeeded_build_is_credited_only_while_its_scene_files_hold(
         )
         assert not _credited(server, job_id)
         server.restart()
+
+
+# ---- an older kernel provider (PR #1177 review r1, P0: an integer parameter is never retyped) -------------------
+
+
+def _record_parameters(server: Server, job_id: str, pn: str) -> dict[str, Any]:
+    """The parameters the fixture provider got for ``pn``, as its build record holds them."""
+    record = server.job_dir(job_id) / "kernel" / "cadquery" / "parts" / pn / "build.json"
+    return dict(json.loads(record.read_bytes())["parameters"])
+
+
+@pytest.mark.parametrize("parts", [None, ["LMP-0004"]], ids=["the-lamp", "the-shade-alone"])
+def test_a_part_with_an_integer_parameter_is_never_sent_to_a_provider_without_integer_parameters(
+    tmp_path: Path, lamp: tuple[World, str], parts: list[str] | None
+) -> None:
+    """A kernel provider older than protocol schema 2.9.0 would read LMP-0004's ``grip_flutes = 20`` as ``20.0``, so
+    the part fails with ``kernel.provider_outdated``, whose fix is to upgrade the provider, and the provider gets
+    nothing of it: its folder stays empty. The lamp's other parts have no integer, and still build. No receipt. Over
+    1 s: a provider process."""
+    server = make_server(tmp_path, *lamp, wrong="outdated")
+    try:
+        asked = {"version": server.version} | ({} if parts is None else {"parts": parts})
+        job_id, kept = _failed_build(server, asked)
+    finally:
+        server.close()
+
+    rows = {row["pn"]: row for row in kept["payload"]["parts"]}
+    assert rows["LMP-0004"]["state"] == "failed"
+    assert rows["LMP-0004"]["error"]["code"] == "kernel.provider_outdated"
+    assert "grip_flutes" in rows["LMP-0004"]["error"]["message"]
+    assert {pn: row["state"] for pn, row in rows.items() if pn != "LMP-0004"} == {
+        pn: "built" for pn in (*MADE, *SCENE) if parts is None and pn != "LMP-0004"
+    }
+    (refusal,) = [each for each in kept["findings"] if each["code"] == "kernel.provider_outdated"]
+    assert refusal["subject"] == "LMP-0004"
+    assert refusal["action"].startswith("upgrade the kernel provider")
+    assert list((server.job_dir(job_id) / "kernel" / "cadquery" / "parts" / "LMP-0004").iterdir()) == []
+    assert not (server.job_dir(job_id) / "receipt.json").exists()
+
+
+def test_a_part_with_no_integer_parameter_builds_on_a_provider_without_integer_parameters(
+    tmp_path: Path, lamp: tuple[World, str]
+) -> None:
+    """The older provider still builds a part whose parameters are all floats, strings and booleans, and gets them
+    as they are. Over 1 s: a provider process."""
+    server = make_server(tmp_path, *lamp, wrong="outdated")
+    try:
+        job_id = server.build({"version": server.version, "parts": ["LMP-0001"]})
+        status = server.finished(job_id)
+        kept = server.call("jobs.result", {"job_id": job_id})["payload"]["result"]
+    finally:
+        server.close()
+
+    assert status["payload"]["status"] == "succeeded", kept
+    assert [(row["pn"], row["state"]) for row in kept["payload"]["parts"]] == [("LMP-0001", "built")]
+    assert not any(type(value) is int for value in _record_parameters(server, job_id, "LMP-0001").values())
+    assert (server.job_dir(job_id) / "receipt.json").is_file()
+
+
+def test_a_provider_that_lists_integer_parameters_gets_an_integer_parameter_as_an_integer(
+    server: Server,
+) -> None:
+    """Over 1 s: a provider process. LMP-0004's ``grip_flutes = 20`` reaches the provider as the JSON integer
+    ``20``, and its ``knuckle_r = 9.0`` as the number ``9.0``."""
+    job_id = server.build({"version": server.version, "parts": ["LMP-0004"]})
+
+    assert server.finished(job_id)["payload"]["status"] == "succeeded"
+    parameters = _record_parameters(server, job_id, "LMP-0004")
+    assert (type(parameters["grip_flutes"]), parameters["grip_flutes"]) == (int, 20)
+    assert (type(parameters["knuckle_r"]), parameters["knuckle_r"]) == (float, 9.0)

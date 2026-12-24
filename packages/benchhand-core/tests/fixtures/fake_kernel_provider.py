@@ -10,9 +10,10 @@ and a model with its build item) whose model metadata, says ``<format> of <pn>``
 ``mass_props`` works until the host cancels it. A ``kernel/build`` of the ``parts`` stage passes each part: it writes
 the part's STEP, whose text is ``STEP of <pn>``, its GLB, features and build record at the request's destinations
 and lists each under its role, except a part whose parameters hold ``fail = true``, which fails with
-``kernel.model_failed`` (design-v8.7 §5 Build; M3.7). An ``assemble`` stage reads each geometry file once and fails
-with ``kernel.geometry_mismatch`` unless its sha256 is the one named, then writes each model's four files, whose text
-is ``<output> of <model>``, at the request's destinations and lists each under its role. It reads no other geometry:
+``kernel.model_failed`` (design-v8.7 §5 Build; M3.7). Each build record holds the part's ``parameters`` as they
+arrived, so a test reads their JSON types. An ``assemble`` stage reads each geometry file once and fails with
+``kernel.geometry_mismatch`` unless its sha256 is the one named, then writes each model's four files, whose text is
+``<output> of <model>``, at the request's destinations and lists each under its role. It reads no other geometry:
 what a test checks is that the request reached it as the host built it. The provider's name is its first argument,
 ``kernel-build123d`` when it has none.
 Its second argument, when given, is a way its ``kernel/build`` reply is wrong, for the host's checks of it:
@@ -20,7 +21,9 @@ Its second argument, when given, is a way its ``kernel/build`` reply is wrong, f
 part's folder; ``two-rows``, a failing row beside each passing one. Its ``assemble`` reply is otherwise whole but
 wrong in one way: ``assemble-coverage-fail`` and ``assemble-coverage-unknown``, that coverage;
 ``assemble-stale-sha256``, a product STEP written with other bytes than the ones its output's sha256 names, as when
-the file is replaced between the worker's result and the artifact list."""
+the file is replaced between the worker's result and the artifact list. It lists ``integer-parameters``, as a
+kernel provider built for protocol schema 2.9.0 does, except with the second argument ``outdated``, which lists
+none, as an older provider (bead bhn-ni4ib.43)."""
 
 from __future__ import annotations
 
@@ -85,10 +88,15 @@ def _mesh(fmt: str, text: str) -> bytes:
 
 NAME = sys.argv[1] if len(sys.argv) > 1 else "kernel-build123d"
 WRONG = sys.argv[2] if len(sys.argv) > 2 else None
+FEATURES = ("progress", "artifacts", "cancel", "project-root")
 provider = Provider(
     NAME,
     "1.0.0",
-    ProviderOptions(needs=Needs(freecad=False, chromium=False, network=False), max_in_flight=1),
+    ProviderOptions(
+        needs=Needs(freecad=False, chromium=False, network=False),
+        max_in_flight=1,
+        optional_features=FEATURES if WRONG == "outdated" else (*FEATURES, "integer-parameters"),
+    ),
 )
 
 
@@ -159,7 +167,12 @@ def build(params: HookParamsBase, ctx: Context) -> HookResultBase:
             artifacts.append(ctx.write_artifact(name, files[role], media, role))
         record = Path(outputs["record"]).relative_to(ctx.out_dir).as_posix()
         artifacts.append(
-            ctx.write_artifact(record, json.dumps({"pn": pn}).encode(), "application/json", "part-build")
+            ctx.write_artifact(
+                record,
+                json.dumps({"pn": pn, "parameters": part.get("parameters") or {}}).encode(),
+                "application/json",
+                "part-build",
+            )
         )
         rows.append({"pn": pn, "status": "pass", "warnings": [], "record": record})
         if WRONG == "two-rows":

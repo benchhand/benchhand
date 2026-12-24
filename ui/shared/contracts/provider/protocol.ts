@@ -92,7 +92,7 @@ export type KernelCode = string;
  */
 export type KernelBuildInput = KernelBuildPartsInput | KernelBuildAssembleInput;
 /**
- * One parameter a model reads: a number or a vector in project units, a string of at most 256 characters, or a boolean, passed as it is
+ * One parameter a model reads: an integer, a number or a vector in project units, a string of at most 256 characters, or a boolean, passed as it is. An integer stays an integer, as part.toml's TOML types it, so a model can count with it (`range(n)`); a number with a fraction or a decimal point, such as `20.0`, stays a number
  */
 export type KernelParameter = number | KernelParameterVector | KernelParameterText | boolean;
 /**
