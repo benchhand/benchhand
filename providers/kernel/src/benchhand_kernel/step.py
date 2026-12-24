@@ -40,6 +40,9 @@ HEADER_TIME = "1980-01-01T00:00:00"
 """The fixed ``FILE_NAME`` time stamp (research R5): the date the 3MF writer's zip entries carry too."""
 SCHEMA = "AP242DIS"
 """OCCT's name for the AP242 schema ``write.step.schema`` takes."""
+MAX_PER_SOLID = 1000
+"""The most solids a read-back measures one by one (``PartBuildMetrics.per_solid``). A shape of more is counted
+first and its solids aren't measured, so the cap bounds the work as well as the record."""
 _DATA = re.compile(rb"^DATA;[ \t]*\r?\n(.*?)^ENDSEC;", re.DOTALL | re.MULTILINE)
 
 
@@ -74,7 +77,7 @@ class ReadBack:
     bounds_mm: tuple[tuple[float, float, float], tuple[float, float, float]]
     per_solid: tuple[measure.SolidMeasure, ...] = ()
     """Each solid's box and pose, in the order of ``measure.solid_measures``, taken before anything meshes the
-    shape."""
+    shape; none for a shape of more than ``MAX_PER_SOLID`` solids, which is counted and not measured."""
     shape: Any = field(default=None, compare=False, repr=False)
     """The shape the file reads back as, an OCCT ``TopoDS_Shape``: what the part's GLB is made from and checked
     against."""
@@ -214,13 +217,14 @@ def read_step(path: Path) -> ReadBack:
     """Read the STEP file at ``path`` back: the name of its one free shape and that shape's measurements.
     ``StepError`` when the file doesn't read, or holds other than one top-level shape."""
     name, shape = read_shape(path)
+    solids = measure.count_solids(shape)
     return ReadBack(
         name,
         measure.is_valid(shape),
-        measure.count_solids(shape),
+        solids,
         measure.count_faces(shape),
         measure.mass_of(shape).volume_mm3,
         measure.bounds_of(shape),
-        measure.solid_measures(shape),
+        measure.solid_measures(shape) if solids <= MAX_PER_SOLID else (),
         shape,
     )

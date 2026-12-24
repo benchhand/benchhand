@@ -122,12 +122,17 @@ def measured_solids(records: Mapping[str, PartBuildRecord]) -> MeasuredSolids:
     ``metrics.per_solid``, the kernel's box and pose of each solid, which it measured from the STEP file it wrote
     (record/part-build 0.3.0, provider protocol 2.11.0). A tree made with them checks the geometry. Raises
     ``DocumentTreeError`` for a record that holds no ``per_solid``, as one from an older kernel provider or of a part
-    of more than 1,000 solids doesn't, or one that doesn't number its solids, so no tree stands in for the boxes."""
+    of more than 1,000 solids doesn't, one that doesn't number its solids, or one whose read-back isn't valid or
+    didn't find the solids the build required, as cache reuse refuses it, so no tree stands in for the boxes."""
     found = MeasuredSolids({}, {}, {})
     for pn, record in records.items():
         metrics = record.metrics
         if record.pn != pn:
             raise DocumentTreeError(f"the build record given for {pn} is the record of {record.pn}")
+        if not (record.readback.valid and record.readback.solids_match):
+            raise DocumentTreeError(
+                f"the build record of {pn} has a read-back that isn't valid with the declared solids"
+            )
         if metrics.per_solid is None:
             raise DocumentTreeError(
                 f"the build record of {pn} measures no solid, so its solids have no expected box"

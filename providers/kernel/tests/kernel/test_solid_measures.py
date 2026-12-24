@@ -8,9 +8,9 @@ core's expected FreeCAD document tree (M4.18) checks the readback against.
 
 The oracle reads the STEP file again through OCCT's plain ``STEPControl_Reader`` and walks its solids with a
 ``TopExp_Explorer``, not the XCAF reader and the indexed map the kernel uses. The lamp's parts are CadQuery models, so
-the lamp tests run in the CadQuery suite; the two-solid part runs in both suites. The lamp's six parts build once for
-the module, about 16 seconds in the CadQuery suite, which CI's provider-conformance job runs and a pull request's fast
-tier never does: one build of every part is what the acceptance names."""
+the lamp tests run in the CadQuery suite; the two-solid part and the 1,000-solid cap run in both suites. The lamp's
+six parts build once for the module, about 16 seconds in the CadQuery suite, which CI's provider-conformance job runs
+and a pull request's fast tier never does: one build of every part is what the acceptance names."""
 
 from __future__ import annotations
 
@@ -26,6 +26,8 @@ from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentEx
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from benchhand_core.freecad.document_tree import expected_document_tree, measured_solids
 from benchhand_core.kernel.part_plan import StagedFile, part_stages
+from benchhand_kernel import part as part_module
+from benchhand_kernel import step
 from provider_driver import provider
 
 LAMP_FDM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm"
@@ -190,3 +192,32 @@ def test_a_part_of_two_solids_reports_each_solids_box_and_pose(tmp_path: Path) -
     for each, (box, pose) in zip(metrics["per_solid"], expected, strict=True):
         assert_close(each["bounds_mm"], box)
         assert_close(each["pose"], pose)
+
+
+def boxes_step(path: Path, count: int) -> Path:
+    """A STEP file of one compound of ``count`` unit cubes 2 mm apart along x, written by the kernel's writer."""
+    from OCP.BRep import BRep_Builder  # noqa: PLC0415
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox  # noqa: PLC0415
+    from OCP.gp import gp_Pnt  # noqa: PLC0415
+    from OCP.TopoDS import TopoDS_Compound  # noqa: PLC0415
+
+    builder, compound = BRep_Builder(), TopoDS_Compound()
+    builder.MakeCompound(compound)
+    for index in range(count):
+        builder.Add(compound, BRepPrimAPI_MakeBox(gp_Pnt(2.0 * index, 0, 0), 1, 1, 1).Shape())
+    step.write_step(compound, "boxes", path)
+    return path
+
+
+@pytest.mark.parametrize(("count", "measured"), [(1000, 1000), (1001, 0)])
+def test_a_part_of_more_than_1000_solids_is_counted_and_none_of_its_solids_measured(
+    tmp_path: Path, count: int, measured: int
+) -> None:
+    """The cap bounds the work, not only the record: at 1,000 solids each is measured and the record holds them; at
+    1,001 the read-back counts them and measures none, and the record has no ``per_solid``."""
+    read = step.read_step(boxes_step(tmp_path / "boxes.step", count))
+
+    assert (read.solids, len(read.per_solid)) == (count, measured)
+    assert len(part_module._per_solid(read).get("per_solid", [])) == measured
+    if measured:
+        assert_close(list(read.per_solid[-1].bounds_mm), [1998.0, 0.0, 0.0, 1999.0, 1.0, 1.0])

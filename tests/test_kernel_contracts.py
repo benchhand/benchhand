@@ -245,6 +245,7 @@ FIXTURE_CASES = {
         PART_BUILD,
         f"{PART_BUILD}#/$defs/PartBuildOutput",
         f"{PART_BUILD}#/$defs/PartBuildMetrics",
+        f"{PART_BUILD}#/$defs/PartBuildSolid",
         f"{PART_BUILD}#/$defs/PartBuildGlbLayout",
     ],
     "kernel/settings": [SETTINGS],
