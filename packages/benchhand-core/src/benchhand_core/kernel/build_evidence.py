@@ -40,8 +40,9 @@ flow engine's ``build`` facts (M3.8, :mod:`benchhand_core.tools.build_facts`).
 rule above but the payload's part states, and the part asked must have a built or reused row. Then it copies that
 part's STEP and features document out of the job directory: the receipt's one row of each for the part, each file
 read once, with no link followed, within a cap the caller sets, into a new file, and held to the row's sha256 and
-size. A topology run reads a part's design space so (design-v8.7 §6 Topology optimisation; M3.21), and never from a
-path it was handed."""
+size. It gives the part's ``part.toml`` too, as the version commit holds it in git, never the job's staged copy, so
+a reader holds what it was asked to the saved part, such as a topology run's load cases. A topology run reads a
+part's design space so (design-v8.7 §6 Topology optimisation; M3.21), and never from a path it was handed."""
 
 from __future__ import annotations
 
@@ -124,10 +125,23 @@ class BuiltFile:
 
 @dataclass(frozen=True)
 class BuiltPart:
-    """A built part's ``step`` and ``features`` document, as :func:`copy_built_part` copied them."""
+    """A built part's ``step`` and ``features`` document, as :func:`copy_built_part` copied them, and the text of
+    its ``part.toml`` at the build's version commit, ``part_file``."""
 
     step: BuiltFile
     features: BuiltFile
+    part_file: str
+
+
+@dataclass(frozen=True)
+class _Held:
+    """A job directory whose build holds: its open descriptor, which the caller closes, its receipt, its checks
+    document and the project's id."""
+
+    folder: int
+    receipt: dict[str, Any]
+    checks: dict[str, Any]
+    project_id: str
 
 
 class _Missing(Exception):
@@ -163,11 +177,11 @@ def credited_checks(
     ``build.evidence_missing`` or ``build.reuse_unbound``, and no check of it counts."""
     try:
         payload = _payload(kept, job_id)
-        folder, (_, checks) = _verified_folder(root, (job_id, _reported_commit(payload)), payload)
-        os.close(folder)
+        held = _verified_folder(root, (job_id, _reported_commit(payload)), payload)
+        os.close(held.folder)
     except _Missing as missing:
         return _missing_finding(job_id, missing)
-    return list(checks["checks"])
+    return list(held.checks["checks"])
 
 
 def copy_built_part(
@@ -180,17 +194,22 @@ def copy_built_part(
     that lists no STEP or no features document of ``pn``, or ``build.reuse_unbound``."""
     job_id, commit = build
     try:
-        folder, (receipt, _) = _verified_folder(root, (job_id, commit), None)
+        held = _verified_folder(root, (job_id, commit), None)
         try:
-            if pn not in {row["pn"] for row in receipt["parts"]}:
+            if pn not in {row["pn"] for row in held.receipt["parts"]}:
                 raise _Missing(f"its receipt has no part row of {pn}, built or reused")
-            step, features = _part_rows(receipt["outputs"], pn)
+            step, features = _part_rows(held.receipt["outputs"], pn)
+            _source_folder(held.folder)
+            assert root is not None  # _verified_folder refuses no root
+            source = root / JOB_DIRS / f"{JOB_DIR_PREFIX}{job_id}" / SOURCE_DIR
+            version = _version(root, source, commit, held.project_id, EVIDENCE_MISSING)
             return BuiltPart(
-                _copy_row(folder, step, into / "part.step", caps[0]),
-                _copy_row(folder, features, into / "features.json", caps[1]),
+                _copy_row(held.folder, step, into / "part.step", caps[0]),
+                _copy_row(held.folder, features, into / "features.json", caps[1]),
+                _part_text(version.tree, pn),
             )
         finally:
-            os.close(folder)
+            os.close(held.folder)
     except _Missing as missing:
         return _missing_finding(job_id, missing)
 
@@ -204,9 +223,7 @@ def _missing_finding(job_id: str, missing: _Missing) -> Finding:
     return error(missing.code, shown, message[:4000], subject=job_id if named else "job", action=_ACTION)
 
 
-def _verified_folder(
-    root: Path | None, build: tuple[str, str], payload: Mapping[str, Any] | None
-) -> tuple[int, tuple[dict[str, Any], dict[str, Any]]]:
+def _verified_folder(root: Path | None, build: tuple[str, str], payload: Mapping[str, Any] | None) -> _Held:
     """A descriptor of the job directory of the build ``build``, its job id and version commit, below ``root``, with
     its receipt and checks document, once the whole build holds (the module's rules), its part rows held to the kept
     ``payload``'s part states when there is one; the caller closes the descriptor."""
@@ -227,7 +244,7 @@ def _verified_folder(
     except BaseException:
         os.close(folder)
         raise
-    return folder, (receipt, checks)
+    return _Held(folder, receipt, checks, project_id)
 
 
 def _payload(kept: Mapping[str, Any] | None, job_id: str) -> Mapping[str, Any]:
@@ -424,15 +441,23 @@ def _check_parts(
 def _made(tree: pygit2.Tree, pn: str) -> bool:
     """Whether the version commit's ``parts/<pn>/part.toml`` makes the part, which the build publishes the STEP
     of as ``step/<pn>.step``; ``_Missing`` when that file can't be read."""
+    try:
+        supply = tomllib.loads(_part_text(tree, pn)).get("supply")
+    except tomllib.TOMLDecodeError:
+        raise _Missing(f"the version commit's parts/{pn}/part.toml can't be read") from None
+    return supply == PartSupply.make.value
+
+
+def _part_text(tree: pygit2.Tree, pn: str) -> str:
+    """The text of the version commit's ``parts/<pn>/part.toml``, read bounded; ``_Missing`` when it can't be."""
     path = f"parts/{pn}/part.toml"
     try:
         entry = tree[path]
         if not isinstance(entry, pygit2.Blob) or entry.size > DOCUMENT_MAX_BYTES:
             raise KeyError(path)
-        supply = tomllib.loads(entry.data.decode()).get("supply")
-    except (KeyError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return entry.data.decode()
+    except (KeyError, UnicodeDecodeError):
         raise _Missing(f"the version commit's {path} can't be read") from None
-    return supply == PartSupply.make.value
 
 
 def _check_published(
@@ -452,16 +477,16 @@ def _check_published(
         raise _Missing(f"its {role} isn't the STEP {pn}'s entry gave")
 
 
-def _version(root: Path, source: Path, commit: str, project_id: str) -> _Version:
+def _version(root: Path, source: Path, commit: str, project_id: str, code: str = REUSE_UNBOUND) -> _Version:
     """The version commit's manifest of the project, read in the folder the staged manifest names, and its tree
-    of that folder; ``_Missing`` when git holds no such version of this project."""
+    of that folder; ``_Missing`` with ``code`` when git holds no such version of this project."""
     store = find_store(root)
     try:
         staged = VersionManifest.model_validate_json(_bounded(source / MANIFEST_FILE))
     except (OSError, ValidationError):
         raise _Missing(f"its staged {MANIFEST_FILE} can't be read") from None
     if not isinstance(store, Store):
-        raise _Missing("the project's repository can't be opened", REUSE_UNBOUND)
+        raise _Missing("the project's repository can't be opened", code)
     try:
         oid = pygit2.Oid(hex=commit)
         manifest = read_manifest(store.repo, oid, staged.project)
@@ -470,11 +495,9 @@ def _version(root: Path, source: Path, commit: str, project_id: str) -> _Version
         if prefix:
             tree = store.repo[tree[prefix].id].peel(pygit2.Tree)
     except (KeyError, ValueError, pygit2.GitError):
-        raise _Missing(
-            f"the repository holds no version commit {commit} of the project", REUSE_UNBOUND
-        ) from None
+        raise _Missing(f"the repository holds no version commit {commit} of the project", code) from None
     if manifest is None or manifest.project_id != project_id:
-        raise _Missing(f"the version commit {commit} holds no manifest of this project", REUSE_UNBOUND)
+        raise _Missing(f"the version commit {commit} holds no manifest of this project", code)
     return _Version(manifest, tree)
 
 

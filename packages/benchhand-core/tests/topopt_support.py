@@ -4,7 +4,11 @@
 
 """The bytes of a topology field as the provider's writer, meshio 5.3.5, writes them: an XML VTU whose arrays are
 base64 of a header and of zlib blocks. ``vtu`` builds one for the given densities, so a test can make a field with a
-chosen density, in as many blocks as it needs. ``tests/topopt/test_field.py`` holds it to a field meshio wrote."""
+chosen density, in as many blocks as it needs. ``tests/topopt/test_field.py`` holds it to a field meshio wrote.
+
+``MESH`` is the fixed mesh of the fake solver providers: a gmsh MSH 4.1 ASCII file, as ``solver-calculix`` writes one,
+of 4 linear tetrahedra on 5 nodes, with a surface triangle beside them, which the core skips. Their volumes are 1, 1, 4
+and 1.5 sixths of a cubic mm, so a field of 1, 1, 0.25 and 0 keeps 0.4 of the volume."""
 
 from __future__ import annotations
 
@@ -13,6 +17,34 @@ import struct
 import zlib
 from collections.abc import Sequence
 
+MESH = b"""$MeshFormat
+4.1 0 8
+$EndMeshFormat
+$Nodes
+1 5 1 5
+3 1 0 5
+1
+2
+3
+4
+5
+0 0 0
+1 0 0
+0 1 0
+0 0 1
+-3.5 1.5 4
+$EndNodes
+$Elements
+2 5 1 5
+2 1 2 1
+5 1 2 3
+3 1 4 4
+1 1 2 3 4
+2 2 3 4 5
+3 1 2 3 5
+4 1 2 4 5
+$EndElements
+"""
 BLOCK_BYTES = 0x8000
 """The size of an uncompressed block, as VTK's and meshio's zlib writer cut an array."""
 

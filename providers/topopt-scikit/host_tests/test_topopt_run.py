@@ -7,17 +7,18 @@ M3.21, bead bhn-ni4ib.22).
 
 The design space is ``topopt-cantilever``: a 120 x 40 x 10 mm block, x along its length, held at the end face x = 0,
 with 100 N down (-y) on the 10 mm strip at the lower edge of the end face x = 120, and a pad of the top face, from
-x = 50 to 70, to keep. gmsh writes its STEP, with the strip and the pad as faces of their own, into a build job
-directory of the part with its features document and the receipt that lists both (``support.hand_built``), and the core
+x = 50 to 70, to keep. The block is saved as a made part with that load case, and gmsh writes its STEP, with the strip
+and the pad as faces of their own, into a build job directory of the part with its features document and the receipt
+that lists both (``support.hand_built``), and the core
 runs the whole flow on that build as ``benchhand`` does from this checkout: the shipped ``solver-calculix`` and
 ``topopt-scikit`` manifests and locks, each built into its own environment, the core's copy of the built STEP, gmsh
 meshing it at 5 mm, the core's copy of that mesh, scikit-topt on it and the record published with the field. The two
 environments need the network and a minute or more on a cold cache.
 
 The run is made four times on one host: twice to convergence at a volume fraction of 0.4, which two runs compare on the
-units, groups, mesh quality, density bounds and achieved fraction (K-3), never on their bytes; once stopped after its
-first iteration, which can't converge, since the criteria compare two; and once at a volume fraction of 1, stopped after
-its first iteration, whose field is solid and whose compliance is the stiff block's own. The compliance of a uniform
+units, groups, mesh counts and quality, density bounds and achieved fraction (K-3), never on their bytes; once stopped
+after its first iteration, which can't converge, since the criteria compare two; and once at a volume fraction of 1,
+stopped after its first iteration, whose field is solid and whose compliance is the stiff block's own. The compliance of a uniform
 density of 0.4 on that mesh is that one over the stiffness SIMP gives a density of 0.4, ``E_MIN + (1 - E_MIN) * 0.4 **
 3`` of the solid's, since the stiffness of every element scales by the same share.
 
@@ -50,6 +51,9 @@ BUNDLE_ONLY = "BENCHHAND_TEST_GMSH_FROM_FREECAD"
 RECORD_SCHEMA = "https://benchhand.dev/contracts/solver/topopt.schema.json"
 UV = shutil.which("uv")
 PART = "BLOCK-0001"
+TIP = {"id": "tip", "fixed": ["fixed_end"], "forces": [{"feature": "load_strip", "n": [0, -100, 0]}]}
+TIP_TOML = '\n[[load_case]]\nid = "tip"\nfixed = ["fixed_end"]\nforces = [{ feature = "load_strip", n = [0, -100, 0] }]\n'
+"""The saved part's ``tip`` case, which the run is asked for."""
 MAX_WAIT_S = 1800
 PENALTY, E_MIN = 3.0, 1e-3
 """SIMP's power and the void's share of the stiffness, ``benchhand_topopt_scikit.run``'s ``PENALTY`` and
@@ -137,19 +141,12 @@ def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, tuple[TopoptOutc
         edge = checkout_edge(root, monkeypatch, v8=True)
         host = edge.providers
         assert host is not None
-        source = hand_built(host.project_root, PART, step.read_bytes(), json.dumps(FEATURES).encode())
+        files = (step.read_bytes(), json.dumps(FEATURES).encode())
+        source = hand_built(host.project_root, PART, files, TIP_TOML)
         request = TopoptRequest(
             source=source,
             material=SolverElasticMaterial.model_validate({"eMpa": 2000, "nu": 0.35}),
-            cases=[
-                LoadCase.model_validate(
-                    {
-                        "id": "tip",
-                        "fixed": ["fixed_end"],
-                        "forces": [{"feature": "load_strip", "n": [0, -100, 0]}],
-                    }
-                )
-            ],
+            cases=[LoadCase.model_validate(TIP)],
             keep=["top_pad"],
             size_mm=5.0,
             volume_fraction=0.4,
@@ -183,6 +180,17 @@ def _record(destination: Path) -> dict[str, Any]:
 def _root(destination: Path) -> Path:
     """The fixture's folder, from a run folder ``<root>/project/.benchhand/cache/topopt/<run>``."""
     return destination.parents[4]
+
+
+def _saved_commit(project: Path) -> str:
+    """The version commit of the project's one save, ``support.hand_built``'s."""
+    found = subprocess.run(  # noqa: S603 - git on the test's own repository
+        ["git", "-C", str(project), "rev-parse", "v0.1.0^{commit}"],  # noqa: S607
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return found.stdout.strip()
 
 
 def test_the_cantilever_converges_within_200_iterations_to_the_volume_target(
@@ -219,7 +227,7 @@ def test_the_record_names_the_mesh_digest_the_version_the_part_the_load_cases_an
     assert len(mesh["sha256"]) == 64
     assert record["part"] == PART
     assert record["source"] == {
-        "versionCommit": hashlib.sha1(PART.encode()).hexdigest(),  # noqa: S324 - support.hand_built's commit
+        "versionCommit": _saved_commit(_root(destination) / "project"),
         "stepSha256": hashlib.sha256(
             (_root(destination) / "geometry" / "block.step").read_bytes()
         ).hexdigest(),
@@ -245,8 +253,12 @@ def test_two_runs_give_the_same_units_groups_mesh_quality_density_bounds_and_ach
 ) -> None:
     first, second = (_record(runs[name][1]) for name in ("first", "second"))
     assert runs["first"][1] != runs["second"][1]
-    for key in ("units", "mesh", "density", "achievedVolumeFraction", "cases", "keep", "source"):
+    for key in ("units", "density", "achievedVolumeFraction", "cases", "keep", "source"):
         assert first[key] == second[key], key
+    digests = ("sha256", "groupMapSha256")
+    assert {key: value for key, value in first["mesh"].items() if key not in digests} == {
+        key: value for key, value in second["mesh"].items() if key not in digests
+    }
 
 
 def test_the_field_is_one_vtu_with_one_value_for_each_element_and_no_step_stl_or_glb_is_written(

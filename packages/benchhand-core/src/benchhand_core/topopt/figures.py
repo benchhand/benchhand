@@ -9,7 +9,8 @@ The figures are the provider's account of its run, and the record copies them, s
 the request is refused, never recorded:
 
 - the compliance history has one value for each iteration, and the run took at most the iterations it was allowed;
-- the field keeps at most the volume fraction asked, up to the provider's ``VOLUME_TOLERANCE``;
+- the share of the volume the provider says the field keeps is at most the volume fraction asked, up to the
+  provider's ``VOLUME_TOLERANCE``;
 - a run that says it converged took two iterations or more, since the criteria compare two, and its last compliance
   changed by under ``COMPLIANCE_TOLERANCE`` of its value, the criterion the provider stops on
   (``benchhand_topopt_scikit.run.converged``): the density change it also stops on isn't in the figures;
@@ -17,9 +18,15 @@ the request is refused, never recorded:
   early only when it converges.
 
 The field the core read is held to the mesh it kept: one value for each of the mesh's volume elements, as the figures
-say too, and every element of a kept group present, at a density of exactly 1, as the provider leaves it."""
+say too, under exactly the mesh's element ids, and every element of a kept group at a density of exactly 1, as the
+provider leaves it. The core weighs the field by the volume of each element, as the provider does
+(``benchhand_topopt_scikit.run``), and never takes the provider's word for it: that share of the volume must be at
+most the volume fraction asked, up to ``VOLUME_TOLERANCE``, and the provider's figure must be that share, up to
+``AGREEMENT``, the rounding of two sums of one field."""
 
 from __future__ import annotations
+
+import math
 
 from benchhand_contracts.models.provider.protocol_schema import SolverDensityOutput
 
@@ -28,12 +35,21 @@ from benchhand_core.topopt.field import Field
 from benchhand_core.topopt.mesh import CoreMesh
 from benchhand_core.topopt.plan import GroupPlan
 
-__all__ = ["COMPLIANCE_TOLERANCE", "VOLUME_TOLERANCE", "check_field", "check_figures"]
+__all__ = [
+    "AGREEMENT",
+    "COMPLIANCE_TOLERANCE",
+    "VOLUME_TOLERANCE",
+    "achieved_fraction",
+    "check_field",
+    "check_figures",
+]
 
 COMPLIANCE_TOLERANCE = 0.001
 """The relative change of the compliance between the last two iterations under which a run has converged: 0.1 %."""
 VOLUME_TOLERANCE = 1e-3
 """How far the field's share of the volume may pass the volume fraction asked."""
+AGREEMENT = 1e-6
+"""How far the provider's achieved volume fraction may be from the one the core weighs from the field and the mesh."""
 NOT_CONVERGED = "topopt.not_converged"
 
 
@@ -73,9 +89,13 @@ def _check_converged(compliance: list[float]) -> None:
         )
 
 
-def check_field(field: Field, output: SolverDensityOutput, mesh: CoreMesh, plan: GroupPlan) -> None:
+def check_field(
+    field: Field, output: SolverDensityOutput, mesh: CoreMesh, asked: tuple[GroupPlan, float]
+) -> None:
     """Raise :class:`~benchhand_core.topopt.errors.Stopped` unless ``field`` holds one value for each volume element
-    of ``mesh``, as ``output`` says, and each element of the plan's kept groups at a density of exactly 1."""
+    of ``mesh``, under its ids, as ``output`` says, each element of the plan's kept groups at a density of exactly 1,
+    and the share of the volume it keeps is at most the volume fraction asked and the one ``output`` says."""
+    plan, volume_fraction = asked
     count = len(field.density)
     if not count == output.elements == mesh.output.elements:
         raise Stopped.field_invalid(
@@ -83,6 +103,12 @@ def check_field(field: Field, output: SolverDensityOutput, mesh: CoreMesh, plan:
             f"{mesh.output.elements} volume elements"
         )
     density = dict(zip(field.elements, field.density, strict=True))
+    foreign = sorted(density.keys() ^ mesh.cells.volume.keys())
+    if foreign:
+        raise Stopped.field_invalid(
+            f"the field's element ids aren't the mesh's volume elements: {len(foreign)} are in one and not the "
+            f"other, such as {foreign[0]}"
+        )
     kept = {
         element.root for group in mesh.groups.groups if group.id in plan.keep for element in group.elements
     }
@@ -91,4 +117,24 @@ def check_field(field: Field, output: SolverDensityOutput, mesh: CoreMesh, plan:
         shown = ", ".join(str(element) for element in soft[:5])
         raise Stopped.field_invalid(
             f"the field leaves {len(soft)} elements of a kept group missing or below a density of 1, such as {shown}"
+        )
+    _check_volume(achieved_fraction(density, mesh.cells.volume), output, volume_fraction)
+
+
+def achieved_fraction(density: dict[int, float], volume: dict[int, float]) -> float:
+    """The share of the mesh's volume the field ``density`` keeps: each element's density weighed by its volume."""
+    return math.fsum(density[element] * each for element, each in volume.items()) / math.fsum(volume.values())
+
+
+def _check_volume(achieved: float, output: SolverDensityOutput, volume_fraction: float) -> None:
+    said = output.achieved_volume_fraction
+    if not achieved <= volume_fraction + VOLUME_TOLERANCE:
+        raise Stopped.field_invalid(
+            f"the field keeps {achieved:.6f} of the mesh's volume, over the volume fraction of {volume_fraction} "
+            f"asked by more than {VOLUME_TOLERANCE}"
+        )
+    if said is None or not abs(said - achieved) <= AGREEMENT:
+        raise Stopped.field_invalid(
+            f"the solver/density output says the field keeps {said} of the volume, but the field keeps "
+            f"{achieved:.6f} of the mesh's volume"
         )

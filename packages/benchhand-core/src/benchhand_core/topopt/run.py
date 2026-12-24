@@ -147,7 +147,7 @@ def run_topopt(
     plan = plan_groups(request.cases, request.keep)
     folder = Path(tempfile.mkdtemp(prefix="topopt-", dir=work))
     try:
-        source = stage_source(host.project_root, request.source, folder / "source")
+        source = stage_source(host.project_root, request.source, folder / "source", request.cases)
         mesh = _mesh(hooks, (request, source), plan, folder)
         output, field = _density(hooks, request, plan, mesh, folder)
         record = build_record(request, (source, plan, mesh), output, field)
@@ -214,7 +214,7 @@ def _density(
         )
     check_figures(output, request.volume_fraction, request.max_iterations)
     field = _field(fields[0])
-    check_field(field.field, output, mesh, plan)
+    check_field(field.field, output, mesh, (plan, request.volume_fraction))
     return output, field
 
 

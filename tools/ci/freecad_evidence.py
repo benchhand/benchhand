@@ -67,6 +67,7 @@ RUNTIME_PATHS = (
     "providers/solver-calculix/src",
     "providers/solver-calculix/uv.lock",
     "packages/benchhand-core/src/benchhand_core/topopt",
+    "packages/benchhand-core/src/benchhand_core/kernel/build_evidence.py",
     "providers/topopt-scikit/src",
     "providers/topopt-scikit/uv.lock",
     "uv.lock",
@@ -74,8 +75,8 @@ RUNTIME_PATHS = (
 )
 """What the host runtime is, as research R10 lists it: the FreeCAD code with its version list, spec 010's launcher and
 environment builder, the provider SDK, the contracts and their sources, the limit registry, the provider with its
-lock, the solver provider that meshes with the bundle's gmsh, with its lock, the core's topology run and the density
-provider with its lock, the workspace lock and this workflow."""
+lock, the solver provider that meshes with the bundle's gmsh, with its lock, the core's topology run, the build
+evidence it takes its source from and the density provider with its lock, the workspace lock and this workflow."""
 SUITE_PATHS = (
     "providers/freecad/tests/test_base_cases_freecad.py",
     "providers/freecad/tests/test_document_export_freecad.py",

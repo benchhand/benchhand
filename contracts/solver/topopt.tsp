@@ -289,8 +289,8 @@ model TopoptField {
     filterRadiusMm: 7.5,
     maxIterations: 200,
     converged: true,
-    iterations: 87,
-    compliance: #[412.5, 301.2, 288.9],
+    iterations: 4,
+    compliance: #[412.5, 301.2, 288.9, 288.8],
     achievedVolumeFraction: 0.4,
     density: #{ min: 0, max: 1 },
     field: #{

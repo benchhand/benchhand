@@ -40,15 +40,26 @@ from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.topopt import BuildSource, TopoptOutcome, TopoptRequest, run_topopt
 from kernel.test_build_job import FakeKernel
 from project.save_support import BRACKET, World, saved, world
-from topopt_support import vtu
+from topopt_support import MESH, vtu
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_solver_provider.py"
 PART = "BRK-0001"
-MESH = b"$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
 MESH_SHA256 = hashlib.sha256(MESH).hexdigest()
 FIELD = vtu([1.0, 1.0, 0.25, 0.0])
 SCHEMA = "https://benchhand.dev/contracts/solver/topopt.schema.json"
 TIP = {"id": "tip", "fixed": ["fixed_end"], "forces": [{"feature": "load_strip", "n": [0, -100, 0]}]}
+TIP_B = {**TIP, "forces": [{"feature": "load_strip", "n": [0, -200, 0]}]}
+"""The ``tip`` case of version B: the same id, features and support as A's, at twice the force."""
+
+
+def load_case(newtons: int) -> str:
+    """The ``tip`` table of the bracket's ``part.toml`` at ``newtons`` down."""
+    return (
+        '\n[[load_case]]\nid = "tip"\nfixed = ["fixed_end"]\n'
+        f'forces = [{{ feature = "load_strip", n = [0, {newtons}, 0] }}]\n'
+    )
+
+
 CACHE = (".benchhand", "cache", "topopt")
 
 
@@ -63,8 +74,9 @@ def features_of(pn: str) -> bytes:
 
 @dataclass(frozen=True)
 class Built:
-    """The saved bracket, built: its two versions' commits, ``A`` and ``B``, and the build jobs of ``A``, ``good``
-    and ``foreign``, whose kernel wrote a features document of another part for the bracket."""
+    """The saved bracket, built: its two versions' commits, ``A``, whose ``tip`` case is -100 N, and ``B``, whose
+    ``tip`` case is -200 N with the same features, and the build jobs of ``A``, ``good`` and ``foreign``, whose
+    kernel wrote a features document of another part for the bracket."""
 
     world: World
     commits: dict[str, str]
@@ -79,11 +91,14 @@ class Built:
 
 
 def bracket(tmp_path: Path) -> World:
-    """The one-part bracket project of ``save_support``, its part numbered ``BRK-0001``, saved and committed."""
+    """The one-part bracket project of ``save_support``, its part numbered ``BRK-0001`` and given the ``tip`` case
+    at -100 N, saved and committed."""
     source = tmp_path / "source"
     for path, text in BRACKET.items():
         (source / path.replace("P-0001", PART)).parent.mkdir(parents=True, exist_ok=True)
-        (source / path.replace("P-0001", PART)).write_text(text)
+        (source / path.replace("P-0001", PART)).write_text(
+            text + (load_case(-100) if path.endswith("part.toml") else "")
+        )
     (tmp_path / "world").mkdir()
     return world(tmp_path / "world", source=source)
 
@@ -100,7 +115,8 @@ def built(tmp_path_factory: pytest.TempPathFactory) -> Built:
     first = saved(found.save("the bracket"))
     good = _build(found, first.version, FakeKernel(features=features_of))
     foreign = _build(found, first.version, FakeKernel(features=lambda _pn: features_of("BRK-0002")))
-    (found.folder / "spec.md").write_text("A bracket, revised.\n")
+    part = found.folder / "parts" / PART / "part.toml"
+    part.write_text(part.read_text().replace(load_case(-100), load_case(-200)))
     second = saved(found.save("the bracket, revised"))
     assert second.version_commit != first.version_commit
     return Built(
@@ -305,6 +321,39 @@ def test_a_build_that_isnt_the_requested_version_s_or_part_s_stops_before_solver
     assert _runs(built) == before
 
 
+def test_a_load_case_of_another_version_is_refused_before_solver_mesh_and_the_saved_case_is_recorded(
+    make: Any, built: Built
+) -> None:
+    """P0 regression: B keeps A's ``tip`` id and features at -200 N. B's case with A's valid build stops before
+    ``solver/mesh`` with ``topopt.source_invalid`` and publishes nothing; A's own case runs and records -100 N."""
+    run: Run = make()
+    before = _runs(built)
+
+    refused = run.run(cases=[LoadCase.model_validate(TIP_B)])
+
+    assert refused.record is None and refused.finding is not None
+    assert refused.finding.code == "topopt.source_invalid"
+    assert "isn't the one parts/BRK-0001/part.toml at the version commit" in refused.finding.message
+    assert "-100.0" in refused.finding.message and "-200.0" in refused.finding.message
+    assert run.log() == []
+    assert _runs(built) == before
+    kept = run.run()
+    assert kept.record is not None, kept.finding
+    assert kept.record.model_dump(mode="json", by_alias=True)["cases"] == [
+        {"id": "tip", "held": [1], "loads": [{"group": 2, "forceN": [0.0, -100.0, 0.0]}]}
+    ]
+
+
+def test_a_load_case_the_saved_part_doesnt_hold_is_refused_before_solver_mesh(make: Any) -> None:
+    run: Run = make()
+
+    outcome = run.run(cases=[LoadCase.model_validate({**TIP, "id": "side"})])
+
+    assert outcome.finding is not None and outcome.finding.code == "topopt.source_invalid"
+    assert "isn't one of the [[load_case]] tables" in outcome.finding.message
+    assert run.log() == []
+
+
 def test_a_job_id_that_is_a_path_is_refused_before_any_folder_is_opened(make: Any, built: Built) -> None:
     run: Run = make()
     job = f"{built.jobs['good']}/../job-{built.jobs['good']}"
@@ -388,15 +437,19 @@ def test_a_density_reply_whose_figures_contradict_themselves_or_the_request_is_r
         ("out-of-range", "from 0 to 1"),
         ("short", "the field holds 3 values, the output says 4"),
         ("keep-soft", "missing or below a density of 1, such as 2"),
-        ("id-missing", "missing or below a density of 1, such as 2"),
+        ("id-missing", "aren't the mesh's volume elements: 2 are in one and not the other, such as 2"),
         ("id-duplicate", "each listed once"),
+        ("foreign-id", "aren't the mesh's volume elements: 2 are in one and not the other, such as 4"),
+        ("all-solid", "keeps 1.000000 of the mesh's volume, over the volume fraction of 0.4"),
     ],
 )
 def test_a_field_the_core_cant_keep_is_refused_and_neither_file_is_published(
     make: Any, built: Built, mode: str, why: str
 ) -> None:
     """P1 regression for the keep set: a kept element at 0.5, and its id missing or another listed twice at the same
-    array length, are each ``topopt.field_invalid``; the same field with every kept element at 1 is the ``ok`` run."""
+    array length, are each ``topopt.field_invalid``; the same field with every kept element at 1 is the ``ok`` run.
+    P0 regressions: a field whose ids are 1, 2, 3 and 5 on the mesh's 1 to 4, its kept 1 and 2 at 1, and an all-solid
+    field the reply says keeps 0.4 of the volume are ``topopt.field_invalid`` too."""
     run: Run = make(mode)
     before = _runs(built)
 
@@ -450,6 +503,7 @@ def test_a_refusal_of_either_provider_is_a_finding_with_its_reason_and_publishes
         ("swapped-groups", "aren't the groups the mesh request named"),
         ("miscount", "aren't the group map's"),
         ("second-order", "aren't the group map's"),
+        ("empty-keep", "the keep group 3 of top_pad holds no node or no volume element"),
     ],
 )
 def test_a_mesh_reply_that_doesnt_match_the_request_is_refused_before_any_density_run(
@@ -464,6 +518,36 @@ def test_a_mesh_reply_that_doesnt_match_the_request_is_refused_before_any_densit
     assert (outcome.finding.code, message in outcome.finding.message) == ("topopt.mesh_invalid", True)
     assert [call["hook"] for call in run.log()] == ["mesh"]
     assert _runs(built) == before
+
+
+def test_a_cache_with_no_atomic_no_replace_rename_publishes_no_run_folder(
+    make: Any, built: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P0 regression: the no-replace rename is missing, and the second of two moves would fail with ENOSPC. The run
+    is ``topopt.write_failed``, no run folder is made, and an earlier run's pair is unchanged."""
+    good = make(name="good").run()
+    assert good.field is not None and good.record_path is not None
+    pair = (good.field.read_bytes(), good.record_path.read_bytes())
+    before = _runs(built)
+    monkeypatch.setattr("benchhand_core.topopt.publish.rename_new_at", lambda *_: False)
+    rename, moves = os.rename, []
+
+    def second_fails(*args: Any, **kwargs: Any) -> None:
+        moves.append(args)
+        if len(moves) == 2:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        rename(*args, **kwargs)
+
+    monkeypatch.setattr(os, "rename", second_fails)
+    run_id = new_ulid()
+
+    outcome = make("other-field", name="other").run(run=run_id)
+
+    assert outcome.finding is not None and outcome.finding.code == "topopt.write_failed"
+    assert not (built.cache / run_id).exists()
+    assert _runs(built) == before
+    assert (good.field.read_bytes(), good.record_path.read_bytes()) == pair
+    assert "no atomic no-replace rename" in outcome.finding.message
 
 
 def _failing_record_write(monkeypatch: pytest.MonkeyPatch) -> None:

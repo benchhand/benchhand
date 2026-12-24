@@ -10,10 +10,11 @@ and made when it is missing, so a link at any of them is refused and nothing is 
 written into a new staging folder beside the run's, ``.<run>.<hex>.tmp``, each whole and synced, and the staging
 folder is then renamed to ``<run>`` by the platform's no-replace rename (:func:`~benchhand_core.storage.atomic.\
 rename_new_at`): the field and its record appear together, or not at all, and a run folder that is there already,
-with a good field of an earlier run or anything else, is never replaced. Where the file system has no no-replace
-rename, ``<run>`` is made with ``mkdir``, which fails on any name that is there, and the field, then the record, are
-renamed into it. A failure before the rename removes the staging folder and the files the run wrote in it, and
-nothing else."""
+with a good field of an earlier run or anything else, is never replaced. Where the system or the file system has no
+no-replace rename, the run is refused with ``topopt.write_failed``: there is no fallback of two moves, which a kill
+or a full disk between them would leave as a run folder with a field and no record. A failure before the rename,
+that refusal included, removes the staging folder and the files the run wrote in it, and nothing else, so no run
+folder is made."""
 
 from __future__ import annotations
 
@@ -36,6 +37,10 @@ _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
+class _NoAtomicRename(OSError):
+    """The system or the file system of the topology cache has no no-replace rename, so nothing was published."""
+
+
 def publish(root: Path, run: str, files: tuple[bytes, bytes]) -> Path:
     """Publish the field's and the record's bytes ``files`` as the new folder ``run`` of the topology cache below
     the project folder ``root``, and return that folder. Raises :class:`~benchhand_core.topopt.errors.Stopped` when
@@ -50,6 +55,11 @@ def publish(root: Path, run: str, files: tuple[bytes, bytes]) -> Path:
         ) from error
     try:
         _publish_in(cache, run, files)
+    except _NoAtomicRename as error:
+        raise Stopped.write_failed(
+            f"the file system of {'/'.join(CACHE)} has no atomic no-replace rename, so {shown} can't be published "
+            "with its field and its record together, and nothing was"
+        ) from error
     except FileExistsError as error:
         raise Stopped.write_failed(
             f"{shown} is there already, and a run never replaces a run folder"
@@ -90,8 +100,7 @@ def _publish_in(cache: int, run: str, files: tuple[bytes, bytes]) -> None:
             _write_new(folder, name, data)
         sync_fd(folder)
         if not rename_new_at(cache, staging, cache, run):
-            _move_into_new(cache, (staging, folder), run)
-            written.clear()
+            raise _NoAtomicRename("no no-replace rename")
     except BaseException:
         for name in written:
             with contextlib.suppress(OSError):
@@ -113,18 +122,3 @@ def _write_new(folder: int, name: str, data: bytes) -> None:
         sync_fd(fd)
     finally:
         os.close(fd)
-
-
-def _move_into_new(cache: int, staging: tuple[str, int], run: str) -> None:
-    """Where there is no no-replace rename: make ``run``, which fails on any name there, and rename the field, then
-    the record, into it from the staging folder, which is then removed."""
-    name, folder = staging
-    os.mkdir(run, 0o755, dir_fd=cache)
-    target = os.open(run, _FOLDER, dir_fd=cache)
-    try:
-        for each in (FIELD_NAME, RECORD_NAME):
-            os.rename(each, each, src_dir_fd=folder, dst_dir_fd=target)
-        sync_fd(target)
-    finally:
-        os.close(target)
-    os.rmdir(name, dir_fd=cache)

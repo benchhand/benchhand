@@ -70,8 +70,8 @@ bhn-ni4ib.8).
    and the project's ids, the sha256 of the ``checks.json`` bytes, the recipe, the expected pairs and each planned
    output that holds bytes, then the STEP of each built part that isn't made, then each built part's features
    document, then each other file a reused part's entry gave, then the assembly's scene STEP and GLB, each with its
-   sha256, size and producer. Just before it, the build asks the job's commit gate (``ThreadWork.settle``): a cancel the job service accepted first stops the build with ``build.cancelled``, and
-   no receipt. An output that is no longer the file measured, removed or replaced since, fails the build with
+   sha256, size and producer. Just before it, the build asks the job's commit gate (``ThreadWork.settle``): a
+   cancel the job service accepted first stops the build with ``build.cancelled``, and no receipt. An output that is no longer the file measured, removed or replaced since, fails the build with
    ``build.output_changed``, and no receipt, and a file of the assembly so withdraws its credit. So
    a job directory with a receipt has its checks and its outputs, and a job that failed a part, was cancelled or
    was killed before it has none: a job is credited only from its own receipt (ADR-0026), which

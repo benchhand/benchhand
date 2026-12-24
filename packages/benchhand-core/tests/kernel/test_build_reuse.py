@@ -323,6 +323,35 @@ def test_a_changed_part_alone_is_dispatched_and_every_other_made_part_is_reused(
     assert _credit(project, done) is None
 
 
+def test_a_built_and_a_reused_part_copy_out_of_their_build_with_the_saved_part_file(tmp_path: Path) -> None:
+    """The source of a topology run (design-v8.7 §6 Topology optimisation; M3.21) from a build that reused parts:
+    the built LMP-0004, the reused made LMP-0001, whose receipt lists its published STEP and its kernel STEP, and
+    the reused scene part LMP-0009 each copy out as the STEP and features document the receipt lists, with the
+    version commit's ``part.toml``. A part with no row gets no copy."""
+    project = _lamp(tmp_path)
+    _build(project, _save(project, "0.1.0"))
+    _edit(project.folder / "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.2")
+    done, _ = _build(project, _save(project, "0.2.0"))
+    build = (done.job_id, str(done.job.version_commit))
+
+    for pn, state in (("LMP-0004", "built"), ("LMP-0001", "reused"), ("LMP-0009", "reused")):
+        assert _states(done)[pn] == state
+        into = tmp_path / "copies" / pn
+        into.mkdir(parents=True)
+        copied = evidence.copy_built_part(project.folder, build, pn, into, (1 << 30, 1 << 30))
+        assert isinstance(copied, evidence.BuiltPart), copied
+        assert (
+            copied.step.sha256 == _step(done, pn) == hashlib.sha256(copied.step.path.read_bytes()).hexdigest()
+        )
+        assert copied.features.path.read_bytes() == _files_of(done, pn)["features.json"]
+        assert copied.part_file == (project.folder / "parts" / pn / "part.toml").read_text()
+    (tmp_path / "copies" / "none").mkdir()
+    refused = evidence.copy_built_part(
+        project.folder, build, "LMP-9999", tmp_path / "copies" / "none", (1, 1)
+    )
+    assert _code(refused) == "build.evidence_missing"
+
+
 def test_a_change_outside_every_part_key_reuses_every_part_and_runs_every_check_again(tmp_path: Path) -> None:
     project = _lamp(tmp_path)
     first, _ = _build(project, _save(project, "0.1.0"))
