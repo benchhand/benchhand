@@ -567,6 +567,15 @@ jobs:
         run: task provider-conformance
       - name: The sheet-flatmat provider's tests, in its own uv project
         run: task provider-sheet-flatmat
+      # M6.8a's render draws offscreen through VTK's EGL, which needs Mesa's EGL and software GL. A host that has them
+      # skips the install.
+      - name: Mesa's EGL for the solver-calculix render tests
+        run: |
+          if ! ldconfig -p | grep -q 'libEGL.so.1'; then
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+              libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0
+          fi
       - name: The solver-calculix provider's tests, in its own uv project
         run: task provider-solver-calculix
       - name: The topopt-scikit provider's tests, in its own uv project, and its start from its lock through the host

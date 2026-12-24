@@ -80,6 +80,11 @@ jobs:
         run: >-
           uv run --project providers/solver-calculix --locked pytest -p no:cacheprovider -rs
           providers/solver-calculix/tests/test_mesh.py providers/solver-calculix/tests/test_destinations.py
+      # M6.8a's trial: the von Mises render on macOS, two runs with the same bytes (providers/solver-calculix/render.py).
+      - name: solver-calculix's von Mises render with PyVista
+        run: >-
+          uv run --project providers/solver-calculix --locked pytest -p no:cacheprovider -rs
+          providers/solver-calculix/tests/test_render.py
       # The host builds sheet-flatmat's environment from its shipped manifest and lock and unfolds sheet-bracket
       # (design-v8.7 §6 Sheet metal, C-15): a `wheel` test, which the default selection leaves out.
       - name: The sheet-flatmat provider through the real provider host
