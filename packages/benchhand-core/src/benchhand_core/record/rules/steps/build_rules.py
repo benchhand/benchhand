@@ -467,14 +467,31 @@ def _unit_joint_end(step: StepState, context: _Context) -> list[Problem]:
             )
         ]
     child = facts.joint_children.get(op.verify_joint)
-    if child is None or child == unit.base:
+    if child is not None and child != unit.base:
+        return [
+            Problem(
+                SUB_BUILD_JOINT_END,
+                "the joint the step verifies doesn't have its unit's base as its part end",
+                "the unit is joined through one of its members instead of its base, so the joint doesn't hold the unit",
+                "name as the joint's child the base occurrence of the unit the step installs",
+            )
+        ]
+    return _unit_joint_parent(op.verify_joint, unit, facts)
+
+
+def _unit_joint_parent(joint: str, unit: Build, facts: BuildFacts) -> list[Problem]:
+    """FR-024: the joint's parent is the receiver end, so it must lie outside the unit: a parent that is another
+    member of the unit joins the unit to itself and holds nothing to the receiver. A parent the record doesn't
+    resolve to one occurrence is its joints check's error (`BuildFacts.dangling_joints` in a project)."""
+    parent = facts.joint_parents.get(joint)
+    if parent is None or parent not in unit.members | unit.moved:
         return []
     return [
         Problem(
             SUB_BUILD_JOINT_END,
-            "the joint the step verifies doesn't have its unit's base as its part end",
-            "the unit is joined through one of its members instead of its base, so the joint doesn't hold the unit",
-            "name as the joint's child the base occurrence of the unit the step installs",
+            "the joint the step verifies has a member of its own unit as its receiver end",
+            "the unit is joined to one of its own members, so the joint holds nothing of the unit to its receiver",
+            "name as the joint's parent an occurrence outside the unit, on the side that receives it",
         )
     ]
 

@@ -190,12 +190,15 @@ def test_a_bench_on_a_sub_build_id_is_part_kind() -> None:
     assert ops.SUB_BUILD_PART_KIND in codes(report, "bench-hanger")
 
 
-def joined_unit(child: str, verify: bool = True) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """The hanger unit installed by a fasten whose `verify_joint` names a fixed joint of the housing and `child`."""
+def joined_unit(
+    child: str, verify: bool = True, parent: str = HOUSING
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The hanger unit installed by a fasten whose `verify_joint` names a fixed joint of `parent` (the housing) and
+    `child`."""
     joint = {
         "id": "J-001",
         "type": "fixed",
-        "parent": HOUSING,
+        "parent": parent,
         "child": child,
         "axis": [0, 0, 1],
         "origin": [0, 0, 0],
@@ -231,6 +234,28 @@ def test_a_fasten_that_installs_a_unit_joins_it_at_its_base(
     installed)."""
     record, steps = joined_unit(child, verify)
     assert codes(order(steps, record), "fasten-unit") == found
+
+
+@pytest.mark.parametrize(
+    ("parent", "found"),
+    [
+        pytest.param(
+            "@mag-a", [ops.SUB_BUILD_JOINT_END], id="another member of the unit as the receiver end"
+        ),
+        pytest.param(HOUSING, [], id="the housing outside the unit as the receiver end"),
+    ],
+)
+def test_a_fasten_that_installs_a_unit_needs_its_joint_parent_outside_the_unit(
+    parent: str, found: list[str]
+) -> None:
+    """FR-024: the joint's parent is the receiver end. The base as its child, a joint whose parent is another member
+    of the unit joins the unit to itself and holds nothing to the receiver, so the step fails, in validate too."""
+    record, steps = joined_unit(HANGER, parent=parent)
+    assert codes(order(steps, record), "fasten-unit") == found
+    document = {**record, "operations": steps}
+    placed, facts = placed_and_facts(document)
+    mine = [item.code for item in ops.validator_findings(document, placed, facts)]
+    assert [code for code in mine if code == ops.SUB_BUILD_JOINT_END] == found
 
 
 UNSHOWN_END = (

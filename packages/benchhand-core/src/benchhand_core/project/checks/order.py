@@ -281,6 +281,7 @@ def _facts(
         ident: joint for ident, joint in joints.items() if {joint.parent, joint.child} <= by_path.keys()
     }
     children = {ident: by_path[joint.child] for ident, joint in joined.items()}
+    parents = {ident: by_path[joint.parent] for ident, joint in joined.items()}
     return BuildFacts(
         frozenset(model.subassembly or {}),
         {key: Role(each.role.value) for key, each in instances.items()},
@@ -290,6 +291,7 @@ def _facts(
         _interface_ends(project, instances.keys(), {each.pn for each in instances.values()}),
         {key: each.pn for key, each in instances.items()},
         dangling_joints=frozenset(joints.keys() - children.keys()),
+        joint_parents=parents,
     )
 
 
