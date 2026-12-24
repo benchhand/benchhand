@@ -1754,7 +1754,8 @@ def test_a_call_without_consent_opens_no_connection(tmp_path: Path) -> None:
 def test_the_suite_installs_a_candidate_and_the_setup_offer_never_does(tmp_path: Path) -> None:
     """FR-054: the suite's install path takes a ``candidate`` entry with consent; the setup offer doesn't offer
     one. A ``deprecated`` or ``removed`` entry, and an entry with no download for this platform, are refused."""
-    sha = _sha(IMAGE)
+    candidate = IMAGE.replace(b"1.1.4", b"1.2.0")  # its freecadcmd reports the version it is installed as
+    sha = _sha(candidate)
     listed = _listing(
         _entry("1.2.0", "candidate", (LINUX_X86, "appimage", sha), ("linux-aarch64", "appimage", sha)),
         _entry("1.0.0", "deprecated", (LINUX_X86, "appimage", sha)),
@@ -1765,7 +1766,7 @@ def test_the_suite_installs_a_candidate_and_the_setup_offer_never_does(tmp_path:
     assert listed.versions is not None
     by_version = {entry.version: entry for entry in listed.versions.versions}
     assert by_version["1.2.0"].status is FreecadVersionStatus.candidate
-    served = Served()
+    served = Served(lambda: iter([candidate]))
 
     assert _failed(
         install_offered(host, consent=True, versions=listed, transport=served), "freecad.unsupported_version"
@@ -1826,6 +1827,33 @@ def test_the_default_transport_fetches_only_https() -> None:
         pass
 
 
+def test_the_default_transport_ends_at_the_deadline_while_the_resolver_stalls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FR-017: the DNS lookup is under the transfer's deadline too. A resolver that never answers ends the
+    transport at the deadline with ``TimeoutError``, while the lookup still waits."""
+    release = threading.Event()
+    answered = threading.Event()
+
+    def stalled(*arguments: object, **keywords: object) -> list[Any]:
+        release.wait(30)  # bounds the wait of a transport that doesn't bound the lookup
+        answered.set()
+        raise OSError("the resolver gave up")
+
+    monkeypatch.setattr("socket.getaddrinfo", stalled)
+    for name in ("https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    try:
+        with (
+            pytest.raises(TimeoutError, match="passed its time limit"),
+            install.fetch_https("https://freecad.invalid/a.AppImage", time.monotonic() + 0.3),
+        ):
+            pass
+        assert not answered.is_set()
+    finally:
+        release.set()
+
+
 # The review's round-one cases (#708): the pin, the lock links, a runnable record, durability, the transfer bounds,
 # the no-replace rename and the cleanup of staging the extraction locked.
 
@@ -1835,7 +1863,7 @@ def test_the_suite_installs_the_download_its_own_entry_pins_when_two_releases_sh
 ) -> None:
     """FR-015, FR-054: the suite's path takes the entry alone and installs the download that entry lists for this
     platform, checked against that entry's sha256, so one release is never installed under another's version."""
-    newer = IMAGE + b"# 1.2.0\n"
+    newer = IMAGE.replace(b"1.1.4", b"1.2.0")
     listed = _listing(
         _entry("1.1.4", "supported", (LINUX_X86, "appimage", _sha(IMAGE))),
         _entry("1.2.0", "candidate", (LINUX_X86, "appimage", _sha(newer))),

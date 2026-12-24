@@ -19,7 +19,8 @@ bound the folder's device and inode, is a different digest and gets the same ref
 
 The run (FR-035, FR-036): steps run in plan order. A manual step is never run and stays ``planned``. A step that
 needs FreeCAD is skipped when the FreeCAD download was declined, failed or was refused on its SHA-256, and every
-other step still runs. A failed step keeps the fix its source gave for that kind of failure.
+other step still runs. So is one when a manual ``freecad.manual`` step stands where no download can be planned. A
+failed step keeps the fix its source gave for that kind of failure.
 
 The planner fails closed. A source that raises, or plans a step the contract refuses, is never read as "nothing
 missing": the plan, from its first call on, is refused with ``setup.source_failed``, and none of that source's
@@ -57,6 +58,7 @@ __all__ = [
     "CONSENT_MISSING",
     "FREECAD_DECLINED",
     "FREECAD_DOWNLOAD_STEP",
+    "FREECAD_MANUAL_STEP",
     "MAIN_LINE_STEP",
     "PLAN_CHANGED",
     "SOLVER_STEP_PREFIX",
@@ -101,6 +103,9 @@ MAIN_LINE_STEP = "record.main_line"
 """The main-line step's id, the only step that names a branch (``env/setup`` 0.1.0)."""
 FREECAD_DOWNLOAD_STEP = "freecad.download"
 """The managed FreeCAD download's step id, the contract's example id, which spec 28's source plans."""
+FREECAD_MANUAL_STEP = "freecad.manual"
+"""The manual step that stands where the download can't be planned: the supported list offers no download for this
+machine, or ``FREECADCMD`` names a FreeCAD that isn't supported. What needs FreeCAD stays unavailable (FR-035)."""
 WITHOUT_FREECAD = ("drawings", "assemblies", "FEA")
 """What stays unavailable until a supported FreeCAD is present (FR-035)."""
 
@@ -120,6 +125,7 @@ _FREECAD_FIXES = (
 
 def installed_sources() -> tuple[StepSource, ...]:
     """The step sources this install has, in plan order, for the ``env.setup`` body."""
+    from benchhand_core.env.freecad_download import FreecadDownloadSource  # noqa: PLC0415 - it imports this module.
     from benchhand_core.env.solvers import SolverSource  # noqa: PLC0415 - solvers imports this module.
     from benchhand_core.env.steps import (  # noqa: PLC0415 - steps imports this module.
         StorageSource,
@@ -127,13 +133,15 @@ def installed_sources() -> tuple[StepSource, ...]:
         UvSource,
     )
 
-    # STUB(bhn-unr7): spec 28's managed FreeCAD download source joins here, planning FREECAD_DOWNLOAD_STEP.
-    return (StorageSource(), UvSource(), SystemLibrariesSource(), SolverSource())
+    return (StorageSource(), UvSource(), SystemLibrariesSource(), FreecadDownloadSource(), SolverSource())
 
 
 Opener = Callable[[Path], BufferedIOBase]
 """Opens a file of the project for reading, as spec 011's ``ToolReport.open_input`` does, so the call's stamp names
 the bytes read through it (FR-058)."""
+PackageRead = Callable[[str, bytes], None]
+"""Tells the call's report a file of the package a source read, by its path under the ``package`` root and the bytes
+read, so the stamp names them too (FR-058)."""
 Reported = Callable[[Mapping[str, str]], None]
 """Tells the call's report the project files a source read by itself, each by its project-relative path with the
 sha256 of the bytes read, as ``storage.ignores.stale_managed_files`` hands them (spec 003, FR-051), so the stamp
@@ -155,6 +163,9 @@ class SetupContext:
     from; None outside a tool call, where the source reads the file itself."""
     reported: Reported | None = field(default=None, compare=False, repr=False)
     """Where a source reports a project file it read by itself, such as a managed file it compared; None outside a
+    tool call."""
+    package_read: PackageRead | None = field(default=None, compare=False, repr=False)
+    """Where a source reports a file of the package it read, such as the supported FreeCAD list; None outside a
     tool call."""
 
     def display(self, path: Path) -> str:
@@ -277,11 +288,13 @@ class SetupPlanner:
         home: Path | None,
         opener: Opener | None = None,
         reported: Reported | None = None,
+        package_read: PackageRead | None = None,
     ) -> None:
         self._sources = tuple(sources)
         self._home = home
         self._opener = opener
         self._reported = reported
+        self._package_read = package_read
 
     def plan(self, root: Path) -> SetupOutcome:
         """The plan for the project at ``root``, running nothing: the first call of research R8."""
@@ -309,7 +322,13 @@ class SetupPlanner:
 
     def _plan(self, root: Path) -> _Plan:
         resolved, cause = _resolved_root(root)
-        context = SetupContext(resolved, self._home, opener=self._opener, reported=self._reported)
+        context = SetupContext(
+            resolved,
+            self._home,
+            opener=self._opener,
+            reported=self._reported,
+            package_read=self._package_read,
+        )
         if cause is not None:
             return _Plan(context, (), (_root_failure(cause),), SOURCE_FAILED)
         planned: list[_Planned] = []
@@ -331,6 +350,7 @@ class _Freecad(Enum):
     DECLINED = "declined"
     FAILED = "failed"
     REFUSED = "refused"
+    ABSENT = "absent"
 
 
 _NEEDS_FREECAD = {
@@ -338,6 +358,7 @@ _NEEDS_FREECAD = {
     _Freecad.DECLINED: "It needs FreeCAD, and the download was declined.",
     _Freecad.FAILED: "It needs FreeCAD, and the download failed.",
     _Freecad.REFUSED: "It needs FreeCAD, and the download was refused on its SHA-256.",
+    _Freecad.ABSENT: "It needs FreeCAD, and no supported FreeCAD is there to download.",
 }
 
 
@@ -348,8 +369,11 @@ class _Run:
         self.plan = plan
         self.download_freecad = download_freecad
         self.solver_unmet = False
-        downloads = any(item.step.id == FREECAD_DOWNLOAD_STEP for item in plan.planned)
-        self.freecad = _Freecad.PENDING if downloads else _Freecad.PRESENT
+        ids = {item.step.id for item in plan.planned}
+        if FREECAD_DOWNLOAD_STEP in ids:
+            self.freecad = _Freecad.PENDING
+        else:
+            self.freecad = _Freecad.ABSENT if FREECAD_MANUAL_STEP in ids else _Freecad.PRESENT
         self.ran = False
         self.findings: list[Finding] = list(plan.findings)
         self.written: list[str] = []

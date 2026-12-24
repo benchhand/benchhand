@@ -464,13 +464,10 @@ class _Connection(http.client.HTTPSConnection):
 
 
 def _connect(host: str, port: int, stop: _Stop) -> socket.socket:
-    """A TCP connection to the first of ``host``'s addresses that answers.
-
-    The DNS lookup can't be interrupted: a resolver that stalls holds the download past its deadline or a cancel
-    until it answers. That gap is accepted; every later operation is bounded."""
+    """A TCP connection to the first of ``host``'s addresses that answers, the lookup of them bounded as well."""
     stop.check()
     failure = OSError("the host has no address")
-    for family, kind, proto, _name, address in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+    for family, kind, proto, _name, address in _addresses(host, port, stop):
         sock = socket.socket(family, kind, proto)
         try:
             _wait_connected(sock, address, stop)
@@ -483,6 +480,30 @@ def _connect(host: str, port: int, stop: _Stop) -> socket.socket:
             raise
         return sock
     raise failure
+
+
+def _addresses(host: str, port: int, stop: _Stop) -> list[Any]:
+    """``host``'s addresses, by a DNS lookup bounded by ``stop``. ``getaddrinfo`` can't be interrupted, so it runs in
+    a daemon thread that this one waits for a step at a time: a resolver that stalls ends the download at its
+    deadline or its cancel, with ``ToolStopped``, and the thread ends on its own when the resolver answers."""
+    found: list[Any] = []
+    failed: list[Exception] = []
+    done = threading.Event()
+
+    def resolve() -> None:
+        try:
+            found.extend(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
+        except Exception as error:  # raised again in the waiting thread, as the lookup would raise it
+            failed.append(error)
+        finally:
+            done.set()
+
+    threading.Thread(target=resolve, name="benchhand-dns", daemon=True).start()
+    while not done.wait(stop.step()):
+        pass
+    if failed:
+        raise failed[0]
+    return found
 
 
 def _wait_connected(
