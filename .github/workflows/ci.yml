@@ -138,9 +138,13 @@ jobs:
           # The files whose change can break a wheel build: the root, package and provider pyproject.toml files, and the
           # SDK's hatch build hook. A path filter on the trigger would skip the required check, so the plan decides.
           PACKAGING: ^(pyproject\.toml|packages/[^/]+/pyproject\.toml|providers/[^/]+/pyproject\.toml|packages/[^/]+/hatch_build\.py)$
-          # The inputs of `verapdf` (bead bhn-6e8x6): the drawing fixtures and their test, the Typst templates and the
-          # drawing painter that fills them, and the veraPDF pins with the scripts that install and run it.
-          VERAPDF: ^(packages/benchhand-core/tests/drawing/(fixtures/.+|test_verapdf\.py)|packages/[^/]+/src/.+\.typ|packages/benchhand-core/src/benchhand_core/drawing/.+\.py|tools/ci/(verapdf-pins\.toml|install_verapdf\.py|verapdf_check\.py))$
+          # The files that define how `verapdf` and `kernel-lock` run, so a change to either job plans both (bead
+          # bhn-6e8x6): this workflow, the Taskfile, the setup action, and the root manifest and lock.
+          PR_CHECKS: ^(\.github/workflows/ci\.yml|Taskfile\.yml|\.github/actions/setup-ci/.+|pyproject\.toml|uv\.lock)$
+          # The inputs of `verapdf`: the drawing fixtures and their test, the Typst templates and the drawing painter that
+          # fills them, the core manifest (it pins Typst) and the worker that compiles the PDF, and the veraPDF pins with
+          # the scripts that install and run it.
+          VERAPDF: ^(packages/benchhand-core/tests/drawing/(fixtures/.+|test_verapdf\.py)|packages/[^/]+/src/.+\.typ|packages/benchhand-core/pyproject\.toml|packages/benchhand-core/src/benchhand_core/(drawing/.+\.py|paint_worker\.py)|tools/ci/(verapdf-pins\.toml|install_verapdf\.py|verapdf_check\.py))$
           # The inputs of `kernel-lock`: the kernel locks and manifests (each manifest holds its lock's sha256), the kernel
           # package's pyproject.toml, any workspace package's pyproject.toml (the lock projects resolve benchhand-core and
           # the packages it depends on), and the tool that writes the locks.
@@ -173,6 +177,7 @@ jobs:
             git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
             if grep -zEq "$PACKAGING" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
             echo "wheels on this pull request: $wheels ($(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c) changed files)"
+            if grep -zEq "$PR_CHECKS" "$RUNNER_TEMP/changed.txt"; then verapdf=true; kernel_lock=true; fi
             if grep -zEq "$VERAPDF" "$RUNNER_TEMP/changed.txt"; then verapdf=true; fi
             if grep -zEq "$KERNEL_LOCK" "$RUNNER_TEMP/changed.txt"; then kernel_lock=true; fi
             echo "verapdf on this pull request: $verapdf; kernel-lock: $kernel_lock"

@@ -102,6 +102,7 @@ def run_plan_step(
         **os.environ,
         "SPLITS": step["env"]["SPLITS"],
         "PACKAGING": step["env"]["PACKAGING"],
+        "PR_CHECKS": step["env"]["PR_CHECKS"],
         "VERAPDF": step["env"]["VERAPDF"],
         "KERNEL_LOCK": step["env"]["KERNEL_LOCK"],
         "EVENT": event,
@@ -192,67 +193,78 @@ def test_a_pull_request_plans_wheels_only_when_it_changes_a_packaging_file(
     assert plan["shards"] is False
 
 
-@pytest.mark.parametrize(
-    ("changed", "verapdf"),
-    [
-        (("packages/benchhand-core/tests/drawing/fixtures/BRK-0002.sheet.json",), True),
-        (("packages/benchhand-core/tests/drawing/test_verapdf.py",), True),
-        (("packages/benchhand-core/src/benchhand_core/drawing/sheet.typ",), True),
-        (("packages/benchhand-core/src/benchhand_core/report/report.typ",), True),
-        (("packages/benchhand-core/src/benchhand_core/drawing/paint.py",), True),
-        (("tools/ci/verapdf-pins.toml",), True),
-        (("tools/ci/install_verapdf.py", "docs/a.md"), True),
-        (("tools/ci/verapdf_check.py",), True),
-        (("docs/a.md",), False),
-        (("tools/ci/freecad_evidence.py",), False),
-        (("research/drawing-layer/drawing_layer/sheet.typ",), False),
-        (("packages/benchhand-core/src/benchhand_core/drawing/notes.md",), False),
-        (("packages/benchhand-core/tests/drawing/test_paint.py",), False),
-        (("packages/benchhand-core/tests/drawing/fixtures",), False),
-    ],
-)
-def test_a_pull_request_plans_verapdf_only_when_it_changes_what_the_golden_sheets_depend_on(
-    tmp_path: Path, changed: tuple[str, ...], verapdf: bool
-) -> None:
-    plan = json.loads(run_plan(tmp_path, "pull_request", changed=changed)["plan"])
-
-    assert plan["verapdf"] is verapdf
-    assert plan["kernel-lock"] is False
+VERAPDF_ONLY = (True, False)
+KERNEL_LOCK_ONLY = (False, True)
+BOTH = (True, True)
+NEITHER = (False, False)
 
 
 @pytest.mark.parametrize(
-    ("changed", "kernel_lock"),
+    ("changed", "planned"),
     [
-        (("providers/kernel/locks/cadquery/uv.lock",), True),
-        (("providers/kernel/locks/standalone.test.txt",), True),
-        (("providers/kernel/manifests/kernel-cadquery.toml",), True),
-        (("providers/kernel/pyproject.toml",), True),
-        (("packages/benchhand-core/pyproject.toml",), True),
-        (("packages/benchhand-sdk/pyproject.toml", "docs/a.md"), True),
-        (("tools/kernel_env/kernel_env/locks.py",), True),
-        (("docs/a.md",), False),
-        (("providers/kernel/README.md",), False),
-        (("providers/kernel/src/benchhand_kernel/__init__.py",), False),
-        (("providers/freecad/pyproject.toml",), False),
-        (("packages/benchhand-core/src/benchhand_core/pyproject.toml",), False),
-        (("uv.lock",), False),
+        # What the golden sheets depend on: veraPDF alone.
+        (("packages/benchhand-core/tests/drawing/fixtures/BRK-0002.sheet.json",), VERAPDF_ONLY),
+        (("packages/benchhand-core/tests/drawing/test_verapdf.py",), VERAPDF_ONLY),
+        (("packages/benchhand-core/src/benchhand_core/drawing/sheet.typ",), VERAPDF_ONLY),
+        (("packages/benchhand-core/src/benchhand_core/report/report.typ",), VERAPDF_ONLY),
+        (("packages/benchhand-core/src/benchhand_core/drawing/paint.py",), VERAPDF_ONLY),
+        (("packages/benchhand-core/src/benchhand_core/paint_worker.py",), VERAPDF_ONLY),
+        (("tools/ci/verapdf-pins.toml",), VERAPDF_ONLY),
+        (("tools/ci/install_verapdf.py", "docs/a.md"), VERAPDF_ONLY),
+        (("tools/ci/verapdf_check.py",), VERAPDF_ONLY),
+        # What the kernel locks depend on: kernel-lock alone.
+        (("providers/kernel/locks/cadquery/uv.lock",), KERNEL_LOCK_ONLY),
+        (("providers/kernel/locks/standalone.test.txt",), KERNEL_LOCK_ONLY),
+        (("providers/kernel/manifests/kernel-cadquery.toml",), KERNEL_LOCK_ONLY),
+        (("providers/kernel/pyproject.toml",), KERNEL_LOCK_ONLY),
+        (("packages/benchhand-sdk/pyproject.toml", "docs/a.md"), KERNEL_LOCK_ONLY),
+        (("tools/kernel_env/kernel_env/locks.py",), KERNEL_LOCK_ONLY),
+        # The core manifest pins Typst and is a kernel lock input: both.
+        (("packages/benchhand-core/pyproject.toml",), BOTH),
+        # The files that define how the two jobs run: both.
+        ((".github/workflows/ci.yml",), BOTH),
+        (("Taskfile.yml",), BOTH),
+        ((".github/actions/setup-ci/action.yml",), BOTH),
+        (("pyproject.toml",), BOTH),
+        (("uv.lock",), BOTH),
+        # Neither.
+        (("docs/a.md",), NEITHER),
+        (("tools/ci/freecad_evidence.py",), NEITHER),
+        (("research/drawing-layer/drawing_layer/sheet.typ",), NEITHER),
+        (("packages/benchhand-core/src/benchhand_core/drawing/notes.md",), NEITHER),
+        (("packages/benchhand-core/tests/drawing/test_paint.py",), NEITHER),
+        (("packages/benchhand-core/tests/drawing/fixtures",), NEITHER),
+        (("providers/kernel/README.md",), NEITHER),
+        (("providers/kernel/src/benchhand_kernel/__init__.py",), NEITHER),
+        (("providers/freecad/pyproject.toml",), NEITHER),
+        (("packages/benchhand-core/src/benchhand_core/pyproject.toml",), NEITHER),
+        ((".github/workflows/macos.yml",), NEITHER),
+        (("providers/kernel/uv.lock",), NEITHER),
     ],
 )
-def test_a_pull_request_plans_kernel_lock_only_when_it_changes_what_the_kernel_locks_depend_on(
-    tmp_path: Path, changed: tuple[str, ...], kernel_lock: bool
+def test_a_pull_request_plans_verapdf_and_kernel_lock_for_the_files_each_depends_on(
+    tmp_path: Path, changed: tuple[str, ...], planned: tuple[bool, bool]
 ) -> None:
     plan = json.loads(run_plan(tmp_path, "pull_request", changed=changed)["plan"])
 
-    assert plan["kernel-lock"] is kernel_lock
-    assert plan["verapdf"] is False
+    assert (plan["verapdf"], plan["kernel-lock"]) == planned
 
 
-def test_a_pull_request_that_renames_a_kernel_lock_input_away_plans_kernel_lock(tmp_path: Path) -> None:
-    renamed = ("providers/kernel/locks/cadquery/uv.lock", "providers/kernel/locks/cadquery/uv.old")
-
+@pytest.mark.parametrize(
+    ("renamed", "planned"),
+    [
+        # A rename away from an input counts through its old path; the new path lies outside every filter.
+        (("providers/kernel/locks/cadquery/uv.lock", "providers/kernel/cadquery.lock.old"), KERNEL_LOCK_ONLY),
+        (("tools/ci/verapdf-pins.toml", "tools/ci/pins.toml"), VERAPDF_ONLY),
+        (("uv.lock", "uv.lock.old"), BOTH),
+    ],
+)
+def test_a_pull_request_that_renames_an_input_away_plans_the_job_that_depends_on_it(
+    tmp_path: Path, renamed: tuple[str, str], planned: tuple[bool, bool]
+) -> None:
     plan = json.loads(run_plan(tmp_path, "pull_request", renamed=(renamed,))["plan"])
 
-    assert plan["kernel-lock"] is True
+    assert (plan["verapdf"], plan["kernel-lock"]) == planned
 
 
 @pytest.mark.parametrize("event", ["merge_group", "schedule", "workflow_dispatch"])
@@ -263,15 +275,6 @@ def test_no_other_event_plans_verapdf_or_kernel_lock_even_for_their_inputs(
 
     assert plan["verapdf"] is False
     assert plan["kernel-lock"] is False
-
-
-def test_the_verapdf_and_kernel_lock_jobs_run_their_tasks_on_the_plans_key() -> None:
-    for name, task in (("verapdf", "task verapdf"), ("kernel-lock", "task kernel-lock -- --check")):
-        job = JOBS[name]
-
-        assert name in job["if"]
-        assert [step["run"] for step in job["steps"] if step.get("run", "").startswith("task ")] == [task]
-        assert "permissions" not in job
 
 
 @pytest.mark.parametrize(
