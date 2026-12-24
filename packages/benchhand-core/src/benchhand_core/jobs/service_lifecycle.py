@@ -18,6 +18,7 @@ from benchhand_contracts.models.jobs.job_schema import JobHandle, JobJournalEntr
 
 from benchhand_core.jobs.errors import JobUnverifiable, OwnedElsewhere, UnknownJob
 from benchhand_core.jobs.journal import JournalBusy, JournalError, OutcomesUnwritten, UnverifiableEntry
+from benchhand_core.jobs.paths import LEGACY_RUNS
 from benchhand_core.jobs.recovery import OwnerState, rerun_call
 from benchhand_core.jobs.specs import (
     TERMINAL,
@@ -85,10 +86,10 @@ def _await_launch(self: JobService, job_id: str | None = None) -> None:
 
 
 def _open(self: JobService) -> StartReport:
-    # Staging is judged before the pruning, which deletes the rows of old final jobs: a folder whose row is
-    # pruned would otherwise be kept as having no entry, though its owner is gone (FR-033). The unfinished rows
-    # are judged before it too, so the rows written `interrupted` count under the row cap (FR-055).
-    unjudged_staging = remove_stale_staging(self._layout, self._journal, self._jobs)
+    # Stale job directories are judged by their owner.json, under the project lock only when one is stale
+    # (design-v8.7 §9, INV-11). The unfinished rows are judged before the pruning, so the rows written
+    # `interrupted` count under the row cap (FR-055).
+    unjudged_staging = remove_stale_staging(self.project_root, self._project_lock)
     with self._locked():
         judged_interrupted, unverifiable = self._judge_unfinished()
         pruning = self._journal.open()
@@ -96,7 +97,7 @@ def _open(self: JobService) -> StartReport:
             self._prune_due = False
     for job_id in pruning.pruned:
         self._delete_job_files(job_id)
-    runs = self._layout.machine / "runs"
+    runs = self.project_root / LEGACY_RUNS
     return StartReport(
         journal_off_reason=self._journal.off_reason,
         pruned=pruning.pruned,
@@ -145,7 +146,7 @@ def _delete_job_files(self: JobService, job_id: str) -> None:
     .benchhand/logs/jobs/: its log, its default output and its kept result (FR-009, FR-055). A result path the
     caller chose is the caller's and stays. A link there is skipped, not deleted. A file that is gone, or can't
     be deleted, is left, and never fails the prune."""
-    logs = self._layout.job_logs
+    logs = self._job_logs
     for name in (f"{job_id}.log", f"{job_id}.output.json", f"{job_id}.result.json"):
         path = logs / name
         with suppress(OSError):  # a linked logs/jobs inside .benchhand/ is an accepted gap (ADR-0026)

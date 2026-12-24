@@ -32,6 +32,7 @@ stopped. A cleanup that the seal's recovery planned counts nothing: its `retaine
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import shutil
@@ -42,7 +43,8 @@ from pathlib import Path
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
-from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
+from benchhand_core.jobs.database import JobsDatabaseFile
+from benchhand_core.jobs.journal import JobJournal
 from benchhand_core.jobs.staging import job_ended
 from benchhand_core.storage.atomic import sync_file, sync_folder
 from benchhand_core.storage.bundles import MANIFEST
@@ -288,7 +290,8 @@ def _running_jobs(layout: ProjectLayout, lock: ProjectLock) -> list[str]:
     incomplete = _incomplete_jobs(layout)
     if not incomplete:
         return []
-    journal = JobJournal(JobsStateDatabase(layout.root, project_lock=lock))
+    # The seal holds its lock, so a damaged journal is moved aside under it rather than waiting on it.
+    journal = JobJournal(JobsDatabaseFile(layout.root, project_lock=contextlib.nullcontext))
     try:
         return [job_id for job_id in incomplete if not job_ended(journal, job_id)]
     finally:

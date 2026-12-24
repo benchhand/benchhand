@@ -19,7 +19,7 @@ from pathlib import Path
 import platformdirs
 import pytest
 from benchhand_contracts import Finding
-from benchhand_core.jobs.journal import JOBS_TABLE, JobsStateDatabase
+from benchhand_core.jobs.database import JOBS_STATEMENTS
 from benchhand_core.storage import ProjectLayout, state
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.state import (
@@ -32,6 +32,11 @@ from benchhand_core.storage.state import (
     TableSchema,
     storage_registry,
 )
+
+# The jobs journal left this database for `.benchhand/jobs.sqlite` (M3.7), so its table stands in here as the kept
+# table these tests settle; its statements are the journal's own.
+JOBS_TABLE = TableSchema("jobs", JOBS_STATEMENTS, kept=True)
+
 
 _SIDECARS = ("state.sqlite-wal", "state.sqlite-shm", "state.sqlite-journal")
 
@@ -122,28 +127,6 @@ def test_a_fresh_database_is_wal_with_the_registered_tables(
     assert _tables(database) == {"jobs", "objects_index", "object_uses", "staged_results"}
     assert database.tables == (*(schema.name for schema in STORAGE_TABLES), "jobs")
     assert not any("audit" in name for name in _tables(database))
-
-
-def test_the_journal_creates_jobs_and_the_storage_registry_adds_the_other_tables(
-    project: Path, opened: list[StateOpening]
-) -> None:
-    """FR-043: the job journal opens the database as the jobs service does, with a registry of its own, and so
-    creates `jobs` alone; `storage/state.py` registers none. The storage registry then opens the same file, adds
-    spec 003's tables and leaves the kept `jobs` table with its row."""
-    assert not any(schema.name == "jobs" for schema in STORAGE_TABLES)
-    connection = JobsStateDatabase(project).connect(wait_ms=200)
-    try:
-        assert {
-            name for (name,) in connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")
-        } == {"jobs"}
-        connection.execute("INSERT INTO jobs VALUES ('job000000001', ?, 'queued', NULL, '{}')", (_KEY,))
-    finally:
-        connection.close()
-    opening = _open(opened, project)
-    database = _database(opening)
-    assert opening.findings == ()
-    assert _tables(database) == {"jobs", "objects_index", "object_uses", "staged_results"}
-    assert database.connection.execute("SELECT claim_key FROM jobs").fetchall() == [(_KEY,)]
 
 
 def test_a_good_open_lists_the_anchored_path(project: Path, opened: list[StateOpening]) -> None:

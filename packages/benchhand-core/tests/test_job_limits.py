@@ -41,7 +41,8 @@ from benchhand_core.jobs import (
 from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
-from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
+from benchhand_core.jobs.database import JobsDatabaseFile
+from benchhand_core.jobs.journal import JobJournal
 from job_support import (
     EMPTY_RESULT,
     STARTUP_SECONDS,
@@ -72,7 +73,7 @@ def services() -> Iterator[ExitStack]:
         yield stack
 
 
-def open_service(project: Path, services: ExitStack, **limits: int) -> JobService:
+def open_service(project: Path, services: ExitStack, **limits: Any) -> JobService:
     return services.enter_context(JobService(project, grace_seconds=0.5, **limits))
 
 
@@ -192,7 +193,7 @@ def test_a_start_over_the_limit_is_refused_the_same_with_the_journal_off(
     if os.geteuid() == 0:
         pytest.skip("root writes a read-only file")
     JobService(project).close()  # creates the state file
-    (project / ".benchhand" / "state.sqlite").chmod(0o444)
+    (project / ".benchhand" / "jobs.sqlite").chmod(0o444)
     service = open_service(project, services, max_running_jobs=1)
     assert isinstance(start_job(service, sleeper()), Started)
     assert service.journal_off_reason is not None
@@ -216,15 +217,15 @@ def test_a_start_that_waits_past_writer_wait_ms_answers_busy_and_spawns_nothing(
     writer_limits(monkeypatch, writer_wait_ms=WRITER_WAIT_MS)
     waits: list[tuple[int, int]] = []
 
-    class RecordingDatabase(JobsStateDatabase):
+    class RecordingDatabase(JobsDatabaseFile):
         def connect(self, wait_ms: int) -> sqlite3.Connection:
             connection = super().connect(wait_ms)
             waits.append((wait_ms, connection.execute("PRAGMA busy_timeout").fetchone()[0]))
             return connection
 
-    monkeypatch.setattr(service_module, "JobsStateDatabase", RecordingDatabase)
+    monkeypatch.setattr(service_module, "JobsDatabaseFile", RecordingDatabase)
     service = open_service(project, services)
-    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as other:
+    with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as other:
         other.execute("BEGIN IMMEDIATE")  # another connection holds the writer
         busy = refusal_of(start_job(service, keyed(SLEEP)))
         other.execute("ROLLBACK")
@@ -245,7 +246,7 @@ def test_an_unkeyed_start_during_a_writer_wait_runs_from_memory_and_the_journal_
     """FR-007's transient case: the busy writer costs the unkeyed start its row, not its run."""
     writer_limits(monkeypatch, writer_wait_ms=50)
     service = open_service(project, services)
-    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as other:
+    with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as other:
         other.execute("BEGIN IMMEDIATE")
         started = start_job(service, sleeper())
         other.execute("ROLLBACK")
@@ -271,7 +272,7 @@ def test_a_start_transaction_that_holds_the_writer_past_writer_hold_ms_rolls_bac
     monkeypatch.setattr(journal_module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     slow = [True]
 
-    class SlowInsertDatabase(JobsStateDatabase):
+    class SlowInsertDatabase(JobsDatabaseFile):
         def connect(self, wait_ms: int) -> sqlite3.Connection:
             connection = super().connect(wait_ms)
             connection.set_trace_callback(self.held)
@@ -285,7 +286,7 @@ def test_a_start_transaction_that_holds_the_writer_past_writer_hold_ms_rolls_bac
                 else:
                     time.sleep(0.1)  # a loaded host: real time passes, the hold's clock does not
 
-    monkeypatch.setattr(service_module, "JobsStateDatabase", SlowInsertDatabase)
+    monkeypatch.setattr(service_module, "JobsDatabaseFile", SlowInsertDatabase)
     service = open_service(project, services)
 
     busy = refusal_of(start_job(service, keyed(SLEEP)))

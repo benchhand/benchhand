@@ -148,8 +148,8 @@ def _answers(service: JobService, ids: dict[str, str], problems: list[str]) -> l
 
 def run(project: Path) -> Report:
     project = project.resolve()
-    if (project / STATE_FOLDER / "state.sqlite").exists():
-        raise SystemExit("the project copy already holds a state database; run on a fresh copy")
+    if (project / STATE_FOLDER / "jobs.sqlite").exists():
+        raise SystemExit("the project copy already holds a jobs database; run on a fresh copy")
     before, files = tree_digest(project)
     ids, returncode = _kill_owner(project)
     problems: list[str] = []

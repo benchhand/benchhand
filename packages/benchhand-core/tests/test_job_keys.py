@@ -32,7 +32,8 @@ from benchhand_core.jobs import (
 )
 from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
-from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, JournalOffReason, StartTransaction
+from benchhand_core.jobs.database import JobsDatabaseFile
+from benchhand_core.jobs.journal import JobJournal, JournalOffReason, StartTransaction
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.jobs.recovery import OwnerState
 from conftest import Pids
@@ -63,7 +64,7 @@ def keyed(argv: list[str] = SLEEP, *, tool: str = "jobs.start", **changes: JsonV
 
 def claims(project: Path) -> dict[str, str | None]:
     """Each row's claim_key column, by job id."""
-    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as connection:
+    with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as connection:
         return dict(connection.execute("SELECT job_id, claim_key FROM jobs").fetchall())
 
 
@@ -352,7 +353,7 @@ def test_a_key_with_no_row_starts_a_new_job_and_after_the_database_is_rebuilt_an
         assert finished(service, first.job_id).status is JobStatus.succeeded
         assert same_job(service.start(keyed(python("pass")))) == same_job(first)
     for suffix in ("", "-wal", "-shm"):
-        Path(f"{project / '.benchhand' / 'state.sqlite'}{suffix}").unlink(missing_ok=True)
+        Path(f"{project / '.benchhand' / 'jobs.sqlite'}{suffix}").unlink(missing_ok=True)
     later = open_service(project, services)
     again = later.start(keyed())
     assert again.job_id != first.job_id and again.status is JobStatus.running
@@ -368,7 +369,7 @@ def test_a_keyed_start_while_the_journal_is_unavailable_is_refused_with_the_same
     to make in a new session once the cause is fixed, and the start without the key is a separate choice that warns
     of a second run. With no job of the key in this session there is no jobs.status action. An unkeyed start still
     runs (A-5)."""
-    database = project.resolve() / ".benchhand" / "state.sqlite"
+    database = project.resolve() / ".benchhand" / "jobs.sqlite"
     JobService(project).close()
     database.chmod(0o444)
     service = open_service(project, services)
@@ -402,12 +403,12 @@ def test_a_keyed_start_refused_for_the_journal_offers_the_status_of_this_session
     finished, there is no jobs.status action. Nothing else is spawned."""
     connections: list[sqlite3.Connection] = []
 
-    class RecordingStateDatabase(JobsStateDatabase):
+    class RecordingStateDatabase(JobsDatabaseFile):
         def connect(self, wait_ms: int) -> sqlite3.Connection:
             connections.append(super().connect(wait_ms))
             return connections[-1]
 
-    monkeypatch.setattr(service_module, "JobsStateDatabase", RecordingStateDatabase)
+    monkeypatch.setattr(service_module, "JobsDatabaseFile", RecordingStateDatabase)
     service = JobService(project, grace_seconds=0.5)
     try:
         earlier = service.start(keyed(SLEEP if runs else python("pass")))

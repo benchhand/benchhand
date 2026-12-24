@@ -106,10 +106,10 @@ class StartReport:
     queued isn't listed, and answers from the queued write until the journal takes it (FR-008). `unverifiable`: the
     job ids of the
     unfinished rows whose owner can't be checked from here, such as another host's, left as written.
-    `unjudged_staging`: the staging folders the start kept without judging them, or whose removal failed, each
-    with its reason and the operator's action (FR-035). `legacy_run_folder`: a leftover `.benchhand/runs/`, named
-    once, never read or deleted. `findings`: spec 003's findings from opening the state database, such as
-    `state.reset` and `jobs.journal_reset`, as of the start; a later reconnect's come from `take_findings`."""
+    `unjudged_staging`: the job directories below `.benchhand/tmp/` the start kept without judging them, or whose
+    removal failed, each with its reason and the operator's action (FR-035; staging.py). `legacy_run_folder`: a leftover `.benchhand/runs/`, named
+    once, never read or deleted. `findings`: the findings of opening `.benchhand/jobs.sqlite`, such as
+    `jobs.journal_reset`, as of the start; a later reconnect's come from `take_findings`."""
 
     journal_off_reason: JournalOffReason | None
     pruned: tuple[str, ...] = ()

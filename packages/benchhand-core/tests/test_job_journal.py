@@ -11,7 +11,6 @@ server, or someone who changed the file by hand.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import sqlite3
@@ -31,9 +30,9 @@ from benchhand_contracts.models.jobs.job_schema import (
     ProcessIdentity,
 )
 from benchhand_core.jobs import journal as journal_module
+from benchhand_core.jobs.database import JobsDatabaseFile
 from benchhand_core.jobs.journal import (
     JobJournal,
-    JobsStateDatabase,
     JournalBusy,
     JournalOffReason,
     JournalUnavailable,
@@ -45,7 +44,7 @@ from benchhand_core.jobs.journal import (
     StartUndetermined,
     UnverifiableEntry,
 )
-from job_support import CONTRACT
+from job_support import CONTRACT, folder_lock
 
 KEY = "sweep:LMP-0003:7f1c"
 OTHER_SERVER = ProcessIdentity(pid=1, identity="another server")
@@ -80,7 +79,9 @@ def ago(age: timedelta) -> str:
 
 
 def open_journal(project: Path, **settings: Any) -> JobJournal:
-    journal = JobJournal(JobsStateDatabase(project), JobSettings(**settings))
+    journal = JobJournal(
+        JobsDatabaseFile(project, project_lock=folder_lock(project)), JobSettings(**settings)
+    )
     journal.open()
     return journal
 
@@ -102,7 +103,7 @@ def started(
 
 def raw(project: Path) -> sqlite3.Connection:
     """Another connection to the file: another server, or a hand edit."""
-    return sqlite3.connect(project / ".benchhand" / "state.sqlite", isolation_level=None)
+    return sqlite3.connect(project / ".benchhand" / "jobs.sqlite", isolation_level=None)
 
 
 def has_row(project: Path, job_id: str) -> bool:
@@ -146,8 +147,8 @@ class ConnectionOf:
         return ()
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
-        JobsStateDatabase(self.project).connect(wait_ms).close()
-        path = self.project / ".benchhand" / "state.sqlite"
+        JobsDatabaseFile(self.project).connect(wait_ms).close()
+        path = self.project / ".benchhand" / "jobs.sqlite"
         connection = sqlite3.connect(
             f"file:{path}{self.query}", uri=True, timeout=wait_ms / 1000, isolation_level=None
         )
@@ -572,7 +573,7 @@ def test_a_commit_interrupted_at_the_hold_limit_rolls_back_as_busy(
 
 def assert_writer_free(project: Path) -> None:
     """Another connection takes the writer with no wait at all: nothing still holds it."""
-    path = project / ".benchhand" / "state.sqlite"
+    path = project / ".benchhand" / "jobs.sqlite"
     with closing(sqlite3.connect(path, timeout=0, isolation_level=None)) as other:
         other.execute("BEGIN IMMEDIATE")
         other.execute("ROLLBACK")
@@ -620,7 +621,7 @@ def test_a_commit_that_raised_otherwise_is_undetermined_and_the_reread_decides(p
 
 
 def test_the_queue_is_bounded_and_never_drops_a_queued_write(project: Path) -> None:
-    journal = JobJournal(JobsStateDatabase(project), JobSettings(writer_wait_ms=1), queue_max=3)
+    journal = JobJournal(JobsDatabaseFile(project), JobSettings(writer_wait_ms=1), queue_max=3)
     journal.open()
     entries = [started(journal, queued(f"job00000000{index}", key=None)) for index in range(1, 5)]
     finals = [ended(entry, JobStatus.failed) for entry in entries]
@@ -682,7 +683,7 @@ def assert_off(journal: JobJournal, reason: JournalOffReason) -> None:
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read-only file")
 def test_a_read_only_file_turns_the_journal_off_with_its_reason(project: Path) -> None:
     open_journal(project).close()
-    (project / ".benchhand" / "state.sqlite").chmod(0o400)
+    (project / ".benchhand" / "jobs.sqlite").chmod(0o400)
     assert_off(open_journal(project), JournalOffReason.read_only)
 
 
@@ -695,12 +696,12 @@ def test_a_torn_file_is_moved_aside_and_the_journal_starts_on_a_fresh_one(projec
     """Spec 003 FR-041: a file that isn't a database is moved aside, kept, and replaced, so the journal stays on."""
     (project / ".benchhand").mkdir()
     torn = b"not a database, " * 512
-    (project / ".benchhand" / "state.sqlite").write_bytes(torn)
+    (project / ".benchhand" / "jobs.sqlite").write_bytes(torn)
     with closing(open_journal(project)) as journal:
         assert journal.available
         started(journal, queued())
         assert has_row(project, "job000000001")
-    kept = list((project / ".benchhand").glob("state.sqlite.corrupt-*"))
+    kept = list((project / ".benchhand").glob("jobs.sqlite.corrupt-*"))
     assert [path.read_bytes() for path in kept] == [torn]
 
 
@@ -734,7 +735,7 @@ def test_rows_finished_longer_ago_than_the_retention_are_pruned_and_unfinished_r
     project: Path, journal: JobJournal
 ) -> None:
     entries = finished_rows(journal)
-    with closing(JobJournal(JobsStateDatabase(project))) as restarted:
+    with closing(JobJournal(JobsDatabaseFile(project))) as restarted:
         assert restarted.open() == Pruning((entries["old"].job_id,))
         assert restarted.read(entries["old"].job_id) is None
         for kept in ("recent", "running", "queued"):
@@ -744,7 +745,7 @@ def test_rows_finished_longer_ago_than_the_retention_are_pruned_and_unfinished_r
 def test_a_retention_setting_changes_what_is_pruned(project: Path, journal: JobJournal) -> None:
     entries = finished_rows(journal)
     settings = JobSettings(journal_retention_days=1)
-    with closing(JobJournal(JobsStateDatabase(project), settings)) as restarted:
+    with closing(JobJournal(JobsDatabaseFile(project), settings)) as restarted:
         assert set(restarted.open().pruned) == {entries["old"].job_id, entries["recent"].job_id}
         assert restarted.read(entries["running"].job_id) == entries["running"]
         assert restarted.read(entries["queued"].job_id) == entries["queued"]
@@ -754,18 +755,18 @@ def test_an_unverifiable_final_row_is_never_pruned(project: Path, journal: JobJo
     entry = started(journal, queued(key=None))
     journal.write(ended(entry, JobStatus.failed, ago(timedelta(days=90))))
     tamper(project, entry.job_id, "claim_key", "another-key")
-    with closing(JobJournal(JobsStateDatabase(project))) as restarted:
+    with closing(JobJournal(JobsDatabaseFile(project))) as restarted:
         assert restarted.open() == Pruning(
             kept_unverifiable=(UnverifiableEntry(entry.job_id, RowRule.columns_agree),)
         )
     assert has_row(project, entry.job_id)
 
 
-class TracedStateDatabase(JobsStateDatabase):
+class TracedStateDatabase(JobsDatabaseFile):
     """The state database, recording each statement its connections run, as SQLite's trace callback reports it."""
 
-    def __init__(self, project_root: Path, statements: list[str]) -> None:
-        super().__init__(project_root)
+    def __init__(self, project_root: Path, statements: list[str], **options: Any) -> None:
+        super().__init__(project_root, **options)
         self._statements = statements
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
@@ -806,7 +807,7 @@ def test_the_row_cap_prunes_the_earlier_of_two_rows_finished_in_the_same_second(
     second = ago(timedelta(days=1)).removesuffix("Z")
     for job_id, finished_at in (("job000000001", f"{second}Z"), ("job000000002", f"{second}.500Z")):
         journal.write(ended(started(journal, queued(job_id, key=None)), JobStatus.succeeded, finished_at))
-    with closing(JobJournal(JobsStateDatabase(project), JobSettings(journal_max_rows=1))) as capped:
+    with closing(JobJournal(JobsDatabaseFile(project), JobSettings(journal_max_rows=1))) as capped:
         assert capped.open() == Pruning(("job000000001",))
     assert has_row(project, "job000000002")
 
@@ -823,7 +824,7 @@ def test_corrupt_final_rows_past_the_retention_are_kept_and_reported_without_the
         connection.execute(
             "INSERT INTO jobs VALUES (CAST(? AS TEXT), NULL, 'failed', ?, '{}')", (b"\xffjob", long_ago)
         )
-    with closing(JobJournal(JobsStateDatabase(project))) as restarted:
+    with closing(JobJournal(JobsDatabaseFile(project))) as restarted:
         pruning = restarted.open()
     assert pruning.pruned == ()
     assert set(pruning.kept_unverifiable) == {
@@ -852,30 +853,13 @@ def test_a_linked_database_file_turns_the_journal_off_as_unsafe(project: Path, t
     (project / ".benchhand").mkdir()
     elsewhere = tmp_path / "elsewhere.sqlite"
     elsewhere.write_bytes(b"")
-    (project / ".benchhand" / "state.sqlite").symlink_to(elsewhere)
+    (project / ".benchhand" / "jobs.sqlite").symlink_to(elsewhere)
     assert_off(open_journal(project), JournalOffReason.unsafe_file)
 
 
 def test_a_fifo_sidecar_turns_the_journal_off_before_sqlite_opens_it(project: Path) -> None:
     """Spec 003 FR-063: a sidecar that isn't a regular file is never handed to SQLite, which would block on it."""
     (project / ".benchhand").mkdir()
-    os.mkfifo(project / ".benchhand" / "state.sqlite-wal")
+    os.mkfifo(project / ".benchhand" / "jobs.sqlite-wal")
     assert_off(open_journal(project), JournalOffReason.cannot_open)
-    assert not (project / ".benchhand" / "state.sqlite").exists()
-
-
-def test_the_state_databases_open_waits_at_spec_003s_open_gate_and_is_busy_past_its_wait(
-    project: Path,
-) -> None:
-    """While a reset holds the open gate exclusively, the open is contention, not an off journal; once the
-    reset lets go, it opens."""
-    folder = project / ".benchhand"
-    folder.mkdir()
-    held = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fcntl.flock(held, fcntl.LOCK_EX)
-        with pytest.raises(JournalBusy):
-            JobsStateDatabase(project).connect(100)
-    finally:
-        os.close(held)
-    JobsStateDatabase(project).connect(100).close()
+    assert not (project / ".benchhand" / "jobs.sqlite").exists()

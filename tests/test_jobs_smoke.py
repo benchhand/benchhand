@@ -43,7 +43,7 @@ def test_the_killed_service_leaves_the_short_job_final_and_the_long_one_interrup
     assert JobStatus.interrupted.value in report.answers[1]
     assert "re-run call synthetic.jobs_start" in report.answers[1]
     assert report.answers[2] == "long job's result: jobs.not_finalised"
-    assert (project / ".benchhand" / "state.sqlite").is_file()
+    assert (project / ".benchhand" / "jobs.sqlite").is_file()
 
 
 def test_a_second_run_on_the_same_copy_is_refused_before_it_starts_anything(tmp_path: Path) -> None:
@@ -51,7 +51,7 @@ def test_a_second_run_on_the_same_copy_is_refused_before_it_starts_anything(tmp_
     run(project)
     before = tree_digest(project)
 
-    with pytest.raises(SystemExit, match="already holds a state database"):
+    with pytest.raises(SystemExit, match="already holds a jobs database"):
         run(project)
 
     assert tree_digest(project) == before
@@ -74,7 +74,7 @@ def test_the_tree_digest_leaves_out_the_state_folder_and_changes_with_a_record_f
     before = tree_digest(project)
 
     (project / ".benchhand").mkdir()
-    (project / ".benchhand" / "state.sqlite").write_bytes(b"state")
+    (project / ".benchhand" / "jobs.sqlite").write_bytes(b"state")
     assert tree_digest(project) == before
 
     (project / "hw" / "parts" / "bracket.yaml").write_text("id: other\n", encoding="utf-8")

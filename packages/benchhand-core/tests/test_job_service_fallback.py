@@ -29,16 +29,16 @@ from benchhand_contracts.models.jobs.job_schema import JobHandle, JobJournalEntr
 from benchhand_core.jobs import JobService, JobSpec, UnknownJob
 from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import service as service_module
+from benchhand_core.jobs.database import JobsDatabaseFile
 from benchhand_core.jobs.journal import (
     JobJournal,
-    JobsStateDatabase,
     JournalBusy,
     JournalOffReason,
     JournalWrite,
     OutcomesUnwritten,
 )
 from conftest import Pids
-from job_support import STARTUP_SECONDS, journal_row, python, rows, unkeyed, wait_until
+from job_support import STARTUP_SECONDS, folder_lock, journal_row, python, rows, unkeyed, wait_until
 
 SLEEP = JobSpec("kernel/build", python("import time; time.sleep(600)"))
 RESULT = b'{"ok": true}'
@@ -54,7 +54,7 @@ def finished(service: JobService, job_id: str) -> JobHandle:
 
 
 def state_file(project: Path) -> Path:
-    return project / ".benchhand" / "state.sqlite"
+    return project / ".benchhand" / "jobs.sqlite"
 
 
 def answers_from_memory(service: JobService) -> None:
@@ -84,19 +84,19 @@ def test_a_running_service_answers_from_memory_after_its_state_file_is_deleted(p
 
 
 def assert_reset_findings_once(project: Path, findings: tuple[Finding, ...]) -> None:
-    """`state.reset` and `jobs.journal_reset` each appear once, and each names the kept `.corrupt-` copy."""
+    """`jobs.journal_reset` appears once, and names the kept `.corrupt-` copy."""
     [kept] = [path.name for path in state_file(project).parent.iterdir() if ".corrupt-" in path.name]
-    assert kept.startswith("state.sqlite.corrupt-")
-    assert sorted(finding.code for finding in findings) == ["jobs.journal_reset", "state.reset"]
+    assert kept.startswith("jobs.sqlite.corrupt-")
+    assert [finding.code for finding in findings] == ["jobs.journal_reset"]
     assert all(kept in finding.message for finding in findings)
 
 
 def test_a_corrupt_state_file_is_reset_and_the_start_report_lists_the_reset_findings(project: Path) -> None:
-    """Spec 003 FR-041: a torn file is moved aside and a fresh one started. Its `state.reset` and
-    `jobs.journal_reset` findings reach `StartReport.findings`, and the journal is on."""
+    """Spec 003 FR-041: a torn file is moved aside under the project lock and a fresh one started. Its
+    `jobs.journal_reset` finding reaches `StartReport.findings`, and the journal is on."""
     state_file(project).parent.mkdir()
     state_file(project).write_bytes(b"not a database, torn mid-write " * 64)
-    with JobService(project, grace_seconds=0.2) as service:
+    with JobService(project, grace_seconds=0.2, project_lock=folder_lock(project)) as service:
         report = service.start_report
         assert report.journal_available
         assert_reset_findings_once(project, report.findings)
@@ -125,12 +125,12 @@ def test_a_write_the_database_refuses_as_read_only_turns_the_journal_off_and_job
     """A durable failure (C5): a real SQLITE_READONLY at a final write turns the journal off for the session."""
     connections: list[sqlite3.Connection] = []
 
-    class RecordingStateDatabase(JobsStateDatabase):
+    class RecordingStateDatabase(JobsDatabaseFile):
         def connect(self, wait_ms: int) -> sqlite3.Connection:
             connections.append(super().connect(wait_ms))
             return connections[-1]
 
-    monkeypatch.setattr(service_module, "JobsStateDatabase", RecordingStateDatabase)
+    monkeypatch.setattr(service_module, "JobsDatabaseFile", RecordingStateDatabase)
     service = JobService(project, grace_seconds=0.2)
     earlier = service.start(unkeyed(SLEEP))
     connections[-1].execute("PRAGMA query_only = ON")  # every write now fails with SQLITE_READONLY
@@ -175,15 +175,15 @@ def test_a_reset_by_a_reconnect_after_a_busy_start_is_taken_once_and_not_in_the_
     state_file(project).write_bytes(b"not a database, torn mid-write " * 64)
     busy_connects = [2]  # the start's two attempts: the pruning and the judging of unfinished rows
 
-    class BusyAtStart(JobsStateDatabase):
+    class BusyAtStart(JobsDatabaseFile):
         def connect(self, wait_ms: int) -> sqlite3.Connection:
             if busy_connects[0]:
                 busy_connects[0] -= 1
                 raise JournalBusy
             return super().connect(wait_ms)
 
-    monkeypatch.setattr(service_module, "JobsStateDatabase", BusyAtStart)
-    with JobService(project, grace_seconds=0.2) as service:
+    monkeypatch.setattr(service_module, "JobsDatabaseFile", BusyAtStart)
+    with JobService(project, grace_seconds=0.2, project_lock=folder_lock(project)) as service:
         assert service.start_report.journal_available
         assert service.start_report.findings == ()
         assert service.take_findings() == ()  # the file is still torn
@@ -234,7 +234,7 @@ def committed(project: Path, pids: Pids, job_id: str, finished_days_ago: int | N
     running = journal_row(project, pids, job_id, createdAt=created, host=socket.gethostname())
     if finished_days_ago is not None:
         entry = running | {"status": "succeeded", "exitCode": 0, "finishedAt": created}
-        with closing(JobJournal(JobsStateDatabase(project))) as journal:
+        with closing(JobJournal(JobsDatabaseFile(project))) as journal:
             assert journal.write(JobJournalEntry.model_validate(entry)) is JournalWrite.written
     for path in job_files(project, job_id):
         path.parent.mkdir(parents=True, exist_ok=True)

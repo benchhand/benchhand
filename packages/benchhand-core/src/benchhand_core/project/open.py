@@ -8,7 +8,9 @@
 plan is ``write.interrupted``, a warning of the open, and an intent whose format this benchhand doesn't read refuses
 the open with ``store.format_unknown``, before anything is written (bead bhn-gp6tx.2) [C-40]; then each one-path write
 that a kill left is recovered (bead bhn-gp6tx.3), and then a named save that a kill interrupted is settled and each
-stray benchhand token in this worktree's git locks unlinked (bead bhn-gp6tx.9). A pending-save record whose format
+stray benchhand token in this worktree's git locks unlinked (bead bhn-gp6tx.9). Under the same lock it runs Open step 4:
+each ``.benchhand/tmp/job-<ulid>/`` whose owner process is gone is removed (:mod:`benchhand_core.jobs.staging`;
+bead bhn-ni4ib.8). A pending-save record whose format
 this benchhand doesn't read refuses the open the same way, before anything is written. The rest of step 3 lands with
 the beads that write what it recovers (M2.10, M5). Each step below runs under the folder lock
 (:func:`~benchhand_core.storage.lock.hold_folder_lock`), a ``flock`` on the folder itself that writes nothing, so two
@@ -91,6 +93,7 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
+from benchhand_core.jobs.staging import remove_stale_staging
 from benchhand_core.project import store as stores
 from benchhand_core.project.edit import set_key
 from benchhand_core.project.faults import fault_point
@@ -795,6 +798,8 @@ def _open_locked(
     if isinstance(settled, Finding):
         return Refused(settled)
     recovered = (*recovered, *settled)
+    # Step 4: job directories whose owner is gone, under the lock this open holds (design-v8.7 §§5, 9).
+    remove_stale_staging(examined.folder, contextlib.nullcontext)
     edited = _write_settings(
         current, project_id if project_id != examined.project_id else None, opening.created_repo
     )

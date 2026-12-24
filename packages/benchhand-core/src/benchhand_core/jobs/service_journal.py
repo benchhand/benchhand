@@ -27,6 +27,7 @@ from benchhand_core.jobs.journal import (
     confirms_start,
 )
 from benchhand_core.jobs.keys import JournalUnavailableRefusal, KeyConflict, KeyOutcome, key_outcome
+from benchhand_core.jobs.paths import JOBS_DATABASE
 from benchhand_core.jobs.specs import (
     JOB_ID_LENGTH,
     TERMINAL,
@@ -95,7 +96,7 @@ def _new_job_id(self: JobService) -> str:
 
 def _kept_path(self: JobService, job_id: str) -> Path:
     """Where the job's kept result is written: .benchhand/logs/jobs/<jobId>.result.json (FR-051)."""
-    return self._layout.job_logs / f"{job_id}.result.json"
+    return self._job_logs / f"{job_id}.result.json"
 
 
 def _journal_unavailable(
@@ -111,7 +112,7 @@ def _journal_unavailable(
     return JournalUnavailableRefusal(
         start.tool,
         start.arguments,
-        database=self._layout.state_database,
+        database=self.project_root / JOBS_DATABASE,
         reason=reason,
         held_job_id=held[-1] if held else None,
     )

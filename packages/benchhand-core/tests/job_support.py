@@ -15,14 +15,17 @@ import sys
 import textwrap
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
 from benchhand_core.jobs import JobSpec, JobStart
+from benchhand_core.jobs.database import JobsDatabaseFile, LockHold
 from benchhand_core.jobs.finalise import FinishedJob
-from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
+from benchhand_core.jobs.journal import JobJournal
+from benchhand_core.storage.lock import hold_folder_lock
 
 
 class EmptyResult:
@@ -107,6 +110,12 @@ SERVICE_CHILD = textwrap.dedent("""
 """)
 
 
+def folder_lock(project: Path) -> LockHold:
+    """A project lock for a test project with no repository: the folder lock of `project` itself, an exclusive
+    `flock` with the store lock's bound. The job service takes it only to move files (design-v8.7 §13 `jobs/`)."""
+    return partial(hold_folder_lock, project)
+
+
 def running(pid: int) -> bool:
     """Whether `pid` runs: a zombie waiting to be reaped has ended."""
     ps = subprocess.run(
@@ -131,7 +140,7 @@ def unkeyed(spec: JobSpec, tool: str = "jobs.start") -> JobStart:
 
 def rows(project: Path) -> dict[str, dict[str, Any]]:
     """Every committed row of the project's `jobs` table, read straight from the file: job id to its entry."""
-    connection = sqlite3.connect(project / ".benchhand" / "state.sqlite")
+    connection = sqlite3.connect(project / ".benchhand" / "jobs.sqlite")
     try:
         found = connection.execute("SELECT job_id, entry FROM jobs").fetchall()
     finally:
@@ -162,7 +171,7 @@ def journal_row(project: Path, pids: Any, job_id: str = "stale0000001", **overri
         "logPath": str(project / ".benchhand" / "logs" / "jobs" / f"{job_id}.log"),
     }
     queued = JobJournalEntry.model_validate(fields | {k: v for k, v in overrides.items() if k != "process"})
-    journal = JobJournal(JobsStateDatabase(project))
+    journal = JobJournal(JobsDatabaseFile(project))
     try:
         with journal.start() as transaction:
             transaction.insert_queued(queued)

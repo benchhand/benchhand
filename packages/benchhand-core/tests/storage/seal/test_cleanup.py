@@ -22,8 +22,9 @@ import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_core.jobs.database import JobsDatabaseFile
 from benchhand_core.jobs.identity import process_identity
-from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, JournalOffReason, JournalUnavailable
+from benchhand_core.jobs.journal import JobJournal, JournalOffReason, JournalUnavailable
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.jobs.recovery import INTERRUPTED_ERROR
 from benchhand_core.jobs.service import LAUNCH_FAILED
@@ -354,7 +355,7 @@ def _journal_row(layout: ProjectLayout, pids: Pids, job_id: str, status: str, *,
     if status == "running":
         return
     ended = entry | {"status": status, "finishedAt": entry["startedAt"], "exitCode": 1}
-    journal = JobJournal(JobsStateDatabase(layout.root))
+    journal = JobJournal(JobsDatabaseFile(layout.root))
     try:
         journal.write(JobJournalEntry.model_validate(ended))
     finally:
@@ -450,7 +451,7 @@ def _final_row(
     launch left."""
     recorded = {} if process is None else {"process": process}
     running = journal_row(layout.root, pids, job_id, **recorded)
-    journal = JobJournal(JobsStateDatabase(layout.root))
+    journal = JobJournal(JobsDatabaseFile(layout.root))
     try:
         journal.write(
             JobJournalEntry.model_validate(running | {"finishedAt": running["startedAt"], **changes})
@@ -497,7 +498,7 @@ def test_cleanup_defers_the_collection_for_an_interrupted_row_whose_supervisor_c
     else:
         row = journal_row(layout.root, pids, "job-0", host="another-host.invalid")
         row |= {"finishedAt": row["startedAt"]}
-    journal = JobJournal(JobsStateDatabase(layout.root))
+    journal = JobJournal(JobsDatabaseFile(layout.root))
     try:
         journal.write(
             JobJournalEntry.model_validate(row | {"status": "interrupted", "error": INTERRUPTED_ERROR})
@@ -538,7 +539,7 @@ def test_cleanup_resets_a_damaged_journal_under_the_seals_own_lock(
     incomplete = cleanup._incomplete_jobs
 
     def torn_then_listed(layout: ProjectLayout) -> list[str]:
-        (layout.machine / "state.sqlite").write_bytes(b"not a database, torn mid-write " * 64)
+        (layout.machine / "jobs.sqlite").write_bytes(b"not a database, torn mid-write " * 64)
         return incomplete(layout)
 
     with mock.patch.object(cleanup, "_incomplete_jobs", torn_then_listed):
@@ -547,7 +548,7 @@ def test_cleanup_resets_a_damaged_journal_under_the_seals_own_lock(
     assert _collection_codes(outcome) == ["objects.collection_deferred"]
     assert layout.object_file(orphan_sha).is_file()
     assert [
-        entry.name for entry in layout.machine.iterdir() if entry.name.startswith("state.sqlite.corrupt-")
+        entry.name for entry in layout.machine.iterdir() if entry.name.startswith("jobs.sqlite.corrupt-")
     ]
 
 
@@ -557,7 +558,7 @@ def test_cleanup_defers_the_collection_when_the_journal_is_unavailable(layout: P
     _build(layout, "job-1", minute=1)
 
     with mock.patch.object(
-        cleanup.JobsStateDatabase, "connect", side_effect=JournalUnavailable(JournalOffReason.cannot_open)
+        cleanup.JobsDatabaseFile, "connect", side_effect=JournalUnavailable(JournalOffReason.cannot_open)
     ):
         outcome = _sealed(seal.seal(layout))
 
