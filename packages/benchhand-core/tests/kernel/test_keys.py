@@ -6,9 +6,8 @@
 
 Ported from the prototype's ``test_store.py``: the key changes with every build input and never with output paths,
 and a stored record stands in only for a successful build with the files it needs. The reuse-rule cases of the plan
-run against a fake of spec 010's preflight accessor, which computes each key with spec 010's own
-``environment_key``. ``test_the_stub_gives_no_key_and_nothing_is_reused`` runs against ``STUB(bhn-cy83)``; T025
-deletes it when it swaps the accessor in.
+run against a fake of spec 010's preflight accessor, ``ProviderHost.preflight``, which computes each key with spec
+010's own ``environment_key``; the host's own preflight is tested in ``api/test_provider_discovery.py``.
 """
 
 from __future__ import annotations
@@ -29,8 +28,7 @@ from benchhand_contracts.models.provider.protocol_schema import ExportTree, Kern
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from benchhand_core.kernel import keys
 from benchhand_core.kernel.keys import (
-    NO_ENVIRONMENT_KEYS,
-    ResolvedEnvironment,
+    EnvironmentKeys,
     Runtime,
     assembly_key,
     decide_reuse,
@@ -41,6 +39,8 @@ from benchhand_core.kernel.keys import (
     runtime,
     stands_in,
 )
+from benchhand_core.providers import PinnedDistribution, Preflight, ProviderHost
+from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, host_failure
 from benchhand_core.providers.environments.key import (
     EnvironmentKey,
     IndexSource,
@@ -106,23 +106,28 @@ class FakeEnvironmentKeys:
         self.sets = dict(sets)
         self.asked: list[str] = []
 
-    def resolve_environment(self, provider: str) -> ResolvedEnvironment | None:
-        self.asked.append(provider)
-        distributions = self.sets.get(provider)
+    def preflight(self, name: str) -> Preflight:
+        self.asked.append(name)
+        distributions = self.sets.get(name)
         if distributions is None:
-            return None
-        return ResolvedEnvironment(environment_key("3.12.16", "linux-x86_64", distributions), distributions)
+            raise host_failure(PROVIDER_ENVIRONMENT_FAILED, f"{name} has no environment key")
+        key = environment_key("3.12.16", "linux-x86_64", distributions)
+        return Preflight(name, key, _pinned(distributions))
 
 
 class FixedEnvironmentKeys:
     """An accessor that gives one answer for every provider: a stated key over a stated set."""
 
     def __init__(self, key: str, distributions: tuple[ResolvedDistribution, ...]) -> None:
-        self.answer = ResolvedEnvironment(EnvironmentKey(key), distributions)
+        self.key = EnvironmentKey(key)
+        self.distributions = _pinned(distributions)
 
-    def resolve_environment(self, provider: str) -> ResolvedEnvironment:
-        del provider
-        return self.answer
+    def preflight(self, name: str) -> Preflight:
+        return Preflight(name, self.key, self.distributions)
+
+
+def _pinned(distributions: tuple[ResolvedDistribution, ...]) -> tuple[PinnedDistribution, ...]:
+    return tuple(PinnedDistribution(each.name, each.version, each.sha256) for each in distributions)
 
 
 def _kernel_wheel(sha256: str = KERNEL_WHEEL) -> ResolvedDistribution:
@@ -370,10 +375,8 @@ def test_keys_py_holds_no_copy_of_the_environment_key_rule() -> None:
         & called
     )
     assert not {name for name in imported if ".environments.builder" in name or ".environments.lock" in name}
-    assert {name for name in imported if ".environments.key" in name} == {
-        "benchhand_core.providers.environments.key.EnvironmentKey",
-        "benchhand_core.providers.environments.key.ResolvedDistribution",
-    }
+    assert not {name for name in imported if ".environments." in name}
+    assert "benchhand_core.providers.host.Preflight" in imported
     # The key reads the accessor's environment key, never the distributions: the same key over another set gives the
     # same part key, and another key over the same set gives another.
     plain = part_key(
@@ -410,22 +413,26 @@ def test_a_changed_assembler_wheel_misses_the_stored_assembly() -> None:
     assert not matches(stored, assembly_key([ExportTree.model_validate(moved)], [_geometry()], _covered()))
 
 
-# ---- the stand-in for spec 010's accessor, STUB(bhn-cy83): T025 deletes this test ------------------------------
+# ---- spec 010's preflight accessor in place of the stand-in (M3.9a, bead bhn-ni4ib.39) ---------------------------
 
 
-def test_the_stub_gives_no_key_and_nothing_is_reused(tmp_path: Path) -> None:
-    stubbed = runtime(PROVIDER, CODE)
+def test_an_accessor_that_refuses_gives_no_key_and_nothing_is_reused(tmp_path: Path) -> None:
+    _served: type[EnvironmentKeys] = (
+        ProviderHost  # the type checker's proof that spec 010's host is the accessor
+    )
+    refusing = FakeEnvironmentKeys({})
+    unkeyed = runtime(PROVIDER, CODE, refusing)
     covered_key = part_key(_request(), FILES, _covered())
 
-    assert NO_ENVIRONMENT_KEYS.resolve_environment(PROVIDER) is None
-    assert stubbed == Runtime(PROVIDER, None)
-    assert part_key(_request(), FILES, stubbed) is None
-    assert assembly_key([ExportTree.model_validate(TREE)], [_geometry()], stubbed) is None
+    assert refusing.asked == [PROVIDER]
+    assert unkeyed == Runtime(PROVIDER, None)
+    assert part_key(_request(), FILES, unkeyed) is None
+    assert assembly_key([ExportTree.model_validate(TREE)], [_geometry()], unkeyed) is None
     decision = decide_reuse(_record(covered_key, _stored_outputs(tmp_path)), None, tmp_path, ())
     assert decision == keys.ReuseDecision(False, ())
-    unkeyed = reuse_unkeyed(stubbed)
-    assert unkeyed is not None
-    assert unkeyed.code == "kernel.reuse_unkeyed"
+    unkeyed_finding = reuse_unkeyed(unkeyed)
+    assert unkeyed_finding is not None
+    assert unkeyed_finding.code == "kernel.reuse_unkeyed"
 
 
 # ---- analyze, 2026-12-18: the request fields a part's output or acceptance reads (FR-020; critique C3) ---------

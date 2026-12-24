@@ -66,7 +66,7 @@ The runtime input of both keys is spec 010's environment key of the provider tha
 
 The code digest a running provider reports in its `initialize` reply is provenance and never part of a key. An absent digest, or one that only the provider reports, never counts as a match.
 
-When no environment key covers a provider's code, every part and assembly of that provider is built again, and the build reports `kernel.reuse_unkeyed` once with the provider's name. Until spec 010's environment-key accessor lands, the host gives no key (`STUB(bhn-cy83)`), so nothing is reused.
+When no environment key covers a provider's code, every part and assembly of that provider is built again, and the build reports `kernel.reuse_unkeyed` once with the provider's name. The key comes from spec 010's preflight accessor, `ProviderHost.preflight`; a provider it refuses has no key. No build reuses a part yet: M3.9 puts the part cache (design-v8.7 §9) into the build job.
 
 ## The child jobs and their admission
 

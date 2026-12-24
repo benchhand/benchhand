@@ -1,0 +1,161 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// A made part's key document (design-v8.7 §9 Part cache; M3.9a, bead bhn-ni4ib.39). The sha256 of the RFC 8785 bytes
+// of its typed form is the part's key in the part cache, <C>/part-cache/<key>/, and the receipt's parts rows will
+// hold it whole, so the key recomputes after an entry is evicted and on a host with no provider installed. It holds
+// every input a kernel result of the part consumes, read from the job's staged bytes, and never the version name,
+// a path or a time.
+
+import "@typespec/json-schema";
+import "../project/shared.tsp";
+import "../provider/protocol.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/store/part-key/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `store/part-key.schema.json` (version `0.1.0`) is provisional and new. Its root, `PartKeyDocument`, is a made part's key document, format `benchhand.part-key/1` in `schema` (design-v8.7 §9 Part cache; M3.9a, bead `bhn-ni4ib.39`). It holds the part number, the kernel request without its paths, each of its outputs by its file name, the sha256 of each staged file under `parts/<PN>/` and `lib/` but `part.toml`, the consumed projection of `part.toml`, the file name and sha256 of each bound `[build.inputs]` copy by parameter, the output roles its entry holds, each a kernel role or a path in the build tree that the build's plan gives the part's process plugin, such as `print/LMP-0004.3mf`, the resolved material, the machine snapshot's field values, the kernel provider's environment key, the optional environment keys of the solver and the sheet provider, the process plugins' versions and the benchhand version. The part's key is the sha256 of the RFC 8785 bytes of the document's typed form, in which each array is `["l", items]`, each integer `["i", decimal]` and each number with a fraction or exponent `["f", hex]` (Python's `float.hex`), so `-0.0` and `0.0`, and `3` and `3.0`, give different keys. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
+namespace Store.PartKey;
+
+/** Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as ["l", items], each integer as ["i", its decimal digits] and each other number as ["f", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed */
+@summary("PartKeyDocument")
+@id("https://benchhand.dev/contracts/store/part-key.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+model PartKeyDocument {
+  schema: "benchhand.part-key/1";
+  pn: Project.Shared.ProjectPartNumber;
+
+  /** The kernel request the build sends for the part, without its paths: no model or inputs, and its outputs by each one's file name, so whether it asks for the features document is keyed */
+  @maxProperties(64)
+  request: Record<unknown>;
+
+  /** The sha256 of each staged file under parts/<PN>/ and lib/, but parts/<PN>/part.toml, by its path below the source */
+  @maxProperties(100000)
+  files: Record<Provider.Protocol.Sha256>;
+
+  /** The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs, the part's process hints and load_case */
+  @maxProperties(16)
+  part: Record<unknown>;
+
+  /** Each staged [build.inputs] copy the part binds, by the model parameter it binds: the file name the model gets and the sha256 of the staged bytes */
+  @maxProperties(1000)
+  inputs: Record<PartKeyInput>;
+
+  /** The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, its features when the request asks for the features document, and the roles the build's plan gives the part's process plugin, such as print/LMP-0004.3mf */
+  @minItems(2)
+  @maxItems(32)
+  @uniqueItems
+  outputs: OutputRole[];
+
+  /** The part's resolved material: its whole materials.toml entry, every process sub-table included, or the process plugin's built-in material; absent when neither names it */
+  @maxProperties(64)
+  material?: Record<unknown>;
+
+  /** The field values of the version's machine snapshot for the part's process, without provenance; absent when the version has none */
+  @maxProperties(256)
+  machine?: Record<unknown>;
+
+  /** The environment key of the kernel provider that builds the part, which covers its code */
+  runtime_key: Provider.Protocol.Sha256;
+
+  /** The environment key of solver-calculix, for a part with load cases */
+  solver?: Provider.Protocol.Sha256;
+
+  /** The environment key of sheet-flatmat, for a sheet part */
+  sheet?: Provider.Protocol.Sha256;
+
+  /** The version of the part's process plugin, by its id */
+  @maxProperties(16)
+  processes: Record<PluginVersion>;
+
+  /** The version of benchhand that wrote the request and converts the results */
+  benchhand_version: PluginVersion;
+}
+
+/** One bound input of a part: the file name of the copy the model gets and the sha256 of the staged bytes. The object is closed */
+model PartKeyInput {
+  /** The copy's file name, which the model sees: the staged file's name, no separator */
+  @minLength(1)
+  @maxLength(255)
+  @pattern("^[^/\\u0000]+$")
+  name: string;
+
+  sha256: Provider.Protocol.Sha256;
+}
+
+/** A role a part's output is listed under: a kernel role such as step or glb, or a path in the build tree a process plugin plans, such as print/LMP-0004.3mf. Each of its one to 16 segments starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens, so no segment is empty, . or .., and the role never starts or ends with a separator */
+@pattern("^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*){0,15}$")
+@minLength(1)
+@maxLength(255)
+scalar OutputRole extends string;
+
+/** A version string: one to 64 characters, no space, tab or line break */
+@minLength(1)
+@maxLength(64)
+@pattern("^[^ \\t\\n\\r]+$")
+scalar PluginVersion extends string;
+
+@@example(
+  PartKeyDocument,
+  #{
+    schema: "benchhand.part-key/1",
+    pn: "LMP-0004",
+    request: #{
+      pn: "LMP-0004",
+      kernel: "cadquery",
+      expectedSolids: 1,
+      parameters: #{ cap_wall: 3.0 },
+      outputs: #{
+        step: "part.step",
+        glb: "part.glb",
+        record: "build.json",
+        features: "features.json",
+      },
+    },
+    files: #{
+      `parts/LMP-0004/model.py`: "5b9f3c1d7e2a4b6c8d0e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c",
+    },
+    part: #{
+      material: "petg",
+      process: "fdm",
+      `model`: "model.py",
+      parameters: #{ cap_wall: 3.0 },
+      hints: #{ orientation: "as-modelled" },
+    },
+    inputs: #{
+      font_path: #{
+        name: "base-engraving.ttf",
+        sha256: "7d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e",
+      },
+    },
+    outputs: #[
+      "features",
+      "glb",
+      "print/LMP-0004.3mf",
+      "print/LMP-0004.stl",
+      "step"
+    ],
+    material: #{
+      name: "PETG",
+      density_g_cm3: 1.27,
+      fdm: #{ enclosure: "none" },
+    },
+    machine: #{ process: "fdm", build_volume_mm: #[325, 320, 325] },
+    runtime_key: "00000000000000000000000000000000000000000000000000000000000000b2",
+    processes: #{ fdm: "0.1.0" },
+    benchhand_version: "0.9.0",
+  }
+);

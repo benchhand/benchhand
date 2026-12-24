@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The finding codes of cache: the user cache folder of provider environments (spec 010, A-3).
+"""The finding codes of cache: the user cache folder of provider environments (spec 010, A-3), and the part cache
+of a project's local store (design-v8.7 §9 Part cache).
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
 
@@ -12,4 +13,5 @@ from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
     "cache.dir_not_absolute": "BENCHHAND_CACHE_DIR isn't an absolute path, so it names no cache folder",
+    "cache.entry_damaged": "a part-cache entry of a part's key is unreadable, isn't the entry of that key document, or holds an output or measurements.json that is missing or no longer its recorded sha256 and size, so the part is built again",
 }

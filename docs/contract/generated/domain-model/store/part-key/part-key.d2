@@ -1,0 +1,35 @@
+...@../../classes
+direction: right
+
+"aggregate__store_part_key": {
+  class: aggregate
+  label: "part-key"
+  "store_part_key": {
+    class: document
+    label: "part-key  «document»"
+    shape: sql_table
+    "schema": "const benchhand.part-key/1" { constraint: "req" }
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "request": "object" { constraint: "req" }
+    "files": "Sha256 by key" { constraint: "req" }
+    "part": "object" { constraint: "req" }
+    "inputs": "PartKeyInput by key" { constraint: "req" }
+    "outputs": "OutputRole[2..32]" { constraint: "req" }
+    "material": "object"
+    "machine": "object"
+    "runtime_key": "Sha256" { constraint: "req" }
+    "solver": "Sha256"
+    "sheet": "Sha256"
+    "processes": "PluginVersion by key" { constraint: "req" }
+    "benchhand_version": "PluginVersion" { constraint: "req" }
+  }
+  "store_part_key__PartKeyInput": {
+    class: owned
+    label: "PartKeyInput  «type»"
+    shape: sql_table
+    "name": "string" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+  }
+}
+
+"aggregate__store_part_key"."store_part_key"."inputs" -> "aggregate__store_part_key"."store_part_key__PartKeyInput": "inputs [0..1000]" { class: composition }

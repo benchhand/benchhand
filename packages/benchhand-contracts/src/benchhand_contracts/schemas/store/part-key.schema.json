@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/part-key.schema.json",
+  "title": "PartKeyDocument",
+  "description": "Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as [\"l\", items], each integer as [\"i\", its decimal digits] and each other number as [\"f\", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "pn",
+    "request",
+    "files",
+    "part",
+    "inputs",
+    "outputs",
+    "runtime_key",
+    "processes",
+    "benchhand_version"
+  ],
+  "properties": {
+    "schema": {
+      "const": "benchhand.part-key/1"
+    },
+    "pn": {
+      "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+    },
+    "request": {
+      "description": "The kernel request the build sends for the part, without its paths: no model or inputs, and its outputs by each one's file name, so whether it asks for the features document is keyed",
+      "type": "object",
+      "maxProperties": 64
+    },
+    "files": {
+      "description": "The sha256 of each staged file under parts/<PN>/ and lib/, but parts/<PN>/part.toml, by its path below the source",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+      },
+      "maxProperties": 100000
+    },
+    "part": {
+      "description": "The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs, the part's process hints and load_case",
+      "type": "object",
+      "maxProperties": 16
+    },
+    "inputs": {
+      "description": "Each staged [build.inputs] copy the part binds, by the model parameter it binds: the file name the model gets and the sha256 of the staged bytes",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/PartKeyInput"
+      },
+      "maxProperties": 1000
+    },
+    "outputs": {
+      "description": "The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, its features when the request asks for the features document, and the roles the build's plan gives the part's process plugin, such as print/LMP-0004.3mf",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/OutputRole"
+      }
+    },
+    "material": {
+      "description": "The part's resolved material: its whole materials.toml entry, every process sub-table included, or the process plugin's built-in material; absent when neither names it",
+      "type": "object",
+      "maxProperties": 64
+    },
+    "machine": {
+      "description": "The field values of the version's machine snapshot for the part's process, without provenance; absent when the version has none",
+      "type": "object",
+      "maxProperties": 256
+    },
+    "runtime_key": {
+      "description": "The environment key of the kernel provider that builds the part, which covers its code",
+      "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+    },
+    "solver": {
+      "description": "The environment key of solver-calculix, for a part with load cases",
+      "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+    },
+    "sheet": {
+      "description": "The environment key of sheet-flatmat, for a sheet part",
+      "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+    },
+    "processes": {
+      "description": "The version of the part's process plugin, by its id",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/PluginVersion"
+      },
+      "maxProperties": 16
+    },
+    "benchhand_version": {
+      "description": "The version of benchhand that wrote the request and converts the results",
+      "$ref": "#/$defs/PluginVersion"
+    }
+  },
+  "examples": [
+    {
+      "schema": "benchhand.part-key/1",
+      "pn": "LMP-0004",
+      "request": {
+        "pn": "LMP-0004",
+        "kernel": "cadquery",
+        "expectedSolids": 1,
+        "parameters": {
+          "cap_wall": 3
+        },
+        "outputs": {
+          "step": "part.step",
+          "glb": "part.glb",
+          "record": "build.json",
+          "features": "features.json"
+        }
+      },
+      "files": {
+        "parts/LMP-0004/model.py": "5b9f3c1d7e2a4b6c8d0e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c"
+      },
+      "part": {
+        "material": "petg",
+        "process": "fdm",
+        "model": "model.py",
+        "parameters": {
+          "cap_wall": 3
+        },
+        "hints": {
+          "orientation": "as-modelled"
+        }
+      },
+      "inputs": {
+        "font_path": {
+          "name": "base-engraving.ttf",
+          "sha256": "7d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e"
+        }
+      },
+      "outputs": [
+        "features",
+        "glb",
+        "print/LMP-0004.3mf",
+        "print/LMP-0004.stl",
+        "step"
+      ],
+      "material": {
+        "name": "PETG",
+        "density_g_cm3": 1.27,
+        "fdm": {
+          "enclosure": "none"
+        }
+      },
+      "machine": {
+        "process": "fdm",
+        "build_volume_mm": [
+          325,
+          320,
+          325
+        ]
+      },
+      "runtime_key": "00000000000000000000000000000000000000000000000000000000000000b2",
+      "processes": {
+        "fdm": "0.1.0"
+      },
+      "benchhand_version": "0.9.0"
+    }
+  ],
+  "$defs": {
+    "PartKeyInput": {
+      "description": "One bound input of a part: the file name of the copy the model gets and the sha256 of the staged bytes. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256"
+      ],
+      "properties": {
+        "name": {
+          "description": "The copy's file name, which the model sees: the staged file's name, no separator",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "pattern": "^[^/\\u0000]+$"
+        },
+        "sha256": {
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        }
+      }
+    },
+    "OutputRole": {
+      "description": "A role a part's output is listed under: a kernel role such as step or glb, or a path in the build tree a process plugin plans, such as print/LMP-0004.3mf. Each of its one to 16 segments starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens, so no segment is empty, . or .., and the role never starts or ends with a separator",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*){0,15}$"
+    },
+    "PluginVersion": {
+      "description": "A version string: one to 64 characters, no space, tab or line break",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^ \\t\\n\\r]+$"
+    }
+  }
+}
