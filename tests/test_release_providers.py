@@ -50,7 +50,15 @@ from _rc_wheels import (
     outside_env,
     stamp_and_build,
 )
-from release_gate.dist import FLATMAT, OWN_PROVIDERS, check_own_dist, own_version, wheel_metadata
+from release_gate.cli import main as release_gate
+from release_gate.dist import (
+    FLATMAT,
+    OWN_PROVIDERS,
+    check_kernel_dist,
+    check_own_dist,
+    own_version,
+    wheel_metadata,
+)
 
 pytestmark = [pytest.mark.wheel, pytest.mark.skipif(UV is None, reason="needs uv")]
 
@@ -144,6 +152,7 @@ def _candidate(base: Path) -> Candidate:
         _release(root, dist)
     for provider in OWN_PROVIDERS:
         assert check_own_dist(dist, version, own_version(root, provider), provider) == [], provider.name
+    assert check_kernel_dist(dist, version) == []
     env = {**outside_env(), "UV_CACHE_DIR": str(base / "uv-cache"), "UV_NO_CONFIG": "1"}
     venv = install_host(base, env, dist)
     host_site = {path.name.split("-")[0] for path in venv.glob("lib/python*/site-packages/*.dist-info")}
@@ -363,25 +372,35 @@ TOPOPT_MANIFEST = "benchhand_core/providers/builtin/topopt-scikit/benchhand-prov
 def _break_topopt_command(dist: Path) -> None:
     """The benchhand-core wheel of ``dist`` rewritten with its topopt-scikit manifest's command naming a module no
     wheel holds, and its RECORD line to match: a manifest ``check_own_dist`` passes, since its lock still agrees."""
-    (wheel,) = dist.glob("benchhand_core-*.whl")
+    _rewrite(
+        dist,
+        "benchhand_core-*.whl",
+        TOPOPT_MANIFEST,
+        b'"-m", "benchhand_topopt_scikit"]',
+        b'"-m", "benchhand_topopt_scikit_missing"]',
+    )
+
+
+def _rewrite(dist: Path, pattern: str, member: str, old: bytes, new: bytes) -> None:
+    """The one wheel of ``dist`` that ``pattern`` matches, rewritten with ``old`` replaced by ``new`` in its
+    ``member``, and its RECORD line to match, as a wheel built that way would hold it."""
+    (wheel,) = dist.glob(pattern)
     with zipfile.ZipFile(wheel) as archive:
         members = [(info, archive.read(info)) for info in archive.infolist()]
-    manifest = {info.filename: data for info, data in members}[TOPOPT_MANIFEST]
-    broken = manifest.replace(
-        b'"-m", "benchhand_topopt_scikit"]', b'"-m", "benchhand_topopt_scikit_missing"]'
-    )
-    assert broken != manifest
-    record = f"{TOPOPT_MANIFEST},{_record_hash(manifest)},{len(manifest)}"
+    data = {info.filename: data for info, data in members}[member]
+    broken = data.replace(old, new)
+    assert broken != data
+    record = f"{member},{_record_hash(data)},{len(data)}"
     wheel.unlink()
     with zipfile.ZipFile(wheel, "w", zipfile.ZIP_DEFLATED) as archive:
-        for info, data in members:
-            if info.filename == TOPOPT_MANIFEST:
-                data = broken
+        for info, each in members:
+            if info.filename == member:
+                each = broken
             elif info.filename.endswith(".dist-info/RECORD"):
-                fixed = f"{TOPOPT_MANIFEST},{_record_hash(broken)},{len(broken)}"
-                assert record in data.decode()
-                data = data.decode().replace(record, fixed).encode()
-            archive.writestr(info, data)
+                fixed = f"{member},{_record_hash(broken)},{len(broken)}"
+                assert record in each.decode()
+                each = each.decode().replace(record, fixed).encode()
+            archive.writestr(info, each)
 
 
 def _record_hash(data: bytes) -> str:
@@ -410,3 +429,30 @@ def test_release_smoke_uses_supplied_candidate_wheels(
     (tmp_path / "user").mkdir()
     with pytest.raises(AssertionError, match="infra.provider.exited: the provider exited"):
         _answers_a_density_call(broken, tmp_path / "user")
+
+
+CADQUERY_MANIFEST = "benchhand_kernel/cadquery/benchhand-provider.toml"
+
+
+def test_check_dist_refuses_a_candidate_whose_kernel_manifest_pins_benchhand_kernel_at_the_placeholder(
+    candidate: Candidate, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-063: each kernel manifest pins benchhand-kernel at the release. The builder installs from the lock, not
+    the manifest's dependencies, so only check-dist sees a stale pin: once one packaged manifest's pin is back at
+    0.0.0, with the wheel's RECORD to match, check-dist fails and names that manifest (PR #1139 review). A scratch
+    candidate holds wheels alone, so what check-dist says of the folder before the edit is the baseline."""
+    supplied = tmp_path / "dist"
+    shutil.copytree(candidate.dist, supplied, ignore=shutil.ignore_patterns("SHA256SUMS"))
+    check = ["check-dist", str(supplied), candidate.version, "--root", str(candidate.root)]
+    release_gate(check)
+    before = capsys.readouterr().err.splitlines()
+    assert not [line for line in before if "benchhand_kernel" in line]
+    pin = f'"benchhand-kernel=={candidate.version}"'.encode()
+    _rewrite(supplied, "benchhand_kernel-*.whl", CADQUERY_MANIFEST, pin, b'"benchhand-kernel==0.0.0"')
+
+    assert release_gate(check) == 1
+    added = [line for line in capsys.readouterr().err.splitlines() if line not in before]
+    assert added == [
+        f"release-gate: benchhand_kernel-{candidate.version}-py3-none-any.whl: {CADQUERY_MANIFEST} pins "
+        f"['benchhand-kernel==0.0.0'], not benchhand-kernel=={candidate.version} alone (FR-063)"
+    ]

@@ -17,6 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import release_gate.dist as release_gate_dist
 from benchhand_core.freecad.lock import WORKSPACE_DISTRIBUTIONS
 from contracts_gen.breaking import last_release_tag
 from release_gate.cli import main as release_gate
@@ -32,8 +33,12 @@ from release_gate.dist import (
     OwnProvider,
     check_dist,
     check_freecad_dist,
+    check_kernel_dist,
     check_own_dist,
+    kernel_member,
+    set_lock_sha256,
     stamp,
+    stamp_kernel,
     stamp_text,
     workspace_packages,
 )
@@ -312,6 +317,58 @@ def test_stamping_refuses_a_kernel_lock_without_a_placeholder_pin_and_writes_not
     with pytest.raises(ValueError, match="doesn't pin benchhand-sdk once at the placeholder 0.0.0"):
         stamp(tmp_path, "0.3.0rc1", wheel_sha256=_fake_sha256)
     assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+
+def test_stamping_never_blesses_a_kernel_lock_edited_after_its_sha256_was_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stamp reads the lock once, for its sha256 and its stamp: an edit made just after that read is refused and
+    kept, and the manifest never gets the edited lock's sha256 (PR #1139 review)."""
+    _copy_workspace(tmp_path)
+    lock = tmp_path / KERNEL_MANIFESTS / "locks" / "kernel-cadquery.txt"
+    manifest = tmp_path / KERNEL_MANIFESTS / "kernel-cadquery.toml"
+    edited = lock.read_bytes() + b"# an edit made while the stamp runs\n"
+    real = Path.read_bytes
+
+    def read_bytes(path: Path) -> bytes:
+        data = real(path)
+        if path == lock and real(lock) != edited:
+            lock.write_bytes(edited)
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    with pytest.raises(ValueError, match="the kernel kernel-cadquery.txt changed while the stamp read it"):
+        stamp(tmp_path, "0.3.0rc1", wheel_sha256=_fake_sha256)
+    monkeypatch.undo()
+    assert lock.read_bytes() == edited
+    declared = tomllib.loads(manifest.read_text(encoding="utf-8"))["environment"]["lock"]["sha256"]
+    assert declared != hashlib.sha256(edited).hexdigest()
+    assert manifest.read_bytes() == (ROOT / KERNEL_MANIFESTS / "kernel-cadquery.toml").read_bytes()
+
+
+def test_stamping_refuses_a_kernel_lock_edited_after_its_stamp_was_made_and_keeps_the_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An edit made after the last kernel's stamp is ready and before the stamp writes is refused, not overwritten,
+    and no kernel file is written."""
+    _copy_workspace(tmp_path)
+    lock = tmp_path / KERNEL_MANIFESTS / "locks" / f"{KERNEL_PROVIDERS[-1]}.txt"
+    edited = lock.read_bytes() + b"# an edit made while the stamp runs\n"
+    real = release_gate_dist.stamp_kernel
+
+    def stamping(folder: Path, name: str, version: str) -> dict[Path, tuple[str, str]]:
+        stamped = real(folder, name, version)
+        if name == KERNEL_PROVIDERS[-1]:
+            lock.write_bytes(edited)
+        return stamped
+
+    monkeypatch.setattr(release_gate_dist, "stamp_kernel", stamping)
+    kernels = sorted((tmp_path / KERNEL_MANIFESTS).rglob("*.*"))
+    before = {path: path.read_bytes() for path in kernels if path != lock}
+    with pytest.raises(ValueError, match=f"the kernel {lock.name} changed while the stamp read it"):
+        stamp(tmp_path, "0.3.0rc1", wheel_sha256=_fake_sha256)
+    assert lock.read_bytes() == edited
+    assert {path: path.read_bytes() for path in kernels if path != lock} == before
 
 
 def test_stamping_refuses_a_sheet_flatmat_lock_that_no_longer_hashes_to_its_manifests_sha256_and_writes_nothing(
@@ -634,6 +691,109 @@ def test_check_dist_refuses_an_own_project_without_its_builtin_manifest(
         f"release-gate: the {provider.name} manifest or lock is unreadable (benchhand_core-0.3.0rc1-py3-none-any.whl: "
         f"no {provider.builtin}/benchhand-provider.toml of at most 1048576 bytes)",
     ]
+
+
+Edit = Callable[[str, str], str]
+"""An edit of a kernel provider's stamped manifest or lock text, given the provider's name."""
+
+
+def _kernel_wheel(
+    dist: Path, scratch: Path, *, manifest: Edit = lambda _, text: text, lock: Edit = lambda _, text: text
+) -> Path:
+    """A benchhand-kernel wheel at 0.3.0rc1 in ``dist`` that ships each kernel manifest and lock as the release
+    stamps them, with ``lock`` applied to each lock (the manifest's lock sha256 to match) and then ``manifest``."""
+    shutil.copytree(ROOT / KERNEL_MANIFESTS, scratch)
+    stem = "benchhand_kernel-0.3.0rc1"
+    path = dist / f"{stem}-py3-none-any.whl"
+    with zipfile.ZipFile(path, "w") as wheel:
+        wheel.writestr(f"{stem}.dist-info/METADATA", _metadata("benchhand-kernel", "0.3.0rc1", []))
+        for name in KERNEL_PROVIDERS:
+            stamped = {
+                path.suffix: text for path, (_, text) in stamp_kernel(scratch, name, "0.3.0rc1").items()
+            }
+            text = lock(name, stamped[".txt"])
+            sha256 = {each: hashlib.sha256(each.encode()).hexdigest() for each in (stamped[".txt"], text)}
+            toml = set_lock_sha256(stamped[".toml"], sha256[stamped[".txt"]], sha256[text])
+            wheel.writestr(f"{kernel_member(name)}/benchhand-provider.toml", manifest(name, toml))
+            wheel.writestr(f"{kernel_member(name)}/locks/{name}.txt", text)
+    return path
+
+
+def _in_cadquery(old: str, new: str) -> Edit:
+    return lambda name, text: text.replace(old, new, 1) if name == "kernel-cadquery" else text
+
+
+KERNEL_WHEEL = "benchhand_kernel-0.3.0rc1-py3-none-any.whl"
+CADQUERY_MANIFEST = f"{KERNEL_WHEEL}: benchhand_kernel/cadquery/benchhand-provider.toml"
+CADQUERY_LOCK = f"{KERNEL_WHEEL}: benchhand_kernel/cadquery/locks/kernel-cadquery.txt"
+OWN_PLACEHOLDERS = "benchhand-contracts==0.3.0rc1 (placeholder), benchhand-kernel==0.3.0rc1 (placeholder), benchhand-provider==0.3.0rc1 (placeholder)"
+NOT_EACH = "not each of benchhand-contracts, benchhand-kernel, benchhand-provider, benchhand-sdk at 0.3.0rc1 and the placeholder sha256"
+
+
+def test_the_kernel_dist_check_passes_the_manifests_and_locks_as_the_release_stamps_them(
+    tmp_path: Path,
+) -> None:
+    _kernel_wheel(tmp_path, tmp_path / "scratch")
+    assert check_kernel_dist(tmp_path, "0.3.0rc1") == []
+
+
+@pytest.mark.parametrize(
+    ("edits", "problem"),
+    [
+        (
+            {"manifest": _in_cadquery('"benchhand-kernel==0.3.0rc1"', '"benchhand-kernel==0.0.0"')},
+            f"{CADQUERY_MANIFEST} pins ['benchhand-kernel==0.0.0'], not benchhand-kernel==0.3.0rc1 alone (FR-063)",
+        ),
+        (
+            {"manifest": _in_cadquery('version = "0.3.0rc1"', 'version = "0.0.0"')},
+            f"{CADQUERY_MANIFEST} is at '0.0.0'",
+        ),
+        (
+            {
+                "lock": _in_cadquery(
+                    f"benchhand-sdk==0.3.0rc1 --hash=sha256:{EMPTY_SHA256}",
+                    f"benchhand-sdk==0.0.0 --hash=sha256:{EMPTY_SHA256}",
+                )
+            },
+            f"{CADQUERY_LOCK} pins {OWN_PLACEHOLDERS}, benchhand-sdk==0.0.0 (placeholder), {NOT_EACH}",
+        ),
+        (
+            {
+                "lock": _in_cadquery(
+                    f"benchhand-sdk==0.3.0rc1 --hash=sha256:{EMPTY_SHA256}",
+                    f"benchhand-sdk==0.3.0rc1 --hash=sha256:{EMPTY_SHA256} --hash=sha256:{'1' * 64}",
+                )
+            },
+            f"{CADQUERY_LOCK} pins {OWN_PLACEHOLDERS}, benchhand-sdk==0.3.0rc1 (placeholder), {NOT_EACH}",
+        ),
+        (
+            {
+                "lock": _in_cadquery(
+                    f"benchhand-sdk==0.3.0rc1 --hash=sha256:{EMPTY_SHA256}",
+                    f"benchhand-sdk==0.3.0rc1 --hash=sha256:{'1' * 64}",
+                )
+            },
+            f"{CADQUERY_LOCK} pins {OWN_PLACEHOLDERS}, benchhand-sdk==0.3.0rc1, {NOT_EACH}",
+        ),
+        (
+            {"manifest": _in_cadquery('sha256 = "', 'sha256 = "0')},
+            f"{CADQUERY_LOCK} doesn't hash to {CADQUERY_MANIFEST}'s lock sha256",
+        ),
+    ],
+    ids=[
+        "manifest-pin",
+        "manifest-version",
+        "lock-placeholder-version",
+        "lock-mixed-hash",
+        "lock-real-hash",
+        "lock-sha256",
+    ],
+)
+def test_the_kernel_dist_check_names_a_manifest_or_lock_the_release_didnt_stamp(
+    tmp_path: Path, edits: dict[str, Edit], problem: str
+) -> None:
+    _kernel_wheel(tmp_path, tmp_path / "scratch", **edits)
+    assert check_kernel_dist(tmp_path, "0.3.0rc1") == [problem]
 
 
 def _flatmat_dist(dist: Path, manifest_version: str, edit: Callable[[str], str] = lambda lock: lock) -> None:
