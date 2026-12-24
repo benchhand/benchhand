@@ -21,6 +21,7 @@ import importlib.util
 import os
 import secrets
 import shutil
+import sys
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -109,7 +110,10 @@ def fallback_strategy(schema: Mapping[str, Any]) -> st.SearchStrategy[Any] | Non
 
 
 def _core_support(name: str) -> Any:
-    """A test-support module of the record tests, loaded from the checkout by its path."""
+    """A test-support module of the record tests, loaded from the checkout by its path. The folder goes on the import
+    path, because a support module imports its siblings (``repo_support``) by name."""
+    if str(CORE_TESTS) not in sys.path:
+        sys.path.insert(0, str(CORE_TESTS))
     path = CORE_TESTS / f"{name}.py"
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
