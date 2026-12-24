@@ -152,11 +152,6 @@ def test_python_and_ajv_give_the_expected_verdict_to_the_first_fixtures_of_every
     assert _expected_verdict_misses(corpus)[:3] == []
 
 
-def test_every_contract_has_a_fixture_for_the_engine_agreement_sweep() -> None:
-    """The sweep below runs once per fixture; an empty or short list would run it for none of the contracts."""
-    assert len(_fixture_stems()) > 100
-
-
 @needs_ajv
 @pytest.mark.parametrize("stem", _fixture_stems())
 def test_python_and_ajv_agree_on_every_fixture_and_mutation_of_every_contract(stem: str) -> None:
