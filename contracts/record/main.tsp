@@ -39,3 +39,4 @@ import "./staged-build.tsp";
 import "./trial.tsp";
 import "./verification-row.tsp";
 import "./write-decision.tsp";
+import "./write-exploration.tsp";

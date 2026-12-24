@@ -4,7 +4,7 @@
 /**
  * The write whose plan displaced the file: a one-path write, a multi-file plan's restore, decision retitle or flow loop back, or a named save's worktree plan
  */
-export type SlotPlanKind = "single" | "restore" | "decision.rename" | "flow.loop_back" | "save";
+export type SlotPlanKind = "single" | "restore" | "decision.rename" | "flow.loop_back" | "exploration.round" | "save";
 /**
  * A git object id, in lowercase hex: 40 characters for SHA-1, 64 for SHA-256
  */

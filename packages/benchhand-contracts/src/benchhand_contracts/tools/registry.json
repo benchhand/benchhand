@@ -1222,6 +1222,34 @@
     },
     {
       "descriptor": {
+        "name": "record.write_exploration",
+        "title": "Write an exploration or one of its rounds",
+        "description": "Records a design exploration in explorations/EX-nnn-<slug>/. create writes exploration.toml, numbered one past the highest EX number in explorations/. add_round writes round-NN.toml, numbered one past the exploration's highest round and dated today, and sets the fate the call gives of every concept the previous round left open, in one write plan, so no earlier round stays open. update_round replaces the latest round's content from sha256, the sha256 of its file's bytes as record.read or the last write returned them; an earlier round is history and is refused as exploration.round_closed. A sketch import copies a PNG, JPEG or WebP of at most 2 MiB, judged by its bytes, from a project file reached with no link followed, to sketches/<concept>.<ext>, with a round suffix when that name is taken, and names it in the round. Every write is create-only for a new file, and a file an editor saved since is write.conflict, with its bytes kept. A retry with the same op_id returns the first reply and writes nothing. Nothing is written for a refusal: an unknown exploration, a fate missing or naming no open concept, a round past 99, an exploration past EX-999, a linked explorations/ folder, or a file that would break its contract.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/record/write-exploration.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/record/write-exploration.schema.json#/$defs/RecordWriteExplorationPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "record.write_exploration.input.schema.json",
+      "output_schema": "record.write_exploration.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "recovered.clear",
         "title": "Clear recovered files",
         "description": "Deletes the slots of one write plan, or with all every plan's, with their slot and check records and the goal names a link install of the plan kept, which its reply lists like the slots, under the project lock. A goal folder that holds anything but its one kept file is skipped with recovered.goal_skipped and left, and so is a slot that holds a folder or anything else that isn't a file, with recovered.slot_skipped. Refused while a write plan is interrupted in this worktree, and while a one-path write that a kill interrupted still needs the slots it would delete. Deletes nothing else.",

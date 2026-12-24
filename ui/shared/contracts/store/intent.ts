@@ -2,9 +2,9 @@
 // Source: contracts/store/intent.tsp
 
 /**
- * The operation a write plan belongs to: restore, version.restore; decision.rename, a decision retitle; flow.loop_back, a loop back that adds a decision and moves the stage
+ * The operation a write plan belongs to: restore, version.restore; decision.rename, a decision retitle; flow.loop_back, a loop back that adds a decision and moves the stage; exploration.round, a round that record.write_exploration adds or updates with the files beside it
  */
-export type PlanKind = "restore" | "decision.rename" | "flow.loop_back";
+export type PlanKind = "restore" | "decision.rename" | "flow.loop_back" | "exploration.round";
 /**
  * A ULID, 26 characters of Crockford's base 32
  */
@@ -31,7 +31,7 @@ export type Side = ObjectId | "absent";
 export type Mode = number;
 
 /**
- * Provisional: a running write plan, intent.json of the commit that <W>/intent names (design-v8.7 §5 Write plans). kind names the operation: a restore, a decision retitle or a flow loop back. op_id is the caller's id of the call, which keys its result; plan_id names the plan's folder of slots, .benchhand/recovered/<plan_id>/. from and to are the commits the plan runs between: resume goes from each path's expect to its target, abort back. git_head is what git's HEAD named when the intent was created. plan lists each path once, in the order the plan runs them. The object is closed
+ * Provisional: a running write plan, intent.json of the commit that <W>/intent names (design-v8.7 §5 Write plans). kind names the operation: a restore, a decision retitle, a flow loop back or an exploration round. op_id is the caller's id of the call, which keys its result; plan_id names the plan's folder of slots, .benchhand/recovered/<plan_id>/. from and to are the commits the plan runs between: resume goes from each path's expect to its target, abort back. git_head is what git's HEAD named when the intent was created. plan lists each path once, in the order the plan runs them. The object is closed
  */
 export interface IntentRecord {
   format: "benchhand.intent/1";

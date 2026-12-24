@@ -10,6 +10,7 @@
 
 import "@typespec/json-schema";
 import "../project/decision.tsp";
+import "../project/exploration.tsp";
 import "../project/flow.tsp";
 
 using TypeSpec.JsonSchema;
@@ -19,6 +20,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.4.0",
+      note: """
+        `store/result.schema.json` 0.4.0 stores the reply of `record.write_exploration` (bead `bhn-bn3w.9.28`, M6.10b) [C-17]. `kind` also takes `exploration`, and `reply` may be an `ExplorationReply`, with `exploration`, `path`, the optional `round`, `created`, `written` and `sha256`, or an `UndeterminedExplorationReply`, the record of an exploration write whose install a kill hid, with `outcome`, `exploration`, `path` and `kept`. `PlanReply` gains the optional `exploration`, the reply of a round written by a write plan, on resume. Every 0.3.0 result stays valid, and at 0.x the minor version goes up. Migration note: none, because a 0.3.0 result stays valid.
+        """,
+    },
     #{
       version: "0.3.0",
       note: """
@@ -44,7 +51,7 @@ namespace Store.Result;
 /** Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, or the UndeterminedReply of a decision write whose outcome a kill hid. The object is closed */
 @summary("ResultRecord")
 @id("https://benchhand.dev/contracts/store/result.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model ResultRecord {
   format: "benchhand.result/1";
@@ -52,13 +59,13 @@ model ResultRecord {
   @pattern("^[0-9A-HJKMNP-TV-Z]{26}$")
   op_id: string;
 
-  kind: "restore" | "decision" | "flow";
+  kind: "restore" | "decision" | "flow" | "exploration";
 
   @pattern("^[0-9A-HJKMNP-TV-Z]{26}$")
   plan_id: string;
 
   at: ResultTimestamp;
-  reply: PlanReply | DecisionReply | UndeterminedReply;
+  reply: PlanReply | DecisionReply | UndeterminedReply | ExplorationReply | UndeterminedExplorationReply;
 }
 
 /** A decision write that a kill interrupted as it linked the new file to path, on a file system with no no-replace rename, after which path was saved over or removed, so whether the write was installed can't be told: decision is the decision it wrote, whose number a create never gives again, path its file, and kept the names under .benchhand/recovered/ that keep its bytes, the new file's kept name and the slot of the file it replaced, sorted. A retry of its op_id is refused, never run again */
@@ -86,6 +93,9 @@ model PlanReply {
 
   /** A flow loop back's stage in the direction the plan finished: the stage it moved to on resume, the one it started from on abort. Absent for another plan, and for a benchhand.toml with no [flow] stage, which means the first stage */
   stage?: global.Project.Flow.FlowName;
+
+  /** A round that record.write_exploration wrote by this plan, as the plan installed it, on resume only */
+  exploration?: ExplorationReply;
 }
 
 /** The reply of record.write_decision or record.approve_decision, as the tool returned it (design-v8.7 §5 Decisions): the decision's id, its file, its title and status as written, created for a new decision, rewritten, the other project files whose links to the decision's old file name changed, sorted, sha256, the sha256 of the file's bytes, the start of the next write, and decision_sha256, the digest of its content that an approval binds: the sha256 of the RFC 8785 bytes of its entity without status and approval */
@@ -105,6 +115,33 @@ model DecisionReply {
 
   @pattern("^[0-9a-f]{64}$")
   decision_sha256: string;
+}
+
+/** The reply of record.write_exploration (bead bhn-bn3w.9.28): the exploration's id, path, the file the call wrote, exploration.toml or the round file, round, that round's number, created for a new exploration or round, written, every file the call wrote, sorted, and sha256, the sha256 of path's bytes, the start of the next update of it */
+model ExplorationReply {
+  exploration: Project.Exploration.ProjectExplorationId;
+  path: ResultFilePath;
+
+  @minValue(1)
+  @maxValue(99)
+  round?: int32;
+
+  created: boolean;
+
+  @minItems(1)
+  @maxItems(26)
+  written: ResultFilePath[];
+
+  @pattern("^[0-9a-f]{64}$")
+  sha256: string;
+}
+
+/** An exploration write that a kill interrupted as it linked the new file to path, on a file system with no no-replace rename, after which path was saved over or removed, so whether the write was installed can't be told: exploration is the exploration it wrote, whose number a create never gives again, path its file, and kept the names under .benchhand/recovered/ that keep its bytes. A retry of its op_id is refused, never run again */
+model UndeterminedExplorationReply {
+  outcome: "undetermined";
+  exploration: Project.Exploration.ProjectExplorationId;
+  path: ResultFilePath;
+  kept: ResultFilePath[];
 }
 
 /** A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder */
