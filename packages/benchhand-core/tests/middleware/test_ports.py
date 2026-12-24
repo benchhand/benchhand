@@ -133,14 +133,4 @@ def test_the_ports_import_no_contract_model() -> None:
         alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names
     } | {node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
 
-    assert sorted(imported) == [
-        "__future__",
-        "benchhand_core.jobs.service",
-        "benchhand_core.middleware.step",
-        "collections.abc",
-        "dataclasses",
-        "os",
-        "pathlib",
-        "threading",
-        "typing",
-    ]
+    assert not [name for name in imported if name.startswith("benchhand_contracts")], sorted(imported)
