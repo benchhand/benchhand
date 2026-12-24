@@ -41,6 +41,12 @@ document: every input a kernel result of the part consumes.
   no key; one they don't serve never keys them;
 - ``processes``: the part's process plugin's ``{id: version}``; and ``benchhand_version``.
 
+The key's ``part.model`` names the model the staged ``part.toml`` selects when the key is read, and the kernel runs
+the request's ``model``, which the build pinned from its record before. A part whose ``part.toml`` no longer selects
+the request's model, as an edit of the staged source between the two reads leaves it, has no key
+(:class:`ModelUnselected`, from :func:`selected_key_document`): its key would name one script and its entry would
+hold another's geometry.
+
 The key never reads the version name, a commit, the tag message, the job directory, a time, another part's files,
 the assembly, ``flow.toml`` or ``spec.md``. A part whose runtime has no key, whose ``part.toml``, ``materials.toml`` or
 machine snapshot doesn't validate, or whose staged folder holds a link, has no key document: it is never reused
@@ -82,8 +88,10 @@ __all__ = [
     "MANUFACTURE_ROLE",
     "SHEET_PROCESS",
     "KeyInputs",
+    "ModelUnselected",
     "key_document",
     "part_key",
+    "selected_key_document",
     "staged_files",
     "typed",
 ]
@@ -140,20 +148,43 @@ class KeyInputs:
     sheet: str | None
 
 
+@dataclass(frozen=True)
+class ModelUnselected:
+    """The staged ``part.toml`` of the part ``pn`` selects the model ``selected``, or none, and its request sends
+    ``sent``: the part has no key."""
+
+    pn: str
+    selected: str | None
+    sent: str
+
+
 def key_document(
     source: Path, request: KernelPartRequest, given: KeyInputs, *, digests: dict[Path, str] | None = None
 ) -> PartKeyDocument | None:
     """The key document of the part ``request`` builds, read from the job's staged ``source``, or None when the part
-    has no key. ``digests``, when given, keeps the sha256 of each staged file hashed, by its path, so one pass over
-    several parts of one source hashes a shared ``lib/`` file once. ``ValueError`` when ``given.plugin`` isn't the
-    part's process, or when the roles ``given.planned``
-    gives the part's plugin aren't the ones that plugin plans for the part: the caller's bug."""
+    has no key (:func:`selected_key_document`)."""
+    found = selected_key_document(source, request, given, digests=digests)
+    return found if isinstance(found, PartKeyDocument) else None
+
+
+def selected_key_document(
+    source: Path, request: KernelPartRequest, given: KeyInputs, *, digests: dict[Path, str] | None = None
+) -> PartKeyDocument | ModelUnselected | None:
+    """The key document of the part ``request`` builds, read from the job's staged ``source``; :class:`ModelUnselected`
+    when the staged ``part.toml`` it reads selects another model than the request's, and None when the part has no
+    key otherwise. ``digests``, when given, keeps the sha256 of each staged file hashed, by its path, so one pass
+    over several parts of one source hashes a shared ``lib/`` file once. ``ValueError`` when ``given.plugin`` isn't
+    the part's process, or when the roles ``given.planned`` gives the part's plugin aren't the ones that plugin
+    plans for the part: the caller's bug."""
     if not eligible(given.runtime) or given.runtime.key is None:
         return None
     loaded = load_part(source, request.pn)
     if loaded.model is None:
         return None
     part = loaded.model
+    unselected = _unselected(source, request, part)
+    if unselected is not None:
+        return unselected
     plugin = given.plugin
     if plugin is not None and plugin.id != part.process:
         raise ValueError(f"{request.pn} is made by {part.process}, not by the plugin {plugin.id}")
@@ -212,6 +243,20 @@ def typed(value: Any) -> Any:
     if isinstance(value, list):
         return ["l", [typed(each) for each in value]]
     raise ValueError(f"a key document holds a {type(value).__name__}, which JSON doesn't write")
+
+
+def _unselected(source: Path, request: KernelPartRequest, part: PartFile) -> ModelUnselected | None:
+    """None when the model ``part`` selects, resolved in the part's staged folder as the build's plan resolves it,
+    is the file ``request`` sends to the kernel: the key names that model, by the same ``part`` it keys."""
+    sent = Path(request.model)
+    if part.model is not None:
+        try:
+            folder = (source / PARTS_DIR / request.pn).resolve()
+            if (folder / part.model).resolve() == sent:
+                return None
+        except OSError:  # a staged folder that can't be resolved selects nothing the key can name
+            pass
+    return ModelUnselected(request.pn, part.model, sent.name)
 
 
 def _present(name: str, value: object) -> dict[str, object]:

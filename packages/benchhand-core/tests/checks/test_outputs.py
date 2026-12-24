@@ -29,6 +29,7 @@ LAMP_ROLES = [
     "report/report.json",
     "report/index.html",
     "report/report.pdf",
+    "report/bom.csv",
     "env/lock.txt",
     "print/hints.json",
 ]

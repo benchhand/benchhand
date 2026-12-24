@@ -8,7 +8,10 @@ bhn-ni4ib.10).
 A build asks spec 010's preflight accessor once per kernel provider for its runtime (:func:`keys.runtime_of`). A
 provider whose runtime has no key reuses nothing, and the build reports ``kernel.reuse_unkeyed`` once for it. Each
 part of a keyed provider gets its key document (:func:`~benchhand_core.kernel.part_key.key_document`) over the job's
-staged source and the request the build would send. Its ``model.py``'s inline header, when it has one, is checked
+staged source and the request the build sends, which it pinned from the record it read first. A part whose staged
+``part.toml`` no longer selects the model that request sends, as an edit of the staged source since leaves it, has
+no key and reports ``kernel.reuse_unkeyed`` with its part number (:func:`model_unselected`): it is built, as
+pinned, and stored under no key. Its ``model.py``'s inline header, when it has one, is checked
 against the environment the accessor gave (:func:`header_refusal`, FR-020, FR-072): a header that environment
 doesn't satisfy, or can't be shown to, refuses the part, hit or miss. Then
 :func:`~benchhand_core.kernel.part_cache.lookup` checks the entry of its key:
@@ -52,7 +55,7 @@ from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 
 from benchhand_core.kernel import header
 from benchhand_core.kernel.build_stage import provider_of
-from benchhand_core.kernel.keys import EnvironmentKeys, Runtime, reuse_unkeyed, runtime_of
+from benchhand_core.kernel.keys import REUSE_UNKEYED, EnvironmentKeys, Runtime, reuse_unkeyed, runtime_of
 from benchhand_core.kernel.part_cache import (
     CachedOutput,
     Hit,
@@ -60,14 +63,21 @@ from benchhand_core.kernel.part_cache import (
     PartCache,
     store,
 )
-from benchhand_core.kernel.part_key import MANUFACTURE_ROLE, KeyInputs, key_document, part_key
+from benchhand_core.kernel.part_key import (
+    MANUFACTURE_ROLE,
+    KeyInputs,
+    ModelUnselected,
+    key_document,
+    part_key,
+    selected_key_document,
+)
 from benchhand_core.kernel.part_plan import StagedFile, part_stages
 from benchhand_core.project.job import Job, publish_in_job
 from benchhand_core.project.store import Store
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.host import Preflight
-from benchhand_core.record.finding import error, warning
+from benchhand_core.record.finding import error, info, warning
 from benchhand_core.storage.lock import StorageBusyError
 
 __all__ = [
@@ -79,6 +89,7 @@ __all__ = [
     "Reused",
     "bound_key",
     "header_refusal",
+    "model_unselected",
     "part_reuse",
     "place",
     "producer_of",
@@ -121,12 +132,14 @@ class PartReuse:
     benchhand_version: str
     environments: Mapping[KernelName, Preflight] = field(default_factory=dict)
 
-    def document(self, source: Path, request: KernelPartRequest) -> PartKeyDocument | None:
-        """The key document of the part ``request`` builds, or None when it has no key."""
+    def document(self, source: Path, request: KernelPartRequest) -> PartKeyDocument | Finding | None:
+        """The key document of the part ``request`` builds; ``kernel.reuse_unkeyed`` when its staged ``part.toml``
+        selects another model than ``request`` sends, and None when it has no key otherwise."""
         found = self.runtimes.get(request.kernel)
         if found is None:
             return None
-        return key_document(source, request, _inputs(found, self.benchhand_version))
+        keyed = selected_key_document(source, request, _inputs(found, self.benchhand_version))
+        return model_unselected(keyed) if isinstance(keyed, ModelUnselected) else keyed
 
 
 @dataclass(frozen=True)
@@ -188,6 +201,17 @@ def _core_version() -> str | None:
         return metadata.version(CORE_DISTRIBUTION)
     except metadata.PackageNotFoundError:
         return None
+
+
+def model_unselected(found: ModelUnselected) -> Finding:
+    """The ``kernel.reuse_unkeyed`` of a part whose staged ``part.toml`` selects another model than its request
+    sends: the build runs the request's, and nothing is reused or stored for the part."""
+    selected = "no model" if found.selected is None else f"the model {found.selected}"
+    message = (
+        f"{found.pn}: its staged part.toml selects {selected}, not {found.sent}, which the build sends, so it has "
+        "no part-cache key: it is built again and its result isn't stored"
+    )
+    return info(REUSE_UNKEYED, f"parts/{found.pn}", message, subject=found.pn)
 
 
 def producer_of(key: str) -> str:
@@ -296,7 +320,7 @@ def source_changed(
     function, in the same order, no longer give that key: the kernel may have built from other bytes than the key
     names, so nothing is stored under it. None when they still give it."""
     again = reuse.document(source, request)
-    if again is not None and part_key(again) == part_key(document):
+    if isinstance(again, PartKeyDocument) and part_key(again) == part_key(document):
         return None
     message = (
         f"{request.pn} built, but its staged source changed while its kernel built it, so its result isn't stored "

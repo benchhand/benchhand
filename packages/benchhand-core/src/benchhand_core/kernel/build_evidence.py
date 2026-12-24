@@ -29,6 +29,10 @@ project folder, with no link followed and every read bounded:
   the version commit's, by the commit's manifest or its tree, so a job directory holding another version's source
   binds nothing. No part-cache entry and no provider is read, so an evicted entry or a host with no provider
   installed changes nothing; one pass hashes each staged file once.
+- for a build with an assembly, as its kept payload or its receipt's ``viewer/product.glb`` says, a row for every
+  document the core renders: the viewer's page and each file of the report (``checks.outputs.DOCUMENT_ROLES``), so
+  a receipt written before the build made them is no document build. A reused part's outputs and the documents
+  are both listed: neither rule stands in for the other.
 
 Anything else is ``build.evidence_missing``, which names what is missing, or ``build.reuse_unbound`` for a part row
 whose key the version commit no longer gives, and the build gets no credit. This is a
@@ -56,7 +60,7 @@ from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import ValidationError
 
-from benchhand_core.checks.outputs import PlannedOutput, changed_since, measure
+from benchhand_core.checks.outputs import DOCUMENT_ROLES, PlannedOutput, changed_since, measure
 from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE, RECEIPT_MAX_BYTES
 from benchhand_core.kernel.build_stage import STEP_ROLE
 from benchhand_core.kernel.part_plan import StagedFile
@@ -89,6 +93,7 @@ _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 _ROOT = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
 _ACTION = "Build the version again with model.build."
+_PRODUCT_GLB = "viewer/product.glb"
 
 
 class _Missing(Exception):
@@ -130,7 +135,9 @@ def credited_checks(
         assert root is not None  # _project_id refuses no root
         folder = _job_folder(root, job_id)
         try:
-            receipt, checks = _check_folder(folder, (job_id, project_id, commit))
+            receipt, checks = _check_folder(
+                folder, (job_id, project_id, commit), assembled=payload.get("assembly") == "built"
+            )
             _check_rows(receipt, payload)
             keyed = [row for row in receipt["parts"] if "key" in row]
             if keyed:
@@ -227,9 +234,12 @@ def _document(data: bytes, schema: str, name: str) -> dict[str, Any]:
     return found
 
 
-def _check_folder(folder: int, expected: tuple[str, str, str]) -> tuple[dict[str, Any], dict[str, Any]]:
+def _check_folder(
+    folder: int, expected: tuple[str, str, str], *, assembled: bool
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """The receipt and the checks document of the open job directory ``folder``, once its receipt, its checks and
-    its outputs hold against the job's id, the project's and the reported version commit."""
+    its outputs hold against the job's id, the project's and the reported version commit; a build ``assembled``
+    needs a row for each document too."""
     job_id, project_id, commit = expected
     receipt = _document(_read(folder, RECEIPT_FILE), _RECEIPT, RECEIPT_FILE)
     named = (receipt["job_id"], receipt["project_id"], receipt["recipe"]["version_commit"])
@@ -244,6 +254,7 @@ def _check_folder(folder: int, expected: tuple[str, str, str]) -> tuple[dict[str
     document = _document(checks, _CHECKS, CHECKS_FILE)
     if document.get("version_commit") != commit:
         raise _Missing(f"its {CHECKS_FILE} names another version commit")
+    _check_documents(receipt["outputs"], assembled=assembled)
     _check_outputs(folder, receipt["outputs"])
     return receipt, document
 
@@ -455,6 +466,17 @@ def _bounded(path: Path) -> bytes:
         if not stat.S_ISREG(info.st_mode) or info.st_size > DOCUMENT_MAX_BYTES:
             raise OSError(errno.EINVAL, "not a regular file within the bound")
         return file.read(DOCUMENT_MAX_BYTES + 1)
+
+
+def _check_documents(rows: list[dict[str, Any]], *, assembled: bool) -> None:
+    """A build with an assembly, as its payload or its receipt's product GLB says, lists every document the core
+    renders; a receipt with no row of one isn't the receipt of a whole build with an assembly."""
+    roles = {row["role"] for row in rows}
+    if not assembled and _PRODUCT_GLB not in roles:
+        return
+    missing = [role for role in DOCUMENT_ROLES if role not in roles]
+    if missing:
+        raise _Missing(f"its receipt lists no {missing[0]}, which a build with an assembly holds")
 
 
 def _check_outputs(folder: int, rows: list[dict[str, Any]]) -> None:

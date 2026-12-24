@@ -6,9 +6,9 @@
 outputs, §14 M3.2).
 
 The plan holds the core's roles: the STEP of each made part, the product STEP, the viewer and its GLB, the report in
-JSON, HTML and PDF, the environment lock, and ``print/hints.json`` once for a build with an FDM part, with one row per
-FDM part (C-43). A role is a path in the build tree. Each process plugin adds the roles its ``required_outputs``
-returns (:mod:`benchhand_core.process.run`); sheets and the document add theirs in their beads.
+JSON, HTML and PDF with its BOM CSV, the environment lock, and ``print/hints.json`` once for a build with an FDM
+part, with one row per FDM part (C-43). A role is a path in the build tree. Each process plugin adds the roles its
+``required_outputs`` returns (:mod:`benchhand_core.process.run`); sheets and the document add theirs in their beads.
 
 ``outputs_present`` passes only when every planned role holds bytes, with their sha256 and size, both taken from one
 read of one open file. A planned role with none is ``fail`` with ``output.missing``, and an output a plugin returned
@@ -41,6 +41,7 @@ from benchhand_core.checks.expected import OUTPUTS_PRESENT, PROJECT, ExpectedPai
 from benchhand_core.checks.matching import passed, result
 
 __all__ = [
+    "DOCUMENT_ROLES",
     "OUTPUT_MAX_BYTES",
     "OUTPUT_MISSING",
     "OUTPUT_UNPLANNED",
@@ -56,13 +57,20 @@ __all__ = [
 OUTPUT_MISSING = "output.missing"
 OUTPUT_UNPLANNED = "output.unplanned"
 
-_PRODUCT_ROLES = (
-    "step/product.step",
+DOCUMENT_ROLES = (
     "viewer/index.html",
-    "viewer/product.glb",
     "report/report.json",
     "report/index.html",
     "report/report.pdf",
+    "report/bom.csv",
+)
+"""The roles the core renders itself for a build with an assembly: the viewer's page and the report's files, the
+BOM CSV among them (design-v8.7 §3 Build tree, [C-30])."""
+_PRODUCT_ROLES = (
+    "step/product.step",
+    DOCUMENT_ROLES[0],
+    "viewer/product.glb",
+    *DOCUMENT_ROLES[1:],
     "env/lock.txt",
 )
 
