@@ -119,7 +119,8 @@ def _placement(step: StepState, context: _Context, state: AssemblyState) -> Plac
     accepted = tuple(
         ident
         for ident in ids
-        if (retainer := context.steps_by_id.get(ident)) is not None and accepts_retainer(step, retainer, context)
+        if (retainer := context.steps_by_id.get(ident)) is not None
+        and accepts_retainer(step, retainer, context)
     )
     held = unit_base(state, step.part) if op.names_unit else step.part
     facts = context.facts

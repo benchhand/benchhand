@@ -277,7 +277,9 @@ def _facts(
         key for key, each in instances.items() if parts[each.pn].supply is PartSupply.existing
     )
     joints = model.joint or {}
-    joined = {ident: joint for ident, joint in joints.items() if {joint.parent, joint.child} <= by_path.keys()}
+    joined = {
+        ident: joint for ident, joint in joints.items() if {joint.parent, joint.child} <= by_path.keys()
+    }
     children = {ident: by_path[joint.child] for ident, joint in joined.items()}
     return BuildFacts(
         frozenset(model.subassembly or {}),
