@@ -30,7 +30,7 @@ from benchhand_core.project.checks.run import run_save_checks
 from benchhand_core.project.decisions import decision_digest
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.entities import Entities, derive_entities, project_view
-from benchhand_core.project.explorations import Total, concept_total, load_exploration
+from benchhand_core.project.explorations import concept_total, load_exploration
 from benchhand_core.project.manifest import (
     DerivedVersion,
     PreviousVersion,
@@ -532,8 +532,12 @@ def test_a_sketch_the_capture_holds_as_a_link_is_outside_in_the_save_s_view(tmp_
 
 
 def test_a_concept_with_every_score_has_its_weighted_total() -> None:
-    assert concept_total({"stiffness": 4, "cost": 2}, [("stiffness", 3), ("cost", 1)], 5) == Total(70.0, 2, 2)
+    total = concept_total({"stiffness": 4, "cost": 2}, [("stiffness", 3), ("cost", 1)], 5)
+
+    assert (total.percent, total.scored, total.of) == (70.0, 2, 2)
 
 
 def test_a_concept_with_a_missing_score_has_no_total() -> None:
-    assert concept_total({"stiffness": 5}, [("stiffness", 3), ("cost", 1)], 5) == Total(None, 1, 2)
+    total = concept_total({"stiffness": 5}, [("stiffness", 3), ("cost", 1)], 5)
+
+    assert (total.percent, total.scored, total.of) == (None, 1, 2)
