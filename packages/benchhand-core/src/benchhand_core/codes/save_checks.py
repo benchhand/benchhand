@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The finding codes of save checks: schema, references and assembly_lint over a project's files (design-v8.7 §2, M2.7),
-assembly_operations over its assembly steps (M4.8), and assembly_order over their order and access (M4.9)."""
+assembly_operations over its assembly steps (M4.8), and assembly_order over their order and access (M4.9); the exploration
+checks inside schema and references (M6.10a)."""
 
 from __future__ import annotations
 
@@ -15,6 +16,25 @@ CODES: Mapping[str, str] = {
     "assembly.input_invalid": "the assembly isn't readable or breaks its contract, so its structure isn't linted",
     "assembly.reference_unknown": "an assembly entry names a part or a subassembly that the project doesn't hold",
     "assembly.split_suggested": "an assembly file holds more than 40 occurrences",
+    "exploration.carry_missing": "a carried concept isn't in the next numbered round, by its id or in a concept's from",
+    "exploration.choice_unapproved": "a concept is chosen in a round whose decision isn't accepted with a valid approval, so it reads as recommended",
+    "exploration.chosen_without_decision": "a concept is chosen in a round that names no decision",
+    "exploration.date_order": "a round is dated before the previous round",
+    "exploration.decision_missing": "a round names a decision that no file of decisions/ holds",
+    "exploration.duplicate_id": "a round holds a criterion id or a concept id twice, so what names it is ambiguous",
+    "exploration.folder_linked": "explorations/ or a folder of it is a link, so what it holds isn't read through it",
+    "exploration.folder_name": "an exploration's folder isn't named EX-nnn-<slug> with the id its exploration.toml holds",
+    "exploration.from_missing": "a concept grows from a concept that no concept of its round or an earlier one is",
+    "exploration.merge_target": "a merged concept names a concept that isn't in its round or the next numbered one",
+    "exploration.requirement_missing": "a round's criterion names a requirement that requirements.toml doesn't hold",
+    "exploration.round_number": "a round's number differs from its file name's, its file isn't named round-NN.toml, or a round number is skipped",
+    "exploration.round_open": "a round that a later round follows still holds an open concept",
+    "exploration.score_criterion": "a concept's score names a criterion its round doesn't have",
+    "exploration.score_range": "a concept's score is above its exploration's scale",
+    "exploration.sketch_missing": "a concept's sketch isn't in its exploration's folder, or can't be read",
+    "exploration.sketch_outside": "a concept's sketch is a link or lies below one, so it may lead outside its exploration's folder",
+    "exploration.sketch_too_large": "a concept's sketch is past the 2 MiB limit of one sketch",
+    "exploration.sketch_type": "a concept's sketch isn't a PNG, JPEG or WebP image by its bytes",
     "interface.end_unknown": "an interface end names no part of the project and no occurrence of one",
     "joint.mount_not_fixed": "a joint that isn't fixed declares a mount",
     "joint.mount_point_missing": "a joint's mount names no point",

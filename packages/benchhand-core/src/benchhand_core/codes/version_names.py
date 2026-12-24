@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
+    "exploration.changed": "a file of explorations/ or an exploration or round entity changed, which is a patch: it changes no geometry and no check result",
     "machine.changed": "a machine snapshot differs from the previous version's, which is a patch the agent confirms, as it can flip the process checks",
     "save.no_change": "the captured source and the machine snapshots equal the previous version's, so nothing changed and no version is made",
     "save.previous_damaged": "the previous version's name or one of its entity documents isn't what a save writes, a bounded valid semver and bounded RFC 8785 JSON, so no version is suggested after it",

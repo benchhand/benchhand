@@ -196,6 +196,8 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`project/assembly`](project/assembly.md) |
 | [`project/decision`](project/decision.md) |
 | [`project/drawing`](project/drawing.md) |
+| [`project/exploration-round`](project/exploration-round.md) |
+| [`project/exploration`](project/exploration.md) |
 | [`project/flow`](project/flow.md) |
 | [`project/interfaces`](project/interfaces.md) |
 | [`project/machines`](project/machines.md) |

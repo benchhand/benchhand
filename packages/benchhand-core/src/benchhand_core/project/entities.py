@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import hashlib
 import math
 import os
 import tempfile
@@ -54,6 +55,15 @@ from benchhand_core.project.entity_documents import (
     material,
     parameter,
 )
+from benchhand_core.project.explorations import (
+    EXPLORATION,
+    ROUND,
+    exploration_path,
+    folder_key,
+    is_exploration_file,
+    round_key,
+    sketch_digests,
+)
 from benchhand_core.project.load import (
     DECISIONS_DIR,
     FLOW_FILE,
@@ -70,6 +80,7 @@ from benchhand_core.project.load import (
     load_materials,
     load_part,
     load_requirements,
+    load_toml,
     too_deep_finding,
 )
 from benchhand_core.project.read import TOML_CAP_BYTES, decode, read_text, too_large_finding
@@ -80,6 +91,8 @@ from benchhand_core.record.finding import error
 MAX_EXACT_INTEGER = 2**53 - 1
 """The largest integer magnitude RFC 8785 holds exactly: its numbers are IEEE 754 doubles (I-JSON)."""
 PATH_ALIAS = "save.path_alias"
+_NOWHERE = "benchhand-captured-link"
+"""The target of each link of a project view: a name in the link's own folder that the view never holds."""
 
 _KEYED_FILES = {
     REQUIREMENTS_FILE: ("requirement", load_requirements),
@@ -140,9 +153,13 @@ class _Loads:
         return loaded.document
 
 
-def derive_entities(capture: Mapping[str, bytes]) -> Entities | Unrepresentable:
+def derive_entities(
+    capture: Mapping[str, bytes], sketches: Mapping[str, str] | None = None
+) -> Entities | Unrepresentable:
     """The entities of the capture: each captured project-relative path with its bytes. A path the capture doesn't
-    hold is absent, so its entities are none. A path that isn't a normalised relative one is a caller's error."""
+    hold is absent, so its entities are none. A path that isn't a normalised relative one is a caller's error.
+    ``sketches`` is the sha256 of each captured sketch by its path, for a caller that keeps no sketch's bytes;
+    without it, each sketch a round names is hashed from the capture, one at a time."""
     project_files = {path: capture[path] for path in sorted(capture) if is_project_file(path)}
     aliases = _aliases(project_files)
     checked = {path: _preflight(path, data) for path, data in project_files.items()}
@@ -153,7 +170,19 @@ def derive_entities(capture: Mapping[str, bytes]) -> Entities | Unrepresentable:
     with _view(project_files) as root:
         if isinstance(root, Unrepresentable):
             return root
-        return _derive(root, list(project_files), settings or {})
+        return _derive(root, list(project_files), settings or {}, _sketch_digest(capture, sketches))
+
+
+def _sketch_digest(
+    capture: Mapping[str, bytes], sketches: Mapping[str, str] | None
+) -> Callable[[str], str | None]:
+    if sketches is not None:
+        return sketches.get
+
+    def digest(path: str) -> str | None:
+        return hashlib.sha256(capture[path]).hexdigest() if path in capture else None
+
+    return digest
 
 
 def is_project_file(relative: str) -> bool:
@@ -192,31 +221,43 @@ def _alias_finding(relative: str, named: str, first: str) -> Finding:
     )
 
 
-def project_view(files: Mapping[str, bytes]) -> contextlib.AbstractContextManager[Path | Unrepresentable]:
+def project_view(
+    files: Mapping[str, bytes], links: frozenset[str] = frozenset()
+) -> contextlib.AbstractContextManager[Path | Unrepresentable]:
     """A private folder that holds exactly ``files``, the captured project files by project-relative path, for a
-    loader that reads a folder, such as the save checks and the machine view; removed afterwards."""
-    return _view(files)
+    loader that reads a folder, such as the save checks and the machine view; removed afterwards. Each path of
+    ``links`` is a link there that leads nowhere, so a reader that follows no link, such as the sketch checks', sees
+    the link the capture holds, never its target."""
+    return _view(files, links)
 
 
 @contextmanager
-def _view(files: Mapping[str, bytes]) -> Iterator[Path | Unrepresentable]:
+def _view(
+    files: Mapping[str, bytes], links: frozenset[str] = frozenset()
+) -> Iterator[Path | Unrepresentable]:
     """A private folder that holds exactly ``files``, for the loaders to read, removed afterwards. Each file is
     created anew, so one the volume takes for another already written is ``save.path_alias``, not a replacement."""
     with tempfile.TemporaryDirectory(prefix="benchhand-entities-") as folder:
         root = Path(folder)
         for relative, data in files.items():
-            refusal = _create(root.joinpath(*_segments(relative)), relative, data)
+            refusal = _create(
+                root.joinpath(*_segments(relative)), relative, None if relative in links else data
+            )
             if refusal is not None:
                 yield Unrepresentable((refusal,))
                 return
         yield root
 
 
-def _create(target: Path, relative: str, data: bytes) -> Finding | None:
-    """Write ``data`` to the new file ``target``, the captured path ``relative``, or the refusal: ``save.path_alias``
-    when a file or folder already has its name, and ``save.invalid`` for a name too long for the volume."""
+def _create(target: Path, relative: str, data: bytes | None) -> Finding | None:
+    """Write ``data`` to the new file ``target``, the captured path ``relative``, or make it a link that leads
+    nowhere for ``None``, or the refusal: ``save.path_alias`` when a file or folder already has its name, and
+    ``save.invalid`` for a name too long for the volume."""
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
+        if data is None:
+            _link(target)
+            return None
         descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     except (FileExistsError, NotADirectoryError):
         message = (
@@ -234,6 +275,15 @@ def _create(target: Path, relative: str, data: bytes) -> Finding | None:
     return None
 
 
+def _link(target: Path) -> None:
+    """Make ``target`` a link that leads nowhere. A volume or host that can't make one leaves the path absent, so a
+    reader still finds no file there, and a sketch reads as missing: a failure either way, never a pass."""
+    try:
+        target.symlink_to(_NOWHERE)
+    except (NotImplementedError, PermissionError):
+        return
+
+
 def _segments(relative: str) -> tuple[str, ...]:
     """The folder names and file name of ``relative``. A capture holds only paths of files below the project
     folder, so one that can't be is the caller's error."""
@@ -243,7 +293,9 @@ def _segments(relative: str) -> tuple[str, ...]:
     return parts
 
 
-def _derive(root: Path, sources: list[str], settings: dict[str, Any]) -> Entities | Unrepresentable:
+def _derive(
+    root: Path, sources: list[str], settings: dict[str, Any], digest: Callable[[str], str | None]
+) -> Entities | Unrepresentable:
     loads = _Loads()
     documents = _documents(root, sources, loads)
     if loads.refusals:
@@ -254,7 +306,10 @@ def _derive(root: Path, sources: list[str], settings: dict[str, Any]) -> Entitie
     collector = Collector(lambda path, keys: _line(root, path, keys))
     starts = _operation_starts(documents)
     for path, document in documents:
-        _derive_file(collector, loads, path, document, starts.get(path, 1))
+        if is_exploration_file(path):
+            _derive_exploration(collector, path, document, digest)
+        else:
+            _derive_file(collector, loads, path, document, starts.get(path, 1))
     collector.check_folders()
     if collector.refusals:
         return Unrepresentable(tuple(collector.refusals))
@@ -283,6 +338,10 @@ def _loader(relative: str) -> Callable[[Path], Loaded[Any]] | None:
         return _KEYED_FILES[relative][1]
     if relative == FLOW_FILE:
         return load_flow
+    found = exploration_path(relative)
+    if found is not None:
+        kind = EXPLORATION if found[1] is None else ROUND
+        return lambda root: load_toml(root, relative, kind)
     pn = _part_number(relative)
     if pn is not None:
         return lambda root: load_part(root, pn)
@@ -429,6 +488,25 @@ def _derive_decision(collector: Collector, path: str, document: dict[str, Any], 
         "decision", decision_id, document if unbound is None else document | {"status": status}, body=body
     )
     collector.add(Entity("decision", decision_id, built), path, ("id",))
+
+
+def _derive_exploration(
+    collector: Collector, path: str, document: dict[str, Any], digest: Callable[[str], str | None]
+) -> None:
+    """An ``exploration.toml`` as the ``exploration`` entity of its folder's key, and a ``round-NN.toml`` as the
+    ``round`` entity ``<key>/<NN>`` (a misnamed one's key as :func:`round_key` gives it), its concepts inline and ``sketches`` beside them: the sha256 of each sketch it
+    names that the capture holds."""
+    found = exploration_path(path)
+    if found is None:
+        return
+    folder, number = found
+    key = folder_key(folder)
+    if number is None:
+        collector.add(Entity("exploration", key, envelope("exploration", key, document)), path, ())
+        return
+    keyed = round_key(key, number)
+    built = envelope("round", keyed, document, sketches=sketch_digests(folder, document, digest))
+    collector.add(Entity("round", keyed, built), path, ())
 
 
 def _with_ids(value: Any, *names: str) -> bool:

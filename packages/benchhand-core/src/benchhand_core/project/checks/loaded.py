@@ -28,6 +28,12 @@ from benchhand_contracts.models.project.requirements_schema import RequirementsF
 from pydantic import BaseModel, ValidationError
 
 from benchhand_core.project.assembly import load_assembly
+from benchhand_core.project.explorations import (
+    EXPLORATIONS_DIR,
+    LoadedExploration,
+    SketchJudge,
+    load_exploration,
+)
 from benchhand_core.project.load import (
     DECISIONS_DIR,
     Loaded,
@@ -59,9 +65,15 @@ class LoadedProject:
     flow: Loaded[FlowFile]
     assembly: Loaded[AssemblyFile]
     decisions: tuple[Loaded[DecisionFile], ...]
+    explorations: tuple[LoadedExploration, ...] = ()
+    """The folders of ``explorations/``, loaded only for a reader that asks for them, as the save checks do."""
+    linked: tuple[str, ...] = ()
+    """``explorations`` or each folder of it that is a link, which is never listed through, so what it holds isn't
+    known."""
     unlisted: Mapping[str, str] = field(default_factory=dict)
-    """Each optional folder, ``parts`` or ``decisions``, that exists and couldn't be listed, with the error's name,
-    such as ``EACCES``: what it holds isn't known, and it reads as empty above."""
+    """Each optional folder, ``parts``, ``decisions``, ``explorations`` or one of its folders, that exists and
+    couldn't be listed, with the error's name, such as ``EACCES``: what it holds isn't known, and it reads as empty
+    above."""
 
     def files(self) -> Iterator[Loaded[Any]]:
         """Every loaded file, in a fixed order."""
@@ -76,13 +88,18 @@ class LoadedProject:
             self.assembly,
         )
         yield from self.decisions
+        for exploration in self.explorations:
+            yield exploration.file
+            yield from (loaded for _, loaded in exploration.rounds)
 
 
-def load_project(root: Path) -> LoadedProject:
-    """The project folder ``root``, loaded. It never raises and never writes."""
+def load_project(root: Path, sketches: SketchJudge | None = None) -> LoadedProject:
+    """The project folder ``root``, loaded. Its explorations are loaded only with ``sketches``, the judge of the
+    sketches their rounds name, so a build or a machine view reads none of them. It never raises and never writes."""
     unlisted: dict[str, str] = {}
     parts = _names(root, PARTS_DIR, lambda entry: entry.is_dir(), unlisted)
     decisions = _names(root, DECISIONS_DIR, lambda entry: entry.is_file() and entry.suffix == ".md", unlisted)
+    explored = ((), ()) if sketches is None else _explorations(root, sketches, unlisted)
     return LoadedProject(
         root=root,
         settings=load_project_settings(root),
@@ -94,8 +111,30 @@ def load_project(root: Path) -> LoadedProject:
         flow=_optional(load_flow(root), FlowFile),
         assembly=_optional(load_assembly(root), AssemblyFile),
         decisions=tuple(load_decision(root, f"{DECISIONS_DIR}/{name}") for name in decisions),
+        explorations=explored[0],
+        linked=explored[1],
         unlisted=unlisted,
     )
+
+
+def _explorations(
+    root: Path, judge: SketchJudge, unlisted: dict[str, str]
+) -> tuple[tuple[LoadedExploration, ...], tuple[str, ...]]:
+    """Each folder of ``explorations/``, with the files it lists, and each of ``explorations`` and its folders that is
+    a link, which is never listed through. A file of a folder that is a link is listed, so its loader refuses it."""
+    if (root / EXPLORATIONS_DIR).is_symlink():
+        return (), (EXPLORATIONS_DIR,)
+    entries = _names(root, EXPLORATIONS_DIR, lambda entry: entry.is_symlink() or entry.is_dir(), unlisted)
+    found: list[LoadedExploration] = []
+    linked: list[str] = []
+    for folder in entries:
+        relative = f"{EXPLORATIONS_DIR}/{folder}"
+        if (root / relative).is_symlink():
+            linked.append(relative)
+            continue
+        names = _names(root, relative, lambda entry: entry.is_symlink() or not entry.is_dir(), unlisted)
+        found.append(load_exploration(root, folder, names, judge))
+    return tuple(found), tuple(linked)
 
 
 def _names(root: Path, folder: str, wanted: Callable[[Path], bool], unlisted: dict[str, str]) -> list[str]:

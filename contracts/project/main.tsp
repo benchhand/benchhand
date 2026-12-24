@@ -8,6 +8,8 @@
 import "./assembly.tsp";
 import "./decision.tsp";
 import "./drawing.tsp";
+import "./exploration-round.tsp";
+import "./exploration.tsp";
 import "./flow.tsp";
 import "./interfaces.tsp";
 import "./machines.tsp";

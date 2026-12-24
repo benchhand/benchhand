@@ -19,6 +19,7 @@ from benchhand_core.project.checks.order import ASSEMBLY_ORDER, assembly_order_r
 from benchhand_core.project.checks.references import references_issues
 from benchhand_core.project.checks.schema import schema_issues
 from benchhand_core.project.checks.status import UNKNOWN, Issue, issue, result
+from benchhand_core.project.explorations import on_disk
 from benchhand_core.project.load import FLOW_FILE
 from benchhand_core.record.finding import pointer
 
@@ -72,5 +73,6 @@ def _listed(project: LoadedProject) -> list[object]:
 
 
 def check_project(root: Path) -> tuple[CheckResult, ...]:
-    """Load the project folder ``root`` and run its save checks."""
-    return run_save_checks(load_project(root))
+    """Load the project folder ``root`` and run its save checks, over its explorations too, their sketches read one
+    at a time from the folder."""
+    return run_save_checks(load_project(root, on_disk(root)))

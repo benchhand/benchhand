@@ -12,10 +12,12 @@ bead bhn-gp6tx.4).
   submodule) of either tree is never in the set, so a tree built on H0 keeps it. The current rules
   come from the very bytes of ``benchhand.toml`` that are staged, read once.
 - **Source** is the authored files of §1's tree, the *named paths*: the project files, ``decisions/DR-*.md``,
-  ``assembly/*.toml``, each part's ``part.toml``, ``model.py`` or STEP, the rule lists and the ``[build.inputs]``
-  files. *Glob matches* add ``lib/**``, ``assets/**`` and the ``[source] extra`` globs. ``.benchhand/``,
-  ``exports/``, a nested ``.git`` and OS or editor junk (:func:`~benchhand_core.record.ignore.is_junk`) are never
-  source.
+  ``explorations/*/exploration.toml`` and ``round-*.toml``, ``assembly/*.toml``, each part's ``part.toml``,
+  ``model.py`` or STEP, the rule lists and the ``[build.inputs]`` files, and each sketch a captured round names that
+  the walk lists. *Glob matches* add ``lib/**``, ``assets/**``, ``explorations/**`` (its other files) and the
+  ``[source] extra`` globs. A link at ``explorations`` or a folder of it is a named path too, whatever the globs
+  and ignore rules say, so the save checks see it and never credit what it holds. ``.benchhand/``, ``exports/``,
+  a nested ``.git`` and OS or editor junk (:func:`~benchhand_core.record.ignore.is_junk`) are never source.
 - **Ignore rules [INV-10].** A named path is captured whatever the repository's ignore rules say, and each one a
   rule hides is a ``save.source_ignored`` warning. A glob match that a rule hides is left out, one H holds
   included: it is recorded as absent, unread. libgit2 answers (``Repository.path_is_ignored``), so no system git
@@ -48,6 +50,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import hashlib
 import os
 import stat
 import time
@@ -64,6 +67,14 @@ from benchhand_contracts.models.config.benchhand_schema import BuildSettings, So
 from pygit2.enums import FileMode
 
 from benchhand_core.project.entities import is_project_file
+from benchhand_core.project.explorations import (
+    EXPLORATIONS_DIR,
+    SKETCHES_DIR,
+    exploration_path,
+    is_exploration_container,
+    is_sketch_path,
+    sketch_names,
+)
 from benchhand_core.project.read import TOML_CAP_BYTES
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.source_read import (
@@ -120,6 +131,8 @@ _NAMED_FILES = (
 )
 _NAMED_GLOBS = (
     "decisions/DR-*.md",
+    "explorations/*/exploration.toml",
+    "explorations/*/round-*.toml",
     "assembly/*.toml",
     "parts/*/part.toml",
     "parts/*/model.py",
@@ -127,8 +140,15 @@ _NAMED_GLOBS = (
     "rules/*.cel.toml",
     "rules/*.celbundle.json",
 )
-_TEXT_GLOBS = ("decisions/DR-*.md", "assembly/*.toml", "parts/*/part.toml", "rules/*.cel.toml")
-_SOURCE_GLOBS = ("lib/**", "assets/**")
+_TEXT_GLOBS = (
+    "decisions/DR-*.md",
+    "explorations/*/exploration.toml",
+    "explorations/*/round-*.toml",
+    "assembly/*.toml",
+    "parts/*/part.toml",
+    "rules/*.cel.toml",
+)
+_SOURCE_GLOBS = ("lib/**", "assets/**", "explorations/**")
 _NOT_SOURCE = frozenset({".benchhand", "exports"})  # first segments: local state and release zips (§1)
 _GIT = ".git"
 _SEARCH = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -368,13 +388,30 @@ class _Capture:
         named: set[str] = set()
         matched: set[str] = set()
         for path in listing.files:
-            if any(r.named(path) for r in rules):
+            if any(r.named(path) for r in rules) or (
+                path in listing.links and is_exploration_container(path)
+            ):
                 named.add(path)
             elif any(r.glob_matched(path) for r in rules) and not self.repo.path_is_ignored(
                 self.prefix + path
             ):
                 matched.add(path)
-        return _Source(frozenset(named), frozenset(matched)), listing
+        referenced = self._referenced(named, frozenset(listing.files))
+        return _Source(frozenset(named | referenced), frozenset(matched - referenced)), listing
+
+    def _referenced(self, named: set[str], listed: frozenset[str]) -> set[str]:
+        """Each sketch a round of ``named`` names that the walk ``listed``: a named path, so an ignore rule never
+        drops an image a round names. A round that can't be read here names none; its staging says why."""
+        found: set[str] = set()
+        for path in sorted(named):
+            place = exploration_path(path)
+            if place is None or place[1] is None:
+                continue
+            for sketch in _round_sketches(self.root, path):
+                candidate = f"{EXPLORATIONS_DIR}/{place[0]}/{sketch}"
+                if candidate in listed:
+                    found.add(candidate)
+        return found
 
     def _historical(
         self, source: _Source, listing: _Listing, rules: tuple[SourceRules, ...]
@@ -385,7 +422,7 @@ class _Capture:
         to_read: set[str] = set()
         absent: set[str] = set()
         for path in self.head_paths:
-            named = any(r.named(path) for r in rules)
+            named = any(r.named(path) for r in rules) or is_exploration_container(path)
             if path in source.paths() or not (named or any(r.glob_matched(path) for r in rules)):
                 continue
             hidden = not named and self.repo.path_is_ignored(self.prefix + path)
@@ -435,6 +472,8 @@ class ProjectFiles:
     files: Mapping[str, bytes]
     held: frozenset[str]
     links: frozenset[str]
+    sketches: Mapping[str, str] = field(default_factory=dict)
+    """The sha256 of each sketch a save would capture, by its path, its bytes read one at a time and never kept."""
 
 
 def project_files(
@@ -459,7 +498,9 @@ def project_files(
             for _ in range(1 + RESTAGES):
                 try:
                     run.attempt()
-                    return ProjectFiles(dict(run.kept), frozenset(run.held), frozenset(run.links))
+                    return ProjectFiles(
+                        dict(run.kept), frozenset(run.held), frozenset(run.links), dict(run.sketches)
+                    )
                 except Moved as changed:
                     moved = changed.path
             return _changing(moved)
@@ -488,12 +529,14 @@ class _Reading(_Capture):
         self.kept: dict[str, bytes] = {}
         self.held: set[str] = set()
         self.links: set[str] = set()
+        self.sketches: dict[str, str] = {}
         self.total = 0
 
     def attempt(self) -> Captured:
         self.kept = {}
         self.held = set()
         self.links = set()
+        self.sketches = {}
         self.total = 0
         return super().attempt()
 
@@ -529,6 +572,7 @@ class _Reading(_Capture):
                 raise _Refused(_link_refused(path, "a project file"))
             self.held.add(path)
             self.links.add(path)
+            self._digest(path, entry.data)
             return _Staged(CapturedFile(pygit2.hash(entry.data), FileMode.LINK), entry.stamp)
         if entry.kind != "file":
             return _Staged(None, entry.stamp)
@@ -538,12 +582,43 @@ class _Reading(_Capture):
             if self.total > PROJECT_FILES_CAP:
                 raise _Refused(_files_too_large())
             self.kept[path] = entry.data
+        self._digest(path, entry.data)
         return _Staged(CapturedFile(pygit2.hash(entry.data), FileMode.BLOB), entry.stamp)
+
+    def _digest(self, path: str, data: bytes) -> None:
+        """Keep the sha256 of a sketch, which a round's entity holds, and never its bytes, so the read holds no more
+        than one sketch at a time and no sketch counts toward :data:`PROJECT_FILES_CAP`."""
+        if is_sketch_path(path):
+            self.sketches[path] = hashlib.sha256(data).hexdigest()
 
 
 def _wanted(path: str, rules: tuple[SourceRules, ...]) -> bool:
-    """Whether a read of the project files reads ``path``: a project file, or a ``[build.inputs]`` file."""
-    return is_project_file(path) or any(path in r.inputs for r in rules)
+    """Whether a read of the project files reads ``path``: a project file, a sketch, whose digest a round's entity
+    holds, or a ``[build.inputs]`` file."""
+    return is_project_file(path) or is_sketch_path(path) or any(path in r.inputs for r in rules)
+
+
+def _round_sketches(root: int, path: str) -> list[str]:
+    """The sketch paths the round at ``path`` names, read under the TOML cap with no link followed; none for a round
+    that isn't a readable TOML file."""
+    try:
+        entry = load(root, path, TOML_CAP_BYTES)
+    except (LinkedFolder, TooLarge, Unreadable):
+        return []
+    if entry is None or entry.kind != "file":
+        return []
+    try:
+        document = tomllib.loads(entry.data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+        return []
+    return sketch_names(document)
+
+
+def _sketches_folder(path: str) -> bool:
+    """Whether ``path`` is the ``sketches`` folder of an exploration, which the walk enters though a rule ignores
+    it, as a sketch a round names is a named path."""
+    parts = path.split("/")
+    return len(parts) == 3 and parts[0] == EXPLORATIONS_DIR and parts[2] == SKETCHES_DIR
 
 
 def _link_refused(path: str, what: str) -> Finding:
@@ -683,8 +758,10 @@ class _Walker:
         rules = self.rules
         if _excluded(path) or not any(r.may_hold(path) for r in rules) or _nested_repository(parent, name):
             return False
-        return not self.repo.path_is_ignored(f"{self.prefix}{path}/") or any(
-            r.may_hold_named(path) for r in rules
+        return (
+            not self.repo.path_is_ignored(f"{self.prefix}{path}/")
+            or any(r.may_hold_named(path) for r in rules)
+            or _sketches_folder(path)
         )
 
 

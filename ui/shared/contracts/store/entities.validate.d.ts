@@ -10,4 +10,6 @@ export declare const validateEntityMaterialProcessSchema: ValidateFunction;
 export declare const validateEntityKey: ValidateFunction;
 export declare const validateEntityFields: ValidateFunction;
 export declare const validateEntityRaw: ValidateFunction;
+export declare const validateEntitySketches: ValidateFunction;
+export declare const validateEntitySha256: ValidateFunction;
 export declare const validateEntityMaterialProcess: ValidateFunction;

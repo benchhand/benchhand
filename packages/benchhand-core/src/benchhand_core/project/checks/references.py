@@ -17,6 +17,7 @@ from typing import Any
 from benchhand_contracts.models.project.part_schema import PartFile
 
 from benchhand_core.project.checks.existing import existing_issues
+from benchhand_core.project.checks.explorations import exploration_references_issues
 from benchhand_core.project.checks.links import assembly_reference_issues, interface_end_issues
 from benchhand_core.project.checks.loaded import LoadedProject
 from benchhand_core.project.checks.requirements import requirement_issues
@@ -44,6 +45,7 @@ def references_issues(project: LoadedProject) -> list[Issue]:
     if project.requirements.model is not None:
         found.extend(requirement_issues(project.requirements.model, parts, assembly))
     found.extend(_decision_issues(project))
+    found.extend(exploration_references_issues(project))
     return found
 
 

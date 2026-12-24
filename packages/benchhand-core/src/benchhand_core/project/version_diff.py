@@ -267,7 +267,7 @@ def _working(
     read = working.read
     if isinstance(read, Finding):
         return read
-    entities = derive_entities(read.files)
+    entities = derive_entities(read.files, read.sketches)
     if isinstance(entities, Unrepresentable):
         return entities.findings[0]
     refused = _refused(entities, project_id, read.held, read.links)
