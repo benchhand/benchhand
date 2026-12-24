@@ -722,6 +722,46 @@ def test_a_unit_installed_into_a_build_that_never_reaches_the_product_is_never_i
     assert (twin["mount-frame"].status.value, twin[PRODUCT].status.value) == ("pass", "pass")
 
 
+def _split_out(root: Path, *keys: str) -> None:
+    """Move the occurrences ``keys`` out of assembly.toml into assembly/more.toml."""
+    main = tomlkit.parse((root / "assembly.toml").read_text(encoding="utf-8"))
+    moved = {key: main["occurrence"].pop(key) for key in keys}  # type: ignore[union-attr]
+    (root / "assembly.toml").write_text(tomlkit.dumps(main), encoding="utf-8")
+    (root / "assembly").mkdir()
+    (root / "assembly" / "more.toml").write_text(tomlkit.dumps({"occurrence": moved}), encoding="utf-8")
+
+
+def _places(result: CheckResult) -> list[tuple[str | None, str, str | None]]:
+    """The (subject, file, pointer) of each finding of a result."""
+    return [
+        (each.get("subject"), each["path"], each.get("pointer")) for each in (result.report or {})["findings"]
+    ]
+
+
+def test_a_never_installed_occurrence_points_at_the_file_that_holds_it(tmp_path: Path) -> None:
+    """bhn-xj18b: cover and screw sit in assembly/more.toml, the bracket in assembly.toml; no step installs any of
+    them, and each finding names its occurrence's own file."""
+    root = project(tmp_path, steps(SEAT))
+    _split_out(root, "cover", "screw")
+    assert _places(order(root)[PRODUCT]) == [
+        ("TST-0105", "assembly.toml", "/occurrence/bracket"),
+        ("TST-0103", "assembly/more.toml", "/occurrence/cover"),
+        ("TST-0104", "assembly/more.toml", "/occurrence/screw"),
+    ]
+
+
+def test_a_part_stranded_in_a_sub_build_points_at_the_file_that_holds_it(tmp_path: Path) -> None:
+    """bhn-xj18b: the plate in frame's build, held by assembly/more.toml, never reaches the product; the unit's
+    carrier and bearing, held by assembly.toml, never do either."""
+    root = project(tmp_path, steps(BENCH, SEAT_IN_UNIT, BENCH_FRAME, UNIT_INTO_FRAME), NESTED)
+    _split_out(root, "plate")
+    assert _places(order(root)[PRODUCT]) == [
+        ("TST-0102", "assembly.toml", "/occurrence/bearing"),
+        ("TST-0103", "assembly.toml", "/occurrence/carrier"),
+        ("TST-0104", "assembly/more.toml", "/occurrence/plate"),
+    ]
+
+
 def test_a_child_mounted_after_its_parent_never_reaches_the_product(tmp_path: Path) -> None:
     """bhn-93boq: frame is mounted at the top before the unit is mounted into frame's build, so frame's install
     carries only its plate: the unit's carrier and bearing land in frame's build after it has left, and never reach
