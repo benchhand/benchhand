@@ -64,8 +64,9 @@ __all__ = [
 ]
 
 SETTINGS_NO_PROJECT = "settings.no_project"
-"""A ``config`` command that names a project folder with no ``design/`` folder, a ``config.set`` that targets the
-project's file in a call with no project, or one with no user configuration folder."""
+"""A ``config`` command that names a project folder with no ``design/`` folder or ``benchhand.toml``, a
+``config.set`` that targets the project's file in a call with no project, or one with no user configuration
+folder."""
 
 _RANK = {LimitSource.default: 0, LimitSource.user: 1, LimitSource.project: 2, LimitSource.cli: 3}
 """A layer's place in the precedence: a later one overrides the ones before it (FR-074)."""
@@ -201,7 +202,7 @@ def refuse_no_project(given: bool) -> Envelope:
     finding = _finding(
         SETTINGS_NO_PROJECT,
         CONFIG_FILE,
-        f"{folder} is not a project: it has no design/ folder",
+        f"{folder} is not a project: it has no design/ folder or benchhand.toml",
         fix="run this in a project folder, or name one with --project DIR",
     )
     return _refusal(finding, again=_LISTED, why="The folder is not a project, so nothing was read or written")
