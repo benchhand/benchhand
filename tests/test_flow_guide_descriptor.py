@@ -68,11 +68,15 @@ def test_flow_guide_is_read_only_not_destructive_idempotent_and_closed_world() -
 
 def test_flow_guide_takes_the_guide_request_and_returns_the_guide_payload() -> None:
     entry = _entry()
+    # The version is the generated schema's own x-version, so a contract bump needs no edit here.
+    version = json.loads(
+        (files("benchhand_contracts") / "schemas" / "flow" / "guide.schema.json").read_text()
+    )["x-version"]
 
-    assert entry["input"] == {"id": f"{CONTRACTS}flow/guide.schema.json", "version": "0.4.0"}
+    assert entry["input"] == {"id": f"{CONTRACTS}flow/guide.schema.json", "version": version}
     assert entry["payload"] == {
         "id": f"{CONTRACTS}flow/guide.schema.json#/$defs/GuidePayload",
-        "version": "0.4.0",
+        "version": version,
     }
     assert (entry["input_schema"], entry["output_schema"]) == (
         "flow.guide.input.schema.json",

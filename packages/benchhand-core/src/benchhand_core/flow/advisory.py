@@ -10,7 +10,8 @@ facts and the evaluation of the transitions out of the current stage.
 and its store hold now, writing nothing:
 
 - ``stage``: ``[flow] stage`` of ``benchhand.toml``, or the first stage when it names none;
-- ``record``: the ids of ``requirements.toml`` and ``interfaces.toml`` and the part numbers under ``parts/``;
+- ``record``: the ids of ``requirements.toml`` and ``interfaces.toml`` and the part numbers of the folders under
+  ``parts/`` whose ``part.toml`` loads;
 - ``requirements``: each requirement with the outcome ``unknown``, since no build result measures one yet;
 - ``decisions``: each decision with its status as read (§5 Decisions): an approval that is missing or stale reads
   as ``proposed``;
@@ -21,8 +22,9 @@ and its store hold now, writing nothing:
 
 A fact that can't be read is left unknown, never guessed: a ``requirements.toml`` that doesn't load, an emptied one
 included, makes every condition that reads ``record`` or ``requirements`` unknown, with the file's finding as the
-reason, and a version whose checks can't be read leaves ``version`` out. :func:`conditions` evaluates each condition
-of each transition out of the stage on that activation. Every condition only warns: a ``fail`` or ``unknown`` one
+reason, as does a folder under ``parts/`` whose ``part.toml`` doesn't load for ``record``, and a version whose
+checks can't be read leaves ``version`` out. :func:`conditions` evaluates each condition of each transition out of
+the stage on that activation. Every condition only warns: a ``fail`` or ``unknown`` one
 gives a ``flow.condition_unmet`` warning with the condition's own message and next action, and nothing here
 refuses anything."""
 
@@ -41,10 +43,19 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_contracts.models.common.finding_schema import Severity
-from benchhand_contracts.models.flow.activation_schema import FlowConditionActivation
+from benchhand_contracts.models.flow.activation_schema import (
+    FlowConditionActivation,
+    FlowDecisions,
+    FlowRecordFacts,
+    FlowRequirementResults,
+    FlowVersionFacts,
+)
 from benchhand_contracts.models.flow.guide_schema import GuideCondition, Result
 from benchhand_contracts.models.project.flow_schema import FlowFile
+from benchhand_contracts.models.record.common_schema import Stage
+from pydantic import BaseModel, ValidationError
 
+from benchhand_core.cel.activation import EvalRefused
 from benchhand_core.cel.bundle import LoadedBundle, Origin, RuleListSource
 from benchhand_core.cel.host import CelHost
 from benchhand_core.cel.rule_lists import evaluate_rule_list, load_rule_lists
@@ -75,9 +86,11 @@ BUILD_UNKNOWN = "it reads build, and no build result of the newest version is re
 """Why a condition that reads ``build`` is unknown: the build facts aren't wired into the activation yet (M3.8)."""
 _VERSION_UNKNOWN = "it reads version, and the project has no named version whose save checks can be read"
 _NO_VALUE = "its evaluation gave no value"
+_INVALID = "it reads {name}, and what the project's files give for it isn't what a condition reads"
 _FIDELITY_LIST = "fidelity.cel.toml"
 _CHECKS_FILE = f"{VERSION_DIR}/checks.json"
 _CHECKS_CAP = 4 * 1024 * 1024
+_RECORD_STAGES = frozenset(each.value for each in Stage)
 
 
 @dataclass(frozen=True)
@@ -193,8 +206,35 @@ def read_facts(
     else:
         activation["version"] = version
     unknown["build"] = BUILD_UNKNOWN
+    _drop_invalid(activation, unknown)
     typed = FlowConditionActivation.model_validate(activation).model_dump(mode="json", exclude_none=True)
     return FlowFacts(loaded, current, typed, unknown, fidelity)
+
+
+_FACTS: Mapping[str, tuple[type[BaseModel], dict[str, Any] | None]] = {
+    "record": (FlowRecordFacts, {"requirements": [], "interfaces": [], "parts": []}),
+    "requirements": (FlowRequirementResults, {"items": []}),
+    "decisions": (FlowDecisions, {"items": []}),
+    "version": (FlowVersionFacts, None),
+}
+"""Each fact read from the project's files, its model, and what stands in for it when it breaks that model: a
+condition that reads it is unknown, so the stand-in is never read for a result; None leaves the fact out."""
+
+
+def _drop_invalid(activation: dict[str, Any], unknown: dict[str, str]) -> None:
+    """Each fact of ``activation`` that breaks its model, such as a decision id or a save check's row a hand edit
+    made, made unknown with why, in place: only the conditions that read it are unknown, and nothing else stops."""
+    for name, (model, stand_in) in _FACTS.items():
+        if name not in activation:
+            continue
+        try:
+            model.model_validate(activation[name])
+        except ValidationError:
+            unknown.setdefault(name, _INVALID.format(name=name))
+            if stand_in is None:
+                del activation[name]
+            else:
+                activation[name] = stand_in
 
 
 def _flow(folder: Path) -> LoadedFlow | list[Finding]:
@@ -232,12 +272,15 @@ def _listed_checks(source: bytes) -> set[str]:
 def _unreadable(project: LoadedProject) -> Iterator[tuple[str, str]]:
     """Each scope variable whose file doesn't load, with the first finding as the reason: a fact read from it
     would be a guess."""
-    files = {"record": [project.requirements, project.interfaces], "requirements": [project.requirements]}
+    files = {
+        "record": [project.requirements, project.interfaces, *project.parts.values()],
+        "requirements": [project.requirements],
+    }
     for variable, loaded in files.items():
         broken = next((each for each in loaded if each.model is None), None)
         if broken is not None:
             yield variable, _because(broken.path, broken.findings)
-    broken_decision = next((each for each in project.decisions if each.document is None), None)
+    broken_decision = next((each for each in project.decisions if each.model is None), None)
     if broken_decision is not None:
         yield "decisions", _because(broken_decision.path, broken_decision.findings)
 
@@ -253,7 +296,8 @@ def _record(project: LoadedProject) -> dict[str, list[str]]:
     return {
         "requirements": sorted(requirements.root) if requirements is not None else [],
         "interfaces": sorted(interfaces.root) if interfaces is not None else [],
-        "parts": sorted(project.parts),
+        # A folder under parts/ is a part only with a part.toml that loads; one that doesn't makes record unknown.
+        "parts": sorted(number for number, part in project.parts.items() if part.model is not None),
     }
 
 
@@ -269,11 +313,12 @@ def _requirements(project: LoadedProject) -> list[dict[str, str]]:
 
 
 def _decisions(project: LoadedProject) -> list[dict[str, str]]:
-    """Each decision whose front matter parsed, with the status it reads as (§5 Decisions)."""
+    """Each decision that loads, with the status it reads as (§5 Decisions); one that doesn't makes ``decisions``
+    unknown (:func:`_unreadable`)."""
     found = []
     for loaded in project.decisions:
         document = loaded.document
-        if document is None or not isinstance(document.get("id"), str):
+        if loaded.model is None or document is None or not isinstance(document.get("id"), str):
             continue
         status, _why = read_status(document, loaded.body or "")
         found.append({"id": document["id"], "status": status})
@@ -294,16 +339,18 @@ def _version(folder: Path, project_id: str | None, project_path: str) -> dict[st
     newest = max(tags, key=lambda tag: semver_core(tag.version) or (-1, -1, -1), default=None)
     if newest is None:
         return None
-    checks = _save_checks(store.repo, newest, project_path)
+    checks = _save_checks(store.repo, newest)
     return None if checks is None else {"name": newest.version, "save_checks": checks}
 
 
-def _save_checks(repo: pygit2.Repository, tag: VersionTag, project_path: str) -> list[dict[str, str]] | None:
-    """The save checks of the version ``tag``, read from its ``checks.json``; None when it can't be read."""
+def _save_checks(repo: pygit2.Repository, tag: VersionTag) -> list[dict[str, str]] | None:
+    """The save checks of the version ``tag``, read from the ``checks.json`` in the folder its tag records, where
+    its manifest was found, never the project's path now: after a rename another project may have saved there;
+    None when it can't be read."""
     if tag.commit is None:
         return None
     try:
-        entry = repo[tag.commit].peel(pygit2.Commit).tree[tree_prefix(project_path) + _CHECKS_FILE]
+        entry = repo[tag.commit].peel(pygit2.Commit).tree[tree_prefix(tag.folder) + _CHECKS_FILE]
         _kind, size = repo.odb.read_header(entry.id)
         if size > _CHECKS_CAP:
             return None
@@ -328,13 +375,18 @@ def _fidelity_list() -> tuple[CelHost, LoadedBundle] | None:
 
 
 def _fidelity(stage: str, stages: Sequence[str]) -> str | None:
-    """The fidelity the shipped list gives ``stage`` in the flow's order, or None when it gives none."""
+    """The fidelity the shipped list gives ``stage`` in the flow's order, or None when it gives none. The list's
+    scope types each stage as a record stage, so a flow with a stage of its own, which the list can't be asked
+    about, gets none."""
     loaded = _fidelity_list()
-    if loaded is None or stage not in stages:
+    if loaded is None or stage not in stages or not _RECORD_STAGES.issuperset(stages):
         return None
     host, bundle = loaded
     order = {"entries": {name: index for index, name in enumerate(stages)}}
-    result = evaluate_rule_list(host, bundle, {"stage": stage, "stage_order": order})
+    try:
+        result = evaluate_rule_list(host, bundle, {"stage": stage, "stage_order": order})
+    except EvalRefused:
+        return None
     return result.value if isinstance(result.value, str) else None
 
 

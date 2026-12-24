@@ -63,6 +63,13 @@ pytestmark = pytest.mark.fuzz
 
 WRITE_TOOLS = sorted(name for name, entry in ENTRIES.items() if entry["descriptor"]["access"] == "write")
 SNAPSHOT_MOVED = "recheck.snapshot_moved"
+_FLOW_MOVES = (
+    "it writes benchhand.toml, and decisions/ for a loop back, of a v8 project, and the F8 seed holds design/, the "
+    "prototype's layout, where the call ends in flow.migration.no_project before any write; its editor-save orderings "
+    "run on a v8 project in packages/benchhand-core/tests/flow/: an editor's save before the write in "
+    "test_advisory_flow.py and an editor's decision while a loop back is interrupted in test_loop_back_kills.py "
+    "(bead bhn-ni4ib.38)"
+)
 _DECISIONS = (
     "it writes decisions/ of a v8 project, and the F8 seed holds design/, the prototype's layout, where the call ends "
     "in decision.no_project before any write; its editor-save orderings run on a v8 project in "
@@ -93,6 +100,8 @@ UNSEEDED = {
     ),
     "record.approve_decision": _DECISIONS,
     "record.write_decision": _DECISIONS,
+    "flow.advance": _FLOW_MOVES,
+    "flow.loop_back": _FLOW_MOVES,
     "version.restore": (
         "the seeded project is the prototype's layout, which no open records (C-33), so the call ends in "
         "project.old_layout before any write; the editor-save orderings of a restore run on a v8 project in "

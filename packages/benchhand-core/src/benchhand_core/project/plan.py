@@ -26,7 +26,8 @@ start bytes, so a path is classified by the sha256 of its bytes against those of
    an editor moved or removed the file, and nothing is recreated; it is done on abort, which has nothing of its own
    to put back and leaves the editor's file where it is. A retitle's resume also refuses, before its first path and
    before the old file's deletion, while a file in ``decisions/`` other than the plan's old and new ones holds the
-   decision's id. In the retitle's own run, either refusal runs every path back in the abort direction and deletes
+   decision's id, and so does a loop back's resume while another file holds its new decision's id. In the retitle's
+   own run, either refusal runs every path back in the abort direction and deletes
    the intent with no result, so nothing of the plan stays live. A restore keeps the rule above. Each read of a
    path, a slot's check and the completion's hashing included, takes at most the bytes of the larger side of the
    path, and one more: a longer file is neither start nor goal.
@@ -556,9 +557,9 @@ def replay_directions(site: PlanSite) -> Directions | None:
     """Read-only: the directions a replay of the interrupted plan of ``<W>/intent`` may take, by the checks
     :func:`replay` makes before anything moves (:func:`_before_moves`, the same function), writing nothing and
     taking no lock: another project folder's intent, a stored result it can't read or of another plan, a stored
-    reply in the other direction, a checkout change for resume, a slot record of the plan it can't read, and, for a
-    decision retitle's resume with no stored reply, a file in ``decisions/`` other than the plan's that holds the
-    decision's id. None when no plan is interrupted or the intent can't be read, which :func:`interrupted` names. A
+    reply in the other direction, a checkout change for resume, a slot record of the plan it can't read, and, for the
+    resume with no stored reply of a decision retitle or a loop back, a file in ``decisions/`` other than the plan's
+    that holds the decision's id. None when no plan is interrupted or the intent can't be read, which :func:`interrupted` names. A
     replay can still stop at a path that an editor changes meanwhile."""
     found = read_intent(site)
     if found is None or isinstance(found, Finding):
@@ -650,8 +651,8 @@ def _run_paths(
 ) -> tuple[list[Finding], bool]:
     """Every path of the intent ``planned`` names in plan order, on the plan's slots it holds, stopping at the first one that stops: the
     findings, and whether one stopped.
-    ``recheck`` runs right before the first path's install. A decision retitle's resume checks where its decision
-    is first, and again before it removes the old file (:func:`_id_elsewhere`). In a ``live`` run, a file of the
+    ``recheck`` runs right before the first path's install. The resume of a retitle or a loop back checks where its
+    decision is first, and again before it removes the old file (:func:`_id_elsewhere`). In a ``live`` run, a file of the
     plan that an editor moved away raises ``_MovedAway``."""
     intent, entries = planned
     findings: list[Finding] = []
@@ -670,9 +671,10 @@ def _run_paths(
 
 
 def _id_elsewhere(site: PlanSite, intent: IntentRecord, direction: str, *, live: bool) -> Finding | None:
-    """For a decision retitle's resume: ``write.conflict`` when a file in ``decisions/`` other than the plan's old
-    and new ones holds the decision's id, as when an editor moved the new file to a third slug while the plan was
-    interrupted, so the resume recreates no second file of the id; ``_MovedAway`` in a ``live`` run."""
+    """For the resume of a plan that adds a decision file, a retitle or a loop back: ``write.conflict`` when a file
+    in ``decisions/`` other than the plan's own ones holds the decision's id, as when an editor moved a retitle's new
+    file to a third slug, or wrote a decision of that number under another slug, while the plan was interrupted, so
+    the resume makes no second file of the id; ``_MovedAway`` in a ``live`` run."""
     own = _own_decision_paths(intent)
     if direction != RESUME or not own:
         return None
@@ -692,9 +694,14 @@ def _id_elsewhere(site: PlanSite, intent: IntentRecord, direction: str, *, live:
     return finding
 
 
+_ID_PLANS = frozenset({PlanKind.decision_rename, PlanKind.flow_loop_back})
+"""The plans that add a decision file under an id: a retitle's new file, and a loop back's new decision."""
+
+
 def _own_decision_paths(intent: IntentRecord) -> list[str]:
-    """The decision files a retitle's plan renames, the new one and the old one; none for another plan."""
-    if intent.kind is not PlanKind.decision_rename:
+    """The decision files a plan adds or removes: a retitle's new one and old one, or a loop back's new one; none
+    for another plan."""
+    if intent.kind not in _ID_PLANS:
         return []
     return [
         entry.path

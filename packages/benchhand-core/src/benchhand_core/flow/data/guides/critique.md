@@ -8,7 +8,7 @@ SPDX-License-Identifier: MPL-2.0
 
 Goal: Get an independent mechanical review and an independent manufacturing review of the whole design, each with its verdict and its findings tied to the recorded requirements and the version-bound evidence.
 
-The lead dispatches two read-only units in parallel: a `cad-mech-reviewer` and a `cad-dfm-reviewer`. Neither waits for the other. They may start on the provisional analysis gate, while the full check of the analysis stage still runs. Read-only units do not count toward the limit of three writer units.
+The lead dispatches two read-only units in parallel: a `cad-mech-reviewer` and a `cad-dfm-reviewer`. Neither waits for the other. They may start while the full check of the analysis stage still runs. Read-only units do not count toward the limit of three writer units.
 
 ## Steps
 
@@ -49,7 +49,7 @@ Report the version, each verdict with its scope, the number of findings by sever
 ## Tools
 
 - `record.read`
-- `record.add_evidence`
+- `record.edit`
 - `flow.advance`
 - `flow.loop_back`
 

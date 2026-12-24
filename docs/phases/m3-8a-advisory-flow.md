@@ -20,7 +20,7 @@ No part of the engine itself was there: no activation over v8's facts, no evalua
 - **`flow.advance(to, op_id)`** moves `[flow] stage` along a transition out of the current stage, whatever its conditions say. It is a one-path write of `benchhand.toml` from the bytes the call read, so an editor save in between is `write.conflict`. The reply lists the transition's conditions, with the same warnings. A `to` that no transition out of the current stage names is refused with `flow.no_transition`.
 - **`flow.loop_back(stage, reason, op_id)`** moves `[flow] stage` to an earlier stage and evaluates no condition. It adds a `proposed` decision titled for the move, with `affects = ["flow"]` and a body that names both stages and the reason. Both files change in one write plan, with the intent `flow.loop_back`, run as a decision retitle is. `--resume` and `--abort` finish a killed one. A retry of its `op_id` returns the stored reply. A blank reason is `flow.reason_missing`, and a stage that isn't earlier is `flow.not_earlier`.
 - **Contracts.** `flow/advance` and `flow/loop-back` are new, at 0.1.0. `flow/guide` 0.5.0 adds `GuideCondition`, `conditions` and `fidelity`. `store/result` 0.3.0 gives `PlanReply` a `stage`, so a retry returns the stage without reading a commit that a later draft leaves unreachable.
-- **Guides [C-29].** `tools.md` has notes for `flow.advance`, `flow.loop_back`, `record.approve_decision` and `model.build`, and none for `flow.transition` or `flow.gate_packet`. Every stage guide names the v8 tools in their place. A step that passed a gate now tells the agent to show the user the summary, move on with `flow.advance`, or go back with `flow.loop_back`. `record.read` and `record.edit` already say that the agent's own editor creates a new part's files.
+- **Guides [C-29].** `tools.md` has notes for `flow.advance`, `flow.loop_back`, `record.approve_decision` and `model.build`, and none for `flow.transition` or `flow.gate_packet`. Each Tools list of the 14 stage guides names only tools of the generated registry's v8 view (`v8_tool_names`), as `test_every_tools_list_of_a_guide_names_only_tools_a_v8_session_offers` checks (bead `bhn-sixqf`). A step that passed a gate now tells the agent to show the user the summary, move on with `flow.advance`, or go back with `flow.loop_back`. `record.read` and `record.edit` already say that the agent's own editor creates a new part's files.
 
 ## Verified on a copy of lamp-fdm
 
@@ -38,7 +38,7 @@ A copy of `tests/fixtures/lamp-fdm` in a new repository, at `specify` with `requ
 2. **An emptied `requirements.toml` makes the interface condition unknown too.** Both read `record`, and the activation can't mark one field of it absent. A file of comments only loads, and its condition then fails while the interface condition passes.
 3. **`flow.advance` stores no result.** A retry after the move landed reads the new stage and is `flow.no_transition`. The design asks for a retry by `op_id` only of the loop back.
 4. **The moves live in `project/stage_moves.py`**, beside the decision writer whose site and lock they use. The flow catalogue's lint allows only its own codes in `flow/`.
-5. **The guides' gate prose is trimmed to the v8 tools.** Each step names `flow.guide`, `flow.advance` or `flow.loop_back`, but the gate sections (provisional and human steps, unproved intervals, "if the gate asks") still describe v4's gates. Their tests that asserted the gate action and void action retired, and the others now assert the v8 wording.
+5. **The guides' gate prose is trimmed to the v8 tools.** Each step names `flow.guide`, `flow.advance` or `flow.loop_back`. The sections that said a gate stays pending, or that a provisional gate lets the next stage start, are gone, since the conditions only warn. The consent rules (ask the user, wait for the answer) still speak of the intent, variant, freeze and release gates. Their tests that asserted the gate action, the void action, the interval acceptance and the seal retired, and the others now assert the v8 wording.
 
 ## Tests
 
@@ -58,10 +58,47 @@ A copy of `tests/fixtures/lamp-fdm` in a new repository, at `specify` with `requ
 
 The three tests that run a named save or a forked server take 1.3 s to 1.7 s and are listed in `tests/heavy-tests.txt`.
 
+## Review round 1 (PR #1180, r1)
+
+Each fix has a regression test that fails on `6090056a`, run in a scratch worktree of that commit.
+
+| Finding | Fix | Test |
+|---|---|---|
+| P1 1: a moved project read another project's save checks | `_save_checks` reads `checks.json` in the folder the version's tag records, `tag.folder` | `project/test_named_save_renamed.py::test_the_guide_reads_a_versions_save_checks_where_its_tag_found_it_never_another_projects` |
+| P1 2: a loop back's resume could add a second decision of the id an editor gave another file | `plan._own_decision_paths` covers `flow.loop_back`, so the shared id check that `replay` and `replay_directions` make refuses the resume | `flow/test_loop_back_kills.py::test_a_loop_back_killed_before_its_paths_never_resumes_over_a_decision_an_editor_gave_its_id` |
+| P1 3: `flow.advance` could write into a worktree added at the moved one's path | both moves run `recheck_handle` under the lock before any recovery or write, as `write.replay` does | `test_advance_on_a_handle_whose_worktree_was_replaced_while_it_waited_for_the_lock_is_stale_open` |
+| P1 4: a stage id longer than a title gave a decision that doesn't load | the title cuts each id to 200 characters, the body names both in full, and the decision is judged by `parse_decision` before the plan starts; the fidelity list isn't asked about a stage that is no record stage | `test_a_loop_back_from_a_stage_whose_id_is_longer_than_a_title_adds_a_decision_that_loads` |
+| P1 5: a move could write a `benchhand.toml` past its 4 MiB cap | both moves check the edited bytes against the cap before any write: `record.too_large` | `test_a_move_whose_benchhand_toml_would_pass_its_cap_is_too_large_and_writes_nothing` (advance, loop back) |
+| P1 6: a `next` that names no tool made the guide `guide.fragment_invalid` | a `next` becomes a next action only for a tool of the v8 view with a tool note; otherwise it stays the warning's action | `test_a_condition_whose_next_names_no_tool_the_guide_can_give_stays_a_warning` |
+| P1 7: the guide evaluated the first shipped stage, the advance the flow's own first | the guide evaluates the stage the project's own flow is at, as the advance does; only the fragment falls back to the first shipped stage | `test_guide_and_advance_read_the_stage_of_the_projects_own_flow_when_benchhand_toml_names_none` |
+| P1 8: a folder under `parts/` with no loadable `part.toml` counted as a part | a part counts only with a `part.toml` that loads; one that doesn't makes `record` unknown | `test_a_folder_under_parts_without_a_part_toml_that_loads_is_no_part` |
+| P2: an unreadable fact stopped the guide | a decision counts only when it loads, and each fact that breaks its model is unknown with a reason and stops nothing else | `test_a_decision_that_parses_but_breaks_its_contract_makes_only_decisions_unknown`, `test_a_save_check_row_that_breaks_its_contract_makes_only_version_unknown` |
+| P2: the stage guides named tools a v8 session lacks | see below | `guide/test_guide_content.py::test_every_tools_list_of_a_guide_names_only_tools_a_v8_session_offers` |
+
+The CI failures at `6090056a` are fixed too: `contracts/flow/advance.tsp` is formatted, the guide descriptor test reads the version from the generated schema, the two new test modules have inventory rows, and the guide contract test pins 0.5.0. The F6, F7 and F8 fuzz tables now give the two moves their result on the prototype's layout, `flow.migration.no_project`; those 23 merge-queue failures were there at `6090056a` too.
+
+### Tools dropped from the stage guides (`bhn-sixqf`)
+
+`record.add_*` became `record.edit`, and `checks.run` became `version.save`'s save checks or `model.build`'s build checks (the guide adds `model.build` itself where the rule list selects it). These have no v8 tool and are gone, with the prose that relied on them:
+
+- ground: `record.add_requirement`.
+- intent: `record.add_requirement`, `selection.assess` (and its assessment step).
+- specify: `project.questions`, `project.record_profile`, `project.check_profile`, `record.add_requirement`, `record.add_part`, `record.add_interface`, `record.add_evidence`.
+- concept: `concept.add_variant`, `concept.set_primitive`, `concept.check`, `concept.snapshot`, `preview.serve`, `preview.stop`. The variant unit lists `record.read`.
+- layout: `layout.from_concept`, `record.add_part`, `record.add_interface`, `record.add_bom_row`, `checks.run`.
+- parts: `record.add_part`, `record.add_interface`, `record.add_evidence`, `checks.run`, `flow.impact`, `work.init`, `work.deliver`, `parts.search`, `parts.show`.
+- detail: `record.add_interface`, `fits.lookup`, `checks.run`, `flow.impact`, `work.init`, `work.deliver`.
+- bom: `record.add_bom_row`, `checks.run`, `flow.impact`, `bom.rollup`.
+- analysis: `flow.impact`, `checks.run`, `motion.plan`, `motion.access`, `motion.play`, `motion.simulate`, `record.add_evidence`, `fea.case_from_requirement`, `fea.stop_reaction`.
+- critique: `record.add_evidence`.
+- reconcile: `flow.impact`, `checks.run`, `record.add_evidence`, `recheck.verify` (and the recheck stamp step).
+- design freeze: `checks.run`, `version.seal`, `evidence.digest` (and the seal and digest steps).
+- release: `checks.run` (and the release-check step after the approval).
+
 ## Not done
 
 - The build facts: a condition over `build` sees M3.7's results for the newest version. M3.8 keeps that wiring and its acceptance line.
 - "A build at `concept` runs": a build is M3.7's job, which no condition gates; this slice adds no build test.
 - The project's own rule lists (`[rules.<name>]`) aren't read into `rules.outputs`; a condition that reads one is unknown.
 - The start questions of `record/profile/` at the first stage aren't returned by `flow.guide`.
-- The v8 rewrite of the guides' gate sections (decision 5).
+- The v8 rewrite of the guides' gate sections (decision 5), beyond the Tools lists and the lines that said a gate blocks the move. `tools.md` keeps its notes for the dropped tools.

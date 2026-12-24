@@ -22,7 +22,7 @@ The lead integrates the variants. One `cad-concept-designer` drafts each variant
 6. Collect the user's feedback. Change the shared scene only after the user approves.
 7. When the user says "commit batch", check the scene again and save one screenshot for each live variant. Hand the batch to the flow for its commit.
 8. At the variant gate, show the unresolved process and material dependencies. If the gate asks you to check with the user, ask the user to select a variant. If the gate does not ask, select the variant yourself and give your reason in chat.
-9. Save the selected variant as the scene's `chosen` value, then export the handoff for layout and check it. The variant gate needs that checked handoff, and the handoff check fails for a scene with no chosen variant.
+9. Save the selected variant as the scene's `chosen` value, then export the handoff for layout and check it.
    Then call `flow.advance` to move to the layout. Give your selection reason in chat, or the user's words when the user chose.
 10. When the gate has passed or the session ends, tell the user that the viewer URL is going away, and stop the viewer.
 
@@ -61,12 +61,6 @@ Report the scene path, the number of live and retired variants, whether the gate
 
 ## Tools
 
-- `concept.add_variant`
-- `concept.set_primitive`
-- `concept.check`
-- `concept.snapshot`
-- `preview.serve`
-- `preview.stop`
 - `record.write_decision`
 - `flow.advance`
 - `flow.loop_back`
@@ -85,6 +79,4 @@ You are a `cad-concept-designer`. You write one variant, and you ask the user no
 
 ### Tools
 
-- `concept.add_variant`
-- `concept.set_primitive`
-- `concept.check`
+- `record.read`

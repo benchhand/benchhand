@@ -13,6 +13,12 @@ disposition = "retire"
 reason = "item scopes of an approval with fingerprints of the relied-on files; v8 binds the release approval to a digest (M4.5), so item scopes have no v8 entity"
 
 [[module]]
+path = "packages/benchhand-core/tests/flow/test_advisory_flow.py"
+disposition = "keep"
+bead = "M3.8"
+reason = "new in M3.8a: the advisory flow engine's conditions, which only warn, and flow.guide, flow.advance and flow.loop_back reading them alike (§5 Flow graph)"
+
+[[module]]
 path = "packages/benchhand-core/tests/flow/test_basis.py"
 disposition = "retire"
 reason = "the basis items of a commitment fingerprinted with the shared digest; commitments are dropped, and a stale digest refused is ported from test_evidence_binding"
@@ -140,6 +146,12 @@ path = "packages/benchhand-core/tests/flow/test_loader.py"
 disposition = "port"
 bead = "M2.13"
 reason = "the flow loader reads flow.toml instead of flow.yaml; its load, refusal and merge cases port"
+
+[[module]]
+path = "packages/benchhand-core/tests/flow/test_loop_back_kills.py"
+disposition = "keep"
+bead = "M3.8"
+reason = "new in M3.8a: flow.loop_back stopped at its pause points in a real process, finished by resume or abort with the stage and the decision on one side (C-17)"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_merge.py"

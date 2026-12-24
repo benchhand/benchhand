@@ -13,15 +13,18 @@ reason, never met, until M3.8 wires M3.7's results in. ``flow.loop_back`` goes b
 
 from __future__ import annotations
 
+import contextlib
 import json
+import shutil
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_core.middleware import CallContext, Surface
 from benchhand_core.project.ulid import new_ulid
-from git_support import lamp, plain_git, repository
+from git_support import git, lamp, plain_git, repository, snapshot
 from project.decision_support import Inputs, Project, codes, server, unchanged
 
 pytestmark = pytest.mark.usefixtures(plain_git.__name__)
@@ -257,6 +260,54 @@ def test_advance_over_a_benchhand_toml_an_editor_saved_is_a_conflict_and_keeps_t
     assert settings.read_bytes() == edited
 
 
+def test_advance_on_a_handle_whose_worktree_was_replaced_while_it_waited_for_the_lock_is_stale_open(
+    run: tuple[Inputs, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Worktree A is moved aside and worktree B added at A's old path after the move resolved A's site and before
+    it got the lock: the move rechecks the handle under the lock, so it is ``project.stale_open`` and neither
+    worktree's benchhand.toml changes, though B's holds the same bytes A's did (PR #1180 review r1, P1 #3)."""
+    from benchhand_core.project import stage_moves as moves
+    from benchhand_core.project.open import Opened, open_project
+
+    inputs, chain = run
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "lamp")
+    _set_stage(folder, "specify")
+    assert isinstance(open_project(folder, init=True, adopt_repository=True), Opened)
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "the lamp")
+    linked = tmp_path / "a"
+    git(root, "worktree", "add", "-q", "--detach", str(linked))
+    inputs.session.current = type(inputs.session.current)()
+    project = Project(chain, inputs.session, linked / "lamp")
+    opened = project.call("project.open", {"folder": str(project.folder), "adopt_repository": True})
+    assert opened["status"] == "ok", opened
+    moved = tmp_path / "a-moved"
+    real = moves.locked
+    seen: dict[str, bytes] = {}
+
+    @contextlib.contextmanager
+    def replaced_then_locked(call: Any) -> Iterator[None]:
+        git(root, "worktree", "move", str(linked), str(moved))
+        git(root, "worktree", "add", "-q", "--detach", str(linked))
+        assert isinstance(open_project(linked / "lamp", adopt_repository=True), Opened)
+        seen.update(
+            a=(moved / "lamp" / "benchhand.toml").read_bytes(),
+            b=(linked / "lamp" / "benchhand.toml").read_bytes(),
+        )
+        with real(call):
+            yield
+
+    monkeypatch.setattr(moves, "locked", replaced_then_locked)
+
+    advanced = project.call(ADVANCE, {"op_id": new_ulid(), "to": "concept"})
+
+    assert (advanced["status"], codes(advanced)) == ("refused", ["project.stale_open"]), advanced
+    assert seen["a"] == seen["b"]
+    assert (moved / "lamp" / "benchhand.toml").read_bytes() == seen["a"]
+    assert (linked / "lamp" / "benchhand.toml").read_bytes() == seen["b"]
+
+
 # --- no condition refuses a save --------------------------------------------------------------------------------
 
 
@@ -358,3 +409,237 @@ def test_a_stage_that_isnt_earlier_is_not_earlier_and_nothing_is_written(
 
     assert (looped["status"], codes(looped)) == ("refused", ["flow.not_earlier"])
     assert unchanged(project.folder) == before
+
+
+# --- the project's own flow (PR #1180 review r1) ---------------------------------------------------------------------
+
+
+def _stages(*ids: str) -> str:
+    return "".join(
+        f'\n[[stages]]\nid = "{each}"\ntitle = "{each[:20]}"\nguides = {{}}\noutputs = []\n' for each in ids
+    )
+
+
+def _own_flow(folder: Path, text: str) -> None:
+    """``text``, stages and transitions, added to the project's flow.toml, so the project's own flow is in force."""
+    with (folder / "flow.toml").open("a", encoding="utf-8") as flow:
+        flow.write(text)
+
+
+def test_a_loop_back_from_a_stage_whose_id_is_longer_than_a_title_adds_a_decision_that_loads(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
+    """A stage id of 501 characters is a valid one, and a decision's title holds at most 500: the loop back's title
+    cuts the id, its body names it in full with the reason, and the decision loads (P1 #4)."""
+    from benchhand_core.project.load import load_decision
+
+    long = "a" * 501
+    project = _opened(run, tmp_path, long)
+    _own_flow(project.folder, _stages("ground", long))
+    reason = "The ground needs another look"
+
+    looped = project.call(LOOP_BACK, {"op_id": new_ulid(), "stage": "ground", "reason": reason})
+
+    assert looped["status"] == "ok", looped
+    decision = looped["payload"]["decision"]
+    assert (decision["status"], decision["created"]) == ("proposed", True)
+    loaded = load_decision(project.folder, decision["path"])
+    assert loaded.model is not None, loaded.findings
+    assert len(loaded.model.title) <= 500
+    assert long in (loaded.body or "") and reason in (loaded.body or "")
+    assert _stage(project.folder) == "ground"
+
+
+_CAP = 64 * 1024
+"""The cap the move checks, lowered from benchhand.toml's 4 MiB for the test: the check is the same, and a 4 MiB file
+takes seconds to parse twice."""
+
+
+def _padded(folder: Path) -> bytes:
+    """benchhand.toml padded with comment lines to exactly :data:`_CAP` bytes."""
+    settings = folder / "benchhand.toml"
+    data = settings.read_bytes()
+    line = b"#" + b"x" * 1022 + b"\n"
+    data += line * ((_CAP - len(data)) // len(line))
+    data += b"#" * (_CAP - len(data) - 1) + b"\n"
+    assert len(data) == _CAP
+    settings.write_bytes(data)
+    return data
+
+
+@pytest.mark.parametrize(
+    ("stage", "move"),
+    [
+        (None, (ADVANCE, {"to": "intent"})),
+        ("layout", (LOOP_BACK, {"stage": "specify", "reason": "Back to the requirements"})),
+    ],
+)
+def test_a_move_whose_benchhand_toml_would_pass_its_cap_is_too_large_and_writes_nothing(
+    run: tuple[Inputs, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str | None,
+    move: tuple[str, dict[str, str]],
+) -> None:
+    """A benchhand.toml of exactly the cap grows past it with the stage the move sets, so the move is
+    ``record.too_large`` before any write: the file keeps its bytes, and no decision or intent is made (P1 #5)."""
+    from benchhand_core.project import stage_moves as moves
+
+    monkeypatch.setattr(moves, "TOML_CAP_BYTES", _CAP)
+    project = _opened(run, tmp_path, stage)
+    data = _padded(project.folder)
+    before = _tree(project.folder.parent)
+
+    tool, arguments = move
+    moved = project.call(tool, {"op_id": new_ulid(), **arguments})
+
+    assert (moved["status"], codes(moved)) == ("refused", ["record.too_large"]), moved
+    assert (project.folder / "benchhand.toml").read_bytes() == data
+    assert _tree(project.folder.parent) == before  # the repository's git dir too: no intent, draft or ref
+
+
+def _tree(root: Path) -> dict[str, str]:
+    """:func:`~git_support.snapshot` of the repository ``root``, its git dir included, less the audit log."""
+    return {path: entry for path, entry in snapshot(root).items() if "/.benchhand/logs" not in f"/{path}"}
+
+
+def test_a_condition_whose_next_names_no_tool_the_guide_can_give_stays_a_warning(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
+    """A valid condition's ``next`` may be any text, such as ``custom.fix``, which names no tool: the guide keeps
+    it as the warning's action and gives no next action for it, so the guide is ``ok`` with the condition ``fail``,
+    and guide and advance give the same warning (P1 #6)."""
+    project = _opened(run, tmp_path, "layout")
+    _own_flow(
+        project.folder,
+        _stages("layout", "parts")
+        + '\n[[transitions]]\nfrom = "layout"\nto = "parts"\n\n[[transitions.when]]\ncel = "stage.index < 0"\n'
+        + 'message = "a custom check of the layout fails"\nnext = "custom.fix"\n',
+    )
+
+    guided = project.call(GUIDE, {})
+    advanced = project.call(ADVANCE, {"op_id": new_ulid(), "to": "parts"})
+
+    assert guided["status"] == "ok", guided
+    assert [(each["to"], each["result"]) for each in guided["payload"]["conditions"]] == [("parts", "fail")]
+    assert "custom.fix" not in [action["tool"] for action in guided["next_actions"]]
+    assert advanced["status"] == "ok", advanced
+    assert (
+        _unmet(guided)
+        == _unmet(advanced)
+        == [("warning", "a custom check of the layout fails", "custom.fix")]
+    )
+
+
+def test_guide_and_advance_read_the_stage_of_the_projects_own_flow_when_benchhand_toml_names_none(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
+    """With no ``[flow] stage``, the stage is the project's own flow's first, ``intent`` here, not the shipped
+    flow's ``ground``: the guide and the advance both evaluate ``intent``'s condition, and both find it failing
+    (P1 #7)."""
+    project = _opened(run, tmp_path)
+    when = '\n[[transitions.when]]\ncel = "stage.id == \\"ground\\""\nmessage = "not at ground"\nnext = "flow.guide"\n'
+    _own_flow(
+        project.folder,
+        _stages("intent", "ground", "specify")
+        + f'\n[[transitions]]\nfrom = "intent"\nto = "specify"\n{when}'
+        + f'\n[[transitions]]\nfrom = "ground"\nto = "specify"\n{when}',
+    )
+
+    guided = project.call(GUIDE, {})
+    advanced = project.call(ADVANCE, {"op_id": new_ulid(), "to": "specify"})
+
+    assert guided["status"] == "ok", guided
+    assert guided["payload"]["stage"] == "intent"
+    assert [(each["pointer"], each["result"]) for each in guided["payload"]["conditions"]] == [
+        ("/transitions/0/when/0", "fail")
+    ]
+    assert (advanced["status"], advanced["payload"]["from"]) == ("ok", "intent"), advanced
+    assert advanced["payload"]["conditions"] == guided["payload"]["conditions"]
+    assert _unmet(guided) == _unmet(advanced) == [("warning", "not at ground", "flow.guide")]
+
+
+def test_a_folder_under_parts_without_a_part_toml_that_loads_is_no_part(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
+    """An empty ``parts/LMP-9999/`` holds no part record, so a condition that the part exists is ``unknown`` with
+    the missing file as its reason, never ``pass``; with a valid part.toml there it passes (P1 #8)."""
+    project = _opened(run, tmp_path, "layout")
+    _own_flow(
+        project.folder,
+        _stages("layout", "parts")
+        + '\n[[transitions]]\nfrom = "layout"\nto = "parts"\n\n[[transitions.when]]\n'
+        + 'cel = "record.parts.exists(p, p == \\"LMP-9999\\")"\nmessage = "no part LMP-9999"\nnext = "flow.guide"\n',
+    )
+    part = project.folder / "parts" / "LMP-9999"
+    part.mkdir()
+
+    empty = project.call(GUIDE, {})
+    shutil.copyfile(project.folder / "parts" / "LMP-0001" / "part.toml", part / "part.toml")
+    shutil.copyfile(project.folder / "parts" / "LMP-0001" / "model.py", part / "model.py")
+    valid = project.call(GUIDE, {})
+
+    [condition] = empty["payload"]["conditions"]
+    assert (condition["result"], condition.get("reason")) == (
+        "unknown",
+        "parts/LMP-9999/part.toml doesn't load (record.missing), so what it holds isn't known",
+    ), condition
+    assert [each["result"] for each in valid["payload"]["conditions"]] == ["pass"], valid
+
+
+_TWO_CONDITIONS = (
+    _stages("layout", "parts")
+    + '\n[[transitions]]\nfrom = "layout"\nto = "parts"\n'
+    + '\n[[transitions.when]]\ncel = "decisions.items.size() > 0"\nmessage = "no decision"\nnext = "flow.guide"\n'
+    + '\n[[transitions.when]]\ncel = "record.parts.size() > 0"\nmessage = "no part"\nnext = "flow.guide"\n'
+)
+
+
+def test_a_decision_that_parses_but_breaks_its_contract_makes_only_decisions_unknown(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
+    """A decision whose front matter parses with an id that isn't ``DR-nnn`` doesn't load: a condition on the
+    decisions is unknown with the file's finding, the one on the parts still passes, and the advance moves (P2)."""
+    project = _opened(run, tmp_path, "layout")
+    _own_flow(project.folder, _TWO_CONDITIONS)
+    (project.folder / "decisions").mkdir()
+    (project.folder / "decisions" / "DR-001-hand-edit.md").write_text(
+        '+++\nid = "not-an-id"\ntitle = "A hand edit"\nstatus = "proposed"\ndate = "2026-12-24"\n+++\nBody.\n',
+        encoding="utf-8",
+    )
+
+    guided = project.call(GUIDE, {})
+    advanced = project.call(ADVANCE, {"op_id": new_ulid(), "to": "parts"})
+
+    assert guided["status"] == "ok", guided
+    decisions, parts = guided["payload"]["conditions"]
+    assert decisions["result"] == "unknown" and decisions["reason"].startswith(
+        "decisions/DR-001-hand-edit.md"
+    )
+    assert parts["result"] == "pass"
+    assert (advanced["status"], _stage(project.folder)) == ("ok", "parts"), advanced
+
+
+def test_a_save_check_row_that_breaks_its_contract_makes_only_version_unknown(
+    run: tuple[Inputs, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row of the newest version's checks.json with no subject, as a hand edit of the tag's commit leaves it:
+    the save-checks condition is unknown, never a crash of the guide, and the other condition still reads (P2)."""
+    from benchhand_core.flow import advisory
+
+    project = _opened(run, tmp_path, "layout")
+    saved = project.call("version.save", {"message": "first", "op_id": new_ulid()})
+    assert saved["status"] == "ok", saved
+    monkeypatch.setattr(
+        advisory, "_save_checks", lambda *_: [{"check": "schema", "subject": None, "status": "pass"}]
+    )
+
+    guided = project.call(GUIDE, {})
+
+    assert guided["status"] == "ok", guided
+    version, build = guided["payload"]["conditions"]
+    assert (version["result"], version["reason"]) == (
+        "unknown",
+        "it reads version, and what the project's files give for it isn't what a condition reads",
+    )
+    assert (build["result"], build["reason"]) == ("unknown", BUILD_UNKNOWN)

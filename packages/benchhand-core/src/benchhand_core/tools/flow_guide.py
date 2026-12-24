@@ -18,9 +18,11 @@ writing nothing (:func:`~benchhand_core.project.open.inspect_project`):
   step as the next action, ``env.doctor``, which checks that the build tools are ready, and the advisory flow
   engine's evaluation of the transitions out of the stage (:mod:`~benchhand_core.flow.advisory`; M3.8): each
   condition's result, a ``flow.condition_unmet`` warning for each one that fails or is unknown, the next action of
-  each such condition whose ``next`` names a tool, and the fidelity the ``fidelity`` list gives the stage. A
-  flow.toml that doesn't load gives its findings as warnings and no conditions. Nothing here refuses anything for a
-  condition. A stage name the shipped flow doesn't hold reads as the first stage.
+  each such condition whose ``next`` names a tool the guide can give as an action, and the fidelity the ``fidelity``
+  list gives the stage. A flow.toml that doesn't load gives its findings as warnings and no conditions. Nothing
+  here refuses anything for a condition. The conditions are those of the stage the project's own flow is at, as
+  ``flow.advance`` reads it; only the guide fragment of a stage name the shipped flow doesn't hold is the first
+  shipped stage's.
 - An open project with an interrupted write plan (``write.interrupted``): every benchhand write waits for it, so this
   advice takes the place of the advisory engine's, and the next action is ``write.replay`` in a direction the replay
   core's read-only check (:func:`~benchhand_core.project.plan.replay_directions`) says may run: ``resume``, the
@@ -37,6 +39,7 @@ Not built yet: the fragments' reads aren't reported to the call's provenance, be
 
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 
@@ -47,9 +50,10 @@ from benchhand_contracts.models.flow.guide_schema import Fidelity, GuideRequest
 from benchhand_contracts.models.record.common_schema import Stage
 
 from benchhand_core.flow.advisory import Condition, conditions, read_facts
-from benchhand_core.guide.fragments import GuidePackage, GuideReader
+from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideReader
 from benchhand_core.guide.service import FlowState, NoProject, guide
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
+from benchhand_core.middleware.registry import v8_tool_names
 from benchhand_core.project.open import Opened, Refused, handle_site, inspect_project
 from benchhand_core.project.plan import ABORT, RESULT_RECORDED, RESUME, Directions, replay_directions
 from benchhand_core.tools.project_open import needs_user
@@ -120,7 +124,7 @@ class OpenProjectSource:
         site = handle_site(opened)
         directions = None if isinstance(site, Finding) else replay_directions(site)
         if directions is None:
-            return _advised(opened, stage)
+            return _advised(opened)
         if (stale := stale_binding(opened, binding.project)) is not None:
             # write.replay refuses by the same check before anything moves: the plan isn't this session's to finish.
             return FlowState(stage=stage, next_actions=[], findings=[stale])
@@ -128,17 +132,20 @@ class OpenProjectSource:
         return FlowState(stage=stage, next_actions=actions, findings=findings)
 
 
-def _advised(opened: Opened, stage: Stage) -> FlowState:
-    """The state of the open project at ``stage``, with the advisory engine's conditions out of it."""
+def _advised(opened: Opened) -> FlowState:
+    """The state of the open project, with the advisory engine's conditions out of its stage. The conditions are
+    those of the stage the project's own flow is at, ``[flow] stage`` or that flow's first stage, as
+    ``flow.advance`` reads it; only the guide fragment falls back to the first shipped stage, for a stage the
+    shipped flow doesn't hold."""
     first = EnvelopeNextAction(tool=FIRST_ACTION, arguments={}, reason=_FIRST_REASON, needs_user=False)
-    facts = read_facts(opened.folder, opened.project_id, opened.project_path, stage.value)
+    facts = read_facts(opened.folder, opened.project_id, opened.project_path, opened.stage)
     if isinstance(facts, list):
         warnings = [finding.model_copy(update={"severity": Severity.warning}) for finding in facts]
-        return FlowState(stage=stage, next_actions=[first], findings=warnings)
+        return FlowState(stage=_stage(opened.stage), next_actions=[first], findings=warnings)
     evaluated = conditions(facts)
     unmet = [finding for each in evaluated if (finding := each.finding()) is not None]
     return FlowState(
-        stage=stage,
+        stage=_stage(facts.stage),
         next_actions=[first, *_condition_actions(evaluated)],
         findings=unmet,
         conditions=[each.model() for each in evaluated],
@@ -147,17 +154,32 @@ def _advised(opened: Opened, stage: Stage) -> FlowState:
 
 
 def _condition_actions(evaluated: list[Condition]) -> list[EnvelopeNextAction]:
-    """A next action for each condition that fails or is unknown and whose ``next`` starts with a tool's name,
-    such as ``record.edit(requirements.toml)``, each tool once, in flow order."""
+    """A next action for each condition that fails or is unknown and whose ``next`` starts with the name of a tool
+    the guide can give as an action, such as ``record.edit(requirements.toml)``, each tool once, in flow order.
+    Any other ``next``, such as a name a project's own flow.toml made up, stays the warning's action text only."""
     actions: dict[str, EnvelopeNextAction] = {}
     for each in evaluated:
         tool = _TOOL.match(each.next)
-        if each.finding() is None or tool is None or tool[0] in actions:
+        if each.finding() is None or tool is None or tool[0] in actions or not _renderable(tool[0]):
             continue
         actions[tool[0]] = EnvelopeNextAction(
             tool=tool[0], arguments={}, reason=each.message, needs_user=False
         )
     return list(actions.values())
+
+
+@functools.lru_cache(maxsize=256)
+def _renderable(tool: str) -> bool:
+    """Whether the guide can give ``tool`` as a next action: an agent may call it on a v8 project
+    (:func:`~benchhand_core.middleware.registry.v8_tool_names`), and the tool notes hold its note, which the guide
+    lists with every next action's tool."""
+    if tool not in v8_tool_names():
+        return False
+    try:
+        GuideReader(GuidePackage.shipped(), lambda _read: None).tool_note(tool)
+    except FragmentInvalid:
+        return False
+    return True
 
 
 def _replay_guidance(directions: Directions) -> tuple[list[EnvelopeNextAction], list[Finding]]:

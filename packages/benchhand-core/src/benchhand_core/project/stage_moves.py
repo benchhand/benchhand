@@ -4,7 +4,9 @@
 
 """The flow's two moves (design-v8.7 §5 Flow graph; O3; M3.8; bead bhn-ni4ib.38): ``flow.advance`` and
 ``flow.loop_back``. Both run under the project's store lock, once a one-path write a kill left is settled and a
-pending save is settled, as every mutator settles them, and both refuse while ``<W>/intent`` exists.
+pending save is settled, as every mutator settles them, and both refuse while ``<W>/intent`` exists. Both refuse a
+handle whose folder is another worktree's now (``project.stale_open``), and a ``benchhand.toml`` the move would push
+past its cap (``record.too_large``), before anything is written.
 
 - :func:`advance` moves ``[flow] stage`` in ``benchhand.toml`` along a transition out of the current stage,
   whatever its conditions say. It evaluates the transition's conditions before the move and returns each one, with
@@ -58,7 +60,7 @@ from benchhand_core.project.decisions import (
 )
 from benchhand_core.project.drafts import take_draft_held
 from benchhand_core.project.edit import set_key
-from benchhand_core.project.load import DECISIONS_DIR
+from benchhand_core.project.load import DECISIONS_DIR, parse_decision
 from benchhand_core.project.onepath import (
     OnePathWrite,
     conflict,
@@ -66,11 +68,12 @@ from benchhand_core.project.onepath import (
     sha256_of,
     write_one_path,
 )
+from benchhand_core.project.open import recheck_handle
 from benchhand_core.project.pending_save import SYNC_FAILED, settle_pending
 from benchhand_core.project.plan import Plan, PlanStep, Replayed, begin_held, interrupted
 from benchhand_core.project.plan import stored_reply as finished_reply
 from benchhand_core.project.plan_records import read_result
-from benchhand_core.project.read import TOML_CAP_BYTES, read_bytes
+from benchhand_core.project.read import TOML_CAP_BYTES, read_bytes, too_large_finding
 from benchhand_core.project.refs import RefSyncError
 from benchhand_core.project.restore import process_umask
 from benchhand_core.project.settings import CONFIG_FILE
@@ -88,6 +91,10 @@ _NOT_EARLIER = (
     "a loop back goes to a stage earlier in the flow than the current one, so the stage didn't move"
 )
 _NO_NUMBER = "decisions/ holds DR-999, so the loop back has no number left for its decision"
+_TITLE_STAGE = 200
+"""The most characters of a stage id the loop back's decision title names: two, with the words around them, stay
+within the title's 500 (``contracts/project/decision.tsp``)."""
+_NOT_A_DECISION = "the loop back's decision isn't one the record loader reads, so nothing was written"
 _NOT_A_TABLE = "benchhand.toml's [flow] isn't a table, so its stage can't be read"
 _NOT_A_PLAN = "the stored reply of this op_id is no loop back's; name a new op_id"
 _UNSYNCED = (
@@ -110,9 +117,13 @@ def _refused(*findings: Finding) -> Moved:
 def _settled(call: DecisionSite, run: Callable[[], Moved]) -> Moved:
     """``run`` under the project's store lock, once a one-path write a kill left and a pending save are settled;
     the settlement's warnings come first. A held lock, a folder that is a link and a ref that can't be synced are
-    refused with nothing written."""
+    refused with nothing written, and so is a handle whose folder became another worktree's while the call waited
+    for the lock (:func:`~benchhand_core.project.open.recheck_handle`, as ``write.replay`` checks it), before any
+    recovery reads that worktree."""
     try:
         with locked(call):
+            if (stale := recheck_handle(call.opened)) is not None:
+                return _refused(stale)
             recovered = recover_one_path_writes(call.folder, completion=decision_recovery(call.site))
             if isinstance(recovered, Finding):
                 return _refused(recovered)
@@ -161,6 +172,17 @@ def _facts(call: DecisionSite, settings: _Settings) -> FlowFacts | Finding:
     return facts[0] if isinstance(facts, list) else facts
 
 
+def _goal(settings: _Settings, stage: str) -> bytes | Finding:
+    """``benchhand.toml`` with ``[flow] stage`` set to ``stage``; ``record.too_large`` when those bytes are past the
+    cap every reader of the file reads, checked before any write starts, so no move leaves a file the project can't
+    be opened from."""
+    goal = set_key(CONFIG_FILE, settings.text, _STAGE_KEYS, stage)
+    if isinstance(goal, Finding):
+        return goal
+    data = goal.encode()
+    return too_large_finding(CONFIG_FILE) if len(data) > TOML_CAP_BYTES else data
+
+
 def _blocked(call: DecisionSite) -> Finding | None:
     pending = interrupted(call.site)
     return None if pending is None else pending.model_copy(update={"severity": Severity.error})
@@ -186,11 +208,11 @@ def _advance(call: DecisionSite, op_id: str, to: str) -> Moved:
     if transition_to(facts.flow.flow, facts.stage, to) is None:
         return _refused(error(NO_TRANSITION, CONFIG_FILE, _NO_TRANSITION, subject=to, pointer="/flow/stage"))
     evaluated = conditions(facts, to=to)
-    goal = set_key(CONFIG_FILE, settings.text, _STAGE_KEYS, to)
+    goal = _goal(settings, to)
     if isinstance(goal, Finding):
         return _refused(goal)
     write = OnePathWrite(
-        CONFIG_FILE, sha256_of(settings.data), goal.encode(), op_id=op_id, limit=TOML_CAP_BYTES, existing=True
+        CONFIG_FILE, sha256_of(settings.data), goal, op_id=op_id, limit=TOML_CAP_BYTES, existing=True
     )
     result = write_one_path(call.folder, write)
     if not result.written:
@@ -285,7 +307,7 @@ def _decision(call: DecisionSite, move: LoopBack, current: str) -> _Decision | F
     if number > MAX_NUMBER:
         return error(NUMBERS_EXHAUSTED, DECISIONS_DIR, _NO_NUMBER)
     identifier = decision_id(number)
-    title = f"Loop back from {current} to {move.stage}"
+    title = f"Loop back from {_titled(current)} to {_titled(move.stage)}"
     path = decision_file(identifier, slug_words(title))
     document = {
         "id": identifier,
@@ -296,12 +318,25 @@ def _decision(call: DecisionSite, move: LoopBack, current: str) -> _Decision | F
     }
     body = f"The flow went back from the {current} stage to the {move.stage} stage.\n\nReason: {move.reason.strip()}\n"
     data = render(document, body)
-    return bounded(path, data) or _Decision(identifier, path, data)
+    if (large := bounded(path, data)) is not None:
+        return large
+    # Judged as every reader of the decision judges it, before the plan starts, so the move never adds a decision
+    # that the record loader refuses.
+    judged = parse_decision(path, data.decode())
+    if judged.model is None:
+        return judged.findings[0] if judged.findings else error(RECORD_INVALID, path, _NOT_A_DECISION)
+    return _Decision(identifier, path, data)
+
+
+def _titled(stage: str) -> str:
+    """``stage`` as the decision's title names it: cut to :data:`_TITLE_STAGE` characters, so two ids of any length
+    keep the title within its contract's 500; the body names both in full."""
+    return stage if len(stage) <= _TITLE_STAGE else f"{stage[: _TITLE_STAGE - 1]}…"
 
 
 def _planned(call: DecisionSite, move: LoopBack, settings: _Settings, current: str) -> Moved:
     """Draft D, check that D holds the ``benchhand.toml`` this call read, make T, and run the plan."""
-    goal = set_key(CONFIG_FILE, settings.text, _STAGE_KEYS, move.stage)
+    goal = _goal(settings, move.stage)
     if isinstance(goal, Finding):
         return _refused(goal)
     decision = _decision(call, move, current)
@@ -317,7 +352,7 @@ def _planned(call: DecisionSite, move: LoopBack, settings: _Settings, current: s
         return _refused(conflict(CONFIG_FILE, ()))
     captured = None if drafted.captured is None else drafted.captured.files.get(_prefixed(call, CONFIG_FILE))
     mode = captured.permissions if captured is not None and captured.permissions is not None else 0o644
-    blobs = [repo.create_blob(decision.data), repo.create_blob(goal.encode())]
+    blobs = [repo.create_blob(decision.data), repo.create_blob(goal)]
     steps = [
         PlanStep(decision.path, None, blobs[0], None, _ADDED_MODE & ~process_umask()),
         PlanStep(CONFIG_FILE, held.id, blobs[1], mode, mode),

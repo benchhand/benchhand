@@ -1461,4 +1461,5 @@ tests/test_solver_calculix_host.py::test_the_host_starts_the_provider_from_its_s
 tests/test_hook_stages.py::test_the_push_hook_reports_an_unused_argument_that_another_package_names  # 8 s, runs the real ciwf-hygiene; the queue, nightly and RC run it
 packages/benchhand-core/tests/flow/test_advisory_flow.py::test_a_save_runs_at_any_stage_and_refuses_nothing_for_a_condition  # 1.7 s slowest of 2 cases: a named save of lamp-fdm (bhn-ni4ib.38)
 packages/benchhand-core/tests/flow/test_advisory_flow.py::test_after_a_save_the_version_condition_reads_its_save_checks  # 1.5 s slowest of 1 case: a named save of lamp-fdm (bhn-ni4ib.38)
+packages/benchhand-core/tests/flow/test_advisory_flow.py::test_a_save_check_row_that_breaks_its_contract_makes_only_version_unknown  # 1.0 s slowest of 1 case: a named save of lamp-fdm (bhn-ni4ib.38)
 packages/benchhand-core/tests/flow/test_loop_back_kills.py::test_a_loop_back_killed_after_each_path_ends_with_both_files_at_one_side  # 1.3 s slowest of 2 cases: a forked server killed mid-plan (bhn-ni4ib.38)

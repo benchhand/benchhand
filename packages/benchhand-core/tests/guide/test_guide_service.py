@@ -254,14 +254,7 @@ def test_tool_order_for_one_role() -> None:
         tool["tool"]
         for tool in call(stage_state(Stage.concept), role="cad-concept-designer").payload["tools"]
     ]
-    assert names == [
-        "record.validate",
-        "concept.add_variant",
-        "concept.set_primitive",
-        "concept.check",
-        "flow.advance",
-        "record.read",
-    ]
+    assert names == ["record.validate", "record.read", "flow.advance"]
 
 
 def test_role_without_fragment_gets_lead() -> None:

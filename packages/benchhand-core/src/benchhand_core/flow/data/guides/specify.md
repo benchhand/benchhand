@@ -98,11 +98,5 @@ Dispatch the checks from each part's declared operation, process, material state
 
 ## Tools
 
-- `project.questions`
-- `project.record_profile`
-- `project.check_profile`
-- `record.add_requirement`
-- `record.add_part`
-- `record.add_interface`
-- `record.add_evidence`
+- `record.edit`
 - `record.write_decision`

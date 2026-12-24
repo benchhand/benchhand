@@ -12,7 +12,7 @@ O5 and O7, O6 on the sample). A tool is skipped as F1 skips it: an admin tool is
 a tool behind a release flag off by default isn't offered, and a stub-list tool's body isn't built. A family with
 no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``env`` family
 (``env.doctor``), the ``evidence`` family (``evidence.assess`` and ``evidence.digest``), the ``flow`` family
-(``flow.guide``), the ``jobs`` family (``jobs.cancel``, ``jobs.result`` and ``jobs.status``), the ``machine`` family
+(``flow.advance``, ``flow.guide`` and ``flow.loop_back``), the ``jobs`` family (``jobs.cancel``, ``jobs.result`` and ``jobs.status``), the ``machine`` family
 (``machine.edit``, ``machine.list``, ``machine.new`` and ``machine.show``), the ``project`` family (``project.open``),
 the ``provider`` family (``provider.cli``), the ``recheck`` family (``recheck.verify`` and ``recheck.stamp``), the
 ``record`` family (``record.approve_decision``, ``record.edit``, ``record.read``, ``record.validate`` and
@@ -86,6 +86,12 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     # decision cases run on a v8 project in packages/benchhand-core/tests/project/test_decision_write.py.
     "record.approve_decision": ExpectedOutcome("error", ("decision.no_project",)),
     "record.write_decision": ExpectedOutcome("error", ("decision.no_project",)),
+    # The two flow moves write benchhand.toml of a v8 project; the seed holds design/, the prototype's layout, so each
+    # ends in the flow's no-project error before it reads a part file, a stamp or a lock, whatever is damaged. Their
+    # editor and kill cases run on a v8 project in packages/benchhand-core/tests/flow/test_advisory_flow.py and
+    # test_loop_back_kills.py.
+    "flow.advance": ExpectedOutcome("error", ("flow.migration.no_project",)),
+    "flow.loop_back": ExpectedOutcome("error", ("flow.migration.no_project",)),
     # The debug entry runs no job service, so each jobs tool says so before it reads anything, whatever is damaged.
     "jobs.cancel": ExpectedOutcome("error", ("jobs.journal_unavailable",)),
     "jobs.result": ExpectedOutcome("error", ("jobs.journal_unavailable",)),
@@ -394,7 +400,7 @@ def test_only_the_built_non_admin_families_run_on_debug_today(
     assert f06_context.families.runnable == {
         "env": ("env.doctor",),
         "evidence": ("evidence.assess", "evidence.digest"),
-        "flow": ("flow.guide",),
+        "flow": ("flow.advance", "flow.guide", "flow.loop_back"),
         "jobs": ("jobs.cancel", "jobs.result", "jobs.status"),
         "machine": ("machine.edit", "machine.list", "machine.new", "machine.show"),
         "project": ("project.open",),

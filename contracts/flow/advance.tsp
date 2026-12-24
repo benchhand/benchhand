@@ -69,7 +69,10 @@ model FlowAdvancePayload {
   conditions: global.Flow.Guide.GuideCondition[];
 }
 
-@@example(FlowAdvanceArguments, #{ op_id: "01JFZ8Q4K2M7N3P5R6S8T9V0WX", to: "concept" });
+@@example(
+  FlowAdvanceArguments,
+  #{ op_id: "01JFZ8Q4K2M7N3P5R6S8T9V0WX", to: "concept" }
+);
 @@example(
   FlowAdvancePayload,
   #{

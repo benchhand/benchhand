@@ -118,3 +118,36 @@ def test_a_loop_back_killed_after_each_path_ends_with_both_files_at_one_side(
     )
     assert resume.decision is not None and resume.decision.status.value == "proposed"
     assert (_stage(aborted), _decisions(aborted), abort.stage) == ("layout", [], "layout")
+
+
+EDITOR = "decisions/DR-001-editor-choice.md"
+EDITOR_BYTES = (
+    b'+++\nid = "DR-001"\ntitle = "Editor choice"\nstatus = "proposed"\ndate = "2026-12-24"\n+++\n'
+    b"A decision an editor wrote while the loop back was interrupted.\n"
+)
+
+
+def test_a_loop_back_killed_before_its_paths_never_resumes_over_a_decision_an_editor_gave_its_id(
+    folder: Path, run: tuple[Inputs, Any]
+) -> None:
+    """Killed once its intent exists and before any path, then an editor writes a valid ``DR-001`` under another
+    slug: the guide offers no resume, a direct resume is ``write.conflict``, the stage stays at ``layout``, the
+    editor's file keeps its bytes and no second ``DR-001`` is made (PR #1180 review r1, P1 #2)."""
+    _killed_at(folder, "intent.created")
+    (folder / "decisions").mkdir(exist_ok=True)
+    (folder / EDITOR).write_bytes(EDITOR_BYTES)
+    inputs, chain = run
+    inputs.session.current = type(inputs.session.current)()
+    project = Project(chain, inputs.session, folder)
+    assert project.call("project.open", {"folder": str(folder)})["status"] == "ok"
+
+    guided = project.call("flow.guide", {})
+    resume = replay(site_at(folder), RESUME)
+
+    offered = [action["arguments"] for action in guided["next_actions"] if action["tool"] == "write.replay"]
+    assert {"direction": "resume"} not in offered, guided
+    assert "write.conflict" in [finding["code"] for finding in guided["findings"]], guided
+    assert isinstance(resume, Replayed) and not resume.finished, resume
+    assert [finding.code for finding in resume.findings] == ["write.conflict"]
+    assert (_stage(folder), _decisions(folder)) == ("layout", [Path(EDITOR).name])
+    assert (folder / EDITOR).read_bytes() == EDITOR_BYTES

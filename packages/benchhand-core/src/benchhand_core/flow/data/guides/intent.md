@@ -55,9 +55,8 @@ Each product variant or size class is its own project. Assembly configurations e
    - cost and lead time for the quantity;
    - maintenance and repair;
    - the confidence in the evidence.
-5. Run the selection assessment on the recorded alternatives. It only reports. Record its input digest as the selection assessment digest. Assess again when the inputs of the digest change.
-6. Recommend a primary route, and a prototype, an end-use and a fallback route where they are useful. State the limits of the evidence, the conditional alternatives and what would change the recommendation. A prototype route may differ from the end-use route. Say what the prototype can establish and what it cannot.
-7. Present the comparison to the user. If the gate asks you to check with the user, ask the user to choose a route and approve it, and wait at the intent gate. Only after the user explicitly approves, record the selection decision for the route the user chose. Then call `flow.advance` to move on. If the gate does not ask, record the selection decision, then call `flow.advance` yourself and give your reason in chat. If the inputs of the digest change after that, assess and confirm again.
+5. Recommend a primary route, and a prototype, an end-use and a fallback route where they are useful. State the limits of the evidence, the conditional alternatives and what would change the recommendation. A prototype route may differ from the end-use route. Say what the prototype can establish and what it cannot.
+6. Present the comparison to the user. If the gate asks you to check with the user, ask the user to choose a route and approve it, and wait at the intent gate. Only after the user explicitly approves, record the selection decision for the route the user chose. Then call `flow.advance` to move on. If the gate does not ask, record the selection decision, then call `flow.advance` yourself and give your reason in chat.
 
 A candidate joins an architecture, the material of each part, ordered operations, capability, finishing, inspection and maintenance. Judge each physical part and each pair of contacting parts. A product may mix purchased hardware with polymer, metal, sheet or additive routes. Consider credible local and outsourced options. Do not choose the material and the process on their own, apart from the design and the interfaces.
 
@@ -96,8 +95,7 @@ approval:
 ## Tools
 
 - `record.read`
-- `record.add_requirement`
-- `selection.assess`
+- `record.edit`
 - `record.write_decision`
 - `flow.advance`
 - `flow.loop_back`
