@@ -581,6 +581,10 @@ def test_after_git_switch_the_guide_never_names_resume_for_an_interrupted_restor
 
     assert (guided["status"], _guided(guided), _codes(guided)) == ("ok", expected, refusals)
     assert (_disk(world), intent_exists(world.root)) == (disk, True)
+    texts = [finding["message"] for finding in guided["findings"]]
+    texts += [action["reason"] for action in guided["next_actions"]]
+    # Once the restore stored its resume, abort can't run, so nothing the guide gives says to abort (fix2, P1).
+    assert expected or not [text for text in texts if "--abort" in text], texts
 
 
 def test_a_restore_that_starts_and_finishes_during_the_capture_never_reads_as_a_part_removed(

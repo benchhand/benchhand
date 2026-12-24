@@ -14,14 +14,19 @@ third that `spec.md` links to; a restore of 0.1.1 killed with SIGKILL once the p
 `write.replay` with `resume` in the copy and with `abort` in a second copy of it; then `record.read` and
 `flow.guide`. Each step is asserted by its payload and finding codes, never its
 prose. The M2 gate itself runs the same flow on the owner's gate-test record, in tests/test_gate_m2.py.
+
+The record the flow copies has its `spec.md` linked to a file outside it, which the copy resolves to a regular
+file, so the flow never writes through it; a copy that still holds such a link is refused before any server starts
+(fix2: the owner scenario never writes into the source record).
 """
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
-from _rc_m2 import Edit, check_m2, copied, run_m2
+from _rc_m2 import SPEC, Edit, check_m2, copied, run_m2
 from _rc_mcp import installed_contracts, v8_view
 from _rc_wheels import ROOT, UV, install_wheels
 
@@ -41,11 +46,14 @@ def test_the_installed_server_saves_twice_diffs_restores_and_replays_a_copy_of_l
 ) -> None:
     """PR-justified: none; it builds and installs every wheel, so it runs with the `wheel` tests, outside PRs."""
     venv = install_wheels(tmp_path)
-    project = copied(LAMP_FDM, tmp_path / "lamp-fdm")
+    source, sentinel = _linked_record(tmp_path)
+    linked = sentinel.read_bytes()
+    project = copied(source, tmp_path / "lamp-fdm")
 
     run = run_m2(venv, tmp_path, project, KNUCKLE)
 
     check_m2(run, project)
+    assert sentinel.read_bytes() == linked, "the flow wrote through the record's spec.md link"
     assert [tool["name"] for tool in run.tools] == v8_view(installed_contracts(venv))
     assert run.versions() == ("0.1.0", "0.1.1")
     assert run.payload("save.B")["suggestion"]["reasons"] == [
@@ -73,4 +81,37 @@ def test_the_installed_server_saves_twice_diffs_restores_and_replays_a_copy_of_l
     assert run.payload("restore.A")["version"] == "0.1.0"
     assert run.payload("approve")["path"] == "decisions/DR-001-approve-the-m2-flow.md"
     assert run.payload("retitle")["path"] == "decisions/DR-002-renamed-by-the-m2-gate.md"
-    assert b"knuckle_r = 9.5\n" in run.part_bytes["end"]
+    assert b"knuckle_r = 9.5\n" in run.states["resumed.installed"].files[KNUCKLE.path]
+
+
+def _linked_record(tmp_path: Path) -> tuple[Path, Path]:
+    """A copy of lamp-fdm whose `spec.md` is a link to a file outside it, the sentinel, which holds its bytes."""
+    source = tmp_path / "linked-record"
+    shutil.copytree(LAMP_FDM, source)
+    sentinel = tmp_path / "sentinel-spec.md"
+    sentinel.write_bytes((source / SPEC).read_bytes())
+    (source / SPEC).unlink()
+    (source / SPEC).symlink_to(sentinel)
+    return source, sentinel
+
+
+def test_a_copy_whose_spec_md_links_outside_it_is_refused_before_the_flow_and_the_target_is_never_written(
+    tmp_path: Path,
+) -> None:
+    """A copy that kept the record's link would let the flow's own edit of `spec.md`, or a restore, write through
+    it into the record: the flow refuses such a copy before any server starts, and the file it names keeps its
+    bytes whatever the outcome."""
+    source, sentinel = _linked_record(tmp_path)
+    linked = sentinel.read_bytes()
+    project = tmp_path / "kept-link"
+    shutil.copytree(source, project, symlinks=True)
+
+    try:
+        run_m2(tmp_path / "no-venv", tmp_path, project, KNUCKLE)
+    except AssertionError as refused:
+        outcome = str(refused)
+    else:
+        outcome = "ran"
+
+    assert sentinel.read_bytes() == linked
+    assert "resolves outside the copy" in outcome, outcome

@@ -1,6 +1,6 @@
 # Phase 2: save twice and diff, release candidate 6
 
-Status: awaiting four things: the lead's run of the M2 gate on `gate-test`, the macOS run on the fix-round head, the lead's Claude Code run and the owner's sign-off of rc.6.
+Status: awaiting four things: the lead's run of the M2 gate on `gate-test`, the macOS run on fix round 2's head, the lead's Claude Code run and the owner's sign-off of rc.6.
 
 Written 2026-12-24 against `main` at `f671b2155` (#1153) plus the branch of bead `bhn-gp6tx.16` (M2.R).
 
@@ -11,7 +11,7 @@ Verdict: M2 of design-v8.7 §14, "Save twice and diff", is built when M2.R merge
 - writes, approves and retitles decisions;
 - restores an earlier version, and finishes a restore that a kill interrupted, in either direction.
 
-`rc6`, M2.R's smoke test, proves it from wheels installed into a clean venv, on a copy of `lamp-fdm`, on Linux. On macOS, `macos.yml` passed on the branch's first head, `fcf40d945`, before fix round 1: [run 51538342147](https://github.com/benchhand/benchhand/actions/runs/51538342147). The lead dispatches it again on the fix-round head. M2.8's `HEAD.lock` hold-cost measurement is not met: it is deferred to `bhn-v5uvu`, and this verdict doesn't count it. The M2 gate runs the same flow on `gate-test`, the owner's private test project (see [The M2 gate](#the-m2-gate)). It stays incomplete until the lead's run passes.
+`rc6`, M2.R's smoke test, proves it from wheels installed into a clean venv, on a copy of `lamp-fdm`, on Linux. On macOS, `macos.yml` passed on the branch's first head, `fcf40d945`, before fix round 1 ([run 51538342147](https://github.com/benchhand/benchhand/actions/runs/51538342147)), and on fix round 1's head, `93f3c0af6` ([run 51548455310](https://github.com/benchhand/benchhand/actions/runs/51548455310)). Fix round 2's head is pending the lead's dispatch. M2.8's `HEAD.lock` hold cost is measured on Linux (see [Hold cost (M2.8)](#hold-cost-m28)); its macOS row is pending the lead's dispatch. The M2 gate runs the same flow on `gate-test`, the owner's private test project (see [The M2 gate](#the-m2-gate)). It stays incomplete until the lead's run passes.
 
 ## What M2 built
 
@@ -46,6 +46,12 @@ Each item names its bead and pull request.
   - The macOS job (`.github/workflows/macos.yml`) runs `rc6` from installed wheels too, as the bead's acceptance asks for both hosts.
   - One seam fixed; see [Seams found](#seams-found).
   - Fix round 1, after review. The guide asks the replay core which directions may run. The flow checks the first restore right after it, and `<W>/head`, from the copy's own refs, after every restore and replay. It checks each decision's title, status and body, and `record.read`'s text. It runs M2.12's approval and retitle from the installed wheels.
+  - Fix round 2, after the second review:
+    - The flow compares the copy's whole state after every operation that writes, against a state derived from what it read before. That state is every file's bytes, `<W>/head` and the intent.
+    - A second restore is killed once the first decision's slot is checked, and a diff runs while the new decisions exist.
+    - The copy resolves every link, and a copy whose `spec.md` links outside it is refused before the flow.
+    - The guide and `write.replay` share the checks made before the first move: the recovery slots and the session's binding.
+- **The hold-cost instrument** (#1168, `bhn-v5uvu`, folded into this branch): `BENCHHAND_HOLD_LOG` and `tests/test_hold_cost.py`; see [Hold cost (M2.8)](#hold-cost-m28).
 
 ## Seams found
 
@@ -57,7 +63,7 @@ The smoke found one seam between M2's beads, fixed here in the smallest change:
   - `abort`, with `needs_user` true, when resume is refused but the user can clear the refusal: after `git switch` (`write.checkout_changed`), or while a third file holds a retitled decision's id (`write.conflict`);
   - no action when neither direction may run, as after `git switch` once a resume stored its reply.
 
-  The guide's findings carry each refusal. A named save and a one-path decision write have no write plan, and the next open settles them, so the guide never names a replay for them. Once the replay finishes, the guide names `env.doctor` again. The change is in `packages/benchhand-core/src/benchhand_core/tools/flow_guide.py`. The regressions are in `packages/benchhand-core/tests/api/test_version_store_tools.py` and `packages/benchhand-core/tests/project/test_decision_kills.py`. A restore and a retitle are each interrupted. A second process aborts the plan and is killed once the abort stored its reply, and a third opens the project. The guide names abort, and following it clears the intent and puts back the bytes the plan found. Two cases cover `git switch` before and after the result. A third file holding a retitled decision's id gets abort with the user. A killed decision create gets no replay. Each of these fails with the first head's `flow_guide.py`, and `rc6` asserts the resume case through the installed server.
+  The guide's findings carry each refusal. A reason or refusal names abort only while abort may run: once a restore stored its resume, the `write.checkout_changed` text says abort can't run. The guide also makes `write.replay`'s two other checks before the first move, through the same functions: it reads and validates the plan's recovery slots (`_before_moves` in `plan.py`), and it compares the folder's project and worktree with the session's binding (`stale_binding` in `write_replay.py`). A failed slot read refuses both directions, and a replaced worktree gets no action and `project.stale_open`. A named save and a one-path decision write have no write plan, and the next open settles them, so the guide never names a replay for them. Once the replay finishes, the guide names `env.doctor` again. The change is in `packages/benchhand-core/src/benchhand_core/tools/flow_guide.py`. The regressions are in `packages/benchhand-core/tests/api/test_version_store_tools.py` and `packages/benchhand-core/tests/project/test_decision_kills.py`. A restore and a retitle are each interrupted. A second process aborts the plan and is killed once the abort stored its reply, and a third opens the project. The guide names abort, and following it clears the intent and puts back the bytes the plan found. Two cases cover `git switch` before and after the result. A third file holding a retitled decision's id gets abort with the user. These five fail with the first head's `flow_guide.py`. A killed decision create gets no replay, which the first head also gave, since it named a replay only for a plan of more than one path: that test guards against a regression and tells the two heads apart in nothing. `rc6` asserts the resume case through the installed server.
 
 ## The M2 gate's release candidate
 
@@ -70,7 +76,15 @@ The smoke found one seam between M2's beads, fixed here in the smallest change:
 
 `tools/release/release-gate.toml` holds all four, each with its trusted argv in `tools/release/release_gate/gate.py` (C-32). Only the full gate, `task release-gate -- rc/v0.3.0-rc.6`, runs the scenario. CI's `--commands-only` run doesn't, because CI never has the record.
 
-`rc6` installs every workspace wheel into a fresh venv. A scripted stdio client starts that venv's `benchhand mcp` outside the checkout, on a copy of `lamp-fdm`, with a home folder of its own for the machine library. Each step is asserted on its payload and finding codes, never its prose:
+`rc6` installs every workspace wheel into a fresh venv. A scripted stdio client starts that venv's `benchhand mcp` outside the checkout, on a copy of `lamp-fdm`, with a home folder of its own for the machine library. The record it copies has its `spec.md` linked to a file outside it. The copy resolves every link to a regular file, and the flow refuses a copy with any path that resolves outside it, so nothing it writes reaches the record or what the record links to. Each step is asserted on its payload and finding codes, never its prose.
+
+Around every operation that writes, the flow also reads the copy's whole state: the bytes of every file, `<W>/head` and whether an intent exists, from the copy's own files and refs. Each state is compared with the one the operation should leave, derived from states read before it, never re-read after it:
+
+- A save leaves every file but its own (`.gitignore` and `.benchhand/version/`) as it was, with `<W>/head` at its commit, whose tree holds every source file then.
+- A restore leaves the source files the flow read when it saved the target.
+- A one-path write leaves every file but its own as it was.
+
+The steps:
 
 1. `tools/list` is the v8 `mcp` view of the installed registry, and it holds every M2 write and version tool. `project.open` with `init` binds the session.
 2. `machine.list` reports `machine.not_found` for `h2d`, which `benchhand.toml` names, with `machine.new` as its next action. `machine.new` with no fields is refused with `machine.field_missing` for each missing field and writes nothing. The call with each field's example creates it.
@@ -79,13 +93,13 @@ The smoke found one seam between M2's beads, fixed here in the smallest change:
 5. `version.save` saves 0.1.1, a patch, with `machine.changed`, `semver.interface_part_touched` and `semver.parameter_changed`. `version.list` lists both. `version.diff` from 0.1.0 to 0.1.1 gives the parameter's old and new value and the machine field's, each with its reasons.
 6. An unsaved `record.edit` to 9.75. `version.diff` from 0.1.1 to `@working` gives that change alone.
 7. `record.write_decision` writes `DR-001`, proposed. Its file holds the title, status and body the call gave, and `record.read` gives the file's path, sha256 and text.
-8. `version.restore` to 0.1.0. Right after it, the part holds 0.1.0's bytes and `DR-001` is gone. The unsaved edit and `DR-001`, which 0.1.0 lacks, are kept under `.benchhand/recovered/`. `<W>/head`, read from the copy's own refs, names 0.1.0's commit.
-9. M2.12: a second decision is written, and it is `DR-001` again, since the restore took the first one's file away. It is approved with `record.approve_decision`, using the `decision_sha256` that `record.read` gave. Its file is `accepted`, with an `[approval]` holding the call's fields and that digest. A third is written, and `spec.md` links to it, an edit of the user's own: `record.edit` edits only files with a contract. Then the third is retitled, which leaves one file of its id, at the new title's path, and moves the link in `spec.md` to it. Nothing is saved, so the working copy differs from 0.1.1 on the part, `spec.md` and both decisions.
-10. A restore to 0.1.1, in a server stopped with `SIGKILL` at `installed(parts/LMP-0004/part.toml)`. The decisions, before the part in path order, are gone, the part holds 0.1.1's bytes, and `spec.md`, after it, is unchanged. `<W>/head` names the restore's start, whose tree holds the files the restore found. The killed copy is copied again, git dir included.
-11. In the first copy, the next server's `project.open` warns `write.interrupted`. `flow.guide` names `write.replay` with `resume`. `version.save` is refused with `write.interrupted`. `write.replay` with `resume` finishes at 0.1.1: every file is 0.1.1's, both decisions are kept under `.benchhand/recovered/`, `<W>/head` names 0.1.1's commit, and the intent is gone. `version.diff` from 0.1.1 to `@working` is empty. `record.read` gives the part at 0.1.1, text included, and `flow.guide` names `env.doctor` again.
-12. In the second copy, `write.replay` with `abort` puts every file back as the restore found it, with `<W>/head` at the restore's start and no intent. A retry of the restore's op_id is `restore.aborted`.
+8. `version.restore` to 0.1.0. Right after it, every source file is the one saved as 0.1.0, so `DR-001` is gone, and `<W>/head` names 0.1.0's commit with no intent. The unsaved edit and `DR-001`, which 0.1.0 lacks, are kept under `.benchhand/recovered/`. A retry of its op_id gives the same reply and changes nothing.
+9. M2.12: a second decision is written, and it is `DR-001` again, since the restore took the first one's file away. It is approved with `record.approve_decision`, using the `decision_sha256` that `record.read` gave. Its file holds every field it had, with the status `accepted` and an `[approval]` holding the call's fields, a timestamp and that digest. The reply's digest is the file's, and `record.read` of it gives the approval's digest again, so the approval is current. A third is written, and `spec.md` links to it, an edit of the user's own: `record.edit` edits only files with a contract. Then the third is retitled, which leaves one file of its id, at the new title's path, holding every field but the title it had. `spec.md` differs in the link line alone, the reply's digest is the new file's, and `<W>/head` moves to the plan's goal, whose tree holds the files then. Nothing is saved: `version.diff` from 0.1.1 to `@working` gives the part's field back at 0.1.0's value and both decisions as added entities, with their titles and statuses.
+10. The draft is copied, git dir included, and a restore to 0.1.1 runs in each copy, in a server stopped with `SIGKILL`: in the first at `installed(parts/LMP-0004/part.toml)`, and in the second at `checked(decisions/DR-001-approve-the-m2-flow.md)`, once the first decision's slot is checked. Each kill leaves the paths before its point, in path order, at 0.1.1, that path installed or gone, and every other file as the draft held it. At the check, the first decision is gone and the second still there. `<W>/head` names the restore's start, whose tree holds exactly the draft's source files. Each killed copy is copied again.
+11. In each killed copy, the next server's `project.open` warns `write.interrupted`. `flow.guide` names `write.replay` with `resume`. `version.save` is refused with `write.interrupted` and changes nothing. `write.replay` with `resume` finishes at 0.1.1: every source file is 0.1.1's, both decisions are kept under `.benchhand/recovered/`, `<W>/head` names 0.1.1's commit, and the intent is gone. In the first, `version.diff` from 0.1.1 to `@working` is then empty, with 0.1.1's exact side and no reasons. `record.read` gives the part at 0.1.1, text included, and `flow.guide` names `env.doctor` again.
+12. In each second copy, `write.replay` with `abort` puts every file back as the draft held it, the first decision included, with `<W>/head` at the restore's start and no intent. A retry of the restore's op_id is `restore.aborted` and changes nothing.
 
-End of input ends each server with exit status 0, and nothing but replies reached stdout. The killed server's status is `-SIGKILL`.
+End of input ends each server with exit status 0, and nothing but replies reached stdout. Each killed server's status is `-SIGKILL`.
 
 ## The M2 gate
 
@@ -113,9 +127,30 @@ From the rc.6 wheels, the owner adds `benchhand mcp` to Claude Code and works on
 
 *The lead fills this in from the run on the rc.6 wheels.*
 
+## Hold cost (M2.8)
+
+M2.8's hold cost and §21's lock-cost condition: how long a save holds `HEAD.lock`. #1077 left it for this gate, and `bhn-v5uvu` built the instrument (#1168), which this branch carries.
+
+### What the instrument is
+
+- **`BENCHHAND_HOLD_LOG`**, read in `project/git_locks.py` when a lock is taken. Unset, a save reads that one variable and writes nothing. Set to a file, each lock the process releases appends one JSON line, `{"lock": "HEAD.lock", "link_ns": ..., "unlink_ns": ...}`, two `time.monotonic_ns()` readings. The first is read just before the `link()` and the second just after the unlink. The line is written after the unlink, so the log adds nothing to the hold and never understates it.
+- **`tests/test_hold_cost.py`** (`pytest -s -m hold_cost`, also marked `wheel`) installs every workspace wheel in a clean venv and runs the installed `benchhand mcp` on a copy of `lamp-fdm` with the variable set. It saves once, then 20 times, each after one change of LMP-0004's `knuckle_r` (9.0 to 9.1, and so on). It asserts one positive `HEAD.lock` hold for each save and prints a `HOLD COST` line with the median and maximum of the 20. It asserts no duration.
+- **macOS** runs the same test as a step of `.github/workflows/macos.yml`; the `HOLD COST` line is in that step's log.
+
+### Numbers
+
+The hold of `HEAD.lock`, from the `link()` to the unlink, over 20 saves, each after one parameter change:
+
+| Host | Median | Maximum | Run |
+|---|---|---|---|
+| Linux x86-64 (w1, a shared development host; the file system wasn't recorded) | 244.2 ms | 264.6 ms | the first run of `tests/test_hold_cost.py`, from wheels built at #1168's head |
+| Linux x86-64 (the same host) | 253.5 ms | 300.7 ms | a second run, for the spread between runs |
+| macOS arm64 | pending the lead's dispatch | pending the lead's dispatch | the `HOLD COST` line of `macos.yml`'s step |
+
+The Linux host ran other lanes at the same time. The syncs a save makes while it holds the lock, of the git dir and of the files it writes, take most of the hold, so the number depends on the disk. It is no figure for another machine.
+
 ## What was left out and why
 
-- **The `HEAD.lock` hold cost** (M2.8, §21's lock-cost condition): 20 saves of `lamp-fdm` from installed wheels on macOS and Linux, each hold logged from `link()` to unlink. #1077 left it for this gate. The tree has no hold log and no tool that measures one, which is more than a small change, so M2.R files it as `bhn-v5uvu`. Until it runs, no doc or reply states a hold duration.
 - **Asking at save**: `[git] branch = "ask"`, or unset, still saves tag only, with a warning that says to set `always` (#1119).
 - **`project.open`'s `new_id` and `relocate` over MCP**: they need a contract change, left for the MCP bead (#1124).
 - **Drafts as a diff side, the geometry and text levels, `cursor` and paging** stay in M4 and M6, as in design-v8.7 §8 (#1140, #1146).
@@ -139,12 +174,32 @@ From this gate's run:
 - **A restore leaves the machine library alone.** The library is the user's, outside the project (§7), so after a restore to 0.1.0 the live `h2d` keeps `hotend_max_c = 300`, and a diff of 0.1.0 against `@working` shows that machine change.
 - **`machine.new`'s refusal repeats the call** with `fields: {}` as its next action, not the missing fields' examples. The payload lists them.
 - **The stage guide's text** still names tools a v8 session lacks (`bhn-sixqf`, from the M1 gate).
+- **The hold cost on macOS** is pending the lead's dispatch of `macos.yml`. Until its row is filled, no doc or reply states a macOS hold duration.
 - **`rc6` saves tag only.** The copy's `benchhand.toml` sets no `[git] branch`, so `rc6` is no evidence for M2.9's branch and index path; its own tests cover that path.
-- **Not verified here:** the macOS run on the fix-round head (the lead dispatches `macos.yml`), the rc.6 wheels from the release workflow, and the M2 gate on `gate-test` as the lead runs it. No rc.6 tag exists yet.
+- **Not verified here:** the macOS run on fix round 2's head (the lead dispatches `macos.yml`), the rc.6 wheels from the release workflow, and the M2 gate on `gate-test` as the lead runs it. No rc.6 tag exists yet.
 
 ## How it was verified
 
 Results of 2026-12-24 on the M2.R branch, on Linux, with the wheels built from the checkout.
+
+Fix round 2, at this branch's head:
+
+- `pytest -m rc6`: 2 passed, exit 0, the flow and the copy that links outside it.
+- `pytest -m m2_gate` with `BENCHHAND_GATE_TEST` naming a copy of the lead's `gate-test` folder, made with links resolved: 1 passed, exit 0. The test checks every file's digest in the source after the flow, and a sha256 listing of the lead's folder and of the copy was the same before and after.
+- Each new check fails when what it checks is broken. Each break below was made in a scratch worktree and run with this head's `rc6` and with fix round 1's (`93f3c0af6`):
+  - a resume that skips the decision paths: `rc6` fails at the resume from the check kill, which leaves the second decision; fix round 1's passes, since its only kill came after both decisions were gone;
+  - a first restore that truncates `spec.md`: `rc6` fails right after the restore to 0.1.0; fix round 1's passes, since the later resume puts `spec.md` back;
+  - an approval that writes a new title but replies from the document it approved: `rc6` fails at the approved file's fields; fix round 1's passes. A plain title change is caught by both, since the reply then reads `proposed`;
+  - a retitle that leaves only the rewritten link in `spec.md`: `rc6` fails at the retitle's state; fix round 1's passes;
+  - a `version.diff` that leaves out decision entities: `rc6` fails at the diff from 0.1.1 to the draft; fix round 1's passes, since it never diffed while a decision existed;
+  - fix round 1's flow on the record whose `spec.md` links outside it appends the gate's link line to the linked file, outside the copy, and then fails. This head's leaves that file's bytes unchanged.
+- The guide's new regressions fail on fix round 1's head, `93f3c0af6`, and pass here:
+  - a malformed slot record refuses both directions;
+  - after a stored resume and `git switch`, no text says to abort;
+  - a session whose folder now holds another project gets no replay action, in both binding cases.
+- `packages/benchhand-core/tests/api`, `guide`, `flow`, `project` and `test_codes.py`, `packages/benchhand/tests`, the release tests with `tests/test_behaviour_inventory.py`, and `test_findings_catalogue.py`: exit 0.
+- `pytest -m fuzz -p no:xdist` over f01, f05, f06 (both files), f07 and f08: exit 0.
+- `uv run --locked pyright`: 0 errors. `task hooks`: exit 0.
 
 Fix round 1:
 
@@ -153,7 +208,7 @@ Fix round 1:
 - The new checks fail when what they check is broken. Each break below was made in a scratch worktree:
   - a `write.replay` that skips moving `<W>/head` but still replies with the target: `rc6` fails at the resume's `<W>/head`, and the first head's `rc6` passes;
   - a `record.read` that returns empty text for a decision, with the right digest: `rc6` fails at the decision's read, and the first head's `rc6` passes.
-- The guide's new tests in `test_version_store_tools.py` and `test_decision_kills.py` fail with the first head's `flow_guide.py` and pass here.
+- Five of the guide's new tests, in `test_version_store_tools.py` and `test_decision_kills.py`, fail with the first head's `flow_guide.py` and pass here: the restore and the retitle whose abort was killed after its result, `git switch` before and after the result, and the third file holding a retitled decision's id. The sixth, the killed decision create, passes on both heads: the first head also named no replay for a one-path plan.
 - `packages/benchhand-core/tests/api`, `guide`, `flow`, `project` and `test_codes.py`, `packages/benchhand/tests`, the release tests with `tests/test_behaviour_inventory.py`, and `test_findings_catalogue.py`: exit 0.
 - `pytest -m fuzz -p no:xdist` over f01, f05, f06 (both files), f07 and f08: exit 0.
 - `uv run --locked pyright`: 0 errors. `task hooks`: exit 0.

@@ -48,7 +48,7 @@ from benchhand_core.project.refs import RefSyncError
 from benchhand_core.tools.project_open import SESSION_BOUND
 from benchhand_core.tools.project_open import TOOL as PROJECT_OPEN
 
-__all__ = ["write_replay_body"]
+__all__ = ["stale_binding", "write_replay_body"]
 
 
 def _refused(finding: Finding, settled: list[Finding]) -> Envelope:
@@ -108,10 +108,12 @@ def _folder(call: CallState, given: str | None) -> Path | Envelope:
     return _no_project() if root is None else root
 
 
-def _rebound(opened: Opened, bound: BoundProject) -> Finding | None:
-    """``project.stale_open`` when the session's folder holds another project or worktree than the one the session
-    bound, such as another project's folder moved to its path: the session keeps its project, so nothing moves."""
-    if (opened.project_id, opened.worktree_id) == (bound.project_id, bound.worktree_id):
+def stale_binding(opened: Opened, bound: BoundProject | None) -> Finding | None:
+    """Read-only: ``project.stale_open`` when the session's folder holds another project or worktree than the one
+    the session bound, ``bound``, such as another project's folder moved to its path: the session keeps its
+    project, so nothing moves. None when it holds the bound one, or no open recorded one. ``write.replay`` refuses
+    by it before anything moves, and ``flow.guide`` names no replay by it."""
+    if bound is None or (opened.project_id, opened.worktree_id) == (bound.project_id, bound.worktree_id):
         return None
     message = (
         f"this session opened project {bound.project_id} in worktree {bound.worktree_id} at {opened.folder}, and "
@@ -132,7 +134,7 @@ def _run(folder: Path, direction: str, bound: BoundProject | None) -> Envelope:
     opened = inspect_project(folder)
     if isinstance(opened, Refused):
         return _refused(opened.finding, [])
-    if bound is not None and (rebound := _rebound(opened, bound)) is not None:
+    if (rebound := stale_binding(opened, bound)) is not None:
         return _refused(rebound, [])
     site = handle_site(opened)
     if isinstance(site, Finding):

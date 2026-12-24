@@ -23,7 +23,9 @@ writing nothing (:func:`~benchhand_core.project.open.inspect_project`):
   the user chose, so it needs no user; one taken because resume is refused, as after ``git switch`` or while
   another file holds a retitled decision's id, goes back on the write, so it needs the user. With neither
   direction possible, the guide names no action and gives both refusals. A named save and a one-path decision write
-  are settled by the next open, so neither is a replay.
+  are settled by the next open, so neither is a replay. A session whose folder now holds another project or
+  worktree than it bound gets no replay action and ``project.stale_open``, by the check ``write.replay`` makes
+  (:func:`~benchhand_core.tools.write_replay.stale_binding`).
 
 STUB(M3.8): the advisory flow engine evaluates the transitions out of the stage and gives their ``next`` actions,
 the open gates and the checks; until it lands the state holds the stage and that one action. A stage name the
@@ -46,6 +48,7 @@ from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolB
 from benchhand_core.project.open import Refused, handle_site, inspect_project
 from benchhand_core.project.plan import ABORT, RESULT_RECORDED, RESUME, Directions, replay_directions
 from benchhand_core.tools.project_open import needs_user
+from benchhand_core.tools.write_replay import stale_binding
 
 __all__ = ["FIRST_ACTION", "OPEN", "REPLAY", "OpenProjectSource", "flow_guide_body"]
 
@@ -59,6 +62,10 @@ _FIRST_REASON = "check that the environment is ready before any build, the stage
 _REPLAY_REASON = (
     "a write plan of this project was interrupted, and no benchhand write runs until it is finished; resume reaches "
     "its target, and abort, only when the user asked to go back or a resume is refused, goes back"
+)
+_RESUME_ONLY_REASON = (
+    "a write plan of this project was interrupted after it stored its resume, and no benchhand write runs until it "
+    "is finished; only resume finishes it"
 )
 _RECORDED_REASON = (
     "a write plan of this project was interrupted after it stored its abort, and no benchhand write runs until it is "
@@ -109,18 +116,23 @@ class OpenProjectSource:
                 tool=FIRST_ACTION, arguments={}, reason=_FIRST_REASON, needs_user=False
             )
             return FlowState(stage=_stage(opened.stage), next_actions=[first])
+        if (stale := stale_binding(opened, binding.project)) is not None:
+            # write.replay refuses by the same check before anything moves: the plan isn't this session's to finish.
+            return FlowState(stage=_stage(opened.stage), next_actions=[], findings=[stale])
         actions, findings = _replay_guidance(directions)
         return FlowState(stage=_stage(opened.stage), next_actions=actions, findings=findings)
 
 
 def _replay_guidance(directions: Directions) -> tuple[list[EnvelopeNextAction], list[Finding]]:
     """The ``write.replay`` call of an interrupted plan, in the first direction that may run, and the resume's
-    refusal, with the abort's too when neither may run."""
+    refusal, with the abort's too when neither may run. A reason names a direction only when it may run, and the
+    core's refusals name abort only when no stored resume rules it out."""
     possible = directions.possible
     refused = directions.refused
     findings = list(refused.values()) if RESUME in refused else []
     if RESUME in possible:
-        return [_replay(RESUME, _REPLAY_REASON, needs_user=False)], findings
+        reason = _REPLAY_REASON if ABORT in possible else _RESUME_ONLY_REASON
+        return [_replay(RESUME, reason, needs_user=False)], findings
     if ABORT in possible:
         recorded = refused[RESUME].code == RESULT_RECORDED
         reason = _RECORDED_REASON if recorded else _ABORT_REASON
