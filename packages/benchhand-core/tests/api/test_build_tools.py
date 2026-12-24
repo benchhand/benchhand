@@ -792,6 +792,8 @@ def test_a_build_whose_viewer_or_report_is_refused_is_never_credited_by_jobs_res
         arguments = {"version": server.version, "idempotency_key": f"build:documents:{code}"}
         job_id, kept = _failed_build(server, arguments)
         replayed = server.call("model.build", arguments)
+        if "job" in replayed:  # its build ends first: the close gives a job still running only its grace
+            server.finished(replayed["job"]["job_id"])
     finally:
         server.close()
 
