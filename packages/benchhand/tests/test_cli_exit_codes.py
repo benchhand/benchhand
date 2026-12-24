@@ -182,6 +182,10 @@ SWEEP = [
     (["recovered", "list"], ["--no-such-option"], USAGE, "No such option"),
     (["recovered", "clear"], [], REFUSED, "error recovered.target_missing"),
     (["recovered", "clear"], ["--all"], REFUSED, "error project.old_layout"),
+    (["replay"], [], USAGE, "give exactly one of --resume and --abort"),
+    (["replay"], ["--resume", "--abort"], USAGE, "give exactly one of --resume and --abort"),
+    (["replay"], ["--no-such-option"], USAGE, "No such option"),
+    (["replay"], ["--resume"], REFUSED, "error project.old_layout"),
 ]
 
 

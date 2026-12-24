@@ -170,6 +170,7 @@ def test_every_registered_command_takes_limit(project: Path) -> None:
         "version",
         "doctor",
         "mcp",
+        "replay",
         "config list",
         "config get",
         "config set",

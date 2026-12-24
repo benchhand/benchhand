@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/write.replay.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/store/replay.schema.json#/$defs/WriteReplayInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of write.replay, which benchhand replay runs: folder is the project folder, the working directory or --project DIR, resolved; direction is resume or abort, which benchhand replay takes as --resume or --abort",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "folder",
+    "direction"
+  ],
+  "properties": {
+    "folder": {
+      "$ref": "#/$defs/store.recovered.ProjectFolder"
+    },
+    "direction": {
+      "enum": [
+        "resume",
+        "abort"
+      ]
+    }
+  },
+  "examples": [
+    {
+      "folder": "/home/ada/hw/lamp",
+      "direction": "resume"
+    },
+    {
+      "folder": "/home/ada/hw/lamp",
+      "direction": "abort"
+    }
+  ],
+  "$defs": {
+    "store.recovered.ProjectFolder": {
+      "description": "An absolute path: a / or a drive letter with its separator first, and no control character (U+0000 to U+001F, U+007F)",
+      "type": "string",
+      "pattern": "^(/|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f]*$"
+    }
+  }
+}

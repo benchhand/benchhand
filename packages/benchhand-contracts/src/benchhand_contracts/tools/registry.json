@@ -1384,7 +1384,7 @@
       "descriptor": {
         "name": "version.restore",
         "title": "Restore a saved version",
-        "description": "Puts the open project's files back as a saved version holds them. First it takes a draft of every file it will change, so nothing in the folder is lost, then it writes each file through a write plan: a file an editor changed meanwhile gives write.conflict and keeps its bytes, and the plan's intent stays, which blocks every benchhand write in this worktree; no tool or command of this release finishes it yet. Git's HEAD, the branch and the index are never touched. op_id is a ULID you make now for each new call: a retry with the same op_id returns the first reply and changes nothing, and one made more than 30 days ago with no stored reply is op.expired. The payload's direction is resume when the files reached the version, and abort when a replay went back to the draft, which is an error with restore.aborted. A version this project hasn't saved is restore.version_unknown, and an interrupted write plan, this op_id's included, is write.interrupted, each with nothing changed. Takes the project lock.",
+        "description": "Puts the open project's files back as a saved version holds them. First it takes a draft of every file it will change, so nothing in the folder is lost, then it writes each file through a write plan: a file an editor changed meanwhile gives write.conflict and keeps its bytes, and the plan's intent stays, which blocks every benchhand write in this worktree until the user finishes it with benchhand replay --resume or benchhand replay --abort. Git's HEAD, the branch and the index are never touched. op_id is a ULID you make now for each new call: a retry with the same op_id returns the first reply and changes nothing, and one made more than 30 days ago with no stored reply is op.expired. The payload's direction is resume when the files reached the version, and abort when a replay went back to the draft, which is an error with restore.aborted. A version this project hasn't saved is restore.version_unknown, and an interrupted write plan, this op_id's included, is write.interrupted, each with nothing changed. Takes the project lock.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1400,11 +1400,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/version/restore.schema.json",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/version/restore.schema.json#/$defs/VersionRestorePayload",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "input_schema": "version.restore.input.schema.json",
       "output_schema": "version.restore.output.schema.json"
@@ -1492,6 +1492,34 @@
       },
       "input_schema": "version.verify.input.schema.json",
       "output_schema": "version.verify.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "write.replay",
+        "title": "Finish an interrupted write plan",
+        "description": "Finishes the write plan that a kill or a conflict left interrupted in this worktree, in the direction the caller chooses, under the project lock: resume installs each file the plan has left and moves the head to the plan's target; abort puts every file back as the plan found it and leaves the head at the plan's start. Every file it displaces goes to a slot under .benchhand/recovered/, which recovered.list names. A file an editor changed since is write.conflict and keeps its bytes: the plan's intent stays, and a later call goes on from there. With no interrupted plan it is write.not_interrupted. Once the plan stored its reply, abort is write.result_recorded and changes nothing, and resume finishes. Resume after git switched to another branch is write.checkout_changed and moves nothing, and abort still runs. The payload names the direction and the commit the head names; the envelope is ok once the plan finished, and an error with the findings while it stays interrupted.",
+        "access": "admin",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/store/replay.schema.json#/$defs/WriteReplayInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/store/replay.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "write.replay.input.schema.json",
+      "output_schema": "write.replay.output.schema.json"
     }
   ]
 }

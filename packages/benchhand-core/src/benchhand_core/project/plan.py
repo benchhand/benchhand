@@ -478,7 +478,7 @@ def interrupted(site: PlanSite) -> Finding | None:
 def _interrupted(intent: IntentRecord) -> Finding:
     message = (
         f"a {intent.kind.value} (op_id {intent.op_id}) was interrupted, and nothing else writes until it is "
-        "finished: replay it with --resume to reach its target, or with --abort to go back"
+        "finished: run `benchhand replay --resume` to reach its target, or `benchhand replay --abort` to go back"
     )
     return _finding(INTERRUPTED, message, severity=Severity.warning)
 

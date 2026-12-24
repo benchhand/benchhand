@@ -28,10 +28,11 @@ from benchhand_core.project.recovered import CLEAR_TARGET, Recovered, clear_slot
 from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.store import Store, find_store
 
-__all__ = ["recovered_clear_body", "recovered_list_body"]
+__all__ = ["folder_site", "recovered_clear_body", "recovered_list_body"]
 
 
-def _site(folder: str) -> PlanSite | Finding:
+def folder_site(folder: str) -> PlanSite | Finding:
+    """The plan site of the project that an earlier open recorded in ``folder``, or the finding that refuses it."""
     opened = inspect_project(Path(folder))
     if isinstance(opened, Refused):
         return opened.finding
@@ -58,7 +59,7 @@ def recovered_list_body(inputs: RunInputs) -> ToolBody:
     def body(call: CallState) -> Envelope:
         if not isinstance(call.input, RecoveredListInput):
             raise TypeError("recovered.list runs only on its validated arguments")
-        site = _site(call.input.folder)
+        site = folder_site(call.input.folder)
         return _envelope(site if isinstance(site, Finding) else list_slots(site))
 
     return body
@@ -86,7 +87,7 @@ def recovered_clear_body(inputs: RunInputs) -> ToolBody:
                     status=EnvelopeStatus.refused, findings=[finding], reason=message, next_actions=[action]
                 )
             )
-        site = _site(arguments.folder)
+        site = folder_site(arguments.folder)
         return _envelope(site if isinstance(site, Finding) else clear_slots(site, arguments.plan_id))
 
     return body

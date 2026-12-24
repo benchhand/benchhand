@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.restore.input.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.2.1",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/version/restore.schema.json",
-    "version": "0.2.0"
+    "version": "0.2.1"
   },
   "title": "benchhand version.restore arguments, provisional",
   "description": "Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, whose idempotency key field is op_id, and the payload is VersionRestorePayload. The example's op_id only shows the form: its time is long past, so a call takes a ULID made now",

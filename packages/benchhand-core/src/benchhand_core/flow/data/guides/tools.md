@@ -58,7 +58,7 @@ Use it to show the user what changed between two saved versions, such as before 
 
 ## version.restore
 
-Use it only when the user asks to go back to a saved version: it replaces the project's files with that version's. Benchhand drafts the files first, so nothing is lost. Pass a new `op_id`, made now; a retry with the same one returns the first reply, and `restore.aborted` means that restore was gone back on. When it gives `write.conflict` or `write.interrupted`, the restore stopped partway and its write plan blocks every benchhand write in this worktree. No tool or command of this release finishes it yet: tell the user which files it names, and that `benchhand recovered list` shows the files it moved aside.
+Use it only when the user asks to go back to a saved version: it replaces the project's files with that version's. Benchhand drafts the files first, so nothing is lost. Pass a new `op_id`, made now; a retry with the same one returns the first reply, and `restore.aborted` means that restore was gone back on. When it gives `write.conflict` or `write.interrupted`, the restore stopped partway and its write plan blocks every benchhand write in this worktree. No tool finishes it, because going on or going back is the user's choice: tell the user which files it names, that `benchhand replay --resume` finishes the restore and `benchhand replay --abort` goes back on it, and that `benchhand recovered list` shows the files it moved aside.
 
 ## record.validate
 

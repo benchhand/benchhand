@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/replay.schema.json",
+  "title": "benchhand write replay, provisional",
+  "description": "Provisional: what a replay of an interrupted write plan did, the payload of write.replay. direction is the one the caller chose. finished is true once the plan's intent is gone. to is the commit <W>/head names then, the plan's target after resume and its start after abort, and null while the plan stays interrupted, as after a write.conflict. The envelope's findings hold the conflicts and the slots it names",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "direction",
+    "finished",
+    "to"
+  ],
+  "properties": {
+    "direction": {
+      "enum": [
+        "resume",
+        "abort"
+      ]
+    },
+    "finished": {
+      "type": "boolean"
+    },
+    "to": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{40}$"
+    }
+  },
+  "examples": [
+    {
+      "direction": "resume",
+      "finished": true,
+      "to": "2222222222222222222222222222222222222222"
+    },
+    {
+      "direction": "abort",
+      "finished": false,
+      "to": null
+    }
+  ],
+  "$defs": {
+    "WriteReplayInput": {
+      "description": "The arguments of write.replay, which benchhand replay runs: folder is the project folder, the working directory or --project DIR, resolved; direction is resume or abort, which benchhand replay takes as --resume or --abort",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "folder",
+        "direction"
+      ],
+      "properties": {
+        "folder": {
+          "$ref": "recovered.schema.json#/$defs/ProjectFolder"
+        },
+        "direction": {
+          "enum": [
+            "resume",
+            "abort"
+          ]
+        }
+      },
+      "examples": [
+        {
+          "folder": "/home/ada/hw/lamp",
+          "direction": "resume"
+        },
+        {
+          "folder": "/home/ada/hw/lamp",
+          "direction": "abort"
+        }
+      ]
+    }
+  }
+}

@@ -12,6 +12,7 @@ from benchhand.cli.doctor import doctor
 from benchhand.cli.edge import LimitOption
 from benchhand.cli.mcp import mcp
 from benchhand.cli.recovered import recovered
+from benchhand.cli.replay import replay
 
 app = typer.Typer(no_args_is_help=True, help="benchhand: agent-guided mechanical CAD.")
 app.add_typer(config, name="config")
@@ -34,6 +35,8 @@ CORE_COMMANDS = frozenset(
         "version",
         # design-v8.7 §5: the cleanup of the files write plans moved aside
         "recovered",
+        # design-v8.7 §5: the finish of an interrupted write plan, by --resume or --abort
+        "replay",
         # Reserved, though no command is registered under it: `record migrate` was removed (owner, 2026-12-21)
         "record",
         # FR-049: the first word of each read-only subcommand
@@ -67,3 +70,4 @@ def version(limit: LimitOption = None) -> None:
 
 app.command("doctor")(doctor)
 app.command("mcp")(mcp)
+app.command("replay")(replay)
