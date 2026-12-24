@@ -114,6 +114,7 @@ later beads (M4.3, M3.6)."""
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -125,18 +126,22 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.assembly_schema import ProjectJoint
 from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
+from benchhand_contracts.models.project.materials_schema import MaterialMechanical
+from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
     KernelJointSweepInput,
     KernelName,
     KernelPartRequest,
 )
+from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import ValidationError
 
 from benchhand_core.checks import sweep as sweeping
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
+from benchhand_core.checks.fea import STIFFNESS, STRENGTH, unknown_results
 from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import (
     DOCUMENT_ROLES,
@@ -174,7 +179,19 @@ from benchhand_core.kernel.build_stage import (
     provider_of,
     stage_outcome,
 )
-from benchhand_core.kernel.keys import EnvironmentKeys
+from benchhand_core.kernel.fea_stage import (
+    FEA_OUT,
+    SOLVER,
+    SOLVER_DISTRIBUTION,
+    FeaPart,
+    JobFiles,
+    Solver,
+    analyse,
+    diagonal_of,
+    solver_key,
+    tools_changed_results,
+)
+from benchhand_core.kernel.keys import EnvironmentKeys, runtime_of
 from benchhand_core.kernel.part_cache import Hit, lookup
 from benchhand_core.kernel.part_key import part_key
 from benchhand_core.kernel.part_plan import PartStages, PlanRecord, StagedFile, part_stages
@@ -182,6 +199,7 @@ from benchhand_core.kernel.reuse import (
     RECORD_ROLE,
     PartReuse,
     Reused,
+    analysis_unpinned,
     evicted,
     header_refusal,
     part_reuse,
@@ -214,6 +232,7 @@ from benchhand_core.project.read import Refused as ReadRefused
 from benchhand_core.project.read import read_bytes
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.record.finding import error, warning
 from benchhand_core.report.build import ReportSource
 
@@ -252,6 +271,9 @@ _PART_NUMBER = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
 _MESSAGE_MAX = 4000
 DONE = frozenset({"built", "reused"})
 """The states of a part this build has the outputs of: built by its kernel, or reused from a part-cache entry."""
+_STORED_STATUSES = frozenset({"converged", "not_converged"})
+"""The report statuses a part's solves are stored with: what the mesh and the solver give for these inputs. A failed
+run, such as a timeout, may not recur, so a part with one is built and solved again."""
 
 
 @dataclass
@@ -291,6 +313,21 @@ class _Rows:
     reused: dict[str, tuple[str, str]] = field(default_factory=dict)
     """Each file a reused part's entry gave that no other row measures, by its role in the job directory: its part
     and the sha256 of the bytes the lookup verified. They are measured with the plan and listed in the receipt."""
+    analysis: dict[str, tuple[VerifiedArtifact | None, VerifiedArtifact | None, float | None]] = field(
+        default_factory=dict
+    )
+    """What a static analysis reads of each part built or reused: its STEP and its ``features.json`` as the build
+    verified them, and the diagonal of its build record's bounds, each None when the part has none."""
+    fea: dict[str, list[CheckResult]] | None = None
+    """The FEA checks' results of each part, once the build ran its analysis; None when it dispatched none."""
+    pending: dict[str, tuple[PartKeyDocument, Mapping[str, VerifiedArtifact]]] = field(default_factory=dict)
+    """Each part with load cases that its kernel built with a key, stored once its solves have run."""
+    cached: dict[str, list[AnalysisReport]] = field(default_factory=dict)
+    """The solves of each part reused with load cases, from its entry."""
+    solver_runtime: str | None = None
+    """The solver provider's runtime key, which the solver's key of the build is made with."""
+    solver_tools: str | None = None
+    """The tools' key the solver's probe gave before any part ran, which the probe after the solves must match."""
     scene: Built | None = None
     """The assembly's trees the ``assemble`` stage was sent, over the record the build read, or None when none was
     sent: the report's BOM and the scene the joint sweep poses."""
@@ -385,13 +422,18 @@ class BuildCall:
 
 
 def build_version(
-    opened: Opened, kernel: BuildKernel, call: BuildCall, keys: EnvironmentKeys | None = None
+    opened: Opened,
+    kernel: BuildKernel,
+    call: BuildCall,
+    keys: EnvironmentKeys | None = None,
+    solver: Solver | None = None,
 ) -> BuildDone | Finding:
     """Build ``call.version`` of the open project through a job directory: its parts on ``kernel``, each reused
     from the project's part cache when its key's entry verifies, then its assembly, its checks and its receipt.
     ``keys`` is spec 010's preflight accessor, which gives each kernel provider's runtime; with none, nothing is
-    reused. Gives the finding that stopped it before any part was asked, such as ``build.version_unknown``, or the
-    finished build."""
+    reused. ``solver`` is the static-analysis provider (:mod:`~benchhand_core.kernel.fea_stage`); with none, no load
+    case is solved and the FEA checks read ``check.not_built``. Gives the finding that stopped it before any part
+    was asked, such as ``build.version_unknown``, or the finished build."""
     job = open_job(opened, call.version, job_id=call.job_id)
     if isinstance(job, Finding):
         return job
@@ -412,7 +454,11 @@ def build_version(
     made = frozenset(pn for pn, _ in made_parts(record.parts))
     sources = _assembly_bytes(job, bound)
     built = _Rows(job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings))
-    built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys())
+    keyed = None if solver is None else _solver_key(solver, keys, job, record)
+    keyed_solver = None
+    if keyed is not None:
+        built.solver_runtime, built.solver_tools, keyed_solver = keyed
+    built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys(), keyed_solver)
     built.findings.extend(unkeyed)
     _refused(planned, built)
     refused = _request_refused(planned, call, built)
@@ -424,10 +470,12 @@ def build_version(
             built.stop((each.pn for each in stage.parts if each.pn not in built.rows), "not_run")
             continue
         _run_stage(kernel, name, stage, built)
-    _evict_stored(built)
     _assemble(kernel, built, call)
     expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
-    return _finish(call, built, (expected, plan, swept), order)
+    if solver is not None:
+        _analyse(solver, built, record, call)
+    _evict_stored(built)  # after every store: a part with load cases is stored once its solves have run
+    return _finish(call, built, (expected, plan, swept), (record, order))
 
 
 def _cross(point: str) -> None:
@@ -443,6 +491,116 @@ def _evict_stored(built: _Rows) -> None:
     failed = evicted(built.reuse.cache, pns)
     if failed is not None:
         built.findings.append(failed)
+
+
+def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> None:
+    """Solve the load cases of each made part the build has the outputs of (:func:`fea_stage.analyse`), from the
+    record the build pinned and the bytes of the STEP and the features it verified. A probe after the solves that
+    finds other tools than the one before them withdraws the credit of every case solved here, and nothing is
+    stored: the levels may have come from two installations."""
+    job = built.job
+    parts = _fea_parts(built, record)
+    if not parts:
+        built.fea = {}
+        return
+    loaded = built.pinned.materials  # the record the build pinned, never a second read of the staged source
+    materials = loaded.model.root if loaded.model is not None else {}
+
+    def mechanical(part: PartFile) -> MaterialMechanical | None:
+        entry = materials.get(part.material or "")
+        return None if entry is None else entry.mechanical
+
+    files = JobFiles(lambda relative: make_new_job_folder(job, relative), _publisher(job))
+    done = analyse(solver, parts, mechanical, files=files, cancelled=call.cancelled, cached=built.cached)
+    built.fea = done.results
+    live = sorted(pn for pn in done.results if pn not in built.cached)
+    if not live:
+        return
+    folder = make_new_job_folder(job, f"{FEA_OUT}/probe-after")
+    again = None if isinstance(folder, Finding) else solver.environment_key(folder)
+    if built.solver_tools is not None and again is not None and again != built.solver_tools:
+        for pn in live:
+            built.fea[pn] = tools_changed_results(pn, record.parts[pn])
+        return
+    _store_solved(built, record, done.reports, again)
+
+
+def _fea_parts(built: _Rows, record: Record) -> list[FeaPart]:
+    """Each made part with load cases the build has the outputs of, with the bytes of the STEP it verified, None
+    when the STEP it holds isn't the one it published, and of its features."""
+    parts = []
+    for pn, part in made_parts(record.parts):
+        if not part.load_case or built.rows.get(pn, {}).get("state") not in DONE or pn not in built.steps:
+            continue
+        step, features, diagonal = built.analysis.get(pn, (None, None, None))
+        verified = None if step is None or step.sha256 != built.steps[pn][1] else step.data
+        parts.append(FeaPart(pn, part, verified, None if features is None else features.data, diagonal))
+    return parts
+
+
+def _solver_key(
+    solver: Solver, keys: EnvironmentKeys | None, job: Job, record: Record
+) -> None | tuple[str | None, str | None, str | None]:
+    """The solver provider's runtime key, its tools' key, which its probe gives in ``fea/probe/``, and the solver's
+    key for the parts with load cases, made of both; None when the version has no such part, and each None when it
+    can't be known."""
+    if not any(part.load_case for _, part in made_parts(record.parts)):
+        return None
+    answer = None
+    if keys is not None:
+        try:
+            answer = keys.preflight(SOLVER)
+        except ProviderFailure:
+            answer = None
+    runtime = runtime_of(SOLVER, SOLVER_DISTRIBUTION, answer)
+    folder = make_new_job_folder(job, f"{FEA_OUT}/probe")
+    tools = None if isinstance(folder, Finding) else solver.environment_key(folder)
+    return runtime.key, tools, solver_key(runtime.key, tools)
+
+
+def _store_solved(
+    built: _Rows, record: Record, reports: Mapping[tuple[str, str], AnalysisReport], again: str | None
+) -> None:
+    """Store each part with load cases its kernel built with a key, with its solves, once every case of it reached
+    a converged or an unconverged report, and only while the solver's key, with the tools' key ``again`` of the
+    probe after the solves, is still the one its key holds: a part whose case failed, or a solver changed while it
+    ran, is stored under no key."""
+    if built.reuse is None or not built.pending:
+        return
+    made_by = (str(built.job.version_commit), built.job.job_id)
+    for pn, (document, files) in sorted(built.pending.items()):
+        cases = [case.id for case in record.parts[pn].load_case or []]
+        found = [reports.get((pn, case)) for case in cases]
+        whole = all(each is not None and each.status.value in _STORED_STATUSES for each in found)
+        if not whole or solver_key(built.solver_runtime, again) != document.solver:
+            continue
+        failed = stored(built.reuse.cache, document, files, made_by, [each for each in found if each])
+        if failed is not None:
+            built.findings.append(failed)
+
+
+def _publisher(job: Job) -> Callable[[str, bytes], Path | Finding]:
+    def publish(relative: str, data: bytes) -> Path | Finding:
+        try:
+            return publish_in_job(job, relative, data)
+        except FileExistsError:
+            return error("build.path_refused", relative, f"{relative} already holds a file", subject=PROJECT)
+
+    return publish
+
+
+def _analysis_inputs(pn: str, files: Mapping[str, VerifiedArtifact], built: _Rows) -> None:
+    """Keep what an analysis of ``pn`` reads, as the build verified it: its STEP and its features document, and
+    the diagonal of the bounds its build record gives."""
+    record = files.get(RECORD_ROLE)
+    diagonal = None
+    if record is not None:
+        try:
+            metrics = json.loads(record.data).get("metrics") or {}
+            diagonal = diagonal_of(metrics.get("bounds_mm"))
+        except (ValueError, AttributeError, TypeError):
+            diagonal = None
+    built.analysis[pn] = (files.get(STEP_ROLE), files.get("features"), diagonal)
 
 
 def _store_of(opened: Opened) -> Store | None:
@@ -518,6 +676,8 @@ def _reused(
         return documents
     for request in stage.parts:
         document = built.reuse.document(built.job.source, request)
+        if isinstance(document, PartKeyDocument):
+            document = _pinned_key(document, built)
         if isinstance(document, Finding):
             built.findings.append(document)
         if not isinstance(document, PartKeyDocument):
@@ -529,6 +689,19 @@ def _reused(
         elif not _reuse_one((name, out_dir), request, document, built):
             documents[request.pn] = (request, document)
     return documents
+
+
+def _pinned_key(document: PartKeyDocument, built: _Rows) -> PartKeyDocument | Finding:
+    """``document``, when the load cases and the material it keys are the pinned record's, which the part's solves
+    are made from; the ``kernel.reuse_unkeyed`` of :func:`~benchhand_core.kernel.reuse.analysis_unpinned`
+    otherwise."""
+    pinned = built.pinned
+    part = pinned.parts.get(document.pn)
+    model = None if part is None else part.model
+    materials = pinned.materials.model.root if pinned.materials.model is not None else {}
+    entry = None if model is None or model.material is None else materials.get(model.material)
+    unpinned = analysis_unpinned(document, model, entry)
+    return document if unpinned is None else unpinned
 
 
 def _reuse_one(
@@ -543,6 +716,11 @@ def _reuse_one(
         if found.finding is not None:
             built.findings.append(found.finding)
         return False
+    if document.solver is not None:
+        solves = _solves_of(found, document)
+        if solves is None:
+            return False
+        built.cached[request.pn] = solves
     placed = place(built.job, out_dir, request, found)
     if isinstance(placed, Reused):
         _record_reused(request.pn, (name, out_dir, placed), document, built)
@@ -567,6 +745,7 @@ def _record_reused(
     built.rows[pn] = {"pn": pn, "state": "reused"}
     built.geometry[pn] = PartFiles(out_dir / step.name, step.sha256, out_dir / glb.name, glb.sha256, "reused")
     built.kernels.add(name)
+    _analysis_inputs(pn, reused.files, built)
     measured = built.steps[pn][0]
     for role, path in reused.paths.items():
         built.producers[path] = producer
@@ -580,6 +759,16 @@ def _record_reused(
         "entry": producer,
         "measurements_sha256": reused.files[RECORD_ROLE].sha256,
     }
+
+
+def _solves_of(hit: Hit, document: PartKeyDocument) -> list[AnalysisReport] | None:
+    """The entry's solve of each load case its key document's part holds, in that order, each of that part and
+    case once; None when the entry lacks one, so the part misses."""
+    cases = [case.get("id") for case in document.part.get("load_case") or []]
+    solves = list(hit.entry.analyses or [])
+    if [(each.part, each.load_case) for each in solves] != [(document.pn, case) for case in cases]:
+        return None
+    return solves
 
 
 def _dumped(document: PartKeyDocument) -> dict[str, Any]:
@@ -609,9 +798,12 @@ def _record_built(
             row["key"] = part_key(keyed)
             row["key_document"] = _dumped(keyed)
             made_by = (str(built.job.version_commit), built.job.job_id)
-            failed = stored(built.reuse.cache, keyed, files, made_by)
-            if failed is not None:
-                built.findings.append(failed)
+            if keyed.solver is not None:  # its entry holds its solves, so it is stored once they have run
+                built.pending[pn] = (keyed, files)
+            else:
+                failed = stored(built.reuse.cache, keyed, files, made_by)
+                if failed is not None:
+                    built.findings.append(failed)
     built.parts[pn] = row
 
 
@@ -661,6 +853,7 @@ def _ask_stage(
             _record_part(pn, (name, outcome.steps[pn]), reply.provider, built)
             _record_features(pn, (name, outcome.files.get(pn, {}).get(FEATURES_ROLE)), reply.provider, built)
             _record_geometry(pn, (name, out_dir, outcome), built)
+            _analysis_inputs(pn, outcome.files.get(pn, {}), built)
             if built.rows.get(pn, {}).get("state") == "built":
                 _record_built(pn, outcome, documents.get(pn), built)
 
@@ -903,13 +1096,17 @@ def _finish(
     call: BuildCall,
     built: _Rows,
     checked: tuple[ExpectedSet, Sequence[PlannedOutput], Sequence[CheckResult]],
-    order: Sequence[str] | None,
+    recorded: tuple[Record, Sequence[str] | None],
 ) -> BuildDone | Finding:
     """The checks and the receipt of the parts ``built``: one measurement of the outputs planned before dispatch,
     ``checks.json`` from it and the sweep's results, then ``receipt.json`` last, from the same measurement.
-    ``checked`` holds the expected set, the planned outputs and the sweep's results."""
+    ``checked`` holds the expected set, the planned outputs and the sweep's results; ``recorded`` the record and the
+    order of the parts asked."""
     job = built.job
     expected, plan, swept = checked
+    record, order = recorded
+    if built.fea is not None:
+        expected = expected.built(STRENGTH).built(STIFFNESS)
     _documents(call, built, expected, swept)
     extra = (*_scene_steps(built), *_features(built), *_reused_files(built), *_assembly_scene(built))
     taken = _measured(job, (*plan, *extra))
@@ -921,7 +1118,7 @@ def _finish(
     _changed_documents(taken, built)
     measured = _verified(taken, built)
     present = outputs_present(plan, None, measured=measured[: len(plan)])
-    matched = match(expected, [present, *swept])
+    matched = match(expected, [present, *swept, *_credited_fea(built, record)])
     checks = BuildChecks.model_validate(
         {"format": CHECKS_FORMAT, "version_commit": str(job.version_commit), "checks": list(matched.results)}
     )
@@ -937,6 +1134,27 @@ def _finish(
     errors = _errors(built, order, stopped)
     failed = stopped is not None or built.assembly_error is not None or built.documents.error is not None
     return BuildDone(job, call.job_id, rows, matched.results, tuple(findings), errors, failed, built.assembly)
+
+
+def _credited_fea(built: _Rows, record: Record) -> list[CheckResult]:
+    """The FEA results of each part, but those of a part the final measurement failed, such as one whose STEP isn't
+    the verified bytes any more (``build.output_changed``): both checks of each of its cases are unknown with that
+    code and no ``measured``."""
+    found: list[CheckResult] = []
+    for pn, results in sorted((built.fea or {}).items()):
+        row = built.rows.get(pn, {})
+        if row.get("state") in DONE:
+            found.extend(results)
+        else:
+            found.extend(_output_changed_results(pn, record.parts[pn]))
+    return found
+
+
+def _output_changed_results(pn: str, part: PartFile) -> list[CheckResult]:
+    why = "an output of the part isn't the verified file the analysis solved any more"
+    return [
+        each for case in part.load_case or [] for each in unknown_results(pn, case.id, OUTPUT_CHANGED, why)
+    ]
 
 
 def _settled(

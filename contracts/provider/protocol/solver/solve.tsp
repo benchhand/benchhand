@@ -118,6 +118,9 @@ model SolverSolveOutput {
   @maxLength(32)
   ccxVersion: string;
 
+  /** The identity of what the provider solved: the sha256 of the ASCII line `benchhand.solver-solve/1` and a newline, then the 32 bytes of the sha256 of the mesh's bytes as it read them, the 32 bytes of the sha256 of the group map's bytes as it read them, `eMpa` and `nu`, the count of `held` and each held id, the count of `forces` and each force's group and its three components, and `excludeMm`. Each count and id is a 4-byte big-endian unsigned integer, each number an 8-byte big-endian IEEE 754 double, with -0 as 0. The core works it out from its own request and takes nothing from a reply whose identity isn't that one, so no reply stands for another mesh, group map, material, load or zone. A core that gets a reply without it can't tell what it solved, so it credits nothing from it */
+  solvedSha256?: Sha256;
+
   /** The nodes of the mesh's volume elements, which the deck holds */
   @minValue(1)
   nodes: integer;
@@ -140,6 +143,10 @@ model SolverSolveOutput {
   /** The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes */
   @minValue(0)
   maxVonMisesMpa?: float64;
+
+  /** A lower bound in mm on the distance from the node of `maxVonMisesMpa` to the faces of the held and loaded groups: the least distance to the zone's flat triangles less each one's bound, never more than the true distance to the faces. Present only beside `maxVonMisesMpa`. The core reads it to tell a peak at the zone's edge, which a held face's singularity governs, from one inside the part (design-v8.7 §6, C-06) */
+  @minValue(0)
+  peakClearanceMm?: float64;
 
   /** The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`) */
   @minValue(0)
@@ -180,6 +187,7 @@ union SolverSolveCode {
   SolverSolveOutput,
   #{
     ccxVersion: "2.23",
+    solvedSha256: "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
     nodes: 75246,
     forces: #[
       #{
@@ -192,6 +200,7 @@ union SolverSolveCode {
     reactionN: #[0, 0, 10],
     maxDisplacementMm: 2.0023,
     maxVonMisesMpa: 4.8004,
+    peakClearanceMm: 20.01,
     nodesOutsideZone: 44109,
   }
 );
@@ -200,6 +209,7 @@ union SolverSolveCode {
   SolverSolveOutput,
   #{
     ccxVersion: "2.23",
+    solvedSha256: "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
     nodes: 75246,
     code: "fea.load_mismatch",
     forces: #[
