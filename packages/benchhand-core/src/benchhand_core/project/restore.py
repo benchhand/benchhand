@@ -144,7 +144,7 @@ def _unsynced(failed: RefSyncError) -> Finding:
     intent is kept."""
     message = (
         f"{failed.ref} couldn't be synced to disk, so the restore reports no success yet; a retry with the same op_id "
-        "syncs it again, or --resume does while the write plan is kept"
+        "syncs it again, or benchhand replay --resume does while the write plan is kept"
     )
     return Finding(code=SYNC_FAILED, severity=Severity.error, subject=failed.ref, message=message)
 

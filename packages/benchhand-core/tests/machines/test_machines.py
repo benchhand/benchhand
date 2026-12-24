@@ -28,6 +28,7 @@ from benchhand_core.machines.library import read_library
 from benchhand_core.machines.resolve import ResolvedMachine, resolve
 from benchhand_core.machines.snapshot import snapshot_documents, snapshot_hashes
 from benchhand_core.middleware import (
+    BoundProject,
     CallContext,
     CallState,
     Chain,
@@ -75,8 +76,8 @@ class SessionSlot:
     def binding(self) -> ProjectBinding | None:
         return self.current.binding()
 
-    def bind(self, folder: Path) -> ProjectBinding:
-        return self.current.bind(folder)
+    def bind(self, folder: Path, project: BoundProject | None = None) -> ProjectBinding:
+        return self.current.bind(folder, project)
 
     def accepts(self, folder: Path) -> bool:
         return self.current.accepts(folder)

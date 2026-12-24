@@ -67,6 +67,7 @@ SURFACE_NAMES = [
     "version.save",
     "version.seal",
     "version.verify",
+    "write.replay",
 ]
 """The tools the ``debug`` surface offers: every registered tool except the admin ones, and except ``provider.cli``,
 which an edge with no provider host, as here outside a project, neither lists nor dispatches."""

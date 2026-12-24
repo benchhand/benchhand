@@ -16,6 +16,7 @@ import "./one-path-plan.tsp";
 import "./pending-save.tsp";
 import "./receipt.tsp";
 import "./recovered.tsp";
+import "./replay.tsp";
 import "./result.tsp";
 import "./save-result.tsp";
 import "./slot-check.tsp";

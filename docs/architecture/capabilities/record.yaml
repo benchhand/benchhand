@@ -971,6 +971,19 @@ tools:
       kind: contract
       ref: contracts/version/restore.tsp#versionRestoreTool
     note: Restores a saved version over a write plan, after a draft of every file it changes (design-v8.7 §5 Restore, M2.11).
+  - name: write.replay
+    capability: version-snapshots
+    access: write
+    input: store/replay.schema.json#/$defs/WriteReplayInput
+    output: store/replay.schema.json
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/store/replay.tsp#writeReplayTool
+    note: Finishes an interrupted write plan, such as a stopped restore, in the direction the caller gives, resume or abort, with no default; an agent resumes unless the user asked to go back or resume is refused (design-v8.7 §5 Write plans; the owner's decision of 2026-12-24, bhn-y0fx9).
 
 cli:
   - name: record migrate

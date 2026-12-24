@@ -42,6 +42,7 @@ from benchhand_core.middleware.telemetry import TELEMETRY_FIELDS, Telemetry, Tel
 from benchhand_core.middleware.validation import ContractValidation, InputModelMissing, ToolContractsMissing
 from benchhand_core.tools.ports import (
     BindRefused,
+    BoundProject,
     JobServicePort,
     JobServiceShuttingDown,
     JobServiceUnavailable,
@@ -58,6 +59,7 @@ __all__ = [
     "AuditStep",
     "BindRefused",
     "BodyFactory",
+    "BoundProject",
     "BoundTool",
     "Cache",
     "CallContext",

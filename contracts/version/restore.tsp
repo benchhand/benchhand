@@ -19,6 +19,18 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.2",
+      note: """
+        `version/restore.schema.json` version `0.2.2` changes only what the descriptor says (the owner's decision of 2026-12-24; bead `bhn-y0fx9`): a restore that stopped with its write plan kept is finished by the tool `write.replay`, which an agent may now call in either direction, as well as by `benchhand replay --resume` or `benchhand replay --abort`, and the description names the tool where it said that only the user finished it, with direction resume, and abort only when the user asked to go back or a resume is refused. The shape is unchanged. Migration note: none.
+        """,
+    },
+    #{
+      version: "0.2.1",
+      note: """
+        `version/restore.schema.json` version `0.2.1` changes only what the descriptor says (bead `bhn-y0fx9`): a restore that stopped with its write plan kept is finished by `benchhand replay --resume` or `benchhand replay --abort`, which the description now names where it said that no command finished it. The shape is unchanged. Migration note: none.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `version/restore.schema.json` moves from 0.1.0 to 0.2.0, a breaking change, announced by the minor version while the contract is 0.x (review of bead `bhn-gp6tx.12`). The payload, `VersionRestorePayload`, gives the stored reply as the core stored it: `direction`, `resume` or `abort`, `to`, the commit the plan ended at, and `version`, the saved version that commit's own manifest names, read from the commit and never from the tags, so a tag removed since doesn't change the reply; `version` is null after an abort, when `to` is the draft taken before the restore. A restore finished by `resume` is `ok`; one finished by `abort` is an error with `restore.aborted` and the same payload. `op_id` is now `Version.Save.OperationId`, a ULID whose first character is at most 7, so the schema refuses an ID above 128 bits at `/op_id`. The descriptor names `op_id` as its `idempotency_key`, so the audit and provenance digests of the arguments leave it out. Migration note: a consumer reads `version` and `to` as before, and `direction`.
@@ -37,7 +49,7 @@ namespace Version.Restore;
 const versionRestoreTool: Tool.Descriptor.ToolDescriptor = #{
   name: "version.restore",
   title: "Restore a saved version",
-  description: "Puts the open project's files back as a saved version holds them. First it takes a draft of every file it will change, so nothing in the folder is lost, then it writes each file through a write plan: a file an editor changed meanwhile gives write.conflict and keeps its bytes, and the plan's intent stays, which blocks every benchhand write in this worktree; no tool or command of this release finishes it yet. Git's HEAD, the branch and the index are never touched. op_id is a ULID you make now for each new call: a retry with the same op_id returns the first reply and changes nothing, and one made more than 30 days ago with no stored reply is op.expired. The payload's direction is resume when the files reached the version, and abort when a replay went back to the draft, which is an error with restore.aborted. A version this project hasn't saved is restore.version_unknown, and an interrupted write plan, this op_id's included, is write.interrupted, each with nothing changed. Takes the project lock.",
+  description: "Puts the open project's files back as a saved version holds them. First it takes a draft of every file it will change, so nothing in the folder is lost, then it writes each file through a write plan: a file an editor changed meanwhile gives write.conflict and keeps its bytes, and the plan's intent stays, which blocks every benchhand write in this worktree until write.replay finishes it: call it with direction resume, and with abort only when the user asked to go back or a resume is refused, as its description says. benchhand replay --resume and --abort do the same from the command line. Git's HEAD, the branch and the index are never touched. op_id is a ULID you make now for each new call: a retry with the same op_id returns the first reply and changes nothing, and one made more than 30 days ago with no stored reply is op.expired. The payload's direction is resume when the files reached the version, and abort when a replay went back to the draft, which is an error with restore.aborted. A version this project hasn't saved is restore.version_unknown, and an interrupted write plan, this op_id's included, is write.interrupted, each with nothing changed. Takes the project lock.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -55,7 +67,7 @@ const versionRestoreTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, whose idempotency key field is op_id, and the payload is VersionRestorePayload. The example's op_id only shows the form: its time is long past, so a call takes a ULID made now */
 @summary("benchhand version.restore arguments, provisional")
 @id("https://benchhand.dev/contracts/version/restore.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.2.2")
 @extension("x-status", "provisional")
 @extension("x-tool", versionRestoreTool)
 @extension("x-tool-payload", VersionRestorePayload)

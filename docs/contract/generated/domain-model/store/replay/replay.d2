@@ -1,0 +1,19 @@
+...@../../classes
+direction: right
+
+"store_replay": {
+  class: document
+  label: "replay  «document»"
+  shape: sql_table
+  "direction": "enum resume|abort" { constraint: "req" }
+  "finished": "boolean" { constraint: "req" }
+  "to": "string or null" { constraint: "req" }
+}
+"store_replay__WriteReplayInput": {
+  class: owned
+  label: "WriteReplayInput  «type»"
+  shape: sql_table
+  "folder": "ProjectFolder"
+  "direction": "enum resume|abort" { constraint: "req" }
+}
+

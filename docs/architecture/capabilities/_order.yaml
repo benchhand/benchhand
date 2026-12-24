@@ -121,6 +121,7 @@ cli:
 - config set
 - recovered list
 - recovered clear
+- replay
 - policy get
 - policy set
 - rules compile
