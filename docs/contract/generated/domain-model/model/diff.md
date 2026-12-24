@@ -23,6 +23,11 @@ Relationships in diagram 1:
 | DiffRow | inheritance (the source is the parent) | DiffUnknownRow | — |
 | DiffRow | inheritance (the source is the parent) | DiffErrorRow | — |
 | diff | composition via `parts` | DiffRow | 0..10000 |
+| CompareRow (serve/diff) | inheritance (the source is the parent) | DiffUnchangedRow | — |
+| CompareRow (serve/diff) | inheritance (the source is the parent) | DiffExactRow | — |
+| CompareRow (serve/diff) | inheritance (the source is the parent) | DiffApproximateRow | — |
+| CompareRow (serve/diff) | inheritance (the source is the parent) | DiffPresenceRow | — |
+| CompareRow (serve/diff) | inheritance (the source is the parent) | DiffErrorRow | — |
 
 ### 2. `DiffInput`
 
@@ -34,6 +39,8 @@ Relationships in diagram 2:
 |---|---|---|---|
 | DiffInput | composition via `a` | DiffStagedBuildRef | 0..1 |
 | DiffInput | composition via `b` | DiffStagedBuildRef | 0..1 |
+
+Types of other contracts, drawn as stubs: [`serve/diff`](../serve/diff.md).
 
 ## Types
 

@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/bom.schema.json",
+  "title": "ServeBom",
+  "description": "Provisional: the body of GET /api/bom, from the report/bom.csv of the version's kept build (design-v8.8-m6 §M6.1; design-v8.7 §10, C-30). One row per part number that ships, by part number. A version with no kept build is serve/error's 404 with serve.not_built. The object is closed",
+  "x-route": "GET /api/bom",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "build_commit",
+    "rows"
+  ],
+  "properties": {
+    "version": {
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "build_commit": {
+      "description": "The kept build whose report/bom.csv was read",
+      "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+    },
+    "rows": {
+      "description": "One row per part number that ships, ordered by part number, at most 10,000",
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "../report/report.schema.json#/$defs/ReportBomRow"
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": "0.2.0",
+      "build_commit": "5555555555555555555555555555555555555555",
+      "rows": [
+        {
+          "pn": "LMP-0004",
+          "revision": "B",
+          "title": "Lamp head housing",
+          "quantity": 1,
+          "supply": "make",
+          "sourcing": "made"
+        },
+        {
+          "pn": "LMP-0009",
+          "revision": "A",
+          "title": "M3 x 8 screw",
+          "quantity": 4,
+          "supply": "buy",
+          "designation": "ISO 4762 M3 x 8",
+          "order_identity": "ISO 4762 M3 x 8",
+          "sourcing": "orderable"
+        }
+      ]
+    }
+  ]
+}

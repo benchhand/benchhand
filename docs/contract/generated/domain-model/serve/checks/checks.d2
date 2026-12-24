@@ -1,0 +1,24 @@
+...@../../classes
+direction: right
+
+"serve_checks": {
+  class: document
+  label: "checks  «document»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "build": "ServeBuild" { constraint: "req" }
+  "checks": "checks" { constraint: "req" }
+}
+"stub__serve_shared__ServeBuild": {
+  class: stub
+  label: "ServeBuild\n(serve/shared)"
+  link: "../shared/servebuild.svg"
+}
+"stub__store_checks": {
+  class: stub
+  label: "checks\n(store/checks)"
+  link: "../../store/checks/checks.svg"
+}
+
+"serve_checks"."build" -> "stub__serve_shared__ServeBuild": "build [1]" { class: association }
+"serve_checks"."checks" -> "stub__store_checks": "checks [1]" { class: association }

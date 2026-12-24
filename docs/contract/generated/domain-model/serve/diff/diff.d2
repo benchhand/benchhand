@@ -1,0 +1,81 @@
+...@../../classes
+direction: right
+
+"aggregate__serve_diff": {
+  class: aggregate
+  label: "diff"
+  "serve_diff": {
+    class: document
+    label: "diff  «document»"
+    shape: sql_table
+    "a": "CompareSide" { constraint: "req" }
+    "b": "CompareSide" { constraint: "req" }
+    "entities": "VersionDiffPayload" { constraint: "req" }
+    "parts": "CompareRow[0..10000]" { constraint: "req" }
+    "budget_s": "number" { constraint: "req" }
+    "complete": "boolean" { constraint: "req" }
+  }
+  "serve_diff__CompareSide": {
+    class: owned
+    label: "CompareSide  «type»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "version_commit": "CommitId" { constraint: "req" }
+    "build_commit": "CommitId or null" { constraint: "req" }
+  }
+  "serve_diff__CompareRow": {
+    class: union
+    label: "CompareRow  «union»"
+    shape: sql_table
+  }
+  "serve_diff__CompareUnknownRow": {
+    class: owned
+    label: "CompareUnknownRow  «type»"
+    shape: sql_table
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "state": "const unknown" { constraint: "req" }
+    "method": "const unknown" { constraint: "req" }
+    "reason": "CompareUnknownReason = diff.budget_exceeded|diff.no_geometr…" { constraint: "req" }
+    "message": "string" { constraint: "req" }
+  }
+}
+"stub__model_diff__DiffApproximateRow": {
+  class: stub
+  label: "DiffApproximateRow\n(model/diff)"
+  link: "../../model/diff/diff.svg"
+}
+"stub__model_diff__DiffErrorRow": {
+  class: stub
+  label: "DiffErrorRow\n(model/diff)"
+  link: "../../model/diff/diff.svg"
+}
+"stub__model_diff__DiffExactRow": {
+  class: stub
+  label: "DiffExactRow\n(model/diff)"
+  link: "../../model/diff/diff.svg"
+}
+"stub__model_diff__DiffPresenceRow": {
+  class: stub
+  label: "DiffPresenceRow\n(model/diff)"
+  link: "../../model/diff/diff.svg"
+}
+"stub__model_diff__DiffUnchangedRow": {
+  class: stub
+  label: "DiffUnchangedRow\n(model/diff)"
+  link: "../../model/diff/diff.svg"
+}
+"stub__version_diff__VersionDiffPayload": {
+  class: stub
+  label: "VersionDiffPayload\n(version/diff)"
+  link: "../../version/diff/versiondiffpayload.svg"
+}
+
+"stub__model_diff__DiffUnchangedRow" -> "aggregate__serve_diff"."serve_diff__CompareRow": { class: inheritance }
+"stub__model_diff__DiffExactRow" -> "aggregate__serve_diff"."serve_diff__CompareRow": { class: inheritance }
+"stub__model_diff__DiffApproximateRow" -> "aggregate__serve_diff"."serve_diff__CompareRow": { class: inheritance }
+"stub__model_diff__DiffPresenceRow" -> "aggregate__serve_diff"."serve_diff__CompareRow": { class: inheritance }
+"stub__model_diff__DiffErrorRow" -> "aggregate__serve_diff"."serve_diff__CompareRow": { class: inheritance }
+"aggregate__serve_diff"."serve_diff__CompareUnknownRow" -> "aggregate__serve_diff"."serve_diff__CompareRow": { class: inheritance }
+"aggregate__serve_diff"."serve_diff" -> "aggregate__serve_diff"."serve_diff__CompareSide": "a, b [1]" { class: composition }
+"aggregate__serve_diff"."serve_diff"."entities" -> "stub__version_diff__VersionDiffPayload": "entities [1]" { class: association }
+"aggregate__serve_diff"."serve_diff"."parts" -> "aggregate__serve_diff"."serve_diff__CompareRow": "parts [0..10000]" { class: composition }

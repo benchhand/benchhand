@@ -82,6 +82,11 @@ direction: right
   shape: sql_table
   "staged": "DiffJobId" { constraint: "req" }
 }
+"stub__serve_diff__CompareRow": {
+  class: stub
+  label: "CompareRow\n(serve/diff)"
+  link: "../../serve/diff/diff.svg"
+}
 
 "aggregate__model_diff"."model_diff__DiffUnchangedRow" -> "aggregate__model_diff"."model_diff__DiffRow": { class: inheritance }
 "aggregate__model_diff"."model_diff__DiffExactRow" -> "aggregate__model_diff"."model_diff__DiffRow": { class: inheritance }
@@ -89,5 +94,10 @@ direction: right
 "aggregate__model_diff"."model_diff__DiffPresenceRow" -> "aggregate__model_diff"."model_diff__DiffRow": { class: inheritance }
 "aggregate__model_diff"."model_diff__DiffUnknownRow" -> "aggregate__model_diff"."model_diff__DiffRow": { class: inheritance }
 "aggregate__model_diff"."model_diff__DiffErrorRow" -> "aggregate__model_diff"."model_diff__DiffRow": { class: inheritance }
+"aggregate__model_diff"."model_diff__DiffUnchangedRow" -> "stub__serve_diff__CompareRow": { class: inheritance }
+"aggregate__model_diff"."model_diff__DiffExactRow" -> "stub__serve_diff__CompareRow": { class: inheritance }
+"aggregate__model_diff"."model_diff__DiffApproximateRow" -> "stub__serve_diff__CompareRow": { class: inheritance }
+"aggregate__model_diff"."model_diff__DiffPresenceRow" -> "stub__serve_diff__CompareRow": { class: inheritance }
+"aggregate__model_diff"."model_diff__DiffErrorRow" -> "stub__serve_diff__CompareRow": { class: inheritance }
 "aggregate__model_diff"."model_diff" -> "model_diff__DiffStagedBuildRef": "a, b [0..1]" { class: composition }
 "aggregate__model_diff"."model_diff"."parts" -> "aggregate__model_diff"."model_diff__DiffRow": "parts [0..10000]" { class: composition }

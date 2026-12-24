@@ -1,0 +1,26 @@
+...@../../classes
+direction: right
+
+"aggregate__serve_parts_index": {
+  class: aggregate
+  label: "parts-index"
+  "serve_parts_index": {
+    class: document
+    label: "parts-index  «document»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "parts": "ServePartRow[0..10000]" { constraint: "req" }
+  }
+  "serve_parts_index__ServePartRow": {
+    class: owned
+    label: "ServePartRow  «type»"
+    shape: sql_table
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "title": "string" { constraint: "req" }
+    "supply": "PartSupply = make|buy|existing" { constraint: "req" }
+    "material": "ProjectMaterialId"
+    "process": "ProjectProcessId"
+  }
+}
+
+"aggregate__serve_parts_index"."serve_parts_index"."parts" -> "aggregate__serve_parts_index"."serve_parts_index__ServePartRow": "parts [0..10000]" { class: composition }

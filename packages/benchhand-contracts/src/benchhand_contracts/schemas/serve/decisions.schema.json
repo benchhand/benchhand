@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/decisions.schema.json",
+  "title": "ServeDecisions",
+  "description": "Provisional: the body of GET /api/decisions, from decisions/DR-nnn-<slug>.md of a saved version's tree (design-v8.8-m6 §M6.1). Each decision is its front matter, with the status and approval as the file states them, and its body. An approval in the file is the record's claim: whether it is valid is the record's checks', and this body doesn't decide it. The object is closed",
+  "x-route": "GET /api/decisions",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "decisions"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version whose tree the decisions were read from",
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "decisions": {
+      "description": "One entry per decision file, ordered by id, at most 10,000",
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/ServeDecision"
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": "0.2.0",
+      "decisions": [
+        {
+          "path": "decisions/DR-001-hinge.md",
+          "decision": {
+            "id": "DR-001",
+            "title": "A printed living hinge for the head",
+            "status": "proposed",
+            "date": "2026-12-22",
+            "affects": [
+              "LMP-0004"
+            ]
+          },
+          "body": "## Options\n\n- A printed living hinge\n- A bought pin hinge\n"
+        }
+      ]
+    },
+    {
+      "version": "0.1.0",
+      "decisions": []
+    }
+  ],
+  "$defs": {
+    "ServeDecision": {
+      "description": "One decision record: its file, its front matter and its Markdown body",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "decision",
+        "body"
+      ],
+      "properties": {
+        "path": {
+          "description": "The file, relative to the project folder, such as decisions/DR-001-hinge.md",
+          "$ref": "../common/finding.schema.json#/$defs/ProjectPath"
+        },
+        "decision": {
+          "$ref": "../project/decision.schema.json"
+        },
+        "body": {
+          "description": "The Markdown below the front matter, at most 1 MiB of text",
+          "type": "string",
+          "maxLength": 1048576
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+...@../../classes
+direction: right
+
+"aggregate__serve_decisions": {
+  class: aggregate
+  label: "decisions"
+  "serve_decisions": {
+    class: document
+    label: "decisions  «document»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "decisions": "ServeDecision[0..10000]" { constraint: "req" }
+  }
+  "serve_decisions__ServeDecision": {
+    class: owned
+    label: "ServeDecision  «type»"
+    shape: sql_table
+    "path": "ProjectPath" { constraint: "req" }
+    "decision": "decision" { constraint: "req" }
+    "body": "string" { constraint: "req" }
+  }
+}
+"stub__project_decision": {
+  class: stub
+  label: "decision\n(project/decision)"
+  link: "../../project/decision/decision.svg"
+}
+
+"aggregate__serve_decisions"."serve_decisions__ServeDecision"."decision" -> "stub__project_decision": "decision [1]" { class: association }
+"aggregate__serve_decisions"."serve_decisions"."decisions" -> "aggregate__serve_decisions"."serve_decisions__ServeDecision": "decisions [0..10000]" { class: composition }

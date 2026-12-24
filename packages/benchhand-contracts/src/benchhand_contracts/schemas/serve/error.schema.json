@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/error.schema.json",
+  "title": "ServeError",
+  "description": "Provisional: the body of any /api/ route that answers with an error status (design-v8.8-m6 §M6.1): 400 for a malformed path, 404 for a route, version, part or build that doesn't exist, such as a version with no kept build, 405 for a method other than GET, and 503 for a client past the event stream's cap. The findings say why, and a body never stands in for a route's own: a route that can't answer gives this, never an empty or partial body of its own",
+  "x-route": "any /api/ route, status 400 or above",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "findings"
+  ],
+  "properties": {
+    "status": {
+      "$ref": "#/$defs/ServeErrorStatus"
+    },
+    "findings": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "../common/finding.schema.json"
+      }
+    }
+  },
+  "examples": [
+    {
+      "status": 404,
+      "findings": [
+        {
+          "code": "serve.not_built",
+          "severity": "error",
+          "message": "version 0.3.0 has no kept build",
+          "subject": "0.3.0"
+        }
+      ]
+    },
+    {
+      "status": 503,
+      "findings": [
+        {
+          "code": "serve.busy",
+          "severity": "error",
+          "message": "8 event clients are connected, the most serve takes",
+          "subject": "events"
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "ServeErrorStatus": {
+      "description": "The HTTP status: 400, 404, 405 or 503",
+      "enum": [
+        400,
+        404,
+        405,
+        503
+      ]
+    }
+  }
+}

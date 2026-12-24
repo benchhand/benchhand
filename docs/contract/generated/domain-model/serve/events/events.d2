@@ -1,0 +1,95 @@
+...@../../classes
+direction: right
+
+"aggregate__serve_events": {
+  class: aggregate
+  label: "events"
+  "serve_events": {
+    class: union
+    label: "events  «abstract»"
+    shape: sql_table
+    "type": "discriminator" { constraint: "req" }
+  }
+  "serve_events__VersionSavedEvent": {
+    class: owned
+    label: "VersionSavedEvent  «type»"
+    shape: sql_table
+    "type": "const version.saved" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+    "tag": "TagName" { constraint: "req" }
+    "version_commit": "CommitId" { constraint: "req" }
+  }
+  "serve_events__BuildQueuedEvent": {
+    class: owned
+    label: "BuildQueuedEvent  «type»"
+    shape: sql_table
+    "type": "const build.queued" { constraint: "req" }
+    "job": "JobId" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+  }
+  "serve_events__BuildStartedEvent": {
+    class: owned
+    label: "BuildStartedEvent  «type»"
+    shape: sql_table
+    "type": "const build.started" { constraint: "req" }
+    "job": "JobId" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+  }
+  "serve_events__BuildFinishedEvent": {
+    class: owned
+    label: "BuildFinishedEvent  «type»"
+    shape: sql_table
+    "type": "const build.finished" { constraint: "req" }
+    "job": "JobId" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+  }
+  "serve_events__BuildAttachedEvent": {
+    class: owned
+    label: "BuildAttachedEvent  «type»"
+    shape: sql_table
+    "type": "const build.attached" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+    "build_commit": "CommitId" { constraint: "req" }
+  }
+  "serve_events__BuildFailedEvent": {
+    class: owned
+    label: "BuildFailedEvent  «type»"
+    shape: sql_table
+    "type": "const build.failed" { constraint: "req" }
+    "job": "JobId" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+    "reason": "FindingCode" { constraint: "req" }
+  }
+  "serve_events__ReleaseComposedEvent": {
+    class: owned
+    label: "ReleaseComposedEvent  «type»"
+    shape: sql_table
+    "type": "const release.composed" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+    "tag": "string" { constraint: "req" }
+  }
+  "serve_events__FlowStageChangedEvent": {
+    class: owned
+    label: "FlowStageChangedEvent  «type»"
+    shape: sql_table
+    "type": "const flow.stage_changed" { constraint: "req" }
+    "from": "FlowName or null" { constraint: "req" }
+    "to": "FlowName" { constraint: "req" }
+  }
+  "serve_events__ResyncEvent": {
+    class: owned
+    label: "ResyncEvent  «type»"
+    shape: sql_table
+    "type": "const resync" { constraint: "req" }
+  }
+}
+
+"aggregate__serve_events"."serve_events__VersionSavedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
+"aggregate__serve_events"."serve_events__BuildQueuedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
+"aggregate__serve_events"."serve_events__BuildStartedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
+"aggregate__serve_events"."serve_events__BuildFinishedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
+"aggregate__serve_events"."serve_events__BuildAttachedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
+"aggregate__serve_events"."serve_events__BuildFailedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
+"aggregate__serve_events"."serve_events__ReleaseComposedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
+"aggregate__serve_events"."serve_events__FlowStageChangedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
+"aggregate__serve_events"."serve_events__ResyncEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }

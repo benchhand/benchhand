@@ -1,0 +1,38 @@
+...@../../classes
+direction: right
+
+"aggregate__serve_requirements": {
+  class: aggregate
+  label: "requirements"
+  "serve_requirements": {
+    class: document
+    label: "requirements  «document»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "build_commit": "CommitId or null" { constraint: "req" }
+    "requirements": "ServeRequirement[0..10000]" { constraint: "req" }
+  }
+  "serve_requirements__ServeRequirement": {
+    class: owned
+    label: "ServeRequirement  «type»"
+    shape: sql_table
+    "id": "ProjectRequirementId" { constraint: "req" }
+    "requirement": "ProjectRequirement" { constraint: "req" }
+    "results": "check-result[0..256]" { constraint: "req" }
+    "credit": "ServeRequirementCredit = credited|not_credited|unknown" { constraint: "req" }
+  }
+}
+"stub__process_check_result": {
+  class: stub
+  label: "check-result\n(process/check-result)"
+  link: "../../process/check-result/check-result.svg"
+}
+"stub__project_requirements__ProjectRequirement": {
+  class: stub
+  label: "ProjectRequirement\n(project/requirements)"
+  link: "../../project/requirements/projectrequirement.svg"
+}
+
+"aggregate__serve_requirements"."serve_requirements__ServeRequirement"."requirement" -> "stub__project_requirements__ProjectRequirement": "requirement [1]" { class: association }
+"aggregate__serve_requirements"."serve_requirements__ServeRequirement"."results" -> "stub__process_check_result": "results [0..256]" { class: association }
+"aggregate__serve_requirements"."serve_requirements"."requirements" -> "aggregate__serve_requirements"."serve_requirements__ServeRequirement": "requirements [0..10000]" { class: composition }

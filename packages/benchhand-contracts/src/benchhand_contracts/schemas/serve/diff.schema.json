@@ -1,0 +1,308 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/diff.schema.json",
+  "title": "ServeCompare",
+  "description": "Provisional: the body of GET /api/diff/<A>-<B>, the compare of two saved versions (design-v8.8-m6 §M6.1 Compare). entities is version.diff's entity diff from a to b. parts merges it with the kernel's per-part exact partition over the STEP files of the two kept builds, run under input.budget_s: one row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash; a changed part gives its shared, A-only and B-only volumes. A part whose comparison exceeds the budget, or whose side has no kept build or no STEP, reads unknown with its reason: a missing answer is never shown as unchanged. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict. The object is closed",
+  "x-route": "GET /api/diff/<A>-<B>",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "a",
+    "b",
+    "entities",
+    "parts",
+    "budget_s",
+    "complete"
+  ],
+  "properties": {
+    "a": {
+      "description": "The earlier version",
+      "$ref": "#/$defs/CompareSide"
+    },
+    "b": {
+      "description": "The later version",
+      "$ref": "#/$defs/CompareSide"
+    },
+    "entities": {
+      "description": "The entity diff from a to b, as version.diff gives it",
+      "$ref": "../version/diff.schema.json#/$defs/VersionDiffPayload"
+    },
+    "parts": {
+      "description": "One geometry row per part in either version, ordered by part number, at most 10,000",
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/CompareRow"
+      }
+    },
+    "budget_s": {
+      "description": "The budget in force for the exact partition, in seconds, at most kernel.diff_time_budget_s's ceiling of 480",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 480
+    },
+    "complete": {
+      "description": "false when any row is approximate, unknown or an error, and true otherwise",
+      "type": "boolean"
+    }
+  },
+  "if": {
+    "properties": {
+      "parts": {
+        "contains": {
+          "anyOf": [
+            {
+              "required": [
+                "method"
+              ],
+              "properties": {
+                "method": {
+                  "const": "approximate"
+                }
+              }
+            },
+            {
+              "properties": {
+                "state": {
+                  "enum": [
+                    "unknown",
+                    "error"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "complete": {
+        "const": false
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "complete": {
+        "const": true
+      }
+    }
+  },
+  "examples": [
+    {
+      "a": {
+        "version": "0.1.0",
+        "version_commit": "2222222222222222222222222222222222222222",
+        "build_commit": "3333333333333333333333333333333333333333"
+      },
+      "b": {
+        "version": "0.2.0",
+        "version_commit": "4444444444444444444444444444444444444444",
+        "build_commit": "5555555555555555555555555555555555555555"
+      },
+      "entities": {
+        "from": {
+          "version": "0.1.0",
+          "version_commit": "2222222222222222222222222222222222222222"
+        },
+        "to": {
+          "version": "0.2.0",
+          "version_commit": "4444444444444444444444444444444444444444"
+        },
+        "changes": [
+          {
+            "kind": "parameter",
+            "key": "LMP-0004/wall",
+            "field": "value",
+            "op": "changed",
+            "before": 1.6,
+            "after": 2,
+            "reasons": [
+              {
+                "code": "semver.parameter_changed",
+                "bump": "minor",
+                "subject": "LMP-0004/wall"
+              }
+            ]
+          }
+        ],
+        "machines": [],
+        "reasons": [
+          {
+            "code": "semver.parameter_changed",
+            "bump": "minor",
+            "subject": "LMP-0004/wall"
+          }
+        ],
+        "bump": "minor"
+      },
+      "parts": [
+        {
+          "pn": "LMP-0001",
+          "state": "unchanged",
+          "method": "hash"
+        },
+        {
+          "pn": "LMP-0004",
+          "state": "changed",
+          "method": "exact",
+          "shared_mm3": 18250.5,
+          "a_only_mm3": 0,
+          "b_only_mm3": 2410.25
+        }
+      ],
+      "budget_s": 25,
+      "complete": true
+    },
+    {
+      "a": {
+        "version": "0.1.0",
+        "version_commit": "2222222222222222222222222222222222222222",
+        "build_commit": "3333333333333333333333333333333333333333"
+      },
+      "b": {
+        "version": "0.2.0",
+        "version_commit": "4444444444444444444444444444444444444444",
+        "build_commit": null
+      },
+      "entities": {
+        "from": {
+          "version": "0.1.0",
+          "version_commit": "2222222222222222222222222222222222222222"
+        },
+        "to": {
+          "version": "0.2.0",
+          "version_commit": "4444444444444444444444444444444444444444"
+        },
+        "changes": [],
+        "machines": [],
+        "reasons": [],
+        "bump": null
+      },
+      "parts": [
+        {
+          "pn": "LMP-0001",
+          "state": "unknown",
+          "method": "unknown",
+          "reason": "diff.no_geometry",
+          "message": "version 0.2.0 has no kept build"
+        },
+        {
+          "pn": "LMP-0004",
+          "state": "unknown",
+          "method": "unknown",
+          "reason": "diff.no_geometry",
+          "message": "version 0.2.0 has no kept build"
+        }
+      ],
+      "budget_s": 0,
+      "complete": false
+    }
+  ],
+  "$defs": {
+    "CompareSide": {
+      "description": "A side of the compare: a saved version, its version commit, and its kept build's commit, or null when the version has no kept build, so that every part of it with geometry to compare reads unknown with diff.no_geometry",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "version_commit",
+        "build_commit"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "version_commit": {
+          "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+        },
+        "build_commit": {
+          "anyOf": [
+            {
+              "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "CompareRow": {
+      "description": "One part's geometry row: one of model/diff's rows that give an answer or an error, or a CompareUnknownRow. model/diff's own unknown row isn't one: its reasons are the compare's under their finding codes",
+      "oneOf": [
+        {
+          "$ref": "../model/diff.schema.json#/$defs/DiffUnchangedRow"
+        },
+        {
+          "$ref": "../model/diff.schema.json#/$defs/DiffExactRow"
+        },
+        {
+          "$ref": "../model/diff.schema.json#/$defs/DiffApproximateRow"
+        },
+        {
+          "$ref": "../model/diff.schema.json#/$defs/DiffPresenceRow"
+        },
+        {
+          "$ref": "../model/diff.schema.json#/$defs/DiffErrorRow"
+        },
+        {
+          "$ref": "#/$defs/CompareUnknownRow"
+        }
+      ]
+    },
+    "CompareUnknownRow": {
+      "description": "A part with no geometry answer, never read as unchanged: diff.budget_exceeded when the budget ran out before or during its comparison, diff.no_geometry when a side has no kept build or its build has no STEP for the part, diff.provider_failed when the kernel provider died or missed its deadline",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "state",
+        "method",
+        "reason",
+        "message"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "state": {
+          "const": "unknown"
+        },
+        "method": {
+          "const": "unknown"
+        },
+        "reason": {
+          "$ref": "#/$defs/CompareUnknownReason"
+        },
+        "message": {
+          "description": "Why, in words, of 1 to 4,000 characters",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "examples": [
+        {
+          "pn": "LMP-0004",
+          "state": "unknown",
+          "method": "unknown",
+          "reason": "diff.budget_exceeded",
+          "message": "the 0 s budget ran out before LMP-0004's exact partition"
+        }
+      ]
+    },
+    "CompareUnknownReason": {
+      "description": "Why a part has no geometry answer",
+      "enum": [
+        "diff.budget_exceeded",
+        "diff.no_geometry",
+        "diff.provider_failed"
+      ]
+    }
+  }
+}

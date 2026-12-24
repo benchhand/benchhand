@@ -1,0 +1,244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/requirements.schema.json",
+  "title": "ServeRequirements",
+  "description": "Provisional: the body of GET /api/requirements, from a saved version's requirements.toml and its kept build's checks.json (design-v8.8-m6 §M6.1). The author's status = \"met\" is an assertion and never gives credit: credit comes only from the results of the verified_by pairs (design-v8.3 §2 Requirements). With no kept build, build_commit is null and every credit is unknown. The object is closed",
+  "x-route": "GET /api/requirements",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "build_commit",
+    "requirements"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version whose requirements.toml was read",
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "build_commit": {
+      "description": "The version's kept build, whose checks.json gave the results, or null when the version has none",
+      "anyOf": [
+        {
+          "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "requirements": {
+      "description": "One entry per requirement, ordered by id, at most 10,000",
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/ServeRequirement"
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "build_commit": {
+        "type": "null"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "requirements": {
+        "items": {
+          "properties": {
+            "credit": {
+              "const": "unknown"
+            }
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": "0.2.0",
+      "build_commit": "5555555555555555555555555555555555555555",
+      "requirements": [
+        {
+          "id": "REQ-007",
+          "requirement": {
+            "text": "The head weighs at most 60 g",
+            "priority": "must",
+            "quantity": "mass",
+            "limit": {
+              "max": 60,
+              "unit": "g"
+            },
+            "verified_by": [
+              {
+                "check": "mass_target",
+                "subject": "LMP-0004"
+              }
+            ]
+          },
+          "results": [
+            {
+              "milestone": "build",
+              "check": "mass_target",
+              "subject": "LMP-0004",
+              "status": "pass",
+              "measured": {
+                "quantity": "mass",
+                "value": 58.2,
+                "unit": "g"
+              },
+              "message": "58.2 g, within 10 % of the 60 g target"
+            }
+          ],
+          "credit": "credited"
+        },
+        {
+          "id": "REQ-008",
+          "requirement": {
+            "text": "The lamp stands on a 10 degree slope",
+            "priority": "should",
+            "status": "met"
+          },
+          "results": [],
+          "credit": "unknown"
+        }
+      ]
+    },
+    {
+      "version": "0.1.0",
+      "build_commit": null,
+      "requirements": [
+        {
+          "id": "REQ-007",
+          "requirement": {
+            "text": "The head weighs at most 60 g",
+            "priority": "must",
+            "verified_by": [
+              {
+                "check": "mass_target",
+                "subject": "LMP-0004"
+              }
+            ]
+          },
+          "results": [],
+          "credit": "unknown"
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "ServeRequirement": {
+      "description": "One requirement with the results that verify it and the credit they give. credited needs at least one result, every one pass; not_credited needs a fail; unknown is everything else, such as no verified_by, a pair with no result, or a warn, unknown or not_applicable result, and never holds a fail",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "requirement",
+        "results",
+        "credit"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../project/requirements.schema.json#/$defs/ProjectRequirementId"
+        },
+        "requirement": {
+          "$ref": "../project/requirements.schema.json#/$defs/ProjectRequirement"
+        },
+        "results": {
+          "description": "The kept build's result for each verified_by pair that has one, in verified_by order, at most 256",
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "../process/check-result.schema.json"
+          }
+        },
+        "credit": {
+          "$ref": "#/$defs/ServeRequirementCredit"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "credit": {
+                "const": "credited"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "results": {
+                "minItems": 1,
+                "items": {
+                  "properties": {
+                    "status": {
+                      "const": "pass"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "credit": {
+                "const": "not_credited"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "results": {
+                "contains": {
+                  "properties": {
+                    "status": {
+                      "const": "fail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "credit": {
+                "const": "unknown"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "results": {
+                "not": {
+                  "contains": {
+                    "properties": {
+                      "status": {
+                        "const": "fail"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ServeRequirementCredit": {
+      "description": "What the results give the requirement: credited, not_credited or unknown",
+      "enum": [
+        "credited",
+        "not_credited",
+        "unknown"
+      ]
+    }
+  }
+}

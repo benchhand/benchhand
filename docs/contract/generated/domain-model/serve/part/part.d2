@@ -1,0 +1,25 @@
+...@../../classes
+direction: right
+
+"serve_part": {
+  class: document
+  label: "part  «document»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "pn": "ProjectPartNumber" { constraint: "req" }
+  "part": "part" { constraint: "req" }
+  "entities": "entities[0..10000]" { constraint: "req" }
+}
+"stub__project_part": {
+  class: stub
+  label: "part\n(project/part)"
+  link: "../../project/part/part.svg"
+}
+"stub__store_entities": {
+  class: stub
+  label: "entities\n(store/entities)"
+  link: "../../store/entities/entities.svg"
+}
+
+"serve_part"."part" -> "stub__project_part": "part [1]" { class: association }
+"serve_part"."entities" -> "stub__store_entities": "entities [0..10000]" { class: association }

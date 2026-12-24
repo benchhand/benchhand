@@ -287,6 +287,26 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 |---|
 | [`selection/assess`](selection/assess.md) |
 
+### `serve`
+
+| Contract |
+|---|
+| [`serve/bom`](serve/bom.md) |
+| [`serve/checks`](serve/checks.md) |
+| [`serve/decisions`](serve/decisions.md) |
+| [`serve/diff`](serve/diff.md) |
+| [`serve/error`](serve/error.md) |
+| [`serve/events`](serve/events.md) |
+| [`serve/files`](serve/files.md) |
+| [`serve/flow`](serve/flow.md) |
+| [`serve/interfaces`](serve/interfaces.md) |
+| [`serve/part`](serve/part.md) |
+| [`serve/parts-index`](serve/parts-index.md) |
+| [`serve/project`](serve/project.md) |
+| [`serve/requirements`](serve/requirements.md) |
+| [`serve/shared`](serve/shared.md) |
+| [`serve/versions`](serve/versions.md) |
+
 ### `server`
 
 | Contract |

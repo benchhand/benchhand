@@ -1,0 +1,17 @@
+...@../../classes
+direction: right
+
+"serve_error": {
+  class: document
+  label: "error  «document»"
+  shape: sql_table
+  "status": "ServeErrorStatus = 400|404|405|503" { constraint: "req" }
+  "findings": "finding[1..16]" { constraint: "req" }
+}
+"stub__common_finding": {
+  class: stub
+  label: "finding\n(common/finding)"
+  link: "../../common/finding/finding.svg"
+}
+
+"serve_error"."findings" -> "stub__common_finding": "findings [1..16]" { class: association }
