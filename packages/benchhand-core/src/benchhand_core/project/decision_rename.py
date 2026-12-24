@@ -45,6 +45,7 @@ from pathlib import PurePosixPath
 
 import pygit2
 from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.intent_schema import PlanKind
 from benchhand_contracts.models.store.result_schema import (
     DecisionReply,
@@ -80,9 +81,12 @@ from benchhand_core.project.decisions import (
 from benchhand_core.project.drafts import DRAFT_MESSAGE, take_draft_held
 from benchhand_core.project.load import DECISIONS_DIR, FRONT_MATTER
 from benchhand_core.project.onepath import conflict, sha256_of
-from benchhand_core.project.plan import Plan, PlanStep, begin_held
+from benchhand_core.project.pending_save import SYNC_FAILED
+from benchhand_core.project.plan import Plan, PlanStep, Replayed, begin_held
+from benchhand_core.project.plan import stored_reply as finished_reply
 from benchhand_core.project.plan_records import RECORD_INVALID, read_result, result_too_large, utc_now
 from benchhand_core.project.read import TOML_CAP_BYTES, too_large_finding
+from benchhand_core.project.refs import RefSyncError
 from benchhand_core.project.slots import observe_below
 from benchhand_core.record.finding import error
 from benchhand_core.storage.inside import FileOverCapError, NotRegularFileError, read_regular_below
@@ -101,14 +105,32 @@ _SIGNATURE = ("benchhand", "benchhand@localhost")
 def update_decision(call: DecisionSite, change: DecisionChange) -> Written:
     """Update the decision ``change`` names: in place, or by a retitle when its slug changes."""
 
-    return settled_run(call, lambda: _stored(call, change) or _update(call, change))
+    try:
+        return settled_run(call, lambda: _stored(call, change) or _update(call, change))
+    except RefSyncError as failed:
+        return Written(None, (_unsynced(failed),))
+
+
+def _unsynced(failed: RefSyncError) -> Finding:
+    """A B2 of the retitle's plan that failed: no reply is given before that barrier holds (ADR-0032 decision 23).
+    The refs are as they were, and a retry with the same ``op_id`` runs the barrier again."""
+    message = (
+        f"{failed.ref} couldn't be synced to disk, so the update reports no result yet; a retry with the same "
+        "op_id syncs it again"
+    )
+    return error(SYNC_FAILED, DECISIONS_DIR, message, subject=failed.ref)
 
 
 def _stored(call: DecisionSite, change: DecisionChange) -> Written | None:
-    """A stored reply of ``op_id``, a retitle's plan reply included, or the refusal of an interrupted plan."""
+    """A stored reply of ``op_id``, a retitle's plan reply included, or the refusal of an interrupted plan. A
+    retitle's reply goes through :func:`~benchhand_core.project.plan.stored_reply`: while ``<W>/intent`` still
+    carries its ``op_id``, the plan is unfinished and the call is ``write.interrupted``, never the stored reply. A
+    kill at ``result.created`` leaves ``<W>/head`` at D, a later one at the goal; either way a replay finishes the
+    plan. Once the intent is gone, its delete's B2 runs again first, and a failed sync raises ``RefSyncError``, which
+    :func:`update_decision` reports as ``store.sync_failed``."""
     stored = read_result(call.site, change.op_id)
     if isinstance(stored, ResultRecord) and isinstance(stored.reply, PlanReply):
-        return plan_reply(stored.reply, change.decision_id)
+        return plan_reply(finished_reply(call.site, stored), change.decision_id)
     return stored_reply(call.site, change.op_id)
 
 
@@ -126,13 +148,18 @@ def _update(call: DecisionSite, change: DecisionChange) -> Written:
     return _retitle(call, current, change, slug)
 
 
-def plan_reply(reply: PlanReply, identifier: str) -> Written:
-    """The first reply of a retitle whose plan finished, as its result holds it; ``write.record_invalid`` for a
-    result of another plan, such as a restore's."""
-    if reply.decision is None or reply.decision.decision != identifier:
+def plan_reply(replayed: Replayed | Finding, identifier: str) -> Written:
+    """A retitle's reply as its plan gave it, run or stored: the refusal, as an error, of a plan that didn't run,
+    such as ``write.interrupted``; the findings of one that stopped; ``write.record_invalid`` for a result of
+    another plan, such as a restore's; else the decision's reply with the plan's findings."""
+    if isinstance(replayed, Finding):
+        return Written(None, (replayed.model_copy(update={"severity": Severity.error}),))
+    if not replayed.finished:
+        return Written(None, replayed.findings)
+    if replayed.decision is None or replayed.decision.decision != identifier:
         message = f"the stored reply of this op_id is no retitle of {identifier}; name a new op_id"
-        return Written(None, (error(RECORD_INVALID, DECISIONS_DIR, message),))
-    return Written(reply.decision)
+        return Written(None, (error(RECORD_INVALID, DECISIONS_DIR, message), *replayed.findings))
+    return Written(replayed.decision, replayed.findings)
 
 
 # --- the retitle -----------------------------------------------------------------------------------------------
@@ -261,15 +288,7 @@ def _begin(
         kept=kept,
         recheck=lambda: _moved(retitle),
     )
-    replayed = begin_held(retitle.call.site, plan)
-    if isinstance(replayed, Finding):
-        return Written(None, (replayed,))
-    if not replayed.finished:
-        return Written(None, replayed.findings)
-    if replayed.decision is None:  # the plan's result holds no reply of this decision: benchhand's own record
-        message = f"the retitle's result names no reply of {retitle.change.decision_id}; name a new op_id"
-        return Written(None, (error(RECORD_INVALID, DECISIONS_DIR, message), *replayed.findings))
-    return Written(replayed.decision, replayed.findings)
+    return plan_reply(begin_held(retitle.call.site, plan), retitle.change.decision_id)
 
 
 def _moved(retitle: _Retitle) -> Finding | None:

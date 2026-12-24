@@ -233,6 +233,51 @@ def test_a_retitle_killed_after_each_path_ends_with_one_file_and_every_link_reso
         _one_file_and_every_link_resolving(folder)
 
 
+def _intent(folder: Path) -> str:
+    site = site_at(folder)
+    reference = site.store.repo.references.get(site.state.ref("intent"))
+    assert reference is not None
+    return str(reference.target)
+
+
+def _head(folder: Path) -> str:
+    site = site_at(folder)
+    return str(site.store.repo.references[site.state.ref("head")].target)
+
+
+def _written(folder: Path) -> dict[str, str]:
+    """Every entry under ``folder`` but the audit log, which each tool call appends to."""
+    return {
+        path: entry for path, entry in snapshot(folder).items() if not path.startswith(".benchhand/logs/")
+    }
+
+
+def test_a_retitle_killed_after_its_result_is_interrupted_on_a_retry_before_the_replay_and_ok_after_it(
+    project: Project,
+) -> None:
+    """The stored reply says the retitle is done, but ``<W>/head`` is still D and the intent carries the op_id: a
+    retry with the op_id before any replay is ``write.interrupted``, never that reply, and touches nothing; once
+    ``--resume`` finished the plan, the same retry returns it (bead bhn-8bx0v)."""
+    arguments = _retitle_arguments(_cited(project))
+    child = Child(project.folder, arguments, "result.created")
+    child.wait()
+    child.kill()
+    d, intent, unchanged = _head(project.folder), _intent(project.folder), _written(project.folder)
+
+    early = project.write(**arguments)
+
+    found = [(finding["code"], finding["severity"]) for finding in early.get("findings", [])]
+    assert (early["status"], found) == ("refused", [("write.interrupted", "error")]), early
+    assert (_head(project.folder), _intent(project.folder)) == (d, intent)
+    assert _written(project.folder) == unchanged
+    resumed = replay(site_at(project.folder), RESUME)
+    assert isinstance(resumed, Replayed) and resumed.finished, resumed
+    retried = project.write(**arguments)
+    assert retried["status"] == "ok", retried
+    assert (retried["payload"]["decision"], retried["payload"]["path"]) == ("DR-003", SHOULDER)
+    assert _head(project.folder) != d
+
+
 # --- the reply a kill leaves to the next open [C-17] -------------------------------------------------------------
 
 HINGE = "decisions/DR-004-hinge-pin.md"

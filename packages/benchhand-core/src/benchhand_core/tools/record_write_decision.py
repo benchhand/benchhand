@@ -59,6 +59,7 @@ _ERROR_CODES = frozenset(
     {
         "storage.busy",
         "store.format_unknown",
+        "store.sync_failed",
         "write.record_invalid",
         "write.cross_device",
         "record.unreadable",
