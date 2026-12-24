@@ -10,7 +10,9 @@ Two sources plan steps for ``SetupPlanner``, with its step and source types:
   step on Debian-family systems, a manual step elsewhere, and no step off Linux. Phase 3 plans it only. Its run
   is refused as not built until ``bhn-f2gy`` swaps in the Debian install.
 - :class:`StorageSource` plans the managed files and the main line through spec 003's ``storage.setup(layout)``
-  entry point (FR-039). Outside git it plans no main-line step and its managed-files step says why.
+  entry point (FR-039), for a project on the old layout, which ``design/`` marks, alone: a project on the v8 layout
+  has no product record, so it plans no step there and never fails on one. Outside git it plans no main-line step
+  and its managed-files step says why.
 
 Reading ``os-release`` is the only host probe here, and it is injected. A refusal names the :class:`NotBuilt`
 exception, never a path or a value read from the host."""
@@ -200,7 +202,8 @@ _CALL = "record.storage.call"
 
 
 class StorageSource:
-    """The managed-files and main-line steps, through spec 003's ``storage.setup`` (FR-039).
+    """The managed-files and main-line steps, through spec 003's ``storage.setup`` (FR-039), of a project on the old
+    layout alone: one with no ``design/`` folder, a v8 project, gets no step, and nothing of it is read.
 
     The plan reads the product record, once and through the context's opener in a tool call so the stamp names
     the bytes it planned from, the two managed files and the git branch, and writes nothing. It refuses a
@@ -219,10 +222,14 @@ class StorageSource:
 
     def plan(self, context: SetupContext) -> Sequence[SetupStep]:
         layout = ProjectLayout(context.root)
+        if not layout.design.is_dir():
+            return []  # a v8 project: the storage steps are the old layout's, and it has no product record
         settled_transaction_state(layout.root)
         product = document_from_text(documents.PRODUCT, _product_text(layout, context))
         storage = product.storage
-        stale = stale_managed_files(layout, storage.sealed_binaries if storage else None)
+        stale = stale_managed_files(
+            layout, storage.sealed_binaries if storage else None, reads=context.reported
+        )
         if isinstance(stale, IgnoresRefused):
             raise PathOutsideRootError(stale.finding.code)
         now = NoBranch.RECORDED if storage and storage.main_line else _branch_now(layout)

@@ -11,9 +11,13 @@ bundles in ``rules/`` being equal byte for byte, with no ``.celbundle.mac`` file
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import os
 import shutil
+import sys
+import textwrap
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -32,7 +36,9 @@ from benchhand_core.cel import compile as celcompile
 from benchhand_core.cel.bundle import Origin, RuleListSource, load_bundle
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.middleware.audit import AUDIT_PATH
+from benchhand_core.project.open import Opened, open_project
 from benchhand_core.providers import builtin, discovery
+from benchhand_core.storage import atomic
 from typer.testing import CliRunner, Result
 
 MakeEdge = Callable[..., Edge]
@@ -886,3 +892,123 @@ def test_the_default_root_outside_a_project_prints_the_refusal_envelope(
     )
     assert "--project" in envelope["findings"][0]["action"]
     assert [(a["tool"], a["needs_user"]) for a in envelope["next_actions"]] == [("rules.compile", True)]
+
+
+def test_a_v8_projects_default_compile_matches_the_host_load(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+) -> None:
+    """A project on the v8 layout, opened as ``project.open`` opens it and with no ``design/``, is the default
+    root's project: its ``rules/`` list gets the bundle beside it, the bytes a host load of the same list writes."""
+    ran, loaded = (v8_project(tmp_path / name) for name in ("ran", "loaded"))
+
+    result = run(make_edge, monkeypatch, ["rules", "compile", "--json", "--project", str(ran)], cwd=tmp_path)
+
+    assert result.exit_code == 0, result.output
+    assert [b["bundle"] for b in envelope_of(result)["payload"]["bundles"]] == [
+        "rules/dispatch.celbundle.json"
+    ]
+    source = RuleListSource(Origin.project, RuleListKind.dispatch, "dispatch.cel.toml", loaded)
+    load_bundle(CelHost(SCOPES), source, compiler=celcompile.compile_rule_list)
+    assert set(bundles(ran)) == {"rules/dispatch.celbundle.json"}
+    assert bundles(ran) == bundles(loaded)  # byte for byte
+
+
+def v8_project(folder: Path) -> Path:
+    """A v8 project with one list in ``rules/``, opened with ``init``: its ``benchhand.toml`` names its id, and its
+    repository and this worktree's location are recorded."""
+    listing(folder / "rules", "dispatch.cel.toml")
+    opened = open_project(folder, init=True)
+    assert isinstance(opened, Opened), opened
+    assert not (folder / "design").exists()
+    return folder
+
+
+def at_destination(
+    folder: Path, destination: Path, *, default: Path, publishing: Path, before: str = ""
+) -> Path:
+    """A stand-in for the compile tool that runs the real one: ``publishing`` for a compile whose ``--root`` is
+    ``destination``, so the tool publishes there, after the Python statements ``before``, and ``default`` for any
+    other call, ``version`` among them."""
+    folder.mkdir(parents=True, exist_ok=True)
+    script = folder / "benchhand-celcheck"
+    script.write_text(
+        f"#!{sys.executable}\nimport os, sys\nargs = sys.argv[1:]\ntool = {str(default)!r}\n"
+        f"if args[:1] == ['compile'] and os.path.realpath(args[args.index('--root') + 1]) == "
+        f"{os.path.realpath(destination)!r}:\n"
+        f"    tool = {str(publishing)!r}\n{textwrap.indent(textwrap.dedent(before), '    ')}\n"
+        "os.execv(tool, [tool, *args])\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return script
+
+
+def test_a_folder_swapped_for_a_link_as_the_bundle_is_published_leaves_the_outside_bundle(  # noqa: PLR0913
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    celcheck: Path,
+    user_config_dir: Path,
+) -> None:
+    """A provider's ``sub/`` moved away just as its bundle is published, after every check of the path, and left
+    behind as a link to a sibling folder outside the provider, takes nothing there: the bundle that sibling holds
+    stays as it was, and no file is made in it. The swap runs at the step that publishes into the destination,
+    whichever process does it: the compile tool's run, or a host rename by path (``write_atomic``)."""
+    provider = listed_policy(user_config_dir, user_config_dir / "acme")
+    listing(provider, "sub/dispatch.cel.toml")
+    sibling = tmp_path / "sibling"
+    sibling.mkdir()
+    (sibling / "dispatch.celbundle.json").write_text("the sibling's own bundle")
+    sub, moved = provider / "sub", provider / "sub.moved"
+    swap = f"os.rename({str(sub)!r}, {str(moved)!r})\nos.symlink({str(sibling)!r}, {str(sub)!r})\n"
+    tool = at_destination(tmp_path / "tool", provider, default=celcheck, publishing=celcheck, before=swap)
+    monkeypatch.setenv(celcompile.ENVIRONMENT_VARIABLE, str(tool))
+
+    def swapped_then_written(path: Path, data: bytes, **kwargs: Any) -> None:
+        exec(swap, {"os": os})  # noqa: S102 - the same swap, at a host's publish by path
+        atomic.write_atomic(path, data, **kwargs)
+
+    monkeypatch.setattr(celcompile, "write_atomic", swapped_then_written, raising=False)
+
+    result = run(make_edge, monkeypatch, ["rules", "compile", str(provider), "--json"], cwd=tmp_path)
+
+    assert sub.is_symlink()  # the swap ran
+    assert tree(sibling) == {"dispatch.celbundle.json": b"the sibling's own bundle"}
+    envelope = envelope_of(result)
+    assert (result.exit_code, envelope["status"]) == (1, "error")
+    assert envelope["payload"]["bundles"] == []
+
+
+def test_a_failed_folder_sync_after_the_rename_is_a_failed_compile(  # noqa: PLR0913
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    celcheck: Path,
+    celcheck_failing_sync: Path,
+    user_config_dir: Path,
+) -> None:
+    """The sync of the destination folder after the rename fails with EIO: the bundle may be in place, but whether
+    it survives a crash is unknown, so the compile is ``cel.compile.failed`` with no bundle entry. The fault is
+    injected at that one sync, whichever process runs it: the compile tool's publish, or the host's folder sync
+    (``storage.atomic.sync_folder``)."""
+    provider = listed_policy(user_config_dir, user_config_dir / "acme")
+    listing(provider, "sub/dispatch.cel.toml")
+    destination = provider / "sub"
+    tool = at_destination(tmp_path / "tool", provider, default=celcheck, publishing=celcheck_failing_sync)
+    monkeypatch.setenv(celcompile.ENVIRONMENT_VARIABLE, str(tool))
+    synced = atomic.sync_folder
+
+    def failing_at_the_destination(folder: Path) -> None:
+        if Path(folder).resolve() == destination.resolve():
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        synced(folder)
+
+    monkeypatch.setattr(atomic, "sync_folder", failing_at_the_destination)
+
+    result = run(make_edge, monkeypatch, ["rules", "compile", str(provider), "--json"], cwd=tmp_path)
+
+    envelope = envelope_of(result)
+    assert (result.exit_code, envelope["status"]) == (1, "error")
+    assert [finding["code"] for finding in envelope["findings"]][:1] == ["cel.compile.failed"]
+    assert envelope["payload"]["bundles"] == []
+    assert (destination / "dispatch.celbundle.json").is_file()  # renamed before the sync that failed

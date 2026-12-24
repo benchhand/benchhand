@@ -7,13 +7,15 @@ FR-058, FR-059; research R8; critique C6; bead bhn-wqqi). Every case runs the co
 
 The plan comes from step sources. Most cases give the body a source double, whose automatic steps write a marker
 file under ``effects`` when they run and whose FreeCAD download counts the bytes it fetched, so a snapshot of the
-files and the byte count show that a call without consent has no setup effect. One case runs spec 003's real
-storage source on a real project."""
+files and the byte count show that a call without consent has no setup effect. Some cases run the real sources:
+spec 003's storage source on a project of the old layout, and the solver source, with a host that has neither
+solver, on the v8 ``fea-beam`` fixture and on the parts it plans from."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -27,8 +29,10 @@ from benchhand.cli.edge import Edge
 from benchhand_contracts.models.env.setup_schema import SetupStep
 from benchhand_core.env import setup_tool as env_tools
 from benchhand_core.env import steps as env_steps
-from benchhand_core.env.setup import FREECAD_DOWNLOAD_STEP, SetupContext, StepDone, StepOutcome
-from benchhand_core.env.steps import MANAGED_FILES_STEP, StorageSource
+from benchhand_core.env.setup import FREECAD_DOWNLOAD_STEP, SetupContext, StepDone, StepOutcome, StepSource
+from benchhand_core.env.solvers import SOLVER_STEP, SolverSource
+from benchhand_core.env.steps import MANAGED_FILES_STEP, StorageSource, SystemLibrariesSource
+from benchhand_core.freecad.host import Host as MachineHost
 from benchhand_core.middleware import Chain, Surface
 from benchhand_core.middleware import findings as chain_codes
 from benchhand_core.middleware.audit import AUDIT_PATH
@@ -40,6 +44,8 @@ PRODUCT = Path(__file__).resolve().parents[3] / (
 )
 FREECAD_BYTES = 812_646_400
 RETRY = "benchhand setup --yes"
+FEA_BEAM = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "fea-beam"
+PART = "parts/BEAM-0001/part.toml"
 
 
 def planned_step(identifier: str, **fields: Any) -> SetupStep:
@@ -489,3 +495,89 @@ def test_help_and_usage_errors_make_no_call(
     misused = run(make_edge, ["setup", "--no-such-option"])
 
     assert (helped.exit_code, misused.exit_code, calls) == (0, 2, [])
+
+
+def no_solver_sources(tmp_path: Path) -> tuple[StepSource, ...]:
+    """The installed sources in their order (``env.setup.installed_sources``), each over a host that is injected: a
+    Linux machine with an empty ``PATH`` and no FreeCAD install, so neither gmsh nor ccx is there, and the system
+    libraries' probe off, so no step of this machine's own runs."""
+    machine = MachineHost("linux", "x86_64", tmp_path, {"PATH": ""}, tmp_path / "data")
+    return (StorageSource(), SystemLibrariesSource(dict, linux=False), SolverSource(machine))
+
+
+def test_setup_on_a_v8_project_plans_the_solver_step_and_downloads_nothing(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project on the v8 layout, ``fea-beam`` as it ships with no ``design/``, is bound and planned: the storage
+    source, whose steps are the old layout's, plans none and never fails on the product record it has none of, and
+    the solver step stays manual and planned, so nothing is downloaded or written."""
+    project = tmp_path / "fea-beam"
+    shutil.copytree(FEA_BEAM, project)
+    sources = no_solver_sources(tmp_path)
+    monkeypatch.setattr(env_tools, "installed_sources", lambda: sources)
+    monkeypatch.chdir(tmp_path)
+    before = snapshot(tmp_path)
+
+    result = run(make_edge, ["setup", "--yes", "--json", "--project", str(project)])
+
+    assert result.exit_code == 0, result.output
+    envelope = json.loads(result.stdout)
+    assert envelope["status"] == "ok"
+    steps = envelope["payload"]["steps"]
+    assert [(step["id"], step["kind"], step["state"]) for step in steps] == [
+        (SOLVER_STEP, "manual", "planned")
+    ]
+    assert [step.get("downloads", []) for step in steps] == [[]]
+    assert snapshot(tmp_path) == before  # no download, and no file written but the audit's
+
+
+def test_the_stamp_names_the_part_files_the_solver_plan_read(
+    project: Path, make_edge: MakeEdge, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether a part has a ``[[load_case]]`` decides the solver step, so each part file the plan reads is an input
+    of the call, stamped with the bytes read (FR-058): adding the load case adds the step and changes the entry. The
+    solver source alone plans, so no other step comes and goes."""
+    solver = no_solver_sources(tmp_path)[-1]
+    monkeypatch.setattr(env_tools, "installed_sources", lambda: (solver,))
+    shutil.copytree(FEA_BEAM / "parts", project / "parts")
+    part = project / PART
+    with_load_case = part.read_text()
+    part.write_text(with_load_case[: with_load_case.index("# Fixed at")])
+
+    def stamped() -> tuple[list[str], tuple[Any, str]]:
+        result = run(make_edge, ["setup", "--yes", "--json"])
+        assert result.exit_code == 0, result.output
+        envelope = json.loads(result.stdout)
+        [entry] = [item for item in envelope["provenance"]["inputs"] if item["path"] == PART]
+        assert entry["sha256"] == hashlib.sha256(part.read_bytes()).hexdigest()
+        steps = [step["id"] for step in (envelope["payload"] or {}).get("steps", [])]
+        return steps, (entry.get("root"), entry["sha256"])
+
+    steps_without, entry_without = stamped()
+    part.write_text(with_load_case)
+    steps_with, entry_with = stamped()
+
+    assert (steps_without, steps_with) == ([], [SOLVER_STEP])
+    assert entry_without[0] is entry_with[0] is None  # the project root
+    assert entry_without != entry_with
+
+
+def test_the_stamp_names_the_managed_files_the_storage_plan_compared(
+    project: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether a managed file matches its content decides the managed-files step, so each one the plan read for that
+    comparison is an input of the call, stamped with the bytes it read (FR-058)."""
+    monkeypatch.setattr(env_tools, "installed_sources", lambda: (StorageSource(),))
+    gitignore = project / ".benchhand" / ".gitignore"
+    gitignore.parent.mkdir()
+    gitignore.write_bytes(b"an edited managed file\n")
+    read = hashlib.sha256(gitignore.read_bytes()).hexdigest()
+
+    result = run(make_edge, ["setup", "--yes", "--json"])
+
+    assert result.exit_code == 0, result.output
+    inputs = json.loads(result.stdout)["provenance"]["inputs"]
+    assert [
+        (item.get("root"), item["sha256"]) for item in inputs if item["path"] == ".benchhand/.gitignore"
+    ] == [(None, read)]
+    assert gitignore.read_bytes().startswith(b"# Managed by benchhand")  # the step restored it after the read

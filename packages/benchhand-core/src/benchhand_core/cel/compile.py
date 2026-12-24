@@ -20,18 +20,20 @@ The host reads the list's bytes once and feeds them to the tool on standard inpu
 read it: the version check reads that manifest's checkers of record, and the tool reads copies of those manifest
 and descriptor-set bytes, written to its working folder, so it compiles against the profile the load reported.
 
-Stage, then publish. The tool writes the bundle into a staging folder of its working folder, never into the
-destination. The host reads the staged bundle and checks that its ``source_sha256`` is the hash of the bytes it
-fed; only then does it publish it, and a compile that is refused, fails or runs out of time makes and touches
-nothing at the destination (R9). A project's bundle is a file Git or an editor may touch, so the host installs it
+The tool publishes the bundle whole, and only for a list it compiled: a temporary file in the destination folder,
+which it opens confined to the root it is given, and a rename relative to that open folder, so a folder of the
+destination swapped for a link meanwhile can't take the bundle outside the root; a folder sync after the rename that
+fails is a failed publish, which the host refuses with ``cel.compile.failed``. A project's bundle is a file Git or an
+editor may touch, so the tool publishes it into its own working folder, never the project, and the host installs it
 at ``rules/<name>.celbundle.json`` by a one-path write (``project.onepath``) under the project's lock, only while the
 list still holds the bytes this compile read and the path the bundle it held when the compile began: otherwise the
 compile is ``write.conflict`` and nothing is replaced, so an older compile never overwrites a newer bundle
 (ADR-0026). The list is checked before the write and again inside it, once the path is classified and before
 anything moves. Each read of the bundle stops past ``MAX_ARTIFACT_BYTES``: a bundle past it is ``cel.limit.exceeded``
 and kept. The write's warnings, such as ``write.recovered``, are the compile's ``findings``. Benchhand's and a
-provider's bundles the host makes the destination folder for, and any folder above it that is missing, and renames
-into place whole, a temporary file beside it then a rename (``storage.atomic``).
+provider's bundles the tool publishes in place, below the list's root as the host resolved and checked it before the
+tool ran; the host checks that folder again once the tool is done, and reads the bundle back from it to check its
+``source_sha256`` against the hash of the bytes it fed.
 The tool runs from a direct argument list, in a fresh working folder outside the list's root (a ``TMPDIR`` inside
 it gives way to a system temporary folder), with an environment of ``HOME`` and
 ``TMPDIR`` only. It has ``COMPILE_TIMEOUT_SECONDS`` and ``MAX_OUTPUT_BYTES``; a child past either is killed with its
@@ -91,7 +93,6 @@ from benchhand_core.project.slots import OTHER, OVERSIZE, observe
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.formats import MAX_TEXT_BYTES
-from benchhand_core.storage.atomic import PublishedSyncError, make_dirs, write_atomic
 from benchhand_core.storage.inside import PathOutsideRootError, inside, read_regular
 from benchhand_core.storage.lock import StorageBusyError, hold_folder_lock, hold_store_lock
 
@@ -305,9 +306,9 @@ def compile_rule_list(
 ) -> RuleListCompile:
     """Compile ``source`` from ``text``, the list's bytes as the caller read them once, and return the compile it
     ran. ``profile`` is the scope's profile as the caller read it; without one the packaged profile is read here.
-    The tool writes the bundle into a staging folder; the host publishes it once it has checked it, and not before:
-    the bundle of a project's list by ``publish_project_bundle``, any other at ``source.bundle_root``. Raises
-    ``CompileRefused`` for no trusted
+    The bundle of a project's list the tool writes into its working folder, and the host installs it by
+    ``publish_project_bundle``; any other the tool publishes at ``source.bundle_root``. Raises ``CompileRefused``
+    for no trusted
     tool, a tool that isn't of record, a list that doesn't compile, a bound passed and a bundle that isn't the
     list's."""
     try:
@@ -325,26 +326,26 @@ def compile_rule_list(
         anchor = _destination(source)  # a redirected destination is refused before the tool runs
         project = source.origin is Origin.project
         start = _destination_start(source) if project else None
-        stage = _output_folder(work)
+        root = _output_folder(work) if project else anchor
         argv = [
             str(tool),
             "compile",
             "--scope", str(manifest),
             "--kind", source.kind.value,
-            "--root", str(stage),
+            "--root", str(root),
             "--file", source.file,
-            "--out", str(stage / source.bundle_file),
+            "--out", str(root / source.bundle_file),
             *_project_path(source),
             "-",
         ]  # fmt: skip
         _judge_run(source, _start(source, argv, text, work))
-        data = _bundle_bytes(source, stage, text)
         if project:
+            goal = _bundle_bytes(source, root, text)
             fault_point(COMPILED_POINT)
-            published, findings = publish_project_bundle(source, text, start, data)
+            published, findings = publish_project_bundle(source, text, start, goal)
         else:
-            _publish(source, data, anchor)
-            published, findings = hashlib.sha256(data).hexdigest(), ()
+            _still_at(source, anchor)
+            published, findings = hashlib.sha256(_bundle_bytes(source, anchor, text)).hexdigest(), ()
     fields = {
         "file": source.file,
         "reason": reason.value,
@@ -419,7 +420,7 @@ def _destination(source: RuleListSource) -> Path:
     """The folder the bundle goes into, resolved: the project's ``rules/`` for a project's list, else the list's own
     root. The bundle's folder must resolve inside it, so a path that a link redirects anywhere else, another folder
     of the project among them, is refused before anything is written (FR-043, FR-069). Resolving
-    writes nothing: the folders are made only when the bundle is published."""
+    writes nothing: the tool makes a missing folder when it publishes the bundle."""
     relative = PROJECT_LISTS if source.origin is Origin.project else "."
     try:
         root = source.root.resolve() / relative
@@ -433,27 +434,13 @@ def _destination(source: RuleListSource) -> Path:
     return root
 
 
-def _publish(source: RuleListSource, data: bytes, anchor: Path) -> None:
-    """Publish ``data``, the staged bundle the host has checked, at the bundle's destination: the last step of a
-    compile. ``anchor`` is the destination as it was checked before the tool ran: the destination is resolved and
-    checked again, and refused unless it is still that folder, so a root moved during the compile, and left behind
-    as a link to another tree, gets nothing in either. Its missing folders are made, and the bundle goes into
-    place whole by a rename; a file there that isn't regular is never replaced (FR-043)."""
-    root = _destination(source)
-    if root != anchor:
+def _still_at(source: RuleListSource, anchor: Path) -> None:
+    """Refuse a compile whose destination no longer resolves to ``anchor``, the folder checked before the tool ran
+    and the one it published into: a root moved during the compile, and left behind as a link to another tree, gets
+    no bundle entry, and the tree the link leads to is never read as the bundle's (FR-043)."""
+    if _destination(source) != anchor:
         message = "the bundle's destination no longer resolves to the folder it was checked as"
         raise CompileRefused([_finding(source, None, PATH_OUTSIDE_ROOT, message)])
-    target = root / source.bundle_file
-    if target.is_symlink() or (target.exists() and not target.is_file()):
-        message = f"the path {source.bundle_file} isn't a regular file, which a bundle never replaces"
-        raise CompileRefused([_finding(source, None, PATH_OUTSIDE_ROOT, message)])
-    try:
-        make_dirs(target.parent)
-        write_atomic(target, data)
-    except PublishedSyncError:
-        pass  # the bundle is in place under its name; only the folder's sync failed
-    except OSError:
-        raise _refusal(source, COMPILE_FAILED, "the bundle can't be published") from None
 
 
 def _project_path(source: RuleListSource) -> list[str]:
@@ -563,8 +550,8 @@ def _tool_finding(line: bytes) -> _ToolFinding | None:
 
 
 def _bundle_bytes(source: RuleListSource, root: Path, text: bytes) -> bytes:
-    """The bytes of the bundle the tool wrote into ``root``, its staging folder, once its ``source_sha256`` is the
-    hash of ``text`` (FR-046)."""
+    """The bytes of the bundle the tool published under ``root``, once its ``source_sha256`` is the hash of ``text``
+    (FR-046)."""
     try:
         data = read_regular(inside(root, source.bundle_file), MAX_ARTIFACT_BYTES)
         recorded = json.loads(data)["rule_list"]["source_sha256"]
@@ -573,7 +560,7 @@ def _bundle_bytes(source: RuleListSource, root: Path, text: bytes) -> bytes:
             [_finding(source, None, PATH_OUTSIDE_ROOT, "the bundle resolves outside its root")]
         ) from None
     except (OSError, ValueError, KeyError, TypeError):
-        raise _refusal(source, COMPILE_FAILED, "the compile tool wrote no readable bundle") from None
+        raise _refusal(source, COMPILE_FAILED, "the compile tool published no readable bundle") from None
     if recorded != hashlib.sha256(text).hexdigest():
         raise _refusal(source, COMPILE_FAILED, "the bundle records another source hash than the list's bytes")
     return data
@@ -585,7 +572,7 @@ def _bundle_bytes(source: RuleListSource, root: Path, text: bytes) -> bytes:
 COMPILED_POINT: Final = "compile.ran"
 """The fault point between the tool's run and the publish of a project's bundle, for the race tests."""
 OUTPUT_FOLDER: Final = "out"
-"""The folder in the tool's working folder that the tool writes the bundle into, before the host publishes it."""
+"""The folder in the tool's working folder that a project's compile publishes its bundle into."""
 
 
 def _output_folder(work: Path) -> Path:

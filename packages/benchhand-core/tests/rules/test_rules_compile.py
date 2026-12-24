@@ -526,18 +526,20 @@ def test_bundle_write_stays_in_the_root(tmp_path: Path, selected: Path) -> None:
     assert victim.read_text() == "not a bundle"
     assert (provider / "dispatch.celbundle.json").is_symlink()
     assert envelope.status == EnvelopeStatus.error
-    # the tool writes into its staging folder, so it never meets the link; the host's publish refuses the
-    # destination by the one write rule, with no place, as the message names the path (FR-043)
-    assert findings_of(envelope) == [("cel.path.outside_root", None, None, None)]
-    assert "dispatch.celbundle.json isn't a regular file" in envelope.findings[0].message
+    # the tool's publish never replaces a file that isn't regular, and the host relays its refusal (FR-046)
+    assert findings_of(envelope) == [
+        ("cel.compile.failed", "provider:dispatch.cel.toml", None, None),
+        ("cel.path.outside_root", "provider:dispatch.cel.toml", None, None),
+    ]
     assert bundles_of(envelope) == []
 
 
-def test_a_provider_folder_moved_during_the_compile_gets_no_bundle_in_either_tree(
+def test_a_provider_folder_moved_during_the_compile_gets_no_entry_and_the_other_tree_no_bundle(
     tmp_path: Path, selected: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The destination checked before the tool ran is the one published into: a provider folder moved away while
-    the tool runs, and left behind as a link to another tree, is refused, and neither tree gets the bundle."""
+    """The destination checked before the tool ran is the one it published into: a provider folder moved away once
+    the tool is done, and left behind as a link to another tree, is refused with no entry; the bundle stays in the
+    folder the tool opened, and the tree the link leads to gets nothing."""
     provider = tmp_path / "site" / "provider"
     listing(provider, "dispatch.cel.toml")
     moved = tmp_path / "site" / "moved"
@@ -562,7 +564,7 @@ def test_a_provider_folder_moved_during_the_compile_gets_no_bundle_in_either_tre
     )
     assert "no longer resolves to the folder it was checked as" in envelope.findings[0].message
     assert bundles_of(envelope) == []
-    assert tree(moved) == before
+    assert set(tree(moved)) == {*before, "dispatch.celbundle.json"}
     assert tree(other) == {"kept.txt": b"unrelated"}
 
 

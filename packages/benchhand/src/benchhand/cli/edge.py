@@ -134,6 +134,14 @@ PROVIDER_AUTHORITY = frozenset({RULES_COMPILE})
 which may write beside a policy provider's lists (spec 009, FR-043). Such a call runs that discovery only when its
 classification needs it, inside a project or outside one, and outside a project no other call runs it, so none reads a
 provider manifest it neither needs nor reports (``Edge.provider_authority``)."""
+V8_COMMANDS = frozenset({("setup",), ("rules", "compile")})
+"""The commands that bind a project on the v8 layout as well as on the old one, each by its command path. A folder
+that ``design/`` marks is an old-layout project, and the command serves it as before: ``setup``'s storage source
+plans from ``design/product.yaml`` there alone (``env.steps.StorageSource``). Any other folder is a project when its
+``benchhand.toml`` marks it, as ``benchhand mcp`` binds one (``resolve_server_project``; design-v8.7 §1), and the
+run's session is then a v8 one (``OneShotSession.on_v8``). The folder's project state is judged where a command
+writes it, by the v8 opener's ``inspect_project`` (``cel.compile.publish_project_bundle``). Every other one-shot
+command resolves its project by ``design/`` alone (``resolve_project``)."""
 CONFIG_REPORTERS = frozenset({("doctor",)})
 """The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076), each by
 its command path: the names the parser resolved, root excluded. Every other command is refused when a file that
@@ -364,6 +372,9 @@ class Edge:
     session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
     """The run's project binding, the one the tool bodies were bound over: a ``OneShotSession`` for a command, and
     for ``benchhand mcp`` a ``ServerSession``, which ``project.open`` may bind after start."""
+    project_marker: str = f"{RECORD_FOLDER}/ folder"
+    """What marks a project for the run's command, which its refusal outside one names: ``design/`` for most, and
+    ``benchhand.toml`` for a command in ``V8_COMMANDS``."""
 
     discovered: Callable[[], discovery.Discovery] | None = None
     """The run's one discovery of its settings, run once when first asked, the provider host's in a project, or None.
@@ -461,7 +472,7 @@ class Edge:
         self.check_project_given(given)
         if self.project_root is None:
             where = "the folder given" if given is not None else "the working directory"
-            refusal = project_refusal(f"{where} is not a project: it has no {RECORD_FOLDER}/ folder", tool)
+            refusal = project_refusal(f"{where} is not a project: it has no {self.project_marker}", tool)
             raise typer.Exit(print_envelope(refusal, command="", as_json=as_json, home=self.home))
         return self.project_root
 
@@ -635,14 +646,20 @@ def resolve_server_project(given: Path | None, cwd: Path) -> Path | None:
         return None
 
 
-def _session(given: Path | None, host: Host, *, server: bool) -> tuple[Path | None, ProjectSession]:
-    """The run's project and session. A command's is resolved by ``design/`` and bound once at start. The server's
-    is resolved on the v8 layout and may bind later; a ``--project`` folder that isn't a v8 project is a start
-    error, ``EdgeFailed`` (FR-026). STUB(bhn-5c5i7): the client's roots aren't asked, so the working directory binds
-    at start."""
+def _session(
+    given: Path | None, host: Host, *, server: bool, v8: bool = False
+) -> tuple[Path | None, ProjectSession]:
+    """The run's project and session. A command's is resolved by ``design/`` and bound once at start; with ``v8``,
+    for a command in ``V8_COMMANDS``, a folder with no ``design/`` is resolved on the v8 layout instead, and its
+    session is a v8 one. The server's is resolved on the v8 layout and may bind later; a ``--project`` folder that
+    isn't a v8 project is a start error, ``EdgeFailed`` (FR-026). STUB(bhn-5c5i7): the client's roots aren't asked,
+    so the working directory binds at start."""
     if not server:
         project = resolve_project(given, host.cwd)
-        return project, _one_shot_session(project, given)
+        if project is not None or not v8:
+            return project, _one_shot_session(project, given)
+        project = resolve_server_project(given, host.cwd)
+        return project, _one_shot_session(project, given, on_v8=project is not None)
     project = resolve_server_project(given, host.cwd)
     if project is None:
         if given is not None:
@@ -655,7 +672,12 @@ def _session(given: Path | None, host: Host, *, server: bool) -> tuple[Path | No
 
 
 def build_edge(
-    given: Path | None, host: Host, cli_limits: Mapping[str, int] | None = None, *, server: bool = False
+    given: Path | None,
+    host: Host,
+    cli_limits: Mapping[str, int] | None = None,
+    *,
+    server: bool = False,
+    command: Sequence[str] = (),
 ) -> Edge:
     """Build the run's edge from the command line's ``--project`` value ``given``, its ``--limit`` values
     ``cli_limits`` by name and ``host``: decide every
@@ -664,10 +686,12 @@ def build_edge(
     ``BENCHHAND_STATE_DIR`` is relative or when the tool registry or the chain can't be built. The edge checks the
     state directory first: before it decides a flag, reads a configuration file, runs a call or writes anything.
     With ``server``, the edge is ``benchhand mcp``'s: its session is a ``ServerSession`` over a v8 project
-    (``_session``), so its registry and chain hold only the tools that work on the v8 layout."""
+    (``_session``), so its registry and chain hold only the tools that work on the v8 layout. ``command`` is the path
+    of the command that runs (``Invocation.command``): one in ``V8_COMMANDS`` binds a v8 project too."""
     state_dir = _state_dir(host.environ)
     decisions = decide(host.flag_provider())
-    project, session = _session(given, host, server=server)
+    v8 = tuple(command) in V8_COMMANDS
+    project, session = _session(given, host, server=server, v8=v8)
     user_config_root = _resolved(host.user_config_dir)
     paths = ConfigPaths(
         user_file=user_config_root / CONFIG_FILE,
@@ -726,6 +750,7 @@ def build_edge(
         session=session,
         discovered=search.found,
         authorized=authorized,
+        project_marker=PROJECT_FILE if v8 else f"{RECORD_FOLDER}/ folder",
     )
 
 
@@ -917,13 +942,14 @@ def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
     )
 
 
-def _one_shot_session(project: Path | None, given: Path | None) -> OneShotSession:
+def _one_shot_session(project: Path | None, given: Path | None, *, on_v8: bool = False) -> OneShotSession:
     """The run's session: bound at start to ``project``, by the ``--project`` option when ``given`` names it and
-    else by the working directory, or never bound outside a project (spec 014, FR-019)."""
+    else by the working directory, or never bound outside a project (spec 014, FR-019). ``on_v8`` says the project
+    is on the v8 layout."""
     if project is None:
         return OneShotSession(None)
     source = BindingSource.option if given is not None else BindingSource.working_directory
-    return OneShotSession(ProjectBinding(project, source.value))
+    return OneShotSession(ProjectBinding(project, source.value), on_v8=on_v8)
 
 
 def _state_dir(environ: Mapping[str, str]) -> Path | None:

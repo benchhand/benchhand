@@ -15,7 +15,7 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -795,8 +795,15 @@ def test_main_reads_the_state_directory_from_the_process_environment(
 ) -> None:
     built: list[Edge] = []
 
-    def build(given: Path | None, host: Host, limits: Mapping[str, int], *, server: bool = False) -> Edge:
-        built.append(edge_module.build_edge(given, host, limits, server=server))
+    def build(
+        given: Path | None,
+        host: Host,
+        limits: Mapping[str, int],
+        *,
+        server: bool = False,
+        command: Sequence[str] = (),
+    ) -> Edge:
+        built.append(edge_module.build_edge(given, host, limits, server=server, command=command))
         return built[-1]
 
     monkeypatch.setattr(cli_module, "build_edge", build)

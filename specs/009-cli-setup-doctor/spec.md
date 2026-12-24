@@ -59,7 +59,7 @@ Actors:
 Decided in other specs on 2026-11-28, and applied here:
 
 - Spec 002: the server compiles a project's own rule lists itself. `benchhand rules compile` serves
-  policy-provider authors and CI. On a project's `design/rules/` it runs the server's own compile (owner,
+  policy-provider authors and CI. On a project's `rules/` it runs the server's own compile (owner,
   009 Q6). This spec owns the command and builds the
   `benchhand-celcheck` wheel in CI, and distribution (list item 42) publishes it. (FR-002, FR-043 to FR-045)
 - Spec 010: a provider's CLI subcommand only diagnoses, or administers that provider's own environment.
@@ -253,7 +253,7 @@ When the host refuses a policy provider's stale or missing bundle, the refusal n
 compile`. The author runs it, and CI runs it for benchhand's own lists. It compiles the rule lists with the
 same pinned tool the server uses, with no download and no Go on the machine. A project's own rule lists need
 no command: the server compiles them itself (spec 002). A user who runs the command on a project's
-`design/rules/` gets that same compile, and the same bundles the server would write.
+`rules/` gets that same compile, and the same bundles the server would write.
 
 **Why this priority**: A benchhand upgrade that changes a scope makes every provider bundle stale, and the
 refusal sends the author here (ADR-0020, amended 2026-11-28). Without the command a policy provider can't
@@ -261,7 +261,7 @@ ship a bundle that loads.
 
 **Independent Test**: On a synthetic policy provider, compile its rule lists and load the bundle. Then
 compile a rule list with a type error, and run the command with the pinned tool missing. Then compile a
-synthetic project's `design/rules/` and compare its bundles with the ones a host load writes.
+synthetic project's `rules/` and compare its bundles with the ones a host load writes.
 
 **Acceptance Scenarios**:
 
@@ -269,7 +269,7 @@ synthetic project's `design/rules/` and compare its bundles with the ones a host
 2. **Given** a rule list with a type error, **When** the author runs `rules compile`, **Then** it reports the file, line and column, writes no entry for that list, and exits 1.
 3. **Given** an install that carries the pinned tool, **When** `rules compile` runs, **Then** it uses that tool and downloads nothing.
 4. **Given** a project with its own rule lists and no bundle, **When** the server loads the flow, **Then** the server compiles them, and the user runs no command.
-5. **Given** a project with its own rule lists, **When** the user runs `rules compile` on `design/rules/`, **Then** the command writes each bundle under `.benchhand/rules/`, and nothing into `design/`. Each file matches the server's load byte for byte.
+5. **Given** a project with its own rule lists, **When** the user runs `rules compile` on `rules/`, **Then** the command writes each bundle beside its list in `rules/`, and nothing else in the project. Each file matches the server's load byte for byte.
 
 ---
 
@@ -550,10 +550,10 @@ install one whose name matches a core command.
   with reason `requested`, and each refusal with its file, line and column. The list's origin decides where
   its bundle goes (spec 002, FR-013 and FR-041):
   - A policy provider's list, or one of benchhand's own in CI, gets its bundle beside it.
-  - For a project's own list, under its `design/rules/`, the command MUST run the compile that a host load
-    runs (spec 002, FR-040), with origin `project`. That compile writes the bundle under the
-    project's `.benchhand/rules/`, and nothing into `design/`. It uses spec 002's bounds (FR-048). A bundle
-    carries no MAC and no per-user key (ADR-0026).
+  - For a project's own list, under its `rules/`, the command MUST run the compile that a host load
+    runs (spec 002, FR-040), with origin `project`. That compile writes the bundle beside its list in
+    `rules/`, and nothing else in the project. It uses spec 002's bounds (FR-048). A bundle carries no MAC
+    and no per-user key (ADR-0026).
 
   Given the same list and tool, a project list's bundle MUST match a host load's byte for byte.
   (Sources: ADR-0020 as amended 2026-11-28, spec 002 FR-013, FR-040, FR-041 and FR-045, lead decision
@@ -794,7 +794,7 @@ install one whose name matches a core command.
   `benchhand_core.env.limits` (`DOWNLOAD_TIMEOUT_S`, `DOWNLOAD_MAX_BYTES`, `EXTRACT_MAX_BYTES`,
   `EXTRACT_MAX_ENTRIES`), and the keys `setup.extract_max_bytes` and `setup.extract_max_entries` are retired too.
   The values are unvalidated estimates, to be measured when spec 28's download lands in Phase 4. Passing one MUST fail only that step, with a finding, while setup runs the other steps it may (FR-035). (Source: analyze S4 and S7; ADR-0026; ADR-0024, amendment.)
-- **FR-069**: `rules compile` MUST read and write only paths that resolve under its root. A project's list is the one exception for writes: spec 002's compile writes its bundle under the project's `.benchhand/rules/`, confined by spec 002's FR-046. Spec 002's compile operation bounds each list: its source size, its compile time, a fixed 10 seconds that is not a setting, and the tool's output (spec 002, FR-048). Passing one gives spec 002's finding for that list and no bundle for it. The walk has no entry, depth or list-count bound (ADR-0024, amendment). (Source: analyze S5 and S7; ADR-0026.)
+- **FR-069**: `rules compile` MUST read and write only paths that resolve under its root. A project's list gets its bundle beside it in the project's `rules/`, by spec 002's compile, confined by spec 002's FR-046. Spec 002's compile operation bounds each list: its source size, its compile time, a fixed 10 seconds that is not a setting, and the tool's output (spec 002, FR-048). Passing one gives spec 002's finding for that list and no bundle for it. The walk has no entry, depth or list-count bound (ADR-0024, amendment). (Source: analyze S5 and S7; ADR-0026.)
 - **FR-070**: Each call that a command makes through the chain MUST leave one audit entry when the audit log
   can be written, and spec 011's `chain.audit.not_written` finding when it can't, with the outcome unchanged.
   A command can make more than one call, as `setup` does. Help, a usage error and an edge failure before

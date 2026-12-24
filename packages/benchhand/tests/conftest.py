@@ -30,23 +30,36 @@ MakeEdge = Callable[..., Edge]
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-@pytest.fixture(scope="session")
-def celcheck(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The compile tool, built once per session from ``tools/celcheck/`` as spec 002's tests build it. A missing
-    ``go`` skips locally; in CI it fails, so the cases can't drop out unseen."""
+def _build_celcheck(tmp_path_factory: pytest.TempPathFactory, *tags: str) -> Path:
+    """The compile tool built from ``tools/celcheck/`` with the build ``tags``. A missing ``go`` skips locally; in CI
+    it fails, so the cases can't drop out unseen."""
     if shutil.which("go") is None:
         if os.environ.get("CI"):
             pytest.fail("go not installed: the compile cases need the compile tool, and CI installs go")
         pytest.skip("go not installed: run `mise install` to build the compile tool")
     out = tmp_path_factory.mktemp("celcheck") / "benchhand-celcheck"
     environment = {**os.environ, "GOTOOLCHAIN": "local", "CGO_ENABLED": "0"}
+    flags = [f"-tags={','.join(tags)}"] if tags else []
     subprocess.run(  # noqa: S603
-        ["go", "build", "-trimpath", "-o", str(out), "."],  # noqa: S607
+        ["go", "build", "-trimpath", *flags, "-o", str(out), "."],  # noqa: S607
         cwd=REPO_ROOT / "tools" / "celcheck",
         env=environment,
         check=True,
     )
     return out
+
+
+@pytest.fixture(scope="session")
+def celcheck(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The compile tool, built once per session from ``tools/celcheck/`` as spec 002's tests build it."""
+    return _build_celcheck(tmp_path_factory)
+
+
+@pytest.fixture(scope="session")
+def celcheck_failing_sync(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The compile tool built with ``celcheck_fault_sync``, whose destination folder sync after the rename fails
+    with EIO (``tools/celcheck/internal/bundle/fault_sync.go``): a fault injected at that one step."""
+    return _build_celcheck(tmp_path_factory, "celcheck_fault_sync")
 
 
 @pytest.fixture(autouse=True)
@@ -124,6 +137,8 @@ def make_edge(
         if bodies is not None:
             monkeypatch.setattr(wiring, "BODIES", MappingProxyType(dict(bodies)))
         invocation = read_invocation(app, argv)
-        return build_edge(invocation.project, host, parse_limit_options(invocation.limits))
+        return build_edge(
+            invocation.project, host, parse_limit_options(invocation.limits), command=invocation.command
+        )
 
     return make

@@ -18,11 +18,16 @@ only places its outcome in an envelope:
   ``setup.source_failed`` and what it could make. A refusal runs no step and writes nothing.
 
 The body reports what it reads (FR-058): each ``benchhand.toml`` the loader read, through the run's inputs, and each
-project file a source plans from, such as the product record ``design/product.yaml``, which the planner reads once
-through the call's ``ToolReport.open_input``, so the stamp names the very bytes the plan was made from. The managed
-files are rendered by code, so no file of the package is read for them."""
+project file a source plans from, each part file whose ``[[load_case]]`` decides the solver step, and on the old
+layout the product record ``design/product.yaml``, which the planner reads once through the call's
+``ToolReport.open_input``, so the stamp names the very bytes the plan was made from. The managed files the old
+layout's storage source compares are read by spec 003's own bounded read, and each is reported with the sha256 of
+the bytes read; one outside the project is kept as the report's refusal, and one removed since its read leaves the
+call unstamped. Their content is rendered by code, so no file of the package is read for them."""
 
 from __future__ import annotations
+
+from collections.abc import Mapping
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.env.setup_schema import SetupInput, StepState
@@ -32,12 +37,13 @@ from benchhand_core.env.setup import (
     CONSENT_MISSING,
     PLAN_CHANGED,
     SOURCE_FAILED,
+    Reported,
     SetupOutcome,
     SetupPlanner,
     installed_sources,
 )
 from benchhand_core.envelope.builder import ResultParts, build
-from benchhand_core.middleware import CallState, Envelope, ToolBody
+from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody, ToolReport
 from benchhand_core.middleware.build import RunInputs
 from benchhand_core.record.finding import Severity
 
@@ -47,7 +53,7 @@ _TOOL = "env.setup"
 RETRY = "benchhand setup --yes"
 """The CLI command a refusal for missing consent names: the edge's retry that agrees to the plan (FR-033)."""
 _NO_PROJECT = (
-    "Setup needs a project folder, one with a design/ folder, so there is no plan to make or to run."
+    "Setup needs a project folder, one with a benchhand.toml, so there is no plan to make or to run."
 )
 
 
@@ -62,10 +68,31 @@ def env_setup_body(inputs: RunInputs) -> ToolBody:
         root = call.context.project_root
         if root is None:
             return _no_project()
-        planner = SetupPlanner(installed_sources(), inputs.home, call.report.open_input)
+        planner = SetupPlanner(
+            installed_sources(), inputs.home, call.report.open_input, _reporter(call.report)
+        )
         return _envelope(planner.call(root, arguments))
 
     return body
+
+
+_GONE = "a managed file setup compared was removed after it was read"
+
+
+def _reporter(report: ToolReport) -> Reported:
+    """Report each project file a source read by itself to ``report``, by its project-relative path with the sha256
+    of the bytes read, in path order (FR-058)."""
+
+    def reported(reads: Mapping[str, str]) -> None:
+        for path, sha256 in sorted(reads.items()):
+            try:
+                report.pre_read_input(None, path, sha256=sha256)
+            except InputOutsideRoots:
+                continue  # kept as the report's refusal, so the call is left unstamped
+            except FileNotFoundError:
+                report.unstampable = _GONE
+
+    return reported
 
 
 def _no_project() -> Envelope:
