@@ -58,7 +58,6 @@ model TopoptRecord {
   library: TopoptLibrary;
 
   mesh: TopoptMesh;
-
   material: Provider.Protocol.SolverElasticMaterial;
 
   /** The load cases, in terms of the mesh's group ids, as the provider received them */
@@ -105,7 +104,6 @@ model TopoptRecord {
   achievedVolumeFraction: float64;
 
   density: TopoptDensity;
-
   field: TopoptField;
 }
 
@@ -242,7 +240,13 @@ model TopoptField {
       elements: 25200,
       quality: #{ worst: 0.41, mean: 0.83 },
       groups: #[
-        #{ id: 1, role: "held", feature: "fixed_end", nodes: 25, elements: 32 },
+        #{
+          id: 1,
+          role: "held",
+          feature: "fixed_end",
+          nodes: 25,
+          elements: 32,
+        },
         #{ id: 2, role: "loaded", feature: "load_end", nodes: 25, elements: 32 }
       ],
     },

@@ -102,6 +102,15 @@ jobs:
           --junitxml=freecad-mesh-tests.xml providers/solver-calculix/tests/test_mesh_gmsh.py
         env:
           BENCHHAND_TEST_GMSH_FROM_FREECAD: "1"
+      # The topology run end to end (M3.21): the core meshes a STEP with the bundle's gmsh through solver-calculix and runs
+      # topopt-scikit on the mesh, each in the environment its shipped lock builds. The case fails without the bundle's gmsh.
+      - name: The topology run with the bundle's gmsh
+        if: steps.install.outcome == 'success'
+        run: >-
+          uv run pytest -c pyproject.toml --rootdir . -p no:cacheprovider -rs --timeout=0
+          providers/topopt-scikit/host_tests/test_topopt_run.py
+        env:
+          BENCHHAND_TEST_GMSH_FROM_FREECAD: "1"
       - name: The evidence record
         if: always()
         run: >-
