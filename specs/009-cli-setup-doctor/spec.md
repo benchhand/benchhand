@@ -366,7 +366,7 @@ install one whose name matches a core command.
   the CLI MUST only parse the arguments, decide the flags and hand over. The container options of `mcp`
   and `install` are distribution's (list item 42). (Source: design plan D1, D4, D10 and sections 7 and 10;
   owner, 2026-11-28, clarify.)
-  *Built 2026-12-24 (owner, bead `bhn-dvcjf.9`).* `install --harness X [--user|--project DIR] [--dry-run]` is built for `claude-code` and `claude-desktop`. It runs the admin descriptor `harness.install`, declared in `contracts/harness/install.tsp` (FR-054). It merges one `benchhand` server entry into the host's own JSON configuration: `.mcp.json` of the project or `~/.claude.json` for Claude Code, and `claude_desktop_config.json` for Claude Desktop. The entry starts the installed `benchhand` program by its absolute path with `mcp`, and with `--project DIR` for a project registration. It keeps every other server and key, writes through a temporary file and a rename, refuses a file that isn't a JSON object with a finding that names it and writes nothing, and changes nothing on a second run. `--dry-run` reports the change. Neither host documents a startup-timeout setting, so none is written. The other hosts of ADR-0009 are not built yet, and an unknown `--harness` is a usage error.
+  *Built 2026-12-24 (owner, bead `bhn-dvcjf.9`).* `install --harness X [--user|--project DIR] [--dry-run]` is built for `claude-code` and `claude-desktop`. It runs the admin descriptor `harness.install`, declared in `contracts/harness/install.tsp` (FR-054). It merges one `benchhand` server entry into the host's own JSON configuration: `.mcp.json` of the project or `~/.claude.json` for Claude Code, and `claude_desktop_config.json` for Claude Desktop. The entry starts the installed `benchhand` program by its absolute path with `mcp`, and with `--project DIR` for a project registration. It keeps every other server and key, writes through a temporary file and a rename, refuses a file that is a link, isn't a JSON object or holds JSON it can't keep exactly with a finding that names it and writes nothing, and changes nothing on a second run. `--project DIR` is resolved as `benchhand mcp --project` resolves it, by a contained `benchhand.toml`, and Claude Code with no option registers the working directory (FR-011). Claude Code's user file follows `CLAUDE_CONFIG_DIR`. `--dry-run` reports the change. Neither host documents a startup-timeout setting, so none is written. The other hosts of ADR-0009 are not built yet, and an unknown `--harness` is a usage error.
 - **FR-004**: `version` MUST print the installed benchhand version. (Source: `cli.py:28` on `main`.)
 
 **Shared behaviour**
@@ -670,8 +670,10 @@ install one whose name matches a core command.
   Clarified 2026-12-21: the stamp covers the files that can change the operation's result; reads made to
   start the CLI and the reads of a run refused before it produces anything are outside it.
 
-  Clarified 2026-12-24: `env.doctor` reads the host configurations as the state of the machine, as it runs
-  `uv --version`. They lie outside every root, so the stamp doesn't list them.
+  Clarified 2026-12-24: `env.doctor` reads the host configurations of `benchhand install`. A project's
+  `.mcp.json` is under the project root, so the stamp lists it with the bytes read. The user's host files lie
+  outside every root and are read as the state of the machine, as `uv --version` runs, so the stamp doesn't list
+  them.
 - **FR-059**: A refusal of any operation of FR-054 MUST be an envelope, `error` with findings or `refused`
   with a reason and a next action, never a raised error. No operation MAY use an audit entry as an input.
   (Source: spec 011, conformance items 10 and 11.)
@@ -863,6 +865,8 @@ install one whose name matches a core command.
   *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct failure class: malformed input of each kind the parser distinguishes (exit 1, FR-064), a usage error and an infrastructure error (each exit 2); and the negative cases that must not exit 2, an ordinary tool error (first finding not `infra.*`) and a refusal, each exiting 1. An `infra.*` finding makes an error exit 2 only as the first finding, so one case has an `infra.*` finding after another. A command inventory can't prove that distinction, so the full listing of commands is checked once statically for the rest.
 - **SC-006**: 0 MCP tools change a gate mode, the default or the rigor, and 100% of `policy set` calls that
   set `design_freeze` or `release` to `auto` are refused with nothing written.
+
+  *Removed 2026-12-24 (owner, bead `bhn-dvcjf.9`).* `policy set` no longer exists (FR-001), so this criterion is history and measures nothing.
 
   *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: a `policy set` that sets `design_freeze` to `auto`, one that sets `release` to `auto`, and an MCP tool that tries a gate mode. That no MCP tool changes a gate mode, the default or the rigor is checked once statically over the registered tools.
 - **SC-007**: For every tool of Phase 3 that both the `debug` and the `mcp` surfaces offer, `debug call` and a

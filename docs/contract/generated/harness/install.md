@@ -52,7 +52,8 @@ Type: object
 | `change` | [`Change`](#change) | yes |  |
 | `dry_run` | boolean | yes | True when the change was only reported, and the file is as it was |
 | `registration` | [`Registration`](#registration) | yes | The benchhand entry the file holds after the write, or would hold after it |
-| `previous` | [`Registration`](#registration) | no | The benchhand entry the file held before, when change is updated |
+| `previous` | [`Registration`](#registration) | no | The benchhand entry the file held before, when change is updated and its command and args were a non-empty text and a list of texts |
+| `removed_keys` | array of string | no | The keys install removed from the benchhand entry it replaced, in this order of type, url, headers, headersHelper and oauth: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. Absent when none was removed `minItems: 1` |
 
 No other properties are allowed.
 
@@ -72,6 +73,28 @@ Example:
       "/home/user/projects/lamp"
     ]
   }
+}
+```
+
+Example:
+
+```json
+{
+  "harness": "claude-code",
+  "config_file": "~/.claude.json",
+  "change": "updated",
+  "dry_run": true,
+  "registration": {
+    "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+    "args": [
+      "mcp"
+    ]
+  },
+  "removed_keys": [
+    "type",
+    "url",
+    "headers"
+  ]
 }
 ```
 

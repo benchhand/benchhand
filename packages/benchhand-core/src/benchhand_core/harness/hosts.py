@@ -9,9 +9,17 @@ The formats are the hosts' own, read from their documentation and not from memor
 
 - Claude Code, https://code.claude.com/docs/en/mcp. A project's servers are the ``mcpServers`` object of
   ``.mcp.json`` at the project's root. User-scoped servers are stored in ``~/.claude.json``, in the same
-  ``mcpServers`` object. An entry with no ``type`` is a stdio server: ``command`` and ``args``. The file's
-  startup limit ``MCP_TIMEOUT`` is an environment variable of the whole host, and a per-server ``timeout`` limits a
-  tool call, not the start, so no per-server startup setting exists to write.
+  ``mcpServers`` object. An entry with no ``type`` is a stdio server: ``command`` and ``args``; a ``url`` with no
+  ``type`` is a configuration error the host skips. A remote entry's ``type`` is ``http`` (or ``streamable-http``),
+  ``sse``, ``ws`` or ``sdk``, with ``url``, ``headers``, ``headersHelper`` and ``oauth`` (``REMOTE_KEYS``). The
+  file's startup limit ``MCP_TIMEOUT`` is an environment variable of the whole host, and a per-server ``timeout``
+  limits a tool call, not the start, so no per-server startup setting exists to write.
+- Claude Code's configuration directory, https://code.claude.com/docs/en/claude-directory ("To have Claude Code use
+  a different directory for your personal settings, session history, plugins, and ``.claude.json`` file, set the
+  ``CLAUDE_CONFIG_DIR`` environment variable") and https://code.claude.com/docs/en/env-vars (``CLAUDE_CONFIG_DIR``:
+  "Override the configuration directory (default: ``~/.claude``)"; a path in it must be absolute, and the host
+  reports "CLAUDE_CONFIG_DIR needs a full path" otherwise). So with ``CLAUDE_CONFIG_DIR`` set, the user file is
+  ``$CLAUDE_CONFIG_DIR/.claude.json``; unset or empty, it is ``~/.claude.json``; a relative value names no file.
 - Claude Desktop, https://modelcontextprotocol.io/docs/develop/connect-local-servers. The ``mcpServers`` object of
   ``claude_desktop_config.json``: ``~/Library/Application Support/Claude/`` on macOS, ``%APPDATA%\\Claude\\`` on
   Windows and ``~/.config/Claude/`` on Linux. The entry is ``command`` and ``args``. The docs name no startup
@@ -31,6 +39,9 @@ from pathlib import Path
 from benchhand_contracts.models.harness.install_schema import Harness, Scope
 
 __all__ = [
+    "CONFIG_DIR_VARIABLE",
+    "PROJECT_FILE",
+    "REMOTE_KEYS",
     "SERVERS_KEY",
     "SERVER_KEY",
     "HostPlaces",
@@ -39,6 +50,8 @@ __all__ = [
     "file_label",
     "desired_entry",
     "entry_command",
+    "remote_keys",
+    "user_file",
 ]
 
 SERVER_KEY = "benchhand"
@@ -47,6 +60,18 @@ SERVERS_KEY = "mcpServers"
 PROJECT_FILE = ".mcp.json"
 USER_FILE = ".claude.json"
 DESKTOP_FILE = "claude_desktop_config.json"
+CONFIG_DIR_VARIABLE = "CLAUDE_CONFIG_DIR"
+"""The variable that moves Claude Code's configuration directory, ``.claude.json`` with it (module docstring)."""
+STDIO = "stdio"
+REMOTE_KEYS = ("type", "url", "headers", "headersHelper", "oauth")
+"""The keys of a Claude Code entry that choose or configure a remote transport. An entry with any of them, other
+than ``"type": "stdio"``, isn't started as a command."""
+
+
+def remote_keys(entry: Mapping[str, object]) -> list[str]:
+    """The keys of ``entry`` that make it something other than a stdio server, in ``REMOTE_KEYS``'s order:
+    ``type`` unless it is ``stdio``, and each other remote key present."""
+    return [key for key in REMOTE_KEYS if key in entry and not (key == "type" and entry[key] == STDIO)]
 
 
 @dataclass(frozen=True)
@@ -98,12 +123,23 @@ def desktop_file(places: HostPlaces) -> Path | None:
 
 
 def config_file(harness: Harness, scope: Scope, places: HostPlaces) -> Path | None:
-    """The file a registration of ``harness`` for ``scope`` is in, or None when its folder is unknown: no home, or
-    no project for a project registration of Claude Code. Claude Desktop has only the user's file."""
+    """The file a registration of ``harness`` for ``scope`` is in, or None when its folder is unknown: no home, a
+    relative ``CLAUDE_CONFIG_DIR``, or no project for a project registration of Claude Code. Claude Desktop has only
+    the user's file."""
     if harness is Harness.claude_desktop:
         return desktop_file(places)
     if scope is Scope.project:
         return None if places.project_root is None else places.project_root / PROJECT_FILE
+    return user_file(places)
+
+
+def user_file(places: HostPlaces) -> Path | None:
+    """Claude Code's user file: ``.claude.json`` in ``CLAUDE_CONFIG_DIR`` when that is set, else in the home folder
+    (module docstring). None for a relative ``CLAUDE_CONFIG_DIR``, which the host refuses too, or for no home."""
+    moved = places.environ.get(CONFIG_DIR_VARIABLE)
+    if moved:
+        folder = Path(moved)
+        return folder / USER_FILE if folder.is_absolute() else None
     return None if places.home is None else places.home / USER_FILE
 
 

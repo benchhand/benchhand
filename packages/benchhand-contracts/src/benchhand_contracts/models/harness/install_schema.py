@@ -96,5 +96,9 @@ class InstallResult(ContractModel):
     """
     previous: Registration | None = None
     """
-    The benchhand entry the file held before, when change is updated
+    The benchhand entry the file held before, when change is updated and its command and args were a non-empty text and a list of texts
+    """
+    removed_keys: Annotated[list[str] | None, Field(min_length=1)] = None
+    """
+    The keys install removed from the benchhand entry it replaced, in this order of type, url, headers, headersHelper and oauth: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. Absent when none was removed
     """

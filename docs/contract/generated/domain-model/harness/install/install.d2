@@ -22,6 +22,7 @@ direction: right
     "dry_run": "boolean" { constraint: "req" }
     "registration": "Registration" { constraint: "req" }
     "previous": "Registration"
+    "removed_keys": "string[1..*]"
   }
   "harness_install__Registration": {
     class: owned

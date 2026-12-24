@@ -966,8 +966,16 @@
           "$ref": "#/$defs/harness.install.Registration"
         },
         "previous": {
-          "description": "The benchhand entry the file held before, when change is updated",
+          "description": "The benchhand entry the file held before, when change is updated and its command and args were a non-empty text and a list of texts",
           "$ref": "#/$defs/harness.install.Registration"
+        },
+        "removed_keys": {
+          "description": "The keys install removed from the benchhand entry it replaced, in this order of type, url, headers, headersHelper and oauth: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. Absent when none was removed",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
         }
       },
       "examples": [
@@ -984,6 +992,23 @@
               "/home/user/projects/lamp"
             ]
           }
+        },
+        {
+          "harness": "claude-code",
+          "config_file": "~/.claude.json",
+          "change": "updated",
+          "dry_run": true,
+          "registration": {
+            "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+            "args": [
+              "mcp"
+            ]
+          },
+          "removed_keys": [
+            "type",
+            "url",
+            "headers"
+          ]
         }
       ]
     },

@@ -331,7 +331,7 @@
       "descriptor": {
         "name": "harness.install",
         "title": "Register benchhand with an agent host",
-        "description": "Adds the benchhand server to the host's own MCP configuration, so the host starts `benchhand mcp` with the installed program's absolute path, and with --project when the registration is for one project. Merges into the existing file: it keeps every other server and key, writes through a temporary file and a rename, and refuses a file it can't parse. A second run changes nothing. With dry_run it reports the change and writes nothing.",
+        "description": "Adds the benchhand server to the host's own MCP configuration, so the host starts `benchhand mcp` with the installed program's absolute path, and with --project when the registration is for one project. Merges into the existing file: it keeps every other server and key, makes a remote benchhand entry a command, writes through a temporary file and a rename, and refuses a file that is a link or that it can't parse or keep exactly. A second run changes nothing. With dry_run it reports the change and writes nothing.",
         "access": "admin",
         "stage_gate_class": "none",
         "execution_mode": "sync",

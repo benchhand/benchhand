@@ -38,7 +38,8 @@ The result of harness.install: where the registration is, what changed and what 
 | `change` | `Change = created\|updated\|unchanged` | yes |  |
 | `dry_run` | `boolean` | yes | True when the change was only reported, and the file is as it was |
 | `registration` | `Registration` | yes | The benchhand entry the file holds after the write, or would hold after it |
-| `previous` | `Registration` | no | The benchhand entry the file held before, when change is updated |
+| `previous` | `Registration` | no | The benchhand entry the file held before, when change is updated and its command and args were a non-empty text and a list of texts |
+| `removed_keys` | `string[1..*]` | no | The keys install removed from the benchhand entry it replaced, in this order of type, url, headers, headersHelper and oauth: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. Absent when none was removed |
 
 ### `Registration`
 

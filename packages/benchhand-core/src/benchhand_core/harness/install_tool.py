@@ -6,10 +6,13 @@
 only ``benchhand install`` runs, through the chain.
 
 It finds the host's file (``hosts``), makes the ``benchhand`` entry from the installed program's absolute path
-(``benchhand_executable``) and merges it in (``install``). A run that changes the file, or reports the change under
-``dry_run``, is ``ok`` with the change; one that finds nothing to change is ``ok`` with ``unchanged``. A refusal is a
-``refused`` envelope with its finding, and writes nothing: a project registration with no project, no program to
-register, a host file with no folder, or a file that can't be read, parsed or written."""
+(``benchhand_executable``) and merges it in (``install``). The merge and the result it reports are worked out and
+validated before the file is written, so nothing can fail once it is: an entry it replaced whose ``command`` and
+``args`` the result can't hold, such as an empty command, is left out of ``previous``. A run that changes the file,
+or reports the change under ``dry_run``, is ``ok`` with the change; one that finds nothing to change is ``ok`` with
+``unchanged``. A refusal is a ``refused`` envelope with its finding, and writes nothing: a project registration with
+no project, no program to register, a host file with no folder, or a file that is a link or can't be read, parsed,
+kept exactly or written."""
 
 from __future__ import annotations
 
@@ -24,6 +27,7 @@ from benchhand_contracts.models.harness.install_schema import (
     Registration,
     Scope,
 )
+from pydantic import ValidationError
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.harness.hosts import (
@@ -34,7 +38,7 @@ from benchhand_core.harness.hosts import (
     entry_command,
     file_label,
 )
-from benchhand_core.harness.install import Merge, Refused, install_entry, refusal
+from benchhand_core.harness.install import Merge, Refused, plan_install, publish, refusal
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.middleware.build import RunInputs
 
@@ -89,17 +93,28 @@ def _install(
         raise refusal(
             _NO_FOLDER,
             arguments.harness.value,
-            "The host's configuration file has no folder to lie in: the home folder is unknown.",
-            "Set HOME, then run benchhand install again.",
+            "The host's configuration file has no folder to lie in: the home folder is unknown, or "
+            "CLAUDE_CONFIG_DIR isn't an absolute path.",
+            "Set HOME, or CLAUDE_CONFIG_DIR to an absolute path, then run benchhand install again.",
         )
     label = file_label(file, inputs.home)
-    merge = install_entry(file, label, desired_entry(program, project), dry_run=arguments.dry_run)
-    return _result(arguments, label, merge)
+    plan = plan_install(file, label, desired_entry(program, project))
+    result = _result(arguments, label, plan.merge)
+    if not arguments.dry_run:
+        publish(plan)
+    return result
 
 
 def _registration(entry: object) -> Registration | None:
+    """The command and arguments of ``entry`` as the result reports them, or None when they can't be: not a text
+    and a list of texts, or an empty command."""
     command = entry_command(entry) if isinstance(entry, dict) else None
-    return None if command is None else Registration(command=command[0], args=command[1])
+    if command is None:
+        return None
+    try:
+        return Registration(command=command[0], args=command[1])
+    except ValidationError:
+        return None
 
 
 def _result(arguments: InstallInput, label: str, merge: Merge) -> InstallResult:
@@ -114,6 +129,7 @@ def _result(arguments: InstallInput, label: str, merge: Merge) -> InstallResult:
         dry_run=arguments.dry_run,
         registration=registration,
         previous=previous,
+        removed_keys=list(merge.removed) or None,
     )
 
 

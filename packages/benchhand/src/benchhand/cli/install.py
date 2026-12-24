@@ -9,11 +9,14 @@ The command runs the admin tool ``harness.install`` through the chain on surface
 through ``print_envelope``. The tool holds the work: it merges the ``benchhand`` server into the host's own MCP
 configuration. The command parses the arguments and decides the scope:
 
-- ``--project DIR`` is a registration for that project, and starts ``benchhand mcp --project DIR``. Outside a
-  project, or on a folder with no ``benchhand.toml``, it is the refusal of FR-011, and nothing is written.
-- ``--user``, or no option for a host that has only a user-level file, is the host's user configuration.
-- Claude Code has both a user and a project file, so it needs one of the two options; giving both, or neither, is a
-  usage error, exit 2."""
+- ``--project DIR`` is a registration for that project, and starts ``benchhand mcp --project DIR``. The folder is
+  resolved as ``benchhand mcp`` resolves it (``edge.SERVER_RULE_COMMANDS``): one whose ``benchhand.toml`` is a
+  regular file inside it. Any other folder, one that ``design/`` alone marks included, is the refusal of FR-011,
+  ``cli.project_required``, and nothing is written.
+- Claude Code with neither option is a registration for the working directory, as FR-011 says a project command
+  takes it, and the same refusal outside a project.
+- ``--user``, or no option for Claude Desktop, which has only a user-level file, is the host's user configuration.
+- Giving both options is a usage error, exit 2."""
 
 from __future__ import annotations
 
@@ -43,7 +46,10 @@ InstallProjectOption = Annotated[
     typer.Option(
         PROJECT_OPTION,
         metavar="DIR",
-        help="Register for this project folder, which holds benchhand.toml; the host starts benchhand mcp on it.",
+        help=(
+            "Register for this project folder, which holds benchhand.toml; the host starts benchhand mcp on it. "
+            "Default for claude-code: the working directory."
+        ),
     ),
 ]
 DryRunOption = Annotated[bool, typer.Option("--dry-run", help="Show the change and write nothing.")]
@@ -59,13 +65,13 @@ _VERBS = {
 
 
 def scope_of(harness: Harness, *, user: bool, project: Path | None) -> Scope:
-    """The scope the options name. Claude Code needs exactly one of ``--user`` and ``--project``; a host with only a
-    user file takes either, and none."""
+    """The scope the options name: ``--project`` is the project's, ``--user`` the user's, and neither is the
+    working directory's project for Claude Code and the user's for Claude Desktop. Both is a usage error."""
     if user and project is not None:
         raise typer.BadParameter("give --user or --project DIR, not both")
-    if harness is Harness.claude_code and not user and project is None:
-        raise typer.BadParameter("claude-code needs --user or --project DIR")
-    return Scope.project if project is not None else Scope.user
+    if project is not None or (harness is Harness.claude_code and not user):
+        return Scope.project
+    return Scope.user
 
 
 def _show_change(envelope: Envelope) -> str:

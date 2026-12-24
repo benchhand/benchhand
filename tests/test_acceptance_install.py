@@ -10,7 +10,7 @@ that venv with a home of its own. A scripted stdio MCP client then starts the pr
 `.mcp.json` exactly as they are written, in a folder that isn't the project and with no `PATH` of the host's, and
 speaks JSON-RPC lines as a host does: `tools/list` lists exactly the v8 `mcp` view of the installed registry, and
 `project.open` opens the copy, which `--project` named. A second install changes nothing. A `.mcp.json` that isn't
-JSON is refused untouched, with a finding that names it.
+JSON is refused untouched: the `--json` envelope on stdout holds the finding, whose subject names the file.
 
 The wheels come from tests/_rc_wheels.py, the client is tests/_rc_mcp.py's.
 """
@@ -62,7 +62,7 @@ def test_the_written_registration_starts_a_server_that_lists_the_tools_and_opens
     first = install(venv, home, "--harness", "claude-code", "--project", str(project))
     written = (project / ".mcp.json").read_bytes()
     second = install(venv, home, "--harness", "claude-code", "--project", str(project))
-    refused = install(venv, home, "--harness", "claude-code", "--project", str(broken.resolve()))
+    refused = install(venv, home, "--harness", "claude-code", "--project", str(broken.resolve()), "--json")
 
     assert (first.returncode, second.returncode) == (0, 0), first.stderr + second.stderr
     assert (project / ".mcp.json").read_bytes() == written
@@ -71,9 +71,13 @@ def test_the_written_registration_starts_a_server_that_lists_the_tools_and_opens
         "command": str(venv / "bin" / "benchhand"),
         "args": ["mcp", "--project", str(project)],
     }
-    assert refused.returncode == 1
-    assert "harness.config_unreadable" in refused.stderr
-    assert str(broken.resolve() / ".mcp.json") in refused.stderr
+    envelope = json.loads(refused.stdout)
+    assert refused.returncode == 1, refused.stderr
+    assert (envelope["status"], [finding["code"] for finding in envelope["findings"]]) == (
+        "refused",
+        ["harness.config_unreadable"],
+    )
+    assert envelope["findings"][0]["subject"] == str(broken.resolve() / ".mcp.json")
     assert (broken / ".mcp.json").read_text(encoding="utf-8") == "{not json"
 
     served = Served(venv, tmp_path, home, [registration["command"], *registration["args"]])

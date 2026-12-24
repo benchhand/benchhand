@@ -9,6 +9,7 @@ registration says, is ``tests/test_acceptance_install.py``."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sys
@@ -28,6 +29,12 @@ MakeEdge = Callable[..., Edge]
 LAMP_FDM = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "lamp-fdm"
 BENCHHAND = str(Path(sys.executable).parent / "benchhand")
 """The program the registration holds: the ``benchhand`` beside the Python that runs these tests."""
+
+
+@pytest.fixture
+def edge_environ() -> dict[str, str]:
+    """The environment of the edge's host, which a test may add a variable to before it builds the edge."""
+    return {}
 
 
 @pytest.fixture
@@ -214,21 +221,200 @@ def test_a_folder_that_is_no_project_is_refused_and_nothing_is_written(
     assert list(other.iterdir()) == []
 
 
-def test_a_linked_configuration_is_written_where_the_link_points(
+def test_a_linked_configuration_is_refused_and_the_link_and_its_target_stay(
     project: Path, tmp_path: Path, make_edge: MakeEdge
 ) -> None:
-    dotfiles = tmp_path / "dotfiles"
-    dotfiles.mkdir()
-    (dotfiles / "mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
-    (project / ".mcp.json").symlink_to(dotfiles / "mcp.json")
+    """A project's ``.mcp.json`` linked to another project's is that project's registration: install refuses it and
+    leaves the link and the other project's bytes as they were."""
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / ".mcp.json").write_text(
+        json.dumps({"mcpServers": {"benchhand": entry(other)}}), encoding="utf-8"
+    )
+    before = (other / ".mcp.json").read_bytes()
+    (project / ".mcp.json").symlink_to(other / ".mcp.json")
+
+    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert result.exit_code == 1
+    assert [finding["code"] for finding in envelope["findings"]] == ["harness.config_linked"]
+    assert "~/lamp-fdm/.mcp.json" in envelope["findings"][0]["message"]
+    assert (project / ".mcp.json").readlink() == other / ".mcp.json"
+    assert (other / ".mcp.json").read_bytes() == before
+
+
+def test_a_dangling_linked_configuration_is_refused_and_its_target_is_not_created(
+    project: Path, tmp_path: Path, make_edge: MakeEdge
+) -> None:
+    (project / ".mcp.json").symlink_to(tmp_path / "nowhere" / "mcp.json")
+
+    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert result.exit_code == 1
+    assert [finding["code"] for finding in envelope["findings"]] == ["harness.config_linked"]
+    assert (project / ".mcp.json").readlink() == tmp_path / "nowhere" / "mcp.json"
+    assert not (tmp_path / "nowhere").exists()
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "claude-desktop"])
+def test_a_folder_that_only_design_marks_is_refused_as_the_server_would(
+    project: Path, tmp_path: Path, make_edge: MakeEdge, harness: str
+) -> None:
+    """``benchhand mcp --project`` starts only on a folder with a ``benchhand.toml``, so a registration of an
+    old-layout folder, one with ``design/`` alone, is refused and writes no file of either host."""
+    old = tmp_path / "old"
+    (old / "design").mkdir(parents=True)
+
+    result, envelope = run(make_edge, "--harness", harness, "--project", str(old))
+
+    assert result.exit_code == 1
+    assert [finding["code"] for finding in envelope["findings"]] == ["cli.project_required"]
+    assert sorted(path.name for path in old.iterdir()) == ["design"]
+    assert not (tmp_path / ".claude.json").exists()
+    assert not (tmp_path / ".config").exists()
+    assert not (tmp_path / "Library").exists()
+
+
+def test_claude_code_with_neither_option_registers_the_working_directory(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    result, envelope = run(make_edge, "--harness", "claude-code")
+
+    assert result.exit_code == 0
+    assert envelope["payload"]["registration"] == entry(project)
+    assert json.loads((project / ".mcp.json").read_text(encoding="utf-8")) == {
+        "mcpServers": {"benchhand": entry(project)}
+    }
+
+
+def test_a_remote_entry_is_made_a_command_and_the_removed_keys_are_named(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    """A ``benchhand`` entry with a remote ``type`` would keep the host on that transport: its remote keys go, its
+    other keys and every other server stay, and doctor then passes it."""
+    other = {"type": "http", "url": "https://example.invalid/mcp", "headers": {"X": "1"}}
+    existing = {
+        "mcpServers": {
+            "benchhand": {
+                "type": "sse",
+                "url": "https://old.invalid/sse",
+                "headers": {"A": "b"},
+                "timeout": 5,
+            },
+            "other": other,
+        }
+    }
+    (project / ".mcp.json").write_text(json.dumps(existing), encoding="utf-8")
+
+    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    after = json.loads((project / ".mcp.json").read_text(encoding="utf-8"))
+    assert result.exit_code == 0
+    assert after == {"mcpServers": {"benchhand": {"timeout": 5, **entry(project)}, "other": other}}
+    assert (envelope["payload"]["change"], envelope["payload"]["removed_keys"]) == (
+        "updated",
+        ["type", "url", "headers"],
+    )
+    assert doctor_checks(make_edge)["host.claude_code_project"]["status"] == "pass"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param('{"limit": 1e400, "mcpServers": {}}', id="overflows-a-float"),
+        pytest.param('{"limit": 1e-400, "mcpServers": {}}', id="underflows-to-zero"),
+        pytest.param('{"a": 1, "a": 2}', id="duplicate-key"),
+        pytest.param('{"mcpServers": {"x": {"command": "x"}, "x": {"command": "y"}}}', id="duplicate-server"),
+        pytest.param('{"limit": NaN}', id="nan"),
+        pytest.param('{"limit": -Infinity}', id="infinity"),
+    ],
+)
+def test_json_the_round_trip_cannot_keep_exactly_is_refused_untouched(
+    project: Path, make_edge: MakeEdge, text: str
+) -> None:
+    (project / ".mcp.json").write_text(text, encoding="utf-8")
+
+    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert result.exit_code == 1
+    assert [finding["code"] for finding in envelope["findings"]] == ["harness.config_unreadable"]
+    assert (project / ".mcp.json").read_text(encoding="utf-8") == text
+
+
+def test_large_and_small_numbers_are_written_back_as_strict_json_with_the_same_value(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    text = '{"big": 1.7976931348623157e308, "small": 5e-324, "whole": 123456789012345678901234567890}'
+    (project / ".mcp.json").write_text(text, encoding="utf-8")
 
     result, _ = run(make_edge, "--harness", "claude-code", "--project", str(project))
 
+    def refuse(name: str) -> None:
+        raise ValueError(name)
+
+    after = json.loads((project / ".mcp.json").read_text(encoding="utf-8"), parse_constant=refuse)
     assert result.exit_code == 0
-    assert (project / ".mcp.json").is_symlink()
-    assert json.loads((dotfiles / "mcp.json").read_text(encoding="utf-8")) == {
+    assert {key: after[key] for key in ("big", "small", "whole")} == json.loads(text)
+
+
+def test_an_explicit_null_entry_is_refused_untouched(project: Path, make_edge: MakeEdge) -> None:
+    text = '{"mcpServers": {"benchhand": null}}'
+    (project / ".mcp.json").write_text(text, encoding="utf-8")
+
+    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert result.exit_code == 1
+    assert [finding["code"] for finding in envelope["findings"]] == ["harness.config_unreadable"]
+    assert (project / ".mcp.json").read_text(encoding="utf-8") == text
+
+
+def test_an_entry_the_result_cannot_report_is_replaced_and_left_out_of_previous(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    """The result is checked before the write, so an earlier entry with an empty command, which a ``Registration``
+    can't hold, is replaced and reported without ``previous``: nothing fails after the file is written."""
+    (project / ".mcp.json").write_text('{"mcpServers": {"benchhand": {"command": ""}}}', encoding="utf-8")
+
+    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert result.exit_code == 0
+    assert (envelope["status"], envelope["payload"]["change"]) == ("ok", "updated")
+    assert "previous" not in envelope["payload"]
+    assert json.loads((project / ".mcp.json").read_text(encoding="utf-8")) == {
         "mcpServers": {"benchhand": entry(project)}
     }
+
+
+def test_claude_config_dir_moves_the_user_file_for_install_and_doctor(
+    project: Path, tmp_path: Path, make_edge: MakeEdge, edge_environ: dict[str, str]
+) -> None:
+    """Claude Code keeps ``.claude.json`` in ``CLAUDE_CONFIG_DIR`` when that is set (code.claude.com/docs/en/
+    claude-directory): install writes that file alone, doctor checks it, and a project's file is still its
+    ``.mcp.json``."""
+    moved = tmp_path / "claude-work"
+    moved.mkdir()
+    edge_environ["CLAUDE_CONFIG_DIR"] = str(moved)
+    home_text = json.dumps({"mcpServers": {"home-only": {"command": "h"}}})
+    (tmp_path / ".claude.json").write_text(home_text, encoding="utf-8")
+    (moved / ".claude.json").write_text(
+        json.dumps({"mcpServers": {"work-only": {"command": "w"}}}), encoding="utf-8"
+    )
+
+    result, envelope = run(make_edge, "--harness", "claude-code", "--user")
+    project_result, project_envelope = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert (result.exit_code, project_result.exit_code) == (0, 0)
+    assert envelope["payload"]["config_file"] == "~/claude-work/.claude.json"
+    assert json.loads((moved / ".claude.json").read_text(encoding="utf-8")) == {
+        "mcpServers": {"work-only": {"command": "w"}, "benchhand": {"command": BENCHHAND, "args": ["mcp"]}}
+    }
+    assert (tmp_path / ".claude.json").read_text(encoding="utf-8") == home_text
+    assert project_envelope["payload"]["config_file"] == "~/lamp-fdm/.mcp.json"
+    checked = doctor_checks(make_edge)["host.claude_code"]
+    assert (checked["status"], checked["facts"][0]) == (
+        "pass",
+        {"name": "file", "value": "~/claude-work/.claude.json"},
+    )
 
 
 def test_no_installed_program_is_a_refusal_that_writes_nothing(project: Path, make_edge: MakeEdge) -> None:
@@ -266,3 +452,28 @@ def test_doctor_reports_a_registration_install_wrote_and_that_it_went_stale(
         False,
         "Run benchhand install --harness claude-code --project DIR, then restart the host.",
     )
+
+
+def test_doctor_reports_an_unreadable_host_file_as_unknown_never_as_no_registration(
+    project: Path, tmp_path: Path, make_edge: MakeEdge
+) -> None:
+    (tmp_path / ".claude.json").write_text("{broken", encoding="utf-8")
+
+    checks = doctor_checks(make_edge)
+
+    assert "host" not in checks
+    assert (checks["host.claude_code"]["status"], checks["host.claude_code"]["facts"]) == (
+        "unknown",
+        [{"name": "file", "value": "~/.claude.json"}],
+    )
+
+
+def test_doctor_stamps_the_project_registration_it_read(project: Path, make_edge: MakeEdge) -> None:
+    run(make_edge, "--harness", "claude-code", "--project", str(project))
+    argv = ["doctor", "--json"]
+
+    result = CliRunner().invoke(cli_app, argv, obj=make_edge(argv))
+
+    inputs = json.loads(result.stdout)["provenance"]["inputs"]
+    [stamped] = [item for item in inputs if item["path"] == ".mcp.json"]
+    assert stamped["sha256"] == hashlib.sha256((project / ".mcp.json").read_bytes()).hexdigest()

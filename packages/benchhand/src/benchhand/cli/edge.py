@@ -140,7 +140,7 @@ PROVIDER_AUTHORITY = frozenset({RULES_COMPILE})
 which may write beside a policy provider's lists (spec 009, FR-043). Such a call runs that discovery only when its
 classification needs it, inside a project or outside one, and outside a project no other call runs it, so none reads a
 provider manifest it neither needs nor reports (``Edge.provider_authority``)."""
-V8_COMMANDS = frozenset({("setup",), ("rules", "compile"), ("install",), ("doctor",)})
+V8_COMMANDS = frozenset({("setup",), ("rules", "compile"), ("doctor",)})
 """The commands that bind a project on the v8 layout as well as on the old one, each by its command path. A folder
 that ``design/`` marks is an old-layout project, and the command serves it as before: ``setup``'s storage source
 plans from ``design/product.yaml`` there alone (``env.steps.StorageSource``). Any other folder is a project when its
@@ -148,10 +148,14 @@ plans from ``design/product.yaml`` there alone (``env.steps.StorageSource``). An
 run's session is then a v8 one (``OneShotSession.on_v8``). The folder's project state is judged where a command
 writes it, by the v8 opener's ``inspect_project`` (``cel.compile.publish_project_bundle``): on a v8 session every
 hard refusal of the opener, ``project.old_layout`` and ``git.enclosing_repo`` among them, refuses the write, and
-only a folder no open has recorded yet writes under the folder lock. ``install`` registers a v8 project, whose
-``benchhand.toml`` ``benchhand mcp --project`` needs, and ``doctor`` reads that project's ``.mcp.json`` registration
-(``harness.check``). Every other one-shot
-command resolves its project by ``design/`` alone (``resolve_project``)."""
+only a folder no open has recorded yet writes under the folder lock. ``doctor`` reads a v8 project's ``.mcp.json``
+registration (``harness.check``). Every other one-shot command resolves its project by ``design/`` alone
+(``resolve_project``), except those of ``SERVER_RULE_COMMANDS``."""
+SERVER_RULE_COMMANDS = frozenset({("install",)})
+"""The commands that bind a project by the server's own rule alone (``resolve_server_project``): ``install``
+registers ``benchhand mcp --project DIR``, which starts only on a folder whose ``benchhand.toml`` is a regular file
+inside it, so a folder that ``design/`` alone marks is no project for it, and the registration is refused with
+``cli.project_required`` before anything is written (FR-011)."""
 CONFIG_REPORTERS = frozenset({("doctor",)})
 """The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076), each by
 its command path: the names the parser resolved, root excluded. Every other command is refused when a file that
@@ -676,13 +680,17 @@ def resolve_server_project(given: Path | None, cwd: Path) -> Path | None:
 
 
 def _session(
-    given: Path | None, host: Host, *, server: bool, v8: bool = False
+    given: Path | None, host: Host, *, server: bool, v8: bool = False, server_rule: bool = False
 ) -> tuple[Path | None, ProjectSession]:
     """The run's project and session. A command's is resolved by ``design/`` and bound once at start; with ``v8``,
     for a command in ``V8_COMMANDS``, a folder with no ``design/`` is resolved on the v8 layout instead, and its
     session is a v8 one. The server's is resolved on the v8 layout and may bind later; a ``--project`` folder that
     isn't a v8 project is a start error, ``EdgeFailed`` (FR-026). STUB(bhn-5c5i7): the client's roots aren't asked,
-    so the working directory binds at start."""
+    so the working directory binds at start. With ``server_rule``, for a command in ``SERVER_RULE_COMMANDS``, the
+    folder is resolved on the v8 layout alone, as the server resolves it, with a v8 session."""
+    if not server and server_rule:
+        project = resolve_server_project(given, host.cwd)
+        return project, _one_shot_session(project, given, on_v8=project is not None)
     if not server:
         project = resolve_project(given, host.cwd)
         if project is not None or not v8:
@@ -731,8 +739,9 @@ def build_edge(
     of the command that runs (``Invocation.command``): one in ``V8_COMMANDS`` binds a v8 project too."""
     state_dir = _state_dir(host.environ)
     decisions = decide(host.flag_provider())
-    v8 = tuple(command) in V8_COMMANDS
-    project, session = _session(given, host, server=server, v8=v8)
+    server_rule = tuple(command) in SERVER_RULE_COMMANDS
+    v8 = server_rule or tuple(command) in V8_COMMANDS
+    project, session = _session(given, host, server=server, v8=v8, server_rule=server_rule)
     user_config_root = _resolved(host.user_config_dir)
     paths = ConfigPaths(
         user_file=user_config_root / CONFIG_FILE,

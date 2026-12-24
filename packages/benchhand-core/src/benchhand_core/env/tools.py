@@ -10,8 +10,10 @@ spec 008's machine finding lands (bhn-xl9n) the checks stay in the payload, with
 
 The body reports its inputs to the call's ``ToolReport`` (FR-058): each configuration file the loader read, through
 the run's inputs, and ``design/product.yaml`` when the FEA gate read it, under the project, with the digest of the
-bytes it read. The agent hosts' configuration files are read by the ``host`` check (``harness.check``), which is a
-probe of the user's machine, like ``uv --version``: they lie outside every root, so they are not reported. The FreeCAD check reads spec 28's supported list, but gets no report
+bytes it read. The agent hosts' configuration files are read by the ``host`` check (``harness.check``): the project's
+``.mcp.json`` is under the project, so it is reported with the others; the user's host files lie outside every root,
+and are read as the state of the machine, as ``uv --version`` runs, so they are not. The FreeCAD check reads spec
+28's supported list, but gets no report
 here: it names the list under the ``package`` root as ``freecad/freecad-versions.toml``, the ``benchhand_core``
 folder, while the edge's ``package`` root is the ``benchhand`` folder, so the report would refuse it and leave the
 check ``unknown``. STUB(bhn-mfw8): the stamp lists the list once the ``package`` root holds it. The provider checks
@@ -175,7 +177,9 @@ def env_doctor_body(
             project_root=call.context.project_root,
             freecad=freecad,
             providers=provider_sources,
-            hosts=HostsCheck(HostPlaces(inputs.home, inputs.environ, call.context.project_root)),
+            hosts=HostsCheck(
+                HostPlaces(inputs.home, inputs.environ, call.context.project_root), on_read=reads.__setitem__
+            ),
             on_read=reads.__setitem__,
         )
         service = DoctorService(

@@ -86,6 +86,23 @@
               "/home/user/projects/lamp"
             ]
           }
+        },
+        {
+          "harness": "claude-code",
+          "config_file": "~/.claude.json",
+          "change": "updated",
+          "dry_run": true,
+          "registration": {
+            "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+            "args": [
+              "mcp"
+            ]
+          },
+          "removed_keys": [
+            "type",
+            "url",
+            "headers"
+          ]
         }
       ],
       "invalid": [
@@ -144,6 +161,72 @@
                 "/home/user/projects/lamp"
               ]
             }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/harness",
+          "instance": {
+            "config_file": "~/.claude.json",
+            "change": "updated",
+            "dry_run": true,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp"
+              ]
+            },
+            "removed_keys": [
+              "type",
+              "url",
+              "headers"
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "harness": "claude-code",
+            "config_file": "~/.claude.json",
+            "change": "updated",
+            "dry_run": true,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp"
+              ]
+            },
+            "removed_keys": [
+              "type",
+              "url",
+              "headers"
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/harness",
+          "instance": {
+            "harness": 12345,
+            "config_file": "~/.claude.json",
+            "change": "updated",
+            "dry_run": true,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp"
+              ]
+            },
+            "removed_keys": [
+              "type",
+              "url",
+              "headers"
+            ]
           }
         }
       ]
