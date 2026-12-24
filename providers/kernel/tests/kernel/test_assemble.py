@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_kernel import adapters, assemble, assembly_step, glb, inputs, quiet, step
+from benchhand_kernel import adapters, assemble, assembly_glb, assembly_step, glb, inputs, quiet, step
 from provider_driver import Result, provider
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
@@ -580,3 +580,85 @@ def test_nothing_refers_to_the_presentation_entities_that_canonical_reorders(tmp
 
     assert len(swapped) >= 2
     assert swapped.isdisjoint(referred)
+
+
+# ---- bhn-excga (PR #1171 final review): another writer at the request's destinations ---------------------------
+
+
+def test_a_file_already_at_a_destination_is_never_written_over(tmp_path: Path) -> None:
+    """A file stands at the product GLB's destination before the request runs: the provider publishes each file
+    new, so the request fails with kernel.assembly_failed, credits no artifact and leaves that file's bytes."""
+    trees, entries = lamp_request(tmp_path)
+    taken = tmp_path / "out" / "models" / "lamp" / "product.glb"
+    taken.parent.mkdir(parents=True)
+    taken.write_bytes(b"copied in first\n")
+
+    _, result = run(tmp_path, trees, entries, ["lamp"])
+
+    coverage = result.result["coverage"]
+    assert coverage["status"] == "fail"
+    assert coverage["reason"].startswith("kernel.assembly_failed: ")
+    assert result.result["artifacts"] == []
+    assert taken.read_bytes() == b"copied in first\n"
+
+
+def _in_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The lamp's request run by the worker's work function in this process, and the worker's result file read."""
+    trees, entries = lamp_request(tmp_path)
+    request = {"trees": trees, "geometry": entries, "outputs": [outputs(tmp_path / "out", "lamp")]}
+    file = tmp_path / "request.json"
+    file.write_text(json.dumps(request), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    done = assemble.assemble_models({"file": str(file), "result": str(tmp_path / "result.json")})
+    monkeypatch.undo()
+    assert done["ok"], done
+    (model,) = json.loads((tmp_path / "result.json").read_bytes())["models"]
+    return request["outputs"][0], model
+
+
+def test_the_step_sha256_is_of_the_bytes_read_back_even_when_its_file_is_replaced_after_the_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each file the read-back opens is replaced just after it read back as its tree: each STEP's sha256 is still
+    the digest of the bytes read back, and those bytes are what stands at its destination."""
+    original = assembly_step.read_tree
+    read_back: list[str] = []
+
+    def read_then_replace(path: Path) -> dict[str, Any]:
+        tree = original(path)
+        read_back.append(hashlib.sha256(path.read_bytes()).hexdigest())
+        path.write_bytes(b"another writer's bytes\n")
+        return tree
+
+    monkeypatch.setattr(assembly_step, "read_tree", read_then_replace)
+
+    asked, model = _in_process(tmp_path, monkeypatch)
+
+    assert model["sha256"][:2] == read_back
+    for key, sha256 in zip(("productStep", "sceneStep"), read_back, strict=True):
+        assert hashlib.sha256(Path(asked[key]).read_bytes()).hexdigest() == sha256
+
+
+def test_the_glb_sha256_is_of_the_bytes_the_generator_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The product GLB's destination is written over by another process while the scene GLB is made: its sha256 is
+    still the digest of the bytes the generator gave, as the scene GLB's is, so the host's verified copy of the
+    other bytes never matches it."""
+    original = assembly_glb.assemble_glb
+    made: list[str] = []
+    asked: dict[str, Any] = {}
+
+    def made_then_overwrite(root: Any, parts: Any) -> bytes:
+        data = original(root, parts)
+        made.append(hashlib.sha256(data).hexdigest())
+        if len(made) == 2:
+            Path(asked["productGlb"]).write_bytes(b"another writer's bytes\n")
+        return data
+
+    monkeypatch.setattr(assembly_glb, "assemble_glb", made_then_overwrite)
+    asked.update(outputs(tmp_path / "out", "lamp"))
+
+    _, model = _in_process(tmp_path, monkeypatch)
+
+    assert model["sha256"][2:] == made

@@ -80,6 +80,7 @@ __all__ = [
     "VERSION_UNKNOWN",
     "Job",
     "StagedInput",
+    "empty_job_folder",
     "make_new_job_folder",
     "open_job",
     "open_job_folder",
@@ -319,6 +320,28 @@ def make_new_job_folder(job: Job, relative: str) -> Path | Finding:
     finally:
         os.close(fd)
     return job.folder / relative
+
+
+def empty_job_folder(job: Job, relative: str) -> Finding | None:
+    """None when the folder ``relative``, a ``/``-separated path below the job directory, opened from the one above
+    it with no link followed, holds no entry: a stage's destinations in it are still free when its request is sent.
+    ``build.path_refused`` when an entry stands in it, or when it or a folder on the way is a link, missing or no
+    folder."""
+    try:
+        fd = _job_folder_again(job)
+        try:
+            for each in relative.split("/"):
+                child = _folder_in(fd, _entry_name(each, relative), relative, create=False)
+                os.close(fd)
+                fd = child
+            entries = sorted(os.listdir(fd))
+        finally:
+            os.close(fd)
+    except _Refused as stopped:
+        return stopped.finding
+    if entries:
+        return _path_refused(f"{relative}/{entries[0]}", "is already there before the stage is sent")
+    return None
 
 
 def open_job_folder(job: Job) -> int | Finding:

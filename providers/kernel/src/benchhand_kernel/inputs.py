@@ -93,6 +93,19 @@ def refuse_folded_aliases(names: Iterable[str], pn: str) -> None:
 def read_verified(path: str | Path, sha256: str, what: str = "") -> bytes:
     """The bytes of the regular file at ``path``, read once, when their sha256 is ``sha256``. ``what`` names the
     file in a message, such as ``the STEP of LMP-0001``. ``InputError`` otherwise."""
+    data = read_bounded(path, what)
+    found = _digest(data)
+    if found != sha256.lower():
+        label = what or Path(path).name
+        raise InputError(
+            GEOMETRY_MISMATCH, f"{label} hashes to {found}, not the {sha256.lower()} the request names"
+        )
+    return data
+
+
+def read_bounded(path: str | Path, what: str = "") -> bytes:
+    """The bytes of the regular file at ``path``, read once and at most ``MAX_BYTES``. ``what`` names the file in a
+    message. ``InputError`` when it is missing, not a regular file, unreadable or over the bound."""
     file = Path(path)
     label = what or file.name
     descriptor = _open(file, label)
@@ -114,11 +127,6 @@ def read_verified(path: str | Path, sha256: str, what: str = "") -> bytes:
         os.close(descriptor)
     if len(data) > MAX_BYTES:
         raise InputError(INPUT_TOO_LARGE, f"{label} grew past the {MAX_BYTES:,}-byte bound while it was read")
-    found = _digest(data)
-    if found != sha256.lower():
-        raise InputError(
-            GEOMETRY_MISMATCH, f"{label} hashes to {found}, not the {sha256.lower()} the request names"
-        )
     return data
 
 

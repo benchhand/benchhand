@@ -17,8 +17,10 @@ fails the request alone. The request and its result are files in the request's o
 (``benchhand_kernel.pool.request_scratch``), because a tree can be larger than a frame (``benchhand_kernel.frames``)
 and the four sha256 of 8,000 models are larger than a worker's reply: the worker answers with a small acknowledgement,
 and the provider reads the result, at most ``MAX_RESULT_BYTES``, from the file, which outlives the pool's cleanup,
-and takes each file's path from the request. The worker checks each STEP it wrote by reading it back against its tree, and
-each GLB with ``benchhand_kernel.glb.check_nodes``. A request that fails answers coverage ``fail`` (``unknown`` when a geometry
+and takes each file's path from the request. The worker writes each STEP in its scratch first, reads it once, reads
+those bytes back against its tree and hashes them, and hashes each GLB from the bytes it made; each file is then
+published from those bytes at its destination, created new, so a file
+already there fails the request and is never written over. A request that fails answers coverage ``fail`` (``unknown`` when a geometry
 file is missing) with the finding's code first in the reason, and no artifact. Two runs of one request write the same bytes (FR-019)."""
 
 from __future__ import annotations
@@ -42,7 +44,7 @@ from benchhand_provider import Context, Coverage, HookParamsBase, HookResultBase
 from benchhand_kernel import assembly_glb, assembly_step, glb, quiet
 from benchhand_kernel.build import run_pool
 from benchhand_kernel.capture import Forwarder
-from benchhand_kernel.inputs import INPUT_MISSING, InputError, materialize, read_verified
+from benchhand_kernel.inputs import INPUT_MISSING, InputError, materialize, read_bounded, read_verified
 from benchhand_kernel.placement import PlacementError
 from benchhand_kernel.pool import PartJob, Pool, request_scratch
 
@@ -121,27 +123,51 @@ def _load(
 def _write_model(
     tree: Mapping[str, Any],
     output: Mapping[str, Any],
-    steps: Mapping[str, Path],
-    glbs: Mapping[str, tuple[dict[str, Any], bytes]],
+    parts: tuple[Mapping[str, Path], Mapping[str, tuple[dict[str, Any], bytes]]],
+    scratch: Path,
 ) -> list[str]:
-    """Write one model's four files and give the sha256 of each, in the order of ``ROLES``."""
-    written: list[Path] = []
+    """Write one model's four files and give the sha256 of each, in the order of ``ROLES``: each STEP as OCCT wrote
+    it in ``scratch``, read once, read back and hashed from those bytes, and each GLB hashed from the bytes made;
+    each published from those bytes at its destination, never over a file there (:func:`_publish_new`)."""
+    steps, glbs = parts
+    hashes: list[str] = []
     for side in ("product", "scene"):
         root = tree[side]
         path = Path(output[f"{side}Step"])
-        names = assembly_step.write_tree(root, {pn: steps[pn] for pn in _parts_of(root)}, path)
-        if assembly_step.read_tree(path) != assembly_step.expected_tree(root, names):
+        written = scratch / "written" / side
+        written.mkdir(parents=True, exist_ok=True)
+        names = assembly_step.write_tree(root, {pn: steps[pn] for pn in _parts_of(root)}, written / path.name)
+        data = read_bounded(written / path.name, f"the {side} STEP of {tree['model']}")
+        readback = materialize(data, scratch / "readback" / side, path.name)
+        if assembly_step.read_tree(readback) != assembly_step.expected_tree(root, names):
             raise assembly_step.AssemblyError(
                 f"{path.name} doesn't read back as the {side} tree of {tree['model']}"
             )
-        written.append(path)
+        _publish_new(path, data)
+        hashes.append(hashlib.sha256(data).hexdigest())
     for side in ("product", "scene"):
-        path = Path(output[f"{side}Glb"])
-        path.write_bytes(
-            assembly_glb.assemble_glb(tree[side], {pn: glbs[pn] for pn in _parts_of(tree[side])})
-        )
-        written.append(path)
-    return [hashlib.sha256(path.read_bytes()).hexdigest() for path in written]
+        data = assembly_glb.assemble_glb(tree[side], {pn: glbs[pn] for pn in _parts_of(tree[side])})
+        _publish_new(Path(output[f"{side}Glb"]), data)
+        hashes.append(hashlib.sha256(data).hexdigest())
+    return hashes
+
+
+_CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0)
+
+
+def _publish_new(path: Path, data: bytes) -> None:
+    """Write ``data`` as a new file at ``path``, made with ``O_EXCL``: a file or a link already there is never
+    written over, and the request fails instead (``kernel.assembly_failed``)."""
+    try:
+        fd = os.open(path, _CREATE, 0o644)
+    except FileExistsError:
+        raise assembly_step.AssemblyError(f"{path.name} is already there, so it isn't written over") from None
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view) :]
+    finally:
+        os.close(fd)
 
 
 def _assemble(job: Mapping[str, Any], scratch: Path) -> list[dict[str, Any]]:
@@ -150,9 +176,10 @@ def _assemble(job: Mapping[str, Any], scratch: Path) -> list[dict[str, Any]]:
     quiet.install()  # after the reads: a missing file is refused without a kernel
     outputs = {each["model"]: each for each in job["outputs"]}
     models = []
-    for tree in job["trees"]:
+    for index, tree in enumerate(job["trees"]):
         output = outputs[tree["model"]]
-        models.append({"model": tree["model"], "sha256": _write_model(tree, output, steps, glbs)})
+        hashes = _write_model(tree, output, (steps, glbs), scratch / "models" / str(index))
+        models.append({"model": tree["model"], "sha256": hashes})
     return models
 
 
