@@ -55,6 +55,21 @@ bhn-ni4ib.8).
    none of that happened, whether or not a receipt is due: a build with a failed part rechecks the assembly's
    files too before it gives the assembly credit. A build of some parts, or of a version with no assembly, sends none: its ``assembly`` is
    ``not_run``.
+3b. The FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`; design-v8.7 §22, O26, C-45): a build given a
+   ``DocumentExport`` (``model.build`` gives its host kernel) of every part, of a version with an assembly, plans the
+   role ``cad/<project>.FCStd`` before any stage is sent, ``<project>`` being the last segment of the project path the
+   version's manifest recorded at save, so a version built in a checkout of another folder name plans the same role.
+   A project saved at its repository's root records no name, so it plans no document and says so
+   (``build.document_refused``). Once its assembly is built, the build derives the version's scene and the tree its
+   document must read back as from the record it read before any part ran, its titles, materials and placements
+   included, and from each part's verified build record that names this build's STEP, never from a later read of
+   the staged source, and sends the scene to ``cad-app/document-export`` in a new folder ``document/``. It publishes
+   the document at its role only when the reply is credited: the one verified document, whose bytes are the ones its
+   read-back tree was read from, and that tree the expected one. A scene the record can't give is
+   ``build.document_refused``, and a request the host couldn't send, as with no ``freecad`` provider, is
+   ``build.document_failed``, both warnings: the role is ``output.missing`` and the receipt is due. A reply to a
+   request that was sent that isn't credited (``build.document_failed``, ``build.document_mismatch``) leaves the role
+   empty and fails the build, which gets no receipt; its parts and its assembly keep their results.
 4. The checks: the expected set of the staged record (:func:`~benchhand_core.checks.expected.expected_set`), the
    core's planned outputs (:func:`~benchhand_core.checks.outputs.core_outputs`) and ``outputs_present``, matched
    (:func:`~benchhand_core.checks.matching.match`) so each expected pair has exactly one result. The outputs are
@@ -71,14 +86,17 @@ bhn-ni4ib.8).
    (:mod:`~benchhand_core.kernel.build_documents`), rendered from the record the build read before any part ran, so
    the one measurement holds them; each must be the very bytes the build published, else ``build.output_changed``.
    A document that can't be rendered or published (``build.viewer_refused``, ``build.report_refused``,
-   ``build.path_refused``) stops the build with no receipt. A build that sent no assemble stage, of some parts or of a
+   ``build.path_refused``) stops the build with no receipt. The FreeCAD document is measured with them: its role
+   holds only the very bytes the build published there, with their sha256 and size, else the build stops with
+   ``build.output_changed``. A build that sent no assemble stage, of some parts or of a
    version with no assembly, has neither, with the warning ``build.documents_skipped``, and a document role counts
    as ``output.missing`` unless the documents are credited. A build that ends with no receipt leaves the document
    files it published as they are, never unlinked, since another writer may have edited one in place: with no
-   receipt, nothing credits them.
+   receipt, nothing credits them. So does a build with a FreeCAD document it published and no receipt.
    ``checks.json`` (``store/checks``) holds the matched results.
 5. ``receipt.json`` (``store/receipt``) is published last, and only when every requested part built and the
-   assembly, when one was sent, did too, with both its documents (a reused part counts as built): the job's
+   assembly, when one was sent, did too, with both its documents, and the FreeCAD document's reply, when a request
+   was sent, was credited (a reused part counts as built): the job's
    and the project's ids, the sha256 of the ``checks.json`` bytes, the recipe, the expected pairs and each planned
    output that holds bytes, then the STEP of each built part that isn't made, then the assembly's scene STEP and
    GLB, each with its sha256, size and producer. Just before it, the build asks the job's commit gate
@@ -125,6 +143,12 @@ from benchhand_core.checks.outputs import (
     measure,
     outputs_present,
 )
+from benchhand_core.freecad.document_input import (
+    DOCUMENT_REFUSED,
+    document_input,
+    document_role,
+    project_name,
+)
 from benchhand_core.kernel.assemble_stage import (
     ASSEMBLE_OUT,
     ASSEMBLY_MODEL,
@@ -150,6 +174,14 @@ from benchhand_core.kernel.build_stage import (
     provider_of,
     stage_outcome,
 )
+from benchhand_core.kernel.document_stage import (
+    DOCUMENT_OUT,
+    DOCUMENT_PROVIDER,
+    DocumentExport,
+    DocumentRequest,
+    expected_tree,
+    exported,
+)
 from benchhand_core.kernel.keys import EnvironmentKeys
 from benchhand_core.kernel.part_cache import Hit, lookup
 from benchhand_core.kernel.part_key import part_key
@@ -171,6 +203,7 @@ from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.assembly import ASSEMBLY_FILE, assembly_sources
 from benchhand_core.project.checks.loaded import RECORD_MISSING, LoadedProject, load_project
 from benchhand_core.project.job import (
+    PATH_REFUSED,
     SOURCE_DIR,
     Job,
     empty_job_folder,
@@ -266,6 +299,22 @@ class _Rows:
     documents: Documents = field(default_factory=Documents)
     """The viewer's and the report's files this build published, with their sha256 and size, and the error that
     stopped them or a file of them changed since."""
+    records: dict[str, bytes] = field(default_factory=dict)
+    """The verified build record of each part built or reused, by part number: the FreeCAD document's measured
+    solids, once the record names the part's verified STEP."""
+    document_role: str | None = None
+    """The role of the project's FreeCAD document, ``cad/<project>.FCStd``, once the build plans one."""
+    fcstd: tuple[str, int] | None = None
+    """The sha256 and size of the FreeCAD document this build published at ``document_role``, once its reply was
+    credited."""
+    document_error: Finding | None = None
+    """The error of a ``cad-app/document-export`` request that was sent and whose reply isn't credited, or of the
+    document published since changed: either fails the build."""
+
+    @property
+    def document_credited(self) -> bool:
+        """True while the FreeCAD document counts: published from a credited reply, with no error since."""
+        return self.fcstd is not None and self.document_error is None
 
     @property
     def documents_credited(self) -> bool:
@@ -352,13 +401,17 @@ class BuildCall:
 
 
 def build_version(
-    opened: Opened, kernel: BuildKernel, call: BuildCall, keys: EnvironmentKeys | None = None
+    opened: Opened,
+    kernel: BuildKernel,
+    call: BuildCall,
+    keys: EnvironmentKeys | None = None,
+    document: DocumentExport | None = None,
 ) -> BuildDone | Finding:
     """Build ``call.version`` of the open project through a job directory: its parts on ``kernel``, each reused
-    from the project's part cache when its key's entry verifies, then its assembly, its checks and its receipt.
-    ``keys`` is spec 010's preflight accessor, which gives each kernel provider's runtime; with none, nothing is
-    reused. Gives the finding that stopped it before any part was asked, such as ``build.version_unknown``, or the
-    finished build."""
+    from the project's part cache when its key's entry verifies, then its assembly, its FreeCAD document through
+    ``document`` when one is given, its checks and its receipt. ``keys`` is spec 010's preflight accessor, which
+    gives each kernel provider's runtime; with none, nothing is reused. Gives the finding that stopped it before any
+    part was asked, such as ``build.version_unknown``, or the finished build."""
     job = open_job(opened, call.version, job_id=call.job_id)
     if isinstance(job, Finding):
         return job
@@ -379,6 +432,9 @@ def build_version(
     built = _Rows(job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings))
     built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys())
     built.findings.extend(unkeyed)
+    if document is not None:
+        _plan_document(call, built)
+    plan = (*plan, *_document_plan(built))
     _refused(planned, built)
     refused = _request_refused(planned, call, built)
     order = list(call.parts) if call.parts is not None else None
@@ -390,6 +446,8 @@ def build_version(
             continue
         _run_stage(kernel, name, stage, built)
     _assemble(kernel, built, call)
+    if document is not None:
+        _document(document, built, call)
     return _finish(call, built, (record, flow, plan), order)
 
 
@@ -517,6 +575,8 @@ def _record_reused(
         built.producers[path] = producer
         if path != measured:
             built.reused[path] = (pn, reused.files[role].sha256)
+    if (record := reused.files.get(RECORD_ROLE)) is not None:
+        built.records[pn] = record.data
     built.parts[pn] = {
         "pn": pn,
         "source": "reused",
@@ -545,6 +605,7 @@ def _record_built(
     row: dict[str, Any] = {"pn": pn, "source": "built"}
     if record is not None:
         row["measurements_sha256"] = record.sha256
+        built.records[pn] = record.data
     if document is not None and built.reuse is not None:
         request, keyed = document
         changed = source_changed(built.reuse, built.job.source, request, keyed)
@@ -716,6 +777,81 @@ def _cancelled_before(what: str) -> Finding:
     return error(BUILD_CANCELLED, KERNEL_OUT, message, subject="project")
 
 
+def _plan_document(call: BuildCall, built: _Rows) -> None:
+    """Plan the project's FreeCAD document, before any stage is sent, for a build of every part of a version with
+    an assembly, as the build read its files: its role is named after the project path the version's manifest
+    recorded (C-45). A project at its repository's root records no name, so it has none, and a warning says why."""
+    if call.parts is not None or not isinstance(built.assembly_source, dict) or not built.assembly_source:
+        return
+    project = project_name(built.job.project_path)
+    if project is None:
+        why = (
+            "the project was saved at its repository's root, so its manifest records no name for its document"
+        )
+        message = f"the build has no FreeCAD document: {why}"
+        built.findings.append(warning(DOCUMENT_REFUSED, KERNEL_OUT, message, subject=PROJECT))
+        return
+    built.document_role = document_role(project)
+
+
+def _document_plan(built: _Rows) -> tuple[PlannedOutput, ...]:
+    """The project's FreeCAD document, when the build plans one: one output of the project."""
+    return () if built.document_role is None else (PlannedOutput(built.document_role, PROJECT),)
+
+
+def _document(document: DocumentExport, built: _Rows, call: BuildCall) -> None:
+    """The planned FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`) of a build whose assembly is
+    built: published at its role only when its reply is credited. A scene the record can't give, or a request the
+    host couldn't send, is a warning; a reply to a request that was sent that isn't credited fails the build."""
+    role = built.document_role
+    if role is None or built.assembly != "built" or call.cancelled():
+        return
+    found = _exported_document(document, built, role)
+    if isinstance(found, Finding):
+        if found.severity.value == "error":
+            built.document_error = found
+        else:
+            built.findings.append(found)
+        return
+    published = _publish_document(built.job, role, found.data)
+    if isinstance(published, Finding):
+        built.document_error = published
+        return
+    built.producers[role] = DOCUMENT_PROVIDER
+    built.fcstd = (found.sha256, found.size)
+
+
+def _exported_document(document: DocumentExport, built: _Rows, role: str) -> VerifiedArtifact | Finding:
+    """The scene and the expected tree from the record the build read once and each part's verified record and
+    STEP, the request in a new ``document/`` folder, and the credited document of its reply, or the finding that
+    says why there is none."""
+    job = built.job
+    project = project_name(job.project_path)
+    assert project is not None  # the role is planned only for a project with a name
+    steps = {pn: job.folder / step_role for pn, (step_role, _) in built.steps.items()}
+    scene = document_input(built.pinned, project, (job.version, str(job.version_commit)), steps)
+    if isinstance(scene, Finding):
+        return scene
+    digests = {pn: sha256 for pn, (_, sha256) in built.steps.items()}
+    expected = expected_tree(scene, built.records, digests)
+    if isinstance(expected, Finding):
+        return expected
+    out_dir = make_new_job_folder(job, DOCUMENT_OUT)
+    if isinstance(out_dir, Finding):
+        return out_dir
+    return exported(DocumentRequest(role, out_dir, expected), document.export_document(out_dir, scene))
+
+
+def _publish_document(job: Job, role: str, data: bytes) -> Path | Finding:
+    """Publish the credited document at ``role``, create-only; an entry already there, such as a link or another
+    writer's file, is ``build.path_refused`` and stays as it was."""
+    try:
+        return publish_in_job(job, role, data)
+    except FileExistsError:
+        message = f"{role} already holds an entry before the build published it, so nothing is written there"
+        return error(PATH_REFUSED, role, message, subject=PROJECT)
+
+
 def _record_part(pn: str, step: tuple[KernelName, VerifiedArtifact], provider: str, built: _Rows) -> None:
     """Record ``pn`` built from its verified STEP, published as its role when it is a made part; a part of the
     scene keeps its STEP in the kernel's folder, since the plan has a role only for a made part. Either way that
@@ -751,6 +887,7 @@ def _finish(
     _changed_reused(taken, built)
     _changed_assembly(taken, built)
     _changed_documents(taken, built)
+    _changed_fcstd(taken, built)
     measured = _verified(taken, built)
     present = outputs_present(plan, None, measured=measured[: len(plan)])
     matched = match(expected, [present])
@@ -767,7 +904,12 @@ def _finish(
     findings = [*built.findings, *_missing(matched.results)]
     rows = tuple(built.rows[pn] for pn in _ordered(built.rows, order))
     errors = _errors(built, order, stopped)
-    failed = stopped is not None or built.assembly_error is not None or built.documents.error is not None
+    failed = (
+        stopped is not None
+        or built.assembly_error is not None
+        or built.documents.error is not None
+        or built.document_error is not None
+    )
     return BuildDone(job, call.job_id, rows, matched.results, tuple(findings), errors, failed, built.assembly)
 
 
@@ -780,6 +922,7 @@ def _settled(
     whole = (
         built.assembly_error is None
         and built.documents.error is None
+        and built.document_error is None
         and all(row["state"] in DONE for row in built.rows.values())
     )
     if not whole:
@@ -868,10 +1011,23 @@ def _changed_documents(measured: Sequence[Measured], built: _Rows) -> None:
             built.documents = Documents(built.documents.published, changed)
 
 
+def _changed_fcstd(measured: Sequence[Measured], built: _Rows) -> None:
+    """Stop the build when the FreeCAD document the measurement found missing or other than the bytes this build
+    published there: no build is credited with a document it didn't write."""
+    role = built.document_role
+    if role is None or not built.document_credited:
+        return
+    row = next((each.found for each in measured if each.output.role == role), None)
+    if row is None or (row.get("sha256"), row.get("size")) != built.fcstd:
+        message = f"{role} isn't the file the build published any more, so the build has no receipt"
+        built.document_error = error(OUTPUT_CHANGED, role, message, subject=PROJECT)
+
+
 def _errors(built: _Rows, order: Sequence[str] | None, stopped: Finding | None) -> tuple[Finding, ...]:
-    """An error for each part that didn't build, in the rows' order, then the assembly's, then the receipt's."""
+    """An error for each part that didn't build, in the rows' order, then the assembly's, the documents', the
+    FreeCAD document's, then the receipt's."""
     errors = [built.errors[pn] for pn in _ordered(built.rows, order) if pn in built.errors]
-    stops = (built.assembly_error, built.documents.error, stopped)
+    stops = (built.assembly_error, built.documents.error, built.document_error, stopped)
     return tuple(each for each in (*errors, *stops) if each is not None)
 
 
@@ -954,23 +1110,32 @@ def _changed_assembly(measured: Sequence[Measured], built: _Rows) -> None:
 
 def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...]:
     """The measurement with each built part's STEP and each file of the assembly that isn't its verified bytes
-    counted as missing, so ``outputs_present`` never counts a file the kernel didn't give, and each document role
-    counted as missing unless the documents are credited and it holds the very bytes this build published."""
+    counted as missing, so ``outputs_present`` never counts a file the kernel didn't give, and each document role,
+    the FreeCAD document's among them, counted as missing unless its document is credited and it holds the very
+    bytes this build published."""
     verified = {role: sha256 for role, sha256 in built.steps.values()} | built.assembled
-    published = built.documents.published if built.documents_credited else {}
+    published = dict(built.documents.published) if built.documents_credited else {}
+    documents: set[str] = set(DOCUMENT_ROLES)
+    if built.document_role is not None:
+        documents.add(built.document_role)
+        if built.document_credited and built.fcstd is not None:
+            published[built.document_role] = built.fcstd
     return tuple(
         Measured(each.output, None)
-        if each.found is not None and not _holds(each.found, verified, published)
+        if each.found is not None and not _holds(each.found, verified, (documents, published))
         else each
         for each in measured
     )
 
 
 def _holds(
-    found: Mapping[str, object], verified: Mapping[str, str], published: Mapping[str, tuple[str, int]]
+    found: Mapping[str, object],
+    verified: Mapping[str, str],
+    documents: tuple[set[str], Mapping[str, tuple[str, int]]],
 ) -> bool:
     role = str(found["role"])
-    if role in DOCUMENT_ROLES:
+    roles, published = documents
+    if role in roles:
         return published.get(role) == (found.get("sha256"), found.get("size"))
     return role not in verified or found.get("sha256") == verified[role]
 

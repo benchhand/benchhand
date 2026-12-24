@@ -4228,6 +4228,10 @@ export interface CadAppDocumentExportOutput {
    * @maxItems 100000
    */
   objects: CadAppDocumentObject[];
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  sha256?: string;
 }
 /**
  * What the document says of itself. The FreeCAD provider always reads it back; it is optional so that a result of 2.2.0, which had none, still validates, and the core's expected tree always has it, so a result without it doesn't match

@@ -16,11 +16,21 @@ one without it ends the job with no result, so the hook is ``unknown``. It reads
 included, and doesn't compare it with the STEP files or the scene: the core compares it with its expected tree. The
 origin FreeCAD makes with every App::Part, and the axes and planes in it, are FreeCAD's own and left out. A file
 FreeCAD can't open makes the result ``unknown``.
+
+The tree is bound to one file's bytes: the job reads the staged file once, with no link followed and at most
+``DOCUMENT_MAX_BYTES``, writes those bytes to a private copy in a new folder of its own beside it, opens the copy, and
+reports the bytes' sha256 as the output's ``sha256``. A file that is replaced while FreeCAD reads changes nothing that
+the tree describes, and the hook lists the document only when the file it publishes has that sha256.
 """
 
 from __future__ import annotations
 
+import hashlib
+import os
+import shutil
+import stat
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +51,10 @@ from benchhand_cad_app_freecad.hooks.document import (
 )
 from benchhand_cad_app_freecad.job_main import main
 
+DOCUMENT_MAX_BYTES = 1 << 30
+"""The most bytes of a saved document the job reads: 1 GiB, the host's bound of one artifact."""
+_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | getattr(os, "O_NONBLOCK", 0)
+
 PLACED = frozenset({"App::Link", "App::Part", "Part::Feature", ASSEMBLY_TYPE})
 """The kinds whose ``Placement`` the readback reports: where a link, an Assembly, an App::Part or a solid sits in its
 parent."""
@@ -52,10 +66,43 @@ class NotOpenedError(Exception):
 
 def readback(spec: JobSpec) -> HookResultBase:
     try:
-        output = read_document(staged_path(spec.params.input))
+        output = read_saved(staged_path(spec.params.input))
     except NotOpenedError as error:
         return unknown(f"FreeCAD couldn't open the saved document: {error}")
     return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=[], output=output)
+
+
+def read_saved(path: Path) -> dict[str, Any]:
+    """The tree of the bytes saved at ``path``, read once, and their sha256 as ``sha256``: FreeCAD opens a private
+    copy of them, so the tree describes exactly the bytes the digest names. Raises ``NotOpenedError`` for a file that
+    isn't a regular file within the bound, or that FreeCAD can't open."""
+    data = saved_bytes(path)
+    folder = Path(tempfile.mkdtemp(prefix=".readback.", dir=path.parent))
+    try:
+        copy = folder / path.name
+        copy.write_bytes(data)
+        output = read_document(copy)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return {**output, "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def saved_bytes(path: Path) -> bytes:
+    """The bytes of the regular file ``path``, opened with no link followed, at most ``DOCUMENT_MAX_BYTES``."""
+    try:
+        fd = os.open(path, _READ)
+    except OSError as error:
+        raise NotOpenedError(f"the saved document can't be opened: {error.strerror}") from error
+    with os.fdopen(fd, "rb") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > DOCUMENT_MAX_BYTES:
+            raise NotOpenedError(
+                f"the saved document isn't a regular file of at most {DOCUMENT_MAX_BYTES} bytes"
+            )
+        data = file.read(DOCUMENT_MAX_BYTES + 1)
+    if len(data) > DOCUMENT_MAX_BYTES:
+        raise NotOpenedError(f"the saved document is past {DOCUMENT_MAX_BYTES} bytes")
+    return data
 
 
 def read_document(path: Path) -> dict[str, Any]:

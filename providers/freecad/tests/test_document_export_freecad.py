@@ -33,6 +33,7 @@ one that it is placed in.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import math
@@ -46,9 +47,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_cad_app_freecad.hooks import document_export
+from benchhand_cad_app_freecad.hooks.document import document_path
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 from benchhand_contracts.models.project.part_schema import PartFile
-from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput
+from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput, HookParamsBase
 from benchhand_core.freecad.document_tree import (
     BOUND_BOX_TOLERANCE_MM,
     DocumentTreeError,
@@ -60,9 +63,11 @@ from benchhand_core.freecad.workspace import checkout_wheels
 from benchhand_core.kernel.scene import build_scene
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.freecad import FREECAD_ENVIRONMENT_VARIABLE
+from benchhand_provider import Context
 from benchhand_provider.conformance import load_manifest, run_conformance
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
+from benchhand_provider.context import Request
 from freecad_stand_in import (
     WAIT,
     FoundFreeCAD,
@@ -192,8 +197,10 @@ def test_a_one_part_scene_gives_a_document_and_a_read_back_tree_with_one_app_par
         document = Path(params["outDir"]) / "cad" / "cube.FCStd"
         with zipfile.ZipFile(document) as archive:
             names = archive.namelist()
+        published = hashlib.sha256(document.read_bytes()).hexdigest()
 
     assert result["coverage"] == {"status": "pass"}
+    assert result["output"].pop("sha256") == result["artifacts"][0]["sha256"] == published
     assert result["nondeterministic"] is True
     assert [(each["path"], each["role"]) for each in result["artifacts"]] == [(str(document), "document")]
     assert "Document.xml" in names
@@ -796,6 +803,12 @@ def differences(expected: Any, actual: Any) -> list[str]:
     return found
 
 
+def tree_of(output: dict[str, Any]) -> dict[str, Any]:
+    """A read-back output without its ``sha256``: the tree alone, which the core's expected tree is, and which two
+    exports of one scene share while FreeCAD stamps each save with other bytes."""
+    return {key: value for key, value in output.items() if key != "sha256"}
+
+
 def objects_of(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {each["label"]: each for each in result["output"]["objects"]}
 
@@ -967,8 +980,9 @@ def test_meta_holds_the_version_name_and_commit_and_draft_and_no_field_claims_ap
 def test_the_read_back_tree_equals_the_cores_expected_tree_built_from_the_measured_solid_counts(
     lamp: dict[str, Any],
 ) -> None:
-    assert differences(lamp["expected"], lamp["results"][0]["output"]) == []
-    assert differing(lamp["expected"], lamp["results"][0]["output"]) == []
+    output = tree_of(lamp["results"][0]["output"])
+    assert differences(lamp["expected"], output) == []
+    assert differing(lamp["expected"], output) == []
 
 
 def test_each_solid_is_at_the_world_placement_that_the_kernel_composes_for_its_instance(
@@ -1270,7 +1284,7 @@ def test_a_tree_expected_of_one_solid_for_the_part_of_two_is_not_the_documents(l
 
 
 def test_two_exports_of_one_scene_give_equal_trees(lamp: dict[str, Any]) -> None:
-    first, second = (result["output"] for result in lamp["results"])
+    first, second = (tree_of(result["output"]) for result in lamp["results"])
 
     assert differences(first, second) == []
     assert first["objects"]
@@ -1284,6 +1298,60 @@ def test_labels_of_265_characters_and_a_subassembly_under_one_it_is_placed_in_ar
 
     assert edge["result"]["coverage"] == {"status": "pass"}
     assert longest == 265
-    assert differences(edge["expected"], output) == []
+    assert differences(edge["expected"], tree_of(output)) == []
     assert sorted(kernel_instances(edge["scene"])) == ["hold/inside", "top-a/in-a/pin"]
     assert moved_from_kernel(edge["scene"], edge["measured"], edge["measured"]["document"]) == []
+
+
+OTHER_LABEL = """\
+import FreeCAD
+
+document = FreeCAD.newDocument("benchhand")
+document.Label = "not-cube"
+document.saveAs({path!r})
+"""
+
+
+def test_a_staged_document_replaced_after_the_readback_is_never_listed(
+    built: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1211 review r1 (P1): the real second job reads the right FCStd back, then the staged file is replaced with
+    a valid FCStd of another document Label just before the publish. The published file isn't the bytes the readback
+    read, so the hook is ``unknown``, lists no artifact and leaves no document at the destination."""
+    environment, step = built
+    other = tmp_path / "other" / "cube.FCStd"
+    other.parent.mkdir()
+    script = tmp_path / "other.py"
+    script.write_text(OTHER_LABEL.format(path=str(other)))
+    assert FREECADCMD is not None
+    subprocess.run([FREECADCMD, str(script)], check=True, capture_output=True, cwd=tmp_path, timeout=120)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    params = HookParamsBase.model_validate(
+        {"projectRoot": str(tmp_path), "outDir": str(out_dir), "input": scene(step)}
+    )
+    ctx = Context(
+        Request(1, out_dir, frozenset({"artifacts"}), threading.Event()), lambda _method, _params: None
+    )
+    target = document_path(out_dir, "cube")
+    real = document_export.publish
+    swapped: list[str] = []
+
+    def replaced_then_published(staged: Path, destination: Path) -> str | None:
+        swapped.append(hashlib.sha256(staged.read_bytes()).hexdigest())
+        shutil.copy(other, staged.with_name("swap.FCStd"))
+        os.replace(staged.with_name("swap.FCStd"), staged)
+        return real(staged, destination)
+
+    monkeypatch.setattr(document_export, "publish", replaced_then_published)
+    stage = document_export.new_stage(target, "cube")
+    try:
+        answer = document_export.exported(params, ctx, environment, target, stage / target.name)
+    finally:
+        document_export.discard(stage, target.parent, made_folder=True)
+
+    assert swapped, "the hook never reached its publish"
+    assert answer.coverage.status.value == "unknown"
+    assert "isn't the file the readback read" in (answer.coverage.reason or "")
+    assert answer.artifacts == []
+    assert not target.exists()

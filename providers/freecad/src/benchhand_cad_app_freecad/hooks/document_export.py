@@ -22,8 +22,10 @@ What it answers:
   what it didn't create;
 - a job that gives no valid result, or a STEP FreeCAD can't read, is ``unknown`` with the job's reason and no
   ``output``;
-- otherwise ``pass``, with the document as an artifact of role ``document``, the read-back tree in ``output``, and
-  ``nondeterministic``, because FreeCAD stamps each save with a fresh Uid and time.
+- a published document whose bytes aren't the ones the readback job read, its ``output``'s ``sha256``, as when the
+  staged file was replaced after the readback, is ``unknown``, and no artifact is listed;
+- otherwise ``pass``, with the document as an artifact of role ``document``, the read-back tree in ``output``, its
+  ``sha256`` the artifact's, and ``nondeterministic``, because FreeCAD stamps each save with a fresh Uid and time.
 
 Both jobs work on a staged file in a folder of this call's own, ``cad/.<project>.<random>/<project>.FCStd``, made
 exclusively (a folder, so that FreeCAD finds no file to back up and keeps the name's ``.FCStd``). The hook publishes
@@ -75,6 +77,7 @@ OCCUPIED = "the document's destination {path} is already taken, so nothing was w
 NOT_A_FOLDER = "{path} is not a plain folder, so no document was written under it"
 NOT_PUBLISHED = "the document couldn't be published at {path}, so nothing was written there: {why}"
 NO_ARTIFACTS = "the host didn't offer the artifacts feature, so the document can't be handed over"
+NOT_READ_BACK = "the document published at {path} isn't the file the readback read, so it isn't listed"
 
 Hook = Callable[[HookParamsBase, Context], HookResultBase]
 
@@ -128,8 +131,11 @@ def exported(
     try:
         artifact = ctx.artifact(target, MEDIA_TYPE, ROLE)
     except BaseException:
-        target.unlink(missing_ok=True)  # published by this call's link just now, and not listed
+        withdraw(staged, target)
         raise
+    if artifact.sha256 != output.get("sha256"):
+        withdraw(staged, target)
+        return unknown(NOT_READ_BACK.format(path=target))
     return HookResultBase(
         coverage=Coverage(status=Status.pass_), artifacts=[artifact], nondeterministic=True, output=output
     )
@@ -145,6 +151,14 @@ def publish(staged: Path, target: Path) -> str | None:
     except OSError as error:
         return NOT_PUBLISHED.format(path=target, why=error.strerror or error)
     return None
+
+
+def withdraw(staged: Path, target: Path) -> None:
+    """Unlink ``target``, the name this call's link just published, when it is still that link: the staged file's
+    own inode, which the staged name still holds. A file another writer put at ``target`` since stays."""
+    with contextlib.suppress(OSError):
+        if os.path.samefile(staged, target) and not target.is_symlink():
+            target.unlink()
 
 
 def reason_of(result: HookResultBase) -> str:

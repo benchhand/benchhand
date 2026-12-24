@@ -110,8 +110,8 @@ def platform_refusal() -> ProviderFailure | None:
 def outcome_of(result: dict[str, Any], request: HookRequest) -> HookOutcome:
     """The outcome of a validated result: its coverage, and its artifacts verified. An artifact that fails the
     host's checks fails the whole call (FR-014); a `pass` that isn't verified isn't one. A hook whose bodies the
-    host checks (`unfold.py`, `density.py`) has its output checked too, and a `kernel` reply whose advertised
-    sizes pass FR-069's caps is refused before any of it is copied (`kernel_reply.py`). `request` is the one sent:
+    host checks (`unfold.py`, `density.py`) has its output checked too, and a `kernel` or `cad-app/document-export`
+    reply whose advertised sizes pass FR-069's caps is refused before any of it is copied (`kernel_reply.py`). `request` is the one sent:
     its params are the snapshot `send_hook` took, so a change the caller makes after the call changes nothing that
     is verified."""
     out_dir = request.params.get("outDir")
