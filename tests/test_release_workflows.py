@@ -1511,7 +1511,9 @@ def test_pypi_gets_its_upload_only_after_the_github_release_is_published() -> No
 CIWF_V3_8_0 = "63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf"
 
 
-def test_the_files_are_checked_for_agent_and_tooling_paths_before_the_plan_and_the_upload(tmp_path: Path) -> None:
+def test_the_files_are_checked_for_agent_and_tooling_paths_before_the_plan_and_the_upload(
+    tmp_path: Path,
+) -> None:
     """Runs the step's script with a stand-in `uv` that records its arguments and the environment it was given."""
     check = step(PYPI, "package-contents")
     # The job's PYTHONPATH points at tools/release; the tool must not import from it.
@@ -1528,7 +1530,12 @@ def test_the_files_are_checked_for_agent_and_tooling_paths_before_the_plan_and_t
         encoding="utf-8",
     )
     (bin_dir / "uv").chmod(0o755)
-    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "OUT": str(tmp_path), "CIWF_MODE": "block", "CIWF_DIST_DIR": "d"}
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "OUT": str(tmp_path),
+        "CIWF_MODE": "block",
+        "CIWF_DIST_DIR": "d",
+    }
     done = subprocess.run(["bash", "-c", check["run"]], env=env, capture_output=True, text=True, check=False)  # noqa: S603, S607
 
     # The command is the publish-pypi action's check at the v3.8.0 commit, and its failure fails the step.

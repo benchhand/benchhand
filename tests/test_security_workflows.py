@@ -97,7 +97,9 @@ def test_every_shared_workflow_and_include_is_pinned_to_the_one_ci_workflows_rel
     }
     # Flattened, so the shared task is `task package:contents`, not `task package:package:contents`.
     assert includes["package"]["flatten"] is True
-    assert includes["package"]["taskfile"].startswith("https://github.com/sjors-agentic/ci-workflows.git//taskfiles/")
+    assert includes["package"]["taskfile"].startswith(
+        "https://github.com/sjors-agentic/ci-workflows.git//taskfiles/"
+    )
 
 
 def own_project_folders() -> set[str]:

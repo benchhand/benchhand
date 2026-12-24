@@ -70,7 +70,9 @@ def _dry(args: list[str], env: dict[str, str]) -> str:
     # Task loads its remote includes (hygiene, package) concurrently, so these lines come in any order. They say how
     # a variable or an include was resolved, not what a task runs.
     loading = ("checking cache for ", "cache found", "task: dynamic variable: ")
-    return "\n".join(line for line in (done.stdout + done.stderr).splitlines() if not line.startswith(loading))
+    return "\n".join(
+        line for line in (done.stdout + done.stderr).splitlines() if not line.startswith(loading)
+    )
 
 
 def _hostile_env() -> dict[str, str]:
