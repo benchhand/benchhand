@@ -89,6 +89,7 @@ type options struct {
 	scope   string // the scope's profile manifest
 	kind    string // the list's kind (compile)
 	root    string // the folder every list and bundle path must stay inside
+	rootFD  int    // an inherited descriptor of root's folder, which compile publishes into (0: none)
 	file    string // the list's path relative to its origin's root, for the bundle (FR-012)
 	out     string // the bundle's path, when it isn't beside the list (compile)
 	project string // a project list's path in the project, so that a finding names it by path (compile)
@@ -107,6 +108,7 @@ func runScoped(command string, args []string, stdin io.Reader, stdout, stderr io
 	flags.StringVar(&opts.root, "root", "", "the folder every path must stay inside (default: the folder of the list or bundle)")
 	flags.StringVar(&opts.file, "file", "", "the list's path relative to its origin's root, as the bundle records it (default: the list's path relative to --root)")
 	flags.StringVar(&opts.out, "out", "", "compile: the bundle's path (default: beside the list); needs --root")
+	flags.IntVar(&opts.rootFD, "root-fd", 0, "compile: a descriptor of --root's folder the caller opened and the tool inherits; the bundle is published into that folder, never into one --root's path leads to later; needs --root and --out")
 	flags.StringVar(&opts.project, "project-path", "", "compile, for a list on standard input only: the list's path in the project, as rules/<file>; a finding then names it by path, not host_path")
 	flags.StringVar(&opts.bundle, "bundle", "", "verify: the bundle's path (default: beside the list)")
 	if err := flags.Parse(args); err != nil {
@@ -117,7 +119,7 @@ func runScoped(command string, args []string, stdin io.Reader, stdout, stderr io
 	}
 	given := false
 	flags.Visit(func(f *flag.Flag) { given = given || f.Name == "project-path" })
-	if err := checkProjectPath(command, given, opts.project, flags.Arg(0)); err != nil {
+	if err := errors.Join(checkProjectPath(command, given, opts.project, flags.Arg(0)), checkRootFD(command, opts)); err != nil {
 		return infrastructure(stderr, err)
 	}
 	verified, built, code := loadEnv(opts.scope, stdout, stderr)

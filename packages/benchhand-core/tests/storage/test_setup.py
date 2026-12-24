@@ -19,7 +19,7 @@ import pytest
 import yaml
 from benchhand_contracts import validate
 from benchhand_core import storage
-from benchhand_core.storage import ProjectLayout, SetupRefused, SetupResult
+from benchhand_core.storage import ProjectLayout, SetupRefused, SetupResult, project_setup
 from benchhand_core.storage.project_setup import SetupIntent
 
 _MANAGED = (".gitignore", ".gitattributes")
@@ -315,6 +315,57 @@ def test_setup_with_the_intent_it_was_planned_with_does_what_it_names(tmp_path: 
     result = _result(storage.setup(ProjectLayout(project), SetupIntent("trunk", _MANAGED)))
 
     assert (result.main_line, result.restored) == ("trunk", _MANAGED)
+
+
+def test_a_managed_file_edited_after_the_intent_check_is_not_restored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The restore writes the files checked against the reviewed intent, not a fresh scan: a managed file edited
+    after that check, here while git judges the tracking, isn't in the plan and keeps its edit."""
+    project = _project(tmp_path / "project", storage={"main_line": "trunk"})
+    storage.setup(ProjectLayout(project))
+    (project / ".benchhand/.gitignore").write_text("# edited before the plan\n")
+    real_tracking = project_setup._tracking
+
+    def judged_then_edited(*args: Any) -> Any:
+        found = real_tracking(*args)
+        (project / ".benchhand/.gitattributes").write_text("# edited after the check\n")
+        return found
+
+    monkeypatch.setattr(project_setup, "_tracking", judged_then_edited)
+
+    result = _result(storage.setup(ProjectLayout(project), SetupIntent(None, (".gitignore",))))
+
+    assert result.restored == (".gitignore",)
+    assert (project / ".benchhand/.gitignore").read_bytes() == GITIGNORE_IGNORED
+    assert (project / ".benchhand/.gitattributes").read_text() == "# edited after the check\n"
+
+
+def test_a_product_saved_during_the_tracking_check_keeps_the_editors_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The main-line update is built from the product's bytes as setup read them: an editor's save while git judges
+    the tracking, here one that changes nothing about the plan, refuses the write, and the saved bytes stay."""
+    project = _project(tmp_path / "project", branch="trunk")
+    product = project / "design/product.yaml"
+    saved = product.read_bytes() + b"# saved by the editor\n"
+    real_tracking = project_setup._tracking
+
+    def judged_then_saved(*args: Any) -> Any:
+        found = real_tracking(*args)
+        product.write_bytes(saved)
+        return found
+
+    monkeypatch.setattr(project_setup, "_tracking", judged_then_saved)
+
+    refusal = _refusal(storage.setup(ProjectLayout(project), SetupIntent("trunk", _MANAGED)))
+
+    assert [finding.code for finding in refusal.findings] == ["record.changed_on_disk"]
+    assert product.read_bytes() == saved
+    # the managed files were restored before the conflict, atomically, and the refusal names them (FR-039)
+    assert refusal.restored == _MANAGED
+    assert (project / ".benchhand/.gitignore").read_bytes() == GITIGNORE_IGNORED
+    assert (project / ".benchhand/.gitattributes").is_file()
 
 
 def test_setup_refuses_a_record_with_a_journal_before_it_restores_anything(tmp_path: Path) -> None:

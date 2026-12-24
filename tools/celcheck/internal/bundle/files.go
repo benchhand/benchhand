@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
@@ -37,11 +38,15 @@ const (
 )
 
 // Location names one file for a refusal and for the confined open: Path as the caller gave it, the Root it must
-// stay inside (the folder of Path when empty), and the Scope the finding is about.
+// stay inside (the folder of Path when empty), and the Scope the finding is about. RootFD, when it isn't 0, is a
+// descriptor of Root's folder that the caller opened and checked and the process inherited: the root is then that
+// folder, and Root's path only places Path in it, so a root moved and left behind as a link to another tree
+// meanwhile can't take the file there. 0, standard input, is never a folder's.
 type Location struct {
-	Root  string
-	Path  string
-	Scope string
+	Root   string
+	RootFD int
+	Path   string
+	Scope  string
 }
 
 func (l Location) refuse(code, message string) *profile.Refusal {
@@ -88,11 +93,47 @@ func (l Location) openRoot() (*os.Root, string, error) {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, "", l.outside("is outside its root")
 	}
-	handle, err := os.OpenRoot(root)
+	handle, err := l.rootHandle(root)
 	if err != nil {
 		return nil, "", err
 	}
 	return handle, rel, nil
+}
+
+// rootHandle opens the root folder: the inherited descriptor's folder when RootFD names one, else root by its path.
+// The descriptor is opened through the process's own descriptor table, which names the open folder, wherever it is
+// now, and never its old path; the folder opened must be the descriptor's, or the open is refused.
+func (l Location) rootHandle(root string) (*os.Root, error) {
+	if l.RootFD == 0 {
+		return os.OpenRoot(root)
+	}
+	inherited := os.NewFile(uintptr(l.RootFD), root)
+	if inherited == nil {
+		return nil, fmt.Errorf("the root descriptor %d isn't open", l.RootFD)
+	}
+	held, err := inherited.Stat()
+	if err != nil {
+		return nil, err
+	}
+	handle, err := os.OpenRoot(descriptorPath(l.RootFD))
+	if err != nil {
+		return nil, err
+	}
+	opened, err := handle.Stat(".")
+	if err != nil || !os.SameFile(held, opened) {
+		_ = handle.Close()
+		return nil, errors.Join(err, fmt.Errorf("the root descriptor %d didn't open its own folder", l.RootFD))
+	}
+	return handle, nil
+}
+
+// descriptorPath is the path of descriptor fd in the process's own descriptor table: /proc/self/fd on Linux, whose
+// entry opens the very file the descriptor holds, and /dev/fd elsewhere.
+func descriptorPath(fd int) string {
+	if runtime.GOOS == "linux" {
+		return fmt.Sprintf("/proc/self/fd/%d", fd)
+	}
+	return fmt.Sprintf("/dev/fd/%d", fd)
 }
 
 // ReadFile reads the regular file at the location, up to limit bytes. A file past the limit is refused with

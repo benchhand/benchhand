@@ -107,7 +107,7 @@ capabilities:
     scope: baseline
     evidence:
       - packages/benchhand/src/benchhand/cli/app.py
-    note: Only version, doctor, config and debug call are on main; the plan's other subcommands arrive in Phases 3 to 6.
+    note: Only version, setup, doctor, config, rules compile and debug call are on main; the plan's other subcommands arrive in Phases 3 to 6.
     owner:
       - packages/benchhand
     open_questions:
@@ -438,13 +438,15 @@ cli:
   - name: setup
     descriptor: env.setup
     capability: setup
-    status: planned
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/setup.py#setup
     phase: 3
     access: admin
     role: admin
     source:
-      kind: plan
-      ref: docs/design-plan.md#7-cli-d1
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/setup.py#setup
   - name: config list
     descriptor: config.list
     capability: cli-app
