@@ -14147,7 +14147,11 @@
               "nodes": 25,
               "elements": 32
             }
-          ]
+          ],
+          "quality": {
+            "worst": 0.41,
+            "mean": 0.83
+          }
         }
       ],
       "invalid": [
@@ -14170,7 +14174,11 @@
                 "nodes": 25,
                 "elements": 32
               }
-            ]
+            ],
+            "quality": {
+              "worst": 0.41,
+              "mean": 0.83
+            }
           }
         },
         {
@@ -14194,6 +14202,10 @@
                 "elements": 32
               }
             ],
+            "quality": {
+              "worst": 0.41,
+              "mean": 0.83
+            },
             "x-conformance-unknown": true
           }
         },
@@ -14217,7 +14229,49 @@
                 "nodes": 25,
                 "elements": 32
               }
-            ]
+            ],
+            "quality": {
+              "worst": 0.41,
+              "mean": 0.83
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverMeshQuality",
+      "valid": [
+        {
+          "worst": 0.41,
+          "mean": 0.83
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/worst",
+          "instance": {
+            "mean": 0.83
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "worst": 0.41,
+            "mean": 0.83,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/worst",
+          "instance": {
+            "worst": "not-a-number",
+            "mean": 0.83
           }
         }
       ]

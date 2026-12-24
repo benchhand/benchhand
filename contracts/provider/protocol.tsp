@@ -45,6 +45,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.10.0",
+      note: """
+        `provider/protocol.schema.json` 2.10.0 gives `SolverMeshOutput` the optional `quality`, a `SolverMeshQuality` of the volume elements' mean ratio, its `worst` and its `mean`, each from 0 to 1 (design-v8.7 §6 Static analysis; M3.15, bead `bhn-ni4ib.16`). `solver-calculix` serves `solver/mesh` and reports it, so two runs of one request can be compared by their counts, groups and quality. `SolverMeshInput`'s description names the two other refusals of a run, `fea.mesh_failed` for a mesh gmsh refuses and `fea.load_unapplied` for a loaded group on whose faces no volume element has a face, each a `fail` with no `output`, that a feature with a witness on no face or on several resolves to none, and that the provider refuses an output path that resolves to an input or to the other output.
+        Migration note: none: a request or result that 2.8.0 accepted still validates.
+        """,
+    },
+    #{
       version: "2.9.0",
       note: """
         `provider/protocol.schema.json` 2.9.0 keeps an integer parameter an integer (design-v8.7 §2 Parameters; bead `bhn-ni4ib.43`). `KernelParameter` gains an `integer` member: a part.toml integer such as lamp-fdm's `grip_flutes = 20` reached the model as `20.0`, because the generated model read every number as a float, and `range()` refused it, so the part failed with `kernel.model_failed`. The model now gets `20`, an `int`; a number with a decimal point, such as `20.0`, stays a `float`. A vector stays numbers. The wire protocol version stays 1, so the feature `integer-parameters` (protocol section 3) tells the peers apart: a kernel provider lists it when its model gets an integer as an `int`, and the host sends no integer parameter to a provider that doesn't, but refuses that part with `kernel.provider_outdated`. A host before 2.9.0 turned the integer into `20.0` before it sent it, so a 2.9.0 provider can't tell it from a declared `20.0`.\n
@@ -180,7 +187,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.9.0")
+@extension("x-version", "2.10.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
