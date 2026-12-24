@@ -4,7 +4,7 @@
   "title": "BuildReceipt",
   "description": "Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree)",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -13,7 +13,8 @@
     "checks_sha256",
     "recipe",
     "expected",
-    "outputs"
+    "outputs",
+    "parts"
   ],
   "properties": {
     "job_id": {
@@ -41,11 +42,19 @@
       }
     },
     "outputs": {
-      "description": "Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000",
+      "description": "Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then each other file a reused part's entry gave, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000",
       "type": "array",
       "maxItems": 100000,
       "items": {
         "$ref": "#/$defs/ReceiptOutput"
+      }
+    },
+    "parts": {
+      "description": "One row for each part the build built or reused, in part-number order, at most 5,000",
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "$ref": "#/$defs/ReceiptPart"
       }
     }
   },
@@ -78,10 +87,145 @@
           "size": 48211,
           "producer": "kernel-build123d"
         }
+      ],
+      "parts": [
+        {
+          "pn": "LMP-0001",
+          "source": "built"
+        }
       ]
     }
   ],
   "$defs": {
+    "ReceiptPart": {
+      "description": "One part a build built or reused: a ReceiptBuiltPart or a ReceiptReusedPart, told apart by its source (design-v8.7 §9 Part cache, Binding)",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ReceiptBuiltPart"
+        },
+        {
+          "$ref": "#/$defs/ReceiptReusedPart"
+        }
+      ]
+    },
+    "ReceiptBuiltPart": {
+      "description": "A part its kernel built in this build. For a part with a key, its key and its whole key document, so the key recomputes from the version's source and this row with no provider installed; a part with no key, or whose staged source changed while its kernel built it, names neither. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "source"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "source": {
+          "description": "built: its kernel built it in this build",
+          "const": "built"
+        },
+        "key": {
+          "description": "The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form; absent for a part with no key",
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "key_document": {
+          "description": "The part's whole key document, present exactly when key is",
+          "$ref": "part-key.schema.json"
+        },
+        "measurements_sha256": {
+          "description": "The sha256 of the part's build record, the measurements the build consumed",
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        }
+      },
+      "examples": [
+        {
+          "pn": "LMP-0003",
+          "source": "built",
+          "measurements_sha256": "2b4d6f8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c"
+        }
+      ]
+    },
+    "ReceiptReusedPart": {
+      "description": "A part whose outputs came from a part-cache entry: its key, its whole key document, the entry and the sha256 of the build record the entry gave, so the key recomputes from the version's source and this row after the entry is evicted and with no provider installed. Each file the entry gave is an output whose producer is the entry. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "source",
+        "key",
+        "key_document",
+        "entry",
+        "measurements_sha256"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "source": {
+          "description": "reused: its outputs came from the part-cache entry this row names",
+          "const": "reused"
+        },
+        "key": {
+          "description": "The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form",
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "key_document": {
+          "description": "The part's whole key document",
+          "$ref": "part-key.schema.json"
+        },
+        "entry": {
+          "description": "The part-cache entry the part's outputs came from, part-cache/<key>",
+          "type": "string",
+          "pattern": "^part-cache/[0-9a-f]{64}$"
+        },
+        "measurements_sha256": {
+          "description": "The sha256 of the part's build record, the entry's measurements, which the receipt lists among the outputs",
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        }
+      },
+      "examples": [
+        {
+          "pn": "LMP-0004",
+          "source": "reused",
+          "key": "8e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f",
+          "key_document": {
+            "schema": "benchhand.part-key/1",
+            "pn": "LMP-0004",
+            "request": {
+              "pn": "LMP-0004",
+              "kernel": "cadquery",
+              "expectedSolids": 1,
+              "parameters": {
+                "cap_wall": 3
+              },
+              "outputs": {
+                "step": "part.step",
+                "glb": "part.glb",
+                "record": "build.json"
+              }
+            },
+            "files": {
+              "parts/LMP-0004/model.py": "5b9f3c1d7e2a4b6c8d0e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c"
+            },
+            "part": {
+              "material": "petg",
+              "process": "fdm",
+              "model": "model.py"
+            },
+            "inputs": {},
+            "outputs": [
+              "glb",
+              "step"
+            ],
+            "runtime_key": "00000000000000000000000000000000000000000000000000000000000000b2",
+            "processes": {},
+            "benchhand_version": "0.9.0"
+          },
+          "entry": "part-cache/8e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f",
+          "measurements_sha256": "3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e"
+        }
+      ]
+    },
     "ReceiptExpected": {
       "description": "One (check, subject) pair the build expects exactly one result for. The object is closed",
       "type": "object",
@@ -136,10 +280,10 @@
           "maximum": 9007199254740991
         },
         "producer": {
-          "description": "The provider that wrote the file, such as kernel-build123d, or benchhand for the core",
+          "description": "The provider that wrote the file, such as kernel-build123d, benchhand for the core, or part-cache/<key> for an output a reused part's part-cache entry gave",
           "type": "string",
-          "maxLength": 64,
-          "pattern": "^[a-z][a-z0-9-]*$"
+          "maxLength": 75,
+          "pattern": "^([a-z][a-z0-9-]{0,63}|part-cache/[0-9a-f]{64})$"
         }
       }
     },

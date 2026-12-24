@@ -139,6 +139,7 @@ def test_the_receipt_s_hashes_are_the_version_tree_s(lamp: tuple[World, str, pyg
         "recipe": {"version_commit": str(commit), "inputs": {"font": tree_sha}},
         "expected": [],
         "outputs": [],
+        "parts": [],
     }
     assert manifest.inputs["font"].sha256 == tree_sha
 
@@ -604,6 +605,7 @@ def test_a_receipt_is_whole_or_absent_after_a_short_write_and_a_retry_publishes_
         "recipe": {"version_commit": str(job.version_commit), "inputs": {}},
         "expected": [],
         "outputs": [],
+        "parts": [],
     }
     assert json.loads(written.read_bytes()) == expected
     with pytest.raises(FileExistsError):

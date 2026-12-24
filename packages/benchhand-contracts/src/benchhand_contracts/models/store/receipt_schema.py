@@ -3,9 +3,10 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
+from . import part_key_schema
 
 
 class ReceiptExpected(ContractModel):
@@ -73,9 +74,75 @@ class ReceiptOutput(ContractModel):
     """
     The file's size in bytes, 1 or more: a role with no bytes isn't an output
     """
-    producer: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9-]*$")]
+    producer: Annotated[str, Field(max_length=75, pattern="^([a-z][a-z0-9-]{0,63}|part-cache/[0-9a-f]{64})$")]
     """
-    The provider that wrote the file, such as kernel-build123d, or benchhand for the core
+    The provider that wrote the file, such as kernel-build123d, benchhand for the core, or part-cache/<key> for an output a reused part's part-cache entry gave
+    """
+
+
+class ReceiptBuiltPart(ContractModel):
+    """
+    A part its kernel built in this build. For a part with a key, its key and its whole key document, so the key recomputes from the version's source and this row with no provider installed; a part with no key, or whose staged source changed while its kernel built it, names neither. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number, such as LMP-0001
+    """
+    source: Literal["built"]
+    """
+    built: its kernel built it in this build
+    """
+    key: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form; absent for a part with no key
+    """
+    key_document: part_key_schema.PartKeyDocument | None = None
+    """
+    The part's whole key document, present exactly when key is
+    """
+    measurements_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The sha256 of the part's build record, the measurements the build consumed
+    """
+
+
+class ReceiptReusedPart(ContractModel):
+    """
+    A part whose outputs came from a part-cache entry: its key, its whole key document, the entry and the sha256 of the build record the entry gave, so the key recomputes from the version's source and this row after the entry is evicted and with no provider installed. Each file the entry gave is an output whose producer is the entry. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number, such as LMP-0001
+    """
+    source: Literal["reused"]
+    """
+    reused: its outputs came from the part-cache entry this row names
+    """
+    key: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form
+    """
+    key_document: part_key_schema.PartKeyDocument
+    """
+    The part's whole key document
+    """
+    entry: Annotated[str, Field(pattern="^part-cache/[0-9a-f]{64}$")]
+    """
+    The part-cache entry the part's outputs came from, part-cache/<key>
+    """
+    measurements_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The sha256 of the part's build record, the entry's measurements, which the receipt lists among the outputs
     """
 
 
@@ -108,5 +175,12 @@ class BuildReceipt(ContractModel):
     """
     outputs: Annotated[list[ReceiptOutput], Field(max_length=100000)]
     """
-    Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000
+    Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then each other file a reused part's entry gave, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000
+    """
+    parts: Annotated[
+        list[Annotated[ReceiptBuiltPart | ReceiptReusedPart, Field(discriminator="source")]],
+        Field(max_length=5000),
+    ]
+    """
+    One row for each part the build built or reused, in part-number order, at most 5,000
     """

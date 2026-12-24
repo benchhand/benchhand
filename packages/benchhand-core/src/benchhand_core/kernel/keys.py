@@ -98,6 +98,20 @@ def runtime(
         resolved = keys.preflight(provider)
     except ProviderFailure:
         return Runtime(provider, None, reported_code_digest)
+    return runtime_of(provider, code_distribution, resolved, reported_code_digest=reported_code_digest)
+
+
+def runtime_of(
+    provider: str,
+    code_distribution: str,
+    resolved: Preflight | None,
+    *,
+    reported_code_digest: str | None = None,
+) -> Runtime:
+    """The runtime of ``provider`` from the accessor's answer ``resolved``, or None when it refused: the rule of
+    :func:`runtime`, for a caller that keeps the answer too."""
+    if resolved is None:
+        return Runtime(provider, None, reported_code_digest)
     wanted = _normalised(code_distribution)
     covered = any(_normalised(dist.name) == wanted and dist.sha256 for dist in resolved.distributions)
     return Runtime(provider, resolved.key.digest if covered else None, reported_code_digest)

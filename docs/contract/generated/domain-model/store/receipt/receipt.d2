@@ -14,6 +14,7 @@ direction: right
     "recipe": "BuildRecipe" { constraint: "req" }
     "expected": "ReceiptExpected[0..100000]" { constraint: "req" }
     "outputs": "ReceiptOutput[0..100000]" { constraint: "req" }
+    "parts": "ReceiptPart[0..5000]" { constraint: "req" }
   }
   "store_receipt__BuildRecipe": {
     class: owned
@@ -39,8 +40,45 @@ direction: right
     "size": "integer" { constraint: "req" }
     "producer": "string" { constraint: "req" }
   }
+  "store_receipt__ReceiptPart": {
+    class: union
+    label: "ReceiptPart  «abstract»"
+    shape: sql_table
+    "source": "discriminator" { constraint: "req" }
+  }
+  "store_receipt__ReceiptBuiltPart": {
+    class: owned
+    label: "ReceiptBuiltPart  «type»"
+    shape: sql_table
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "source": "const built" { constraint: "req" }
+    "key": "Sha256"
+    "key_document": "part-key"
+    "measurements_sha256": "Sha256"
+  }
+  "store_receipt__ReceiptReusedPart": {
+    class: owned
+    label: "ReceiptReusedPart  «type»"
+    shape: sql_table
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "source": "const reused" { constraint: "req" }
+    "key": "Sha256" { constraint: "req" }
+    "key_document": "part-key" { constraint: "req" }
+    "entry": "string" { constraint: "req" }
+    "measurements_sha256": "Sha256" { constraint: "req" }
+  }
+}
+"stub__store_part_key": {
+  class: stub
+  label: "part-key\n(store/part-key)"
+  link: "../part-key/part-key.svg"
 }
 
+"aggregate__store_receipt"."store_receipt__ReceiptBuiltPart" -> "aggregate__store_receipt"."store_receipt__ReceiptPart": { class: inheritance }
+"aggregate__store_receipt"."store_receipt__ReceiptReusedPart" -> "aggregate__store_receipt"."store_receipt__ReceiptPart": { class: inheritance }
 "aggregate__store_receipt"."store_receipt"."recipe" -> "aggregate__store_receipt"."store_receipt__BuildRecipe": "recipe [1]" { class: composition }
 "aggregate__store_receipt"."store_receipt"."expected" -> "aggregate__store_receipt"."store_receipt__ReceiptExpected": "expected [0..100000]" { class: composition }
 "aggregate__store_receipt"."store_receipt"."outputs" -> "aggregate__store_receipt"."store_receipt__ReceiptOutput": "outputs [0..100000]" { class: composition }
+"aggregate__store_receipt"."store_receipt__ReceiptBuiltPart"."key_document" -> "stub__store_part_key": "key_document [0..1]" { class: association }
+"aggregate__store_receipt"."store_receipt__ReceiptReusedPart"."key_document" -> "stub__store_part_key": "key_document [1]" { class: association }
+"aggregate__store_receipt"."store_receipt"."parts" -> "aggregate__store_receipt"."store_receipt__ReceiptPart": "parts [0..5000]" { class: composition }

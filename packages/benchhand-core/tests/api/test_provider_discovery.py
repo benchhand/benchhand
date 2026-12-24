@@ -1976,6 +1976,8 @@ def test_preflight_gives_no_source_location_of_a_distribution(tmp_path: Path, si
         PinnedDistribution("directpkg", "", (WHEEL_TWO,)),
         PinnedDistribution("synthpkg", "1.0", (WHEEL_ONE,)),
     )
+    assert [(each.name, each.version) for each in asked.resolved] == [("directpkg", ""), ("synthpkg", "1.0")]
+    assert asked.target is not None
     shown = repr(asked)
     for secret in ("s3cret", "private.test", "/home/someone", "token@", "files.test"):
         assert secret not in shown
