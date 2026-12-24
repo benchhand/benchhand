@@ -38,7 +38,10 @@ bhn-ni4ib.8).
    isn't sent. Each part its kernel built with a key is stored once the host verified its outputs, whatever the
    rest of the build does. The receipt's ``parts`` rows name each part's source and, for a part with a key, the
    key and its key document, which :mod:`~benchhand_core.kernel.build_evidence` binds to the version again. A
-   reused part counts as built for the assembly, the documents and the receipt.
+   reused part counts as built for the assembly, the documents and the receipt. Once every stage ran, the entries
+   of each part number the build stored are evicted past the newest five (M3.10). The pause points
+   ``staged(<pn>)``, once a part's key is computed, and ``dispatched(<pn>)``, just before its stage is sent, serve
+   the part cache's fault tests (design-v8.7 §14, WB31 and WB32).
 3a. The assembly (:mod:`~benchhand_core.kernel.assemble_stage`): a build of every part that built them all, of a
    version with an assembly, in ``assembly.toml`` or split into ``assembly/*.toml`` as its loader reads it, sends
    one ``assemble`` stage, in its own new folder ``assemble/``, made with nothing at its name before, with the
@@ -158,6 +161,7 @@ from benchhand_core.kernel.reuse import (
     RECORD_ROLE,
     PartReuse,
     Reused,
+    evicted,
     header_refusal,
     part_reuse,
     place,
@@ -170,6 +174,7 @@ from benchhand_core.kernel.scene import Refused as SceneRefused
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.assembly import ASSEMBLY_FILE, assembly_sources
 from benchhand_core.project.checks.loaded import RECORD_MISSING, LoadedProject, load_project
+from benchhand_core.project.faults import fault_point
 from benchhand_core.project.job import (
     SOURCE_DIR,
     Job,
@@ -182,6 +187,7 @@ from benchhand_core.project.job import (
 )
 from benchhand_core.project.load import Loaded
 from benchhand_core.project.open import Opened
+from benchhand_core.project.pause import pause
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import error, warning
@@ -389,8 +395,24 @@ def build_version(
             built.stop((each.pn for each in stage.parts if each.pn not in built.rows), "not_run")
             continue
         _run_stage(kernel, name, stage, built)
+    _evict_stored(built)
     _assemble(kernel, built, call)
     return _finish(call, built, (record, flow, plan), order)
+
+
+def _cross(point: str) -> None:
+    fault_point(point)
+    pause(point)
+
+
+def _evict_stored(built: _Rows) -> None:
+    """Evict the part cache's entries of each part number this build built with a key, past the newest five."""
+    if built.reuse is None:
+        return
+    pns = [pn for pn, row in built.parts.items() if row["source"] == "built" and "key" in row]
+    failed = evicted(built.reuse.cache, pns)
+    if failed is not None:
+        built.findings.append(failed)
 
 
 def _store_of(opened: Opened) -> Store | None:
@@ -448,6 +470,8 @@ def _run_stage(kernel: PartsKernel, name: KernelName, stage: KernelBuildPartsInp
     documents = _reused(name, out_dir, stage, built)
     missed = [each for each in stage.parts if each.pn not in built.rows]
     if missed:
+        for each in missed:
+            _cross(f"dispatched({each.pn})")
         asked = stage.model_copy(update={"parts": missed, "workers": min(stage.workers, len(missed))})
         _ask_stage(kernel, name, (out_dir, asked), built, documents)
 
@@ -468,6 +492,7 @@ def _reused(
             built.findings.append(document)
         if not isinstance(document, PartKeyDocument):
             continue
+        _cross(f"staged({request.pn})")
         refused = header_refusal(request, built.reuse.environments.get(name))
         if refused is not None:
             built.fail(request.pn, refused.code, refused.message)

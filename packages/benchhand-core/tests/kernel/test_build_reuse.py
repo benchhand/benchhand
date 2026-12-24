@@ -34,15 +34,19 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelName,
     KernelPartRequest,
 )
+from benchhand_contracts.models.store.part_cache_entry_schema import PartCacheEntry
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from benchhand_core.kernel import build_evidence as evidence
 from benchhand_core.kernel import build_job, part_key
 from benchhand_core.kernel.build_evidence import build_evidence
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
+from benchhand_core.kernel.part_cache import CachedOutput, Evicted, KernelResult, PartCache, evict, store
 from benchhand_core.kernel.part_key import part_key as key_of
 from benchhand_core.kernel.reuse import reused_paths
 from benchhand_core.project import job as job_module
+from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.load import load_part
+from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.store import Store, find_store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import PinnedDistribution, Preflight
@@ -116,6 +120,12 @@ def step_of(part: KernelPartRequest) -> bytes:
     return b"ISO-10303-21; " + hashlib.sha256(_read(part)).hexdigest().encode() + b"\n"
 
 
+def _input_changed(part: KernelPartRequest) -> bool:
+    """Whether a bound input's bytes aren't the sha256 its ref names, as the kernel's verified read finds them."""
+    refs = (part.inputs or {}).values()
+    return any(hashlib.sha256(Path(ref.path).read_bytes()).hexdigest() != ref.sha256 for ref in refs)
+
+
 def _record(part: KernelPartRequest, kernel: KernelName, files: Mapping[str, bytes]) -> dict[str, Any]:
     """The part's build record, a valid ``record/part-build`` that lists the STEP, GLB and manufacturing STEP it
     wrote, read back valid with its declared solids."""
@@ -146,7 +156,8 @@ def _record(part: KernelPartRequest, kernel: KernelName, files: Mapping[str, byt
 
 @dataclass
 class Kernel(FakeKernel):
-    """:class:`FakeKernel` whose STEP is :func:`step_of` the part and whose build record is a real one. ``before``
+    """:class:`FakeKernel` whose STEP is :func:`step_of` the part and whose build record is a real one. It fails a part
+    whose bound input isn't the bytes its ref's sha256 names, as the kernel's verified read does. ``before``
     runs on each part before the kernel reads it, ``tamper`` may change a part's record, ``omit`` names, by part,
     an output the reply leaves out, and ``sent`` keeps each stage it was sent."""
 
@@ -167,6 +178,10 @@ class Kernel(FakeKernel):
                 continue
             if self.before is not None:
                 self.before(part)
+            if _input_changed(part):  # the kernel's verified read of each bound input
+                failure = {"code": "kernel.font_unusable", "message": f"{part.pn}'s bound input changed"}
+                rows.append({"pn": part.pn, "status": "fail", "error": failure, "warnings": []})
+                continue
             artifacts.extend(self._files(kernel, out_dir, part))
             record = Path(part.outputs.record).relative_to(out_dir).as_posix()
             rows.append({"pn": part.pn, "status": "pass", "warnings": [], "record": record})
@@ -962,3 +977,188 @@ def test_the_verified_parts_of_a_build_whose_assembly_fails_are_stored(tmp_path:
 
     assert kernel.parts == []
     assert set(_states(done).values()) == {"reused"}
+
+
+TWO = ["LMP-0001", "LMP-0004"]
+CAP_WALLS = ["3.0", "3.1", "3.2", "3.3", "3.4", "3.5", "3.6", "3.7"]
+
+
+def _entries(project: World) -> dict[str, list[dict[str, Any]]]:
+    """Each ``entry.json`` of the part cache, by its part number."""
+    found: dict[str, list[dict[str, Any]]] = {}
+    for path in sorted(_cache(project).glob("*/entry.json")):
+        entry = json.loads(path.read_bytes())
+        found.setdefault(entry["pn"], []).append(entry)
+    return found
+
+
+def _part_cache(project: World) -> PartCache:
+    found = find_store(project.folder)
+    assert isinstance(found, Store)
+    return PartCache.of(found, project.open().project_id)
+
+
+def _files(folder: Path) -> dict[Path, bytes]:
+    return {path.relative_to(folder): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+def test_seven_saves_that_each_change_lmp_0004_keep_its_five_newest_entries_and_lmp_0001s_one(
+    tmp_path: Path,
+) -> None:
+    project = _lamp(tmp_path)
+    keys: list[str] = []
+    for n in range(7):
+        _edit(
+            project.folder / "parts/LMP-0004/part.toml",
+            f"cap_wall = {CAP_WALLS[n]}",
+            f"cap_wall = {CAP_WALLS[n + 1]}",
+        )
+        done, kernel = _build(project, _save(project, f"0.{n + 1}.0"), parts=TWO)
+        assert kernel.parts == (TWO if n == 0 else ["LMP-0004"])
+        keys.append(_rows(done)["LMP-0004"]["key"])
+
+    entries = _entries(project)
+
+    assert len(set(keys)) == 7
+    assert sorted(entry["key"] for entry in entries["LMP-0004"]) == sorted(keys[2:])
+    assert len(entries["LMP-0001"]) == 1
+    assert set(entries) == {"LMP-0001", "LMP-0004"}
+    assert evict(_part_cache(project)) == Evicted()
+
+
+def test_wb29_entries_a_linked_worktree_stored_outlive_its_removal_and_serve_the_main_worktree(
+    tmp_path: Path,
+) -> None:
+    project = _lamp(tmp_path)
+    linked = tmp_path / "a"
+    project.git("worktree", "add", "-q", "-b", "side", str(linked))
+    side = World(linked, linked, project.library)
+    assert isinstance(open_project(linked, adopt_repository=True), Opened)
+    _build(side, _save(side, "0.1.0"))
+    cache = _cache(project)
+    before = _files(cache)
+    assert sorted(entry["pn"] for rows in _entries(project).values() for entry in rows) == LAMP_PARTS
+
+    project.git("worktree", "remove", str(linked))
+    project.git("worktree", "prune")
+    project.git("gc", "--quiet", "--prune=now")
+
+    assert not linked.exists()
+    assert _files(cache) == before
+    _edit(project.folder / "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.2")
+    done, kernel = _build(project, _save(project, "0.2.0"))
+    assert kernel.parts == ["LMP-0004"]
+    assert _states(done) == {pn: "built" if pn == "LMP-0004" else "reused" for pn in LAMP_PARTS}
+
+
+def test_wb30_an_entry_evicted_while_a_build_checks_it_is_built_again_and_the_build_finishes(
+    tmp_path: Path,
+) -> None:
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    first, _ = _build(project, version, parts=["LMP-0001"])
+    kept = _files(first.job.folder)
+    cache = _part_cache(project)
+    seen: list[Evicted] = []
+
+    def during(point: str) -> None:
+        if point == "cache.reading(LMP-0001)":
+            seen.append(evict(cache, keep=0))
+
+    with fault_hook(during):
+        done, kernel = _build(project, version, parts=["LMP-0001"])
+
+    assert [each.count for each in seen] == [1]
+    assert kernel.parts == ["LMP-0001"]
+    assert _states(done) == {"LMP-0001": "built"}
+    assert [each.subject for each in done.findings if each.code == "cache.entry_damaged"] == ["LMP-0001"]
+    assert [entry["made_by"]["job"] for entry in _entries(project)["LMP-0001"]] == [done.job_id]
+    assert _files(first.job.folder) == kept
+
+
+def _contender(folder: Path) -> KernelResult:
+    """The results of the entry in ``folder`` with other measurements, as another build of its key gives them."""
+    entry = PartCacheEntry.model_validate_json((folder / "entry.json").read_bytes(), strict=True)
+    outputs = [
+        CachedOutput(row.role, Path(row.path).name, (folder / row.path).read_bytes()) for row in entry.outputs
+    ]
+    commit = entry.made_by.version_commit
+    return KernelResult(entry.key_document, outputs, b'{"other": true}', True, True, commit, new_ulid())
+
+
+def test_an_entry_marked_not_reusable_while_a_build_verifies_it_is_built_again(tmp_path: Path) -> None:
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    first, _ = _build(project, version, parts=["LMP-0001"])
+    folder = _cache(project) / _rows(first)["LMP-0001"]["key"]
+    cache = _part_cache(project)
+    seen: list[str] = []
+
+    def during(point: str) -> None:
+        if point == "cache.verifying(LMP-0001)":  # entry.json read reusable, its files not yet hashed
+            seen.append(store(cache, _contender(folder)).outcome)
+
+    with fault_hook(during):
+        done, kernel = _build(project, version, parts=["LMP-0001"])
+
+    assert seen == ["conflict"]
+    assert kernel.parts == ["LMP-0001"]
+    assert _states(done) == {"LMP-0001": "built"}
+    assert _rows(done)["LMP-0001"]["source"] == "built"
+
+
+def _other_volume(pn: str, record: dict[str, Any]) -> None:
+    record["metrics"]["volume_mm3"] = 1300.0
+
+
+@pytest.mark.parametrize("other", [False, True], ids=["equal results", "other measurements"])
+def test_wb31_two_jobs_that_miss_one_key_keep_the_first_entry_and_flag_other_results(
+    tmp_path: Path, other: bool
+) -> None:
+    project = _lamp(tmp_path)
+    first = _save(project, "0.1.0")
+    _edit(project.folder / "flow.toml", "tolerance_pct = 10", "tolerance_pct = 15")  # outside LMP-0004's key
+    second = _save(project, "0.2.0")
+    jobs: list[BuildDone] = []
+
+    def during(point: str) -> None:
+        if point == "dispatched(LMP-0004)" and not started:
+            started.append(point)
+            jobs.append(_build(project, first, parts=["LMP-0004"])[0])  # job A runs to its end
+
+    started: list[str] = []
+    with fault_hook(during):
+        b, _ = _build(project, second, parts=["LMP-0004"], tamper=_other_volume if other else None)
+
+    (a,) = jobs
+    (entry,) = _entries(project)["LMP-0004"]
+    row = _rows(b)["LMP-0004"]
+    assert entry["key"] == row["key"] == _rows(a)["LMP-0004"]["key"]
+    assert entry["made_by"]["job"] == a.job_id
+    assert row["source"] == "built"
+    assert entry["measurements_sha256"] == _rows(a)["LMP-0004"]["measurements_sha256"]
+    conflicts = [each.subject for each in b.findings if each.code == "cache.store_conflict"]
+    assert (entry["reusable"], conflicts) == ((False, ["LMP-0004"]) if other else (True, []))
+    assert (row["measurements_sha256"] != entry["measurements_sha256"]) is other
+    _, kernel = _build(project, second, parts=["LMP-0004"])
+    assert kernel.parts == (["LMP-0004"] if other else [])
+
+
+def test_wb32_a_staged_font_overwritten_before_dispatch_fails_the_part_and_stores_nothing(
+    tmp_path: Path,
+) -> None:
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+
+    def during(point: str) -> None:
+        if point == "staged(LMP-0001)":
+            (copy,) = project.folder.glob(f".benchhand/tmp/job-*/source/{FONT}")
+            copy.write_bytes(b"other bytes than the font's\n")
+
+    with fault_hook(during):
+        done, kernel = _run(project, version, parts=["LMP-0001"])
+
+    assert kernel.parts == ["LMP-0001"]
+    assert _states(done) == {"LMP-0001": "failed"}
+    assert [each.code for each in done.errors] == ["kernel.font_unusable"]
+    assert _entries(project) == {}
