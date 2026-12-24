@@ -79,6 +79,7 @@ SUITE_PATHS = (
     "tests/test_solver_calculix_host.py",
     "tests/test_release_freecad.py",
     "providers/solver-calculix/tests/test_mesh_gmsh.py",
+    "providers/solver-calculix/tests/test_solve_ccx.py",
     "providers/solver-calculix/tests/conftest.py",
     "providers/solver-calculix/tests/fixtures/fea-beam",
     "providers/freecad/tests/freecad_stand_in.py",
@@ -88,7 +89,8 @@ SUITE_PATHS = (
     WORKFLOW,
 )
 """The suite the workflow runs: the base cases, the document export and read-back case, that export from an installed
-candidate, the gmsh and CalculiX of the bundle, ``solver/mesh`` with that gmsh on the fea-beam, and the steps around
+candidate, the gmsh and CalculiX of the bundle, ``solver/mesh`` with that gmsh and ``solver/solve`` with that ccx on
+the fea-beam, and the steps around
 them."""
 REQUIRED_STEPS = ("install", "tests", "mesh")
 """The steps a leg has to give, each ``success``: the pinned archive's install, the tests run on it, and
@@ -100,6 +102,7 @@ SOLVER_CASES = "test_solver_tools_freecad"
 SOLVER_HOST_CASES = "test_solver_calculix_host"
 SOLVER_TOOLS = ("ccx", "gmsh")
 MESH_CASES = "test_mesh_gmsh"
+SOLVE_CASES = "test_solve_ccx"
 REQUIRED_CASES = (
     (BASE_CASES, "test_the_list_pins_an_archive_of_the_candidate_for_this_platform"),
     (BASE_CASES, "test_the_lookup_reads_exactly_the_version_and_follows_its_status"),
@@ -136,6 +139,18 @@ REQUIRED_CASES = (
             "test_a_load_witness_off_the_step_or_on_an_edge_is_fea_feature_unknown_with_no_output[on-the-end-face-s-edge]",
             "test_a_load_witness_left_from_an_earlier_step_on_a_face_with_another_normal_is_fea_feature_unknown",
             "test_the_revised_box_with_both_witnesses_on_its_ends_resolves_each_to_its_end_face",
+        )
+    ),
+    *(
+        (SOLVE_CASES, case)
+        for case in (
+            "test_at_the_finest_level_the_fea_beam_s_tip_deflection_lies_within_3_percent_of_euler_bernoulli_s_2_mm",
+            "test_at_the_finest_level_the_fea_bar_extends_within_2_percent_of_f_l_over_e_a_0_005_mm",
+            "test_with_a_20_mm_zone_the_largest_von_mises_stress_lies_within_5_percent_of_the_4_8_mpa_bending_stress",
+            "test_the_reaction_and_the_resultant_each_equal_the_applied_10_n_within_a_tenth_of_a_percent[beam]",
+            "test_the_reaction_and_the_resultant_each_equal_the_applied_10_n_within_a_tenth_of_a_percent[bar]",
+            "test_a_ccx_that_drops_the_load_is_unknown_with_fea_load_mismatch_and_no_value",
+            "test_two_solves_of_one_request_give_identical_numbers",
         )
     ),
 )

@@ -29,10 +29,7 @@ from benchhand_provider.conformance.cases import Kit
 from benchhand_solver_calculix.catalogue import GMSH
 from benchhand_solver_calculix.locate import Place, locate
 from benchhand_solver_calculix.msh import TETRAHEDRA, parse
-from conftest import FEATURES, GROUPS, mesh_input, provider_kit
-
-LEVELS_MM = (5.0498, 3.3665, 2.2443, 1.4962, 0.9975)
-
+from conftest import FEATURES, GROUPS, LEVELS_MM, mesh_input, provider_kit
 
 BUNDLE_ONLY = "BENCHHAND_TEST_GMSH_FROM_FREECAD"
 """Set to 1, as ``freecad-qualification.yml`` does, the cases take only the gmsh of a managed FreeCAD install, and

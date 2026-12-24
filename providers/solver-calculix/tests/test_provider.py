@@ -44,12 +44,6 @@ def _cli(kit: Kit, command: str) -> dict[str, Any]:
         return kit.checked_call(session, "cli/run", params).message["result"]
 
 
-def _solve(kit: Kit) -> dict[str, Any]:
-    with kit.ready() as (session, _):
-        params = kit.hook_params(session, "solver/solve")
-        return kit.checked_call(session, "solver/solve", params).message["result"]
-
-
 def test_the_provider_passes_the_cases_of_the_kit_that_need_no_solve_input() -> None:
     """PR-justified (about 20 s, the kit's own timers): the provider must start, negotiate and exit as the protocol
     says, and the manifest must agree with its ``initialize`` reply, before a hook or a manifest change merges."""
@@ -140,27 +134,6 @@ def test_probe_gives_the_gpl_notice_naming_both_tools_and_where_upstream_publish
     assert notice == NOTICE
     for part in ("gmsh", "CalculiX", "GPL-2.0", "https://gmsh.info/src/", "https://www.dhondt.de/"):
         assert part in notice
-
-
-def test_solve_with_no_solver_present_is_unknown_with_fea_solver_missing_and_no_artifact(
-    tmp_path: Path, folders: Folders
-) -> None:
-    path, root, _ = folders
-    result = _solve(provider_kit(tmp_path, path, root))
-    assert result["artifacts"] == []
-    assert result["coverage"]["status"] == "unknown"
-    assert result["coverage"]["reason"].startswith("fea.solver_missing: no gmsh (gmsh) in a FreeCAD install")
-
-
-def test_solve_with_both_solvers_present_is_still_unknown_because_the_solve_is_not_built(
-    tmp_path: Path, folders: Folders
-) -> None:
-    path, root, _ = folders
-    put_tools(path)
-    result = _solve(provider_kit(tmp_path, path, root))
-    assert result["coverage"]["status"] == "unknown"
-    assert "isn't built" in result["coverage"]["reason"]
-    assert "output" not in result or result["output"] is None
 
 
 def test_the_manifest_declares_the_solve_and_mesh_hooks_and_the_probe_entry_with_a_uv_environment_and_a_lock() -> (

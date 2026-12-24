@@ -58,6 +58,40 @@ direction: right
     "mean": "number" { constraint: "req" }
   }
 }
+"aggregate__provider_protocol__SolverDensityInput": {
+  class: aggregate
+  label: "SolverDensityInput"
+  "provider_protocol__SolverDensityInput": {
+    class: owned
+    label: "SolverDensityInput  «type»"
+    shape: sql_table
+    "mesh": "AbsPath" { constraint: "req" }
+    "meshSha256": "Sha256" { constraint: "req" }
+    "groupMap": "AbsPath" { constraint: "req" }
+    "material": "SolverElasticMaterial" { constraint: "req" }
+    "cases": "SolverDensityCase[1..16]" { constraint: "req" }
+    "keep": "SolverGroupId[0..64]" { constraint: "req" }
+    "volumeFraction": "number" { constraint: "req" }
+    "filterRadiusMm": "number" { constraint: "req" }
+    "maxIterations": "integer" { constraint: "req" }
+    "field": "AbsPath" { constraint: "req" }
+  }
+  "provider_protocol__SolverDensityCase": {
+    class: owned
+    label: "SolverDensityCase  «type»"
+    shape: sql_table
+    "id": "string" { constraint: "req" }
+    "held": "SolverGroupId[0..64]" { constraint: "req" }
+    "loads": "SolverDensityLoad[1..64]" { constraint: "req" }
+  }
+  "provider_protocol__SolverDensityLoad": {
+    class: owned
+    label: "SolverDensityLoad  «type»"
+    shape: sql_table
+    "group": "SolverGroupId" { constraint: "req" }
+    "forceN": "SolverVec3" { constraint: "req" }
+  }
+}
 "aggregate__provider_protocol__KernelSweepFit": {
   class: aggregate
   label: "KernelSweepFit"
@@ -87,37 +121,6 @@ direction: right
     "max": "number[3]" { constraint: "req" }
   }
 }
-"aggregate__provider_protocol__KernelPartDiagnostics": {
-  class: aggregate
-  label: "KernelPartDiagnostics"
-  "provider_protocol__KernelPartDiagnostics": {
-    class: owned
-    label: "KernelPartDiagnostics  «type»"
-    shape: sql_table
-    "pn": "KernelPartNumber" { constraint: "req" }
-    "status": "KernelPartStatus = pass|fail" { constraint: "req" }
-    "seconds": "number"
-    "error": "object"
-    "warnings": "KernelText[0..64]" { constraint: "req" }
-  }
-  "provider_protocol__KernelPartDiagnostics__error": {
-    class: owned
-    label: "KernelPartDiagnostics.error  «type»"
-    shape: sql_table
-    "code": "KernelCode" { constraint: "req" }
-    "message": "KernelText" { constraint: "req" }
-    "file": "string"
-    "line": "integer"
-  }
-}
-"provider_protocol__HookParamsBase": {
-  class: owned
-  label: "HookParamsBase  «type»"
-  shape: sql_table
-  "projectRoot": "AbsPath" { constraint: "req" }
-  "outDir": "AbsPath" { constraint: "req" }
-  "input": "object" { constraint: "req" }
-}
 "stub__provider_protocol__KernelIdentity": {
   class: stub
   label: "KernelIdentity"
@@ -128,9 +131,13 @@ direction: right
   label: "KernelInspectOutput"
   link: "./kernelinspectoutput.svg"
 }
+"stub__provider_protocol__SolverElasticMaterial": {
+  class: stub
+  label: "SolverElasticMaterial"
+  link: "./solverelasticmaterial.svg"
+}
 
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
-"aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics"."error" -> "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics__error": "error [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."a_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__a_region": "a_region [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."b_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__b_region": "b_region [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
@@ -138,3 +145,6 @@ direction: right
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }
 "aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverMeshOutput"."groups" -> "aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverGroupCount": "groups [1..64]" { class: composition }
 "aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverMeshOutput"."quality" -> "aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverMeshQuality": "quality [0..1]" { class: composition }
+"aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityInput"."material" -> "stub__provider_protocol__SolverElasticMaterial": "material [1]" { class: composition }
+"aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityCase"."loads" -> "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityLoad": "loads [1..64]" { class: composition }
+"aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityInput"."cases" -> "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityCase": "cases [1..16]" { class: composition }
