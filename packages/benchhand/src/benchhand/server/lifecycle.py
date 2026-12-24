@@ -56,14 +56,14 @@ class _End(Enum):
 
 class Lifecycle:
     """The server's shutdown state (data-model.md, ``shutting_down``, ``exit_deadline``, ``in_flight``) and the
-    thread that runs it. ``cleanup`` are the steps of step 3, each run on a thread of its own; ``exit`` ends the
+    thread that runs it. ``cleanup`` are the named steps of step 3, each run on a thread of its own; ``exit`` ends the
     process, ``os._exit`` for ``benchhand mcp``. With no ``exit``, shutdown ends once cleanup did and the server
     returns, as an in-process server does."""
 
     def __init__(
         self,
         grace_s: float,
-        cleanup: Sequence[Callable[[], None]],
+        cleanup: Sequence[tuple[str, Callable[[], None]]],
         *,
         stop_intake: Callable[[], None] | None = None,
         exit: Callable[[int], None] | None = None,  # noqa: A002 - the name the process exit goes by
@@ -130,7 +130,7 @@ class Lifecycle:
         self._until(began + self._grace_s, self._idle)
         self._report_abandoned()
         steps = [
-            threading.Thread(target=step, name=f"{THREAD_NAME}-cleanup", daemon=True)
+            threading.Thread(target=self._guarded, args=step, name=f"{THREAD_NAME}-{step[0]}", daemon=True)
             for step in self._cleanup
         ]
         for step in steps:
@@ -159,18 +159,27 @@ class Lifecycle:
                 self.exit_deadline = time.monotonic()
                 return
 
-    def _report_abandoned(self) -> None:
-        """One stderr line per call still running, naming only its tool, written on a thread the exit doesn't
-        wait for, so a stderr nobody reads can't hold it."""
-        with self._lock:
-            tools = list(self._in_flight.values())
-        if not tools:
-            return
-        lines = "".join(f"benchhand: abandoned a running {tool} call at shutdown\n" for tool in tools)
+    def _guarded(self, name: str, step: Callable[[], None]) -> None:
+        """Run the cleanup step ``name``; a failure is one stderr line naming the step and the error's type, never
+        its text, which may hold a path (FR-005)."""
+        try:
+            step()
+        except Exception as failure:  # noqa: BLE001 - a cleanup that fails still lets the exit come
+            self._say(f"benchhand: the {name} cleanup at shutdown failed: {type(failure).__name__}\n")
+
+    def _say(self, text: str) -> None:
+        """Write ``text`` to stderr on a thread the exit doesn't wait for, so a stderr nobody reads can't hold it."""
         stream = self._diagnostics or sys.stderr
         threading.Thread(
-            target=_write, args=(stream, lines), name=f"{THREAD_NAME}-stderr", daemon=True
+            target=_write, args=(stream, text), name=f"{THREAD_NAME}-stderr", daemon=True
         ).start()
+
+    def _report_abandoned(self) -> None:
+        """One stderr line per call still running, naming only its tool."""
+        with self._lock:
+            tools = list(self._in_flight.values())
+        if tools:
+            self._say("".join(f"benchhand: abandoned a running {tool} call at shutdown\n" for tool in tools))
 
 
 def _write(stream: TextIO, text: str) -> None:

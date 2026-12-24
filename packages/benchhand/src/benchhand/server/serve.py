@@ -202,9 +202,9 @@ def _lifecycle(edge: Edge, exit: Callable[[int], None] | None) -> Lifecycle:  # 
             if edge.providers is not None:
                 edge.providers.close()
 
-    cleanup: list[Callable[[], None]] = [close_providers]
+    cleanup: list[tuple[str, Callable[[], None]]] = [("provider", close_providers)]
     if runtime is not None:
-        cleanup.insert(0, runtime.jobs.close)
+        cleanup.insert(0, ("job service", runtime.jobs.close))
     return Lifecycle(
         edge.limits.values[SHUTDOWN_GRACE].value,
         cleanup,
