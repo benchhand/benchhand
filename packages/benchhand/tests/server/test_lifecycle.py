@@ -38,7 +38,7 @@ from benchhand.flags import file_provider
 from benchhand.server.jobs_port import SessionJobs
 from benchhand.server.lifecycle import END_SIGNALS, STOP_ALLOWANCE_S, Lifecycle
 from benchhand.server.serve import SHUTDOWN_GRACE, serve
-from benchhand.server.stdio import PENDING_REFUSALS
+from benchhand.server.stdio import PENDING_REPLIES
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
@@ -506,9 +506,9 @@ def _clocked(monkeypatch: pytest.MonkeyPatch, clock: Clock, cleanup: Cleanup) ->
     return made
 
 
-@pytest.fixture
-def served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Served]:
-    """An initialized server in a folder that holds no project, whose stdout holds on demand."""
+@contextlib.contextmanager
+def _serving(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Served]:
+    """A server in a folder that holds no project, not yet initialized, whose stdout holds on demand."""
     work, user = tmp_path / "work", tmp_path / "user-config"
     work.mkdir()
     user.mkdir()
@@ -529,22 +529,7 @@ def served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Served]:
     thread = _started(lambda: serve(edge, stdin=os.fdopen(in_read, "rb"), stdout=stdout, exit=exit_))  # type: ignore[arg-type]
     try:
         wait_until(lambda: bool(made), WAIT_S, what="the server to make its lifecycle")
-        server = Served(edge, stdout, exit_, clock, made[0], stdin, thread, cleanup)
-        server.send(
-            {
-                "jsonrpc": "2.0",
-                "id": 0,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {},
-                    "clientInfo": {"name": "test", "version": "0"},
-                },
-            }
-        )
-        assert server.reply()["id"] == 0
-        server.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        yield server
+        yield Served(edge, stdout, exit_, clock, made[0], stdin, thread, cleanup)
     finally:
         stdout.release.set()
         cleanup.release.set()
@@ -552,6 +537,36 @@ def served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Served]:
             stdin.close()
         thread.join(WAIT_S)
         edge.close()
+
+
+def _initialize(request_id: int) -> dict[str, Any]:
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"},
+        },
+    }
+
+
+@pytest.fixture
+def fresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Served]:
+    """A server no client initialized yet, whose stdout holds on demand."""
+    with _serving(tmp_path, monkeypatch) as server:
+        yield server
+
+
+@pytest.fixture
+def served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Served]:
+    """An initialized server in a folder that holds no project, whose stdout holds on demand."""
+    with _serving(tmp_path, monkeypatch) as server:
+        server.send(_initialize(0))
+        assert server.reply()["id"] == 0
+        server.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        yield server
 
 
 def _held_reply(server: Served) -> None:
@@ -642,14 +657,14 @@ def test_a_protocol_error_whose_write_holds_doesnt_keep_the_end_of_input_from_st
 def test_refusals_past_the_pending_bound_are_dropped_and_the_end_of_input_still_starts_shutdown(
     served: Served,
 ) -> None:
-    """Delta review (P0): the first refusal's write holds, and the client sends ``PENDING_REFUSALS`` plus one more
-    lines that aren't JSON, then closes its input. The reader keeps ``PENDING_REFUSALS`` of them waiting, drops the
+    """Delta review (P0): the first refusal's write holds, and the client sends ``PENDING_REPLIES`` plus one more
+    lines that aren't JSON, then closes its input. The reader keeps ``PENDING_REPLIES`` of them waiting, drops the
     last, and reads on to the end of input, so shutdown starts while the first still holds. Once released, the
     client gets the first refusal and the ones kept, and no other."""
     served.stdout.hold.set()
     served.send_line(b"not json")
     assert served.stdout.holding.wait(WAIT_S), "the refusal was never written"
-    for _ in range(PENDING_REFUSALS + 1):
+    for _ in range(PENDING_REPLIES + 1):
         served.send_line(b"not json")
 
     served.stdin.close()
@@ -664,5 +679,67 @@ def test_refusals_past_the_pending_bound_are_dropped_and_the_end_of_input_still_
 
     assert not served.thread.is_alive()
     assert [(each.get("id"), each["error"]["code"]) for each in refusals] == [(None, PARSE_ERROR)] * (
-        PENDING_REFUSALS + 1
+        PENDING_REPLIES + 1
+    )
+
+
+# ---- an initialize whose reply can't be written (bead bhn-7uz9n) ----------------------------------------------------
+
+
+def test_an_initialize_whose_reply_waits_behind_a_held_write_doesnt_keep_the_end_of_input_from_starting_shutdown(
+    fresh: Served,
+) -> None:
+    """Bead bhn-7uz9n: a fresh client pings, and the ping's reply holds, as when nobody reads stdout. It then sends
+    ``initialize``, which the SDK answers in its read loop, and ``notifications/initialized``, and closes its input.
+    The initialize reply is handed off, never waited for in the read loop, so the reader reads the end of input and
+    shutdown starts while the ping's reply still holds; once released, both replies reach the client in order."""
+    fresh.stdout.hold.set()
+    fresh.send({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    assert fresh.stdout.holding.wait(WAIT_S), "the ping's reply was never written"
+    fresh.send(_initialize(2))
+    fresh.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    fresh.stdin.close()
+    wait_until(
+        lambda: fresh.lifecycle.exit_deadline is not None, WAIT_S, what="the end of input to start shutdown"
+    )
+    unanswered_at_the_start = fresh.stdout.lines.empty()
+    fresh.stdout.release.set()
+    replies = [fresh.reply(), fresh.reply()]
+    fresh.thread.join(WAIT_S)
+
+    assert unanswered_at_the_start
+    assert [(reply["id"], "error" in reply) for reply in replies] == [(1, False), (2, False)]
+    assert replies[1]["result"]["protocolVersion"] == "2025-06-18"
+    assert not fresh.thread.is_alive()
+    assert fresh.exit.statuses == [0]
+
+
+def test_an_initialize_reply_past_the_pending_bound_is_dropped_and_the_end_of_input_still_starts_shutdown(
+    served: Served,
+) -> None:
+    """Bead bhn-7uz9n: the initialize reply waits with the protocol-error refusals, under one bound. The first
+    refusal's write holds and ``PENDING_REPLIES`` more wait; the client then sends ``initialize`` again and closes
+    its input. Its reply is dropped rather than waited for, so shutdown starts; once released, the client gets the
+    refusals and no initialize reply."""
+    served.stdout.hold.set()
+    served.send_line(b"not json")
+    assert served.stdout.holding.wait(WAIT_S), "the refusal was never written"
+    for _ in range(PENDING_REPLIES):
+        served.send_line(b"not json")
+    served.send(_initialize(5))
+
+    served.stdin.close()
+    wait_until(
+        lambda: served.lifecycle.exit_deadline is not None, WAIT_S, what="the end of input to start shutdown"
+    )
+    served.stdout.release.set()
+    served.thread.join(WAIT_S)
+    replies: list[dict[str, Any]] = []
+    while not served.stdout.lines.empty():
+        replies.append(served.stdout.lines.get_nowait())
+
+    assert not served.thread.is_alive()
+    assert [(each.get("id"), each["error"]["code"]) for each in replies] == [(None, PARSE_ERROR)] * (
+        PENDING_REPLIES + 1
     )
