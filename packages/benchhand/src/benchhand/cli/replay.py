@@ -36,7 +36,9 @@ def _show(envelope: Envelope) -> str:
 
 def replay(  # noqa: PLR0913  (the two directions, plus the options every command takes)
     ctx: typer.Context,
-    resume: Annotated[bool, typer.Option("--resume", help="Finish the interrupted write plan: reach its target.")] = False,
+    resume: Annotated[
+        bool, typer.Option("--resume", help="Finish the interrupted write plan: reach its target.")
+    ] = False,
     abort: Annotated[bool, typer.Option("--abort", help="Go back on the interrupted write plan.")] = False,
     limit: LimitOption = None,
     project: ProjectOption = None,

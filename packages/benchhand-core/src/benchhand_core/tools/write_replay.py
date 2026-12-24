@@ -33,7 +33,11 @@ def _refused(finding: Finding) -> Envelope:
 
 def _replayed(done: Replayed) -> Envelope:
     """The envelope of a replay: its direction, whether the plan finished and the commit ``<W>/head`` names then."""
-    payload = {"direction": done.direction, "finished": done.finished, "to": done.to if done.finished else None}
+    payload = {
+        "direction": done.direction,
+        "finished": done.finished,
+        "to": done.to if done.finished else None,
+    }
     status = EnvelopeStatus.ok if done.finished else EnvelopeStatus.error
     return build(ResultParts(status=status, findings=[*done.findings, *done.notes], payload=payload))
 

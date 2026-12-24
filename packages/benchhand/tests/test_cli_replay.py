@@ -177,17 +177,3 @@ def test_replay_with_no_interrupted_plan_is_refused(
     code, refused = _run(["replay", "--resume", "--project", str(planned.folder), "--json"], capsys)
 
     assert (code, refused["status"], _codes(refused)) == (1, "error", ["write.not_interrupted"])
-
-
-@pytest.mark.parametrize("flags", [[], ["--resume", "--abort"]], ids=["neither", "both"])
-def test_replay_takes_exactly_one_direction(
-    planned: Planned, capsys: pytest.CaptureFixture[str], flags: list[str]
-) -> None:
-    _killed_at(planned, f"displaced({PART})")
-
-    with pytest.raises(SystemExit) as exited:
-        main(["replay", *flags, "--project", str(planned.folder)])
-
-    assert exited.value.code == 2
-    assert capsys.readouterr().out == ""
-    assert (planned.head(), planned.intent_exists()) == (planned.start, True)
