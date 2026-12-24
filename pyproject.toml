@@ -141,6 +141,7 @@ timeout = 120
 addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not verapdf'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`",
+  "hold_cost: the M2.8 measurement (design-v8.7 §14): 20 saves of lamp-fdm from installed wheels, each HEAD.lock hold logged, its median and maximum printed; also marked `wheel`; the macos workflow runs `pytest -s -m hold_cost`",
   "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
   "rc2: the acceptance of release candidate 2 (docs/release/candidates.md); the release gate runs `pytest -m rc2`",
   "rc3: the acceptance of release candidate 3 (docs/release/candidates.md); the release gate runs `pytest -m rc3`",

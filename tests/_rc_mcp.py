@@ -45,10 +45,16 @@ def v8_view(contracts: Path) -> list[str]:
 
 
 class Served:
-    """The installed `benchhand mcp` started in `cwd`, initialized, with its state under `home`."""
+    """The installed `benchhand mcp` started in `cwd`, initialized, with its state under `home`, and with the
+    variables of `extra` (none by default) beside the three it is given."""
 
-    def __init__(self, venv: Path, cwd: Path, home: Path) -> None:
-        environ = {"PATH": str(venv / "bin"), "HOME": str(home), "BENCHHAND_STATE_DIR": str(home / "state")}
+    def __init__(self, venv: Path, cwd: Path, home: Path, extra: dict[str, str] | None = None) -> None:
+        environ = {
+            "PATH": str(venv / "bin"),
+            "HOME": str(home),
+            "BENCHHAND_STATE_DIR": str(home / "state"),
+            **(extra or {}),
+        }
         self._process = subprocess.Popen(  # noqa: S603 - the installed console script, with fixed arguments
             [str(venv / "bin" / "benchhand"), "mcp"],
             cwd=cwd,

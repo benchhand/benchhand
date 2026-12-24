@@ -89,7 +89,8 @@ error that is no write error runs the same exit and is raised on. After step 7 n
 the record and both locks, replies ``published: true``, and the next open or mutator settles the save.
 
 **The hold** lasts from the ``link()`` of ``HEAD.lock`` to its unlink, and :mod:`~benchhand_core.project.git_locks`
-logs its length at ``INFO``, for the lock-cost measurement (design-v8.7 §21). No duration is claimed for it."""
+logs it to the file ``BENCHHAND_HOLD_LOG`` names, when that is set, for the lock-cost measurement (design-v8.7 §21). No
+duration is claimed for it."""
 
 from __future__ import annotations
 
