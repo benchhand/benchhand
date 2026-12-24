@@ -258,7 +258,7 @@ def test_the_same_version_in_a_checkout_of_another_folder_name_plans_the_same_do
     assert (done.job.folder / ROLE).read_bytes() == DOCUMENT
 
 
-def test_a_project_saved_at_its_repositorys_root_plans_no_document_and_says_so(tmp_path: Path) -> None:
+def test_a_project_saved_at_the_root_of_its_repository_plans_no_document_and_says_so(tmp_path: Path) -> None:
     project = world(tmp_path, lamp=True)
     version = saved(project.save("the lamp")).version
     freecad = FakeFreeCAD()
