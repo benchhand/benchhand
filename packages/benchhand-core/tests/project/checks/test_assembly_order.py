@@ -454,8 +454,11 @@ def test_the_steps_of_a_bench_unit_are_judged_in_its_sub_build(tmp_path: Path) -
 
 
 def test_a_unit_installed_before_its_own_steps_are_done_fails(tmp_path: Path) -> None:
-    root = project(tmp_path, steps(BENCH, MOUNT_UNIT, SEAT_IN_UNIT), UNIT)
-    assert codes(order(root)["mount-unit"]) == ["assembly.sub_build_unfinished"]
+    """bhn-93boq: the bearing is seated in the unit's sub-build only after the mount carried the unit into the
+    main build, so the product never holds it: the product names it, and not the carrier the mount carried."""
+    results = order(project(tmp_path, steps(BENCH, MOUNT_UNIT, SEAT_IN_UNIT), UNIT))
+    assert codes(results["mount-unit"]) == ["assembly.sub_build_unfinished"]
+    assert findings(results[PRODUCT]) == [("fail", "assembly.never_installed", "TST-0102")]
 
 
 def test_a_unit_joined_through_a_joint_whose_child_names_no_occurrence_fails(tmp_path: Path) -> None:
@@ -666,6 +669,80 @@ def test_a_top_level_step_gets_no_credit_for_a_placement_in_another_build(tmp_pa
     assert ("fail", "operation.reference_unknown", "mount-unit") in findings(operations)
     [mounted] = [each for each in results["assembly_order"] if each.subject == "mount-unit"]
     assert (mounted.status.value, codes(mounted)) == ("unknown", ["order.undecided"])
+
+
+def test_a_top_level_bare_unit_placed_only_inside_another_build_installs_nothing(tmp_path: Path) -> None:
+    """bhn-93boq: unit is placed once, by unit-a inside frame, so the bare unit names no instance of the main
+    build's: assembly_operations fails it and the order leaves the step undecided and says why, never a pass, as
+    for unit@unit-a. The unit is built on the bench but never reaches the product: a later main-build inspect of the
+    bearing fails part_absent, and the product names the carrier and the bearing it never holds."""
+    later = {**LOOK, "predecessors": ["mount-unit"]}
+    results = saved_checks(project(tmp_path, steps(BENCH, SEAT_IN_UNIT, MOUNT_UNIT, later), FRAMED))
+    [operations] = results["assembly_operations"]
+    assert ("fail", "operation.reference_unknown", "mount-unit") in findings(operations)
+    ordered = {each.subject: each for each in results["assembly_order"]}
+    mounted = ordered["mount-unit"]
+    [found] = (mounted.report or {})["findings"]
+    assert (mounted.status.value, found["code"]) == ("unknown", "order.undecided")
+    assert found["message"] == (
+        "mount-unit names the unit unit, which its build holds no instance of: it sits in another build"
+    )
+    assert findings(ordered["look"]) == [("fail", "assembly.part_absent", "look")]
+    assert findings(ordered[PRODUCT]) == [
+        ("fail", "assembly.never_installed", "TST-0102"),
+        ("fail", "assembly.never_installed", "TST-0103"),
+    ]
+
+
+NESTED = copy.deepcopy(FRAMED)
+NESTED["occurrences"]["plate"] = {"pn": "TST-0104", "parent": "frame"}
+NESTED["tables"]["joint"]["j-1"]["parent"] = "frame-a/plate"
+NESTED["tables"]["joint"]["j-2"] = {"type": "fixed", "parent": "housing", "child": "frame-a/plate", **JOINT}
+"""FRAMED with a plate in frame, which unit's carrier is joined to (j-1), and the plate joined to the housing (j-2)."""
+BENCH_FRAME = {"id": "bench-frame", "kind": "bench", "part": "TST-0104", "sub_build": "frame"}
+UNIT_INTO_FRAME = {**MOUNT_UNIT, "into": "TST-0104", "sub_build": "frame"}
+MOUNT_FRAME = {**BRACKET, "id": "mount-frame", "part": "frame", "verify_joint": "j-2"}
+
+
+def test_a_unit_installed_into_a_build_that_never_reaches_the_product_is_never_installed(
+    tmp_path: Path,
+) -> None:
+    """bhn-93boq: the unit is mounted into frame's build, but no step installs frame, so neither the plate nor the
+    unit's carrier and bearing reach the product; its twin, frame mounted at the top, carries all three there. The
+    mount into an open sub-build fails sub_build_nested in both (FR-023): the product judges where the parts go."""
+    unit_steps = (BENCH, SEAT_IN_UNIT, BENCH_FRAME, UNIT_INTO_FRAME)
+    stranded = order(project(tmp_path / "stranded", steps(*unit_steps), NESTED))
+    assert findings(stranded[PRODUCT]) == [
+        ("fail", "assembly.never_installed", "TST-0102"),
+        ("fail", "assembly.never_installed", "TST-0103"),
+        ("fail", "assembly.never_installed", "TST-0104"),
+    ]
+    twin = order(project(tmp_path / "twin", steps(*unit_steps, MOUNT_FRAME), NESTED))
+    assert codes(twin["mount-unit"]) == ["assembly.sub_build_nested"]
+    assert (twin["mount-frame"].status.value, twin[PRODUCT].status.value) == ("pass", "pass")
+
+
+def test_a_child_mounted_after_its_parent_never_reaches_the_product(tmp_path: Path) -> None:
+    """bhn-93boq: frame is mounted at the top before the unit is mounted into frame's build, so frame's install
+    carries only its plate: the unit's carrier and bearing land in frame's build after it has left, and never reach
+    the product. mount-frame fails sub_build_unfinished, a later inspect of the bearing fails part_absent, and the
+    product names the carrier and the bearing it never holds, never a pass."""
+    results = order(
+        project(tmp_path, steps(BENCH, SEAT_IN_UNIT, BENCH_FRAME, MOUNT_FRAME, UNIT_INTO_FRAME, LOOK), NESTED)
+    )
+    assert "assembly.sub_build_unfinished" in codes(results["mount-frame"])
+    assert "assembly.part_absent" in codes(results["look"])
+    assert findings(results[PRODUCT]) == [
+        ("fail", "assembly.never_installed", "TST-0102"),
+        ("fail", "assembly.never_installed", "TST-0103"),
+    ]
+
+
+def test_a_bare_unit_placed_in_the_main_build_beside_a_frame_still_installs(tmp_path: Path) -> None:
+    """The twin of the case above: unit is placed at the top, so the bare unit is one instance of the main build's
+    and every step passes."""
+    results = order(project(tmp_path, steps(BENCH, SEAT_IN_UNIT, MOUNT_UNIT), PLACED_UNIT))
+    assert results["mount-unit"].status.value == "pass"
 
 
 def test_a_join_whose_part_names_no_occurrence_retains_nothing(tmp_path: Path) -> None:

@@ -192,15 +192,24 @@ class _Index:
         return found[0] if len(found) == 1 else None
 
     def held(self, unit: str, frame: int) -> tuple[int, ...]:
-        """The frames of ``unit`` inside ``frame``, else every frame of it, as ``assembly_operations`` counts a bare
-        unit's instances."""
+        """The frames of ``unit`` that the build whose frame is ``frame`` holds: those that sit in no other build.
+        A frame of ``unit`` in another build is never one, as ``Placements.held`` counts it."""
         if unit not in self.below:
             below: dict[int, list[int]] = {}
             for at in self.frames_of[unit]:
-                for outer in self.tree.ancestors(at)[1:]:
-                    below.setdefault(outer, []).append(at)
+                below.setdefault(self._build(at), []).append(at)
             self.below[unit] = {outer: tuple(found) for outer, found in below.items()}
-        return self.below[unit].get(frame) or self.frames_of[unit]
+        return self.below[unit].get(frame, ())
+
+    def _build(self, at: int) -> int:
+        """The frame of the build that holds the frame ``at``: the nearest frame above it that is the top or a unit
+        an occurrence places or a step builds."""
+        stops = self.placements.stops
+        return next(
+            each
+            for each in self.tree.ancestors(at)[1:]
+            if (sub := self.tree.frames[each].sub) is None or sub in stops
+        )
 
     def target(self, op: AssemblyOperation, frame: int) -> int | str | None:
         """The frame of the unit that ``op``, acting in ``frame``, installs, or why it names no one; ``None`` for a
@@ -213,6 +222,8 @@ class _Index:
             found = self.held(unit, frame)
             if len(found) == 1:
                 return found[0]
+            if not found:
+                return f"{op.id} names the unit {unit}, which its build holds no instance of: it sits in another build"
             return f"{op.id} names the unit {unit}, which its build holds {len(found):,} times: name one placement"
         if not self.placements.names(unit, placement, op.sub_build):
             return f"{op.id} names {op.part}, which names no placement of {unit} in the step's own build"

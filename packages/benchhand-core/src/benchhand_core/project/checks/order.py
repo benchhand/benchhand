@@ -35,7 +35,9 @@ result passes when the declared sequence is possible, each step judged in its ow
 reason when a fact it needs is open. A place whose ``retained_by`` is an open fact is ``unknown`` too, with the
 fact's reason: the field is complete (FR-017), but no step is known to hold the part. The product result's
 ``assembly.never_installed`` names the part number of each occurrence no step installs, and points at the
-occurrence of an instance. A step with ``tool_access`` is ``unknown`` with ``access.reach_unknown``: a tool's reach is no fact the contract holds
+occurrence of an instance. It names, too, each occurrence a sub-build puts in place that never reaches the product,
+as the shared rule, which judges each build alone, doesn't: one not carried into the main build by the first install
+of its unit, one install after another, such as a unit built on the bench whose install names no instance. A step with ``tool_access`` is ``unknown`` with ``access.reach_unknown``: a tool's reach is no fact the contract holds
 (``assembly.tsp``), and no geometric access check runs on a save. Only such a step's obstacles are counted, from
 the walk's shared snapshots.
 
@@ -61,7 +63,7 @@ from benchhand_contracts.models.record.assembly_schema import Role
 
 from benchhand_core.kernel.scene import Built, SceneRefusedError, build_scene
 from benchhand_core.project.assembly import in_sequence
-from benchhand_core.project.checks.instances import Tree, Walk, walk
+from benchhand_core.project.checks.instances import Frame, Tree, Walk, walk
 from benchhand_core.project.checks.loaded import LoadedProject
 from benchhand_core.project.checks.operations import RULES
 from benchhand_core.project.checks.placements import Placements
@@ -72,6 +74,7 @@ from benchhand_core.record.rules.assembly import ASSEMBLY, TOO_LARGE, Inventory,
 from benchhand_core.record.rules.steps.model import (
     PRODUCT_ORDER,
     AssemblyOperation,
+    AssemblyState,
     Operations,
     OperationsError,
     Problem,
@@ -167,10 +170,15 @@ def _judged(project: LoadedProject) -> dict[str, list[Issue]]:
         walked = walk(operations, scene.tree, Placements.index(assembly.document, builds))
         placed = _Placed(_inventory(scene, walked, project), _facts(scene, walked, project))
         report = check_order(walked.operations, placed.inventory, placed.facts)
-        reach = _reach(walked.operations, placed)
+        state = sequence(walked.operations, placed.inventory, placed.facts.existing)
     except OperationsError as refused:
         return _every(read, assembly.path, _refused(refused), operations)
-    return _results(read, (assembly.path, walked), (report.outcomes, report.findings), reach)
+    judged = _results(
+        read, (assembly.path, walked), (report.outcomes, report.findings), _reach(state, walked)
+    )
+    labels = {key: _label(key, scene.tree.frames[frame]) for frame, key in walked.keys.items()}
+    judged[PRODUCT].extend(_stranded(state, placed.inventory, (assembly.path, labels)))
+    return judged
 
 
 # --------------------------------------------------------------------------- the steps
@@ -338,15 +346,16 @@ def _interface_ends(
     return ends
 
 
-def _reach(operations: Operations, placed: _Placed) -> dict[str, _Reach]:
+def _reach(state: AssemblyState, walked: Walk) -> dict[str, _Reach]:
     """Each step that declares a tool in ``tool_access`` -> its tools and the occurrences in place around it, the
-    tool obstacles of ``access_plan``: those present before it, less its own part. The walk runs only when some step
-    declares a tool, and its snapshots are shared; no other step's obstacles are made."""
-    declared = {op.id: tuple(tool.name for tool in op.tools if tool.declared) for op in operations.items}
+    tool obstacles of ``access_plan``: those present before it, less its own part, from the walk's shared
+    snapshots."""
+    declared = {
+        op.id: tuple(tool.name for tool in op.tools if tool.declared) for op in walked.operations.items
+    }
     wanted = {ident: tools for ident, tools in declared.items() if tools}
     if not wanted:
         return {}
-    state = sequence(operations, placed.inventory, placed.facts.existing)
     return {
         step.operation.id: _Reach(wanted[step.operation.id], _obstacles(step))
         for step in state.steps
@@ -356,6 +365,55 @@ def _reach(operations: Operations, placed: _Placed) -> dict[str, _Reach]:
 
 def _obstacles(step: StepState) -> int:
     return len(step.present) - (step.part in step.present)
+
+
+def _stranded(
+    state: AssemblyState, inventory: Inventory, where: tuple[str, Mapping[str, str]]
+) -> list[Issue]:
+    """A product ``assembly.never_installed`` per occurrence a sub-build puts in place that never reaches the
+    product: in place in a sub-build at its end, but neither in the main build nor moved into it by the first install
+    of a sub-build that a main-build step makes. That install's ``moved`` snapshot already holds what a child unit
+    carried into the sub-build before it, so a child installed into it afterwards, or into a sub-build that never
+    reaches the main build, is never credited. The shared rule judges only what floats in each build, so a unit built
+    on the bench whose install names no instance would otherwise leave the product passing. One that floats in its
+    own build is the shared rule's already, and is left to it. ``where`` is the assembly's path and each walked
+    build's name in a message."""
+    path, labels = where
+    main = state.builds.get(None)
+    subs = {key: build for key, build in state.builds.items() if key is not None}
+    into_main = {step.operation.id for step in state.steps if step.build is None}
+    delivered = set(main.starting.own | main.installed) if main is not None else set()
+    for build in subs.values():
+        delivered |= build.starting.own - {build.base}
+        if build.unit_installs and build.unit_installs[0] in into_main:
+            delivered |= build.moved
+    stranded: dict[str, str] = {}
+    for key, build in subs.items():
+        for ident in build.present.own - delivered:
+            stranded.setdefault(ident, key)
+    return [
+        _never_reached(inventory.occurrences[ident], labels.get(key, key), path)
+        for ident, key in sorted(stranded.items())
+        if ident in inventory.occurrences
+    ]
+
+
+def _label(key: str, frame: Frame) -> str:
+    """A walked build as a message names it: its subassembly, and the instance while the walk keys it apart."""
+    sub = frame.sub or key
+    return sub if key == sub else f"{sub} (its instance at {frame.prefix})"
+
+
+def _never_reached(occurrence: Occurrence, build: str, path: str) -> Issue:
+    """The product's ``assembly.never_installed`` for ``occurrence``, in place in the sub-build ``build`` only."""
+    ref = occurrence.ref
+    message = (
+        f"{ref} is in place in the sub-build of {build}, but no install carries it into the product, so the "
+        f"product never holds it: after {ref} is in place, install the unit with a step whose part names one "
+        f"instance of it in that step's own build ({occurrence.pn})"
+    )
+    where = pointer("occurrence", ref.removeprefix("@").rsplit("/", 1)[-1]) if occurrence.explicit else None
+    return issue(FAIL, "assembly.never_installed", path, message, pointer=where, subject=occurrence.pn)
 
 
 # --------------------------------------------------------------------------- the results
