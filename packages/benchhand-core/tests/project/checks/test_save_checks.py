@@ -541,3 +541,63 @@ def test_a_travel_bound_to_no_interference_is_a_check_mismatch(tmp_path: Path) -
     result = save_checks(root)["references"]
     assert (result.status.value, result.reason) == ("fail", "requirement.check_mismatch")
     assert findings(result) == [("fail", "requirement.check_mismatch", "REQ-101")]
+
+
+# --- motion cases (design-v8.8 M6.9a; O29 (c)) -----------------------------------------------------------------
+
+
+HOLD = Path(__file__).resolve().parents[5] / "tests" / "fixtures" / "hinge-hold"
+FRICTION = 'friction_nm = { value = 0.2, source = "torque gauge on the printed hinge" }'
+
+
+def hinge_hold(tmp_path: Path) -> Path:
+    root = tmp_path / "hinge-hold"
+    shutil.copytree(HOLD, root)
+    return root
+
+
+def test_hinge_hold_passes_all_three_checks_with_its_drift_requirement_bound_to_motion_hold(
+    tmp_path: Path,
+) -> None:
+    results = save_checks(hinge_hold(tmp_path))
+
+    assert {name: (each.status.value, each.reason) for name, each in results.items()} == {
+        "schema": ("pass", None),
+        "references": ("pass", None),
+        "assembly_lint": ("pass", None),
+    }
+
+
+def test_a_friction_figure_without_its_source_is_schema_fail_at_the_figure(tmp_path: Path) -> None:
+    root = hinge_hold(tmp_path)
+    edit(root, "assembly.toml", FRICTION, "friction_nm = { value = 0.2 }")
+
+    result = save_checks(root)["schema"]
+
+    assert (result.status.value, result.reason) == ("fail", "record.schema")
+    assert result.report is not None
+    assert [(each["path"], each["pointer"]) for each in result.report["findings"]] == [
+        ("assembly.toml", "/motion_case/0/joint/j-001/friction_nm")
+    ]
+
+
+def test_a_drift_bound_to_no_interference_is_a_check_mismatch(tmp_path: Path) -> None:
+    root = hinge_hold(tmp_path)
+    edit(
+        root,
+        REQUIREMENTS,
+        '{ check = "motion.hold", subject = "hold-open/j-001" }',
+        '{ check = "no_interference", subject = "fixed+moving" }',
+    )
+
+    result = save_checks(root)["references"]
+
+    assert (result.status.value, result.reason) == ("fail", "requirement.check_mismatch")
+    assert findings(result) == [("fail", "requirement.check_mismatch", "REQ-001")]
+
+
+def test_a_drift_limit_in_millimetres_on_a_held_revolute_joint_is_a_unit_mismatch(tmp_path: Path) -> None:
+    root = hinge_hold(tmp_path)
+    edit(root, REQUIREMENTS, 'unit = "deg"', 'unit = "mm"')
+
+    assert findings(save_checks(root)["references"]) == [("fail", "requirement.unit_mismatch", "REQ-001")]

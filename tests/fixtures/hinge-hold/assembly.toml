@@ -1,0 +1,33 @@
+# hinge-hold (design-v8.8 M6.9a): hinge-sweep-clear with one motion case, the moving plate held open at the end of
+# its range under gravity with a 50 g load at its edge and a declared hinge friction.
+# The hinge is modelled about X through the origin and placed whole by each occurrence's `at` and `rot`.
+[occurrence.fixed]
+pn = "HSW-0001"
+at = [100, 50, 20]
+rot = { axis = [0, 0, 1], deg = 30 }
+
+[occurrence.moving]
+pn = "HSW-0002"
+at = [100, 50, 20]
+rot = { axis = [0, 0, 1], deg = 30 }
+
+[joint.j-001]
+type = "revolute"
+parent = "fixed"
+child = "moving"
+axis = [1, 0, 0]
+origin = [0, 0, 0]
+nominal = 0
+range = [-45, 90]
+
+[[motion_case]]
+id = "hold-open"
+held = ["j-001"]
+gravity_m_s2 = [0, 0, -9.81]
+duration_s = 1
+payload = [{ occurrence = "moving", mass_g = 50, at = [0, 20, 0] }]
+
+[motion_case.joint.j-001]
+start = 90
+friction_nm = { value = 0.2, source = "torque gauge on the printed hinge" }
+damping = { value = 0.01, source = "estimate" }

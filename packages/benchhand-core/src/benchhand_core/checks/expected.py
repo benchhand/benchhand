@@ -19,7 +19,8 @@ silence. Each one in :data:`DEFERRED` gives one pair on :data:`PROJECT` when the
 ``drawing.sheet`` for one with a ``[drawing]`` table, and ``cad.document`` and the release's own checks for every
 build. ``joint_sweep`` is expanded per joint: ``<joint>/low`` and ``<joint>/high`` for each revolute or prismatic
 joint, and each fixed joint by its id, declared inapplicable with ``joint.fixed`` (C-23), so a record with only fixed
-joints still expects each one. A list may still add one the record doesn't make applicable, and then it stands on
+joints still expects each one. ``motion.hold`` is expanded per held joint of each motion case, on ``<case>/<joint>``
+(design-v8.8 M6.9a). A list may still add one the record doesn't make applicable, and then it stands on
 :data:`PROJECT`; so does a listed ``joint_sweep`` of a record with no joint. With no result the pair is ``unknown``
 with ``check.not_built``, or with ``check.excluded`` when its list leaves it out. A subject the record names twice,
 such as two load cases of one part with one id, is ambiguous: it gives one pair per check with the gap ``ambiguous``,
@@ -58,6 +59,7 @@ __all__ = [
     "Gap",
     "ExpectedSet",
     "expected_set",
+    "hold_subject",
     "load_case_subject",
     "names",
     "sweep_subject",
@@ -156,6 +158,13 @@ def sweep_subject(joint: str, side: str) -> str:
     return f"{joint}/{side}"
 
 
+def hold_subject(case: str, joint: str) -> str:
+    """The subject of ``motion.hold`` on the held joint ``joint`` of the motion case ``case``, as ``<case>/<joint>``
+    (design-v8.8 M6.9a), like a joint side's ``<joint>/low``: a held joint's drift has its joint's unit, so each
+    one is judged on its own."""
+    return f"{case}/{joint}"
+
+
 def _readback(parts: Parts) -> list[ExpectedPair]:
     return [ExpectedPair("readback", pn) for pn, _ in made_parts(parts)]
 
@@ -238,6 +247,13 @@ def _load_case_subjects(record: Record) -> list[str]:
     ]
 
 
+def _hold_subjects(record: Record) -> list[str]:
+    """``<case>/<joint>`` for each held joint of each motion case, in the record's order. A case id given twice gives
+    its subjects twice, which the expected set marks ambiguous."""
+    cases = (record.assembly.motion_case or []) if record.assembly is not None else []
+    return [hold_subject(case.id, joint) for case in cases for joint in case.held]
+
+
 @dataclass(frozen=True)
 class Deferred:
     """A check the design declares and a later bead builds. ``applies`` says whether the loaded record makes it
@@ -267,6 +283,7 @@ DEFERRED: tuple[Deferred, ...] = (
     Deferred("drawing.limit_source"),
     Deferred("fea.strength", subjects=_load_case_subjects),
     Deferred("fea.stiffness", subjects=_load_case_subjects),
+    Deferred("motion.hold", subjects=_hold_subjects),
     Deferred("cad.document", applies=_every_build),
     Deferred("save_checks", _RELEASE, _every_build),
     Deferred("build_checks", _RELEASE, _every_build),
