@@ -55,7 +55,9 @@ bhn-ni4ib.8).
    file of the assembly its verified bytes, else the build stops with it; a file that isn't its verified bytes
    counts as missing for ``outputs_present``. A check this build doesn't run yet, such as
    ``readback``, or a process with no plugin dispatched here, reads ``unknown`` with its reason, never ``pass``.
-   The outputs no bead builds yet, the report and the viewer's page, are ``output.missing``.
+   A build whose assembly is credited publishes its viewer page and its report first
+   (:mod:`~benchhand_core.kernel.build_documents`), so the one measurement holds them; a build with no credited
+   assembly has neither, and they are ``output.missing``, as is a document that can't be rendered.
    ``checks.json`` (``store/checks``) holds the matched results.
 5. ``receipt.json`` (``store/receipt``) is published last, and only when every requested part built and the
    assembly, when one was sent, did too: the job's
@@ -71,7 +73,7 @@ bhn-ni4ib.8).
 
 Every file goes through :func:`~benchhand_core.project.job.publish_in_job`: create-only, whole or not at all, below
 the job directory opened again from the project folder with no link followed. Attach, the process plugins and the
-report are later beads (M4.3, M3.6, M4.x)."""
+the process plugins are later beads (M4.3, M3.6)."""
 
 from __future__ import annotations
 
@@ -112,6 +114,7 @@ from benchhand_core.kernel.assemble_stage import (
     assembled,
     assembling_kernel,
 )
+from benchhand_core.kernel.build_documents import publish_documents
 from benchhand_core.kernel.build_stage import (
     REPLY_INVALID,
     STEP_ROLE,
@@ -202,6 +205,10 @@ class _Rows:
     the product files where they are published, the scene files where the stage wrote them."""
     assembly_error: Finding | None = None
     """The error that stopped the ``assemble`` stage, or a file of it changed since it was verified."""
+    scene: Built | None = None
+    """The assembly's trees the ``assemble`` stage was sent, over the staged source: the report's BOM."""
+    product_glb: bytes | None = None
+    """The verified bytes of the product GLB the ``assemble`` stage gave: the viewer's model."""
 
     @property
     def assembly(self) -> str:
@@ -432,6 +439,7 @@ def _assembly(kernel: BuildKernel, built: _Rows, call: BuildCall) -> Finding | N
     loaded = _staged_scene(built)
     if isinstance(loaded, Finding):
         return loaded
+    built.scene = loaded
     for folder in (ASSEMBLE_OUT, f"{ASSEMBLE_OUT}/models", f"{ASSEMBLE_OUT}/models/{ASSEMBLY_MODEL}"):
         made = make_new_job_folder(built.job, folder)
         if isinstance(made, Finding):
@@ -486,6 +494,7 @@ def _assembly_reply(
             return published
         built.producers[role] = reply.provider
         built.assembled[role] = files[key].sha256
+    built.product_glb = files["productGlb"].data
     for key, role in KEPT.items():
         built.producers[role] = reply.provider
         built.assembled[role] = files[key].sha256
@@ -521,6 +530,7 @@ def _finish(
     job = built.job
     record, flow = recorded
     expected = expected_set(CheckRegistry(), record, flow)
+    built.findings.extend(_documents(built, expected))
     plan = core_outputs(record.parts)
     taken = _measured(job, (*plan, *_scene_steps(built), *_assembly_scene(built)))
     if isinstance(taken, Finding):
@@ -567,6 +577,14 @@ def _finish(
         stopped is not None or built.assembly_error is not None,
         built.assembly,
     )
+
+
+def _documents(built: _Rows, expected: ExpectedSet) -> list[Finding]:
+    """The viewer and the report of a build whose assembly is credited, published before the outputs are measured;
+    a build with no credited assembly has neither."""
+    if built.assembly != "built" or built.scene is None or built.product_glb is None:
+        return []
+    return publish_documents(built.job, built.scene, built.product_glb, match(expected, []).results)
 
 
 def _errors(built: _Rows, order: Sequence[str] | None, stopped: Finding | None) -> tuple[Finding, ...]:

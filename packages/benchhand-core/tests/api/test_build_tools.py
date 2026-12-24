@@ -237,6 +237,7 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     assert (payload["job_id"], payload["version"], payload["assembly"]) == (job_id, server.version, "built")
     assert {row["state"] for row in payload["parts"]} == {"built"}
     assert [f["code"] for f in kept["findings"]] == ["output.missing"], kept["findings"]
+    documents = ["report/report.json", "report/index.html", "report/report.pdf"]
     job = server.job_dir(job_id)
     receipt = json.loads((job / "receipt.json").read_bytes())
     assert violations("https://benchhand.dev/contracts/store/receipt.schema.json", receipt) == []
@@ -244,20 +245,26 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     assert [(row["role"], row["producer"]) for row in receipt["outputs"]] == [
         *((f"step/{pn}.step", PROVIDER) for pn in MADE),
         ("step/product.step", PROVIDER),
+        ("viewer/index.html", "benchhand"),
         ("viewer/product.glb", PROVIDER),
+        *((role, "benchhand") for role in documents),
         *((f"kernel/cadquery/parts/{pn}/part.step", PROVIDER) for pn in SCENE),
         (f"{SCENE_FILES}/scene.step", PROVIDER),
         (f"{SCENE_FILES}/scene.glb", PROVIDER),
     ]
     assert (job / "step" / "product.step").read_bytes() == b"productStep of assembly\n"
-    assert (job / "viewer" / "product.glb").read_bytes() == b"productGlb of assembly\n"
+    assert (job / "viewer" / "product.glb").read_bytes().startswith(b"glTF")
+    assert b"productGlb of assembly" in (job / "viewer" / "product.glb").read_bytes()
     for pn in MADE:
         assert (
             job / "step" / f"{pn}.step"
         ).read_bytes() == f"ISO-10303-21;\nSTEP of {pn}\nEND-ISO-10303-21;\n".encode()
     checks = json.loads((job / "checks.json").read_bytes())["checks"]
     present = next(each for each in checks if each["check"] == "outputs_present")
-    assert {"viewer/index.html", "report/report.json"} <= set(present["report"]["missing"])
+    assert present["report"]["missing"] == ["env/lock.txt", "print/hints.json"]
+    report = json.loads((job / "report" / "report.json").read_bytes())
+    assert violations("https://benchhand.dev/contracts/report/report.schema.json", report) == []
+    assert report["version"] == server.version
 
 
 def test_a_version_the_project_never_saved_fails_its_job_with_build_version_unknown(server: Server) -> None:

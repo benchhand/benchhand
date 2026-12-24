@@ -200,8 +200,15 @@ _ASSEMBLE_COVERAGE = {
 
 
 def assembled_text(key: str, model: str) -> bytes:
-    """The file the ``assemble`` stage writes for the output ``key`` of ``model``: fixed text."""
-    return f"{key} of {model}\n".encode()
+    """The file the ``assemble`` stage writes for the output ``key`` of ``model``: fixed text, and for the product GLB
+    a whole GLB 2.0 file whose one JSON chunk names that text, so the build renders its viewer page."""
+    text = f"{key} of {model}\n"
+    if key != "productGlb":
+        return text.encode()
+    document = json.dumps({"asset": {"version": "2.0"}, "extras": {"of": text}}).encode()
+    document += b" " * (-len(document) % 4)
+    chunk = struct.pack("<I", len(document)) + b"JSON" + document
+    return b"glTF" + struct.pack("<II", 2, 12 + len(chunk)) + chunk
 
 
 def assemble(stage: dict[str, Any], ctx: Context) -> HookResultBase:

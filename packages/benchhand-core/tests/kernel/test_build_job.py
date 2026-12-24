@@ -11,6 +11,7 @@ generated contracts. The end-to-end run through the real provider host is ``api/
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from collections.abc import Callable, Collection
@@ -38,21 +39,28 @@ from project.save_support import World, saved, world
 
 CHECKS = "https://benchhand.dev/contracts/store/checks.schema.json"
 RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
+REPORT = "https://benchhand.dev/contracts/report/report.schema.json"
+LAMP_BOM = ["LMP-0001", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
+"""The lamp's BOM roll-up: every placed part but LMP-0003, the scene's context part."""
 LAMP_PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
 MADE = ["LMP-0001", "LMP-0004"]
 """The lamp's made parts: the plan has a STEP role for each, and the scene's other parts stay in the kernel's folder."""
 SCENE_STEP = "kernel/cadquery/parts/LMP-0003/part.step"
 """The STEP of LMP-0003, a part with a model that isn't made: it stays in its kernel's folder."""
+DOCUMENTS = ["viewer/index.html", "report/report.json", "report/index.html", "report/report.pdf"]
+"""The viewer's page and the report's files, which the core renders and publishes for a build with an assembly."""
 RECEIPT_ROLES = [
     *(f"step/{pn}.step" for pn in MADE),
     "step/product.step",
+    "viewer/index.html",
     "viewer/product.glb",
+    *DOCUMENTS[1:],
     *(f"kernel/cadquery/parts/{pn}/part.step" for pn in LAMP_PARTS if pn not in MADE),
     "assemble/models/assembly/scene.step",
     "assemble/models/assembly/scene.glb",
 ]
 """The receipt's outputs of a build of every lamp part: the made parts' STEP roles, the product STEP and GLB the
-assemble stage wrote, then each other part's STEP in its kernel's folder, the evidence it built, then the scene
+assemble stage wrote with the viewer's page and the report the core rendered, in the plan's order, then each other part's STEP in its kernel's folder, the evidence it built, then the scene
 STEP and GLB in the assemble stage's folder, the stage's evidence."""
 ASSEMBLED = {
     "productStep": "product-step",
@@ -67,8 +75,17 @@ def step_of(pn: str) -> bytes:
     return f"ISO-10303-21; the STEP of {pn}\n".encode()
 
 
+def glb_of(text: str) -> bytes:
+    """A whole GLB 2.0 file with one JSON chunk that names ``text``."""
+    document = json.dumps({"asset": {"version": "2.0"}, "extras": {"of": text}}).encode()
+    document += b" " * (-len(document) % 4)
+    chunk = len(document).to_bytes(4, "little") + b"JSON" + document
+    return b"glTF" + (2).to_bytes(4, "little") + (12 + len(chunk)).to_bytes(4, "little") + chunk
+
+
 def assembled_of(key: str) -> bytes:
-    return f"the {key} of the assembly\n".encode()
+    text = f"the {key} of the assembly\n"
+    return glb_of(text) if key == "productGlb" else text.encode()
 
 
 ROLES = {"step": "step", "glb": "glb", "record": "part-build", "features": "features"}
@@ -91,7 +108,8 @@ class FakeKernel:
     """Passes every part it is asked for with a verified artifact at each destination its request names, the STEP's
     bytes ``step_of(pn)``, except the parts of ``failing``, and records each stage it was sent. It answers an
     ``assemble`` stage with the four files at their destinations, ``assembled_of(key)``, unless ``assembly`` names a
-    way it goes wrong: ``fail``, a failed call; ``elsewhere``, the product STEP written at another name."""
+    way it goes wrong: ``fail``, a failed call; ``elsewhere``, the product STEP written at another name; ``text-glb``, a
+    product GLB that is text, no GLB."""
 
     failing: Collection[str] = ()
     asked: list[tuple[KernelName, Path, list[str]]] = field(default_factory=list)
@@ -131,6 +149,8 @@ class FakeKernel:
             path, data = outputs[key], assembled_of(key)
             if key == "productStep" and self.assembly == "elsewhere":
                 path = path.replace("product.step", "other.step")
+            if key == "productGlb" and self.assembly == "text-glb":
+                data = b"the product GLB as text\n"
             artifacts.append(artifact(out_dir, path, role, data))
             files.append({"path": outputs[key], "sha256": hashlib.sha256(data).hexdigest()})
         output = KernelBuildAssembleOutput.model_validate(
@@ -178,9 +198,10 @@ def test_a_lamp_fdm_build_writes_its_receipt_checks_and_outputs_into_the_job_dir
     assert (violations(CHECKS, checks), violations(RECEIPT, receipt)) == ([], [])
     assert checks["version_commit"] == receipt["recipe"]["version_commit"] == str(commit)
     assert [(row["role"], row["producer"]) for row in receipt["outputs"]] == [
-        (role, "kernel-cadquery") for role in RECEIPT_ROLES
+        (role, "benchhand" if role in DOCUMENTS else "kernel-cadquery") for role in RECEIPT_ROLES
     ]
     products = {
+        **{role: (folder / role).read_bytes() for role in DOCUMENTS},
         "step/product.step": assembled_of("productStep"),
         "viewer/product.glb": assembled_of("productGlb"),
         "assemble/models/assembly/scene.step": assembled_of("sceneStep"),
@@ -205,28 +226,58 @@ def test_a_lamp_fdm_build_writes_its_receipt_checks_and_outputs_into_the_job_dir
     }
 
 
-def test_the_report_and_the_viewer_are_output_missing_and_no_check_reads_pass(
+def _present(done: BuildDone) -> dict[str, Any]:
+    checks = _json(done.job.folder / "checks.json")["checks"]
+    return next(each for each in checks if each["check"] == "outputs_present")
+
+
+def test_a_lamp_fdm_build_publishes_its_viewer_of_the_product_glb_and_its_report_of_the_version(
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:
     project, version, _ = lamp
 
     done = _built(project, version)
 
-    checks = _json(done.job.folder / "checks.json")["checks"]
-    present = next(each for each in checks if each["check"] == "outputs_present")
+    folder = done.job.folder
+    page = (folder / "viewer" / "index.html").read_text(encoding="utf-8")
+    assert base64.b64encode(assembled_of("productGlb")).decode("ascii") in page
+    report = _json(folder / "report" / "report.json")
+    assert violations(REPORT, report) == []
+    assert (report["version"], [row["pn"] for row in report["bom"]]) == (version, LAMP_BOM)
+    assert [row["revision"] for row in report["bom"]] == ["A"] * len(LAMP_BOM)
+    assert (folder / "report" / "report.pdf").read_bytes().startswith(b"%PDF-")
+    assert b"benchhand.report/1" in (folder / "report" / "index.html").read_bytes()
+    assert not (folder / "report" / "bom.csv").exists()  # no planned role, so never an uncredited file
+
+
+def test_the_environment_lock_and_the_print_hints_are_output_missing_and_no_check_reads_pass(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    project, version, _ = lamp
+
+    done = _built(project, version)
+
+    present = _present(done)
     assert (present["status"], present["reason"]) == ("fail", "output.missing")
-    assert present["report"]["missing"] == [
-        "viewer/index.html",
-        "report/report.json",
-        "report/index.html",
-        "report/report.pdf",
-        "env/lock.txt",
-        "print/hints.json",
-    ]
+    assert present["report"]["missing"] == ["env/lock.txt", "print/hints.json"]
+    checks = _json(done.job.folder / "checks.json")["checks"]
     assert [each["status"] for each in checks if each["status"] == "pass"] == []
     readback = [each["reason"] for each in checks if each["check"] == "readback"]
     assert readback == ["check.not_run"] * len(MADE)
     assert [finding.code for finding in done.findings] == ["output.missing"]
+
+
+def test_a_product_glb_that_isn_t_a_glb_publishes_no_viewer_page_and_its_role_is_missing(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    project, version, _ = lamp
+
+    done = _built(project, version, FakeKernel(assembly="text-glb"))
+
+    assert not (done.job.folder / "viewer" / "index.html").exists()
+    assert _present(done)["report"]["missing"] == ["viewer/index.html", "env/lock.txt", "print/hints.json"]
+    assert [finding.code for finding in done.findings] == ["build.viewer_refused", "output.missing"]
+    assert (done.job.folder / "report" / "report.json").is_file()
 
 
 def test_a_part_the_kernel_fails_is_failed_with_its_code_and_has_no_step_output(
@@ -338,8 +389,9 @@ def test_a_step_removed_after_the_checks_and_before_the_receipt_leaves_no_receip
 def test_a_link_at_a_planned_output_to_a_sibling_worktree_is_missing_and_never_credited(
     lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A link at the planned ``report/report.json`` leads to a sibling worktree's report: the one measurement opens
-    no link, so the role is missing in ``checks.json`` and the receipt lists no such output."""
+    """A link at the planned ``report/report.json`` leads to a sibling worktree's report: the build publishes no
+    report over it, the one measurement opens no link, so the role is missing in ``checks.json`` and the receipt
+    lists no such output, nor any other file of the report."""
     project, version, _ = lamp
     foreign = tmp_path / "sibling" / ".benchhand" / "tmp" / "job-other" / "report" / "report.json"
     foreign.parent.mkdir(parents=True)
@@ -356,7 +408,11 @@ def test_a_link_at_a_planned_output_to_a_sibling_worktree_is_missing_and_never_c
     present = next(each for each in done.checks if each.check == "outputs_present")
     assert "report/report.json" in (present.report or {})["missing"]
     receipt = _json(done.job.folder / "receipt.json")
-    assert [row["role"] for row in receipt["outputs"]] == RECEIPT_ROLES
+    assert [row["role"] for row in receipt["outputs"]] == [
+        role for role in RECEIPT_ROLES if not role.startswith("report/")
+    ]
+    assert foreign.read_text() == '{"a": "report of another worktree"}'
+    assert "build.path_refused" in [finding.code for finding in done.findings]
 
 
 def test_a_kernel_folder_replaced_by_a_link_gets_no_provider_write(
@@ -471,6 +527,21 @@ def test_a_build_of_some_parts_sends_no_assemble_stage(lamp: tuple[World, str, p
     assert isinstance(done, BuildDone)
     assert (kernel.assembles, done.assembly) == ([], "not_run")
     assert not (done.job.folder / "step" / "product.step").exists()
+
+
+@pytest.mark.parametrize(
+    "kernel", [FakeKernel(failing={"LMP-0004"}), FakeKernel(assembly="fail")], ids=["part", "assembly"]
+)
+def test_a_build_whose_assembly_isn_t_credited_publishes_no_viewer_or_report_and_both_are_missing(
+    lamp: tuple[World, str, pygit2.Oid], kernel: FakeKernel
+) -> None:
+    project, version, _ = lamp
+
+    done = _built(project, version, kernel)
+
+    assert [role for role in DOCUMENTS if (done.job.folder / role).exists()] == []
+    missing = _present(done)["report"]["missing"]
+    assert [role for role in DOCUMENTS if role in missing] == DOCUMENTS
 
 
 def test_a_build_cancelled_after_its_parts_and_before_its_assembly_has_no_receipt(
