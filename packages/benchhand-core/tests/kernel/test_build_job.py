@@ -16,6 +16,7 @@ import csv
 import hashlib
 import io
 import json
+import math
 import os
 import struct
 from collections.abc import Callable, Collection
@@ -31,11 +32,14 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildAssembleOutput,
     KernelBuildPartsInput,
     KernelBuildPartsOutput,
+    KernelJointSweepInput,
+    KernelJointSweepOutput,
     KernelName,
 )
 from benchhand_core.kernel import build_documents, build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
+from benchhand_core.kernel.sweep_stage import KernelSweep
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import error
@@ -160,12 +164,16 @@ class FakeKernel:
     way it goes wrong: ``fail``, a failed call; ``elsewhere``, the product STEP written at another name; ``text-glb``, a
     product GLB that is text, no GLB; ``short-bin``, a product GLB whose binary chunk runs past its end;
     ``gltf-1-asset``, a GLB 2.0 container whose JSON asset is glTF 1.0; ``external-buffer``, a triangle whose only
-    buffer is the file ``mesh.bin``."""
+    buffer is the file ``mesh.bin``. It answers a ``joint_sweep`` with :func:`sweep_reply`, or with ``swept`` when a
+    test gives one, and records each request."""
 
     failing: Collection[str] = ()
     asked: list[tuple[KernelName, Path, list[str]]] = field(default_factory=list)
     assembly: str | None = None
     assembles: list[tuple[KernelName, Path, KernelBuildAssembleInput]] = field(default_factory=list)
+    sweeps: list[tuple[Path, KernelJointSweepInput]] = field(default_factory=list)
+    swept: Callable[[KernelJointSweepInput], KernelSweep] | None = None
+    """How a ``joint_sweep`` request is answered, when not by :func:`sweep_reply`."""
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         self.asked.append((kernel, out_dir, [each.pn for each in stage.parts]))
@@ -214,6 +222,41 @@ class FakeKernel:
             }
         )
         return KernelAssembly(provider, output, tuple(artifacts))
+
+    def sweep(self, out_dir: Path, request: KernelJointSweepInput) -> KernelSweep:
+        self.sweeps.append((out_dir, request))
+        if self.swept is not None:
+            return self.swept(request)
+        return KernelSweep("kernel-build123d", sweep_reply(request))
+
+
+def sweep_reply(request: KernelJointSweepInput) -> KernelJointSweepOutput:
+    """A ``joint_sweep`` reply that passes both sides of each revolute or prismatic joint of ``request`` with the
+    authored travel, and gives each fixed joint ``not_applicable``, as the kernel does on a scene with no collision."""
+    subjects: list[dict[str, Any]] = []
+    for joint in request.joints:
+        if joint.type.value == "fixed":
+            subjects.append({"joint": joint.joint, "status": "not_applicable", "reason": "fixed_joint"})
+            continue
+        unit = "deg" if joint.type.value == "revolute" else "mm"
+        for side, end in (("low", joint.range[0]), ("high", joint.range[1])):
+            travel = abs(end - joint.nominal)
+            subjects.append(
+                {
+                    "joint": joint.joint,
+                    "side": side,
+                    "unit": unit,
+                    "deflection_mm": 0.05,
+                    "samples": math.floor(travel) + 1 + (travel > math.floor(travel)),
+                    "left_out": [],
+                    "status": "pass",
+                    "measured": travel,
+                }
+            )
+    kernel_id = {"name": "build123d", "version": "0.13.0"}
+    return KernelJointSweepOutput.model_validate(
+        {"operation": "joint_sweep", "kernel": kernel_id, "values": {"subjects": subjects}}
+    )
 
 
 @pytest.fixture(scope="module")
@@ -332,7 +375,7 @@ def test_a_lamp_fdm_build_publishes_its_bom_csv_from_the_report_s_roll_up_and_li
     assert receipt["report/bom.csv"]["producer"] == "benchhand"
 
 
-def test_the_environment_lock_and_the_print_hints_are_output_missing_and_no_check_reads_pass(
+def test_the_environment_lock_and_the_print_hints_are_output_missing_and_only_the_kernel_s_sweep_reads_pass(
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:
     project, version, _ = lamp
@@ -343,7 +386,11 @@ def test_the_environment_lock_and_the_print_hints_are_output_missing_and_no_chec
     assert (present["status"], present["reason"]) == ("fail", "output.missing")
     assert present["report"]["missing"] == ["env/lock.txt", "print/hints.json"]
     checks = _json(done.job.folder / "checks.json")["checks"]
-    assert [each["status"] for each in checks if each["status"] == "pass"] == []
+    passed = [(each["check"], each["subject"]) for each in checks if each["status"] == "pass"]
+    assert passed == [
+        ("joint_sweep", "j-003/low"),
+        ("joint_sweep", "j-003/high"),
+    ]  # the stand-in's sweep reply
     readback = [each["reason"] for each in checks if each["check"] == "readback"]
     assert readback == ["check.not_run"] * len(MADE)
     assert [finding.code for finding in done.findings] == ["kernel.reuse_unkeyed", "output.missing"]
@@ -950,6 +997,67 @@ class _RemovingAfterParts(FakeKernel):
         parts = super().build_parts(kernel, out_dir, stage)
         (out_dir.parent.parent / "source" / self.gone).unlink()
         return parts
+
+
+def _replace_staged(source: Path, old: str, new: str) -> None:
+    """Replace the staged ``assembly.toml`` below ``source`` at once with one where ``old`` reads ``new``, as an
+    editor's save does: a whole new file renamed over it."""
+    staged = source / "assembly.toml"
+    text = staged.read_text()
+    assert text.count(old) == 1
+    fresh = source / "assembly.toml.new"
+    fresh.write_text(text.replace(old, new))
+    os.replace(fresh, staged)
+
+
+def test_a_staged_range_replaced_after_the_job_opens_is_never_swept_under_the_version_s_receipt(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The staged lamp's head range ``[-45, 45]`` is replaced with ``[-45, 90]`` just after the job opens, before the
+    build reads its record: those aren't the saved version's bytes, so nothing is swept over 90° and no receipt
+    credits the version's commit with it."""
+    project, version, _ = lamp
+    _after_open_job(
+        monkeypatch,
+        lambda folder: _replace_staged(folder / "source", "range = [-45, 45]", "range = [-45, 90]"),
+    )
+    kernel = FakeKernel()
+
+    done = _built(project, version, kernel)
+
+    assert kernel.sweeps == []
+    checks = _json(done.job.folder / "checks.json")["checks"]
+    assert [each for each in checks if each.get("measured", {}).get("value") == 90.0] == []
+    assert [(finding.code, finding.path) for finding in done.errors] == [
+        ("build.source_changed", "source/assembly.toml")
+    ]
+    assert not (done.job.folder / "receipt.json").exists()
+
+
+def test_a_placement_changed_between_the_record_and_the_assembly_s_read_is_refused_not_swept(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The build reads its record, then the staged assembly moves head-insert's joint origin before the build reads
+    the assembly's files: the record's joint table and the changed placements never make one scene, so it is
+    refused and nothing is swept."""
+    project, version, _ = lamp
+    real = build_job.load_project
+
+    def paused(source: Path) -> Any:
+        recorded = real(source)
+        _replace_staged(source, "origin = [430, 0, 50]", "origin = [430, 0, 90]")
+        return recorded
+
+    monkeypatch.setattr(build_job, "load_project", paused)
+    kernel = FakeKernel()
+
+    done = _built(project, version, kernel)
+
+    assert (kernel.assembles, kernel.sweeps) == ([], [])
+    assert [(finding.code, finding.path) for finding in done.errors] == [
+        ("build.source_changed", "source/assembly.toml")
+    ]
+    assert not (done.job.folder / "receipt.json").exists()
 
 
 def test_an_assembly_file_gone_from_the_staged_source_after_the_parts_fails_the_build(

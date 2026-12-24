@@ -16,13 +16,20 @@ from typing import Any
 
 import pytest
 from benchhand_contracts.models.process.check_result_schema import CheckResult
-from benchhand_contracts.models.project.assembly_schema import ProjectJoint
-from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepOutput
+from benchhand_contracts.models.project.assembly_schema import ProjectJoint, ProjectRole
+from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
+from benchhand_contracts.models.provider.protocol_schema import (
+    KernelJointSweepInput,
+    KernelJointSweepOutput,
+    KernelSweepFit,
+)
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set
 from benchhand_core.checks.matching import aggregate, match
-from benchhand_core.checks.sweep import authored_travel, sweep_results
+from benchhand_core.checks.sweep import MAX_FITS, authored_travel, sweep_input, sweep_results
+from benchhand_core.kernel.scene import Instance
 from benchhand_core.project.assembly import load_assembly
 from checks_support import build_list
+from pydantic import ValidationError
 
 FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
 FIT = {
@@ -46,7 +53,7 @@ def run(joint: str, side: str, **fields: Any) -> dict[str, Any]:
         "side": side,
         "unit": "deg",
         "deflection_mm": 0.05,
-        "samples": 46,
+        "samples": 91,
         "left_out": [FIT],
         **fields,
     }
@@ -75,8 +82,13 @@ def reply(*subjects: dict[str, Any]) -> list[Any]:
     return list(output.values.subjects)
 
 
+def swept(table: dict[str, ProjectJoint], subjects: list[Any]) -> list[CheckResult]:
+    """The results of ``subjects`` of a request that sent the one fit row ``FIT``."""
+    return sweep_results(table, subjects, [KernelSweepFit.model_validate(FIT)])
+
+
 def results_by_subject(fixture: str, *subjects: dict[str, Any]) -> dict[str, CheckResult]:
-    return {each.subject: each for each in sweep_results(joints(fixture), reply(*subjects))}
+    return {each.subject: each for each in swept(joints(fixture), reply(*subjects))}
 
 
 def travel(result: CheckResult) -> tuple[str, float, str] | None:
@@ -149,13 +161,14 @@ def test_every_result_names_the_fit_regions_the_kernel_left_out_of_the_bound() -
 
 def test_a_fixed_joint_is_not_applicable_with_its_declared_reason() -> None:
     subject = {"joint": "j-007", "status": "not_applicable", "reason": "fixed_joint"}
-    found = {each.subject: each for each in sweep_results(joints("lamp-fdm"), reply(subject))}
+    found = {each.subject: each for each in swept(joints("lamp-fdm"), reply(subject))}
     assert (found["j-007"].status.value, found["j-007"].reason) == ("not_applicable", "joint.fixed")
 
 
-def test_a_side_with_no_travel_to_sweep_passes_with_a_travel_of_zero() -> None:
+def test_a_side_with_no_travel_to_sweep_passes_with_a_travel_of_zero_on_its_one_pose_at_nominal() -> None:
+    """The boundary of the sample count: a side with no travel takes one pose, at nominal, and passes on it."""
     table = {"j-001": joints("hinge-sweep-clear")["j-001"].model_copy(update={"range": [0.0, 90.0]})}
-    found = sweep_results(table, reply(passes("j-001", "low", 0)))
+    found = swept(table, reply(passes("j-001", "low", 0) | {"samples": 1}))
     assert [(each.status.value, travel(each)) for each in found] == [("pass", ("travel", 0.0, "deg"))]
 
 
@@ -189,13 +202,13 @@ INCONSISTENT = {
 
 @pytest.mark.parametrize("subject", INCONSISTENT.values(), ids=INCONSISTENT.keys())
 def test_a_reply_that_contradicts_the_joint_table_is_unknown_with_no_credit(subject: dict[str, Any]) -> None:
-    (found,) = sweep_results(joints("hinge-sweep"), reply(subject))
+    (found,) = swept(joints("hinge-sweep"), reply(subject))
     assert (found.status.value, found.reason, found.measured) == ("unknown", "sweep.reply_inconsistent", None)
 
 
 def test_a_fixed_joint_of_the_record_that_the_kernel_swept_is_unknown() -> None:
-    swept = passes("j-007", "low", 0)
-    (found,) = sweep_results(joints("lamp-fdm"), reply(swept))
+    subject = passes("j-007", "low", 0)
+    (found,) = swept(joints("lamp-fdm"), reply(subject))
     assert (found.status.value, found.reason) == ("unknown", "sweep.reply_inconsistent")
 
 
@@ -203,9 +216,7 @@ def test_matched_with_the_expected_set_a_fully_certified_hinge_passes_and_a_miss
     assembly = load_assembly(FIXTURES / "hinge-sweep-clear").model
     assert assembly is not None
     expected = expected_set(CheckRegistry(), Record({}, assembly), build_list("joint_sweep"))
-    both = sweep_results(
-        joints("hinge-sweep-clear"), reply(passes("j-001", "low", 45), passes("j-001", "high", 90))
-    )
+    both = swept(joints("hinge-sweep-clear"), reply(passes("j-001", "low", 45), passes("j-001", "high", 90)))
     only_low = both[:1]
 
     ran = expected.built("joint_sweep")
@@ -234,7 +245,7 @@ def test_matched_with_the_expected_set_a_fully_certified_hinge_passes_and_a_miss
 
 def test_a_failing_side_beside_a_passing_one_aggregates_to_fail_and_an_unknown_one_to_not_assessed() -> None:
     low = passes("j-001", "low", 45)
-    failing = sweep_results(joints("hinge-sweep"), reply(low, collides()))
+    failing = swept(joints("hinge-sweep"), reply(low, collides()))
     unbounded = run(
         "j-001",
         "high",
@@ -242,7 +253,7 @@ def test_a_failing_side_beside_a_passing_one_aggregates_to_fail_and_an_unknown_o
         reason="sweep.clearance_unbounded",
         unbounded=[{"a": "moving", "b": "stop-block", "from": 59.984375, "to": 60.0}],
     )
-    unknown = sweep_results(joints("hinge-sweep"), reply(low, unbounded))
+    unknown = swept(joints("hinge-sweep"), reply(low, unbounded))
     assert aggregate(each.status for each in failing) == "fail"
     assert aggregate(each.status for each in unknown) == "not_assessed"
 
@@ -257,7 +268,7 @@ def test_a_zero_travel_pass_for_a_side_authored_at_half_a_nanodegree_is_unknown_
     assert assembly is not None
     swapped = assembly.model_copy(update={"joint": {"j-001": hinge}})
     expected = expected_set(CheckRegistry(), Record({}, swapped), build_list("joint_sweep"))
-    found = sweep_results({"j-001": hinge}, reply(passes("j-001", "low", 0), passes("j-001", "high", 90)))
+    found = swept({"j-001": hinge}, reply(passes("j-001", "low", 0), passes("j-001", "high", 90)))
 
     matched = {each.subject: each for each in match(expected, found).results if each.check == "joint_sweep"}
 
@@ -267,3 +278,27 @@ def test_a_zero_travel_pass_for_a_side_authored_at_half_a_nanodegree_is_unknown_
     ]
     low = json.loads(matched["j-001/low"].model_dump_json(by_alias=True, exclude_none=True))
     assert (low["status"], low["reason"], "measured" in low) == ("unknown", "sweep.reply_inconsistent", False)
+
+
+def test_an_interface_between_two_parts_placed_2500_times_each_stops_one_past_the_fit_cap() -> None:
+    """Two part numbers placed 2,500 times each make 6.25 million pairs of one interface: the request stops one
+    past the contract's cap of fit rows, so its validation refuses it instead of the build filling its memory."""
+    place = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+    instances = [
+        Instance(f"{pn.lower()}-{n}", pn, ProjectRole.product, place)
+        for pn in ("PN-A", "PN-B")
+        for n in range(2500)
+    ]
+    fit = ProjectInterface.model_validate(
+        {"kind": "fit", "a": {"occ": "PN-A", "feature": "pin"}, "b": {"occ": "PN-B", "feature": "bore"}}
+    )
+
+    asked = sweep_input({}, instances, {"IF-001": fit}, [])
+
+    assert MAX_FITS == 10_000
+    assert len(asked["fits"]) == MAX_FITS + 1
+    assert (asked["fits"][0]["a"], asked["fits"][0]["b"]) == ("pn-a-0", "pn-b-0")
+    assert (asked["fits"][-1]["a"], asked["fits"][-1]["b"]) == ("pn-a-4", "pn-b-0")
+    with pytest.raises(ValidationError) as refused:
+        KernelJointSweepInput.model_validate(asked)
+    assert "fits" in {each["loc"][0] for each in refused.value.errors()}

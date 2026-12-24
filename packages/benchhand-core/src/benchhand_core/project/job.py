@@ -152,6 +152,10 @@ class Job:
     """The project the version is of, as its manifest and the handle both name it."""
     revisions: Mapping[str, PartRevision] = field(default_factory=dict)
     """Each part's revision, as the version's manifest records it: the report's BOM rows name them."""
+    saved: Mapping[str, str] = field(default_factory=dict)
+    """The sha256 of each source file of the version, by project-relative path, as its manifest lists them: what a
+    build checks a staged file it reads again against, so an edit of the job's source after it was materialised is
+    never read as the version's."""
 
 
 class _Refused(Exception):
@@ -258,6 +262,7 @@ def _stage(
         skipped,
         opened.project_id,
         dict(manifest.parts),
+        dict(manifest.source),
     )
 
 
