@@ -15,7 +15,7 @@
     "part",
     "inputs",
     "outputs",
-    "runtime",
+    "runtime_key",
     "processes",
     "benchhand_version"
   ],
@@ -72,7 +72,7 @@
       "type": "object",
       "maxProperties": 256
     },
-    "runtime": {
+    "runtime_key": {
       "description": "The environment key of the kernel provider that builds the part, which covers its code",
       "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
     },
@@ -157,7 +157,7 @@
           325
         ]
       },
-      "runtime": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+      "runtime_key": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
       "processes": {
         "fdm": "0.1.0"
       },

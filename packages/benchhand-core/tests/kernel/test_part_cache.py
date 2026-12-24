@@ -50,7 +50,7 @@ DOCUMENT: dict[str, Any] = {
     "part": {"material": "petg", "process": "fdm", "model": "model.py", "parameters": {"cap_wall": 3.0}},
     "inputs": {},
     "outputs": ["glb", "step"],
-    "runtime": "c" * 64,
+    "runtime_key": "c" * 64,
     "processes": {"fdm": "0.1.0"},
     "benchhand_version": "0.9.0",
 }

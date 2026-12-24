@@ -69,7 +69,7 @@ model PartKeyDocument {
   machine?: Record<unknown>;
 
   /** The environment key of the kernel provider that builds the part, which covers its code */
-  runtime: Provider.Protocol.Sha256;
+  runtime_key: Provider.Protocol.Sha256;
 
   /** The environment key of solver-calculix, for a part with load cases */
   solver?: Provider.Protocol.Sha256;
@@ -154,7 +154,7 @@ scalar PluginVersion extends string;
       fdm: #{ enclosure: "none" },
     },
     machine: #{ process: "fdm", build_volume_mm: #[325, 320, 325] },
-    runtime: "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+    runtime_key: "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
     processes: #{ fdm: "0.1.0" },
     benchhand_version: "0.9.0",
   }

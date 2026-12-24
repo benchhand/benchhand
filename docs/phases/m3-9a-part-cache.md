@@ -16,7 +16,7 @@ Bead bhn-ni4ib.39, a standalone slice of M3.9 (bhn-ni4ib.10). Design-v8.7 §9 Pa
 
 ## What landed
 
-- **Contracts.** `store/part-key` 0.1.0, the key document `{schema: "benchhand.part-key/1", pn, request, files, part, inputs, outputs, material, machine, runtime, solver, sheet, processes, benchhand_version}`, and `store/part-cache-entry` 0.1.0, `entry.json` of `<C>/part-cache/<key>/`.
+- **Contracts.** `store/part-key` 0.1.0, the key document `{schema: "benchhand.part-key/1", pn, request, files, part, inputs, outputs, material, machine, runtime_key, solver, sheet, processes, benchhand_version}`, and `store/part-cache-entry` 0.1.0, `entry.json` of `<C>/part-cache/<key>/`.
 - **The key** (`benchhand_core.kernel.part_key`). `key_document` reads the job's staged source:
   - the request `part_stages` gives, without its paths. Its outputs are keyed by file name, so whether it asks for the features document is keyed, and so is the name the STEP header records. The module docstring says why each field left out can't change a result;
   - the sha256 of each staged file under `parts/<PN>/` and `lib/`, but `part.toml`;

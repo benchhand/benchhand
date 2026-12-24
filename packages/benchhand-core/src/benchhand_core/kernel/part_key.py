@@ -35,7 +35,7 @@ document: every input a kernel result of the part consumes.
   material when the file has no entry of that id;
 - ``machine``: the field values of the version's machine snapshot for the part's process,
   ``.benchhand/version/machines/<process>.json``, without provenance;
-- ``runtime``: the kernel provider's environment key, when it covers the provider's code (:func:`keys.runtime`);
+- ``runtime_key``: the kernel provider's environment key, when it covers the provider's code (:func:`keys.runtime`);
   ``solver``, the environment key of ``solver-calculix``, for a part with a ``[[load_case]]``, and ``sheet``, that
   of ``sheet-flatmat``, for a part of the ``sheet`` process. A part they serve that the caller gives no key of has
   no key; one they don't serve never keys them;
@@ -167,7 +167,7 @@ def key_document(source: Path, request: KernelPartRequest, given: KeyInputs) -> 
             "part": _consumed(part),
             "inputs": _bound_inputs(source, request),
             "outputs": _roles(request, planned),
-            "runtime": given.runtime.key,
+            "runtime_key": given.runtime.key,
             "processes": {} if plugin is None else {plugin.id: plugin.version},
             "benchhand_version": given.benchhand_version,
             **_present("material", _material(source, part, plugin)),

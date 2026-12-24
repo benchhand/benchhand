@@ -22,7 +22,7 @@ Type: object
 | `outputs` | array of [`OutputRole`](#outputrole) | yes | The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, its features when the request asks for the features document, and the roles the build's plan gives the part's process plugin, such as print/LMP-0004.3mf `minItems: 2`, `maxItems: 32`, `uniqueItems: true` |
 | `material` | object | no | The part's resolved material: its whole materials.toml entry, every process sub-table included, or the process plugin's built-in material; absent when neither names it `maxProperties: 64` |
 | `machine` | object | no | The field values of the version's machine snapshot for the part's process, without provenance; absent when the version has none `maxProperties: 256` |
-| `runtime` | [`Sha256`](../provider/protocol.md#sha256) | yes | The environment key of the kernel provider that builds the part, which covers its code |
+| `runtime_key` | [`Sha256`](../provider/protocol.md#sha256) | yes | The environment key of the kernel provider that builds the part, which covers its code |
 | `solver` | [`Sha256`](../provider/protocol.md#sha256) | no | The environment key of solver-calculix, for a part with load cases |
 | `sheet` | [`Sha256`](../provider/protocol.md#sha256) | no | The environment key of sheet-flatmat, for a sheet part |
 | `processes` | object | yes | The version of the part's process plugin, by its id `maxProperties: 16` |
@@ -92,7 +92,7 @@ Example:
       325
     ]
   },
-  "runtime": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+  "runtime_key": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
   "processes": {
     "fdm": "0.1.0"
   },

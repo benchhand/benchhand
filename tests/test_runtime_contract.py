@@ -160,9 +160,6 @@ def test_every_runtime_field_refers_to_the_one_runtime_report() -> None:
     }
     assert runtime_fields == {
         "provider/protocol.schema.json": [RUNTIME_REPORT_REF],
-        # The part key's `runtime` is the provider's environment key (a digest of its runtime report), not a copy
-        # of the report, so it refers to the digest type and never defines the report's shape.
-        "store/part-key.schema.json": ["../provider/protocol.schema.json#/$defs/Sha256"],
         "tool/provenance.schema.json": [RUNTIME_REPORT_REF],
     }
     assert _schema("common/runtime")["$defs"]["RuntimeReport"]["properties"]["addons"]["items"] == {

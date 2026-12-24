@@ -111,7 +111,7 @@ model PartCacheMadeBy {
       part: #{ material: "petg", process: "fdm", `model`: "model.py" },
       inputs: #{},
       outputs: #["glb", "step"],
-      runtime: "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+      runtime_key: "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
       processes: #{ fdm: "0.1.0" },
       benchhand_version: "0.9.0",
     },

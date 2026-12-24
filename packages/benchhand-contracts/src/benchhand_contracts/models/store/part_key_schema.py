@@ -84,7 +84,7 @@ class PartKeyDocument(ContractModel):
     """
     The field values of the version's machine snapshot for the part's process, without provenance; absent when the version has none
     """
-    runtime: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    runtime_key: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     """
     The environment key of the kernel provider that builds the part, which covers its code
     """
