@@ -581,3 +581,55 @@ def test_the_stamp_names_the_managed_files_the_storage_plan_compared(
         (item.get("root"), item["sha256"]) for item in inputs if item["path"] == ".benchhand/.gitignore"
     ] == [(None, read)]
     assert gitignore.read_bytes().startswith(b"# Managed by benchhand")  # the step restored it after the read
+
+
+@pytest.fixture
+def host_without_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A ``PATH`` of one empty absolute folder, so no ``uv`` is found, as on a host that never installed it."""
+    empty = tmp_path / "bin-without-uv"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+
+
+@pytest.mark.usefixtures("host_without_uv")
+def test_setup_without_consent_on_a_host_without_uv_shows_one_manual_uv_install_step(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    """The installed command, over the installed step sources and no double, as bhn-tkym wired it (#1149, P0 2)."""
+    result = run(make_edge, ["setup", "--json"])
+
+    assert result.exit_code == 1  # the apply call has no consent, so it is refused
+    envelope = json.loads(result.stdout)
+    assert (envelope["status"], [finding["code"] for finding in envelope["findings"]]) == (
+        "refused",
+        ["setup.consent_missing"],
+    )
+    steps = [step for step in envelope["payload"]["steps"] if step["id"] == env_steps.UV_STEP]
+    assert [(step["id"], step["kind"], step["state"]) for step in steps] == [
+        ("uv.install", "manual", "planned")
+    ]
+
+
+@pytest.mark.usefixtures("host_without_uv")
+def test_the_uv_install_step_gives_installation_guidance(project: Path, make_edge: MakeEdge) -> None:
+    result = run(make_edge, ["setup", "--json"])
+
+    [step] = [s for s in json.loads(result.stdout)["payload"]["steps"] if s["id"] == env_steps.UV_STEP]
+    assert step["reason"] == (
+        "benchhand builds provider environments with uv, and no uv is on PATH: install uv with its official "
+        "installer or your system's package manager, then run benchhand setup again."
+    )
+
+
+@pytest.mark.usefixtures("host_without_uv")
+def test_setup_on_a_host_without_uv_writes_nothing_and_raises_no_traceback(
+    project: Path, make_edge: MakeEdge, tmp_path: Path
+) -> None:
+    before = snapshot(tmp_path)
+
+    result = run(make_edge, ["setup", "--json"])
+
+    # The plan goes to stderr with --json, and the output holds both streams.
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "Traceback" not in result.output
+    assert snapshot(tmp_path) == before  # not even the managed files of the old layout's storage step
