@@ -14,7 +14,10 @@ rules and fail naming the bend. ``sheet.bend_sequence`` is never a pass: a bend 
 tonnage among them, and is ``unknown`` naming the machine field a rule lacked.
 
 A rule that lacked an input is in the check block's ``notRun``, and a finding list is never read as the rule's pass
-when its rule is there."""
+when its rule is there. Nor is silence read as one when the evidence is empty: a per-bend rule is ``unknown`` for a
+press-brake bend the check block gives no figures for, and for a joggle's flange, which flatmat doesn't judge; the
+tonnage is ``unknown`` naming ``max_force_kn`` when the press brake states none, whatever ``notRun`` lists; and a part
+with no bends earns no calibrated K."""
 
 from __future__ import annotations
 
@@ -78,6 +81,7 @@ NO_ORDER = "bend.no_order"
 SEARCH_LIMIT = "bend.search_limit"
 TOOLING_MISSING = "bend.tooling_missing"
 TOOL_COLLISION = "DFM_TOOL_COLLISION"
+JOGGLE = "joggle"
 _BASIS = {
     SheetSourceKind.coupon: CheckResultBasis.calibrated,
     SheetSourceKind.shop: CheckResultBasis.machine,
@@ -97,6 +101,9 @@ _RULES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     ),
 }
 _CLAIMED = frozenset(code for codes, _ in _RULES.values() for code in codes) | {TOOL_COLLISION}
+_PER_BEND = frozenset({MIN_FLANGE, HOLE_TO_BEND})
+"""The rule checks judged bend by bend with the figures of the check block's ``bends``: the flange and the hole's
+distance, both by the bend's V."""
 _V_CODES = frozenset(
     {"DFM_FLANGE_TOO_SHORT", "DFM_HOLE_NEAR_BEND", "DFM_TONNAGE", "DFM_RADIUS_NOT_AIR_BENDABLE"}
 )
@@ -216,6 +223,9 @@ def k_factor(i: Inputs) -> CheckResult:
     if (gated := _gate(i, K_FACTOR)) is not None:
         return gated
     choice = i.choice
+    if not _output(i)["bends"]:
+        message = f"{pn} has no bends, so no K was put to use and none is shown calibrated"
+        return finish(pn, K_FACTOR, [unknown(message, MEASUREMENT_MISSING)], {"k": "no bends"})
     if choice is not None and choice.row is not None:
         step = _row_step(choice.row, _output(i)["bends"])
         return finish(pn, K_FACTOR, [step], {"k": _k_text(_output(i)["bends"]), "row": choice.why})
@@ -276,6 +286,10 @@ def _rule(i: Inputs, check: str) -> CheckResult:
         return finish(pn, check, [Step(CheckResultStatus.fail, "; ".join(messages), basis)], report)
     if unheld is not None:
         return finish(pn, check, [unheld])
+    if check in _PER_BEND and (uncovered := _uncovered(i, block, check)) is not None:
+        return finish(
+            pn, check, [unknown(f"{check} isn't judged for {pn}: {uncovered}{notes}", MEASUREMENT_MISSING)]
+        )
     skipped = [each for each in block["notRun"] if each["code"] in codes]
     if skipped:
         message = f"flatmat didn't run {', '.join(each['code'] for each in skipped)} on {pn}{notes}"
@@ -288,6 +302,38 @@ def _notes(found: Sequence[Mapping[str, Any]]) -> str:
     """flatmat's info findings, for the message: only a warning fails (design-v8.7 §6, Limits and basis)."""
     infos = _unique([_named(each) for each in found if each["severity"] == "info"])
     return f"; flatmat notes: {'; '.join(infos)}" if infos else ""
+
+
+def _brake_bends(i: Inputs) -> list[Mapping[str, Any]]:
+    """The unfold's bends the press brake makes: not a joggle, which one stroke of an offset tool makes and flatmat
+    judges by no press-brake rule."""
+    return [each for each in _output(i)["bends"] if each["kind"] != JOGGLE]
+
+
+def _bend_ids(bends: Sequence[Mapping[str, Any]]) -> str:
+    return ", ".join(str(each.get("id", "?")) for each in bends)
+
+
+def _unchecked(i: Inputs, block: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The press-brake bends flatmat gave no per-bend figures for in the check block, or that have no id, or one id
+    another bend shares, to find them by, so no rule of the bend's V, flange or force was judged on them."""
+    checked = {each["id"] for each in block["bends"]}
+    ids = [each.get("id") for each in _output(i)["bends"]]
+    return [
+        each for each in _brake_bends(i) if each.get("id") not in checked or ids.count(each.get("id")) > 1
+    ]
+
+
+def _uncovered(i: Inputs, block: Mapping[str, Any], check: str) -> str | None:
+    """Why a per-bend rule doesn't cover each of the unfold's bends, None when it does: a bend with no figures in the
+    check block, or a joggle, whose flange flatmat doesn't judge, so its silence is no pass."""
+    unchecked = _unchecked(i, block)
+    if unchecked:
+        return f"flatmat gave no figures for bends {_bend_ids(unchecked)}"
+    joggles = [each for each in _output(i)["bends"] if each["kind"] == JOGGLE]
+    if check == MIN_FLANGE and joggles:
+        return f"flatmat doesn't judge the flange of the joggle bends {_bend_ids(joggles)}"
+    return None
 
 
 def _v_unheld(
@@ -371,14 +417,16 @@ def _sequence_step(i: Inputs, plan: Mapping[str, Any]) -> tuple[Step, dict[str, 
 
 
 def bend_sequence(i: Inputs) -> CheckResult:
-    """Never a pass for a part with bends: a found order is ``unknown`` with ``bend.sequence_unproven``, the order in
-    ``report``; no order is a fail with ``bend.no_order`` naming the collisions, unless the search was cut short
-    (``bend.search_limit``). Without tools flatmat knows, no order is searched (``bend.tooling_missing``)."""
+    """Never a pass: a part with no bends has no order to prove, and is ``unknown`` with ``measurement.missing``; a found
+    order is ``unknown`` with ``bend.sequence_unproven``, the order in ``report``; no order is a fail with
+    ``bend.no_order`` naming the collisions, unless the search was cut short (``bend.search_limit``). Without tools
+    flatmat knows, no order is searched (``bend.tooling_missing``)."""
     pn = i.part.pn
     if (gated := _gate(i, BEND_SEQUENCE) or _no_block(i, BEND_SEQUENCE)) is not None:
         return gated
     if not _output(i)["bends"]:
-        return finish(pn, BEND_SEQUENCE, [ok(f"{pn} has no bends, so there is no order to prove")])
+        message = f"{pn} has no bends, so flatmat proposes no bend order and none is proven"
+        return finish(pn, BEND_SEQUENCE, [unknown(message, MEASUREMENT_MISSING)])
     plan = (i.block or {}).get("sequence")
     if not isinstance(plan, Mapping):
         message = f"no bend order was searched for {pn}: {_why_no_plan(i)}"
@@ -462,14 +510,28 @@ def _other_basis(i: Inputs) -> CheckResultBasis:
 
 
 def _tonnage_step(i: Inputs, block: Mapping[str, Any]) -> Step | None:
-    """The tonnage flatmat judged, as a pass to show beside the other steps: None when it isn't a judgement of the
-    press brake's capacity, as when the rule didn't run, found a fault, or used a V that isn't the die's."""
-    forces = [each["forceKn"] for each in block["bends"]]
+    """The tonnage against the press brake's capacity, None when another step already says why it isn't judged (no
+    press brake, a fault or a rule not run that flatmat names, a V that isn't the die's) or when no bend is the press
+    brake's. Unknown naming ``max_force_kn`` when the press brake states no capacity, whatever flatmat lists, and
+    unknown when a press-brake bend has no force; else a pass to show beside the other steps."""
     machine = i.machine
     judged = {each["code"] for each in (*block["findings"], *block["notRun"])}
-    if not forces or machine is None or machine.max_force_kn is None or "DFM_TONNAGE" in judged:
+    if machine is None or "DFM_TONNAGE" in judged:
         return None
+    pn = i.part.pn
+    if machine.max_force_kn is None:
+        return unknown(f"the tonnage rule didn't run on {pn}: it needs max_force_kn", LIMIT_MISSING)
     if _v_unheld(i, block) is not None:
+        return None
+    unchecked = _unchecked(i, block)
+    if unchecked:
+        message = (
+            f"flatmat gave no force for bends {_bend_ids(unchecked)} of {pn}, so the tonnage isn't judged"
+        )
+        return unknown(message, MEASUREMENT_MISSING)
+    brake = {each.get("id") for each in _brake_bends(i)}
+    forces = [each["forceKn"] for each in block["bends"] if each["id"] in brake]
+    if not forces:
         return None
     message = f"the largest bend force is {max(forces):g} kN of the press brake's {machine.max_force_kn:g} kN"
     return ok(message, CheckResultBasis.machine)

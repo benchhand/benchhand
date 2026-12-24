@@ -595,6 +595,10 @@ def _null_warnings(unfolded: dict[str, Any]) -> None:
     unfolded["output"]["warnings"] = None
 
 
+def _no_bends(unfolded: dict[str, Any]) -> None:
+    unfolded["output"]["bends"] = []
+
+
 @pytest.mark.parametrize(
     ("change", "unfold"),
     [
@@ -602,13 +606,15 @@ def _null_warnings(unfolded: dict[str, Any]) -> None:
         (_bend_k, ("unknown", "unfold.unproven")),
         (_no_warnings, ("unknown", "measurement.missing")),
         (_null_warnings, ("unknown", "measurement.missing")),
+        (_no_bends, ("unknown", "unfold.unproven")),
     ],
 )
 def test_unfold_evidence_must_match_the_selected_bend_row(
     tmp_path: Path, change: Any, unfold: tuple[str, str]
 ) -> None:
-    """The probe measured 2.0 mm and chose the coupon row's K 0.42; a second unfold of other sheet, of another K, or
-    with no warnings list earns neither a calibrated K nor a cut pair, and never raises."""
+    """The probe measured 2.0 mm and two bends and chose the coupon row's K 0.42; a second unfold of other sheet, of
+    another K, with no warnings list or that lost the probe's bends earns neither a calibrated K nor a cut pair, and
+    never raises."""
     found, done, plan = ran("bracket-coupon", tmp_path, measure=altered("bracket-coupon", change))
     assert states(found, ["unfold"]) == [unfold]
     assert found["k_factor"].status.value != "pass"
@@ -617,6 +623,71 @@ def test_unfold_evidence_must_match_the_selected_bend_row(
     assert outputs_present(sheet, tmp_path).report == {
         "missing": ["cut/BRK-0001.dxf", "cut/BRK-0001.bends.json"]
     }
+
+
+def test_a_second_round_that_also_answers_the_probe_keeps_the_first_rounds(tmp_path: Path) -> None:
+    """Round two asks only for the unfold; a reply that also gives a probe of the unfold's own 1.8 mm sheet, as if it
+    had chosen the K, is no reply to it: the first probe's 2.0 mm stands, and the 1.8 mm unfold credits nothing."""
+    inner = measure_with("bracket-coupon")
+
+    def measure(part: Part, requests: Sequence[MeasureRequest]) -> PartMeasurements:
+        found = copy.deepcopy(dict(inner(part, requests)))
+        if "unfold" in found:
+            _thickness(found["unfold"])
+            found["probe"] = copy.deepcopy(
+                dict(inner(part, [SheetPlugin().measurements(part, None)[0]]))["probe"]
+            )
+            found["probe"]["output"]["thickness"] = 1.8
+        return found
+
+    found, done, plan = ran("bracket-coupon", tmp_path, measure=measure)
+    assert found["unfold"].status.value != "pass"
+    assert found["k_factor"].status.value != "pass"
+    assert done.outputs == ()
+    sheet = tuple(output for output in plan.outputs if output.process == "sheet")
+    assert outputs_present(sheet, tmp_path).report == {
+        "missing": ["cut/BRK-0001.dxf", "cut/BRK-0001.bends.json"]
+    }
+
+
+class _AsksTheProbeAgain(SheetPlugin):
+    def measurements_after(self, *args: Any, **kwargs: Any) -> Sequence[MeasureRequest]:
+        return [*super().measurements_after(*args, **kwargs), *self.measurements(args[0], None)]
+
+
+def test_a_plugin_that_asks_a_measurement_key_twice_is_refused(tmp_path: Path) -> None:
+    plugin = _AsksTheProbeAgain()
+    part = part_of("sheet-bracket")
+    parts = {part.pn: part.file}
+    registry = ProcessRegistry.of(plugin)
+    plan = DispatchPlan(expect("bracket-coupon", plugin), planned_outputs(registry, parts))
+    with pytest.raises(ValueError, match="asked for the measurement keys probe twice"):
+        run_processes(registry, parts, context("bracket-coupon"), fresh_tree(tmp_path), plan)
+
+
+def test_a_part_with_no_bends_earns_no_calibrated_k_and_no_bend_order(tmp_path: Path) -> None:
+    """A flat part: the probe and the unfold agree it has no bends, so the coupon row's K is put to no bend and no
+    bend order is proven."""
+
+    def flat(found: dict[str, Any]) -> None:
+        found["output"]["bends"] = []
+        if "check" in found["output"]:
+            found["output"]["check"]["bends"] = []
+
+    inner = measure_with("bracket-coupon")
+
+    def measure(part: Part, requests: Sequence[MeasureRequest]) -> PartMeasurements:
+        found = copy.deepcopy(dict(inner(part, requests)))
+        for each in found.values():
+            flat(each)
+        return found
+
+    found = results("bracket-coupon", tmp_path, measure=measure)
+    assert found["unfold"].status.value == "pass"
+    assert states(found, ["k_factor", "bend_sequence"]) == [
+        ("unknown", "measurement.missing"),
+        ("unknown", "measurement.missing"),
+    ]
 
 
 def test_the_k_row_is_chosen_by_the_measured_sheet_not_the_authored_one(tmp_path: Path) -> None:
@@ -633,10 +704,13 @@ def test_the_k_row_is_chosen_by_the_measured_sheet_not_the_authored_one(tmp_path
     )
 
 
-@pytest.mark.parametrize("diagnostic_dxf", [True, False])
-def test_failed_final_dxf_readback_leaves_the_cut_pair_missing(tmp_path: Path, diagnostic_dxf: bool) -> None:
+@pytest.mark.parametrize(("diagnostic_dxf", "contradicts"), [(True, False), (False, False), (True, True)])
+def test_failed_final_dxf_readback_leaves_the_cut_pair_missing(
+    tmp_path: Path, diagnostic_dxf: bool, contradicts: bool
+) -> None:
     """A good probe, then a second unfold whose DXF readback failed: the provider keeps its output, and its DXF for
-    diagnosis or none past its budget. Neither file of the cut pair is asked for or written."""
+    diagnosis or none past its budget. Or one that says its pass's readback agrees and lists a problem, which
+    contradicts itself. Neither file of the cut pair is asked for or written, and the unfold isn't a pass."""
 
     def failed(unfolded: dict[str, Any]) -> None:
         problem = {"code": "outline-scaled", "message": "the outline is 1.001 times the flat pattern"}
@@ -645,6 +719,9 @@ def test_failed_final_dxf_readback_leaves_the_cut_pair_missing(tmp_path: Path, d
             "reason": "the DXF's readback disagrees with the flat pattern",
         }
         unfolded["output"]["readback"] = {"agrees": False, "problems": [problem]}
+        if contradicts:
+            unfolded["coverage"] = {"status": "pass"}
+            unfolded["output"]["readback"] = {"agrees": True, "problems": [problem]}
         if diagnostic_dxf:
             unfolded["artifacts"] = [{"role": "dxf", "path": "flat/part.dxf"}]
 
@@ -667,6 +744,8 @@ def test_failed_final_dxf_readback_leaves_the_cut_pair_missing(tmp_path: Path, d
     )
     done = run_processes(registry, parts, build, tmp_path, plan)
     assert (asked, done.outputs, done.findings) == ([], (), ())
+    unfolded = next(each for each in done.results if each.check == "sheet.unfold")
+    assert unfolded.status.value != "pass"
     sheet = tuple(output for output in plan.outputs if output.process == "sheet")
     checked = outputs_present(sheet, tmp_path)
     assert (checked.status.value, checked.report) == (
@@ -725,3 +804,45 @@ def test_a_k_table_the_record_holds_is_one_the_hook_takes_whole() -> None:
     )
     found = arguments(part_of("sheet-bracket"), None, None, None, KChoice(whole, "the row"))
     assert len(found["kTable"]) == 64
+
+
+def _no_tonnage_not_run(unfolded: dict[str, Any]) -> None:
+    check = unfolded["output"]["check"]
+    check["notRun"] = [each for each in check["notRun"] if each["code"] != "DFM_TONNAGE"]
+
+
+def test_a_brake_without_max_force_kn_is_unknown_even_when_flatmat_lists_no_skipped_rule(
+    tmp_path: Path,
+) -> None:
+    """The press brake states no capacity; a reply whose ``notRun`` doesn't list the tonnage rule still gives no
+    capacity to compare, so the long bed is no ground for a pass."""
+    found = results("bracket-no-force", tmp_path, measure=altered("bracket-no-force", _no_tonnage_not_run))
+    other = found["other_rules"]
+    assert (other.status.value, other.reason) == ("unknown", "limit.missing")
+    assert "max_force_kn" in (other.message or "")
+
+
+def _no_bend_checks(unfolded: dict[str, Any]) -> None:
+    unfolded["output"]["check"]["bends"] = []
+
+
+def test_a_check_block_with_no_per_bend_figures_credits_no_flange_and_no_tonnage(tmp_path: Path) -> None:
+    """The coupon's reply with its block-level V and no finding, but no per-bend figures: no bend's flange or force
+    was judged, so neither rule passes."""
+    found = results("bracket-coupon", tmp_path, measure=altered("bracket-coupon", _no_bend_checks))
+    assert found["unfold"].status.value == "pass"
+    assert (
+        states(found, ["min_flange", "hole_to_bend", "other_rules"])
+        == [("unknown", "measurement.missing")] * 3
+    )
+    assert "bends 1, 2" in (found["other_rules"].message or "")
+
+
+def test_a_joggle_flatmat_does_not_judge_the_flange_of_gets_no_min_flange_pass(tmp_path: Path) -> None:
+    """The provider's joggle, with the catalogue tools: flatmat judges no press-brake rule on its two bends and lists
+    no rule as not run, so its silence on the flange is no pass."""
+    found = results("joggle", tmp_path)
+    assert found["unfold"].status.value == "pass"
+    flange = found["min_flange"]
+    assert (flange.status.value, flange.reason) == ("unknown", "measurement.missing")
+    assert "joggle bends 1, 2" in (flange.message or "")

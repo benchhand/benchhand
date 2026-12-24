@@ -14,7 +14,9 @@ for that part into the build tree. An output for any other role, or a second one
 is returned as ``unplanned``, which ``outputs_present`` fails with ``output.unplanned``. A planned role the plugin
 returns nothing for holds no bytes, so ``outputs_present`` fails it with ``output.missing``. A plugin with a second
 round of measurements (:class:`~benchhand_core.process.plugin.MeasuresFurther`) is asked for it once the first has
-run, and an output request that carries its own ``content`` is written as it is. Every output is written contained
+run: a round's reply counts only when it answers the keys that round asked and no other, so a second round never
+replaces the first's result, and a plugin that asks one key twice is refused. An output request that carries its own
+``content`` is written as it is. Every output is written contained
 below the build tree, create-only and whole: a role, or a folder on its way, that is a link or already taken is
 refused with ``build.path_refused`` and not credited.
 
@@ -258,6 +260,35 @@ def _bytes(context: BuildContext, part: Part, request: OutputRequest) -> bytes:
     return request.content if request.content is not None else context.produce(part, request)
 
 
+def _asked(
+    plugin: ProcessPlugin, requests: Sequence[MeasureRequest], measured: Mapping[str, Any]
+) -> set[str]:
+    """The keys of one round's ``requests``; a plugin that asks a key twice, or one an earlier round measured, is
+    refused, since one result can't answer two requests."""
+    keys = [request.key for request in requests]
+    twice = sorted({key for key in keys if keys.count(key) > 1 or key in measured})
+    if twice:
+        raise ValueError(
+            f"process plugin {plugin.id} asked for the measurement keys {', '.join(twice)} twice"
+        )
+    return set(keys)
+
+
+def _round(
+    plugin: ProcessPlugin,
+    part: Part,
+    requests: Sequence[MeasureRequest],
+    context: BuildContext,
+    measured: dict[str, Any],
+) -> None:
+    """Run one round of ``requests`` into ``measured``. A reply that holds a key the round didn't ask for is no reply
+    to it, so none of its results are kept and an earlier round's result is never replaced."""
+    asked = _asked(plugin, requests, measured)
+    replied = dict(context.measure(part, requests))
+    if set(replied) <= asked:
+        measured.update(replied)
+
+
 def _measured(
     plugin: ProcessPlugin,
     part: Part,
@@ -267,11 +298,12 @@ def _measured(
 ) -> PartMeasurements:
     """The part's measurements: the plugin's first round, and a further one when it has one that depends on it."""
     hints = _hints(plugin, part)
-    found = dict(context.measure(part, plugin.measurements(part, hints)))
+    found: dict[str, Any] = {}
+    _round(plugin, part, plugin.measurements(part, hints), context, found)
     if isinstance(plugin, MeasuresFurther):
         further = plugin.measurements_after(part, hints, material, machine, found)
         if further:
-            found.update(context.measure(part, further))
+            _round(plugin, part, further, context, found)
     return found
 
 

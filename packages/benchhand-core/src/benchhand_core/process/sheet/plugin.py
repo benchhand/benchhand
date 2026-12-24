@@ -112,10 +112,10 @@ class SheetPlugin:
     ) -> checks.Inputs:
         unfolded = flat.final(measured)
         probe = flat.read(measured, flat.PROBE)
-        thickness = probe.output["thickness"] if probe is not None and probe.output is not None else None
-        choice = None if thickness is None else self._choice(part, machine, thickness)
-        if unfolded is not None and thickness is not None and choice is not None:
-            unfolded = flat.judged(unfolded, thickness, choice)
+        probed = probe.output if probe is not None else None
+        choice = None if probed is None else self._choice(part, machine, probed["thickness"])
+        if unfolded is not None and probed is not None and choice is not None:
+            unfolded = flat.judged(unfolded, probed, choice)
         return checks.Inputs(
             part,
             _typed(material, SheetMaterial),

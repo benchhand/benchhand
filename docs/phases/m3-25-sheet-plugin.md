@@ -59,6 +59,7 @@ Every test is in `packages/benchhand-core/tests/process/test_sheet.py` unless na
 - **A part's tool width and clamp** are the catalogue's, as the machine's fields don't state them.
 - **Corner and other geometry rules** of flatmat that no check names (`sheet.other_rules` holds them) are judged only as flatmat reports them.
 - **Variants' STEP files** are written by `providers/sheet-flatmat/tests/fixtures/make_variants.py` in a CadQuery kernel environment, and the suite doesn't run it.
+- **A job root replaced by a link** while the plugin runs: the contained writer refuses a linked `cut/` and a linked file, but opens the job root itself following a link. Refusing it needs an edit inside benchhand's own job folder, so it is hardening under ADR-0026, filed as bhn-vtrqj.
 
 ## Fix round 1 (review of 2f433093)
 
@@ -74,4 +75,13 @@ Each fix has the review's regression test, in `test_sheet.py`, and each fails on
 - **The K table**: `process/sheet` 0.2.0 bounds a row's `k_by_r_over_t` to 64 points, the hook's `kTable` bound: `test_a_k_table_the_record_holds_is_one_the_hook_takes_whole`.
 - **The fixture**: `sheet-bracket` is §7's brake again, and `test_unmatched_die_cannot_credit_a_rule_using_its_v[fixture]` reports its mismatch; `test_the_catalogue_die_is_a_case_of_its_own_that_reaches_flatmat_as_its_tools` keeps the catalogue die apart.
 
-Left for later, from the review's P2 notes: a bend document that names its row, the BOM's `flat_area_mm2` and the brake's name, `not_applicable` for a part with no bend, `bend.not_simulated`, `bend.k_extrapolated`, `sheet.provider_outdated` on every affected check, and refusing a duplicate key in the second round's merge.
+Left for later, from the review's P2 notes: a bend document that names its row, the BOM's `flat_area_mm2` and the brake's name, `not_applicable` for a part with no bend, `bend.not_simulated`, `bend.k_extrapolated`, and `sheet.provider_outdated` on every affected check. Fix round 2 refuses a duplicate key.
+
+## Fix round 2 (review of 44e36760)
+
+Each fix has the review's regression test, in `test_sheet.py`, and each fails on 44e36760.
+
+- **A readback that contradicts itself**: a final unfold whose pass says its DXF agrees and lists a problem isn't a pass at the plugin seam either, so the plugin asks for neither cut file: `test_failed_final_dxf_readback_leaves_the_cut_pair_missing[True-True]`.
+- **Bends lost between rounds**: the unfold's bends must be the probe's, one for one, by id, kind, direction, angle and inner radius; a final reply that lost them is `unfold.unproven`: `test_unfold_evidence_must_match_the_selected_bend_row[_no_bends-unfold4]`. The run keeps a round's reply only when it answers the keys that round asked and no other, so a second round can't replace the probe: `test_a_second_round_that_also_answers_the_probe_keeps_the_first_rounds`. A plugin that asks one key twice is refused: `test_a_plugin_that_asks_a_measurement_key_twice_is_refused`. A part with no bends gets no calibrated K and no bend order, both `unknown` with `measurement.missing`: `test_a_part_with_no_bends_earns_no_calibrated_k_and_no_bend_order`.
+- **Empty DFM evidence**: a press brake with no `max_force_kn` leaves `sheet.other_rules` unknown naming it, whatever `notRun` lists: `test_a_brake_without_max_force_kn_is_unknown_even_when_flatmat_lists_no_skipped_rule`. A press-brake bend with no per-bend figures in the check block, or an id another bend shares, leaves the flange, the hole-to-bend and the tonnage unknown: `test_a_check_block_with_no_per_bend_figures_credits_no_flange_and_no_tonnage`. flatmat judges no flange of a joggle and doesn't list the rule as skipped, so `sheet.min_flange` of a part with one is unknown: `test_a_joggle_flatmat_does_not_judge_the_flange_of_gets_no_min_flange_pass`, on the provider's joggle with the catalogue tools, recorded from flatmat as the `joggle` case.
+- **Not in this round**: the job root followed through a link (the review's fourth finding) is bhn-vtrqj, under Known gaps.

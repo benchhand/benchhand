@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 from conftest import calls
 from flatmat.tooling import DIES, PUNCHES
-from parts import SLOW_SEARCH, Part, folded, write_step
+from parts import JOGGLE, SLOW_SEARCH, Part, folded, write_step
 
 REPO = Path(__file__).resolve().parents[3]
 RECORDED = REPO / "packages/benchhand-core/tests/process/sheet_unfolds.json"
@@ -38,6 +38,8 @@ def _step(name: str, folder: Path) -> str:
         return str(write_step(folded(SHARP), folder / "sharp-bracket.step"))
     if name == "zigzag":
         return str(write_step(folded(SLOW_SEARCH), folder / "zigzag.step"))
+    if name == "joggle":
+        return str(write_step(folded(JOGGLE), folder / "joggle.step"))
     return str(FIXTURES / name)
 
 

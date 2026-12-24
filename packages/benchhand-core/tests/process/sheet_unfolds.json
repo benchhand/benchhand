@@ -251,6 +251,54 @@
     }
    }
   },
+  "joggle": {
+   "input": {
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 45.0,
+       "bendAllowance": 2.081305,
+       "bendDeduction": 1.232403,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "joggle",
+       "outsideSetback": 1.656854
+      },
+      {
+       "angle": 45.0,
+       "bendAllowance": 2.081305,
+       "bendDeduction": 1.232403,
+       "direction": "down",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "joggle",
+       "outsideSetback": 1.656854
+      }
+     ],
+     "flatArea": 1343.252205,
+     "flatSize": {
+      "x": 67.16261,
+      "y": 20.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   }
+  },
   "sharp-bracket": {
    "input": {
     "kStandard": "din6935"
@@ -1993,6 +2041,123 @@
     }
    },
    "step": "BRK-0001.step"
+  },
+  "joggle": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 400.0,
+     "sequence": true,
+     "tooling": {
+      "die": "V12",
+      "punch": "straight_88"
+     }
+    },
+    "kFactor": 0.42
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 45.0,
+       "bendAllowance": 2.230531,
+       "bendDeduction": 1.083178,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "joggle",
+       "outsideSetback": 1.656854
+      },
+      {
+       "angle": 45.0,
+       "bendAllowance": 2.230531,
+       "bendDeduction": 1.083178,
+       "direction": "down",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "joggle",
+       "outsideSetback": 1.656854
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         31.656854,
+         6.313708
+        ],
+        "forceKn": 3.881333,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         6.313708,
+         31.656854
+        ],
+        "forceKn": 3.881333,
+        "id": 2,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [
+       {
+        "at": [
+         31.1153,
+         0.0
+        ],
+        "bend": 1,
+        "code": "DFM_JOGGLE",
+        "message": "bends 1 and 2: a joggle, offset 3.88 mm, made in one stroke with an offset tool: no press-brake rules for them",
+        "severity": "info"
+       }
+      ],
+      "material": "dc01",
+      "notRun": [],
+      "sequence": {
+       "collisions": [],
+       "feasible": true,
+       "nodes": 0,
+       "order": [],
+       "steps": [],
+       "unchecked": [
+        1,
+        2
+       ]
+      }
+     },
+     "flatArea": 1349.221231,
+     "flatSize": {
+      "x": 67.461062,
+      "y": 20.0
+     },
+     "kModel": "K=0.42",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   },
+   "step": "joggle"
   },
   "zigzag": {
    "input": {

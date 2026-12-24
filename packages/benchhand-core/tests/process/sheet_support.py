@@ -73,9 +73,11 @@ CASES = {
     "box": Case("BOX-0001.step", fixture="sheet-box", bends=(), thickness=1.5),
     "bracket-fixture-brake": Case("BRK-0001.step", catalogue=False),
     "zigzag": Case("zigzag", thickness=1.5),
+    "joggle": Case("joggle"),
 }
 """``zigzag`` is the provider's 24-bend strip (``providers/sheet-flatmat/tests/parts.py``, ``SLOW_SEARCH``) under the
-bracket's part file: its bend-order search runs to flatmat's 2,000 nodes."""
+bracket's part file: its bend-order search runs to flatmat's 2,000 nodes. ``joggle`` is its two opposite bends 3 mm
+apart (``JOGGLE``), whose flange flatmat doesn't judge."""
 
 
 def part_of(fixture: str) -> Part:

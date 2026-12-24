@@ -71,6 +71,9 @@ OUTPUT_DEFINITION = "CadAppUnfoldOutput"
 K_TOLERANCE = 2e-6
 """How far a bend's K may lie from the K asked for: the hook rounds each figure to 6 decimal places."""
 K_EXTRAPOLATED = "K_EXTRAPOLATED"
+BEND_TOLERANCE = 1e-6
+"""How far a bend's angle or inner radius in the unfold may lie from the probe's: the hook rounds each figure to 6
+decimal places."""
 _STATUSES = frozenset({"pass", "unknown", "fail"})
 _CAMEL_FIELDS = {
     "min_flange_v": "minFlangeV",
@@ -99,14 +102,33 @@ class Unfold:
 
     @property
     def passed(self) -> bool:
-        """Whether the unfold is a verified one: a pass with an output that has no warning, a DXF that agrees, and
-        nothing that contradicts the probe or the K asked for. The host already holds a pass to the first two, and
-        the plugin doesn't take it on trust."""
+        """Whether the unfold is a verified one: a pass with an output that has no warning, a DXF that agrees with no
+        problem listed, and nothing that contradicts the probe or the K asked for. The host already holds a pass to the
+        first two, and the plugin doesn't take it on trust."""
         output = self.output
         if self.status != "pass" or output is None or output["warnings"] or self.inconsistent is not None:
             return False
-        readback = output.get("readback")
-        return isinstance(readback, Mapping) and readback.get("agrees") is True
+        return _readback_agrees(output)
+
+
+def _readback_agrees(output: Mapping[str, Any]) -> bool:
+    """Whether the DXF read back as the flat pattern: ``agrees`` and no problem, since a readback that agrees and lists
+    a problem contradicts itself."""
+    readback = output.get("readback")
+    return isinstance(readback, Mapping) and readback.get("agrees") is True and readback.get("problems") == []
+
+
+def _readback_contradicts(output: Mapping[str, Any] | None) -> str | None:
+    """Why the DXF's readback contradicts itself, None when it doesn't: it agrees and lists problems."""
+    readback = output.get("readback") if output is not None else None
+    if (
+        not isinstance(readback, Mapping)
+        or readback.get("agrees") is not True
+        or not readback.get("problems")
+    ):
+        return None
+    codes = ", ".join(str(each["code"]) for each in readback["problems"])
+    return f"the DXF's readback agrees with the flat pattern and lists the problems {codes}"
 
 
 @dataclass(frozen=True)
@@ -134,7 +156,9 @@ def read(measured: PartMeasurements, key: str) -> Unfold | None:
         if output is None:
             return None
     reason = coverage.get("reason")
-    return Unfold(coverage["status"], reason if isinstance(reason, str) else None, output)
+    return Unfold(
+        coverage["status"], reason if isinstance(reason, str) else None, output, _readback_contradicts(output)
+    )
 
 
 def _received(output: Any) -> Mapping[str, Any] | None:
@@ -165,15 +189,37 @@ def final(measured: PartMeasurements) -> Unfold | None:
     return read(measured, UNFOLD)
 
 
-def judged(unfolded: Unfold, probe_thickness: float, choice: KChoice) -> Unfold:
-    """``unfolded``, the second round's, marked ``inconsistent`` when it contradicts the probe the K was chosen by: a
-    thickness that keys to another step of the bend table than the probe's, or a bend developed with another K
-    than the one ``choice`` asked for."""
+def judged(unfolded: Unfold, probe: Mapping[str, Any], choice: KChoice) -> Unfold:
+    """``unfolded``, the second round's, marked ``inconsistent`` when it contradicts the ``probe`` output the K was
+    chosen by: a thickness that keys to another step of the bend table than the probe's, bends that aren't the
+    probe's, or a bend developed with another K than the one ``choice`` asked for."""
     output = unfolded.output
-    if output is None:
+    if output is None or unfolded.inconsistent is not None:
         return unfolded
-    why = _thickness_differs(output["thickness"], probe_thickness) or _k_differs(output, choice.row)
+    why = (
+        _thickness_differs(output["thickness"], probe["thickness"])
+        or _bends_differ(output["bends"], probe["bends"])
+        or _k_differs(output, choice.row)
+    )
     return unfolded if why is None else replace(unfolded, inconsistent=why)
+
+
+def _identity(bend: Mapping[str, Any]) -> tuple[Any, ...]:
+    """What a bend is, whatever K develops it: its id, kind, direction, angle and inner radius."""
+    return (bend.get("id"), bend["kind"], bend["direction"], bend["angle"], bend["innerRadius"])
+
+
+def _same_bend(found: Mapping[str, Any], probed: Mapping[str, Any]) -> bool:
+    (*named, angle, radius), (*held, held_angle, held_radius) = _identity(found), _identity(probed)
+    close = abs(angle - held_angle) <= BEND_TOLERANCE and abs(radius - held_radius) <= BEND_TOLERANCE
+    return named == held and close
+
+
+def _bends_differ(found: Sequence[Mapping[str, Any]], probed: Sequence[Mapping[str, Any]]) -> str | None:
+    """Why the unfold's bends aren't the probe's, one for one and in order, None when they are."""
+    if len(found) == len(probed) and all(_same_bend(a, b) for a, b in zip(found, probed, strict=True)):
+        return None
+    return f"the unfold gave {len(found)} bends that aren't the {len(probed)} bends of the probe that chose its K"
 
 
 def _thickness_differs(measured: float, probe: float) -> str | None:
