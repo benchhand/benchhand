@@ -8,7 +8,8 @@ review S3 and S6).
 ``EnvironmentBuilder.build`` resolves a provider's dependencies, or takes the manifest's lock, into a resolved set
 and its environment key, then builds the key's folder once:
 
-1. ``uv python find`` names the interpreter, and a probe reads its exact version and platform tag. A lock is used as
+1. ``uv python find`` names the interpreter (it never downloads: with none installed the build fails with a message
+   naming ``uv python install <spec>``), and a probe reads its exact version and platform tag. A lock is used as
    it is. Without one, ``uv pip compile --generate-hashes`` resolves the dependencies, and the index and find-links
    it used are part of the set it writes, so the key covers them.
 2. ``fcntl.flock`` on ``<cache>/envs/<key>.lock`` gives one build per key across threads and servers. A caller that
@@ -56,6 +57,7 @@ from __future__ import annotations
 import fcntl
 import logging
 import os
+import shlex
 import shutil
 import sysconfig
 import tempfile
@@ -112,6 +114,9 @@ MAX_TAIL_BYTES = sinks.LOG_BYTES
 """The most of a build's output a failure carries, whatever tail a caller asks for."""
 PROGRESS_BYTES = sinks.PROGRESS_MESSAGE_BYTES
 """The build progress line is cut like a ``$/progress`` message (FR-073)."""
+UV_NO_INTERPRETER = 2
+"""The status of ``uv python find`` when no installed interpreter matches."""
+
 PROBE = "import sys, sysconfig; print('.'.join(map(str, sys.version_info[:3])), sysconfig.get_platform())"
 
 WarmState = Literal["missing", "running", "stopped", "finished"]
@@ -430,8 +435,17 @@ class EnvironmentBuilder:
 
     def _run(self, command: Sequence[str], call: _Call, envs: Path, *, show: bool = False) -> bytes:
         """A build tool's output once it succeeds. A tool that fails, or can't start, is a failed build."""
+        code, output = self._execute(command, call, envs, show=show)
+        if code != 0:
+            raise self._failed(command, code, output, call)
+        return output
+
+    def _execute(
+        self, command: Sequence[str], call: _Call, envs: Path, *, show: bool = False
+    ) -> tuple[int, bytes]:
+        """A build tool's exit status and output. A tool that can't start is a failed build."""
         try:
-            code, output = run_tool(
+            return run_tool(
                 command,
                 cwd=envs,
                 bounds=call.bounds(),
@@ -441,21 +455,38 @@ class EnvironmentBuilder:
             )
         except OSError as error:
             raise EnvironmentBuildFailure(f"can't run {command[0]!r}: {error}", state="finished") from None
-        if code != 0:
-            raise EnvironmentBuildFailure(
-                f"{Path(command[0]).name} {command[1]} ended with status {code}",
-                state="finished",
-                output=output,
-                tail_bytes=call.tail_bytes,
-            )
-        return output
+
+    @staticmethod
+    def _failed(command: Sequence[str], code: int, output: bytes, call: _Call) -> EnvironmentBuildFailure:
+        return EnvironmentBuildFailure(
+            f"{Path(command[0]).name} {command[1]} ended with status {code}",
+            state="finished",
+            output=output,
+            tail_bytes=call.tail_bytes,
+        )
 
     def _interpreter(self, requires_python: str, call: _Call, envs: Path) -> str:
-        output = self._run([self.uv, "python", "find", requires_python], call, envs)
-        path = output.decode("utf-8", "replace").strip().splitlines()
+        """The interpreter ``uv python find`` names. ``find`` never downloads, so a host whose uv has not installed
+        a matching CPython gets ``_no_interpreter``, the one place to install it instead."""
+        command = [self.uv, "python", "find", requires_python]
+        code, output = self._execute(command, call, envs)
+        if code not in (0, UV_NO_INTERPRETER):
+            raise self._failed(command, code, output, call)
+        path = output.decode("utf-8", "replace").strip().splitlines() if code == 0 else []
         if not path:
-            raise EnvironmentBuildFailure(f"no Python satisfies {requires_python!r}", state="finished")
+            raise self._no_interpreter(requires_python, output, call)
         return path[-1].strip()
+
+    @staticmethod
+    def _no_interpreter(requires_python: str, output: bytes, call: _Call) -> EnvironmentBuildFailure:
+        """No installed interpreter matches: a failed build whose message names the command that installs one."""
+        install = shlex.join(["uv", "python", "install", requires_python])
+        return EnvironmentBuildFailure(
+            f"no installed Python satisfies {requires_python!r}: run `{install}`, then start the provider again",
+            state="finished",
+            output=output,
+            tail_bytes=call.tail_bytes,
+        )
 
     def _probe(self, interpreter: str, call: _Call, envs: Path) -> tuple[str, str]:
         """The interpreter's exact version and its platform tag, both part of the key. The probe runs isolated
