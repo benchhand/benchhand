@@ -133,7 +133,7 @@ repos:
         files: ^(contracts/|tools/gen/|ui/shared/|ui/pnpm-lock\.yaml$|pyproject\.toml$|uv\.lock$|packages/benchhand/src/benchhand/flags\.yaml$|packages/benchhand-contracts/src/|docs/contract/generated/|tools/celcheck/internal/contracts/|mise\.(toml|lock)$)
         stages: [pre-push]
 
-  # The shared hygiene checks (ci-workflows v3.7.0, docs/hygiene.md) before a commit and a push: the same script CI's
+  # The shared hygiene checks (ci-workflows v3.8.0, docs/hygiene.md) before a commit and a push: the same script CI's
   # `hygiene` job runs, through the Taskfile include (`HYGIENE_ENFORCE: none`, so both only report). They need the
   # network on the first run (`uv tool install`). `task hooks` leaves out `hygiene-deps`: CI's `hygiene` job is that check.
   - repo: local

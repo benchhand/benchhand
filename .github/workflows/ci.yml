@@ -86,7 +86,7 @@ jobs:
   # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@544f376abd2b5c105f52408287f6cd5b649e809c # v3.7.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf # v3.8.0
     permissions:
       contents: read
       actions: read
@@ -123,7 +123,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
       - id: tier
-        uses: sjors-agentic/ci-workflows/actions/plan@544f376abd2b5c105f52408287f6cd5b649e809c # v3.7.0
+        uses: sjors-agentic/ci-workflows/actions/plan@63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf # v3.8.0
         with:
           lanes: '{"lanes": {"heavy": {"tier": "heavy", "class": "hosted"}}}'
           contracts: none
@@ -649,7 +649,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: task lint-workflows-online
 
-  # The shared hygiene checks (ci-workflows v3.7.0, docs/hygiene.md) in a job of their own, through hygiene.yml with
+  # The shared hygiene checks (ci-workflows v3.8.0, docs/hygiene.md) in a job of their own, through hygiene.yml with
   # lint.yml's rules (`policy: ratchet`): a pull request and a merge group fail only on what their base lacks, and
   # every other event checks the whole tree, a same-repository `release-please--*` pull request included. Not lint.yml's `hygiene` input: lint.yml always runs its own lint task
   # first, and `lint` stays local (above). Python only, as the checks this replaces were.
@@ -665,7 +665,7 @@ jobs:
   hygiene:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).hygiene }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/hygiene.yml@544f376abd2b5c105f52408287f6cd5b649e809c # v3.7.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/hygiene.yml@63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf # v3.8.0
     permissions:
       contents: read
     with:
@@ -734,7 +734,7 @@ jobs:
       # After the coverage report, so a failed gate still leaves the report in the summary; a failed report fails the job too.
       - name: The shared ci-gate
         if: ${{ !cancelled() }}
-        uses: sjors-agentic/ci-workflows/actions/ci-gate@544f376abd2b5c105f52408287f6cd5b649e809c # v3.7.0
+        uses: sjors-agentic/ci-workflows/actions/ci-gate@63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf # v3.8.0
         with:
           needs: ${{ toJSON(needs) }}
           plan: ${{ needs.changes.outputs.plan }}

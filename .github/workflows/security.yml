@@ -39,7 +39,7 @@ permissions:
 
 jobs:
   static-checks:
-    uses: sjors-agentic/ci-workflows/.github/workflows/static-checks.yml@544f376abd2b5c105f52408287f6cd5b649e809c # v3.7.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/static-checks.yml@63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf # v3.8.0
     permissions:
       contents: read
       actions: read # the security part's Scorecard; the caller must grant what the called workflow declares
@@ -70,3 +70,16 @@ jobs:
         packages/benchhand-core/src/benchhand_core/providers/builtin/sheet-flatmat/requirements.txt
         packages/benchhand-core/src/benchhand_core/providers/builtin/solver-calculix/requirements.txt
         packages/benchhand-core/src/benchhand_core/providers/builtin/topopt-scikit/requirements.txt
+      # package-contents (ci-workflows docs/package-contents.md): `uv build` of each project below into a temporary
+      # directory, then a failure on any agent or tooling path (.pi/, .beads/, specs/, AGENTS.md, .github/, Taskfile.yml
+      # and the rest of the deny list) in an sdist or wheel. The root is the uv workspace (packages/*, providers/kernel,
+      # providers/freecad); the other three are the uv projects of their own that release.yml builds from their folders.
+      # It runs on every event, a pull request included, and takes about 13 s (10 projects, 20 archives, measured with
+      # `task package:contents`, which takes the same paths from Taskfile.yml). The same check guards release.yml's
+      # PyPI upload.
+      package-contents: block
+      package-contents-paths: |
+        .
+        providers/sheet-flatmat
+        providers/solver-calculix
+        providers/topopt-scikit

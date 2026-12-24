@@ -1497,8 +1497,57 @@ def test_pypi_gets_its_upload_only_after_the_github_release_is_published() -> No
     assert PYPI["if"] == f"github.repository == 'benchhand/benchhand' && {PUBLISH_IF}"
     assert STABLE_RELEASE["outputs"] == {"id": "${{ steps.lookup.outputs.id || steps.draft.outputs.id }}"}
     order = [s.get("id") or s.get("uses", "").split("@")[0] for s in steps(PYPI)]
-    assert order[-4:] == ["verify", "plan", "pypa/gh-action-pypi-publish", "confirm"]
+    assert order[-6:] == [
+        "verify",
+        "astral-sh/setup-uv",
+        "package-contents",
+        "plan",
+        "pypa/gh-action-pypi-publish",
+        "confirm",
+    ]
     assert step(PYPI, "verify")["env"]["RELEASE_ID"] == "${{ needs.release.outputs.id }}"
+
+
+CIWF_V3_8_0 = "63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf"
+
+
+def test_the_files_are_checked_for_agent_and_tooling_paths_before_the_plan_and_the_upload(tmp_path: Path) -> None:
+    """Runs the step's script with a stand-in `uv` that records its arguments and the environment it was given."""
+    check = step(PYPI, "package-contents")
+    # The job's PYTHONPATH points at tools/release; the tool must not import from it.
+    assert check["env"] == {
+        "PYTHONPATH": "",
+        "CIWF_MODE": "block",
+        "CIWF_DIST_DIR": "${{ github.workspace }}/dist",
+    }
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "uv").write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$@" > "$OUT/args"\nprintf "%s\\n" "$CIWF_MODE" "$CIWF_DIST_DIR" > "$OUT/env"\n'
+        "exit 7\n",
+        encoding="utf-8",
+    )
+    (bin_dir / "uv").chmod(0o755)
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "OUT": str(tmp_path), "CIWF_MODE": "block", "CIWF_DIST_DIR": "d"}
+    done = subprocess.run(["bash", "-c", check["run"]], env=env, capture_output=True, text=True, check=False)  # noqa: S603, S607
+
+    # The command is the publish-pypi action's check at the v3.8.0 commit, and its failure fails the step.
+    assert done.returncode == 7, done.stdout + done.stderr
+    assert (tmp_path / "args").read_text(encoding="utf-8").split() == [
+        "tool",
+        "run",
+        "--python",
+        "3.12",
+        "--exclude-newer",
+        "2026-12-21T00:00:00Z",
+        "--from",
+        f"git+https://github.com/sjors-agentic/ci-workflows@{CIWF_V3_8_0}",
+        "python",
+        "-m",
+        "ciwf.package_contents",
+        "dists",
+    ]
+    assert (tmp_path / "env").read_text(encoding="utf-8").split() == ["block", "d"]
 
 
 def test_the_pypi_job_uses_the_trusted_publishers_environment_and_oidc_with_no_token() -> None:
