@@ -146,14 +146,13 @@ repos:
         pass_filenames: false
         files: \.py$
         stages: [pre-commit]
-      # Vulture at 100% confidence in each package's src, as CI's `hygiene` job runs it, against origin/main.
+      # Vulture at 100% confidence in each package's src (`--vulture-paths src`: one run per pyproject, as CI's `hygiene` job
+      # runs it; a list of roots would be one run, where a name one package uses hides an unused argument in another).
       - id: hygiene-deps
         name: dead code new against the default branch (vulture at 100%)
         entry: >-
           task hygiene:diff "HYGIENE_CHECKS=shear vulture" -- --vulture-whitelist .ciwf/vulture-whitelist.py
-          --vulture-paths "packages/benchhand-contracts/src packages/benchhand-core/src packages/benchhand-provider/src
-          packages/benchhand/src packages/benchhand-sdk/src providers/freecad/src providers/kernel/src
-          providers/sheet-flatmat/src providers/solver-calculix/src providers/topopt-scikit/src"
+          --vulture-paths src
         language: system
         pass_filenames: false
         always_run: true

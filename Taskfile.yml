@@ -1074,11 +1074,12 @@ tasks:
     cmds:
       - prek install --install-hooks --hook-type pre-commit --hook-type pre-push
 
-  # Run every hook on every file, as CI does, except five: `reuse` has its own CI step (`task reuse`),
-  # `gitleaks` scans the staged changes, which a CI checkout has none of (`secrets-history` covers it there), and
-  # `contracts`, `contracts-drift` and `tests` are CI's `contracts-check` step and `tests` job.
+  # Run every hook on every file, as CI does, except six: `reuse` has its own CI step (`task reuse`),
+  # `gitleaks` scans the staged changes, which a CI checkout has none of (`secrets-history` covers it there),
+  # `contracts`, `contracts-drift` and `tests` are CI's `contracts-check` step and `tests` job, and `hygiene-deps`
+  # is CI's `hygiene` job.
   hooks:
-    desc: Run every hook on every file, as CI does, except reuse, gitleaks, contracts, contracts-drift and tests.
+    desc: Run every hook on every file, as CI does, except reuse, gitleaks, contracts, contracts-drift, tests and hygiene-deps.
     cmds:
       - SKIP=gitleaks,reuse,contracts prek run --all-files --stage pre-commit
       - SKIP=tests,contracts-drift,hygiene-deps prek run --all-files --stage pre-push
