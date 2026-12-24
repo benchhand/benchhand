@@ -31,6 +31,7 @@ from benchhand_core.middleware import Chain, Surface
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.findings import CHAIN_RESERVE_BYTES
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
+from benchhand_core.project.open import Opened, open_project
 from benchhand_core.record.finding import Finding
 from benchhand_core.tools import wiring
 from platformdirs import user_config_path
@@ -556,11 +557,13 @@ def test_config_list_in_text_shows_a_line_for_each_limit(
 def test_config_list_outside_a_project_has_no_project_layer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """FR-075: outside a project the merge has no project layer, so a ``benchhand.toml`` in a folder without
-    ``design/`` is not read."""
+    """FR-075: outside a project, a folder with neither ``design/`` nor ``benchhand.toml``, the merge has no project
+    layer, so the ``benchhand.toml`` of another folder is not read."""
     folder = tmp_path / "not-a-project"
     folder.mkdir()
-    (folder / CONFIG_FILE).write_text("[chain]\nmax_arguments_bytes = 2000\n", encoding="utf-8")
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / CONFIG_FILE).write_text("[chain]\nmax_arguments_bytes = 2000\n", encoding="utf-8")
     monkeypatch.chdir(folder)
 
     status, out, _ = _run(["config", "get", BYTES, "--json"], capsys)
@@ -582,6 +585,49 @@ def test_config_list_with_project_names_the_project_whose_file_joins_the_merge(
     assert status == 0
     got = _limit_of(_envelope(out), BYTES)
     assert (got["value"], got["source"], got["file"]) == (2000, "project", CONFIG_FILE)
+
+
+@pytest.fixture
+def v8_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A project on the v8 layout: opened with ``init``, so its ``benchhand.toml`` names its id, and with no
+    ``design/`` folder. The working directory of the run is another folder."""
+    folder = tmp_path / "v8-project"
+    folder.mkdir()
+    opened = open_project(folder, init=True)
+    assert isinstance(opened, Opened), opened
+    assert not (folder / "design").exists()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    return folder
+
+
+def test_config_set_with_project_writes_a_v8_projects_file(
+    v8_project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = (v8_project / CONFIG_FILE).read_bytes()
+
+    status, out, err = _run(["config", "set", BYTES, "5000", "--project", str(v8_project), "--json"], capsys)
+
+    assert (status, err) == (0, "config set: ok\n")  # the status line of a tool result, FR-064
+    got = _limit_of(_envelope(out), BYTES)
+    assert (got["value"], got["source"], got["file"]) == (5000, "project", CONFIG_FILE)
+    written = (v8_project / CONFIG_FILE).read_bytes()
+    assert written.startswith(before)  # the project's own keys stay
+    assert written.endswith(b"[chain]\nmax_arguments_bytes = 5000\n")
+    assert not (v8_project / "design").exists()
+
+
+def test_config_get_with_project_reads_back_what_set_wrote_to_a_v8_project(
+    v8_project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(["config", "set", BYTES, "5000", "--project", str(v8_project)], capsys)[0] == 0
+
+    status, out, _ = _run(["config", "get", BYTES, "--project", str(v8_project), "--json"], capsys)
+
+    assert status == 0
+    got = _limit_of(_envelope(out), BYTES)
+    assert (got["value"], got["source"], got["file"]) == (5000, "project", CONFIG_FILE)
 
 
 def test_config_set_then_get_shows_the_value_from_the_user_file(

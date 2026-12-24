@@ -140,7 +140,9 @@ PROVIDER_AUTHORITY = frozenset({RULES_COMPILE})
 which may write beside a policy provider's lists (spec 009, FR-043). Such a call runs that discovery only when its
 classification needs it, inside a project or outside one, and outside a project no other call runs it, so none reads a
 provider manifest it neither needs nor reports (``Edge.provider_authority``)."""
-V8_COMMANDS = frozenset({("setup",), ("rules", "compile")})
+V8_COMMANDS = frozenset(
+    {("setup",), ("rules", "compile"), ("config", "list"), ("config", "get"), ("config", "set")}
+)
 """The commands that bind a project on the v8 layout as well as on the old one, each by its command path. A folder
 that ``design/`` marks is an old-layout project, and the command serves it as before: ``setup``'s storage source
 plans from ``design/product.yaml`` there alone (``env.steps.StorageSource``). Any other folder is a project when its
