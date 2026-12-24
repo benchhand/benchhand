@@ -1509,7 +1509,9 @@ def test_pypi_gets_its_upload_only_after_the_github_release_is_published() -> No
     assert step(PYPI, "verify")["env"]["RELEASE_ID"] == "${{ needs.release.outputs.id }}"
 
 
-CI_WORKFLOWS_PIN = "git+https://github.com/sjors-agentic/ci-workflows@63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf"
+CI_WORKFLOWS_PIN = (
+    "git+https://github.com/sjors-agentic/ci-workflows@63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf"
+)
 
 
 def test_the_package_check_is_the_steps_last_command_so_its_failure_fails_the_step_and_the_job() -> None:
