@@ -85,7 +85,7 @@ def row_k(row: SheetBend) -> NeutralK:
     """The K of ``row``: its scalar, or its table, each figure converted from the row's convention."""
     if row.k is not None:
         return NeutralK(neutral_k(row.convention, row.k))
-    points = row.k_by_r_over_t or []
+    points = [] if row.k_by_r_over_t is None else row.k_by_r_over_t
     return NeutralK(None, tuple((point.r_over_t, neutral_k(row.convention, point.k)) for point in points))
 
 
