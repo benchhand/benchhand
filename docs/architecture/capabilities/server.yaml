@@ -506,13 +506,14 @@ cli:
       kind: code
       ref: packages/benchhand/src/benchhand/cli/recovered.py#recovered_clear
   - name: replay
-    descriptor: write.replay
     capability: cli-app
     status: built
     evidence:
       - packages/benchhand/src/benchhand/cli/replay.py#replay
     phase: 3
-    access: admin
+    mcp:
+      - write.replay
+    access: write
     role: admin
     source:
       kind: code

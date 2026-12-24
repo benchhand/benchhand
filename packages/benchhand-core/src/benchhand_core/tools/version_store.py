@@ -404,8 +404,8 @@ def _aborted(op_id: str) -> Finding:
 def _stopped(version: str) -> Finding:
     message = (
         f"the restore of {version} stopped before every file was written, and its write plan is kept, which blocks "
-        "every benchhand write in this worktree; the user finishes it with benchhand replay --resume or "
-        "benchhand replay --abort, and the files it moved are kept under .benchhand/recovered/, which benchhand "
-        "recovered list names"
+        "every benchhand write in this worktree; write.replay finishes it, with direction resume unless the user "
+        "asked to go back, as benchhand replay --resume or --abort does, and the files it moved are kept under "
+        ".benchhand/recovered/, which benchhand recovered list names"
     )
     return error(INTERRUPTED, _PROJECT, message, subject=version)

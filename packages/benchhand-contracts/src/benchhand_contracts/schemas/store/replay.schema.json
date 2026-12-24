@@ -4,7 +4,7 @@
   "title": "benchhand write replay, provisional",
   "description": "Provisional: what a replay of an interrupted write plan did, the payload of write.replay. direction is the one the caller chose. finished is true once the plan's intent is gone. to is the commit <W>/head names then, the plan's target after resume and its start after abort, and null while the plan stays interrupted, as after a write.conflict: a commit exactly when finished is true. The envelope's findings hold the conflicts and the slots it names",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -59,24 +59,30 @@
     },
     {
       "direction": "abort",
+      "finished": true,
+      "to": "1111111111111111111111111111111111111111"
+    },
+    {
+      "direction": "abort",
       "finished": false,
       "to": null
     }
   ],
   "$defs": {
     "WriteReplayInput": {
-      "description": "The arguments of write.replay, which benchhand replay runs: folder is the project folder, the working directory or --project DIR, resolved; direction is resume or abort, which benchhand replay takes as --resume or --abort",
+      "description": "The arguments of write.replay: direction, required with no default, and folder, which benchhand replay passes and an agent leaves out",
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "folder",
         "direction"
       ],
       "properties": {
         "folder": {
+          "description": "The project folder, which benchhand replay passes: the working directory or --project DIR, resolved. Leave it out on MCP, where the call works on the open project",
           "$ref": "recovered.schema.json#/$defs/ProjectFolder"
         },
         "direction": {
+          "description": "resume finishes the plan at its target, and abort goes back to its start; resume unless the user asked to go back or resume was refused",
           "enum": [
             "resume",
             "abort"
@@ -85,8 +91,10 @@
       },
       "examples": [
         {
-          "folder": "/home/ada/hw/lamp",
           "direction": "resume"
+        },
+        {
+          "direction": "abort"
         },
         {
           "folder": "/home/ada/hw/lamp",

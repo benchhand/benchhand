@@ -24,9 +24,9 @@ Diagram 1 has no relationships.
 
 ### `WriteReplayInput`
 
-The arguments of write.replay, which benchhand replay runs: folder is the project folder, the working directory or --project DIR, resolved; direction is resume or abort, which benchhand replay takes as --resume or --abort
+The arguments of write.replay: direction, required with no default, and folder, which benchhand replay passes and an agent leaves out
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `folder` | `ProjectFolder` | yes |  |
-| `direction` | `enum resume\|abort` | yes |  |
+| `folder` | `ProjectFolder` | no | The project folder, which benchhand replay passes: the working directory or --project DIR, resolved. Leave it out on MCP, where the call works on the open project |
+| `direction` | `enum resume\|abort` | yes | resume finishes the plan at its target, and abort goes back to its start; resume unless the user asked to go back or resume was refused |

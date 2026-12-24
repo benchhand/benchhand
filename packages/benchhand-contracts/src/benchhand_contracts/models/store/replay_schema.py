@@ -29,17 +29,29 @@ class WriteReplayed(ContractModel):
     to: Annotated[str | None, Field(pattern="^[0-9a-f]{40}$")]
 
 
+class Direction4(Enum):
+    """
+    resume finishes the plan at its target, and abort goes back to its start; resume unless the user asked to go back or resume was refused
+    """
+
+    resume = "resume"
+    abort = "abort"
+
+
 class WriteReplayInput(ContractModel):
     """
-    The arguments of write.replay, which benchhand replay runs: folder is the project folder, the working directory or --project DIR, resolved; direction is resume or abort, which benchhand replay takes as --resume or --abort
+    The arguments of write.replay: direction, required with no default, and folder, which benchhand replay passes and an agent leaves out
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    folder: Annotated[str, Field(pattern="^(/|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f]*$")]
+    folder: Annotated[str | None, Field(pattern="^(/|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f]*$")] = None
     """
-    An absolute path: a / or a drive letter with its separator first, and no control character (U+0000 to U+001F, U+007F)
+    The project folder, which benchhand replay passes: the working directory or --project DIR, resolved. Leave it out on MCP, where the call works on the open project
     """
-    direction: Direction
+    direction: Direction4
+    """
+    resume finishes the plan at its target, and abort goes back to its start; resume unless the user asked to go back or resume was refused
+    """

@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 124 (69 planned, 49 proposed, 6 dropped). CLI commands: 38 (9 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 125 (70 planned, 49 proposed, 6 dropped). CLI commands: 38 (9 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -58,7 +58,7 @@ MCP tools: 124 (69 planned, 49 proposed, 6 dropped). CLI commands: 38 (9 built, 
 | [scoped-reapproval](#scoped-reapproval) | Scoped approvals and changed-since-approval | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [result-envelope](#result-envelope) | Result envelope and next actions | mcp-surface | `containers.md:surface` | partial | baseline | `packages/benchhand-core`, `contracts` | 0 | 0 |
 | [guide-service](#guide-service) | Guidance from the server | core | `containers.md:guide` | planned | baseline | `packages/benchhand-core`, `flow` | 1 | 0 |
-| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 7 | 2 |
+| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 8 | 2 |
 | [state-database](#state-database) | The project state database | core | `containers.md:runStore` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [managed-ignores](#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [object-store](#object-store) | Content-addressed object store | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
@@ -635,6 +635,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `work.build` | [scratch-workspaces](#scratch-workspaces) | write | not yet defined | not yet defined | sync-or-job | none | no phase | proposed | catalogue: `scratch.py` | `scratch.py build` |
 | `work.deliver` | [scratch-workspaces](#scratch-workspaces) | write | not yet defined | not yet defined | sync | none | no phase | proposed | catalogue: `scratch.py` | `scratch.py deliver` |
 | `work.init` | [scratch-workspaces](#scratch-workspaces) | write | not yet defined | not yet defined | sync | none | no phase | proposed | catalogue: `scratch.py` | `scratch.py init` |
+| `write.replay` | [version-snapshots](#version-snapshots) | write | `store/replay.schema.json#/$defs/WriteReplayInput` | `store/replay.schema.json` | sync | none | P3 | planned | contract: `contracts/store/replay.tsp#writeReplayTool` | – |
 
 ## MCP resources, prompts and Apps
 
@@ -674,7 +675,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand config set` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py#config_set` |
 | `benchhand recovered list` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/recovered.py#recovered_list` |
 | `benchhand recovered clear` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/recovered.py#recovered_clear` |
-| `benchhand replay` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/replay.py#replay` |
+| `benchhand replay` | [cli-app](#cli-app) | built | P3 | `write.replay` | write | admin | code: `packages/benchhand/src/benchhand/cli/replay.py#replay` |
 | `benchhand policy get` | [gate-policy](#gate-policy) | planned | P3 | `policy.get` | read | admin | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md#7-cli-d1` |
@@ -1454,7 +1455,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P2, planned, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `record/bundle-manifest.schema.json`
-- MCP tools: `version.parts`, `version.seal`, `version.verify`, `version.save`, `version.list`, `version.diff`, `version.restore`
+- MCP tools: `version.parts`, `version.seal`, `version.verify`, `version.save`, `version.list`, `version.diff`, `version.restore`, `write.replay`
 - CLI: `benchhand parts list`, `benchhand parts show`
 - Depends on: [record-store](#record-store), [object-store](#object-store), [managed-ignores](#managed-ignores)
 - ADRs: ADR-0017, ADR-0023

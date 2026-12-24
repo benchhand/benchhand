@@ -4,7 +4,7 @@
   "title": "benchhand version.restore arguments, provisional",
   "description": "Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, whose idempotency key field is op_id, and the payload is VersionRestorePayload. The example's op_id only shows the form: its time is long past, so a call takes a ULID made now",
   "x-status": "provisional",
-  "x-version": "0.2.1",
+  "x-version": "0.2.2",
   "type": "object",
   "additionalProperties": false,
   "required": [

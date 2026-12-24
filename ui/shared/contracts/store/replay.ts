@@ -10,12 +10,15 @@ export interface WriteReplayed {
   to: string | null;
 }
 /**
- * The arguments of write.replay, which benchhand replay runs: folder is the project folder, the working directory or --project DIR, resolved; direction is resume or abort, which benchhand replay takes as --resume or --abort
+ * The arguments of write.replay: direction, required with no default, and folder, which benchhand replay passes and an agent leaves out
  */
 export interface WriteReplayInput {
   /**
-   * An absolute path: a / or a drive letter with its separator first, and no control character (U+0000 to U+001F, U+007F)
+   * The project folder, which benchhand replay passes: the working directory or --project DIR, resolved. Leave it out on MCP, where the call works on the open project
    */
-  folder: string;
+  folder?: string;
+  /**
+   * resume finishes the plan at its target, and abort goes back to its start; resume unless the user asked to go back or resume was refused
+   */
   direction: "resume" | "abort";
 }

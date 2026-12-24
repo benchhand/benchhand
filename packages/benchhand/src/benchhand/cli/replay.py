@@ -4,11 +4,11 @@
 
 """``benchhand replay --resume|--abort`` (design-v8.7 §5 Write plans; bead bhn-y0fx9).
 
-The command runs the admin tool ``write.replay`` through the chain, on the project folder ``--project DIR`` names, or
+The command runs the tool ``write.replay`` through the chain, on the project folder ``--project DIR`` names, or
 the working directory, and prints its envelope through ``print_envelope``. It finishes the write plan that a kill or a
-conflict left interrupted: ``--resume`` carries it to its target and ``--abort`` goes back, and exactly one is given.
-No MCP tool does it, so the choice stays the user's. The tool holds the work; the command only parses its
-arguments."""
+conflict left interrupted: ``--resume`` carries it to its target and ``--abort`` goes back, and exactly one is given,
+since the tool takes no default direction. An agent calls the same tool over MCP on its open project. The tool
+holds the work; the command only parses its arguments."""
 
 from __future__ import annotations
 

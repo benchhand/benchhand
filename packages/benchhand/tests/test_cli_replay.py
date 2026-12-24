@@ -15,108 +15,28 @@ import contextlib
 import errno
 import json
 import os
-import signal
 import subprocess
-import time
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-import pygit2
 import pytest
 from benchhand.cli import main
 from benchhand_contracts import violations
-from benchhand_contracts.models.store.intent_schema import PlanKind
 from benchhand_core.project import plan, refs
-from benchhand_core.project.open import Opened, open_project
-from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
-from benchhand_core.project.plan import Plan, PlanStep, begin_plan, interrupted
-from benchhand_core.project.plan_records import PlanSite, result_ref
-from benchhand_core.project.refs import WorktreeState, create_ref
-from benchhand_core.project.store import Store, find_store, new_ulid
+from benchhand_core.project.plan import begin_plan, interrupted
+from benchhand_core.project.plan_records import result_ref
+from replay_support import NEW, OLD, PART, Planned, killed_at, killed_in, planned_at
 
-OLD, NEW = b"old = 1\n", b"new = 2\n"
-PART = "part.toml"
 # The child of a fork runs only code the test process has already imported.
 pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
-
-
-@dataclass(frozen=True)
-class Planned:
-    """A project whose restore plan from ``start`` to ``goal`` has not run yet."""
-
-    site: PlanSite
-    plan: Plan
-    start: str
-    goal: str
-
-    @property
-    def folder(self) -> Path:
-        return self.site.folder
-
-    def head(self) -> str | None:
-        reference = self.site.store.repo.references.get(self.site.state.ref("head"))
-        return None if reference is None else str(reference.target)
-
-    def intent_exists(self) -> bool:
-        return self.site.store.repo.references.get(self.site.state.ref("intent")) is not None
-
-
-def _commit(repo: pygit2.Repository, data: bytes) -> pygit2.Oid:
-    index = pygit2.Index()
-    index.add(pygit2.IndexEntry(PART, repo.create_blob(data), pygit2.enums.FileMode.BLOB))
-    signature = pygit2.Signature("Test", "test@example.invalid", 1767225600, 0)
-    return repo.create_commit(None, signature, signature, "draft", index.write_tree(repo), [])
 
 
 @pytest.fixture
 def planned(tmp_path: Path) -> Planned:
     folder = tmp_path / "project"
     folder.mkdir()
-    return _planned_at(folder)
-
-
-def _planned_at(folder: Path) -> Planned:
-    """Open ``folder`` as a new project, put ``part.toml`` there with OLD and plan its restore to NEW."""
-    opened = open_project(folder, init=True)
-    assert isinstance(opened, Opened)
-    store = find_store(opened.folder)
-    assert isinstance(store, Store)
-    site = PlanSite(
-        store, WorktreeState(opened.project_id, opened.worktree_id), opened.folder, opened.project_path
-    )
-    (opened.folder / PART).write_bytes(OLD)
-    start, goal = _commit(store.repo, OLD), _commit(store.repo, NEW)
-    create_ref(store, site.state.ref("head"), start)
-    step = PlanStep(PART, pygit2.hash(OLD), pygit2.hash(NEW), 0o644, 0o644)
-    plan = Plan(PlanKind.restore, new_ulid(), start, goal, [step])
-    return Planned(site, plan, str(start), str(goal))
-
-
-def _killed_at(planned: Planned, point: str) -> None:
-    """Run the plan in a forked child, stop the child with SIGKILL when it reaches the pause point ``point``."""
-    _killed_in(planned.folder.parent / "pauses", point, lambda: begin_plan(planned.site, planned.plan))
-
-
-def _killed_in(pauses: Path, point: str, run: Callable[[], object]) -> None:
-    """Call ``run`` in a forked child, stop the child with SIGKILL when it reaches the pause point ``point``."""
-    pauses.mkdir()
-    pid = os.fork()
-    if pid == 0:
-        try:
-            os.environ[PAUSE_DIR], os.environ[PAUSE_AT] = str(pauses), point
-            run()
-        finally:
-            os._exit(1)
-    ready = signal_file(pauses, point, "ready")
-    for _ in range(2000):
-        if ready.exists():
-            break
-        time.sleep(0.005)
-    os.kill(pid, signal.SIGKILL)
-    _, status = os.waitpid(pid, 0)
-    assert ready.exists() and os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL, status
+    return planned_at(folder)
 
 
 def _run(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, dict[str, object]]:
@@ -137,7 +57,7 @@ def _codes(envelope: dict[str, object]) -> list[str]:
 def test_resume_finishes_a_restore_killed_at_result_created_with_the_head_at_the_goal_and_no_intent(
     planned: Planned, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _killed_at(planned, "result.created")
+    killed_at(planned, "result.created")
     assert (planned.head(), planned.intent_exists()) == (planned.start, True)
 
     code, replayed = _run(["replay", "--resume", "--project", str(planned.folder), "--json"], capsys)
@@ -152,7 +72,7 @@ def test_abort_is_refused_after_the_restore_stored_its_result_and_changes_nothin
     planned: Planned, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """C-18: the stored reply says "to T", so an abort would make it untrue; resume still finishes."""
-    _killed_at(planned, "result.created")
+    killed_at(planned, "result.created")
 
     code, refused = _run(["replay", "--abort", "--project", str(planned.folder), "--json"], capsys)
 
@@ -166,7 +86,7 @@ def test_abort_is_refused_after_the_restore_stored_its_result_and_changes_nothin
 def test_abort_goes_back_on_a_restore_killed_after_its_first_path_with_the_head_at_the_start_and_no_intent(
     planned: Planned, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _killed_at(planned, f"displaced({PART})")
+    killed_at(planned, f"displaced({PART})")
     assert not (planned.folder / PART).exists()
 
     code, replayed = _run(["replay", "--abort", "--project", str(planned.folder), "--json"], capsys)
@@ -178,7 +98,7 @@ def test_abort_goes_back_on_a_restore_killed_after_its_first_path_with_the_head_
 
 
 def test_write_interrupted_names_the_replay_command_that_finishes_it(planned: Planned) -> None:
-    _killed_at(planned, f"displaced({PART})")
+    killed_at(planned, f"displaced({PART})")
 
     finding = interrupted(planned.site)
 
@@ -200,7 +120,7 @@ def test_resume_stopped_by_an_editors_file_keeps_the_intent_and_is_an_error_that
 ) -> None:
     """An editor wrote ``part.toml`` after the kill took it away: the replay keeps those bytes and the plan stays
     interrupted, so the call is not ok and says the plan did not finish."""
-    _killed_at(planned, f"displaced({PART})")
+    killed_at(planned, f"displaced({PART})")
     (planned.folder / PART).write_bytes(b"editor = 3\n")
 
     code, stopped = _run(["replay", "--resume", "--project", str(planned.folder), "--json"], capsys)
@@ -246,8 +166,8 @@ def test_replay_refuses_a_worktree_replaced_while_waiting_for_the_lock(
     _git(root, "commit", "-q", "-m", "init")
     linked, moved = tmp_path / "a", tmp_path / "a-moved"
     _git(root, "worktree", "add", "-q", "--detach", str(linked))
-    planned = _planned_at(linked)
-    _killed_at(planned, f"displaced({PART})")
+    planned = planned_at(linked)
+    killed_at(planned, f"displaced({PART})")
     assert not (linked / PART).exists() and planned.intent_exists()
     seen: dict[str, object] = {}
     locked = plan.hold_store_lock
@@ -341,12 +261,12 @@ def test_abort_killed_after_recording_its_result_can_be_finished_only_as_abort(
     ``result.created``: the stored reply says "back to D". ``--resume`` is ``write.result_recorded`` and changes
     nothing, never a success that reached T, and a second ``--abort`` finishes back at D. With git switched to
     another branch before the first abort, the same holds, since abort always runs."""
-    _killed_at(planned, f"installed({PART})")
+    killed_at(planned, f"installed({PART})")
     assert (planned.folder / PART).read_bytes() == NEW
     if switched:
         _git(planned.folder, "symbolic-ref", "HEAD", "refs/heads/elsewhere")
     folder = str(planned.folder)
-    _killed_in(
+    killed_in(
         planned.folder.parent / "abort-pauses",
         "result.created",
         lambda: main(["replay", "--abort", "--project", folder]),

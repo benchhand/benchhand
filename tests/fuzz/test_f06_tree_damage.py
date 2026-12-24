@@ -16,7 +16,7 @@ no runnable tool skips, naming each tool's reason; any other missing tool fails.
 (``record.approve_decision``, ``record.edit``, ``record.read``, ``record.validate`` and ``record.write_decision``),
 the ``result`` family (``result.retrieve``), the ``sdk`` family (``sdk.describe``) and the ``version`` family
 (``version.diff``, ``version.list``, ``version.parts``, ``version.restore``, ``version.save``, ``version.seal`` and
-``version.verify``) run."""
+``version.verify``) and the ``write`` family (``write.replay``) run."""
 
 from __future__ import annotations
 
@@ -123,6 +123,9 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     "version.list": ExpectedOutcome("error", ("project.old_layout",)),
     "version.restore": ExpectedOutcome("error", ("project.old_layout",)),
     "version.save": ExpectedOutcome("error", ("project.old_layout",)),
+    # write.replay with no folder works on the call's project, the seeded one, and stops at the same inspection
+    # before it reads a ref, a part file or the lock, whatever is damaged.
+    "write.replay": ExpectedOutcome("error", ("project.old_layout",)),
 }
 
 
@@ -369,7 +372,7 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
-def test_only_the_flow_machine_project_recheck_record_result_sdk_and_version_families_run_on_debug_today(
+def test_only_the_flow_machine_project_recheck_record_result_sdk_version_and_write_families_run_on_debug_today(
     f06_context: TreeContext,
 ) -> None:
     assert f06_context.families.runnable == {
@@ -396,6 +399,7 @@ def test_only_the_flow_machine_project_recheck_record_result_sdk_and_version_fam
             "version.seal",
             "version.verify",
         ),
+        "write": ("write.replay",),
     }
 
 
