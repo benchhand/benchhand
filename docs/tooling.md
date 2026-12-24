@@ -64,7 +64,7 @@ Each check is defined once, as a task in `Taskfile.yml`. Each layer calls that t
 | Import contracts | `import-lint` | | A `.py` file or `pyproject.toml` | Yes | `lint` job, pre-push stage |
 | TypeScript types | `typecheck-ui` (in `typecheck`) | | | Yes | `lint` job |
 | TypeScript lint and format (Biome, `ui/biome.json`) | `lint-ui` | | | Yes | `lint` job |
-| The companion page's browser tests (Playwright, headless Chromium): the smoke test at 1440 px, the record-origin, check-status, replay and viewer regressions, and the build tests | `test-ui` | | | Yes | `test-ui` job: on a pull request that changes `ui/`, this workflow, the Taskfile or the setup action, and on every other event. Chromium is cached under the `ui/` lockfile's hash, and the job summary gives the install time |
+| The companion page's browser tests (Playwright, headless Chromium): the smoke test at 1440 px, the record-origin, check-status, replay and viewer regressions, and the build tests | `test-ui` | | | Yes | `test-ui` job: on a pull request that changes `ui/`, this workflow, the Taskfile or the setup action, and on every other event. Chromium installs on every run, with no cache, and the job summary gives the install time |
 | Contract format, compile, schema lint | `contracts-validate` | A contract or generated file | | In `contracts-check` | `lint` job, in `contracts-check` |
 | Contract drift and breaking changes | `contracts-check` | | | Yes | `lint` job |
 | Generated contracts match their sources | `contracts-drift-push` (a scratch generation) | | A change under `contracts/`, `tools/gen/`, `ui/shared/`, a pin, `flags.yaml` or a generated directory | | `lint` job, as `contracts-check`; `docs-site` and `release-docs` |

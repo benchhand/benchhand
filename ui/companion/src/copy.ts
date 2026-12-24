@@ -77,6 +77,7 @@ export const copy = {
     checkDone: (family: string, v: string, result: string) => `${family} on ${v}: ${result}`,
     checkFinished: (family: string, v: string) => `${family} on ${v} finished. Its result is in Checks.`,
     announceRelease: (v: string) => `${v} released. The model now shows ${v}.`,
+    releasedNoModel: (v: string) => `${v} released with no model to show.`,
   },
 
   viewer: {
@@ -178,6 +179,17 @@ export const copy = {
     },
     outcome: { pass: "passed", fail: "failed", unknown: "not verified", not_applicable: "not applicable" },
     passedOf: (n: number, total: number) => `${n} of ${total} passed`,
+    countsUnverified: "Outcome counts not verified: they don't add up to the check's outcomes, so none is counted",
+    doubt: {
+      no_outcomes: "The record gives no outcome total, so the pass isn't credited.",
+      no_expected: "The record gives no expected total, so the pass isn't credited.",
+      no_counts: "The record gives no outcome counts, so the pass isn't credited.",
+      counts: "The outcome counts don't agree with the result, so the result isn't credited.",
+      over_expected: "The record holds more outcomes than it expected, so the pass isn't credited.",
+      finding_failed: "A finding failed, so the check counts as failed whatever its result says.",
+      finding_unknown: "A finding isn't verified, so the pass isn't credited.",
+      duplicate: "The record holds this check more than once. It reads as its worst result, and no count is credited.",
+    },
     noResult: (v: string) => `No result on ${v}`,
     none: (v: string) => `No check ran on ${v}`,
     groups: {
@@ -245,6 +257,8 @@ export const copy = {
     packing: "Packing the zip",
     saved: (name: string) => `${name} saved`,
     failed: (name: string) => `${name} didn't download. Start the record server and try again.`,
+    notOpened: (name: string, why: string) => `${name} didn't open: ${why}.`,
+    notDownloaded: (name: string, why: string) => `${name} didn't download: ${why}.`,
     retry: "Try again",
   },
 
@@ -296,6 +310,7 @@ export const copy = {
     cols: { pass: "Passed", fail: "Failed", unknown: "Not verified", not_applicable: "N/A" },
     open: (v: string) => `Open ${v} in the workbench`,
     noChecks: "No check results",
+    unverified: (n: number) => `${n} ${n === 1 ? "check's" : "checks'"} counts not verified`,
   },
 
   choose: {

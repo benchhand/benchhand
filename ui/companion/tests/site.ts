@@ -28,6 +28,7 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
   ".stl": "model/stl",
   ".md": "text/markdown",
+  ".pdf": "application/pdf",
 };
 
 /** Build the page into `outdir` with the build script, in its own process. */
@@ -69,6 +70,32 @@ export async function startSite(): Promise<Site> {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await rm(dir, { recursive: true, force: true });
     },
+  };
+}
+
+/** A second loopback origin that answers every request and records the path of each: the requests a page must never
+ * make. */
+export interface Witness {
+  url: string;
+  hits: string[];
+  close: () => Promise<void>;
+}
+
+export async function startWitness(): Promise<Witness> {
+  const hits: string[] = [];
+  const server: Server = createServer((req, res) => {
+    hits.push(req.url ?? "/");
+    res
+      .writeHead(200, { "content-type": "application/pdf", "access-control-allow-origin": "*" })
+      .end("%PDF-1.4\n%%EOF\n");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    // The site's interface on another port: another origin.
+    url: `http://127.0.0.1:${port}/`,
+    hits,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
 

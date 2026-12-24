@@ -332,7 +332,7 @@ def run_scripts(job: dict[str, Any]) -> list[str]:
     return [step["run"] for step in job["steps"] if "run" in step]
 
 
-def test_the_browser_tests_run_in_a_job_of_their_own_with_a_cached_chromium() -> None:
+def test_the_browser_tests_run_in_a_job_of_their_own_and_install_chromium_on_every_run() -> None:
     job = JOBS["test-ui"]
     runs = run_scripts(job)
 
@@ -340,14 +340,11 @@ def test_the_browser_tests_run_in_a_job_of_their_own_with_a_cached_chromium() ->
         "${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['test-ui'] }}"
     )
     assert "task test-ui" in runs
-    # The browser download is cached under the Playwright version the ui/ lockfile pins; the system libraries are
-    # installed on every run, since the cache holds only the browser.
-    (cache,) = [step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/cache@")]
-    assert "ms-playwright" in cache["with"]["path"]
-    assert "hashFiles('ui/pnpm-lock.yaml')" in cache["with"]["key"]
+    # No cache: it would save less than the download takes. Chromium and its system libraries install on every run.
+    assert not [step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/cache@")]
     installs = [run for run in runs if "playwright install" in run]
     assert installs, "the job installs no browser"
-    assert all("chromium" in run for run in installs)
+    assert all("playwright install --with-deps chromium" in run for run in installs)
 
 
 def test_the_lint_job_lints_the_ui_and_leaves_the_browser_tests_to_their_own_job() -> None:

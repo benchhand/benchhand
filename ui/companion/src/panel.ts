@@ -42,8 +42,8 @@ import {
 } from "./record";
 import { isHidden, isSelected, picked, set, state, subscribe, type Tab, withVisibility } from "./state";
 import { STATUS_KIND } from "./status";
-import { recordUrl } from "./url";
-import { packAll, save } from "./zip";
+import { fetchFile, RecordFetchError, recordUrl } from "./url";
+import { openBlob, packAll, save } from "./zip";
 
 let rec: RecordModel | null = null;
 let drawn = "";
@@ -183,8 +183,12 @@ const outcomeWords: Record<string, string> = copy.checks.outcome;
 const groupNames: Record<string, string> = copy.checks.groups;
 const severityWords: Record<string, string> = copy.checks.severity;
 
+const doubts: Record<string, string> = copy.checks.doubt;
+
+/** The counts the check credits (status.ts). Counts that don't add up show as not verified, never as passes. */
 function countLine(c: Check) {
   const counts = c.counts;
+  if (!counts) return h("p.counts.counts-unverified", {}, status("warn", copy.checks.countsUnverified));
   const bits: string[] = [];
   if (c.expected && counts.pass !== undefined) bits.push(copy.checks.passedOf(counts.pass, c.expected));
   else if (counts.pass) bits.push(`${counts.pass} ${copy.checks.outcome.pass}`);
@@ -303,6 +307,7 @@ function checkRow(family: string, c: Check | undefined, cur: Version, files: Fil
       h("span.row-end", {}, c ? status(kind) : status(kind, copy.checks.noResult(cur.label))),
     ),
     c ? countLine(c) : null,
+    c?.doubt ? h("p.counts.check-doubt", {}, doubts[c.doubt] ?? c.doubt) : null,
     failed && c?.producer ? h("p.counts", {}, copy.checks.producer(c.producer)) : null,
     failed && c ? findingList(c) : null,
     failed && c ? evidence(c, files) : null,
@@ -608,7 +613,7 @@ const FILE_KINDS: Record<string, string[]> = {
 const fileId = (f: FileEntry): string => `file-${f.id.replace(/[^A-Za-z0-9_-]/g, "-")}`;
 
 /** A file the record server serves: the file list gives its URL, on the page's own origin (url.ts). A file the
- * record holds no copy of, or one whose URL leaves the origin or isn't HTTP(S), gets no row and no link. */
+ * record holds no copy of, or one whose URL leaves the origin or isn't HTTP(S), gets no row and no button. */
 type Served = FileEntry & { href: string };
 function served(f: FileEntry): Served | null {
   const href = recordUrl(f.url);
@@ -692,21 +697,42 @@ function downloadAll(cur: Version, ready: Served[]) {
   );
 }
 
+/** A file that didn't open or download: its id, and what went wrong, shown in its row. */
+let fileFailure: { id: string; text: string } | null = null;
+
+/** Open or download one file from the page's own copy of it: fetched on the page's origin with no redirect followed
+ * and its bytes capped (url.ts), then handed to the browser as a local blob, so no link leaves the page. A document
+ * opens only when the server gives it its media type. A refusal shows in the file's row. */
+async function getFile(f: Served): Promise<void> {
+  const pdf = f.format === "PDF";
+  const name = f.name.split("/").at(-1) ?? f.name;
+  try {
+    const blob = await fetchFile(f.href, pdf ? "application/pdf" : null);
+    fileFailure = null;
+    if (pdf) openBlob(blob, name);
+    else save(blob, name);
+  } catch (err) {
+    const why = err instanceof RecordFetchError ? err.why : String(err);
+    fileFailure = { id: f.id, text: pdf ? copy.files.notOpened(f.name, why) : copy.files.notDownloaded(f.name, why) };
+  }
+  void drawBody(true);
+}
+
 function fileRow(f: Served) {
   const pdf = f.format === "PDF";
   const label = pdf ? copy.files.open(f.name) : copy.files.download(f.name, bytes(f.size));
   const end = h(
-    "a.btn.btn-icon",
+    "button.btn.btn-icon",
     {
-      href: f.href,
-      download: pdf ? null : f.name.split("/").at(-1),
-      target: pdf ? "_blank" : null,
-      rel: pdf ? "noopener noreferrer" : null,
+      type: "button",
+      "data-key": `file:${f.id}`,
       "aria-label": label,
       title: label,
+      onClick: () => void getFile(f),
     },
     icon(pdf ? "file-text" : "download"),
   );
+  const failed = fileFailure?.id === f.id ? fileFailure.text : null;
   const textual = f.kind === "drawing" || f.kind === "report" || f.kind === "guide";
   return h(
     "li.row.file",
@@ -719,6 +745,7 @@ function fileRow(f: Served) {
       f.part && !f.name.includes(f.part) ? h("span.muted", {}, f.part) : null,
       h("span.row-end", {}, h("span.muted", {}, `${f.format} · ${bytes(f.size)}`), end),
     ),
+    failed ? h("p.file-status", { role: "alert" }, status("fail", failed)) : null,
   );
 }
 
@@ -752,7 +779,10 @@ async function drawBody(force = false): Promise<void> {
     markSelected();
     return;
   }
-  if (key !== drawn) packing = null;
+  if (key !== drawn) {
+    packing = null;
+    fileFailure = null;
+  }
   drawn = key;
   const el = body();
   el.setAttribute("aria-busy", "true");

@@ -4,8 +4,9 @@
 
 // The one rule for a URL the record supplies (a file, a concept image, a model, a record body): HTTP or HTTPS on the
 // page's own origin, where the record server serves it. Every sink that takes such a URL goes through `recordUrl`, and
-// every fetch of one through `fetchRecord`, which also refuses redirects and caps the bytes it reads. The page's CSP
-// (index.html) holds the same line for anything a sink misses.
+// every fetch of one through `fetchRecord` or `fetchFile`, which also refuse redirects and cap the bytes they read. A
+// file the owner opens or downloads is fetched that way too and handed over as a local blob, never as a link the
+// browser follows itself. The page's CSP (index.html) holds the same line for anything a sink misses.
 
 /** The URL, resolved against the page, when it is HTTP(S) on the page's own origin; otherwise null. */
 export function recordUrl(raw: unknown): string | null {
@@ -26,9 +27,12 @@ export const isLocalUrl = (raw: string): boolean => raw.startsWith("blob:") || r
 /** A record fetch the policy refused, or one that answered with an error or too many bytes. `url` names it. */
 export class RecordFetchError extends Error {
   readonly url: string;
+  /** What went wrong, in words the page can show. */
+  readonly why: string;
   constructor(url: string, why: string) {
     super(`${url}: ${why}`);
     this.url = url;
+    this.why = why;
   }
 }
 
@@ -62,13 +66,36 @@ async function readCapped(res: Response, url: string, max: number): Promise<Uint
 /** The byte limits of a record fetch: a JSON body, and a file or a model. */
 export const LIMITS = { json: 16 * 1024 * 1024, file: 512 * 1024 * 1024 } as const;
 
+/** GET a record URL: same origin only, no redirect followed. Resolves with the response, once it answered 2xx. */
+async function getRecord(raw: string): Promise<Response> {
+  const url = recordUrl(raw);
+  if (!url) throw new RecordFetchError(raw, "it is not on the record server's origin");
+  const res = await fetch(url, { redirect: "error", credentials: "same-origin" }).catch(() => null);
+  if (!res) throw new RecordFetchError(raw, "the record server didn't answer, or sent it elsewhere");
+  if (!res.ok) throw new RecordFetchError(raw, `the record server returned ${res.status}`);
+  return res;
+}
+
 /** GET a record URL: same origin only, no redirect followed, at most `max` bytes. Resolves with the body's bytes,
  * in a buffer of exactly their length. */
 export async function fetchRecord(raw: string, max: number): Promise<Uint8Array<ArrayBuffer>> {
-  const url = recordUrl(raw);
-  if (!url) throw new RecordFetchError(raw, "not on the record server's origin");
-  const res = await fetch(url, { redirect: "error", credentials: "same-origin" }).catch(() => null);
-  if (!res) throw new RecordFetchError(raw, "no answer, or a redirect");
-  if (!res.ok) throw new RecordFetchError(raw, `returned ${res.status}`);
-  return readCapped(res, raw, max);
+  return readCapped(await getRecord(raw), raw, max);
+}
+
+/** The media type of a response, without its parameters, in lower case. */
+const mediaType = (res: Response): string =>
+  (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+
+/** GET a file the owner opens or downloads, as `fetchRecord` does, and resolve with a local Blob of it. With `accept`,
+ * the server must give exactly that media type and the Blob carries it; without, the Blob is plain bytes
+ * (`application/octet-stream`), which a browser only saves. */
+export async function fetchFile(raw: string, accept: string | null): Promise<Blob> {
+  const res = await getRecord(raw);
+  const type = mediaType(res);
+  if (accept && type !== accept) {
+    await res.body?.cancel();
+    throw new RecordFetchError(raw, `the record server gave it as ${type || "no media type"}, not ${accept}`);
+  }
+  const bytes = await readCapped(res, raw, LIMITS.file);
+  return new Blob([bytes], { type: accept ?? "application/octet-stream" });
 }

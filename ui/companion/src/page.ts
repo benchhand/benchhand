@@ -8,7 +8,7 @@
 // the band; Back or Escape returns to it, and the browser's Back does the same.
 
 import { getConcepts, getDecisions, getRequirements } from "./adapter/api";
-import type { Decision, ScoreRow } from "./adapter/types";
+import type { Decision, ScoreRow, Version } from "./adapter/types";
 import { copy } from "./copy";
 import { byId, type Child, errorState, fill, fmt, h, icon, skeleton, status } from "./dom";
 import { type LightboxItem, lightboxImage } from "./lightbox";
@@ -370,14 +370,16 @@ function scoreBlock(s: Candidate, rows: ScoreRow[], total: ScoreRow, i: string) 
   );
 }
 
-/** Each built version as one row, newest first: its label, and its check outcomes summed over its checks. A row opens
- * that version in the workbench, as the timeline does. The API serves no per-version change summary, so none shows. */
+/** Each built version as one row, newest first: its label, and its check outcomes summed over the checks whose
+ * counts add up (status.ts). A check whose counts don't is summed into no column, and the row says how many such
+ * checks it has. A row opens that version in the workbench, as the timeline does. The API serves no per-version
+ * change summary, so none shows. */
 function developPage(): Child[] {
   const c = copy.develop;
-  const sums = (v: { checks: { counts: Partial<Record<string, number>> }[] }) => {
+  const sums = (v: Version) => {
     const t: Record<string, number> = {};
     for (const ch of v.checks) {
-      for (const [k, n] of Object.entries(ch.counts)) t[k] = (t[k] ?? 0) + (n ?? 0);
+      for (const [k, n] of Object.entries(ch.counts ?? {})) t[k] = (t[k] ?? 0) + (n ?? 0);
     }
     return t;
   };
@@ -413,6 +415,7 @@ function developPage(): Child[] {
           rows.map((v) => {
             const t = sums(v);
             const none = !v.checks.length;
+            const unverified = v.checks.filter((ch) => !ch.counts).length;
             return h(
               `tr.iteration${v.label === state.version ? ".is-shown" : ""}`,
               {
@@ -436,6 +439,7 @@ function developPage(): Child[] {
                   h("span", {}, v.label),
                   icon("arrow-up-right"),
                 ),
+                unverified ? h("span.muted.iteration-unverified", {}, ` · ${c.unverified(unverified)}`) : null,
               ),
               none
                 ? h("td.muted", { colspan: "4" }, c.noChecks)

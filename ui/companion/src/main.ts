@@ -17,7 +17,8 @@ import { initPanel } from "./panel";
 import { byLabel, loadRecord, previousModel, type RecordModel, versionOf, withModel } from "./record";
 import { readCompare, set, state, subscribe } from "./state";
 import { initTimeline, show } from "./timeline";
-import { drawViewer, initViewer } from "./viewer";
+import { recordUrl } from "./url";
+import { drawViewer, initViewer, onModelShown } from "./viewer";
 
 let held: Version[] = [];
 const DEBUG = new URLSearchParams(location.search).has("debug");
@@ -26,17 +27,27 @@ interface DebugWindow {
   __bhEvents?: unknown[][];
 }
 
+/** The released version whose model the page will announce once it shows (viewer.ts `onModelShown`). */
+let announceWhenShown: string | null = null;
+
+/** A release adds the version the replay held back. It is ready, offered or followed, only when it has a model the
+ * page may load (url.ts); the page says the model shows it only once that model has loaded. */
 function release(rec: RecordModel, label: string): void {
   const v = held.find((x) => x.label === label);
   if (v) {
     rec.versions.push(v);
     held = held.filter((x) => x !== v);
+    rec.latest = label;
   }
-  rec.latest = label;
   set({ pending: null, versions: true });
+  if (!v) return;
+  if (!recordUrl(v.glb)) {
+    announce(copy.live.releasedNoModel(label));
+    return;
+  }
   if (state.follow) {
+    announceWhenShown = label;
     show(label);
-    announce(copy.live.announceRelease(label));
   } else set({ ready: label });
 }
 
@@ -104,6 +115,10 @@ async function boot(): Promise<void> {
   initPage(rec);
   initLayout();
   await drawViewer(true);
+  onModelShown((label) => {
+    if (label === announceWhenShown) announce(copy.live.announceRelease(label));
+    announceWhenShown = null;
+  });
   onEvent((e) => onLive(rec, e));
   subscribe((_s, patch) => {
     if (patch.follow && state.ready) {

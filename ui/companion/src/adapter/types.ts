@@ -9,12 +9,13 @@
 // replace them, and the page reads the generated types from @benchhand/shared instead. Until then each type lists
 // only the fields the page uses, so a field the page starts to read shows up here first.
 
-import type { CheckStatus } from "../status";
+import type { CheckStatus, Counts, Doubt, Outcome } from "../status";
+
+export type { Outcome };
 
 /** A record value the page prints as it is: a number, a word or nothing. */
 export type Value = string | number | boolean | null;
 
-export type Outcome = "pass" | "fail" | "unknown" | "not_applicable";
 export type Severity = "critical" | "major" | "minor";
 
 export interface Finding {
@@ -29,16 +30,17 @@ export interface Finding {
   remedy?: string;
 }
 
-/** One check on a version, as the page shows it. The body's `result`, `complete`, `outcomes`, `expected` and
- * `outcome_counts` become `status` (status.ts); `expected` and `counts` keep only well-formed numbers, for the
- * count line. */
+/** One check on a version, as the page shows it: one per family (parse.ts combines a family the record holds twice).
+ * The body's `result`, `complete`, `outcomes`, `expected`, `outcome_counts` and findings become `status`, `doubt`
+ * and `counts` (status.ts): `counts` is null unless the totals add up, and `expected` is a safe count or null. */
 export interface Check {
   family: string;
   status: CheckStatus;
+  doubt: Doubt | null;
   producer?: string;
   findings: Finding[];
   expected: number | null;
-  counts: Partial<Record<Outcome, number>>;
+  counts: Counts | null;
 }
 
 export interface GateEvent {

@@ -525,6 +525,7 @@ p.row-head > * + * { margin-left: var(--space-2); }
 .pack-note { font-size: var(--text-sm); }
 .pack-status { flex-basis: 100%; font-size: var(--text-sm); }
 .pack-status:empty { display: none; }
+.file-status { margin-top: var(--space-1); font-size: var(--text-sm); }
 .part-detail { margin-top: var(--space-2); padding-left: var(--space-1); }
 .boot-error { padding: var(--space-6); }
 

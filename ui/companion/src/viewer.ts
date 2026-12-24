@@ -48,6 +48,14 @@ const model = (): RecordModel => {
 };
 const host = () => byId("viewer");
 
+const shownListeners = new Set<(label: string) => void>();
+/** Call `fn` with a version's label each time its model has loaded and shows. A load that fails, or that a newer draw
+ * supersedes, calls nothing. */
+export function onModelShown(fn: (label: string) => void): () => boolean {
+  shownListeners.add(fn);
+  return () => shownListeners.delete(fn);
+}
+
 const cssVar = (name: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const paintColours = () => ({
   changed: cssVar("--color-changed"),
@@ -434,7 +442,9 @@ export async function drawViewer(force = false): Promise<void> {
   const usable = withModel && cur.glb ? withModel : null;
   try {
     await loadViews(gen, cur, cur.glb, mode === "side" ? usable : null, mode === "overlay" ? usable : null);
-    if (gen === drawn) document.getElementById("views")?.removeAttribute("aria-busy");
+    if (gen !== drawn) return;
+    document.getElementById("views")?.removeAttribute("aria-busy");
+    for (const fn of shownListeners) fn(cur.label);
   } catch (err) {
     if (gen !== drawn) return;
     fill(

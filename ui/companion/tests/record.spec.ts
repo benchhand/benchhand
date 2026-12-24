@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// How the record column and the timeline read the record: a check earns pass credit only with an explicit, complete
-// pass (src/status.ts), on both surfaces alike, and the Changes tab shows a record-only diff.
+// How the record column, the timeline and Develop read the record: a check earns pass credit only with an explicit,
+// complete pass and no failed finding (src/status.ts), its counts count only when they add up, a family the record
+// holds twice reads as one check, on every surface alike, and the Changes tab shows a record-only diff.
 
 import { expect, type Page, test } from "@playwright/test";
 import { fixture, type Site, startSite } from "./site";
@@ -21,12 +22,26 @@ interface Versions {
   versions: { label: string; checks: Record<string, unknown>[] }[];
 }
 
-/** Serve versions.json with v2's one CAD check replaced by `cad`. */
-async function withV2Cad(page: Page, cad: Record<string, unknown>): Promise<void> {
+/** Serve versions.json with v2's checks replaced by `checks`. */
+async function withV2Checks(page: Page, checks: Record<string, unknown>[]): Promise<void> {
   const body = (await fixture("versions")) as Versions;
-  const versions = body.versions.map((v) => (v.label === "v2" ? { ...v, checks: [{ family: "cad", ...cad }] } : v));
+  const versions = body.versions.map((v) => (v.label === "v2" ? { ...v, checks } : v));
   await page.route(`${site.url}api/versions.json`, (r) => r.fulfill({ json: { ...body, versions } }));
 }
+
+/** Serve versions.json with v2's one CAD check replaced by `cad`. */
+const withV2Cad = (page: Page, cad: Record<string, unknown>) => withV2Checks(page, [{ family: "cad", ...cad }]);
+
+/** The evidence of v2's own complete CAD pass, which earns a pass as it is. */
+const FULL_PASS = { result: "pass", complete: true, outcomes: 12, expected: 12, outcome_counts: { pass: 12 } };
+const FAILED_FINDING = {
+  id: "open-solid",
+  code: "cad.solid_open",
+  severity: "major",
+  outcome: "fail",
+  subject: { part: "DLT-0001" },
+  message: "the base plate's solid is open",
+};
 
 /** Open v2's Checks and return its CAD row and its timeline step. */
 async function openV2Checks(page: Page) {
@@ -67,6 +82,29 @@ for (const [name, cad] of [
     { result: "pass", complete: true, outcomes: 12, expected: 12, outcome_counts: { pass: 10 } },
   ],
   ["a pass with a bool for its outcomes", { result: "pass", complete: true, outcomes: true, expected: 12 }],
+  [
+    "a pass with no expected total of its own",
+    { result: "pass", complete: true, outcomes: 12, outcome_counts: { pass: 12 } },
+  ],
+  ["a pass with no outcome counts", { result: "pass", complete: true, outcomes: 12, expected: 12 }],
+  [
+    "a pass with an empty count map",
+    { result: "pass", complete: true, outcomes: 12, expected: 12, outcome_counts: {} },
+  ],
+  [
+    "a pass whose totals are past the safe whole numbers",
+    {
+      result: "pass",
+      complete: true,
+      outcomes: 2 ** 53,
+      expected: 2 ** 53,
+      outcome_counts: { pass: 2 ** 53 },
+    },
+  ],
+  [
+    "a pass with a finding that isn't verified",
+    { ...FULL_PASS, findings: [{ ...FAILED_FINDING, outcome: "unknown" }] },
+  ],
 ] as const) {
   test(`a check with ${name} earns no pass in Checks or on the timeline`, async ({ page }) => {
     await withV2Cad(page, cad);
@@ -79,11 +117,63 @@ for (const [name, cad] of [
   });
 }
 
+test("a nominal pass with a failed finding reads Failed in Checks and on the timeline", async ({ page }) => {
+  await withV2Cad(page, { ...FULL_PASS, findings: [FAILED_FINDING] });
+  const { row, step } = await openV2Checks(page);
+
+  await expect(row.locator(".row-end .status")).toHaveText("Failed");
+  await expect(row).toHaveClass(/\bcheck-fail\b/);
+  await expect(row.locator(".check-doubt")).toContainText("A finding failed");
+  await expect(row.locator(".finding")).toContainText("cad.solid_open");
+  await expect(step).toHaveClass(/\bresult-fail\b/);
+  await expect(step).toHaveAttribute("aria-label", /Failed/);
+});
+
+test("a check family the record holds twice, pass then fail, reads as one failed check on both surfaces", async ({
+  page,
+}) => {
+  await withV2Checks(page, [
+    { family: "cad", ...FULL_PASS },
+    { family: "cad", ...FULL_PASS, result: "fail", outcome_counts: { pass: 11, fail: 1 } },
+  ]);
+  const { row, step } = await openV2Checks(page);
+
+  await expect(page.locator("#panel-body li.check")).toHaveCount(3); // CAD once, then the absent fea and sweep
+  await expect(row.locator(".row-end .status")).toHaveText("Failed");
+  await expect(row).not.toHaveClass(/\bcheck-pass\b/);
+  await expect(row.locator(".check-doubt")).toContainText("more than once");
+  await expect(row.locator(".counts-unverified")).toBeVisible();
+  await expect(step).toHaveClass(/\bresult-fail\b/);
+  await expect(step).not.toHaveAttribute("aria-label", /Passed/);
+});
+
+test("counts that contradict the check's totals are credited nowhere: neither Checks nor Develop counts 12 passes", async ({
+  page,
+}) => {
+  await withV2Cad(page, { result: "pass", outcomes: 8, expected: 12, outcome_counts: { pass: 12 } });
+  const { row, step } = await openV2Checks(page);
+
+  await expect(row.locator(".row-end .status")).toHaveText("Incomplete");
+  await expect(row.locator(".counts-unverified")).toBeVisible();
+  await expect(row).not.toContainText("12 of 12 passed");
+  await expect(row).not.toContainText("12 passed");
+  await expect(step).not.toHaveClass(/\bresult-pass\b/);
+
+  await page.locator('[data-key="phase:develop"]').click();
+  const v2 = page.locator('tr.iteration[data-version="v2"]');
+  await expect(v2.locator("td")).toHaveText(["0", "0", "0", "0"]);
+  await expect(v2.locator("th")).toContainText("1 check's counts not verified");
+});
+
 test("the fixture's complete pass still reads Passed on both surfaces", async ({ page }) => {
   const { row, step } = await openV2Checks(page);
 
   await expect(row.locator(".row-end .status")).toHaveText("Passed");
+  await expect(row.locator(".counts")).toHaveText("12 of 12 passed");
   await expect(step).toHaveClass(/\bresult-pass\b/);
+
+  await page.locator('[data-key="phase:develop"]').click();
+  await expect(page.locator('tr.iteration[data-version="v2"] td')).toHaveText(["12", "0", "0", "0"]);
 });
 
 test("a diff that changes only a record field shows the field in Changes", async ({ page }) => {

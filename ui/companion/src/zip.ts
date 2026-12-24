@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Download all: every file of the shown version that the record serves, fetched and packed client-side into one
-// zip with fflate (MIT). Progress counts the files fetched; a failed fetch names the file and stops, so the owner
+// zip with fflate (MIT). `save` and `openBlob` hand the browser a blob the page fetched itself, for Download all and
+// for one file's Open or Download alike. Progress counts the files fetched; a failed fetch names the file and stops, so the owner
 // never gets a zip with a file silently missing.
 
 import { type AsyncZippable, zip } from "fflate";
@@ -54,4 +55,22 @@ export function save(blob: Blob, name: string): void {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** How long an opened document's blob URL lives: long enough for its tab to read it. */
+const OPEN_URL_MS = 60_000;
+
+/** Open a Blob the page holds (a PDF it fetched itself) in a new tab. The tab loads the page's own copy, so nothing it
+ * opens reaches the network; it gets no handle back on the page. A browser that blocks the tab gets the file as a
+ * download named `name` instead. */
+export function openBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const tab = window.open(url, "_blank");
+  if (!tab) {
+    URL.revokeObjectURL(url);
+    save(blob, name);
+    return;
+  }
+  tab.opener = null;
+  setTimeout(() => URL.revokeObjectURL(url), OPEN_URL_MS);
 }

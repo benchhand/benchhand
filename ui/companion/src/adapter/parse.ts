@@ -11,7 +11,7 @@
 // TODO(M6.1a0): replace these parsers with the generated validators of contracts/serve (#1230) once it lands on main,
 // keeping the mapping to the view types here.
 
-import { checkStatus } from "../status";
+import { count, judge, worstStatus } from "../status";
 import type {
   Assembly,
   Check,
@@ -45,7 +45,7 @@ const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "obj
 
 const str: Parser<string> = (x, at) => (typeof x === "string" ? x : fail(at, "a string"));
 const num: Parser<number> = (x, at) => (typeof x === "number" && Number.isFinite(x) ? x : fail(at, "a number"));
-const int: Parser<number> = (x, at) => (Number.isInteger(x) ? (x as number) : fail(at, "a whole number"));
+const int: Parser<number> = (x, at) => (Number.isSafeInteger(x) ? (x as number) : fail(at, "a whole number"));
 const bool: Parser<boolean> = (x, at) => (typeof x === "boolean" ? x : fail(at, "true or false"));
 /** Anything: the status mapping judges it (status.ts). */
 const raw: Parser<unknown> = (x) => x;
@@ -89,8 +89,7 @@ const shape =
     return out as Out<S>;
   };
 
-const OUTCOMES = ["pass", "fail", "unknown", "not_applicable"] as const;
-const outcome = oneOf(...OUTCOMES);
+const outcome = oneOf("pass", "fail", "unknown", "not_applicable");
 
 const finding: Parser<Finding> = shape({
   id: str,
@@ -104,7 +103,8 @@ const finding: Parser<Finding> = shape({
   remedy: opt(str),
 });
 
-/** A check as the record holds it, mapped to the page's view: its status from the whole evidence (status.ts). */
+/** A check as the record holds it, mapped to the page's view: its status, the reason it reads short of its result,
+ * and the counts it credits, from the whole evidence and its findings (status.ts). */
 const check: Parser<Check> = (x, at) => {
   const c = shape({
     family: str,
@@ -116,33 +116,47 @@ const check: Parser<Check> = (x, at) => {
     expected: raw,
     outcome_counts: raw,
   })(x, at);
-  const expected = Number.isInteger(c.expected) && (c.expected as number) > 0 ? (c.expected as number) : null;
-  // The counts the page prints: only well-formed ones. Malformed counts already cost the check its pass.
-  const shown: Check["counts"] = {};
-  const given = isObject(c.outcome_counts) ? c.outcome_counts : {};
-  for (const k of OUTCOMES) {
-    const n = given[k];
-    if (typeof n === "number" && Number.isInteger(n) && n >= 0) shown[k] = n;
-  }
-  return {
-    family: c.family,
-    status: checkStatus(c),
-    producer: c.producer,
-    findings: c.findings ?? [],
-    expected,
-    counts: shown,
-  };
+  const findings = c.findings ?? [];
+  const { status, doubt, counts } = judge({ ...c, findings });
+  const expected = count(c.expected);
+  return { family: c.family, status, doubt, producer: c.producer, findings, expected: expected || null, counts };
 };
 
-const version: Parser<Version> = shape({
-  label: str,
-  number: int,
-  parts: list(str),
-  glb: nullable(str),
-  gate_events: list(shape({ decision: str, gate: str, state: str, version: str })),
-  sealed: bool,
-  checks: list(check),
-});
+/** One check per family. A family the record holds more than once reads as its worst record, never better than
+ * not verified, with no counts credited: the Checks row, the timeline and the blockers then read the same check. */
+function onePerFamily(checks: Check[]): Check[] {
+  const byFamily = new Map<string, Check[]>();
+  for (const c of checks) byFamily.set(c.family, [...(byFamily.get(c.family) ?? []), c]);
+  return [...byFamily.values()].flatMap(([first, ...rest]): Check[] => {
+    if (!first) return [];
+    if (!rest.length) return [first];
+    const same = [first, ...rest];
+    return [
+      {
+        family: first.family,
+        status: worstStatus([...same.map((c) => c.status), "unknown"]),
+        doubt: "duplicate",
+        producer: first.producer,
+        findings: same.flatMap((c) => c.findings),
+        expected: null,
+        counts: null,
+      },
+    ];
+  });
+}
+
+const version: Parser<Version> = (x, at) => {
+  const v = shape({
+    label: str,
+    number: int,
+    parts: list(str),
+    glb: nullable(str),
+    gate_events: list(shape({ decision: str, gate: str, state: str, version: str })),
+    sealed: bool,
+    checks: list(check),
+  })(x, at);
+  return { ...v, checks: onePerFamily(v.checks) };
+};
 
 export const versionsBody: Parser<VersionsBody> = shape({ latest: str, versions: list(version) });
 
