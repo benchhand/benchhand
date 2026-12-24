@@ -52,6 +52,8 @@ SEARCH = [str(TESTS), str(TESTS.parents[2] / "tools" / "pytest_env")]
 """Where a child interpreter finds this module and the test helpers it imports, as pytest's ``pythonpath`` does."""
 PROVIDER = "kernel-cadquery"
 MADE = ("LMP-0001", "LMP-0004")
+SCENE = ("LMP-0003", "LMP-0008", "LMP-0009", "LMP-0010")
+"""The lamp's parts with a model that aren't made: each one's STEP stays in its kernel's folder."""
 WAIT_SECONDS = 60.0
 KNUCKLE = "parts/LMP-0004/part.toml"
 
@@ -238,7 +240,8 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     assert violations("https://benchhand.dev/contracts/store/receipt.schema.json", receipt) == []
     assert (receipt["job_id"], receipt["recipe"]["version_commit"]) == (job_id, payload["version_commit"])
     assert [(row["role"], row["producer"]) for row in receipt["outputs"]] == [
-        (f"step/{pn}.step", PROVIDER) for pn in MADE
+        *((f"step/{pn}.step", PROVIDER) for pn in MADE),
+        *((f"kernel/cadquery/parts/{pn}/part.step", PROVIDER) for pn in SCENE),
     ]
     for pn in MADE:
         assert (
@@ -383,6 +386,58 @@ def test_a_build_is_credited_only_from_its_own_receipt_checks_and_outputs(built:
         assert [_credited(built.server, each) for each in damaged] == [False] * len(damaged)
         assert [_credited(built.server, each) for each in whole] == [True] * len(whole)
         built.server.restart()
+
+
+# ---- every built part's STEP and a keyed replay (PR #1158 review r3, P0) ----------------------------------------
+
+
+def test_a_part_that_isn_t_made_is_credited_only_while_its_step_in_the_kernel_s_folder_holds(
+    server: Server,
+) -> None:
+    """LMP-0003 has a model but isn't made, so its STEP stays in its kernel's folder, no release output. A build of
+    just that part lists that STEP in its receipt; once it is removed, neither jobs.status nor jobs.result credits
+    the build, before and after a restart. Over 1 s: a provider process."""
+    job_id = server.build({"version": server.version, "parts": ["LMP-0003"]})
+    assert server.finished(job_id)["payload"]["status"] == "succeeded"
+    step = server.job_dir(job_id) / "kernel" / "cadquery" / "parts" / "LMP-0003" / "part.step"
+    receipt = json.loads((server.job_dir(job_id) / "receipt.json").read_bytes())
+    assert [(row["role"], row["subject"]) for row in receipt["outputs"]] == [
+        ("kernel/cadquery/parts/LMP-0003/part.step", "LMP-0003")
+    ]
+    assert _credited(server, job_id)
+
+    step.unlink()
+
+    for _ in ("before the restart", "after it"):
+        assert not _credited(server, job_id)
+        server.restart()
+
+
+def test_a_same_key_build_replays_a_succeeded_build_only_while_its_evidence_holds(server: Server) -> None:
+    """The same model.build call under the same key replays the succeeded build's handle while its job directory
+    holds its evidence. Once its receipt is removed, the replay is ``build.evidence_missing``, as jobs.status is,
+    before and after a restart, never a succeeded handle. Over 1 s: a provider process."""
+    arguments = {"version": server.version, "idempotency_key": "build:replay:01"}
+    job_id = server.build(arguments)
+    assert server.finished(job_id)["payload"]["status"] == "succeeded"
+    replayed = server.call("model.build", arguments)
+    assert (replayed["status"], replayed["job"]["job_id"], replayed["job"]["status"]) == (
+        "pending",
+        job_id,
+        "succeeded",
+    ), replayed
+
+    (server.job_dir(job_id) / "receipt.json").unlink()
+
+    for _ in ("before the restart", "after it"):
+        again = server.call("model.build", arguments)
+        assert (again["status"], _codes(again), again.get("job")) == (
+            "error",
+            ["build.evidence_missing"],
+            None,
+        )
+        assert not _credited(server, job_id)
+        server.restart()
 
 
 # ---- a cancel accepted before the receipt, and a kill after it (PR #1151 review r1, P1) -------------------------

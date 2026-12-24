@@ -25,7 +25,7 @@ export interface BuildReceipt {
    */
   expected: ReceiptExpected[];
   /**
-   * Each planned output that holds bytes, in the plan's order, at most 100,000
+   * Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, at most 100,000
    *
    * @maxItems 100000
    */

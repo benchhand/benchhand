@@ -41,7 +41,7 @@
       }
     },
     "outputs": {
-      "description": "Each planned output that holds bytes, in the plan's order, at most 100,000",
+      "description": "Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, at most 100,000",
       "type": "array",
       "maxItems": 100000,
       "items": {

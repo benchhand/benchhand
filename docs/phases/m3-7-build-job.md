@@ -43,6 +43,15 @@ Bead bhn-ni4ib.8. Design-v8.7 §5 (Open step 5, Build), §3 (Build tree), §13 (
 
 `store/receipt` 0.2.0, new in this PR, gains the required `job_id`, `project_id` and `checks_sha256`. Four codes are new: `build.part_unknown`, `build.output_changed`, `build.cancelled` and `build.evidence_missing`.
 
+## Fix round 2 (PR #1158 delta review)
+
+| Finding | Fix | Regression | On 99520f93 |
+|---|---|---|---|
+| P0: a non-made part's STEP isn't in the receipt | The STEP of each built part that isn't made, such as LMP-0003's `kernel/cadquery/parts/LMP-0003/part.step`, is measured in the one scan with the plan and listed in the receipt after the planned outputs. `outputs_present` still counts only the plan. That STEP must still be its verified bytes, else `build.output_changed` | `test_build_tools.py::test_a_part_that_isn_t_made_is_credited_only_while_its_step_in_the_kernel_s_folder_holds`, before and after a restart; `test_build_job.py::test_a_step_removed_after_the_checks_and_before_the_receipt_leaves_no_receipt[kernel/cadquery/parts/LMP-0003/part.step]` | fail (the receipt lists no STEP, and the build is credited with it removed; a receipt) |
+| P0: a same-key `model.build` replay | `model.build` checks a replayed succeeded build with the same evidence check as `jobs.status` and `jobs.result` (`jobs_tools.uncredited_build`), and answers `build.evidence_missing` when it fails. Generic job replay is unchanged | `test_build_tools.py::test_a_same_key_build_replays_a_succeeded_build_only_while_its_evidence_holds`, before and after a restart | fail (a succeeded handle) |
+
+`store/receipt` 0.2.0's `outputs` description now names the STEP of each built part that isn't made.
+
 ## Known gaps
 
 - **The build stops after the parts.** No product or scene trees (`assembly` is `not_run`), no interference or joint sweeps, no part sheets, no report or viewer. Those roles are `output.missing`, so no build reads `outputs_present: pass`.
@@ -52,5 +61,8 @@ Bead bhn-ni4ib.8. Design-v8.7 §5 (Open step 5, Build), §3 (Build tree), §13 (
 - **Every version stays queued until attach.** The server starts a build of each queued version on open, under the key `open-build:<version>`, so an open replays a build that is queued, running or succeeded. A failed build is built again at the next open until M4.3 writes `build-failed/<oid>/`. `model.build` stays behind `kernel-tools`, and with it off an open dispatches nothing.
 - **A built job directory is kept until attach.** The stale sweep keeps a job directory that holds `receipt.json` once its owner is gone, so a status or result read after a restart can credit the build. Design-v8.7 §9 lets the sweep remove a finished job's folder; M4.3's attach takes these folders into build trees, and until then nothing removes them.
 - **A server whose project `init` writes `benchhand.toml` after start.** The provider host of a server started in the project reads the settings at start, so a call after `init` changes them is refused with `infra.provider.manifest_changed`. That is the binding snapshot, `STUB(bhn-8c6eo)`; the stdio tests open the project with `init` in a server of its own first.
+- **A keyed open retry below capacity.** An ended job that no one polled isn't reaped by a keyed start below capacity, so another open can replay its row while it still reads `running` (PR #1158 delta review, P2). It gives no credit: a succeeded replay is checked for its evidence.
+- **The first automatic build after a late binding.** `ChainBuilds` gives a queued build the provider roots of the unbound `project.open` call, not those of the newly bound project's host, so a provider installed outside the user-config and package roots isn't found by that first build (PR #1158 delta review, P2). An explicit `model.build` afterwards has them. The fix needs a stdio test with such a provider, so it is left to a later bead.
+- **A blank line at the end of each generated `*.validate.js`.** The TypeScript generator writes one, so `git diff --check` flags `ui/shared/contracts/store/checks.validate.js`; editing the generated file would fail the drift check.
 - **Not run against a real kernel.** The end-to-end test uses the fake kernel provider; the lamp's real CadQuery build through a job is not run here.
 - **Spec 004 changed.** Its descriptor table has the `v8_layout` row. This main has no `task eval-inventory` and no `tools/eval/inventory/sources.json`, so no inventory is regenerated.

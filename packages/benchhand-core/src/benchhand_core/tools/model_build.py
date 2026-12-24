@@ -7,7 +7,9 @@ M3.7, bead bhn-ni4ib.8).
 
 The body checks that the call names an open v8 project (``project.inspect_project``, which writes nothing), then
 starts the parent build job through :func:`~benchhand_core.kernel.jobs.parent_start`, never through ``jobs.start``,
-and answers ``pending`` with its handle: ``jobs.status`` follows it and ``jobs.result`` gives its kept result. The
+and answers ``pending`` with its handle: ``jobs.status`` follows it and ``jobs.result`` gives its kept result. A
+call whose idempotency key replays a succeeded build answers its handle only while the build's job directory holds
+its evidence, as ``jobs.status`` checks it, else ``error`` with ``build.evidence_missing``. The
 job runs :func:`~benchhand_core.kernel.build_job.build_version` on a thread of this process, with the kernel
 providers of the run's provider host, and reports the files it opens to its own ``ToolReport``, which it freezes as
 it ends, so the chain's finaliser stamps the job's result from it once (spec 011, FR-062).
@@ -35,7 +37,7 @@ from benchhand_contracts.models.model.build_schema import BuildInput
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
-from benchhand_core.jobs import Refused, WorkLaunch, start_job
+from benchhand_core.jobs import Refused, Replayed, WorkLaunch, start_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, HostPartsKernel, build_version
 from benchhand_core.kernel.jobs import parent_start
 from benchhand_core.middleware import (
@@ -49,7 +51,7 @@ from benchhand_core.middleware import (
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.providers import ProviderHost
 from benchhand_core.record.finding import error
-from benchhand_core.tools.jobs_tools import refused_envelope
+from benchhand_core.tools.jobs_tools import refused_envelope, uncredited_build
 from benchhand_core.tools.thread_work import WORK_FAILED, ThreadWork, start_thread
 
 __all__ = ["JOB_UNAVAILABLE", "model_build_body"]
@@ -147,6 +149,10 @@ def _started(
         return _job_unavailable(call.arguments)
     if isinstance(outcome, Refused):
         return refused_envelope(outcome)
+    if isinstance(outcome, Replayed):  # a succeeded build the key started is credited only from its evidence
+        uncredited = uncredited_build(call, jobs, outcome.handle, None)
+        if uncredited is not None:
+            return uncredited
     return build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle))
 
 

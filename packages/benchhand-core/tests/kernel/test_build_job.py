@@ -37,6 +37,14 @@ RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
 LAMP_PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
 MADE = ["LMP-0001", "LMP-0004"]
 """The lamp's made parts: the plan has a STEP role for each, and the scene's other parts stay in the kernel's folder."""
+SCENE_STEP = "kernel/cadquery/parts/LMP-0003/part.step"
+"""The STEP of LMP-0003, a part with a model that isn't made: it stays in its kernel's folder."""
+RECEIPT_ROLES = [
+    *(f"step/{pn}.step" for pn in MADE),
+    *(f"kernel/cadquery/parts/{pn}/part.step" for pn in LAMP_PARTS if pn not in MADE),
+]
+"""The receipt's outputs of a build of every lamp part: the made parts' STEP roles, then each other part's STEP in
+its kernel's folder, the evidence it built."""
 
 
 def step_of(pn: str) -> bytes:
@@ -48,8 +56,11 @@ ROLES = {"step": "step", "glb": "glb", "record": "part-build", "features": "feat
 
 
 def artifact(out_dir: Path, path: str, role: str, data: bytes) -> VerifiedArtifact:
-    """The verified copy the host gives of a file the provider wrote at ``path``, below ``out_dir``."""
+    """The verified copy the host gives of a file the provider wrote at ``path``, below ``out_dir``, written there
+    as the provider writes it."""
     name = Path(path).relative_to(out_dir).as_posix()
+    (out_dir / name).parent.mkdir(parents=True, exist_ok=True)
+    (out_dir / name).write_bytes(data)
     return VerifiedArtifact(
         name, "application/octet-stream", role, len(data), hashlib.sha256(data).hexdigest(), data
     )
@@ -116,10 +127,10 @@ def test_a_lamp_fdm_build_writes_its_receipt_checks_and_outputs_into_the_job_dir
     assert (violations(CHECKS, checks), violations(RECEIPT, receipt)) == ([], [])
     assert checks["version_commit"] == receipt["recipe"]["version_commit"] == str(commit)
     assert [(row["role"], row["producer"]) for row in receipt["outputs"]] == [
-        (f"step/{pn}.step", "kernel-cadquery") for pn in MADE
+        (role, "kernel-cadquery") for role in RECEIPT_ROLES
     ]
     assert [row["sha256"] for row in receipt["outputs"]] == [
-        hashlib.sha256(step_of(pn)).hexdigest() for pn in MADE
+        hashlib.sha256(step_of(row["subject"])).hexdigest() for row in receipt["outputs"]
     ]
     assert [(each["check"], each["subject"]) for each in checks["checks"]] == [
         (pair["check"], pair["subject"]) for pair in receipt["expected"]
@@ -230,18 +241,20 @@ def _after_open_job(monkeypatch: pytest.MonkeyPatch, then: Callable[[Path], None
     monkeypatch.setattr(build_job, "open_job", opened)
 
 
+@pytest.mark.parametrize("step", ["step/LMP-0001.step", SCENE_STEP])
 def test_a_step_removed_after_the_checks_and_before_the_receipt_leaves_no_receipt(
-    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
-    """The build measured its outputs and published ``checks.json``; a STEP it measured is removed then. The build
-    finds the role isn't the file it measured and publishes no receipt."""
+    """The build measured its outputs and published ``checks.json``; a STEP it measured is removed then, a made
+    part's or, PR #1158 review r3 (P0), the STEP of a part that isn't made, in its kernel's folder. The build finds
+    the role isn't the file it measured and publishes no receipt."""
     project, version, _ = lamp
     publish = build_job.publish_in_job
 
     def then_remove(job: Any, relative: str, data: bytes) -> Any:
         published = publish(job, relative, data)
         if relative == build_job.CHECKS_FILE:
-            (job.folder / "step" / "LMP-0001.step").unlink()
+            (job.folder / step).unlink()
         return published
 
     monkeypatch.setattr(build_job, "publish_in_job", then_remove)
@@ -276,7 +289,7 @@ def test_a_link_at_a_planned_output_to_a_sibling_worktree_is_missing_and_never_c
     present = next(each for each in done.checks if each.check == "outputs_present")
     assert "report/report.json" in (present.report or {})["missing"]
     receipt = _json(done.job.folder / "receipt.json")
-    assert [row["role"] for row in receipt["outputs"]] == [f"step/{pn}.step" for pn in MADE]
+    assert [row["role"] for row in receipt["outputs"]] == RECEIPT_ROLES
 
 
 def test_a_kernel_folder_replaced_by_a_link_gets_no_provider_write(

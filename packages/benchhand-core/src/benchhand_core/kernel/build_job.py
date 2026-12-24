@@ -22,26 +22,30 @@ bhn-ni4ib.8).
    (:class:`~benchhand_core.kernel.build_stage.PartsKernel`), and
    :func:`~benchhand_core.kernel.build_stage.stage_outcome` accounts for every part by the reply: a part is built
    only with one passing row and a non-empty STEP that is the host's verified artifact at exactly the destination
-   this job planned. A made part's STEP is published as the build tree's role ``step/<pn>.step``. A part the
+   this job planned. A made part's STEP is published as the build tree's role ``step/<pn>.step``; any other
+   part's stays in its kernel's folder, ``kernel/<kernel>/parts/<pn>/part.step``, its evidence. A part the
    kernel failed, a part refused before dispatch and every part of a stage whose call failed is ``failed`` with
    the code and message that say why; a build cancelled between stages leaves the rest ``not_run``.
 4. The checks: the expected set of the staged record (:func:`~benchhand_core.checks.expected.expected_set`), the
    core's planned outputs (:func:`~benchhand_core.checks.outputs.core_outputs`) and ``outputs_present``, matched
    (:func:`~benchhand_core.checks.matching.match`) so each expected pair has exactly one result. The outputs are
    measured once (:func:`~benchhand_core.checks.outputs.measure`), contained, bounded and with no link followed,
-   and that one measurement makes both ``outputs_present`` and the receipt's outputs. A made part's published STEP
-   must still be its kernel's verified bytes there, else the part fails with ``build.output_changed``. A check
-   this build doesn't run yet, such as ``readback``, or a process with no plugin dispatched here, reads ``unknown``
-   with its reason, never ``pass``. The outputs no bead builds yet, the report, the viewer and the product STEP,
-   are ``output.missing``. ``checks.json`` (``store/checks``) holds the matched results.
+   and that one measurement makes both ``outputs_present`` and the receipt's outputs. The same scan measures the
+   STEP of each built part that isn't made, in its kernel's folder: no release output, so ``outputs_present``
+   doesn't count it, but the receipt lists it. Every built part's STEP must still be its kernel's verified bytes
+   there, else the part fails with ``build.output_changed``. A check this build doesn't run yet, such as
+   ``readback``, or a process with no plugin dispatched here, reads ``unknown`` with its reason, never ``pass``.
+   The outputs no bead builds yet, the report, the viewer and the product STEP, are ``output.missing``.
+   ``checks.json`` (``store/checks``) holds the matched results.
 5. ``receipt.json`` (``store/receipt``) is published last, and only when every requested part built: the job's
    and the project's ids, the sha256 of the ``checks.json`` bytes, the recipe, the expected pairs and each planned
-   output that holds bytes, with its sha256, size and producer. Just before it, the build asks the job's commit
-   gate (``ThreadWork.settle``): a cancel the job service accepted first stops the build with ``build.cancelled``,
-   and no receipt. An output that is no longer the file measured, removed or replaced since, fails the build with
-   ``build.output_changed``, and no receipt. So a job directory with a receipt has its checks and its outputs, and
-   a job that failed a part, was cancelled or was killed before it has none: a job is credited only from its own
-   receipt (ADR-0026), which :mod:`benchhand_core.kernel.build_evidence` checks again before any credit.
+   output that holds bytes, then the STEP of each built part that isn't made, each with its sha256, size and
+   producer. Just before it, the build asks the job's commit gate (``ThreadWork.settle``): a cancel the job
+   service accepted first stops the build with ``build.cancelled``, and no receipt. An output that is no longer
+   the file measured, removed or replaced since, fails the build with ``build.output_changed``, and no receipt. So
+   a job directory with a receipt has its checks and its outputs, and a job that failed a part, was cancelled or
+   was killed before it has none: a job is credited only from its own receipt (ADR-0026), which
+   :mod:`benchhand_core.kernel.build_evidence` checks again before any credit.
 
 Every file goes through :func:`~benchhand_core.project.job.publish_in_job`: create-only, whole or not at all, below
 the job directory opened again from the project folder with no link followed. Attach, the product and scene trees,
@@ -94,6 +98,7 @@ from benchhand_core.project.job import (
     write_receipt,
 )
 from benchhand_core.project.open import Opened
+from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import error, warning
 
 __all__ = [
@@ -130,8 +135,8 @@ _MESSAGE_MAX = 4000
 @dataclass
 class _Rows:
     """One build's job directory and staged inputs, each requested part's row, by part number, the producer of
-    each STEP role the build published, the verified sha256 of each published STEP, and the findings its reply
-    carries."""
+    each STEP role the build holds, each built part's STEP role, the one it published for a made part or its
+    kernel's folder's for any other, with the verified sha256 there, and the findings its reply carries."""
 
     job: Job
     inputs: Mapping[str, StagedFile]
@@ -139,7 +144,7 @@ class _Rows:
     made: frozenset[str]
     rows: dict[str, dict[str, Any]] = field(default_factory=dict)
     producers: dict[str, str] = field(default_factory=dict)
-    steps: dict[str, str] = field(default_factory=dict)
+    steps: dict[str, tuple[str, str]] = field(default_factory=dict)
     findings: list[Finding] = field(default_factory=list)
     errors: dict[str, Finding] = field(default_factory=dict)
 
@@ -321,22 +326,22 @@ def _ask_stage(
         if failure is not None:
             built.fail(pn, failure.code, failure.message)
         else:
-            _record_part(pn, outcome.steps[pn].data, reply.provider, built)
-            built.steps.setdefault(pn, outcome.steps[pn].sha256)
+            _record_part(pn, (name, outcome.steps[pn]), reply.provider, built)
 
 
-def _record_part(pn: str, data: bytes, provider: str, built: _Rows) -> None:
-    """Record ``pn`` built from its verified STEP ``data``, published as its role when it is a made part; a part
-    of the scene keeps its STEP in the kernel's folder, since the plan has a role only for a made part."""
-    if pn not in built.made:
-        built.rows[pn] = {"pn": pn, "state": "built"}
-        return
-    role = f"{STEP_ROLE}/{pn}.step"
-    published = publish_in_job(built.job, role, data)
-    if isinstance(published, Finding):
-        built.fail(pn, published.code, published.message)
-        return
+def _record_part(pn: str, step: tuple[KernelName, VerifiedArtifact], provider: str, built: _Rows) -> None:
+    """Record ``pn`` built from its verified STEP, published as its role when it is a made part; a part of the
+    scene keeps its STEP in the kernel's folder, since the plan has a role only for a made part. Either way that
+    STEP is the part's evidence: it is measured with the plan and listed in the receipt."""
+    name, artifact = step
+    role = f"{STEP_ROLE}/{pn}.step" if pn in built.made else f"{KERNEL_OUT}/{name.value}/{artifact.name}"
+    if pn in built.made:
+        published = publish_in_job(built.job, role, artifact.data)
+        if isinstance(published, Finding):
+            built.fail(pn, published.code, published.message)
+            return
     built.producers[role] = provider
+    built.steps.setdefault(pn, (role, artifact.sha256))
     built.rows[pn] = {"pn": pn, "state": "built"}
 
 
@@ -349,11 +354,12 @@ def _finish(
     record, flow = recorded
     expected = expected_set(CheckRegistry(), record, flow)
     plan = core_outputs(record.parts)
-    measured = _measured(job, plan)
+    measured = _measured(job, (*plan, *_scene_steps(built)))
     if isinstance(measured, Finding):
         return measured
     _changed_steps(measured, built)
-    matched = match(expected, [outputs_present(plan, None, measured=measured)])
+    present = outputs_present(plan, None, measured=measured[: len(plan)])
+    matched = match(expected, [present])
     checks = BuildChecks.model_validate(
         {"format": CHECKS_FORMAT, "version_commit": str(job.version_commit), "checks": list(matched.results)}
     )
@@ -395,13 +401,20 @@ def _measured(job: Job, plan: Sequence[PlannedOutput]) -> tuple[Measured, ...] |
         os.close(fd)
 
 
+def _scene_steps(built: _Rows) -> tuple[PlannedOutput, ...]:
+    """The STEP in its kernel's folder of each built part that isn't made: no release output, but the part's
+    evidence, so it is measured with the plan and its receipt lists it."""
+    return tuple(
+        PlannedOutput(role, pn) for pn, (role, _) in sorted(built.steps.items()) if pn not in built.made
+    )
+
+
 def _changed_steps(measured: Sequence[Measured], built: _Rows) -> None:
-    """Fail each built part whose published STEP the measurement found missing or other than its kernel's verified
-    bytes: a part is never built from a STEP that isn't the one its kernel gave."""
+    """Fail each built part whose STEP the measurement found missing or other than its kernel's verified bytes: a
+    part is never built from a STEP that isn't the one its kernel gave."""
     found = {each.output.role: each.found for each in measured}
-    for pn, sha256 in sorted(built.steps.items()):
-        role = f"{STEP_ROLE}/{pn}.step"
-        if pn not in built.made or built.rows.get(pn, {}).get("state") != "built":
+    for pn, (role, sha256) in sorted(built.steps.items()):
+        if built.rows.get(pn, {}).get("state") != "built":
             continue
         row = found.get(role)
         if row is None or row.get("sha256") != sha256:

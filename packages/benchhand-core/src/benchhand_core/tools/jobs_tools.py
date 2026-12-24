@@ -16,7 +16,8 @@ into the envelope:
   host registers, none in this release, so every kind is ``jobs.unknown_kind`` or, for a kind only its own tool
   starts, such as ``model/build``, ``jobs.kind_requires_own_tool``.
 
-A succeeded ``model/build`` job is credited only from its evidence: each of the three reads checks, with
+A succeeded ``model/build`` job is credited only from its evidence: each of the three reads, and ``model.build``'s
+replay of a succeeded job its key started, checks, with
 :func:`~benchhand_core.kernel.build_evidence.build_evidence`, that its job directory holds the receipt and the checks
 of that job and the outputs the receipt names, and answers ``error`` with ``build.evidence_missing`` when it
 doesn't, so a journal row alone never reads as a built version.
@@ -59,7 +60,14 @@ from benchhand_core.kernel.jobs import PARENT_KIND
 from benchhand_core.middleware import CallState, Envelope, JobServicePort, JobServiceUnavailable, ToolBody
 from benchhand_core.record.finding import error
 
-__all__ = ["jobs_cancel_body", "jobs_result_body", "jobs_start_body", "jobs_status_body", "refused_envelope"]
+__all__ = [
+    "jobs_cancel_body",
+    "jobs_result_body",
+    "jobs_start_body",
+    "jobs_status_body",
+    "refused_envelope",
+    "uncredited_build",
+]
 
 _RERUN = "the job was interrupted when its server stopped; make the call that started it again"
 _RESULT = "the job already finished; read its kept result"
@@ -92,7 +100,7 @@ def _not_answered(outcome: object) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
 
 
-def _uncredited(
+def uncredited_build(
     call: CallState, jobs: JobServicePort, handle: JobHandle, kept: JobResult | None
 ) -> Envelope | None:
     """The ``error`` of a succeeded build whose job directory doesn't hold its evidence, None for any other job and
@@ -114,7 +122,7 @@ def _uncredited(
 def _handle(outcome: object, call: CallState, jobs: JobServicePort) -> Envelope:
     if not isinstance(outcome, Answered):
         return _not_answered(outcome)
-    uncredited = _uncredited(call, jobs, outcome.handle, None)
+    uncredited = uncredited_build(call, jobs, outcome.handle, None)
     if uncredited is not None:
         return uncredited
     actions = []
@@ -174,7 +182,7 @@ def jobs_result_body(*, jobs: JobServicePort) -> ToolBody:
             return outcome
         if not isinstance(outcome, Delivered):
             return _not_answered(outcome)
-        uncredited = _uncredited(call, jobs, outcome.payload.job, outcome.payload)
+        uncredited = uncredited_build(call, jobs, outcome.payload.job, outcome.payload)
         if uncredited is not None:
             return uncredited
         payload = outcome.payload.model_dump(mode="json", by_alias=True, exclude_unset=True)

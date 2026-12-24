@@ -18,7 +18,7 @@ Type: object
 | `checks_sha256` | [`Sha256`](../provider/protocol.md#sha256) | yes | The sha256 of the checks.json bytes the build published before this receipt |
 | `recipe` | [`BuildRecipe`](#buildrecipe) | yes |  |
 | `expected` | array of [`ReceiptExpected`](#receiptexpected) | yes | Each pair of the build's expected set, in its order, at most 100,000 `maxItems: 100000` |
-| `outputs` | array of [`ReceiptOutput`](#receiptoutput) | yes | Each planned output that holds bytes, in the plan's order, at most 100,000 `maxItems: 100000` |
+| `outputs` | array of [`ReceiptOutput`](#receiptoutput) | yes | Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, at most 100,000 `maxItems: 100000` |
 
 No other properties are allowed.
 
