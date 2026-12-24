@@ -47,48 +47,67 @@ def _kernel_tools_on(folder: Path) -> Path:
     return path
 
 
+def _manifest() -> str:
+    """The fixture kernel provider's manifest."""
+    command = json.dumps([sys.executable, str(FAKE_KERNEL), PROVIDER])
+    return "\n".join(
+        [
+            f'name = "{PROVIDER}"',
+            'version = "1.0.0"',
+            'kinds = ["kernel"]',
+            f"command = {command}",
+            "resident = false",
+            "",
+            "[protocol]",
+            "min = 1",
+            "max = 1",
+            "",
+            *(f'[[hooks]]\nkind = "kernel"\nid = "{hook}"\n' for hook in ("inspect", "export", "build")),
+            "[environment]",
+            'kind = "system"',
+            "",
+            "[needs]",
+            "freecad = false",
+            "chromium = false",
+            "network = false",
+            "",
+        ]
+    )
+
+
 def _list_the_kernel(user_config: Path) -> None:
     """The fixture kernel provider's manifest below the user's folder, listed by the user's ``benchhand.toml``."""
     folder = user_config / "kernel"
     folder.mkdir(parents=True)
-    command = json.dumps([sys.executable, str(FAKE_KERNEL), PROVIDER])
-    (folder / "benchhand-provider.toml").write_text(
-        "\n".join(
-            [
-                f'name = "{PROVIDER}"',
-                'version = "1.0.0"',
-                'kinds = ["kernel"]',
-                f"command = {command}",
-                "resident = false",
-                "",
-                "[protocol]",
-                "min = 1",
-                "max = 1",
-                "",
-                *(f'[[hooks]]\nkind = "kernel"\nid = "{hook}"\n' for hook in ("inspect", "export", "build")),
-                "[environment]",
-                'kind = "system"',
-                "",
-                "[needs]",
-                "freecad = false",
-                "chromium = false",
-                "network = false",
-                "",
-            ]
-        )
-    )
+    (folder / "benchhand-provider.toml").write_text(_manifest())
     (user_config / "benchhand.toml").write_text(
         '[providers]\nmanifests = ["kernel/benchhand-provider.toml"]\n'
     )
 
 
+def _install_the_kernel(site: Path) -> None:
+    """The fixture kernel provider installed in the site-packages folder ``site``: a distribution whose entry point
+    registers it, with its manifest in its package folder, which the distribution's ``RECORD`` lists."""
+    info = site / "fixture_kernel-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: fixture-kernel\nVersion: 1.0\n")
+    (info / "entry_points.txt").write_text(f"[benchhand.providers]\n{PROVIDER} = fixture_kernel:main\n")
+    (info / "RECORD").write_text("fixture_kernel/__init__.py,,\nfixture_kernel/benchhand-provider.toml,,\n")
+    package = site / "fixture_kernel"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "benchhand-provider.toml").write_text(_manifest())
+
+
 @dataclass
 class World:
-    """A copy of lamp-fdm and the folders of a host whose user lists the fixture kernel."""
+    """A copy of lamp-fdm and the folders of a host whose user lists the fixture kernel, and the site-packages
+    folders its discovery searches."""
 
     tmp_path: Path
     lamp: Path
     flags: Path
+    sites: tuple[Path, ...] = ()
 
     def host(self, cwd: Path) -> Host:
         found = host(cwd, self.tmp_path)
@@ -99,6 +118,7 @@ class World:
             package_dir=found.package_dir,
             flag_provider=lambda: file_provider(self.flags),
             environ=found.environ,
+            provider_dirs=self.sites,
         )
 
 
@@ -255,3 +275,34 @@ def test_a_version_saved_with_no_build_is_built_once_by_the_open_after_a_restart
     )
     assert [each["jobId"] for each in _builds(world.lamp)] == [row["jobId"]]
     assert (world.lamp / ".benchhand" / "tmp" / f"job-{row['jobId']}" / "receipt.json").is_file()
+
+
+def test_the_first_build_an_open_that_binds_the_session_starts_finds_a_kernel_installed_in_site_packages(
+    world: World, served: list[Served], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1158 delta review (P2): the kernel is installed in the server's site-packages, outside the user-config and
+    package roots, and the user lists nothing. A server started outside the project saves nothing; the project.open
+    that binds its session queues the saved version, and that first automatic build, with no explicit model.build,
+    has the bound project's provider roots, so it finds the kernel and succeeds. Over 1 s: three servers and a
+    provider process."""
+    site = world.tmp_path / "site"
+    _install_the_kernel(site)
+    monkeypatch.syspath_prepend(str(site))
+    (world.tmp_path / "user-config" / "benchhand.toml").write_text("")
+    world.sites = (site.resolve(),)
+    _initialised(world, served)
+    first = _serve(world, world.lamp, served)
+    _ok(first.call("project.open", {}))
+    version = _save(first)
+    first.end()
+
+    work = world.tmp_path / "work"
+    work.mkdir()
+    second = _serve(world, work, served)
+    _ok(second.call("project.open", {"folder": str(world.lamp)}))
+    (row,) = _builds(world.lamp)
+    handle = _finished(second, row["jobId"])
+    result = _ok(second.call("jobs.result", {"job_id": row["jobId"]}))
+
+    assert (row["arguments"]["version"], handle["status"]) == (version, "succeeded"), result
+    assert {each["state"] for each in result["result"]["payload"]["parts"]} == {"built"}

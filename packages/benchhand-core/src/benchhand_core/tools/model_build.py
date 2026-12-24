@@ -38,7 +38,7 @@ from benchhand_contracts.models.model.build_schema import BuildInput
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.jobs import Refused, Replayed, WorkLaunch, start_job
-from benchhand_core.kernel.build_job import BuildCall, BuildDone, HostPartsKernel, build_version
+from benchhand_core.kernel.build_job import BuildCall, BuildDone, HostKernel, build_version
 from benchhand_core.kernel.jobs import parent_start
 from benchhand_core.middleware import (
     CallState,
@@ -98,7 +98,7 @@ class _Building:
         if self._host is None:
             message = "this run has no provider host, so no kernel provider can build the parts"
             return error("provider.unselected", TOOL, message, subject=TOOL)
-        kernel = HostPartsKernel(self._host, self._report, work.cancel.is_set)
+        kernel = HostKernel(self._host, self._report, work.cancel.is_set)
         arguments = self._arguments
         call = BuildCall(
             arguments.version,

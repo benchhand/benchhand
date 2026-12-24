@@ -5,7 +5,8 @@
 """One kernel's ``parts`` stage of a build job: the request to its provider and the check of the reply (design-v8.7
 §5 Build; M3.7, bead bhn-ni4ib.8).
 
-:class:`HostPartsKernel` sends the stage to the kernel's provider through spec 010's provider host and gives back
+:class:`HostPartsKernel` sends the stage to the kernel's provider through spec 010's provider host (``request``, which
+:class:`~benchhand_core.kernel.assemble_stage.HostKernel` also sends the ``assemble`` stage through) and gives back
 its validated output and the verified artifacts the host copied (:func:`parts_of`). :func:`stage_outcome` then
 accounts for each part asked, by the reply alone:
 
@@ -20,7 +21,8 @@ accounts for each part asked, by the reply alone:
   ``kernel.reply_invalid``.
 
 So a part is built only from a STEP that is the provider's verified output at the destination this job planned for
-it. Nothing here writes into the job directory."""
+it; its verified GLB is kept beside it, the geometry of the ``assemble`` stage. Nothing here writes into the job
+directory."""
 
 from __future__ import annotations
 
@@ -49,6 +51,7 @@ from benchhand_core.providers.findings import failure_finding
 from benchhand_core.record.finding import error
 
 __all__ = [
+    "GLB_ROLE",
     "REPLY_INVALID",
     "STEP_ROLE",
     "HostPartsKernel",
@@ -62,11 +65,12 @@ __all__ = [
 
 REPLY_INVALID = "kernel.reply_invalid"
 STEP_ROLE = "step"
+GLB_ROLE = "glb"
 _PARTS_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelBuildPartsOutput"
 _POLL_S = 0.25
 _ROLES = {
     "step": STEP_ROLE,
-    "glb": "glb",
+    "glb": GLB_ROLE,
     "manufactureStep": "manufacture-step",
     "record": "part-build",
     "features": "features",
@@ -111,25 +115,27 @@ class HostPartsKernel:
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         name = provider_of(kernel)
+        outcome = self.request(name, out_dir, stage.model_dump(mode="json", by_alias=True, exclude_none=True))
+        return _failed(name, outcome) if isinstance(outcome, ProviderFailure) else parts_of(name, outcome)
+
+    def request(self, name: str, out_dir: Path, stage: Mapping[str, Any]) -> HookOutcome | ProviderFailure:
+        """One ``kernel/build`` request of the stage ``stage``, as JSON, on the provider ``name``, writing below
+        ``out_dir``: the hook's outcome, or the failure that kept the request from being sent."""
         try:
             opened = self._host.open_inputs(self._report, [name])
         except ProviderFailure as failure:
-            return _failed(name, failure)
+            return failure
         lease = self._host.lease(name, report=self._report, inputs=opened)
         if lease.failure is not None:
-            return _failed(name, lease.failure)
-        params = {
-            "projectRoot": str(self._host.project_root),
-            "outDir": str(out_dir),
-            "input": stage.model_dump(mode="json", by_alias=True, exclude_none=True),
-        }
+            return lease.failure
+        params = {"projectRoot": str(self._host.project_root), "outDir": str(out_dir), "input": dict(stage)}
         with lease:
             pending = lease.call("kernel/build", params)
             outcome = self._wait(pending)
         self._host.record_uses(self._report.context.call_id, pending.uses)
         for use in pending.uses:
             self._report.provider(use.name)
-        return parts_of(name, outcome)
+        return outcome
 
     def _wait(self, pending: Any) -> HookOutcome:
         while True:
@@ -161,11 +167,12 @@ def parts_of(name: str, outcome: HookOutcome) -> KernelParts:
 
 @dataclass
 class StageOutcome:
-    """What the reply of one stage says of each part asked: the verified STEP of each part built, and the error of
-    each part that failed, whose code and message its row takes."""
+    """What the reply of one stage says of each part asked: the verified STEP and GLB of each part built, and the
+    error of each part that failed, whose code and message its row takes."""
 
     steps: dict[str, VerifiedArtifact] = field(default_factory=dict)
     failed: dict[str, Finding] = field(default_factory=dict)
+    glbs: dict[str, VerifiedArtifact] = field(default_factory=dict)
 
 
 def stage_outcome(out_dir: Path, stage: KernelBuildPartsInput, reply: KernelParts) -> StageOutcome:
@@ -231,3 +238,6 @@ def _match(
             outcome.failed[part.pn] = error(REPLY_INVALID, reply.provider, message, subject=part.pn)
         else:
             outcome.steps[part.pn] = step
+            glb = matched[part.pn].get(GLB_ROLE)
+            if glb is not None:
+                outcome.glbs[part.pn] = glb

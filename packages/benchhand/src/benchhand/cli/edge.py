@@ -780,9 +780,7 @@ def build_edge(
         if runtime is not None:
             runtime.close()
         raise
-    if runtime is not None and BUILD_TOOL in registry.view(Surface.mcp):
-        runtime.builds.chain = chain  # with model.build off, an open dispatches nothing
-    return Edge(
+    edge = Edge(
         flags=decisions,
         loaded=loaded,
         limits=limits,
@@ -802,6 +800,10 @@ def build_edge(
         project_marker=PROJECT_FILE if v8 else f"{RECORD_FOLDER}/ folder",
         runtime=runtime,
     )
+    if runtime is not None and BUILD_TOOL in registry.view(Surface.mcp):
+        runtime.builds.chain = chain  # with model.build off, an open dispatches nothing
+        runtime.builds.roots_of = edge.provider_roots_of  # each build has its own project's provider roots
+    return edge
 
 
 def _runtime(

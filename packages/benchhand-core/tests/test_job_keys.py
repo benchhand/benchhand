@@ -194,6 +194,22 @@ def test_a_key_whose_job_failed_or_was_cancelled_starts_a_fresh_run_and_the_old_
     assert len(spawned) == 2
 
 
+def test_a_keyed_start_below_the_limit_starts_fresh_once_its_key_s_failed_job_ended_with_no_poll(
+    project: Path, services: ExitStack, spawned: list[SupervisedProcess]
+) -> None:
+    """PR #1158 delta review (P2): a job of the key that failed and that no one polled still reads `running` in
+    the journal. A keyed start below `max_running_jobs` reaps it first, so it starts a fresh run rather than
+    replay the old row, and the old job answers `failed`."""
+    service = open_service(project, services)
+    old = service.start(keyed(python("raise SystemExit(3)")))
+    spawned[0].wait(STARTUP_SECONDS)
+    fresh = service.start(keyed())
+    assert fresh.job_id != old.job_id
+    assert (fresh.status, service.status(old.job_id).status) == (JobStatus.running, JobStatus.failed)
+    assert claims(project) == {old.job_id: None, fresh.job_id: KEY}
+    assert len(spawned) == 2
+
+
 def test_an_interrupted_jobs_rerun_call_with_its_key_starts_a_fresh_run_under_that_key(
     project: Path, services: ExitStack, pids: Pids, spawned: list[SupervisedProcess]
 ) -> None:

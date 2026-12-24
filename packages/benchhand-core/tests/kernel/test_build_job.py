@@ -22,14 +22,18 @@ import pygit2
 import pytest
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.provider.protocol_schema import (
+    KernelBuildAssembleInput,
+    KernelBuildAssembleOutput,
     KernelBuildPartsInput,
     KernelBuildPartsOutput,
     KernelName,
 )
 from benchhand_core.kernel import build_job
+from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.record.finding import error
 from project.save_support import World, saved, world
 
 CHECKS = "https://benchhand.dev/contracts/store/checks.schema.json"
@@ -41,14 +45,30 @@ SCENE_STEP = "kernel/cadquery/parts/LMP-0003/part.step"
 """The STEP of LMP-0003, a part with a model that isn't made: it stays in its kernel's folder."""
 RECEIPT_ROLES = [
     *(f"step/{pn}.step" for pn in MADE),
+    "step/product.step",
+    "viewer/product.glb",
     *(f"kernel/cadquery/parts/{pn}/part.step" for pn in LAMP_PARTS if pn not in MADE),
+    "assemble/models/assembly/scene.step",
+    "assemble/models/assembly/scene.glb",
 ]
-"""The receipt's outputs of a build of every lamp part: the made parts' STEP roles, then each other part's STEP in
-its kernel's folder, the evidence it built."""
+"""The receipt's outputs of a build of every lamp part: the made parts' STEP roles, the product STEP and GLB the
+assemble stage wrote, then each other part's STEP in its kernel's folder, the evidence it built, then the scene
+STEP and GLB in the assemble stage's folder, the stage's evidence."""
+ASSEMBLED = {
+    "productStep": "product-step",
+    "sceneStep": "scene-step",
+    "productGlb": "product-glb",
+    "sceneGlb": "scene-glb",
+}
+"""The role of each output of an ``assemble`` request, as the kernel provider lists its artifacts."""
 
 
 def step_of(pn: str) -> bytes:
     return f"ISO-10303-21; the STEP of {pn}\n".encode()
+
+
+def assembled_of(key: str) -> bytes:
+    return f"the {key} of the assembly\n".encode()
 
 
 ROLES = {"step": "step", "glb": "glb", "record": "part-build", "features": "features"}
@@ -69,10 +89,14 @@ def artifact(out_dir: Path, path: str, role: str, data: bytes) -> VerifiedArtifa
 @dataclass
 class FakeKernel:
     """Passes every part it is asked for with a verified artifact at each destination its request names, the STEP's
-    bytes ``step_of(pn)``, except the parts of ``failing``, and records each stage it was sent."""
+    bytes ``step_of(pn)``, except the parts of ``failing``, and records each stage it was sent. It answers an
+    ``assemble`` stage with the four files at their destinations, ``assembled_of(key)``, unless ``assembly`` names a
+    way it goes wrong: ``fail``, a failed call; ``elsewhere``, the product STEP written at another name."""
 
     failing: Collection[str] = ()
     asked: list[tuple[KernelName, Path, list[str]]] = field(default_factory=list)
+    assembly: str | None = None
+    assembles: list[tuple[KernelName, Path, KernelBuildAssembleInput]] = field(default_factory=list)
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         self.asked.append((kernel, out_dir, [each.pn for each in stage.parts]))
@@ -92,6 +116,31 @@ class FakeKernel:
         kernel_id = {"name": kernel.value, "version": "0.13.0"}
         output = KernelBuildPartsOutput.model_validate({"stage": "parts", "kernel": kernel_id, "parts": rows})
         return KernelParts(f"kernel-{kernel.value}", output, tuple(artifacts))
+
+    def build_assemble(
+        self, kernel: KernelName, out_dir: Path, stage: KernelBuildAssembleInput
+    ) -> KernelAssembly:
+        self.assembles.append((kernel, out_dir, stage))
+        provider = f"kernel-{kernel.value}"
+        if self.assembly == "fail":
+            failed = error("kernel.assembly_failed", provider, "the assembly raised", subject="assembly")
+            return KernelAssembly(provider, finding=failed)
+        (outputs,) = stage.model_dump(mode="json", by_alias=True)["outputs"]
+        artifacts, files = [], []
+        for key, role in ASSEMBLED.items():
+            path, data = outputs[key], assembled_of(key)
+            if key == "productStep" and self.assembly == "elsewhere":
+                path = path.replace("product.step", "other.step")
+            artifacts.append(artifact(out_dir, path, role, data))
+            files.append({"path": outputs[key], "sha256": hashlib.sha256(data).hexdigest()})
+        output = KernelBuildAssembleOutput.model_validate(
+            {
+                "stage": "assemble",
+                "kernel": {"name": kernel.value, "version": "0.13.0"},
+                "models": [{"model": outputs["model"], "files": files}],
+            }
+        )
+        return KernelAssembly(provider, output, tuple(artifacts))
 
 
 @pytest.fixture(scope="module")
@@ -120,7 +169,9 @@ def test_a_lamp_fdm_build_writes_its_receipt_checks_and_outputs_into_the_job_dir
 
     folder = done.job.folder
     assert folder.parent == project.folder / ".benchhand" / "tmp"
-    assert sorted(path.name for path in (folder / "step").iterdir()) == [f"{pn}.step" for pn in MADE]
+    assert sorted(path.name for path in (folder / "step").iterdir()) == sorted(
+        [*(f"{pn}.step" for pn in MADE), "product.step"]
+    )
     for pn in MADE:
         assert (folder / "step" / f"{pn}.step").read_bytes() == step_of(pn)
     checks, receipt = _json(folder / "checks.json"), _json(folder / "receipt.json")
@@ -129,8 +180,15 @@ def test_a_lamp_fdm_build_writes_its_receipt_checks_and_outputs_into_the_job_dir
     assert [(row["role"], row["producer"]) for row in receipt["outputs"]] == [
         (role, "kernel-cadquery") for role in RECEIPT_ROLES
     ]
+    products = {
+        "step/product.step": assembled_of("productStep"),
+        "viewer/product.glb": assembled_of("productGlb"),
+        "assemble/models/assembly/scene.step": assembled_of("sceneStep"),
+        "assemble/models/assembly/scene.glb": assembled_of("sceneGlb"),
+    }
     assert [row["sha256"] for row in receipt["outputs"]] == [
-        hashlib.sha256(step_of(row["subject"])).hexdigest() for row in receipt["outputs"]
+        hashlib.sha256(products.get(row["role"], step_of(row["subject"]))).hexdigest()
+        for row in receipt["outputs"]
     ]
     assert [(each["check"], each["subject"]) for each in checks["checks"]] == [
         (pair["check"], pair["subject"]) for pair in receipt["expected"]
@@ -143,7 +201,7 @@ def test_a_lamp_fdm_build_writes_its_receipt_checks_and_outputs_into_the_job_dir
         "version": version,
         "version_commit": str(commit),
         "parts": [{"pn": pn, "state": "built"} for pn in LAMP_PARTS],
-        "assembly": "not_run",
+        "assembly": "built",
     }
 
 
@@ -158,9 +216,7 @@ def test_the_report_and_the_viewer_are_output_missing_and_no_check_reads_pass(
     present = next(each for each in checks if each["check"] == "outputs_present")
     assert (present["status"], present["reason"]) == ("fail", "output.missing")
     assert present["report"]["missing"] == [
-        "step/product.step",
         "viewer/index.html",
-        "viewer/product.glb",
         "report/report.json",
         "report/index.html",
         "report/report.pdf",
@@ -241,7 +297,17 @@ def _after_open_job(monkeypatch: pytest.MonkeyPatch, then: Callable[[Path], None
     monkeypatch.setattr(build_job, "open_job", opened)
 
 
-@pytest.mark.parametrize("step", ["step/LMP-0001.step", SCENE_STEP])
+@pytest.mark.parametrize(
+    "step",
+    [
+        "step/LMP-0001.step",
+        SCENE_STEP,
+        "step/product.step",
+        "viewer/product.glb",
+        "assemble/models/assembly/scene.step",
+        "assemble/models/assembly/scene.glb",
+    ],
+)
 def test_a_step_removed_after_the_checks_and_before_the_receipt_leaves_no_receipt(
     lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
@@ -264,6 +330,7 @@ def test_a_step_removed_after_the_checks_and_before_the_receipt_leaves_no_receip
     assert isinstance(done, BuildDone)
     assert done.failed
     assert [finding.code for finding in done.errors] == ["build.output_changed"]
+    assert done.assembly == ("built" if step in ("step/LMP-0001.step", SCENE_STEP) else "not_run")
     assert (done.job.folder / "checks.json").is_file()
     assert not (done.job.folder / "receipt.json").exists()
 
@@ -309,4 +376,247 @@ def test_a_kernel_folder_replaced_by_a_link_gets_no_provider_write(
     assert kernel.asked == []
     assert {row["error"]["code"] for row in done.rows} == {"build.path_refused"}
     assert list(elsewhere.iterdir()) == []
+    assert not (done.job.folder / "receipt.json").exists()
+
+
+# ---- the product and scene trees: the assemble stage (design-v8.7 §3 Build tree; spec 016 FR-021, FR-058) -------
+
+
+def _leaves(node: dict[str, Any]) -> list[str]:
+    """The part number of each leaf below ``node``, in tree order."""
+    return [pn for child in node["children"] for pn in ([child["pn"]] if "pn" in child else _leaves(child))]
+
+
+def test_a_lamp_fdm_build_assembles_its_trees_from_the_verified_geometry_of_every_leaf(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """After every part built, one assemble stage goes to the parts' one kernel, in a fresh folder of its own: the
+    assembly's product tree, which leaves out the context part LMP-0003, and its scene tree, which holds every part,
+    with each part's STEP and GLB where its kernel wrote them and the sha256 of the verified copies. The product
+    STEP and GLB are published as their roles; the scene files stay in the stage's folder."""
+    project, version, _ = lamp
+    kernel = FakeKernel()
+
+    done = _built(project, version, kernel)
+
+    folder = done.job.folder
+    ((name, out_dir, stage),) = kernel.assembles
+    asked = stage.model_dump(mode="json", by_alias=True)
+    (tree,) = asked["trees"]
+    parts = folder / "kernel" / "cadquery" / "parts"
+    models = folder / "assemble" / "models" / "assembly"
+    assert (name, out_dir, tree["model"]) == (KernelName.cadquery, folder / "assemble", "assembly")
+    assert sorted(_leaves(tree["product"])) == [pn for pn in LAMP_PARTS if pn != "LMP-0003"]
+    assert sorted(_leaves(tree["scene"])) == LAMP_PARTS
+    assert asked["geometry"] == [
+        {
+            "pn": pn,
+            "step": {
+                "path": str(parts / pn / "part.step"),
+                "sha256": hashlib.sha256(step_of(pn)).hexdigest(),
+            },
+            "glb": {
+                "path": str(parts / pn / "part.glb"),
+                "sha256": hashlib.sha256(f"glb of {pn}".encode()).hexdigest(),
+            },
+            "source": "built",
+        }
+        for pn in LAMP_PARTS
+    ]
+    assert asked["outputs"] == [
+        {
+            "model": "assembly",
+            "productStep": str(models / "product.step"),
+            "sceneStep": str(models / "scene.step"),
+            "productGlb": str(models / "product.glb"),
+            "sceneGlb": str(models / "scene.glb"),
+        }
+    ]
+    assert (folder / "step" / "product.step").read_bytes() == assembled_of("productStep")
+    assert (folder / "viewer" / "product.glb").read_bytes() == assembled_of("productGlb")
+    assert (models / "scene.step").read_bytes() == assembled_of("sceneStep")
+    assert sorted(path.name for path in (folder / "step").iterdir()) == sorted(
+        [*(f"{pn}.step" for pn in MADE), "product.step"]
+    )
+    assert (done.assembly, done.failed) == ("built", False)
+
+
+@pytest.mark.parametrize(
+    ("way", "code"), [("fail", "kernel.assembly_failed"), ("elsewhere", "kernel.artifact_unmatched")]
+)
+def test_a_build_whose_assemble_stage_fails_has_its_parts_built_and_no_receipt(
+    lamp: tuple[World, str, pygit2.Oid], way: str, code: str
+) -> None:
+    """A failed assemble call, or a reply whose product STEP isn't at its destination, credits no file of the stage:
+    every part stays built, the assembly is not_run, and the build fails with the stage's error and no receipt."""
+    project, version, _ = lamp
+
+    done = _built(project, version, FakeKernel(assembly=way))
+
+    assert [row["state"] for row in done.rows] == ["built"] * len(LAMP_PARTS)
+    assert (done.failed, done.assembly, done.payload()["assembly"]) == (True, "not_run", "not_run")
+    assert [finding.code for finding in done.errors] == [code]
+    assert not (done.job.folder / "step" / "product.step").exists()
+    assert not (done.job.folder / "receipt.json").exists()
+
+
+def test_a_build_of_some_parts_sends_no_assemble_stage(lamp: tuple[World, str, pygit2.Oid]) -> None:
+    """A build of LMP-0001 alone has no geometry for the assembly's other leaves, so it sends no assemble stage, its
+    assembly is not_run and it has no product files."""
+    project, version, _ = lamp
+    kernel = FakeKernel()
+
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), parts=["LMP-0001"]))
+
+    assert isinstance(done, BuildDone)
+    assert (kernel.assembles, done.assembly) == ([], "not_run")
+    assert not (done.job.folder / "step" / "product.step").exists()
+
+
+def test_a_build_cancelled_after_its_parts_and_before_its_assembly_has_no_receipt(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """The cancel comes once the one parts stage was sent: no assemble stage is sent, and the build ends with
+    build.cancelled and no receipt."""
+    project, version, _ = lamp
+    kernel = FakeKernel()
+    asked: list[bool] = []
+
+    def cancelled() -> bool:
+        asked.append(True)
+        return len(asked) > 1
+
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), cancelled=cancelled))
+
+    assert isinstance(done, BuildDone)
+    assert (kernel.assembles, done.assembly) == ([], "not_run")
+    assert [row["state"] for row in done.rows] == ["built"] * len(LAMP_PARTS)
+    assert [finding.code for finding in done.errors] == ["build.cancelled"]
+    assert not (done.job.folder / "receipt.json").exists()
+
+
+# ---- PR #1171 review r1: fresh stage folders, the assembly's sources and its files' credit -----------------------
+
+SCENE_FILES = ("assemble/models/assembly/scene.step", "assemble/models/assembly/scene.glb")
+"""The scene STEP and GLB the assemble stage keeps in its folder, the receipt's last rows."""
+
+
+@pytest.mark.parametrize("seeded", ["a regular file", "a link to a sibling's file"])
+@pytest.mark.parametrize(
+    "at", ["assemble/models/assembly/product.glb", "kernel/cadquery/parts/LMP-0001/part.step"]
+)
+def test_an_entry_already_in_a_stage_s_output_folder_is_refused_before_the_stage_is_sent(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, at: str, seeded: str
+) -> None:
+    """P0: a stage's output folder is made new, with nothing at its name, before its request is sent. A file or a
+    link already at one of the stage's destinations, here a link to a sibling worktree's file, refuses the stage with
+    build.path_refused: no request, no receipt, and the sibling's bytes are unchanged."""
+    project, version, _ = lamp
+    sentinel = tmp_path / "sibling" / "kept.bin"
+    sentinel.parent.mkdir()
+    sentinel.write_bytes(b"the sibling's own bytes\n")
+
+    def seed(folder: Path) -> None:
+        (folder / at).parent.mkdir(parents=True)
+        if seeded == "a regular file":
+            (folder / at).write_bytes(b"there first\n")
+        else:
+            (folder / at).symlink_to(sentinel)
+
+    _after_open_job(monkeypatch, seed)
+    kernel = FakeKernel()
+
+    done = _built(project, version, kernel)
+
+    assert done.failed
+    if at.startswith("assemble/"):
+        assert kernel.assembles == []
+        assert [finding.code for finding in done.errors] == ["build.path_refused"]
+    else:
+        assert kernel.asked == []
+        assert {row["error"]["code"] for row in done.rows} == {"build.path_refused"}
+    assert done.assembly == "not_run"
+    assert sentinel.read_bytes() == b"the sibling's own bytes\n"
+    assert not (done.job.folder / "receipt.json").exists()
+
+
+def test_an_assembly_split_into_its_folder_alone_is_assembled(tmp_path: Path) -> None:
+    """P1: the lamp's assembly moved whole from assembly.toml to assembly/lamp.toml, which the assembly's loader
+    reads as the same assembly. A build of every part sends one assemble stage, its assembly is built, and the
+    receipt lists both product files."""
+    project = world(tmp_path, lamp=True)
+    (project.folder / "assembly").mkdir()
+    (project.folder / "assembly.toml").rename(project.folder / "assembly" / "lamp.toml")
+    version = saved(project.save("the lamp, its assembly split")).version
+    kernel = FakeKernel()
+
+    done = _built(project, version, kernel)
+
+    assert (len(kernel.assembles), done.assembly, done.failed) == (1, "built", False)
+    roles = [row["role"] for row in _json(done.job.folder / "receipt.json")["outputs"]]
+    assert {"step/product.step", "viewer/product.glb"} <= set(roles)
+
+
+@pytest.mark.parametrize(
+    ("role", "damage"),
+    [
+        ("step/product.step", "replace"),
+        ("viewer/product.glb", "replace"),
+        (SCENE_FILES[0], "replace"),
+        (SCENE_FILES[0], "remove"),
+        (SCENE_FILES[1], "replace"),
+        (SCENE_FILES[1], "remove"),
+    ],
+)
+def test_a_file_of_the_assembly_changed_before_the_measurement_withdraws_the_assembly_s_credit(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch, role: str, damage: str
+) -> None:
+    """P1: a file of the assemble stage, a published product file or a scene file in the stage's folder, is
+    replaced or removed after the host verified it and before the build measures it. The build fails with
+    build.output_changed, its assembly is not_run, a product file counts as missing in checks.json, and there is
+    no receipt."""
+    project, version, _ = lamp
+    measured = build_job._measured
+
+    def damaged(job: Any, plan: Any) -> Any:
+        path = job.folder / role
+        if damage == "remove":
+            path.unlink()
+        else:
+            path.write_bytes(b"other bytes, not the ones the kernel gave\n")
+        return measured(job, plan)
+
+    monkeypatch.setattr(build_job, "_measured", damaged)
+
+    done = _built(project, version)
+
+    assert [finding.code for finding in done.errors] == ["build.output_changed"]
+    assert (done.failed, done.assembly, done.payload()["assembly"]) == (True, "not_run", "not_run")
+    present = next(
+        each
+        for each in _json(done.job.folder / "checks.json")["checks"]
+        if each["check"] == "outputs_present"
+    )
+    assert (role in present["report"]["missing"]) is role.startswith(("step/", "viewer/"))
+    assert not (done.job.folder / "receipt.json").exists()
+
+
+def test_an_assembly_that_places_no_part_fails_the_build_with_a_named_finding(tmp_path: Path) -> None:
+    """P2: an assembly.toml with a subassembly and no occurrence is a valid assembly, but a request needs at least one
+    part's geometry.
+    The build sends no assemble stage and fails with build.assembly_incomplete, every part built and no receipt,
+    never an uncaught validation error."""
+    project = world(tmp_path, lamp=True)
+    (project.folder / "assembly.toml").write_text(
+        '[subassembly.base_sub]\ntitle = "a unit with no part yet"\n'
+    )
+    version = saved(project.save("the lamp, its assembly empty")).version
+    kernel = FakeKernel()
+
+    done = _built(project, version, kernel)
+
+    assert kernel.assembles == []
+    assert [row["state"] for row in done.rows] == ["built"] * len(LAMP_PARTS)
+    assert [finding.code for finding in done.errors] == ["build.assembly_incomplete"]
+    assert (done.failed, done.assembly) == (True, "not_run")
     assert not (done.job.folder / "receipt.json").exists()
