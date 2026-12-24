@@ -8,6 +8,7 @@ the wheels the real ``uv build`` makes from this checkout for the shipped lock."
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import threading
 from collections.abc import Mapping
@@ -500,3 +501,41 @@ def test_only_the_manifest_the_installed_distribution_ships_has_its_lock_filled_
     assert filled is not None
     assert f"benchhand-kernel=={RC} --hash=sha256:{digests['benchhand-kernel']}\n" in filled
     assert locked(tmp_path / "copy" / "kernel-cadquery.toml") is None
+
+
+def test_a_placeholder_pin_that_holds_a_real_hash_beside_it_is_refused_before_anything_is_built(
+    tmp_path: Path,
+) -> None:
+    """A pin with the placeholder's sha256 and a real one would reach ``uv`` unreplaced, and ``--require-hashes``
+    accepts the real one, so its wheel would be installed without its ``SHA256SUMS`` row (PR #1139 review)."""
+    digests = wheelhouse(tmp_path / "house")
+    sdk = f"benchhand_sdk-{RC}-py3-none-any.whl"
+    sums = tmp_path / "house" / "SHA256SUMS"
+    rows = sums.read_text(encoding="utf-8").splitlines(keepends=True)
+    sums.write_text("".join(row for row in rows if not row.endswith(f"  {sdk}\n")), encoding="utf-8")
+    assert (tmp_path / "house" / sdk).is_file()
+    lock = stamped_kernel_lock("kernel-cadquery").replace(
+        f"benchhand-sdk=={RC} --hash=sha256:{EMPTY}\n",
+        f"benchhand-sdk=={RC} --hash=sha256:{EMPTY} --hash=sha256:{digests['benchhand-sdk']}\n",
+    )
+    with pytest.raises(EnvironmentBuildFailure, match="with no other hash"):
+        from_wheelhouse(lock, tmp_path / "house", tmp_path)
+    assert not (tmp_path / "cache").exists()
+
+
+def test_an_empty_wheel_listed_with_its_sha256_is_refused(tmp_path: Path) -> None:
+    """An empty wheel's sha256 is the placeholder's: it would leave the pin as it was, unreplaced."""
+    wheelhouse(tmp_path / "house")
+    sdk = tmp_path / "house" / f"benchhand_sdk-{RC}-py3-none-any.whl"
+    sdk.write_bytes(b"")
+    lines = [f"{sha(path.read_bytes())}  {path.name}\n" for path in sorted((tmp_path / "house").glob("*.*"))]
+    (tmp_path / "house" / "SHA256SUMS").write_text("".join(lines), encoding="utf-8")
+    with pytest.raises(EnvironmentBuildFailure, match=f"its {sdk.name} is empty"):
+        from_wheelhouse(stamped_kernel_lock("kernel-build123d"), tmp_path / "house", tmp_path)
+
+
+def test_a_sha256sums_that_is_a_fifo_is_refused_without_waiting_for_a_writer(tmp_path: Path) -> None:
+    wheelhouse(tmp_path / "house", sums=False)
+    os.mkfifo(tmp_path / "house" / "SHA256SUMS")
+    with pytest.raises(EnvironmentBuildFailure, match="its SHA256SUMS isn't a regular file"):
+        from_wheelhouse(stamped_kernel_lock("kernel-cadquery"), tmp_path / "house", tmp_path)

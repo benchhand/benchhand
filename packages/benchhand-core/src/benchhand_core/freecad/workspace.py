@@ -41,16 +41,19 @@ installed host, a provider ``INSTALLED_PROVIDERS`` names, found at the manifest 
 the entry ships, has each of those pins replaced by ``uv_lock_with_wheelhouse_wheels``: the line keeps its name and
 version and takes the sha256 of the one wheel of that name and version in the release's wheelhouse
 (``BENCHHAND_WHEELHOUSE``), once that sha256 is the one the release's ``SHA256SUMS`` lists beside the wheels. Every
-other pin stays as it is. A placeholder pin of another distribution, one with no wheelhouse, no ``SHA256SUMS``, no
-such wheel or a wheel whose sha256 isn't the listed one is refused before anything is built. A copy of the manifest
+other pin stays as it is. A placeholder pin of another distribution, one that holds another hash beside the
+placeholder's, one with no wheelhouse, no ``SHA256SUMS`` as a regular file, no such wheel, an empty wheel or a wheel
+whose sha256 isn't the listed one is refused before anything is built. A copy of the manifest
 anywhere else stays the user's, placeholders and all.
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
+import stat
 import tempfile
 import threading
 import time
@@ -333,8 +336,9 @@ def uv_lock_with_wheelhouse_wheels(
     that name and version in ``wheelhouse``, which must be the one the wheelhouse's ``SHA256SUMS`` lists for it.
     Every other line is left as it is, and ``lock`` itself comes back when it pins nothing at the placeholder.
     Raises ``EnvironmentBuildFailure`` for a lock that doesn't match its sha256, a placeholder pin of a distribution
-    ``pins`` doesn't list or on a line that isn't of that form, and for a placeholder with no wheelhouse, no
-    ``SHA256SUMS``, no one wheel of its name and version, or a wheel whose sha256 isn't the listed one."""
+    ``pins`` doesn't list, one that holds another hash beside the placeholder's or isn't on a line of that form, and
+    for a placeholder with no wheelhouse, no ``SHA256SUMS`` as a regular file, no one wheel of its name and version,
+    an empty wheel, or a wheel whose sha256 isn't the listed one."""
     lines = _placeholder_lines(builder, lock, lock_sha256, pins, "taken from the release's wheelhouse")
     if not lines:
         return lock
@@ -372,7 +376,9 @@ def _placeholder_lines(
 ) -> list[re.Match[str]]:
     """The placeholder lines of ``lock``, whose bytes must hash to ``lock_sha256``: none when it pins nothing at the
     placeholder or can't be read (the builder refuses it with its own message), and otherwise one for each such
-    pin, each of a distribution of ``members``, which are ``where`` (the refusal's words)."""
+    pin, each of a distribution of ``members``, which are ``where`` (the refusal's words). Any pin that holds the
+    placeholder's sha256 must hold it alone, be its distribution's one pin and be on a line of that form: a pin with
+    a real hash beside it would reach ``uv`` unreplaced and unchecked."""
     actual = hashlib.sha256(lock.encode("utf-8")).hexdigest()
     if actual != lock_sha256:
         raise EnvironmentBuildFailure(
@@ -383,21 +389,28 @@ def _placeholder_lines(
         resolved = parse_resolved_set(lock, default_index=builder.default_index)
     except ResolvedSetError:
         return []
-    pinned = sorted(_normalised(d.name) for d in resolved if d.sha256 == (UNPUBLISHED_SHA256,))
+    marked = [d for d in resolved if UNPUBLISHED_SHA256 in d.sha256]
+    pinned = sorted(_normalised(d.name) for d in marked)
     if not pinned:
         return []
     lines = list(_UNPUBLISHED_LINE.finditer(lock))
-    outside = [name for name in pinned if name not in members]
+    outside = sorted({name for name in pinned if name not in members})
     if outside:
         raise EnvironmentBuildFailure(
             f"the lock pins {', '.join(outside)} at the unpublished placeholder, and only "
             f"{', '.join(sorted(members))} are {where} for this provider",
             state="finished",
         )
-    if len(lines) != len(pinned):
+    named = [_normalised(d.name) for d in resolved]
+    if (
+        any(d.sha256 != (UNPUBLISHED_SHA256,) for d in marked)
+        or any(named.count(name) != 1 for name in pinned)
+        or sorted(_normalised(m["name"]) for m in lines) != pinned
+    ):
         raise EnvironmentBuildFailure(
-            f"the lock pins {', '.join(pinned)} at the unpublished placeholder, each of which must be a line of "
-            "its own: <name>==<version> --hash=sha256:<the empty file's>",
+            f"the lock pins {', '.join(sorted(set(pinned)))} at the unpublished placeholder, each of which must "
+            "be its one pin, on a line of its own, with no other hash: <name>==<version> --hash=sha256:<the "
+            "empty file's>",
             state="finished",
         )
     return lines
@@ -408,14 +421,16 @@ _SUMS_LINE = re.compile(r"(?P<sha256>[0-9a-f]{64}) [ *](?P<name>[^/\\]+)")
 
 def _listed_sums(wheelhouse: Path) -> dict[str, str]:
     """Each file the wheelhouse's ``SHA256SUMS`` lists, by name, with its sha256. Refuses a list that is missing,
-    over ``SUMS_CAP``, not text, holds a line that isn't ``<sha256>  <name>`` or names one file twice."""
-    sums = wheelhouse / SUMS_FILE
+    isn't a regular file (a FIFO is never waited on), is over ``SUMS_CAP``, isn't text, holds a line that isn't
+    ``<sha256>  <name>`` or names one file twice."""
     try:
-        with sums.open("rb") as handle:
+        with _regular(wheelhouse / SUMS_FILE) as handle:
             data = handle.read(SUMS_CAP + 1)
         text = data.decode("utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise _wheelhouse_refusal(f"its {SUMS_FILE} can't be read ({error.__class__.__name__})") from None
+    except _NotRegularError:
+        raise _wheelhouse_refusal(f"its {SUMS_FILE} isn't a regular file") from None
     if len(data) > SUMS_CAP:
         raise _wheelhouse_refusal(f"its {SUMS_FILE} is over {SUMS_CAP} bytes")
     listed: dict[str, str] = {}
@@ -435,15 +450,37 @@ def _checked_wheel(wheelhouse: Path, listed: Mapping[str, str], name: str, versi
         raise _wheelhouse_refusal(f"it holds {len(wheels)} wheels of {name} {version}, not one")
     wheel = wheels[0]
     try:
-        with wheel.open("rb") as handle:
+        with _regular(wheel) as handle:
             digest = hashlib.file_digest(handle, "sha256").hexdigest()
     except OSError as error:
         raise _wheelhouse_refusal(f"its {wheel.name} can't be read ({error.__class__.__name__})") from None
+    except _NotRegularError:
+        raise _wheelhouse_refusal(f"its {wheel.name} isn't a regular file") from None
+    if digest == UNPUBLISHED_SHA256:
+        raise _wheelhouse_refusal(f"its {wheel.name} is empty, so it can't stand in for the placeholder")
     if listed.get(wheel.name) != digest:
         raise _wheelhouse_refusal(
             f"its {wheel.name} has sha256 {digest}, which its {SUMS_FILE} doesn't list for it"
         )
     return digest
+
+
+class _NotRegularError(Exception):
+    """A wheelhouse file that isn't a regular file, such as a FIFO, a device or a folder."""
+
+
+def _regular(path: Path) -> io.BufferedReader:
+    """``path`` open for reading, once it is a regular file: it is opened without blocking, so a FIFO with no
+    writer is refused at once rather than waited on."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise _NotRegularError(path.name)
+        os.set_blocking(fd, True)
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def _wheelhouse_refusal(why: str) -> EnvironmentBuildFailure:
