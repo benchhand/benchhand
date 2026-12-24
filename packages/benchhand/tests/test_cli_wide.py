@@ -311,17 +311,14 @@ NO_CALL = {
 }
 
 
-def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
-    """A matrix class names its commands in ``COMMANDS``."""
-    if "command" in metafunc.fixturenames and metafunc.cls is not None:
-        metafunc.parametrize("command", metafunc.cls.COMMANDS)
-
-
 @pytest.mark.usefixtures("one_step_setup")
 class TestAdminAuditMatrix:
     """Each case is one command in one mode, in a world of its own. The setup source is one that writes nothing."""
 
-    COMMANDS = tuple(name for name, row in ADMIN.items() if not row.needs_celcheck)
+    @pytest.fixture(params=[name for name, row in ADMIN.items() if not row.needs_celcheck])
+    def command(self, request: pytest.FixtureRequest) -> str:
+        """The command of a case: each admin command that needs no compile tool."""
+        return str(request.param)
 
     def test_admin_audit_matrix(
         self,
@@ -390,7 +387,10 @@ class TestAdminAuditMatrix:
 class TestAdminAuditMatrixOfTheCompile(TestAdminAuditMatrix):
     """The rows that need the compile tool, which the session builds before any test changes ``HOME``."""
 
-    COMMANDS = tuple(name for name, row in ADMIN.items() if row.needs_celcheck)
+    @pytest.fixture(params=[name for name, row in ADMIN.items() if row.needs_celcheck])
+    def command(self, request: pytest.FixtureRequest) -> str:
+        """The command of a case: each admin command that needs the compile tool."""
+        return str(request.param)
 
 
 # --- test_write_allowlist -------------------------------------------------------------------------------------------
