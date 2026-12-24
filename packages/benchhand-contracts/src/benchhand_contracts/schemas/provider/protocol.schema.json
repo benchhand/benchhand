@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.12.0",
+  "x-version": "2.13.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -8085,12 +8085,12 @@
           "maximum": 2
         },
         "groups": {
-          "description": "The groups to mark, one per feature and role. At least one",
+          "description": "The groups to mark, one per feature and role. At least one, and at most 128: a load case may hold 64 features and load 64 more (`project/part` `LoadCase`)",
           "type": "array",
           "items": {
             "$ref": "#/$defs/SolverGroupRequest"
           },
-          "maxItems": 64,
+          "maxItems": 128,
           "minItems": 1
         },
         "mesh": {
@@ -8194,7 +8194,7 @@
           "items": {
             "$ref": "#/$defs/SolverGroupCount"
           },
-          "maxItems": 64,
+          "maxItems": 128,
           "minItems": 1
         },
         "quality": {
@@ -8307,7 +8307,7 @@
           "items": {
             "$ref": "#/$defs/SolverGroup"
           },
-          "maxItems": 64,
+          "maxItems": 128,
           "minItems": 1
         }
       },
@@ -8914,6 +8914,10 @@
           "minLength": 1,
           "maxLength": 32
         },
+        "solvedSha256": {
+          "description": "The identity of what the provider solved: the sha256 of the ASCII line `benchhand.solver-solve/1` and a newline, then the 32 bytes of the sha256 of the mesh's bytes as it read them, the 32 bytes of the sha256 of the group map's bytes as it read them, `eMpa` and `nu`, the count of `held` and each held id, the count of `forces` and each force's group and its three components, and `excludeMm`. Each count and id is a 4-byte big-endian unsigned integer, each number an 8-byte big-endian IEEE 754 double, with -0 as 0. The core works it out from its own request and takes nothing from a reply whose identity isn't that one, so no reply stands for another mesh, group map, material, load or zone. A core that gets a reply without it can't tell what it solved, so it credits nothing from it",
+          "$ref": "#/$defs/Sha256"
+        },
         "nodes": {
           "description": "The nodes of the mesh's volume elements, which the deck holds",
           "type": "integer",
@@ -8943,6 +8947,11 @@
         },
         "maxVonMisesMpa": {
           "description": "The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes",
+          "type": "number",
+          "minimum": 0
+        },
+        "peakClearanceMm": {
+          "description": "A lower bound in mm on the distance from the node of `maxVonMisesMpa` to the faces of the held and loaded groups: the least distance to the zone's flat triangles less each one's bound, never more than the true distance to the faces. Present only beside `maxVonMisesMpa`. The core reads it to tell a peak at the zone's edge, which a held face's singularity governs, from one inside the part (design-v8.7 §6, C-06)",
           "type": "number",
           "minimum": 0
         },
@@ -9021,6 +9030,7 @@
       "examples": [
         {
           "ccxVersion": "2.23",
+          "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
           "nodes": 75246,
           "forces": [
             {
@@ -9049,10 +9059,12 @@
           ],
           "maxDisplacementMm": 2.0023,
           "maxVonMisesMpa": 4.8004,
+          "peakClearanceMm": 20.01,
           "nodesOutsideZone": 44109
         },
         {
           "ccxVersion": "2.23",
+          "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
           "nodes": 75246,
           "code": "fea.load_mismatch",
           "forces": [

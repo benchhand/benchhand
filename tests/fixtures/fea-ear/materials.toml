@@ -1,0 +1,9 @@
+# The elastic data of fea-beam, with the strength the safety factor would be judged against.
+[petg]
+name = "PETG"
+density_g_cm3 = 1.27
+
+[petg.mechanical]
+e_mpa = 2000
+nu = 0.35
+strength_mpa = 40
