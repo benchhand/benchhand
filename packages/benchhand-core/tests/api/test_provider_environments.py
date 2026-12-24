@@ -948,6 +948,28 @@ def test_build_a_locked_pin_on_no_index_installs_from_the_wheelhouse_and_fails_w
     assert answer(built, tmp_path, "from-house")["version"] == "3.0"
 
 
+def test_build_without_an_installed_matching_python_fails_naming_the_install_command_and_runs_nothing_else(
+    tmp_path: Path, fake_uv: FakeUv
+) -> None:
+    """``uv python find`` never downloads, so a host whose uv has no matching CPython gets the finding that names
+    ``uv python install`` with the spec; the build runs no other tool and leaves no folder."""
+    builder = builder_in(tmp_path, fake_uv.path)
+    unmatched = BuildRequest("synthetic", "==3.99.*", ("synthpkg",), None, ())
+    with pytest.raises(EnvironmentBuildFailure) as failed:
+        builder.build(unmatched)
+    assert (failed.value.diagnostic, failed.value.code, failed.value.state) == (
+        "provider-environment-failed",
+        "infra.provider.environment_failed",
+        "finished",
+    )
+    assert (
+        "no installed Python satisfies '==3.99.*': run `uv python install '==3.99.*'`, then start the provider again"
+        in str(failed.value)
+    )
+    assert fake_uv.commands() == ["python find"]
+    assert partial_folders(builder) == []
+
+
 def test_build_a_failing_build_gives_environment_failed_with_a_short_tail_unknown_hooks_and_leaves_others_alone(
     tmp_path: Path, wheels: Path, fake_uv: FakeUv
 ) -> None:
