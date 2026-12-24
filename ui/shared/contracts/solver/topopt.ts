@@ -18,6 +18,7 @@ export interface TopoptRecord1 {
    * The part whose design space was optimised
    */
   part: string;
+  source: TopoptSource;
   /**
    * What the field is: a suggestion for the agent to model from, never a solid or a check result
    */
@@ -214,6 +215,23 @@ export interface TopoptRecord1 {
   achievedVolumeFraction: number;
   density: TopoptDensity;
   field: TopoptField;
+}
+/**
+ * The build the design space came from: the saved version by its commit, and the part's files the core copied from the build, each the file the build's receipt lists
+ */
+export interface TopoptSource {
+  /**
+   * The commit of the saved version that was built, the build's identity
+   */
+  versionCommit: string;
+  /**
+   * The sha256 of the part's STEP, which solver/mesh meshed
+   */
+  stepSha256: string;
+  /**
+   * The sha256 of the part's features document, which resolved the feature ids to faces
+   */
+  featuresSha256: string;
 }
 /**
  * The units of every number in the record and of the mesh behind it

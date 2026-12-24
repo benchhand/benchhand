@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.jobs.identity import Unsupported, require_posix
-from benchhand_core.providers import density, kernel_parameters, kernel_reply, sinks, unfold
+from benchhand_core.providers import density, kernel_parameters, kernel_reply, sinks, solver_reply, unfold
 from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
 from benchhand_core.providers.connection import (
     Connection,
@@ -111,7 +111,8 @@ def outcome_of(result: dict[str, Any], request: HookRequest) -> HookOutcome:
     """The outcome of a validated result: its coverage, and its artifacts verified. An artifact that fails the
     host's checks fails the whole call (FR-014); a `pass` that isn't verified isn't one. A hook whose bodies the
     host checks (`unfold.py`, `density.py`) has its output checked too, and a `kernel` reply whose advertised
-    sizes pass FR-069's caps is refused before any of it is copied (`kernel_reply.py`). `request` is the one sent:
+    sizes pass FR-069's caps is refused before any of it is copied (`kernel_reply.py`), and so is a `solver/mesh` or
+    `solver/density` reply past its roles' caps (`solver_reply.py`). `request` is the one sent:
     its params are the snapshot `send_hook` took, so a change the caller makes after the call changes nothing that
     is verified."""
     out_dir = request.params.get("outDir")
@@ -120,6 +121,8 @@ def outcome_of(result: dict[str, Any], request: HookRequest) -> HookOutcome:
             raise host_failure(PROVIDER_OUTPUT_INVALID, "the request has no outDir to verify artifacts under")
         if (refusal := kernel_reply.size_refusal(request, result["artifacts"])) is not None:
             raise refusal  # FR-069: before a byte is copied
+        if (refusal := solver_reply.size_refusal(request, result["artifacts"])) is not None:
+            raise refusal  # the topology handoff's role caps, before a byte is copied
         artifacts = verify_artifacts(out_dir, result["artifacts"])
         result = unfold.checked_result(request, result, artifacts)
         result = density.checked_result(request, result, artifacts)

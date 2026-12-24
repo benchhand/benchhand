@@ -5,11 +5,13 @@
 """The two solver providers of a topology run, for the core's tests (design-v8.7 §6 Topology optimisation; M3.21):
 ``python fake_solver_provider.py <name> <mode> <log>``. As ``solver-calculix`` it serves ``solver/mesh``, and as
 ``topopt-scikit`` ``solver/density``. Neither runs a solver: the mesh is fixed text with 4 volume elements, and each
-requested group holds nodes 1 to 3 and elements 1 and 2; the field has one value for each of the 4 elements.
+requested group holds nodes 1 to 3 and elements 1 and 2; the field has one value for each of the 4 elements, with
+elements 1 and 2, the kept ones, at 1. A run converges after 7 iterations, with a last compliance change of 0.001 %.
 
 The density hook reads the mesh file and the group map it is sent, refuses a mesh whose sha256 isn't the one named,
-and writes the field. Each hook appends a line of JSON to ``<log>``: its hook, its mesh path and its out dir, so a test
-can tell which files each provider was sent. ``<mode>`` is one way the hook is wrong or refuses, or ``ok``:
+and writes the field. Each hook appends a line of JSON to ``<log>``: its hook, its mesh path and its out dir, and for
+``solver/mesh`` the STEP's path and the sha256 of its bytes, so a test can tell which files each provider was sent.
+``<mode>`` is one way the hook is wrong or refuses, or ``ok``:
 
 - ``refuse-mesh``: ``solver/mesh`` is a ``fail`` with ``fea.feature_unknown``;
 - ``stale-map``: the group map names another mesh's digest;
@@ -17,9 +19,17 @@ can tell which files each provider was sent. ``<mode>`` is one way the hook is w
 - ``miscount``: the mesh output counts one node fewer in each group than the map holds;
 - ``second-order``: the mesh output says it is second order;
 - ``no-support``: ``solver/density`` is a ``fail`` with ``topopt.no_support``, and no field;
-- ``not-converged``: the run reached its limit, with ``topopt.not_converged`` and its field;
+- ``not-converged``: the run stopped after 7 iterations, with ``topopt.not_converged`` and its field;
+- ``coverage-fail``: a converged run with its figures and field, under a ``fail`` coverage;
+- ``short-history``: a converged run of 7 iterations with 6 compliance values;
+- ``unconverged-history``: a converged run whose last compliance change is 0.14 %, over the 0.1 % criterion;
 - ``out-of-range``: the field holds a density of 1.5;
-- ``short``: the field holds 3 values, not 4."""
+- ``short``: the field holds 3 values, not 4;
+- ``keep-soft``: kept element 2 has a density of 0.5;
+- ``id-missing``: the field's element ids leave out the kept element 2, with 4 values still;
+- ``id-duplicate``: the field lists element 1 twice and element 2 not at all;
+- ``other-field``: a converged run whose field holds other densities than ``ok``'s;
+- ``huge-field``: the field is padded past the host's 64 MiB cap on a density field."""
 
 from __future__ import annotations
 
@@ -60,6 +70,9 @@ provider = Provider(
 def _log(hook: str, params: HookParamsBase, ctx: Context) -> None:
     assert isinstance(params.input, dict)
     line = {"hook": hook, "mesh": params.input["mesh"], "outDir": str(ctx.out_dir)}
+    if hook == "mesh":
+        step = params.input["step"]
+        line |= {"step": step, "stepSha256": hashlib.sha256(Path(step).read_bytes()).hexdigest()}
     with LOG.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(line) + "\n")
 
@@ -115,20 +128,19 @@ def density(params: HookParamsBase, ctx: Context) -> HookResultBase:
         return HookResultBase(
             coverage=Coverage(status=Status.fail, reason=reason), artifacts=[], output=output
         )
-    values = {"out-of-range": [0.0, 0.5, 1.5, 1.0], "short": [0.0, 0.5, 1.0]}.get(MODE, [0.0, 0.5, 0.25, 1.0])
     converged = MODE != "not-converged"
     output = {
         "converged": converged,
         **({} if converged else {"code": "topopt.not_converged"}),
         "iterations": 7,
-        "compliance": [9.0, 8.0, 7.5, 7.25, 7.2, 7.19, 7.18],
+        "compliance": COMPLIANCE.get(MODE, [9.0, 8.0, 7.5, 7.25, 7.2, 7.19, 7.1899]),
         "achievedVolumeFraction": 0.4,
         "elements": ELEMENTS,
         "libraryVersion": "0.3.15",
     }
     artifacts = [
         ctx.write_artifact(
-            _name(ctx, sent["field"]), vtu(values), "application/vnd.kitware.vtu+xml", "density-field"
+            _name(ctx, sent["field"]), _field(), "application/vnd.kitware.vtu+xml", "density-field"
         )
     ]
     reason = (
@@ -136,9 +148,27 @@ def density(params: HookParamsBase, ctx: Context) -> HookResultBase:
         if converged
         else "topopt.not_converged: a density field is a suggestion"
     )
-    return HookResultBase(
-        coverage=Coverage(status=Status.unknown, reason=reason), artifacts=artifacts, output=output
-    )
+    status = Status.fail if MODE == "coverage-fail" else Status.unknown
+    return HookResultBase(coverage=Coverage(status=status, reason=reason), artifacts=artifacts, output=output)
+
+
+COMPLIANCE = {
+    "short-history": [9.0, 8.0, 7.5, 7.25, 7.2, 7.19],
+    "unconverged-history": [9.0, 8.0, 7.5, 7.25, 7.2, 7.19, 7.18],
+}
+VALUES = {
+    "out-of-range": [1.0, 1.0, 1.5, 0.0],
+    "short": [1.0, 1.0, 0.0],
+    "keep-soft": [1.0, 0.5, 0.25, 0.0],
+    "other-field": [1.0, 1.0, 0.75, 0.0],
+}
+IDS = {"id-missing": [1, 3, 4, 5], "id-duplicate": [1, 1, 3, 4]}
+
+
+def _field() -> bytes:
+    values = VALUES.get(MODE, [1.0, 1.0, 0.25, 0.0])
+    data = vtu(values, ids=IDS.get(MODE))
+    return data + b" " * (64 * 1024**2) if MODE == "huge-field" else data
 
 
 provider.hook("solver", "mesh" if NAME == "solver-calculix" else "density")(

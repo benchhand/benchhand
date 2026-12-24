@@ -29,7 +29,7 @@ Relationships in diagram 1:
 | `checks_sha256` | `Sha256` | yes | The sha256 of the checks.json bytes the build published before this receipt |
 | `recipe` | `BuildRecipe` | yes |  |
 | `expected` | `ReceiptExpected[0..100000]` | yes | Each pair of the build's expected set, in its order, at most 100,000 |
-| `outputs` | `ReceiptOutput[0..100000]` | yes | Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000 |
+| `outputs` | `ReceiptOutput[0..100000]` | yes | Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then the features document of each built part in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000 |
 
 ### `BuildRecipe`
 

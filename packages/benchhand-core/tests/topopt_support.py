@@ -26,9 +26,11 @@ def array(raw: bytes, block_bytes: int = BLOCK_BYTES) -> str:
     return base64.b64encode(header).decode() + base64.b64encode(b"".join(blocks)).decode()
 
 
-def vtu(density: Sequence[float], block_bytes: int = BLOCK_BYTES) -> bytes:
-    """A VTU holding ``density``, one value per cell, as ``Float64``, with the cells' ids beside it."""
-    cells = struct.pack(f"<{len(density)}q", *range(1, len(density) + 1))
+def vtu(density: Sequence[float], block_bytes: int = BLOCK_BYTES, ids: Sequence[int] | None = None) -> bytes:
+    """A VTU holding ``density``, one value per cell, as ``Float64``, with the cells' ids beside it as ``Int64``:
+    ``ids``, or 1 to the count of cells."""
+    elements = range(1, len(density) + 1) if ids is None else ids
+    cells = struct.pack(f"<{len(elements)}q", *elements)
     values = struct.pack(f"<{len(density)}d", *density)
     return (
         '<?xml version="1.0"?>\n'

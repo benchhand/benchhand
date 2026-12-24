@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """A qualification leg's evidence record (spec 015, FR-049, FR-055; ``tools/ci/freecad_evidence.py``): its key, and
-that only a leg with both steps successful and every required case in its report, passed, is a pass."""
+that only a leg with every step successful and every required case in its reports, passed, is a pass."""
 
 from __future__ import annotations
 
@@ -101,7 +101,22 @@ MESH = [
     (MESH_MODULE, "test_the_revised_box_with_both_witnesses_on_its_ends_resolves_each_to_its_end_face"),
 ]
 """``solver/mesh`` with the bundle's gmsh, from the solver provider's own report."""
-GREEN = ("install=success", "tests=success", "mesh=success")
+TOPOPT_MODULE = "test_topopt_run"
+TOPOPT = [
+    (TOPOPT_MODULE, name)
+    for name in (
+        "test_the_cantilever_converges_within_200_iterations_to_the_volume_target",
+        "test_the_final_compliance_is_below_that_of_a_uniform_density_of_0_4_on_the_same_mesh",
+        "test_the_record_names_the_mesh_digest_the_version_the_part_the_load_cases_and_the_keep_set",
+        "test_two_runs_give_the_same_units_groups_mesh_quality_density_bounds_and_achieved_fraction",
+        "test_the_field_is_one_vtu_with_one_value_for_each_element_and_no_step_stl_or_glb_is_written",
+        "test_a_run_stopped_before_it_converges_returns_its_field_with_topopt_not_converged",
+    )
+]
+"""The topology run with the bundle's gmsh (M3.21), from its own report."""
+GREEN = ("install=success", "tests=success", "mesh=success", "topopt=success")
+ROOT_CASES = [case for case in REQUIRED if case not in MESH and case not in TOPOPT]
+"""The cases of the root workspace's report."""
 PASSED = report(REQUIRED)
 SKIPPED = report(REQUIRED, skipped=tuple(name for _, name in REQUIRED[:5]))
 
@@ -194,12 +209,13 @@ def test_skipped_tests_are_no_evidence(tmp_path: Path) -> None:
 
 
 def test_a_failed_install_and_no_junit_report_fail_the_leg(tmp_path: Path) -> None:
-    code, evidence = run(tmp_path, None, "install=failure", "tests=skipped", "mesh=skipped")
+    code, evidence = run(tmp_path, None, "install=failure", "tests=skipped", "mesh=skipped", "topopt=skipped")
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
         "the step install gave failure",
         "the step mesh gave skipped",
         "the step tests gave skipped",
+        "the step topopt gave skipped",
         "the tests wrote no JUnit report",
     ]
     assert evidence["tests"] is None
@@ -213,7 +229,7 @@ def test_the_required_cases_are_the_base_checks_the_export_and_read_back_and_the
         ("test_document_export_freecad", EXPORT),
         ("test_release_freecad", CANDIDATE),
     ]
-    assert REQUIRED[7:] == [*SOLVER, *MESH]
+    assert REQUIRED[7:] == [*SOLVER, *MESH, *TOPOPT]
 
 
 def test_a_green_leg_without_solver_cases_is_not_qualified(tmp_path: Path) -> None:
@@ -222,13 +238,15 @@ def test_a_green_leg_without_solver_cases_is_not_qualified(tmp_path: Path) -> No
     code, evidence = run(tmp_path, report(REQUIRED[:7]), *GREEN)
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
-        f"the required case {module}::{name} is not in the report" for module, name in [*SOLVER, *MESH]
+        f"the required case {module}::{name} is not in the report"
+        for module, name in [*SOLVER, *MESH, *TOPOPT]
     ]
 
 
-def test_a_leg_with_the_mesh_cases_in_their_own_report_is_a_pass(tmp_path: Path) -> None:
-    """The workflow's two reports: the root workspace's, and the solver provider's ``solver/mesh`` one."""
-    code, evidence = run(tmp_path, [report(REQUIRED[: -len(MESH)]), report(MESH)], *GREEN)
+def test_a_leg_with_the_mesh_and_topology_cases_in_their_own_reports_is_a_pass(tmp_path: Path) -> None:
+    """The workflow's three reports: the root workspace's, the solver provider's ``solver/mesh`` one and the
+    topology run's."""
+    code, evidence = run(tmp_path, [report(ROOT_CASES), report(MESH), report(TOPOPT)], *GREEN)
     assert (code, evidence["result"], evidence["reasons"]) == (0, "pass", [])
     assert evidence["tests"] == {"total": len(REQUIRED), "failures": 0, "errors": 0, "skipped": 0}
 
@@ -239,7 +257,7 @@ def test_a_leg_whose_mesh_cases_all_skipped_or_whose_mesh_report_is_missing_is_n
     """The review's gap (PR #1185, round 1): a mesh step whose every case skipped, as it does without a gmsh, left a
     passing record, since its outcome and its report weren't evidence."""
     skipped = report(MESH, skipped=tuple(name for _, name in MESH))
-    code, evidence = run(tmp_path, [report(REQUIRED[: -len(MESH)]), skipped], *GREEN)
+    code, evidence = run(tmp_path, [report(ROOT_CASES), skipped, report(TOPOPT)], *GREEN)
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
         f"the tests ran {len(REQUIRED)} with 0 failed, 0 errors and {len(MESH)} skipped; a pass needs at least one, "
@@ -247,11 +265,11 @@ def test_a_leg_whose_mesh_cases_all_skipped_or_whose_mesh_report_is_missing_is_n
         *(f"the required case {module}::{name} skipped" for module, name in MESH),
     ]
     (tmp_path / "none").mkdir()
-    code, evidence = run(tmp_path / "none", [report(REQUIRED[: -len(MESH)]), None], *GREEN)
+    code, evidence = run(tmp_path / "none", [report(ROOT_CASES), None, report(TOPOPT)], *GREEN)
     assert (code, evidence["reasons"]) == (1, ["the tests wrote no JUnit report"])
 
 
-@pytest.mark.parametrize("missing", [*SOLVER, *MESH], ids=lambda case: case[1])
+@pytest.mark.parametrize("missing", [*SOLVER, *MESH, *TOPOPT], ids=lambda case: case[1])
 def test_a_green_leg_without_any_one_solver_case_is_not_qualified(
     tmp_path: Path, missing: tuple[str, str]
 ) -> None:
@@ -261,7 +279,7 @@ def test_a_green_leg_without_any_one_solver_case_is_not_qualified(
 
 
 def test_a_missing_install_outcome_fails_the_leg(tmp_path: Path) -> None:
-    code, evidence = run(tmp_path, PASSED, "tests=success", "mesh=success")
+    code, evidence = run(tmp_path, PASSED, "tests=success", "mesh=success", "topopt=success")
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == ["the step install was not given"]
 
@@ -273,6 +291,7 @@ def test_no_step_outcome_fails_the_leg_for_each_missing_step(tmp_path: Path) -> 
         "the step install was not given",
         "the step tests was not given",
         "the step mesh was not given",
+        "the step topopt was not given",
     ]
 
 
@@ -307,3 +326,25 @@ def test_a_required_case_that_failed_fails_the_leg(tmp_path: Path) -> None:
     code, evidence = run(tmp_path, report(REQUIRED, failed=(EXPORT,)), *GREEN)
     assert (code, evidence["result"]) == (1, "fail")
     assert f"the required case test_document_export_freecad::{EXPORT} failed" in evidence["reasons"]  # type: ignore[operator]
+
+
+def test_a_leg_that_gives_no_topology_step_or_cases_is_not_qualified(tmp_path: Path) -> None:
+    """P2 regression (PR #1207, round 1): the topology step ran without its outcome or its report in the evidence,
+    so a leg whose topology run failed, or never ran, still left a passing record."""
+    code, evidence = run(tmp_path, [report(ROOT_CASES), report(MESH)], *GREEN[:3])
+    assert (code, evidence["result"]) == (1, "fail")
+    assert evidence["reasons"] == [
+        "the step topopt was not given",
+        *(f"the required case {module}::{name} is not in the report" for module, name in TOPOPT),
+    ]
+    failed = report(TOPOPT, failed=(TOPOPT[0][1],))
+    (tmp_path / "failed").mkdir()
+    code, evidence = run(tmp_path / "failed", [report(ROOT_CASES), report(MESH), failed], *GREEN)
+    assert (code, evidence["reasons"]) == (
+        1,
+        [
+            f"the tests ran {len(REQUIRED)} with 1 failed, 0 errors and 0 skipped; a pass needs at least one, all "
+            "passed and none skipped",
+            f"the required case {TOPOPT_MODULE}::{TOPOPT[0][1]} failed",
+        ],
+    )

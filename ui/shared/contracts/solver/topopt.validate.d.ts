@@ -4,6 +4,7 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validateTopoptSource: ValidateFunction;
 export declare const validateTopoptUnits: ValidateFunction;
 export declare const validateTopoptLibrary: ValidateFunction;
 export declare const validateTopoptMesh: ValidateFunction;

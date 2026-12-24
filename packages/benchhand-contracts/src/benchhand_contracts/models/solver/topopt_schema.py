@@ -4,9 +4,32 @@
 from __future__ import annotations
 
 from typing import Annotated, Literal
-from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field
+from benchhand_contracts.base import ContractModel
 from ..provider import protocol_schema
+
+
+class TopoptSource(ContractModel):
+    """
+    The build the design space came from: the saved version by its commit, and the part's files the core copied from the build, each the file the build's receipt lists
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version_commit: Annotated[str, Field(alias="versionCommit", pattern="^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    """
+    The commit of the saved version that was built, the build's identity
+    """
+    step_sha256: Annotated[str, Field(alias="stepSha256", pattern="^[0-9a-f]{64}$")]
+    """
+    The sha256 of the part's STEP, which solver/mesh meshed
+    """
+    features_sha256: Annotated[str, Field(alias="featuresSha256", pattern="^[0-9a-f]{64}$")]
+    """
+    The sha256 of the part's features document, which resolved the feature ids to faces
+    """
 
 
 class TopoptUnits(ContractModel):
@@ -170,6 +193,7 @@ class TopoptRecord(ContractModel):
     """
     The part whose design space was optimised
     """
+    source: TopoptSource
     label: Literal["density field; a suggestion, not a solid or a check result"]
     """
     What the field is: a suggestion for the agent to model from, never a solid or a check result

@@ -261,6 +261,7 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
         ("step/product.step", PROVIDER),
         ("viewer/product.glb", PROVIDER),
         *((f"kernel/cadquery/parts/{pn}/part.step", PROVIDER) for pn in SCENE),
+        *((f"kernel/cadquery/parts/{pn}/features.json", PROVIDER) for pn in sorted((*MADE, *SCENE))),
         (f"{SCENE_FILES}/scene.step", PROVIDER),
         (f"{SCENE_FILES}/scene.glb", PROVIDER),
     ]
@@ -447,7 +448,8 @@ def test_a_part_that_isn_t_made_is_credited_only_while_its_step_in_the_kernel_s_
     step = server.job_dir(job_id) / "kernel" / "cadquery" / "parts" / "LMP-0003" / "part.step"
     receipt = json.loads((server.job_dir(job_id) / "receipt.json").read_bytes())
     assert [(row["role"], row["subject"]) for row in receipt["outputs"]] == [
-        ("kernel/cadquery/parts/LMP-0003/part.step", "LMP-0003")
+        ("kernel/cadquery/parts/LMP-0003/part.step", "LMP-0003"),
+        ("kernel/cadquery/parts/LMP-0003/features.json", "LMP-0003"),
     ]
     assert _credited(server, job_id)
 

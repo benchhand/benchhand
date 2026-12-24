@@ -4,14 +4,16 @@
 
 // The record the core writes beside a topology field (design-v8.7 §6 Topology optimisation; M3.21, bead
 // bhn-ni4ib.22). A density field is a suggestion that judges nothing, so the record says what it came from: the
-// digest of the mesh the core kept, the scikit-topt version, the part, the load cases in terms of the mesh's
-// groups, and the keep set. The provider's `solver/density` output holds the run's figures and never this record
+// commit of the saved version and the digests of the part's STEP and features document, which the core copied from
+// that version's build after holding the build to its receipt, the digest of the mesh the core kept, the scikit-topt
+// version, the part, the load cases in terms of the mesh's groups, and the keep set. The provider's `solver/density` output holds the run's figures and never this record
 // (provider/protocol, `SolverDensityOutput`); the core joins them with the mesh hook's output, and measures the
 // field's density bounds itself from the bytes it keeps.
 
 import "@typespec/json-schema";
 import "../project/shared.tsp";
 import "../provider/protocol.tsp";
+import "../store/manifest.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -23,7 +25,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `solver/topopt.schema.json` (version `0.1.0`) is provisional and new. Its root, `TopoptRecord`, is the record the core writes beside a density field (design-v8.7 §6 Topology optimisation; M3.21, bead `bhn-ni4ib.22`): the part, the units, the mesh the core kept (its digest, the gmsh version, the counts, the mesh quality and each group's role, feature and size, with the digest of the group map), the scikit-topt version, the material, the load cases and the keep set in terms of the groups, the run's targets and figures, the density bounds the core measured in the field, and the field's name and digest. A run that converged has no `code`, and one that reached its iteration limit has `topopt.not_converged`: a refusal writes no field and so no record. Migration note: none, because the contract is new.
+        `solver/topopt.schema.json` (version `0.1.0`) is provisional and new. Its root, `TopoptRecord`, is the record the core writes beside a density field (design-v8.7 §6 Topology optimisation; M3.21, bead `bhn-ni4ib.22`): the part, its `source` (the commit of the saved version whose build gave the design space, and the sha256 of the part's STEP and features document as the build's receipt lists them), the units, the mesh the core kept (its digest, the gmsh version, the counts, the mesh quality and each group's role, feature and size, with the digest of the group map), the scikit-topt version, the material, the load cases and the keep set in terms of the groups, the run's targets and figures, the density bounds the core measured in the field, and the field's name and digest. A run that converged has no `code`, and one that reached its iteration limit has `topopt.not_converged`: a refusal writes no field and so no record. The field and the record are published together in a new folder of `.benchhand/cache/topopt/`. Migration note: none, because the contract is new.
         """,
     }
   ]
@@ -48,6 +50,8 @@ namespace Solver.Topopt;
 model TopoptRecord {
   /** The part whose design space was optimised */
   part: Project.Shared.ProjectPartNumber;
+
+  source: TopoptSource;
 
   /** What the field is: a suggestion for the agent to model from, never a solid or a check result */
   label: "density field; a suggestion, not a solid or a check result";
@@ -105,6 +109,18 @@ model TopoptRecord {
 
   density: TopoptDensity;
   field: TopoptField;
+}
+
+/** The build the design space came from: the saved version by its commit, and the part's files the core copied from the build, each the file the build's receipt lists */
+model TopoptSource {
+  /** The commit of the saved version that was built, the build's identity */
+  versionCommit: Store.Manifest.CommitId;
+
+  /** The sha256 of the part's STEP, which solver/mesh meshed */
+  stepSha256: Provider.Protocol.Sha256;
+
+  /** The sha256 of the part's features document, which resolved the feature ids to faces */
+  featuresSha256: Provider.Protocol.Sha256;
 }
 
 /** The units of every number in the record and of the mesh behind it */
@@ -202,6 +218,15 @@ model TopoptField {
   elements: integer;
 }
 
+@@example(
+  TopoptSource,
+  #{
+    versionCommit: "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+    stepSha256: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+    featuresSha256: "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9",
+  }
+);
+
 @@example(TopoptUnits, #{ length: "mm", force: "N", stress: "MPa" });
 
 @@example(TopoptLibrary, #{ name: "scikit-topt", version: "0.3.15" });
@@ -228,6 +253,11 @@ model TopoptField {
   TopoptRecord,
   #{
     part: "BEAM-0001",
+    source: #{
+      versionCommit: "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+      stepSha256: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+      featuresSha256: "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9",
+    },
     label: "density field; a suggestion, not a solid or a check result",
     units: #{ length: "mm", force: "N", stress: "MPa" },
     library: #{ name: "scikit-topt", version: "0.3.15" },

@@ -5,10 +5,13 @@
 """The record beside a topology field (``contracts/solver/topopt.tsp``; design-v8.7 §6 Topology optimisation; K-3,
 C-42; M3.21).
 
-It joins what the core holds when a run is done: the request, the mesh it kept, the provider's output and the field's
-bytes. The mesh digest, the scikit-topt version, the part, the load cases in terms of the mesh's groups and the keep set
-are in it, with the density bounds the core read from the field itself. The provider's own account of the field isn't
-taken for them. The record is JSON with sorted keys, so two runs that agree write the same bytes."""
+It joins what the core holds when a run is done: the request, the build its design space came from, the mesh it kept,
+the provider's output and the field's bytes. The version commit and the digests of the STEP and features document the
+core copied from that build (:mod:`~benchhand_core.topopt.source`), the mesh digest, the scikit-topt version, the
+part, the load cases in terms of the mesh's groups and the keep set are in it, with the density bounds the core read
+from the field itself. The provider's own account of the field isn't taken for them, and its figures are held to the
+request and the field first (:mod:`~benchhand_core.topopt.figures`). The record is JSON with sorted keys, so two runs
+that agree write the same bytes."""
 
 from __future__ import annotations
 
@@ -22,9 +25,11 @@ from benchhand_contracts.models.provider.protocol_schema import SolverDensityOut
 from benchhand_contracts.models.solver.topopt_schema import TopoptRecord
 
 from benchhand_core.topopt.errors import Stopped
+from benchhand_core.topopt.field import Field
 from benchhand_core.topopt.mesh import CoreMesh
 from benchhand_core.topopt.plan import GroupPlan
 from benchhand_core.topopt.request import TopoptRequest
+from benchhand_core.topopt.source import StagedSource
 
 __all__ = ["LABEL", "SCHEMA", "FieldFile", "build_record", "record_bytes"]
 
@@ -34,29 +39,32 @@ LABEL = "density field; a suggestion, not a solid or a check result"
 
 @dataclass(frozen=True)
 class FieldFile:
-    """The field the core kept: its file ``name``, its ``data`` and the ``density`` read from it."""
+    """The field the core kept: its file ``name``, its ``data`` and the densities and element ids read from it."""
 
     name: str
     data: bytes
-    density: list[float]
+    field: Field
 
 
 def build_record(
-    request: TopoptRequest, plan: GroupPlan, mesh: CoreMesh, output: SolverDensityOutput, field: FieldFile
+    request: TopoptRequest,
+    staged: tuple[StagedSource, GroupPlan, CoreMesh],
+    output: SolverDensityOutput,
+    field: FieldFile,
 ) -> TopoptRecord:
-    """The record of ``request``, whose run gave ``output`` and ``field``, on the mesh the core kept. Raises :class:`~benchhand_core.topopt.errors.Stopped` for output that has no figures, or
-    that disagrees with the mesh or the field, or a record its contract refuses."""
-    density = field.density
-    if output.iterations is None or output.compliance is None or output.achieved_volume_fraction is None:
-        raise Stopped.field_invalid("the solver/density output of a field has no run figures")
-    if not output.iterations or not len(density) == output.elements == mesh.output.elements:
-        raise Stopped.field_invalid(
-            f"the field holds {len(density)} values, the output says {output.elements} and the mesh has "
-            f"{mesh.output.elements} volume elements"
-        )
+    """The record of ``request``, on the source and mesh the core ``staged`` for its plan, whose run gave ``output``
+    and ``field``, both checked already. Raises :class:`~benchhand_core.topopt.errors.Stopped` for a record its
+    contract refuses."""
+    source, plan, mesh = staged
+    density = field.field.density
     features = {each["id"]: each["feature"] for each in plan.groups}
     body: dict[str, Any] = {
-        "part": request.part,
+        "part": request.source.part,
+        "source": {
+            "versionCommit": source.source.version_commit,
+            "stepSha256": source.built.step.sha256,
+            "featuresSha256": source.built.features.sha256,
+        },
         "label": LABEL,
         "units": {"length": "mm", "force": "N", "stress": "MPa"},
         "library": {"name": "scikit-topt", "version": output.library_version},

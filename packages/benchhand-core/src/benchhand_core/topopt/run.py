@@ -5,19 +5,24 @@
 """One topology run: the mesh, the core's copy of it, the density run and the record (design-v8.7 §6 Topology
 optimisation; O25, C-25, C-42, K-3; M3.21, bead bhn-ni4ib.22).
 
-The order is fixed. ``solver/mesh`` on ``solver-calculix`` meshes the part's STEP with one group for each feature and role
-(:mod:`~benchhand_core.topopt.plan`). The core checks and keeps its own copy of the mesh and the group map
-(:mod:`~benchhand_core.topopt.mesh`). ``solver/density`` on ``topopt-scikit`` is sent that copy, never the files the mesh
-provider wrote. A field the provider returns is read by the core (:mod:`~benchhand_core.topopt.field`), and the field and
-its record (:mod:`~benchhand_core.topopt.record`) are written to the request's destination, the field first and the record
-last, each by an atomic rename. A run that wrote only the field has no record, and a later run replaces both.
+The order is fixed. The core copies the part's STEP and features document from its build, held to the build's receipt
+(:mod:`~benchhand_core.topopt.source`). ``solver/mesh`` on ``solver-calculix`` meshes that copy of the STEP with one group
+for each feature and role (:mod:`~benchhand_core.topopt.plan`). The core checks and keeps its own copy of the mesh and the
+group map (:mod:`~benchhand_core.topopt.mesh`). ``solver/density`` on ``topopt-scikit`` is sent that copy, never the files
+the mesh provider wrote. A field the provider returns with an ``unknown`` coverage is read by the core
+(:mod:`~benchhand_core.topopt.field`), its figures and field are held to the request and the mesh
+(:mod:`~benchhand_core.topopt.figures`), and the field and its record (:mod:`~benchhand_core.topopt.record`) are
+published together as a new folder of the project's topology cache (:mod:`~benchhand_core.topopt.publish`), never over
+one that is there.
 
 A run that converged, and one that reached its iteration limit (``topopt.not_converged``), have a field and a record.
-Every other end, a refusal or a failure of either provider, a reply the core can't use or a destination that can't be
-written, has a finding and writes nothing. A field is a suggestion: nothing here is a check or a pass."""
+Every other end, a build that doesn't hold, a refusal or a failure of either provider, a reply the core can't use or a
+run folder that can't be published, has a finding and publishes nothing. A field is a suggestion: nothing here is a
+check or a pass."""
 
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping
@@ -30,31 +35,44 @@ from benchhand_contracts.models.provider.protocol_schema import SolverDensityOut
 from benchhand_contracts.models.solver.topopt_schema import TopoptRecord
 
 from benchhand_core.middleware.step import ToolReport
+from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import ProviderFailure, ProviderHost
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome, PendingCall
 from benchhand_core.providers.findings import failure_finding
-from benchhand_core.storage.atomic import write_atomic
 from benchhand_core.topopt.errors import Stopped
-from benchhand_core.topopt.field import FieldError, read_density
+from benchhand_core.topopt.field import FieldError, read_field
+from benchhand_core.topopt.figures import check_field, check_figures
 from benchhand_core.topopt.mesh import CoreMesh, keep_mesh
 from benchhand_core.topopt.plan import GroupPlan, plan_groups
+from benchhand_core.topopt.publish import FIELD_NAME, RECORD_NAME, publish
 from benchhand_core.topopt.record import FieldFile, build_record, record_bytes
-from benchhand_core.topopt.request import TopoptRequest
+from benchhand_core.topopt.request import BuildSource, TopoptRequest
+from benchhand_core.topopt.source import StagedSource, stage_source
 
-__all__ = ["DENSITY_PROVIDER", "FIELD_ROLE", "MESH_PROVIDER", "TopoptOutcome", "TopoptRequest", "run_topopt"]
+__all__ = [
+    "DENSITY_PROVIDER",
+    "FIELD_ROLE",
+    "MESH_PROVIDER",
+    "BuildSource",
+    "TopoptOutcome",
+    "TopoptRequest",
+    "run_topopt",
+]
 
 MESH_PROVIDER = "solver-calculix"
 DENSITY_PROVIDER = "topopt-scikit"
 FIELD_ROLE = "density-field"
 _DENSITY_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverDensityOutput"
 _POLL_S = 0.25
+_RUN = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
+"""A run folder's name: a ULID."""
 
 
 @dataclass(frozen=True)
 class TopoptOutcome:
-    """What a run came to: the ``record`` and the paths of the field and the record it wrote, or the ``finding`` that
-    stopped it. ``reason`` is a provider's coverage reason, which starts with its code, such as ``topopt.no_support``,
+    """What a run came to: the ``record`` and the paths of the field and the record it published, or the ``finding``
+    that stopped it. ``reason`` is a provider's coverage reason, which starts with its code, such as ``topopt.no_support``,
     when a provider refused the request."""
 
     record: TopoptRecord | None = None
@@ -118,30 +136,39 @@ def run_topopt(
     work: Path,
     cancelled: Callable[[], bool] = lambda: False,
 ) -> TopoptOutcome:
-    """Run ``request`` on the providers of ``host``. ``work`` is an existing folder for the run's scratch: the run
-    makes one folder of its own in it and removes that folder when it ends."""
+    """Run ``request`` on the providers of ``host``, whose project folder holds the build of its source and the
+    topology cache. ``work`` is an existing folder for the run's scratch: the run makes one folder of its own in it
+    and removes that folder when it ends."""
+    run = new_ulid() if request.run is None else request.run
+    if not _RUN.fullmatch(run):
+        stopped = Stopped.write_failed(f"the run folder's name {run[:64]!r} isn't a ULID")
+        return TopoptOutcome(finding=stopped.finding)
     hooks = _Hooks(host, report, cancelled)
     plan = plan_groups(request.cases, request.keep)
     folder = Path(tempfile.mkdtemp(prefix="topopt-", dir=work))
     try:
-        mesh = _mesh(hooks, request, plan, folder)
+        source = stage_source(host.project_root, request.source, folder / "source")
+        mesh = _mesh(hooks, (request, source), plan, folder)
         output, field = _density(hooks, request, plan, mesh, folder)
-        record = build_record(request, plan, mesh, output, field)
-        field_path, record_path = _publish(request, field, record)
+        record = build_record(request, (source, plan, mesh), output, field)
+        published = publish(host.project_root, run, (field.data, record_bytes(record)))
     except Stopped as stopped:
         return TopoptOutcome(finding=stopped.finding, reason=stopped.reason)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-    return TopoptOutcome(record, field_path, record_path)
+    return TopoptOutcome(record, published / FIELD_NAME, published / RECORD_NAME)
 
 
-def _mesh(hooks: _Hooks, request: TopoptRequest, plan: GroupPlan, folder: Path) -> CoreMesh:
-    """The core's copy of the mesh ``solver-calculix`` made for ``plan``, in ``folder / core``."""
+def _mesh(
+    hooks: _Hooks, asked: tuple[TopoptRequest, StagedSource], plan: GroupPlan, folder: Path
+) -> CoreMesh:
+    """The core's copy of the mesh ``solver-calculix`` made of the staged source for ``plan``, in ``folder / core``."""
+    request, source = asked
     out = folder / "mesh"
     out.mkdir()
     body = {
-        "step": str(request.step),
-        "features": str(request.features),
+        "step": str(source.built.step.path),
+        "features": str(source.built.features.path),
         "sizeMm": request.size_mm,
         "order": 1,
         "groups": list(plan.groups),
@@ -157,10 +184,10 @@ def _mesh(hooks: _Hooks, request: TopoptRequest, plan: GroupPlan, folder: Path) 
 def _density(
     hooks: _Hooks, request: TopoptRequest, plan: GroupPlan, mesh: CoreMesh, folder: Path
 ) -> tuple[SolverDensityOutput, FieldFile]:
-    """The run on the core's copy of ``mesh``: the provider's output and the field the core read."""
+    """The run on the core's copy of ``mesh``: the provider's output and the field the core read, each checked."""
     out = folder / "density"
     out.mkdir()
-    name = f"{request.name}.vtu"
+    name = FIELD_NAME
     body = {
         "mesh": str(mesh.mesh),
         "meshSha256": mesh.mesh_sha256,
@@ -176,9 +203,19 @@ def _density(
     outcome = hooks.call(DENSITY_PROVIDER, "density", out, body)
     output = _output(outcome)
     fields = [each for each in outcome.artifacts if each.role == FIELD_ROLE]
-    if output.iterations is None or len(fields) != 1 or fields[0].name != name:
-        raise Stopped.density_refused(outcome.reason or "solver/density gave no field")
-    return output, _field(fields[0])
+    if (
+        outcome.coverage != "unknown"
+        or output.iterations is None
+        or len(fields) != 1
+        or fields[0].name != name
+    ):
+        raise Stopped.density_refused(
+            outcome.reason or f"solver/density gave coverage {outcome.coverage} and no field the core keeps"
+        )
+    check_figures(output, request.volume_fraction, request.max_iterations)
+    field = _field(fields[0])
+    check_field(field.field, output, mesh, plan)
+    return output, field
 
 
 def _output(outcome: HookOutcome) -> SolverDensityOutput:
@@ -192,21 +229,6 @@ def _output(outcome: HookOutcome) -> SolverDensityOutput:
 
 def _field(artifact: VerifiedArtifact) -> FieldFile:
     try:
-        return FieldFile(artifact.name, artifact.data, read_density(artifact.data))
+        return FieldFile(artifact.name, artifact.data, read_field(artifact.data))
     except FieldError as error:
         raise Stopped.field_invalid(str(error)) from error
-
-
-def _publish(request: TopoptRequest, field: FieldFile, record: TopoptRecord) -> tuple[Path, Path]:
-    """Write the field, then its record, in the request's destination."""
-    field_path = request.destination / field.name
-    record_path = request.destination / f"{request.name}.record.json"
-    try:
-        request.destination.mkdir(parents=True, exist_ok=True)
-        write_atomic(field_path, field.data)
-        write_atomic(record_path, record_bytes(record))
-    except OSError as error:
-        raise Stopped.write_failed(
-            f"the field and its record couldn't be written below {request.destination}: {error}"
-        ) from error
-    return field_path, record_path

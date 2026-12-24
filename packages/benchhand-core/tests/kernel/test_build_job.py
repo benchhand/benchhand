@@ -48,12 +48,14 @@ RECEIPT_ROLES = [
     "step/product.step",
     "viewer/product.glb",
     *(f"kernel/cadquery/parts/{pn}/part.step" for pn in LAMP_PARTS if pn not in MADE),
+    *(f"kernel/cadquery/parts/{pn}/features.json" for pn in LAMP_PARTS),
     "assemble/models/assembly/scene.step",
     "assemble/models/assembly/scene.glb",
 ]
 """The receipt's outputs of a build of every lamp part: the made parts' STEP roles, the product STEP and GLB the
-assemble stage wrote, then each other part's STEP in its kernel's folder, the evidence it built, then the scene
-STEP and GLB in the assemble stage's folder, the stage's evidence."""
+assemble stage wrote, then each other part's STEP in its kernel's folder, the evidence it built, then each part's
+features document in its kernel's folder, then the scene STEP and GLB in the assemble stage's folder, the stage's
+evidence."""
 ASSEMBLED = {
     "productStep": "product-step",
     "sceneStep": "scene-step",
@@ -91,12 +93,14 @@ class FakeKernel:
     """Passes every part it is asked for with a verified artifact at each destination its request names, the STEP's
     bytes ``step_of(pn)``, except the parts of ``failing``, and records each stage it was sent. It answers an
     ``assemble`` stage with the four files at their destinations, ``assembled_of(key)``, unless ``assembly`` names a
-    way it goes wrong: ``fail``, a failed call; ``elsewhere``, the product STEP written at another name."""
+    way it goes wrong: ``fail``, a failed call; ``elsewhere``, the product STEP written at another name.
+    ``features(pn)``, when given, is the bytes of the part's features document."""
 
     failing: Collection[str] = ()
     asked: list[tuple[KernelName, Path, list[str]]] = field(default_factory=list)
     assembly: str | None = None
     assembles: list[tuple[KernelName, Path, KernelBuildAssembleInput]] = field(default_factory=list)
+    features: Callable[[str], bytes] | None = None
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         self.asked.append((kernel, out_dir, [each.pn for each in stage.parts]))
@@ -110,6 +114,8 @@ class FakeKernel:
             outputs = part.outputs.model_dump(by_alias=True, exclude_none=True)
             for key, role in ROLES.items():
                 data = step_of(part.pn) if key == "step" else f"{key} of {part.pn}".encode()
+                if key == "features" and self.features is not None:
+                    data = self.features(part.pn)
                 artifacts.append(artifact(out_dir, outputs[key], role, data))
             record = Path(outputs["record"]).relative_to(out_dir).as_posix()
             rows.append({"pn": part.pn, "status": "pass", "warnings": [], "record": record})
@@ -186,8 +192,11 @@ def test_a_lamp_fdm_build_writes_its_receipt_checks_and_outputs_into_the_job_dir
         "assemble/models/assembly/scene.step": assembled_of("sceneStep"),
         "assemble/models/assembly/scene.glb": assembled_of("sceneGlb"),
     }
+    features = {
+        f"kernel/cadquery/parts/{pn}/features.json": f"features of {pn}".encode() for pn in LAMP_PARTS
+    }
     assert [row["sha256"] for row in receipt["outputs"]] == [
-        hashlib.sha256(products.get(row["role"], step_of(row["subject"]))).hexdigest()
+        hashlib.sha256({**products, **features}.get(row["role"], step_of(row["subject"]))).hexdigest()
         for row in receipt["outputs"]
     ]
     assert [(each["check"], each["subject"]) for each in checks["checks"]] == [

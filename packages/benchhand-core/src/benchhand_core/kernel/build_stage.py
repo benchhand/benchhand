@@ -25,8 +25,8 @@ accounts for each part asked, by the reply alone:
   ``kernel.reply_invalid``.
 
 So a part is built only from a STEP that is the provider's verified output at the destination this job planned for
-it; its verified GLB is kept beside it, the geometry of the ``assemble`` stage. Nothing here writes into the job
-directory."""
+it; its verified GLB is kept beside it, the geometry of the ``assemble`` stage, and its verified features document,
+which the build's receipt lists. Nothing here writes into the job directory."""
 
 from __future__ import annotations
 
@@ -57,6 +57,7 @@ from benchhand_core.record.finding import error
 
 __all__ = [
     "GLB_ROLE",
+    "FEATURES_ROLE",
     "REPLY_INVALID",
     "STEP_ROLE",
     "HostPartsKernel",
@@ -71,6 +72,7 @@ __all__ = [
 REPLY_INVALID = "kernel.reply_invalid"
 STEP_ROLE = "step"
 GLB_ROLE = "glb"
+FEATURES_ROLE = "features"
 _PARTS_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelBuildPartsOutput"
 _POLL_S = 0.25
 _ROLES = {
@@ -78,7 +80,7 @@ _ROLES = {
     "glb": GLB_ROLE,
     "manufactureStep": "manufacture-step",
     "record": "part-build",
-    "features": "features",
+    "features": FEATURES_ROLE,
 }
 """The role of each output a ``parts`` request names, by its key in the request's ``outputs``: the roles the kernel
 provider lists its artifacts under (``benchhand_kernel.build``)."""
@@ -212,12 +214,13 @@ def parts_of(name: str, outcome: HookOutcome) -> KernelParts:
 
 @dataclass
 class StageOutcome:
-    """What the reply of one stage says of each part asked: the verified STEP and GLB of each part built, and the
-    error of each part that failed, whose code and message its row takes."""
+    """What the reply of one stage says of each part asked: the verified STEP, GLB and features document of each
+    part built, and the error of each part that failed, whose code and message its row takes."""
 
     steps: dict[str, VerifiedArtifact] = field(default_factory=dict)
     failed: dict[str, Finding] = field(default_factory=dict)
     glbs: dict[str, VerifiedArtifact] = field(default_factory=dict)
+    features: dict[str, VerifiedArtifact] = field(default_factory=dict)
 
 
 def stage_outcome(out_dir: Path, stage: KernelBuildPartsInput, reply: KernelParts) -> StageOutcome:
@@ -288,3 +291,6 @@ def _match(
             glb = matched[part.pn].get(GLB_ROLE)
             if glb is not None:
                 outcome.glbs[part.pn] = glb
+            features = matched[part.pn].get(FEATURES_ROLE)
+            if features is not None:
+                outcome.features[part.pn] = features

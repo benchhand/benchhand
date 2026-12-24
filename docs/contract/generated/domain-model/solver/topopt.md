@@ -14,6 +14,7 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| topopt | composition via `source` | TopoptSource | 1 |
 | topopt | composition via `units` | TopoptUnits | 1 |
 | topopt | composition via `library` | TopoptLibrary | 1 |
 | TopoptMesh | association via `quality` | SolverMeshQuality (provider/protocol) | 0..1 |
@@ -34,6 +35,7 @@ Types of other contracts, drawn as stubs: [`provider/protocol`](../provider/prot
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `part` | `ProjectPartNumber` | yes | The part whose design space was optimised |
+| `source` | `TopoptSource` | yes |  |
 | `label` | `const density field; a suggestion, not a solid or a check result` | yes | What the field is: a suggestion for the agent to model from, never a solid or a check result |
 | `units` | `TopoptUnits` | yes |  |
 | `library` | `TopoptLibrary` | yes | The library that ran, with the version the provider reported |
@@ -51,6 +53,16 @@ Types of other contracts, drawn as stubs: [`provider/protocol`](../provider/prot
 | `achievedVolumeFraction` | `number` | yes | The share of the design space's volume the field keeps, from 0 to 1 |
 | `density` | `TopoptDensity` | yes |  |
 | `field` | `TopoptField` | yes |  |
+
+### `TopoptSource`
+
+The build the design space came from: the saved version by its commit, and the part's files the core copied from the build, each the file the build's receipt lists
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `versionCommit` | `CommitId` | yes | The commit of the saved version that was built, the build's identity |
+| `stepSha256` | `Sha256` | yes | The sha256 of the part's STEP, which solver/mesh meshed |
+| `featuresSha256` | `Sha256` | yes | The sha256 of the part's features document, which resolved the feature ids to faces |
 
 ### `TopoptUnits`
 

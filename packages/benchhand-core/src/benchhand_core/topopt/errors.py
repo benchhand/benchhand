@@ -25,6 +25,11 @@ class Stopped(Exception):
         self.reason = reason
 
     @classmethod
+    def source_invalid(cls, message: str) -> Stopped:
+        """A built part whose features document isn't the part's alone."""
+        return cls(error("topopt.source_invalid", SUBJECT, message, subject=SUBJECT))
+
+    @classmethod
     def mesh_invalid(cls, message: str) -> Stopped:
         """A ``solver/mesh`` reply the core can't use."""
         return cls(error("topopt.mesh_invalid", SUBJECT, message, subject=SUBJECT))

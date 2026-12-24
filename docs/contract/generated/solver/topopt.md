@@ -14,6 +14,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `part` | [`ProjectPartNumber`](../project/shared.md#projectpartnumber) | yes | The part whose design space was optimised |
+| `source` | [`TopoptSource`](#topoptsource) | yes |  |
 | `label` | `"density field; a suggestion, not a solid or a check result"` | yes | What the field is: a suggestion for the agent to model from, never a solid or a check result |
 | `units` | [`TopoptUnits`](#topoptunits) | yes |  |
 | `library` | [`TopoptLibrary`](#topoptlibrary) | yes | The library that ran, with the version the provider reported |
@@ -65,6 +66,11 @@ Example:
 ```json
 {
   "part": "BEAM-0001",
+  "source": {
+    "versionCommit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+    "stepSha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+    "featuresSha256": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9"
+  },
   "label": "density field; a suggestion, not a solid or a check result",
   "units": {
     "length": "mm",
@@ -150,6 +156,30 @@ Example:
 ```
 
 ## Definitions
+
+### `TopoptSource`
+
+The build the design space came from: the saved version by its commit, and the part's files the core copied from the build, each the file the build's receipt lists
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `versionCommit` | [`CommitId`](../store/manifest.md#commitid) | yes | The commit of the saved version that was built, the build's identity |
+| `stepSha256` | [`Sha256`](../provider/protocol.md#sha256) | yes | The sha256 of the part's STEP, which solver/mesh meshed |
+| `featuresSha256` | [`Sha256`](../provider/protocol.md#sha256) | yes | The sha256 of the part's features document, which resolved the feature ids to faces |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "versionCommit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+  "stepSha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  "featuresSha256": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9"
+}
+```
 
 ### `TopoptUnits`
 

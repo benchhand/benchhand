@@ -9,6 +9,7 @@ direction: right
     label: "topopt  «document»"
     shape: sql_table
     "part": "ProjectPartNumber" { constraint: "req" }
+    "source": "TopoptSource" { constraint: "req" }
     "label": "const density field; a suggestion, not a solid or a check r…" { constraint: "req" }
     "units": "TopoptUnits" { constraint: "req" }
     "library": "TopoptLibrary" { constraint: "req" }
@@ -26,6 +27,14 @@ direction: right
     "achievedVolumeFraction": "number" { constraint: "req" }
     "density": "TopoptDensity" { constraint: "req" }
     "field": "TopoptField" { constraint: "req" }
+  }
+  "solver_topopt__TopoptSource": {
+    class: owned
+    label: "TopoptSource  «type»"
+    shape: sql_table
+    "versionCommit": "CommitId" { constraint: "req" }
+    "stepSha256": "Sha256" { constraint: "req" }
+    "featuresSha256": "Sha256" { constraint: "req" }
   }
   "solver_topopt__TopoptUnits": {
     class: owned
@@ -104,6 +113,7 @@ direction: right
   link: "../../provider/protocol/kernelmasspropsoutput.svg"
 }
 
+"aggregate__solver_topopt"."solver_topopt"."source" -> "aggregate__solver_topopt"."solver_topopt__TopoptSource": "source [1]" { class: composition }
 "aggregate__solver_topopt"."solver_topopt"."units" -> "aggregate__solver_topopt"."solver_topopt__TopoptUnits": "units [1]" { class: composition }
 "aggregate__solver_topopt"."solver_topopt"."library" -> "aggregate__solver_topopt"."solver_topopt__TopoptLibrary": "library [1]" { class: composition }
 "aggregate__solver_topopt"."solver_topopt__TopoptMesh"."quality" -> "stub__provider_protocol__SolverMeshQuality": "quality [0..1]" { class: association }
