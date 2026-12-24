@@ -8,6 +8,25 @@ from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 
 
+class ReceiptExpected(ContractModel):
+    """
+    One (check, subject) pair the build expects exactly one result for. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    check: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$")]
+    """
+    The check id, as process/check-result's check
+    """
+    subject: Annotated[str, Field(max_length=512, min_length=1)]
+    """
+    What the check runs on, such as a part number, a load case or project
+    """
+
+
 class BuildRecipe(ContractModel):
     """
     The version a build read and the input files it staged. The object is closed
@@ -29,6 +48,37 @@ class BuildRecipe(ContractModel):
     """
 
 
+class ReceiptOutput(ContractModel):
+    """
+    One output a build wrote: its role, the path in the build tree, what it belongs to, the sha256 and size of one read of the file, and the producer that wrote it. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    role: Annotated[str, Field(max_length=4096, min_length=1, pattern="^[^/\\\\][^\\\\]*$")]
+    """
+    The output's path in the build tree, such as step/LMP-0001.step
+    """
+    subject: Annotated[str, Field(max_length=512, min_length=1)]
+    """
+    The part number or project the output belongs to
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+    """
+    size: Annotated[int, Field(ge=1, le=9007199254740991)]
+    """
+    The file's size in bytes, 1 or more: a role with no bytes isn't an output
+    """
+    producer: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9-]*$")]
+    """
+    The provider that wrote the file, such as kernel-build123d, or benchhand for the core
+    """
+
+
 class BuildReceipt(ContractModel):
     """
     Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree)
@@ -40,3 +90,11 @@ class BuildReceipt(ContractModel):
         populate_by_name=True,
     )
     recipe: BuildRecipe
+    expected: Annotated[list[ReceiptExpected], Field(max_length=100000)]
+    """
+    Each pair of the build's expected set, in its order, at most 100,000
+    """
+    outputs: Annotated[list[ReceiptOutput], Field(max_length=100000)]
+    """
+    Each planned output that holds bytes, in the plan's order, at most 100,000
+    """

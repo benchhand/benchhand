@@ -6,6 +6,18 @@
  */
 export interface BuildReceipt {
   recipe: BuildRecipe;
+  /**
+   * Each pair of the build's expected set, in its order, at most 100,000
+   *
+   * @maxItems 100000
+   */
+  expected: ReceiptExpected[];
+  /**
+   * Each planned output that holds bytes, in the plan's order, at most 100,000
+   *
+   * @maxItems 100000
+   */
+  outputs: ReceiptOutput[];
 }
 /**
  * The version a build read and the input files it staged. The object is closed
@@ -24,4 +36,42 @@ export interface BuildRecipe {
      */
     [k: string]: string;
   };
+}
+/**
+ * One (check, subject) pair the build expects exactly one result for. The object is closed
+ */
+export interface ReceiptExpected {
+  /**
+   * The check id, as process/check-result's check
+   */
+  check: string;
+  /**
+   * What the check runs on, such as a part number, a load case or project
+   */
+  subject: string;
+}
+/**
+ * One output a build wrote: its role, the path in the build tree, what it belongs to, the sha256 and size of one read of the file, and the producer that wrote it. The object is closed
+ */
+export interface ReceiptOutput {
+  /**
+   * The output's path in the build tree, such as step/LMP-0001.step
+   */
+  role: string;
+  /**
+   * The part number or project the output belongs to
+   */
+  subject: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  sha256: string;
+  /**
+   * The file's size in bytes, 1 or more: a role with no bytes isn't an output
+   */
+  size: number;
+  /**
+   * The provider that wrote the file, such as kernel-build123d, or benchhand for the core
+   */
+  producer: string;
 }

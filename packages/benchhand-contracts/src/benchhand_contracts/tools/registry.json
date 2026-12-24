@@ -336,6 +336,7 @@
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": true,
         "annotations": {
           "read_only": false,
           "destructive": true,
@@ -345,7 +346,7 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobCancelInput",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle",
@@ -363,6 +364,7 @@
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -372,11 +374,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobResultInput",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobResult",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "input_schema": "jobs.result.input.schema.json",
       "output_schema": "jobs.result.output.schema.json"
@@ -392,6 +394,7 @@
         "idempotency_key": "idempotency_key",
         "phase": 4,
         "flag": "jobs-start",
+        "v8_layout": true,
         "annotations": {
           "read_only": false,
           "destructive": false,
@@ -401,7 +404,7 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobStartInput",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
@@ -419,6 +422,7 @@
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -428,7 +432,7 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobStatusInput",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle",
@@ -553,13 +557,14 @@
       "descriptor": {
         "name": "model.build",
         "title": "Build the record",
-        "description": "Builds each part whose inputs changed in its kernel provider, CadQuery or build123d, from its `model.py`, and writes STEP AP242, GLB, each part's build record and `build.json` last into a staged build under `.benchhand/staging/<job-id>/`. A part whose inputs are unchanged stands in from its stored build. Runs at any stage: building is never checked against `flow.stage`. Every build is a job: the call waits for it, or returns its handle when it estimates the work at over 30 s. Refused before any kernel runs when the record fails its budget or completeness check, or `kernel` doesn't match a part's `model.py`. A failed or cancelled build stages nothing.",
+        "description": "Builds a saved version of the open project, such as 0.1.0, in a job: it resolves the version to its commit once, materialises that commit's source, [build.inputs] included, into a job directory, .benchhand/tmp/job-<ulid>/, and builds each made part from its model.py in its kernel provider, CadQuery or build123d, from the saved bytes, never the working tree. The job directory holds each part's STEP, GLB and build record, receipt.json, the version commit, the staged inputs' sha256, the expected set and each output with its sha256, and checks.json, one result per expected check: a check this build didn't run reads unknown, never pass, and an output it didn't make, such as the report or the viewer, is output.missing. Runs at any stage: building is never checked against flow.stage. The call returns the job's handle: jobs.status follows it, and jobs.result gives its payload. A version this project hasn't saved is build.version_unknown.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync-or-job",
         "idempotency_key": "idempotency_key",
         "phase": 4,
         "flag": "kernel-tools",
+        "v8_layout": true,
         "annotations": {
           "read_only": false,
           "destructive": false,
@@ -569,11 +574,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/model/build.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "model.build.input.schema.json",
       "output_schema": "model.build.output.schema.json"

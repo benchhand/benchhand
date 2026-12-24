@@ -4,7 +4,7 @@
   "title": "benchhand job id input, provisional",
   "description": "Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.2.1",
   "type": "object",
   "additionalProperties": false,
   "required": [

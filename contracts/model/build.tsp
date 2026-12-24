@@ -10,6 +10,7 @@ import "../common/finding.tsp";
 import "../jobs/job.tsp";
 import "../provider/protocol.tsp";
 import "../record/common.tsp";
+import "../store/manifest.tsp";
 import "../tool/descriptor.tsp";
 
 using TypeSpec.JsonSchema;
@@ -19,6 +20,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.3.0",
+      note: """
+        `model/build.schema.json` moves from 0.2.0 to 0.3.0, a breaking change, announced by the minor version while the contract is 0.x (design-v8.7 §5 Build, §14 M3.7; bead `bhn-ni4ib.8`). `model.build` builds a saved version: `BuildInput` gains the required `version`, the name of a saved version of the open project, such as `0.1.0`, which the build resolves to its commit once and materialises into a job directory, `.benchhand/tmp/job-<ulid>/`, never reading the working tree. `BuildPayload` gains the required `version` and `version_commit`, the commit the build read. The descriptor is `v8_layout`, so the server that binds a v8 project lists it, and its description names the job directory, its receipt and `checks.json`. Migration note: a caller names the version to build; a consumer of the payload reads `version` and `version_commit` beside `job_id`, `parts` and `assembly`.
+        """,
+    },
     #{
       version: "0.2.0",
       note: """
@@ -33,13 +40,14 @@ namespace Models.Build;
 const ModelBuildTool: Tool.Descriptor.ToolDescriptor = #{
   name: "model.build",
   title: "Build the record",
-  description: "Builds each part whose inputs changed in its kernel provider, CadQuery or build123d, from its `model.py`, and writes STEP AP242, GLB, each part's build record and `build.json` last into a staged build under `.benchhand/staging/<job-id>/`. A part whose inputs are unchanged stands in from its stored build. Runs at any stage: building is never checked against `flow.stage`. Every build is a job: the call waits for it, or returns its handle when it estimates the work at over 30 s. Refused before any kernel runs when the record fails its budget or completeness check, or `kernel` doesn't match a part's `model.py`. A failed or cancelled build stages nothing.",
+  description: "Builds a saved version of the open project, such as 0.1.0, in a job: it resolves the version to its commit once, materialises that commit's source, [build.inputs] included, into a job directory, .benchhand/tmp/job-<ulid>/, and builds each made part from its model.py in its kernel provider, CadQuery or build123d, from the saved bytes, never the working tree. The job directory holds each part's STEP, GLB and build record, receipt.json, the version commit, the staged inputs' sha256, the expected set and each output with its sha256, and checks.json, one result per expected check: a check this build didn't run reads unknown, never pass, and an output it didn't make, such as the report or the viewer, is output.missing. Runs at any stage: building is never checked against flow.stage. The call returns the job's handle: jobs.status follows it, and jobs.result gives its payload. A version this project hasn't saved is build.version_unknown.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync-or-job",
   idempotency_key: "idempotency_key",
   phase: 4,
   flag: "kernel-tools",
+  v8_layout: true,
   annotations: #{
     read_only: false,
     destructive: false,
@@ -51,11 +59,14 @@ const ModelBuildTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008) */
 @summary("model.build arguments, provisional")
 @id("https://benchhand.dev/contracts/model/build.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ModelBuildTool)
 @extension("x-tool-payload", BuildPayload)
 model BuildInput {
+  /** The saved version to build, such as 0.1.0 */
+  version: Store.Manifest.ManifestSemver;
+
   /** The parts to build, at least one and at most 5,000, each once; absent builds every part of the record */
   @minItems(1)
   @maxItems(5000)
@@ -73,6 +84,12 @@ model BuildInput {
 model BuildPayload {
   /** The parent build job, which names the staged build's folder */
   job_id: Jobs.Job.JobId;
+
+  /** The saved version the build read */
+  version: Store.Manifest.ManifestSemver;
+
+  /** The version's commit, the build's identity: the commit the job materialised its source from */
+  version_commit: Store.Manifest.CommitId;
 
   /** One row per requested part, at most 5,000 */
   @minItems(1)
@@ -130,10 +147,11 @@ model BuildPartError {
   line?: integer;
 }
 
-@@example(BuildInput, #{});
+@@example(BuildInput, #{ version: "0.1.0" });
 @@example(
   BuildInput,
   #{
+    version: "0.2.1",
     parts: #["LMP-0003", "LMP-0004"],
     kernel: "build123d",
     idempotency_key: "build:2026-12-18:01",
@@ -143,6 +161,8 @@ model BuildPartError {
   BuildPayload,
   #{
     job_id: "build-01JDQ4",
+    version: "0.1.0",
+    version_commit: "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
     parts: #[
       #{ pn: "LMP-0001", state: "reused" },
       #{ pn: "LMP-0003", state: "built" }
@@ -154,6 +174,8 @@ model BuildPartError {
   BuildPayload,
   #{
     job_id: "build-01JDQ5",
+    version: "0.1.1",
+    version_commit: "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
     parts: #[
       #{ pn: "LMP-0001", state: "built" },
       #{

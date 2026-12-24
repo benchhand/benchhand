@@ -10,7 +10,26 @@
             "inputs": {
               "font": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
             }
-          }
+          },
+          "expected": [
+            {
+              "check": "readback",
+              "subject": "LMP-0001"
+            },
+            {
+              "check": "outputs_present",
+              "subject": "project"
+            }
+          ],
+          "outputs": [
+            {
+              "role": "step/LMP-0001.step",
+              "subject": "LMP-0001",
+              "sha256": "9b1d3c5e7f2a4b6c8d0e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c",
+              "size": 48211,
+              "producer": "kernel-build123d"
+            }
+          ]
         }
       ],
       "invalid": [
@@ -18,7 +37,27 @@
           "example": 0,
           "mutation": "remove-property",
           "pointer": "/recipe",
-          "instance": {}
+          "instance": {
+            "expected": [
+              {
+                "check": "readback",
+                "subject": "LMP-0001"
+              },
+              {
+                "check": "outputs_present",
+                "subject": "project"
+              }
+            ],
+            "outputs": [
+              {
+                "role": "step/LMP-0001.step",
+                "subject": "LMP-0001",
+                "sha256": "9b1d3c5e7f2a4b6c8d0e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c",
+                "size": 48211,
+                "producer": "kernel-build123d"
+              }
+            ]
+          }
         },
         {
           "example": 0,
@@ -31,6 +70,25 @@
                 "font": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
               }
             },
+            "expected": [
+              {
+                "check": "readback",
+                "subject": "LMP-0001"
+              },
+              {
+                "check": "outputs_present",
+                "subject": "project"
+              }
+            ],
+            "outputs": [
+              {
+                "role": "step/LMP-0001.step",
+                "subject": "LMP-0001",
+                "sha256": "9b1d3c5e7f2a4b6c8d0e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c",
+                "size": 48211,
+                "producer": "kernel-build123d"
+              }
+            ],
             "x-conformance-unknown": true
           }
         },
@@ -41,6 +99,25 @@
           "instance": {
             "recipe": [
               "not-an-object"
+            ],
+            "expected": [
+              {
+                "check": "readback",
+                "subject": "LMP-0001"
+              },
+              {
+                "check": "outputs_present",
+                "subject": "project"
+              }
+            ],
+            "outputs": [
+              {
+                "role": "step/LMP-0001.step",
+                "subject": "LMP-0001",
+                "sha256": "9b1d3c5e7f2a4b6c8d0e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c",
+                "size": 48211,
+                "producer": "kernel-build123d"
+              }
             ]
           }
         }

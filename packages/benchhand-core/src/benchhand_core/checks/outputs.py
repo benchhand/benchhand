@@ -33,7 +33,14 @@ from benchhand_contracts.models.process.check_result_schema import (
 from benchhand_core.checks.expected import OUTPUTS_PRESENT, PROJECT, ExpectedPair, Parts, made_parts
 from benchhand_core.checks.matching import passed, result
 
-__all__ = ["OUTPUT_MISSING", "OUTPUT_UNPLANNED", "PlannedOutput", "core_outputs", "outputs_present"]
+__all__ = [
+    "OUTPUT_MISSING",
+    "OUTPUT_UNPLANNED",
+    "PlannedOutput",
+    "core_outputs",
+    "measured_outputs",
+    "outputs_present",
+]
 
 OUTPUT_MISSING = "output.missing"
 OUTPUT_UNPLANNED = "output.unplanned"
@@ -106,6 +113,14 @@ def _measure(root: Path, output: PlannedOutput) -> dict[str, object] | None:
     return {"role": output.role, "subject": output.subject, "sha256": digest, "size": size}
 
 
+def measured_outputs(
+    plan: Iterable[PlannedOutput], root: Path
+) -> list[tuple[PlannedOutput, dict[str, object] | None]]:
+    """Each planned output of ``plan`` with its ``{role, subject, sha256, size}`` in the build tree ``root``, from
+    one read of one open file, or None when no regular file with bytes stands at its role."""
+    return [(output, _measure(root, output)) for output in plan]
+
+
 def outputs_present(
     plan: Iterable[PlannedOutput], root: Path, unplanned: Sequence[PlannedOutput] = ()
 ) -> CheckResult:
@@ -114,7 +129,7 @@ def outputs_present(
     ``report``, and ``output.missing`` each planned role without bytes."""
     pair = ExpectedPair(OUTPUTS_PRESENT, PROJECT, milestone=CheckResultMilestone.release)
     planned = list(plan)
-    measured = [(output, _measure(root, output)) for output in planned]
+    measured = measured_outputs(planned, root)
     missing = [output.role for output, found in measured if found is None]
     if unplanned:
         roles = [output.role for output in unplanned]

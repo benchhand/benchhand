@@ -132,7 +132,11 @@ def test_the_receipt_s_hashes_are_the_version_tree_s(lamp: tuple[World, str, pyg
     tree_sha = hashlib.sha256(_blob(project, commit, FONT)).hexdigest()
     manifest = read_manifest(pygit2.Repository(str(project.root)), commit, ".")
     assert manifest is not None
-    assert receipt == {"recipe": {"version_commit": str(commit), "inputs": {"font": tree_sha}}}
+    assert receipt == {
+        "recipe": {"version_commit": str(commit), "inputs": {"font": tree_sha}},
+        "expected": [],
+        "outputs": [],
+    }
     assert manifest.inputs["font"].sha256 == tree_sha
 
 
@@ -577,7 +581,11 @@ def test_a_receipt_is_whole_or_absent_after_a_short_write_and_a_retry_publishes_
     assert not (job.folder / "receipt.json").exists()
     written = write_receipt(job)
     assert isinstance(written, Path), written
-    expected = {"recipe": {"version_commit": str(job.version_commit), "inputs": {}}}
+    expected = {
+        "recipe": {"version_commit": str(job.version_commit), "inputs": {}},
+        "expected": [],
+        "outputs": [],
+    }
     assert json.loads(written.read_bytes()) == expected
     with pytest.raises(FileExistsError):
         write_receipt(job)

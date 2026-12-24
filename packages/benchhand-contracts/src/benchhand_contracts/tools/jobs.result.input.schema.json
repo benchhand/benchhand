@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/jobs.result.input.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.2.1",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobResultInput",
-    "version": "0.2.0"
+    "version": "0.2.1"
   },
   "description": "The arguments of jobs.result, whose payload is JobResult",
   "type": "object",

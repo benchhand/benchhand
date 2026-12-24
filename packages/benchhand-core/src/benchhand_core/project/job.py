@@ -47,7 +47,7 @@ import os
 import secrets
 import shutil
 import socket
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -81,6 +81,7 @@ __all__ = [
     "Job",
     "StagedInput",
     "open_job",
+    "publish_in_job",
     "write_receipt",
 ]
 
@@ -238,29 +239,53 @@ def _stage(
     )
 
 
-def write_receipt(job: Job) -> Path | Finding:
+def write_receipt(
+    job: Job,
+    *,
+    expected: Sequence[tuple[str, str]] = (),
+    outputs: Sequence[Mapping[str, object]] = (),
+) -> Path | Finding:
     """Publish ``receipt.json`` in the job directory, create-only: the recipe's version commit and the sha256 of
-    each staged input by name (``store/receipt``). Gives its path, or ``build.path_refused`` when the job's folder
-    is no longer the directory the job made, so nothing is written through a replacement. A receipt the job holds
-    already raises ``FileExistsError``."""
+    each staged input by name, the build's ``expected`` (check, subject) pairs and its ``outputs``, each a
+    ``ReceiptOutput`` (``store/receipt``). Gives its path, or ``build.path_refused`` when the job's folder is no
+    longer the directory the job made, so nothing is written through a replacement. A receipt the job holds already
+    raises ``FileExistsError``."""
     receipt = BuildReceipt.model_validate(
         {
             "recipe": {
                 "version_commit": str(job.version_commit),
                 "inputs": {name: staged.sha256 for name, staged in sorted(job.inputs.items())},
-            }
+            },
+            "expected": [{"check": check, "subject": subject} for check, subject in expected],
+            "outputs": [dict(each) for each in outputs],
         }
     )
     data = json.dumps(receipt.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode() + b"\n"
+    published = publish_in_job(job, RECEIPT_FILE, data)
+    return published if isinstance(published, Finding) else job.folder / RECEIPT_FILE
+
+
+def publish_in_job(job: Job, relative: str, data: bytes) -> Path | Finding:
+    """Publish ``data`` at ``relative``, a ``/``-separated path below the job directory, create-only and whole or
+    not at all, each folder on the way made and opened from the one above it with no link followed. Gives the
+    path, or ``build.path_refused`` when the job's folder is no longer the directory the job made or a folder on
+    the way is a link. A file already at ``relative`` raises ``FileExistsError``."""
+    *folders, name = relative.split("/")
     try:
         fd = _job_folder_again(job)
     except _Refused as stopped:
         return stopped.finding
     try:
-        _publish(fd, RECEIPT_FILE, data)
+        for each in folders:
+            child = _folder_in(fd, _entry_name(each, relative), relative, create=True)
+            os.close(fd)
+            fd = child
+        _publish(fd, _entry_name(name, relative), data)
+    except _Refused as stopped:
+        return stopped.finding
     finally:
         os.close(fd)
-    return job.folder / RECEIPT_FILE
+    return job.folder / relative
 
 
 def _job_folder_again(job: Job) -> int:
@@ -309,7 +334,9 @@ def _recipe_refusal(manifest: VersionManifest, commit: pygit2.Oid) -> Finding | 
     """``build.recipe_invalid`` when the receipt couldn't record the manifest's inputs, such as more of them than a
     recipe holds, so no job is made that could never get its receipt."""
     recipe = {
-        "recipe": {"version_commit": str(commit), "inputs": {n: e.sha256 for n, e in manifest.inputs.items()}}
+        "recipe": {"version_commit": str(commit), "inputs": {n: e.sha256 for n, e in manifest.inputs.items()}},
+        "expected": [],
+        "outputs": [],
     }
     found = violations(_RECEIPT, recipe)
     if not found:

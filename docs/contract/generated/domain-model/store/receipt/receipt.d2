@@ -9,6 +9,8 @@ direction: right
     label: "receipt  «document»"
     shape: sql_table
     "recipe": "BuildRecipe" { constraint: "req" }
+    "expected": "ReceiptExpected[0..100000]" { constraint: "req" }
+    "outputs": "ReceiptOutput[0..100000]" { constraint: "req" }
   }
   "store_receipt__BuildRecipe": {
     class: owned
@@ -17,6 +19,25 @@ direction: right
     "version_commit": "CommitId" { constraint: "req" }
     "inputs": "Sha256 by key" { constraint: "req" }
   }
+  "store_receipt__ReceiptExpected": {
+    class: owned
+    label: "ReceiptExpected  «type»"
+    shape: sql_table
+    "check": "string" { constraint: "req" }
+    "subject": "string" { constraint: "req" }
+  }
+  "store_receipt__ReceiptOutput": {
+    class: owned
+    label: "ReceiptOutput  «type»"
+    shape: sql_table
+    "role": "record" { constraint: "req" }
+    "subject": "string" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+    "size": "integer" { constraint: "req" }
+    "producer": "string" { constraint: "req" }
+  }
 }
 
 "aggregate__store_receipt"."store_receipt"."recipe" -> "aggregate__store_receipt"."store_receipt__BuildRecipe": "recipe [1]" { class: composition }
+"aggregate__store_receipt"."store_receipt"."expected" -> "aggregate__store_receipt"."store_receipt__ReceiptExpected": "expected [0..100000]" { class: composition }
+"aggregate__store_receipt"."store_receipt"."outputs" -> "aggregate__store_receipt"."store_receipt__ReceiptOutput": "outputs [0..100000]" { class: composition }

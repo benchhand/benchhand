@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/model.build.output.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1192,6 +1192,8 @@
       "additionalProperties": false,
       "required": [
         "job_id",
+        "version",
+        "version_commit",
         "parts",
         "assembly"
       ],
@@ -1199,6 +1201,14 @@
         "job_id": {
           "description": "The parent build job, which names the staged build's folder",
           "$ref": "#/$defs/jobs.job.JobId"
+        },
+        "version": {
+          "description": "The saved version the build read",
+          "$ref": "#/$defs/store.manifest.ManifestSemver"
+        },
+        "version_commit": {
+          "description": "The version's commit, the build's identity: the commit the job materialised its source from",
+          "$ref": "#/$defs/store.manifest.CommitId"
         },
         "parts": {
           "description": "One row per requested part, at most 5,000",
@@ -1217,6 +1227,8 @@
       "examples": [
         {
           "job_id": "build-01JDQ4",
+          "version": "0.1.0",
+          "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
           "parts": [
             {
               "pn": "LMP-0001",
@@ -1231,6 +1243,8 @@
         },
         {
           "job_id": "build-01JDQ5",
+          "version": "0.1.1",
+          "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
           "parts": [
             {
               "pn": "LMP-0001",
@@ -1316,6 +1330,16 @@
       "description": "A part number",
       "type": "string",
       "pattern": "^[A-Z]{2,5}-[0-9]{4}$"
+    },
+    "store.manifest.CommitId": {
+      "description": "A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+    },
+    "store.manifest.ManifestSemver": {
+      "description": "A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
     },
     "tool.descriptor.ToolName": {
       "description": "A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it",
