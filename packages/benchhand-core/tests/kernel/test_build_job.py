@@ -162,8 +162,7 @@ def test_a_part_the_kernel_fails_is_failed_with_its_code_and_has_no_step_output(
     }
     assert done.failed
     assert not (done.job.folder / "step" / "LMP-0004.step").exists()
-    receipt = _json(done.job.folder / "receipt.json")
-    assert [each["role"] for each in receipt["outputs"]] == ["step/LMP-0001.step"]
+    assert not (done.job.folder / "receipt.json").exists()  # a build that failed a part is never credited
 
 
 def test_each_kernel_writes_into_a_fresh_folder_of_its_own(lamp: tuple[World, str, pygit2.Oid]) -> None:
@@ -186,6 +185,8 @@ def test_a_build_cancelled_before_its_first_stage_runs_no_part(lamp: tuple[World
     assert isinstance(done, BuildDone)
     assert kernel.asked == []
     assert [row["state"] for row in done.rows] == ["not_run"] * len(LAMP_PARTS)
+    assert [finding.code for finding in done.errors] == ["build.part_not_built"] * len(LAMP_PARTS)
+    assert not (done.job.folder / "receipt.json").exists()
 
 
 def test_a_version_the_project_never_saved_makes_no_job(lamp: tuple[World, str, pygit2.Oid]) -> None:

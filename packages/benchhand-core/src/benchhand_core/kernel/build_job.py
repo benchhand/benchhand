@@ -23,9 +23,10 @@ bhn-ni4ib.8).
    A check this build doesn't run yet, such as ``readback``, or a process with no plugin dispatched here, reads
    ``unknown`` with its reason, never ``pass``. The outputs no bead builds yet, the report, the viewer and the product
    STEP, are ``output.missing``. ``checks.json`` (``store/checks``) holds the matched results.
-5. ``receipt.json`` (``store/receipt``) is published last: the recipe, the expected pairs and each planned output
-   that holds bytes, with its sha256, size and producer. So a job directory with a receipt has its checks and its
-   outputs, and a job killed before it has none: a job is credited only from its own receipt (ADR-0026).
+5. ``receipt.json`` (``store/receipt``) is published last, and only when every requested part built: the recipe,
+   the expected pairs and each planned output that holds bytes, with its sha256, size and producer. So a job
+   directory with a receipt has its checks and its outputs, and a job that failed a part, was cancelled or was
+   killed before it has none: a job is credited only from its own receipt (ADR-0026).
 
 Every file goes through :func:`~benchhand_core.project.job.publish_in_job`: create-only, whole or not at all, below
 the job directory opened again from the project folder with no link followed. Attach, the product and scene trees,
@@ -366,11 +367,12 @@ def _finish(job_id: str, built: _Rows, record: Record, flow: Any) -> BuildDone |
     written = publish_in_job(job, CHECKS_FILE, canonical_json(document))
     if isinstance(written, Finding):
         return written
-    receipt = write_receipt(
-        job, expected=_pairs(expected), outputs=_outputs(plan, job.folder, built.producers)
-    )
-    if isinstance(receipt, Finding):
-        return receipt
+    if all(row["state"] == "built" for row in built.rows.values()):  # only a whole build gets its receipt
+        receipt = write_receipt(
+            job, expected=_pairs(expected), outputs=_outputs(plan, job.folder, built.producers)
+        )
+        if isinstance(receipt, Finding):
+            return receipt
     findings = [*built.findings, *_missing(matched.results)]
     rows = tuple(built.rows[pn] for pn in sorted(built.rows))
     errors = tuple(built.errors[pn] for pn in sorted(built.errors) if pn in built.rows)
