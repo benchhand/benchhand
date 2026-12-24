@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
 	"github.com/benchhand/benchhand/tools/celcheck/internal/profile"
@@ -107,10 +108,15 @@ func (l Location) rootHandle(root string) (*os.Root, error) {
 	if l.RootFD == 0 {
 		return os.OpenRoot(root)
 	}
-	inherited := os.NewFile(uintptr(l.RootFD), root)
-	if inherited == nil {
-		return nil, fmt.Errorf("the root descriptor %d isn't open", l.RootFD)
+	// The caller owns the descriptor and closes it itself. An os.File made from it would close it again when the
+	// garbage collector reaches that file, by then maybe closing a number another open has reused. So the file is
+	// made from a duplicate, which is this function's own and which it closes.
+	duplicate, err := syscall.Dup(l.RootFD)
+	if err != nil {
+		return nil, fmt.Errorf("the root descriptor %d isn't open: %w", l.RootFD, err)
 	}
+	inherited := os.NewFile(uintptr(duplicate), root)
+	defer func() { _ = inherited.Close() }()
 	held, err := inherited.Stat()
 	if err != nil {
 		return nil, err

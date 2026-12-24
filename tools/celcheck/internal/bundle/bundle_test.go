@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -534,6 +535,29 @@ func TestPublishIntoAnInheritedRootDescriptorFollowsTheFolderNotItsPath(t *testi
 	}
 	if got := readFile(t, filepath.Join(root+".moved", "a", "x.celbundle.json")); string(got) != "new" {
 		t.Errorf("the opened root's bundle holds %q", got)
+	}
+}
+
+// The descriptor belongs to the caller: a publish through it leaves it open, and no later garbage collection closes
+// it, so the number is never closed twice or closed after another open has reused it.
+func TestPublishThroughAnInheritedRootDescriptorLeavesTheDescriptorOpen(t *testing.T) {
+	root := t.TempDir()
+	handle, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = handle.Close() }()
+	fd := int(handle.Fd())
+	if err := Publish(Location{Root: root, RootFD: fd, Path: filepath.Join(root, "x.celbundle.json")}, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		runtime.GC()
+		runtime.Gosched()
+	}
+	var stat syscall.Stat_t
+	if err := syscall.Fstat(fd, &stat); err != nil {
+		t.Fatalf("descriptor %d was closed after the publish: %v", fd, err)
 	}
 }
 
