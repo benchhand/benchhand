@@ -100,7 +100,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `role` | string | yes | `maxLength: 64`, `pattern: "^[a-z][a-z0-9-]*$"` |
+| `role` | [`OutputRole`](part-key.md#outputrole) | yes | The role its key document lists it under: a kernel role or a path in the build tree, such as print/LMP-0004.3mf |
 | `path` | string | yes | A file name below outputs/ in the entry's folder: no separator, never . or .. `maxLength: 136`, `pattern: "^outputs/[A-Za-z0-9][A-Za-z0-9._-]*$"` |
 | `sha256` | [`Sha256`](../provider/protocol.md#sha256) | yes |  |
 | `size` | integer | yes | The file's size in bytes, 1 or more: the kernel's outputs are never empty `minimum: 1`, `maximum: 9007199254740991` |

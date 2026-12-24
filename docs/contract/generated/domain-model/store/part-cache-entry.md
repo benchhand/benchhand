@@ -46,7 +46,7 @@ One output of an entry: the role the kernel listed it under, its file name in th
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `role` | `string` | yes |  |
+| `role` | `OutputRole` | yes | The role its key document lists it under: a kernel role or a path in the build tree, such as print/LMP-0004.3mf |
 | `path` | `string` | yes | A file name below outputs/ in the entry's folder: no separator, never . or .. |
 | `sha256` | `Sha256` | yes |  |
 | `size` | `integer` | yes | The file's size in bytes, 1 or more: the kernel's outputs are never empty |

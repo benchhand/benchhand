@@ -44,7 +44,7 @@ class PartKeyDocument(ContractModel):
     """
     request: Annotated[dict[str, Any], Field(max_length=64)]
     """
-    The kernel request the build sends for the part, without its paths: no model, outputs or inputs
+    The kernel request the build sends for the part, without its paths: no model or inputs, and its outputs by each one's file name, so whether it asks for the features document is keyed
     """
     files: Annotated[
         dict[str, Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]], Field(max_length=100000)
@@ -61,11 +61,20 @@ class PartKeyDocument(ContractModel):
     Each staged [build.inputs] copy the part binds, by the model parameter it binds: the file name the model gets and the sha256 of the staged bytes
     """
     outputs: Annotated[
-        list[Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9-]*$")]],
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    min_length=1,
+                    max_length=255,
+                    pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*){0,15}$",
+                ),
+            ]
+        ],
         Field(max_length=32, min_length=2),
     ]
     """
-    The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, and the roles the process plugin plans
+    The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, its features when the request asks for the features document, and the roles the build's plan gives the part's process plugin, such as print/LMP-0004.3mf
     """
     material: Annotated[dict[str, Any] | None, Field(max_length=64)] = None
     """

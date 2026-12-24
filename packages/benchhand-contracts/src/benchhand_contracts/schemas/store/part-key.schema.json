@@ -27,7 +27,7 @@
       "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
     },
     "request": {
-      "description": "The kernel request the build sends for the part, without its paths: no model, outputs or inputs",
+      "description": "The kernel request the build sends for the part, without its paths: no model or inputs, and its outputs by each one's file name, so whether it asks for the features document is keyed",
       "type": "object",
       "maxProperties": 64
     },
@@ -53,7 +53,7 @@
       "maxProperties": 1000
     },
     "outputs": {
-      "description": "The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, and the roles the process plugin plans",
+      "description": "The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, its features when the request asks for the features document, and the roles the build's plan gives the part's process plugin, such as print/LMP-0004.3mf",
       "type": "array",
       "minItems": 2,
       "maxItems": 32,
@@ -107,6 +107,12 @@
         "expectedSolids": 1,
         "parameters": {
           "cap_wall": 3
+        },
+        "outputs": {
+          "step": "part.step",
+          "glb": "part.glb",
+          "record": "build.json",
+          "features": "features.json"
         }
       },
       "files": {
@@ -130,7 +136,10 @@
         }
       },
       "outputs": [
+        "features",
         "glb",
+        "print/LMP-0004.3mf",
+        "print/LMP-0004.stl",
         "step"
       ],
       "material": {
@@ -178,10 +187,11 @@
       }
     },
     "OutputRole": {
-      "description": "A role a part's output is listed under, such as step or glb",
+      "description": "A role a part's output is listed under: a kernel role such as step or glb, or a path in the build tree a process plugin plans, such as print/LMP-0004.3mf. Each of its one to 16 segments starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens, so no segment is empty, . or .., and the role never starts or ends with a separator",
       "type": "string",
-      "maxLength": 64,
-      "pattern": "^[a-z][a-z0-9-]*$"
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*){0,15}$"
     },
     "PluginVersion": {
       "description": "A version string: one to 64 characters, no space, tab or line break",

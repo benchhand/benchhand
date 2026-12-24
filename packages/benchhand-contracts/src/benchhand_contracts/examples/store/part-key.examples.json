@@ -13,6 +13,12 @@
             "expectedSolids": 1,
             "parameters": {
               "cap_wall": 3
+            },
+            "outputs": {
+              "step": "part.step",
+              "glb": "part.glb",
+              "record": "build.json",
+              "features": "features.json"
             }
           },
           "files": {
@@ -36,7 +42,10 @@
             }
           },
           "outputs": [
+            "features",
             "glb",
+            "print/LMP-0004.3mf",
+            "print/LMP-0004.stl",
             "step"
           ],
           "material": {
@@ -74,6 +83,12 @@
               "expectedSolids": 1,
               "parameters": {
                 "cap_wall": 3
+              },
+              "outputs": {
+                "step": "part.step",
+                "glb": "part.glb",
+                "record": "build.json",
+                "features": "features.json"
               }
             },
             "files": {
@@ -97,7 +112,10 @@
               }
             },
             "outputs": [
+              "features",
               "glb",
+              "print/LMP-0004.3mf",
+              "print/LMP-0004.stl",
               "step"
             ],
             "material": {
@@ -135,6 +153,12 @@
               "expectedSolids": 1,
               "parameters": {
                 "cap_wall": 3
+              },
+              "outputs": {
+                "step": "part.step",
+                "glb": "part.glb",
+                "record": "build.json",
+                "features": "features.json"
               }
             },
             "files": {
@@ -158,7 +182,10 @@
               }
             },
             "outputs": [
+              "features",
               "glb",
+              "print/LMP-0004.3mf",
+              "print/LMP-0004.stl",
               "step"
             ],
             "material": {
@@ -197,6 +224,12 @@
               "expectedSolids": 1,
               "parameters": {
                 "cap_wall": 3
+              },
+              "outputs": {
+                "step": "part.step",
+                "glb": "part.glb",
+                "record": "build.json",
+                "features": "features.json"
               }
             },
             "files": {
@@ -220,7 +253,10 @@
               }
             },
             "outputs": [
+              "features",
               "glb",
+              "print/LMP-0004.3mf",
+              "print/LMP-0004.stl",
               "step"
             ],
             "material": {

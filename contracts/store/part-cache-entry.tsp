@@ -25,7 +25,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `store/part-cache-entry.schema.json` (version `0.1.0`) is provisional and new. Its root, `PartCacheEntry`, is `entry.json` of a part-cache entry, `<C>/part-cache/<key>/` (design-v8.7 §9 Part cache; M3.9a, bead `bhn-ni4ib.39`). It holds `format` (`benchhand.part-cache-entry/1`), the `key` and its whole `key_document` (`store/part-key`), the part number, each output as a `PartCacheOutput` (`role`, its `path` in the entry's folder, `sha256` and `size`), the `measurements_sha256` of the entry's `measurements.json`, `reusable`, the kernel's `readback` (`valid`, `solids_match`), the kernel's `findings`, `made_by` (the version commit and the job that stored it) and `at`, when it was stored. Migration note: none, because the contract is new.
+        `store/part-cache-entry.schema.json` (version `0.1.0`) is provisional and new. Its root, `PartCacheEntry`, is `entry.json` of a part-cache entry, `<C>/part-cache/<key>/` (design-v8.7 §9 Part cache; M3.9a, bead `bhn-ni4ib.39`). It holds `format` (`benchhand.part-cache-entry/1`), the `key` and its whole `key_document` (`store/part-key`), the part number, each output as a `PartCacheOutput` (`role`, a `store/part-key` `OutputRole` such as `step` or `print/LMP-0004.3mf`, its `path`, a flat file name below the entry's `outputs/`, `sha256` and `size`), the `measurements_sha256` of the entry's `measurements.json`, `reusable`, the kernel's `readback` (`valid`, `solids_match`), the kernel's `findings`, `made_by` (the version commit and the job that stored it) and `at`, when it was stored. Migration note: none, because the contract is new.
         """,
     }
   ]
@@ -68,9 +68,8 @@ model PartCacheEntry {
 
 /** One output of an entry: the role the kernel listed it under, its file name in the entry's folder, and the sha256 and size of its bytes. The object is closed */
 model PartCacheOutput {
-  @pattern("^[a-z][a-z0-9-]*$")
-  @maxLength(64)
-  role: string;
+  /** The role its key document lists it under: a kernel role or a path in the build tree, such as print/LMP-0004.3mf */
+  role: Store.PartKey.OutputRole;
 
   /** A file name below outputs/ in the entry's folder: no separator, never . or .. */
   @pattern("^outputs/[A-Za-z0-9][A-Za-z0-9._-]*$")

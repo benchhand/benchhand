@@ -16,22 +16,31 @@ import hashlib
 import json
 import os
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+import pygit2
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.protocol_schema import KernelPartRequest
+from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_core.checks.outputs import PlannedOutput
 from benchhand_core.kernel.keys import Runtime
+from benchhand_core.kernel.part_cache import CachedOutput, Hit, KernelResult, Miss, PartCache, lookup, store
 from benchhand_core.kernel.part_key import KeyInputs, key_document, part_key
 from benchhand_core.kernel.part_plan import StagedFile, part_stages
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.plugin import FdmPlugin
+from benchhand_core.process.registry import ProcessRegistry
+from benchhand_core.process.run import planned_outputs
 from benchhand_core.project.job import Job, open_job
 from benchhand_core.project.load import load_part
+from benchhand_core.project.store import Store, find_store
+from checks_support import lamp_parts
 from project.save_support import saved, world
 
 PART_KEY = "https://benchhand.dev/contracts/store/part-key.schema.json"
+ENTRY = "https://benchhand.dev/contracts/store/part-cache-entry.schema.json"
 LAMP_PARTS = ("LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010")
 RUNTIME = Runtime("kernel-cadquery", "c" * 64)
 BENCHHAND = "0.9.0"
@@ -69,7 +78,16 @@ def _request(source: Path, pn: str, inputs: Mapping[str, StagedFile] | None = No
     return request
 
 
-GIVEN = KeyInputs(RUNTIME, BENCHHAND, FdmPlugin())
+LAMP_PLAN = planned_outputs(ProcessRegistry.of(FdmPlugin()), lamp_parts())
+"""The lamp build's planned outputs, its FDM parts' print files among them."""
+GIVEN = KeyInputs(
+    runtime=RUNTIME,
+    benchhand_version=BENCHHAND,
+    plugin=FdmPlugin(),
+    planned=LAMP_PLAN,
+    solver=None,
+    sheet=None,
+)
 """The key's inputs besides the staged source; the FDM plugin goes only to an FDM part."""
 
 
@@ -171,7 +189,7 @@ def test_the_part_key_never_reads_a_field_no_kernel_result_reads(staged: Path, t
 def test_a_part_whose_runtime_has_no_key_has_no_key_document(staged: Path) -> None:
     request = _request(staged, "LMP-0001")
     assert (
-        key_document(staged, request, KeyInputs(Runtime("kernel-cadquery", None), BENCHHAND, FdmPlugin()))
+        key_document(staged, request, dataclasses.replace(GIVEN, runtime=Runtime("kernel-cadquery", None)))
         is None
     )
 
@@ -266,3 +284,158 @@ def test_the_part_key_never_reads_the_version_name(staged: Path, tmp_path: Path)
     manifest.write_bytes(json.dumps(value).encode())
 
     assert {pn: _key(second, pn) for pn in LAMP_PARTS} == {pn: _key(first, pn) for pn in LAMP_PARTS}
+
+
+def _cache(into: Path) -> PartCache:
+    """The part cache of a fresh repository at ``into``."""
+    pygit2.init_repository(str(into))
+    found = find_store(into)
+    assert isinstance(found, Store)
+    return PartCache.of(found, "01JH0000000000000000000000")
+
+
+def _result(document: PartKeyDocument, roles: Sequence[str]) -> KernelResult:
+    """A verified result of ``document``'s part holding one output per role in ``roles``."""
+    outputs = tuple(
+        CachedOutput(role, role.replace("/", "-"), f"the {role} of {document.pn}".encode()) for role in roles
+    )
+    return KernelResult(
+        document=document,
+        outputs=outputs,
+        measurements=b"{}",
+        readback_valid=True,
+        solids_match=True,
+        version_commit="4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        job="01JH0000000000000000000001",
+    )
+
+
+def _without_features(request: KernelPartRequest) -> KernelPartRequest:
+    return request.model_copy(update={"outputs": request.outputs.model_copy(update={"features": None})})
+
+
+def test_fdm_cache_requires_the_actual_planned_roles(staged: Path, tmp_path: Path) -> None:
+    """The lamp plan's print files are among the roles an FDM part's entry holds, so the complete plan stores and
+    hits; a plan that omits the part's roles, or gives it other ones, or no plugin for it, gives it no key."""
+    request = _request(staged, "LMP-0001")
+    document = key_document(staged, request, GIVEN)
+    assert document is not None
+    assert document.outputs == ["features", "glb", "print/LMP-0001.3mf", "print/LMP-0001.stl", "step"]
+    cache = _cache(tmp_path / "repo")
+    store(cache, _result(document, document.outputs))
+    found = lookup(cache, document)
+    assert isinstance(found, Hit)
+    assert sorted(row.role for row, _ in found.outputs) == document.outputs
+    assert (
+        violations(ENTRY, json.loads((cache.folder / part_key(document) / "entry.json").read_bytes())) == []
+    )
+
+    with pytest.raises(TypeError):
+        KeyInputs(runtime=RUNTIME, benchhand_version=BENCHHAND, plugin=FdmPlugin(), solver=None, sheet=None)  # pyright: ignore[reportCallIssue]
+    wrong = (
+        (),
+        tuple(each for each in LAMP_PLAN if each.role != "print/LMP-0001.stl"),
+        (*LAMP_PLAN, PlannedOutput("print/LMP-0001.gcode", "LMP-0001", process="fdm")),
+    )
+    for planned in wrong:
+        with pytest.raises(ValueError, match="the plan gives LMP-0001"):
+            key_document(staged, request, dataclasses.replace(GIVEN, planned=planned))
+    with pytest.raises(ValueError, match="no plugin plans"):
+        key_document(staged, request, dataclasses.replace(GIVEN, plugin=None))
+    with pytest.raises(ValueError, match="roles"):
+        store(cache, _result(document, ("glb", "step")))
+
+
+def test_drawing_features_on_and_off_give_two_keys_that_never_hit_each_other(
+    staged: Path, tmp_path: Path
+) -> None:
+    """Whether the request names the features document decides whether the model's ``drawing_features`` hook runs
+    and is checked, so a part with it and the same part without it never stand in for each other."""
+    on = _request(staged, "LMP-0001")
+    assert on.outputs.features is not None
+    with_features = key_document(staged, on, GIVEN)
+    without = key_document(staged, _without_features(on), GIVEN)
+    assert with_features is not None
+    assert without is not None
+    assert part_key(with_features) != part_key(without)
+    assert "features" in with_features.outputs
+    assert "features" not in without.outputs
+
+    for stored, other in ((without, with_features), (with_features, without)):
+        cache = _cache(tmp_path / f"repo-{len(stored.outputs)}")
+        store(cache, _result(stored, stored.outputs))
+        assert isinstance(lookup(cache, stored), Hit)
+        assert lookup(cache, other) == Miss()
+
+
+def test_an_output_file_name_is_keyed_and_its_folder_isnt(staged: Path) -> None:
+    """The STEP's header records its file's name, so a renamed output changes the key; the job's out folder never
+    does."""
+    request = _request(staged, "LMP-0001")
+    moved = request.model_copy(
+        update={
+            "outputs": request.outputs.model_copy(
+                update={
+                    name: f"/elsewhere/out/{Path(path).name}"
+                    for name, path in request.outputs.model_dump(exclude_none=True).items()
+                }
+            )
+        }
+    )
+    renamed = request.model_copy(
+        update={"outputs": request.outputs.model_copy(update={"step": "/elsewhere/out/other.step"})}
+    )
+    keys = [key_document(staged, each, GIVEN) for each in (request, moved, renamed)]
+    assert all(each is not None for each in keys)
+    base, elsewhere, other = (part_key(each) for each in keys if each is not None)
+
+    assert elsewhere == base
+    assert other != base
+
+
+def test_a_fifo_machine_snapshot_gives_no_key_without_blocking(staged: Path, tmp_path: Path) -> None:
+    source = _copy(staged, tmp_path)
+    request = _request(source, "LMP-0001")
+    (source / SNAPSHOT).unlink()
+    os.mkfifo(source / SNAPSHOT)
+
+    assert key_document(source, request, GIVEN) is None
+
+
+LOAD_CASE = (
+    '\n[[load_case]]\nid = "tip"\nfixed = ["fixed_end"]\n'
+    'forces = [{ feature = "load_end", n = [0.0, 0.0, -10.0] }]\n'
+)
+
+
+def test_a_part_with_a_load_case_has_no_key_without_the_solvers(staged: Path, tmp_path: Path) -> None:
+    """A part with a ``[[load_case]]`` holds the solver's environment key; with none given it has no key. A part
+    with no load case never keys it."""
+    plain = _copy(staged, tmp_path / "plain")
+    loaded = _copy(staged, tmp_path / "loaded")
+    path = loaded / PART_TOML
+    path.write_text(path.read_text() + LOAD_CASE)
+    request = _request(loaded, "LMP-0001")
+    solver = dataclasses.replace(GIVEN, solver="e" * 64)
+
+    assert key_document(loaded, request, GIVEN) is None
+    solved = key_document(loaded, request, solver)
+    assert solved is not None
+    assert solved.solver == "e" * 64
+    assert _key(plain, given=solver) == _key(plain)
+
+
+def test_a_sheet_part_has_no_key_without_the_sheet_providers(staged: Path, tmp_path: Path) -> None:
+    """A part of the ``sheet`` process holds ``sheet-flatmat``'s environment key; with none given it has no key. A
+    part of another process never keys it."""
+    source = _copy(staged, tmp_path)
+    _edit(source / PART_TOML, 'process = "fdm"', 'process = "sheet"')
+    request = _request(source, "LMP-0001")
+    given = dataclasses.replace(GIVEN, plugin=None, planned=())
+    sheet = dataclasses.replace(given, sheet="f" * 64)
+
+    assert key_document(source, request, given) is None
+    found = key_document(source, request, sheet)
+    assert found is not None
+    assert found.sheet == "f" * 64
+    assert _key(staged, given=dataclasses.replace(GIVEN, sheet="f" * 64)) == _key(staged)

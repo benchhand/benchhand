@@ -22,10 +22,15 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import pygit2
 import pytest
 from _font import font_bytes
 from benchhand_contracts.models.provider.protocol_schema import KernelName
+from benchhand_core.kernel.keys import Runtime
+from benchhand_core.kernel.part_cache import CachedOutput, Hit, KernelResult, Miss, PartCache, lookup, store
+from benchhand_core.kernel.part_key import KeyInputs, key_document
 from benchhand_core.kernel.part_plan import StagedFile, part_stages
+from benchhand_core.project.store import Store, find_store
 from benchhand_kernel import adapters
 from provider_driver import Result, provider
 
@@ -330,6 +335,70 @@ def test_a_planned_part_runs_and_validates_its_drawing_features_hook(tmp_path: P
     (part,) = refused.parts
     assert (part["status"], part["error"]["code"]) == ("fail", "kernel.features_invalid")
     assert _outputs(tmp_path / "bad-run", "BOX-0001") == []
+
+
+def test_enabling_drawing_features_cannot_hit_a_features_disabled_entry(tmp_path: Path) -> None:
+    """A part whose ``drawing_features`` hook is invalid builds when its request names no features file, and that
+    result is stored. The planner's request, which names it, misses that entry, and its fresh build fails the part
+    with ``kernel.features_invalid``: the stored result never stands in for a check it skipped."""
+    source = _project(tmp_path, "", f"def build(params):\n    return {BLOCK}\n" + BAD_HOOK)
+    out = tmp_path / "run" / "out"
+    (stage,) = part_stages(source, {}, out).stages.values()
+    (on,) = stage.parts
+    off = on.model_copy(update={"outputs": on.outputs.model_copy(update={"features": None})})
+    given = KeyInputs(
+        runtime=Runtime(f"kernel-{SUITE}", "c" * 64),
+        benchhand_version="0.9.0",
+        plugin=None,
+        planned=(),
+        solver=None,
+        sheet=None,
+    )
+    stored = key_document(source, off, given)
+    wanted = key_document(source, on, given)
+    assert stored is not None
+    assert wanted is not None
+    pygit2.init_repository(str(tmp_path / "repo"))
+    found = find_store(tmp_path / "repo")
+    assert isinstance(found, Store)
+    cache = PartCache.of(found, "01JH0000000000000000000000")
+
+    with provider(source, tmp_path / "scratch") as host:
+        built = host.build(out, [off.model_dump(mode="json", by_alias=True, exclude_none=True)])
+        assert built.parts[0]["status"] == "pass", built.parts
+        outputs = [
+            CachedOutput(role, Path(path).name, Path(path).read_bytes())
+            for role, path in (("step", off.outputs.step), ("glb", off.outputs.glb))
+        ]
+        store(
+            cache,
+            KernelResult(
+                stored,
+                outputs,
+                b"{}",
+                True,
+                True,
+                "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                "01JH0000000000000000000001",
+            ),
+        )
+        assert isinstance(lookup(cache, stored), Hit)
+        assert lookup(cache, wanted) == Miss()
+        fresh = host.build(tmp_path / "again" / "out", [_moved(on, out, tmp_path / "again" / "out")])
+
+    (part,) = fresh.parts
+    assert (part["status"], part["error"]["code"]) == ("fail", "kernel.features_invalid")
+
+
+def _moved(request: Any, old: Path, new: Path) -> dict[str, Any]:
+    """``request``'s value with its outputs moved from ``old`` to ``new``, each folder made."""
+    value = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+    value["outputs"] = {
+        name: str(new / Path(path).relative_to(old)) for name, path in value["outputs"].items()
+    }
+    for path in value["outputs"].values():
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    return value
 
 
 def test_the_unused_parameter_warning_keeps_its_room_past_the_warning_bound(tmp_path: Path) -> None:

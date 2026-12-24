@@ -142,9 +142,8 @@
       ],
       "properties": {
         "role": {
-          "type": "string",
-          "maxLength": 64,
-          "pattern": "^[a-z][a-z0-9-]*$"
+          "description": "The role its key document lists it under: a kernel role or a path in the build tree, such as print/LMP-0004.3mf",
+          "$ref": "part-key.schema.json#/$defs/OutputRole"
         },
         "path": {
           "description": "A file name below outputs/ in the entry's folder: no separator, never . or ..",

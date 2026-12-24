@@ -24,11 +24,11 @@ Relationships in diagram 1:
 |---|---|---|---|
 | `schema` | `const benchhand.part-key/1` | yes |  |
 | `pn` | `ProjectPartNumber` | yes |  |
-| `request` | `object` | yes | The kernel request the build sends for the part, without its paths: no model, outputs or inputs |
+| `request` | `object` | yes | The kernel request the build sends for the part, without its paths: no model or inputs, and its outputs by each one's file name, so whether it asks for the features document is keyed |
 | `files` | `Sha256 by key` | yes | The sha256 of each staged file under parts/\<PN>/ and lib/, but parts/\<PN>/part.toml, by its path below the source |
 | `part` | `object` | yes | The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs, the part's process hints and load_case |
 | `inputs` | `PartKeyInput by key` | yes | Each staged [build.inputs] copy the part binds, by the model parameter it binds: the file name the model gets and the sha256 of the staged bytes |
-| `outputs` | `OutputRole[2..32]` | yes | The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, and the roles the process plugin plans |
+| `outputs` | `OutputRole[2..32]` | yes | The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, its features when the request asks for the features document, and the roles the build's plan gives the part's process plugin, such as print/LMP-0004.3mf |
 | `material` | `object` | no | The part's resolved material: its whole materials.toml entry, every process sub-table included, or the process plugin's built-in material; absent when neither names it |
 | `machine` | `object` | no | The field values of the version's machine snapshot for the part's process, without provenance; absent when the version has none |
 | `runtime` | `Sha256` | yes | The environment key of the kernel provider that builds the part, which covers its code |

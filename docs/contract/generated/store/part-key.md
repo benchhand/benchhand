@@ -15,11 +15,11 @@ Type: object
 |---|---|---|---|
 | `schema` | `"benchhand.part-key/1"` | yes |  |
 | `pn` | [`ProjectPartNumber`](../project/shared.md#projectpartnumber) | yes |  |
-| `request` | object | yes | The kernel request the build sends for the part, without its paths: no model, outputs or inputs `maxProperties: 64` |
+| `request` | object | yes | The kernel request the build sends for the part, without its paths: no model or inputs, and its outputs by each one's file name, so whether it asks for the features document is keyed `maxProperties: 64` |
 | `files` | object | yes | The sha256 of each staged file under parts/\<PN>/ and lib/, but parts/\<PN>/part.toml, by its path below the source `maxProperties: 100000` |
 | `part` | object | yes | The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs, the part's process hints and load_case `maxProperties: 16` |
 | `inputs` | object | yes | Each staged [build.inputs] copy the part binds, by the model parameter it binds: the file name the model gets and the sha256 of the staged bytes `maxProperties: 1000` |
-| `outputs` | array of [`OutputRole`](#outputrole) | yes | The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, and the roles the process plugin plans `minItems: 2`, `maxItems: 32`, `uniqueItems: true` |
+| `outputs` | array of [`OutputRole`](#outputrole) | yes | The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, its features when the request asks for the features document, and the roles the build's plan gives the part's process plugin, such as print/LMP-0004.3mf `minItems: 2`, `maxItems: 32`, `uniqueItems: true` |
 | `material` | object | no | The part's resolved material: its whole materials.toml entry, every process sub-table included, or the process plugin's built-in material; absent when neither names it `maxProperties: 64` |
 | `machine` | object | no | The field values of the version's machine snapshot for the part's process, without provenance; absent when the version has none `maxProperties: 256` |
 | `runtime` | [`Sha256`](../provider/protocol.md#sha256) | yes | The environment key of the kernel provider that builds the part, which covers its code |
@@ -42,6 +42,12 @@ Example:
     "expectedSolids": 1,
     "parameters": {
       "cap_wall": 3
+    },
+    "outputs": {
+      "step": "part.step",
+      "glb": "part.glb",
+      "record": "build.json",
+      "features": "features.json"
     }
   },
   "files": {
@@ -65,7 +71,10 @@ Example:
     }
   },
   "outputs": [
+    "features",
     "glb",
+    "print/LMP-0004.3mf",
+    "print/LMP-0004.stl",
     "step"
   ],
   "material": {
@@ -108,11 +117,11 @@ No other properties are allowed.
 
 ### `OutputRole`
 
-A role a part's output is listed under, such as step or glb
+A role a part's output is listed under: a kernel role such as step or glb, or a path in the build tree a process plugin plans, such as print/LMP-0004.3mf. Each of its one to 16 segments starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens, so no segment is empty, . or .., and the role never starts or ends with a separator
 
 Type: string
 
-Constraints: `maxLength: 64`, `pattern: "^[a-z][a-z0-9-]*$"`
+Constraints: `minLength: 1`, `maxLength: 255`, `pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*){0,15}$"`
 
 ### `PluginVersion`
 

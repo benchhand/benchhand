@@ -48,7 +48,17 @@ class PartCacheOutput(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    role: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9-]*$")]
+    role: Annotated[
+        str,
+        Field(
+            max_length=255,
+            min_length=1,
+            pattern="^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*){0,15}$",
+        ),
+    ]
+    """
+    The role its key document lists it under: a kernel role or a path in the build tree, such as print/LMP-0004.3mf
+    """
     path: Annotated[str, Field(max_length=136, pattern="^outputs/[A-Za-z0-9][A-Za-z0-9._-]*$")]
     """
     A file name below outputs/ in the entry's folder: no separator, never . or ..

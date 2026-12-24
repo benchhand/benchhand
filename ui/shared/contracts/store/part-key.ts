@@ -2,7 +2,7 @@
 // Source: contracts/store/part-key.tsp
 
 /**
- * A role a part's output is listed under, such as step or glb
+ * A role a part's output is listed under: a kernel role such as step or glb, or a path in the build tree a process plugin plans, such as print/LMP-0004.3mf. Each of its one to 16 segments starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens, so no segment is empty, . or .., and the role never starts or ends with a separator
  */
 export type OutputRole = string;
 /**
@@ -20,7 +20,7 @@ export interface PartKeyDocument {
    */
   pn: string;
   /**
-   * The kernel request the build sends for the part, without its paths: no model, outputs or inputs
+   * The kernel request the build sends for the part, without its paths: no model or inputs, and its outputs by each one's file name, so whether it asks for the features document is keyed
    */
   request: {
     [k: string]: unknown;
@@ -47,7 +47,7 @@ export interface PartKeyDocument {
     [k: string]: PartKeyInput;
   };
   /**
-   * The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, and the roles the process plugin plans
+   * The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, its features when the request asks for the features document, and the roles the build's plan gives the part's process plugin, such as print/LMP-0004.3mf
    *
    * @minItems 2
    * @maxItems 32
