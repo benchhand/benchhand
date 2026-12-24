@@ -13,8 +13,9 @@ a tool behind a release flag off by default isn't offered, and a stub-list tool'
 no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``evidence`` family
 (``evidence.assess`` and ``evidence.digest``), the ``flow`` family (``flow.guide``), the ``machine`` family (``machine.edit``, ``machine.list``, ``machine.new`` and ``machine.show``), the ``project`` family
 (``project.open``), the ``recheck`` family (``recheck.verify`` and ``recheck.stamp``), the ``record`` family
-(``record.approve_decision``, ``record.edit``, ``record.read``, ``record.validate`` and ``record.write_decision``), the ``result`` family (``result.retrieve``),
-the ``sdk`` family (``sdk.describe``) and the ``version`` family (``version.parts``, ``version.seal`` and
+(``record.approve_decision``, ``record.edit``, ``record.read``, ``record.validate`` and ``record.write_decision``),
+the ``result`` family (``result.retrieve``), the ``sdk`` family (``sdk.describe``) and the ``version`` family
+(``version.diff``, ``version.list``, ``version.parts``, ``version.restore``, ``version.save``, ``version.seal`` and
 ``version.verify``) run."""
 
 from __future__ import annotations
@@ -116,6 +117,12 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     "machine.list": ExpectedOutcome("error", ("machine.library_unavailable",)),
     "machine.new": ExpectedOutcome("error", ("machine.library_unavailable",)),
     "machine.show": ExpectedOutcome("error", ("machine.library_unavailable",)),
+    # The v8 version tools stop at the inspection of the seeded project, the prototype's layout (C-33), before they
+    # read a version, a part file or a lock, whatever is damaged.
+    "version.diff": ExpectedOutcome("error", ("project.old_layout",)),
+    "version.list": ExpectedOutcome("error", ("project.old_layout",)),
+    "version.restore": ExpectedOutcome("error", ("project.old_layout",)),
+    "version.save": ExpectedOutcome("error", ("project.old_layout",)),
 }
 
 
@@ -379,7 +386,15 @@ def test_only_the_flow_machine_project_recheck_record_result_sdk_and_version_fam
         ),
         "result": ("result.retrieve",),
         "sdk": ("sdk.describe",),
-        "version": ("version.parts", "version.seal", "version.verify"),
+        "version": (
+            "version.diff",
+            "version.list",
+            "version.parts",
+            "version.restore",
+            "version.save",
+            "version.seal",
+            "version.verify",
+        ),
     }
 
 

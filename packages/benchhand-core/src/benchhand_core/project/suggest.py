@@ -127,7 +127,9 @@ __all__ = [
     "EntityDiff",
     "Suggestion",
     "chosen_bump",
+    "combined",
     "diff_entities",
+    "machine_changed",
     "manifest_bump",
     "semver_core",
     "suggest",
@@ -566,6 +568,24 @@ def _elements(before: list[Any], after: list[Any]) -> Iterator[tuple[int, Change
             yield index, "removed", before[index], None
         elif canonical_json(before[index]) != canonical_json(after[index]):
             yield index, "changed", before[index], after[index]
+
+
+def machine_changed(process: str) -> ManifestBumpReason:
+    """The bump reason of a machine snapshot of ``process`` that differs between two versions: the table's machine
+    row, ``machine.changed``, a patch the agent confirms."""
+    return ManifestBumpReason(code=_MACHINE.code, bump=_MACHINE.bump, subject=process, ambiguous=True)
+
+
+def combined(
+    reasons: Iterable[ManifestBumpReason],
+) -> tuple[tuple[ManifestBumpReason, ...], ManifestBumpLevel | None]:
+    """``reasons`` as a suggestion gives them, one per code and subject with the largest bump and any ambiguity, in
+    the suggestion's order, and the largest bump among them, or None for none."""
+    held = _Reasons()
+    for reason in reasons:
+        held.add(_Op(reason.code, reason.bump, reason.ambiguous is True), reason.subject)
+    found = held.reasons()
+    return found, max((each.bump for each in found), key=_RANK.__getitem__) if found else None
 
 
 def version_order(version: str, previous: str | None) -> Finding | None:

@@ -32,5 +32,5 @@ CODES: Mapping[str, str] = {
     "save.version_taken": "a tag or a deleted version's tombstone holds the version's name, so no version was made",
     "save.worktree_conflict": "a file the save writes changed meanwhile, so the user's bytes are kept and the index holds the version's",
     "save.write_failed": "an object, ref or lock of the save couldn't be written; published says whether the version tag is in place",
-    "store.sync_failed": "a ref a save or its settlement wrote couldn't be synced to disk; published says whether the version tag is in place",
+    "store.sync_failed": "a ref a save, its settlement or a restore wrote or deleted couldn't be synced to disk, so no success is reported; for a save, published says whether the version tag is in place",
 }

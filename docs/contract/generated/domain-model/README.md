@@ -334,6 +334,10 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 
 | Contract |
 |---|
+| [`version/diff`](version/diff.md) |
+| [`version/list`](version/list.md) |
 | [`version/parts`](version/parts.md) |
+| [`version/restore`](version/restore.md) |
+| [`version/save`](version/save.md) |
 | [`version/seal`](version/seal.md) |
 | [`version/verify`](version/verify.md) |

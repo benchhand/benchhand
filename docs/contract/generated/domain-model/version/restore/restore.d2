@@ -1,0 +1,19 @@
+...@../../classes
+direction: right
+
+"version_restore": {
+  class: document
+  label: "restore  «document»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "op_id": "OperationId" { constraint: "req" }
+}
+"version_restore__VersionRestorePayload": {
+  class: owned
+  label: "VersionRestorePayload  «type»"
+  shape: sql_table
+  "direction": "enum resume|abort" { constraint: "req" }
+  "to": "ObjectId" { constraint: "req" }
+  "version": "ManifestSemver or null" { constraint: "req" }
+}
+

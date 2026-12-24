@@ -1299,6 +1299,62 @@
     },
     {
       "descriptor": {
+        "name": "version.diff",
+        "title": "Compare two saved versions",
+        "description": "Compares two saved versions of the open project, from and to, at the entity level: each entity added or removed, each field of an entity both hold that changed, and each element of a field that is a vector of numbers on both sides, with the value each side holds and the bump reasons the version table gives the change. Also lists each field of a machine snapshot that differs, with the reason machine.changed. Reads the two versions' trees only, takes no lock, and writes nothing. A version this project hasn't saved is version.unknown, and a side whose entity documents or snapshots aren't what a save writes is version.entities_damaged or version.snapshot_damaged, with nothing compared.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/version/diff.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/version/diff.schema.json#/$defs/VersionDiffPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "version.diff.input.schema.json",
+      "output_schema": "version.diff.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "version.list",
+        "title": "List the saved versions",
+        "description": "Lists the saved versions of the open project, oldest first: each version's name, tag and commit, the version it follows, its message, who asked for it, when it was saved and the bump its save chose, with the reasons. Also names the version the next save follows. A project with more than 10,000 saved versions lists its newest 10,000, with the warning version.list_capped naming how many it left out. A tag that names this project and isn't what a save writes is left out, with a warning naming it. Reads the tags and manifests only, takes no lock, and writes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/version/list.schema.json",
+        "version": "0.1.1"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/version/list.schema.json#/$defs/VersionListPayload",
+        "version": "0.1.1"
+      },
+      "input_schema": "version.list.input.schema.json",
+      "output_schema": "version.list.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "version.parts",
         "title": "Parts of a sealed version",
         "description": "Lists the parts of a sealed version: each part's PN, `rev`, model source sha256 and the outputs built for it, then the assembly-wide outputs, with whether each output's bytes are present. Needs a sealed version. Without a `version` it reads the latest one, and it refuses while that label has an unresolved collision.",
@@ -1323,6 +1379,64 @@
       },
       "input_schema": "version.parts.input.schema.json",
       "output_schema": "version.parts.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "version.restore",
+        "title": "Restore a saved version",
+        "description": "Puts the open project's files back as a saved version holds them. First it takes a draft of every file it will change, so nothing in the folder is lost, then it writes each file through a write plan: a file an editor changed meanwhile gives write.conflict and keeps its bytes, and the plan's intent stays, which blocks every benchhand write in this worktree; no tool or command of this release finishes it yet. Git's HEAD, the branch and the index are never touched. op_id is a ULID you make now for each new call: a retry with the same op_id returns the first reply and changes nothing, and one made more than 30 days ago with no stored reply is op.expired. The payload's direction is resume when the files reached the version, and abort when a replay went back to the draft, which is an error with restore.aborted. A version this project hasn't saved is restore.version_unknown, and an interrupted write plan, this op_id's included, is write.interrupted, each with nothing changed. Takes the project lock.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "idempotency_key": "op_id",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": true,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/version/restore.schema.json",
+        "version": "0.2.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/version/restore.schema.json#/$defs/VersionRestorePayload",
+        "version": "0.2.0"
+      },
+      "input_schema": "version.restore.input.schema.json",
+      "output_schema": "version.restore.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "version.save",
+        "title": "Save a version",
+        "description": "Saves the open project as a named version: captures the project folder, derives its entities, resolves its machines from the machine library and the project's machines.toml, runs the save checks, which record and never block, and publishes the version under the tag <prefix><semver>. Without a version it takes the suggested one, the previous version bumped by the largest change since; a chosen version must be a valid semver above the previous one. Refuses with save.no_change when the source and the machine snapshots equal the previous version's, and makes no version on any refusal. op_id is a ULID you make for each new save: a retry with the same op_id after a lost reply returns the first reply and makes no second version, and an op_id another call used is refused before any tag is made. On an error the save gives, the payload's published says whether the version's tag exists: false means no version was made; true means the version is saved and its settlement waits, and a retry with the same op_id finishes it. An error before the save runs, such as project.not_opened or a busy project lock, carries no payload. With [git] branch = \"always\" the branch, the managed files and the index move to the version too. Takes the project lock and HEAD.lock while it runs.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "idempotency_key": "op_id",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/version/save.schema.json",
+        "version": "0.2.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSavePayload",
+        "version": "0.2.0"
+      },
+      "input_schema": "version.save.input.schema.json",
+      "output_schema": "version.save.output.schema.json"
     },
     {
       "descriptor": {

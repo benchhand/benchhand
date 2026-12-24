@@ -70,7 +70,9 @@ project folder isn't the one the intent names is ``project.moved``, and nothing 
 location).
 
 :func:`begin_plan` with an ``op_id`` whose result exists returns that stored reply and touches nothing, before it
-reads ``<W>/head`` or creates an intent (design-v8.7 §5 Restore, step 1). A plan with no path creates no intent:
+reads ``<W>/head`` or creates an intent (design-v8.7 §5 Restore, step 1); while ``<W>/intent`` still carries that
+``op_id``, as a kill between the result and the intent's deletion leaves it, the call is ``write.interrupted``
+instead, since the plan isn't finished until a replay deletes the intent. A plan with no path creates no intent:
 ``<W>/head`` moves to its goal, then its result is created. A plan's ``recheck`` runs right before the intent is
 created, so a change it finds, such as a decision an editor moved, refuses the plan with nothing written; it runs
 again right before the first path's install in that run, and a change it finds then, with nothing of the path
@@ -128,7 +130,7 @@ from benchhand_core.project.plan_records import (
     write_intent,
     write_result,
 )
-from benchhand_core.project.refs import delete_ref, sync_ref, update_ref
+from benchhand_core.project.refs import delete_ref, sync_deleted, sync_ref, update_ref
 from benchhand_core.project.slots import (
     CROSS_DEVICE,
     OTHER,
@@ -334,7 +336,7 @@ def begin_held(site: PlanSite, plan: Plan) -> Replayed | Finding:
     pause("plan.begin")
     stored = read_result(site, plan.op_id)
     if stored is not None:
-        return stored if isinstance(stored, Finding) else _reply(site, stored)
+        return stored if isinstance(stored, Finding) else stored_reply(site, stored)
     found = read_intent(site)
     if found is not None:
         return found if isinstance(found, Finding) else _interrupted(found[1])
@@ -406,8 +408,21 @@ def _no_paths(site: PlanSite, plan: Plan) -> Replayed | Finding:
 
 
 def stored_reply(site: PlanSite, stored: ResultRecord) -> Replayed | Finding:
-    """The reply a finished plan stored as ``stored``, as a retry of its ``op_id`` gives it; ``write.record_invalid``
-    for the reply of a decision that no plan wrote."""
+    """The reply a finished plan stored as ``stored``, as a retry of its ``op_id`` gives it; or, while
+    ``<W>/intent`` still carries that ``op_id``, ``write.interrupted``; ``write.record_invalid`` for the reply of a
+    decision that no plan wrote. A kill after the result was created and
+    before the intent was deleted leaves ``<W>/head`` at the start and the intent blocking every write, so the
+    stored reply isn't the outcome yet: a replay finishes it (design-v8.7 §5 Restore, step 1). An intent this
+    benchhand can't read is the refusal too. With no intent, the B2 of its delete runs again before the reply, since
+    the run that deleted it may have died, or failed, before that barrier (ADR-0032 decision 23): a failed sync
+    raises :class:`~benchhand_core.project.refs.RefSyncError`, and no reply is given."""
+    found = read_intent(site)
+    if isinstance(found, Finding):
+        return found
+    if found is not None and found[1].op_id == stored.op_id:
+        return _interrupted(found[1])
+    if found is None:
+        sync_deleted(site.store, site.state.ref("intent"))
     return _reply(site, stored)
 
 

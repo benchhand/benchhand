@@ -60,7 +60,11 @@ SURFACE_NAMES = [
     "result.retrieve",
     "sdk.describe",
     "selection.assess",
+    "version.diff",
+    "version.list",
     "version.parts",
+    "version.restore",
+    "version.save",
     "version.seal",
     "version.verify",
 ]

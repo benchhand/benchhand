@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pygit2
 import pytest
+from benchhand_contracts import Finding
 from benchhand_core.project.named_save import SaveRequest, save_version
 from benchhand_core.project.open import Opened, Refused, inspect_project, open_project
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
@@ -117,6 +118,27 @@ def test_c18_killed_after_the_result_abort_is_refused_resume_finishes_and_a_retr
 
     assert (retried.to, files(project.folder), head(project.folder)) == (project.t, _TARGET, project.t)
     assert checkout(project.world.root) == before
+
+
+def test_c18_killed_after_the_result_a_retry_before_the_replay_is_interrupted_and_moves_nothing(
+    project: Restorable,
+) -> None:
+    """The stored reply says "to T", and ``<W>/head`` is still D with the intent kept: a retry with the ``op_id``
+    before any replay is ``write.interrupted``, never that reply, and touches nothing; once ``--resume`` finished
+    it, the same retry returns it."""
+    op_id = killed_at(project, "result.created")
+    d = _draft_of(project)
+    unchanged = snapshot(project.world.root)
+
+    early = project.restore(op_id)
+
+    assert isinstance(early, Finding), early
+    assert (early.code, early.severity.value) == ("write.interrupted", "error")
+    assert (head(project.folder), intent_exists(project.folder)) == (d, True)
+    assert snapshot(project.world.root) == unchanged
+    _finished(replay(site_at(project.folder), RESUME))
+    retried = _finished(project.restore(op_id))
+    assert (retried.to, head(project.folder), intent_exists(project.folder)) == (project.t, project.t, False)
 
 
 def test_wb24_a_retry_after_the_intent_was_deleted_returns_the_stored_reply_and_moves_nothing(

@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/version/save.schema.json",
+  "title": "benchhand version.save arguments, provisional",
+  "description": "Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written",
+  "x-status": "provisional",
+  "x-version": "0.2.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "message",
+    "op_id"
+  ],
+  "properties": {
+    "message": {
+      "description": "What the version holds, in a line or a few: it goes into the manifest and the version commit's message",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 65536,
+      "pattern": "[^ \\t\\n\\r]"
+    },
+    "op_id": {
+      "description": "A ULID you make for each new save; a retry with the same op_id returns the first reply",
+      "$ref": "#/$defs/OperationId"
+    },
+    "version": {
+      "description": "The version to save as, over the suggestion: a valid semver above the previous version",
+      "maxLength": 256,
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    }
+  },
+  "examples": [
+    {
+      "message": "Raise the knuckle radius to 9.5 mm",
+      "op_id": "01JH0000000000000000000002"
+    }
+  ],
+  "$defs": {
+    "OperationId": {
+      "description": "A ULID as benchhand makes one for each new call: 26 characters of Crockford's base 32 whose first is at most 7, so its value fits in 128 bits, the ID a save or a restore takes. Make it at the call: a restore refuses an op_id made more than 30 days ago with no stored reply as op.expired",
+      "type": "string",
+      "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "VersionSavePayload": {
+      "description": "What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, and VersionSaveStopped on error, which says whether the version's tag is published",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VersionSaved"
+        },
+        {
+          "$ref": "#/$defs/VersionSaveStopped"
+        }
+      ]
+    },
+    "VersionSaved": {
+      "description": "A version saved, or found again by its op_id: the version and its tag, the tag object and the version commit, base, the commit the version follows in git, or null in an unborn repository, the disposition of the branch, worktree-file and index update, the save checks, the suggestion, retried, true when the op_id found the reply of an earlier save, and published, always true",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "tag",
+        "tag_object",
+        "version_commit",
+        "base",
+        "disposition",
+        "checks",
+        "suggestion",
+        "retried",
+        "published"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "tag": {
+          "$ref": "../store/pending-save.schema.json#/$defs/TagName"
+        },
+        "tag_object": {
+          "$ref": "../store/intent.schema.json#/$defs/ObjectId"
+        },
+        "version_commit": {
+          "$ref": "../store/intent.schema.json#/$defs/ObjectId"
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "../store/intent.schema.json#/$defs/ObjectId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "disposition": {
+          "$ref": "../store/pending-save.schema.json#/$defs/SaveDisposition"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "../process/check-result.schema.json"
+          }
+        },
+        "suggestion": {
+          "$ref": "../store/pending-save.schema.json#/$defs/SaveSuggestion"
+        },
+        "retried": {
+          "type": "boolean"
+        },
+        "published": {
+          "description": "The version's tag is published: always true for a saved version",
+          "const": true
+        }
+      },
+      "examples": [
+        {
+          "version": "0.1.1",
+          "tag": "v0.1.1",
+          "tag_object": "1111111111111111111111111111111111111111",
+          "version_commit": "2222222222222222222222222222222222222222",
+          "base": "3333333333333333333333333333333333333333",
+          "disposition": {
+            "outcome": "skipped",
+            "reason": "tag_only"
+          },
+          "checks": [],
+          "suggestion": {
+            "previous": "0.1.0",
+            "suggested": "0.1.1",
+            "bump": "patch",
+            "reasons": [
+              {
+                "code": "semver.parameter_changed",
+                "bump": "patch",
+                "subject": "LMP-0004/knuckle_r"
+              }
+            ]
+          },
+          "retried": false,
+          "published": true
+        }
+      ]
+    },
+    "VersionSaveStopped": {
+      "description": "A save that stopped, with the core's findings on the envelope: published is false when no version was made, before the commit point, and true when the version's tag is published and its settlement waits for the next open or benchhand write, which a retry with the same op_id finishes",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "published"
+      ],
+      "properties": {
+        "published": {
+          "description": "Whether the version's tag is published: false, no version was made; true, the version is saved and its settlement waits",
+          "type": "boolean"
+        }
+      },
+      "examples": [
+        {
+          "published": false
+        },
+        {
+          "published": true
+        }
+      ]
+    }
+  }
+}
