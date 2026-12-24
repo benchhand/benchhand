@@ -14,6 +14,7 @@ import "../project/shared.tsp";
 import "../provider/protocol.tsp";
 import "./manifest.tsp";
 import "./part-key.tsp";
+import "../solver/analysis.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -22,6 +23,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.2.0",
+      note: """
+        `store/part-cache-entry.schema.json` 0.2.0 adds `analyses` (design-v8.7 §6 Cache, §9 Part cache; M3.17, bead `bhn-ni4ib.18`): the solver report (`solver/analysis`) of each load case of a part whose key document holds the solver's environment key, in the part's load-case order, stored with its kernel results once every case has run. A reused part takes its solves from them and starts no solver. Migration note: none: an entry that 0.1.0 accepted still validates, and it has no analyses, so a part with load cases misses on it.
+        """,
+    },
     #{
       version: "0.1.0",
       note: """
@@ -35,7 +42,7 @@ namespace Store.PartCacheEntry;
 /** Provisional: one part-cache entry. Its outputs and measurements.json are files of the entry's folder, each with the sha256 and size it had when it was stored; key is the sha256 of the RFC 8785 bytes of key_document's typed form (store/part-key), and the outputs are exactly the roles key_document.outputs lists, each once. A reader goes by format first. The object is closed (design-v8.7 §9 Part cache) */
 @summary("PartCacheEntry")
 @id("https://benchhand.dev/contracts/store/part-cache-entry.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model PartCacheEntry {
   format: "benchhand.part-cache-entry/1";
@@ -64,6 +71,10 @@ model PartCacheEntry {
 
   /** When the entry was stored */
   at: Jobs.Job.UtcTimestamp;
+
+  /** The solver report of each load case of the part, in the part's order, for a part whose key document holds the solver's environment key. Each is the solve its key names: the part's geometry, its load cases and material, and the solver's binaries */
+  @maxItems(64)
+  analyses?: Solver.Analysis.AnalysisReport[];
 }
 
 /** One output of an entry: the role the kernel listed it under, its file name in the entry's folder, and the sha256 and size of its bytes. The object is closed */

@@ -27,6 +27,7 @@ from benchhand_solver_calculix.deck import (
     group_faces,
     shares,
 )
+from benchhand_solver_calculix.identity import solved_sha256
 from benchhand_solver_calculix.inputs import InputError
 from benchhand_solver_calculix.msh import parse
 from benchhand_solver_calculix.solving import Balance, Target, load_mismatch, prepare
@@ -54,6 +55,15 @@ def test_a_solve_reads_back_the_largest_displacement_the_stress_outside_the_zone
     assert result["coverage"]["status"] == "unknown"
     assert result["coverage"]["reason"].startswith("solver/solve read back one linear static solve")
     assert result["artifacts"] == []
+    identity = solved_sha256(
+        DIGEST,
+        hashlib.sha256(json.dumps(GROUP_MAP).encode()).hexdigest(),
+        {"eMpa": 2000, "nu": 0.35},
+        [1],
+        [{"group": 2, "forceN": [0, 0, -10]}],
+        20,
+    )
+    assert result["output"].pop("solvedSha256") == identity
     [check] = result["output"].pop("forces")
     assert check == {
         "group": 2,
@@ -67,6 +77,7 @@ def test_a_solve_reads_back_the_largest_displacement_the_stress_outside_the_zone
         "reactionN": [0.0, 0.0, 10.0],
         "maxDisplacementMm": 2.0,
         "maxVonMisesMpa": 4.0,
+        "peakClearanceMm": 50.0,
         "nodesOutsideZone": 1,
     }
     assert solves(log) == [["-i", "job"]]
@@ -610,6 +621,33 @@ def test_a_request_the_mesh_and_map_don_t_bear_out_is_invalid_params_before_ccx_
     assert solves(log) == []
 
 
+IDENTITY = "e00a75f7872007aaa05f8a60fa9b07af2e3e2af85be95704b6b2bed1fcf6cb37"
+"""The protocol's ``solvedSha256`` of a solve on a mesh and a group map whose digests are ``11…`` and ``22…``, with
+2000 MPa and 0.35, group 1 held, (0, -0, -10) N on group 2 and a 5 mm zone; the core's suite holds the same value."""
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"map_text": json.dumps(GROUP_MAP, indent=1)},
+        {"material": {"eMpa": 2100, "nu": 0.35}},
+        {"forces": [{"group": 2, "forceN": [0, 0, -11]}]},
+        {"excludeMm": 21},
+    ],
+    ids=["group-map-bytes", "material", "force", "zone"],
+)
+def test_a_solve_s_identity_is_the_protocol_s_digest_of_what_it_read_and_changes_with_each_input(
+    tmp_path: Path, fields: dict[str, Any]
+) -> None:
+    force = [{"group": 2, "forceN": [0, -0.0, -10]}]
+    assert solved_sha256("11" * 32, "22" * 32, {"eMpa": 2000, "nu": 0.35}, [1], force, 5) == IDENTITY
+    (tmp_path / "base").mkdir()
+    (tmp_path / "other").mkdir()
+    base = prepare(solve_input(tmp_path / "base"))
+    other = prepare(solve_input(tmp_path / "other", **fields))
+    assert base.solved_sha256 != other.solved_sha256
+
+
 def test_a_loaded_group_whose_every_node_is_held_is_refused(tmp_path: Path) -> None:
     mesh = Mesh(BEAM.nodes, BEAM.elements, 4, {1: ([1, 2], [[1, 1, 2, 3]])})
     groups = [group(1, "held", [1, 2, 3], [8]), group(2, "loaded", [1, 2, 3], [8])]
@@ -641,3 +679,13 @@ def test_a_zone_far_smaller_than_its_triangles_is_built_from_the_triangles_alone
     assert not zone.holds((30.0, 30.0, 0.0011))
     assert zone.holds((0.0009, 50.0, 50.0))
     assert not zone.holds((50.0, 50.0, 0.5))
+
+
+def test_a_peak_s_clearance_is_its_distance_to_the_nearest_triangle_less_that_triangle_s_bound() -> None:
+    """The clearance never exceeds the true distance to the surface: a flat triangle 3 mm away gives 3, and one
+    whose bound is 0.5 mm, 2 mm away, gives 1.5, the nearer of the two."""
+    flat = ((0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0))
+    curved = ((0.0, 0.0, 5.0), (10.0, 0.0, 5.0), (0.0, 10.0, 5.0))
+    assert Zone([(flat, 0.0)], 1.0).clearance((1.0, 1.0, 3.0)) == 3.0
+    assert Zone([(flat, 0.0), (curved, 0.5)], 1.0).clearance((1.0, 1.0, 3.0)) == 1.5
+    assert Zone([(flat, 0.0)], 1.0).clearance((1.0, 1.0, 0.0)) == 0.0

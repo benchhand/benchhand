@@ -74,9 +74,9 @@ model SolverMeshInput {
   @maxValue(2)
   order: integer;
 
-  /** The groups to mark, one per feature and role. At least one */
+  /** The groups to mark, one per feature and role. At least one, and at most 128: a load case may hold 64 features and load 64 more (`project/part` `LoadCase`) */
   @minItems(1)
-  @maxItems(64)
+  @maxItems(128)
   groups: SolverGroupRequest[];
 
   /** Where the provider writes the mesh, as a gmsh MSH 4.1 ASCII file, under `outDir`. Its artifact role is `mesh` */
@@ -117,7 +117,7 @@ model SolverMeshOutput {
 
   /** One count per requested group, in the request's order */
   @minItems(1)
-  @maxItems(64)
+  @maxItems(128)
   groups: SolverGroupCount[];
 
   /** The shape of the volume elements. Two runs of one request on one gmsh give the same counts, groups and quality */
@@ -163,7 +163,7 @@ model SolverGroupMap {
   meshSha256: Sha256;
 
   @minItems(1)
-  @maxItems(64)
+  @maxItems(128)
   groups: SolverGroup[];
 }
 

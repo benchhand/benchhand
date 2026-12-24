@@ -37,7 +37,7 @@ from numpy.typing import NDArray
 from .mesh import Mesh, read_bounded
 
 MAX_GROUP_MAP_BYTES = 16 * 1024**2
-"""The largest group map the provider reads: a fixed read cap (ADR-0026). A map of 64 groups, each with every node
+"""The largest group map the provider reads: a fixed read cap (ADR-0026). A map of 128 groups, each with every node
 and element of a mesh at the caps, would be larger, but a group holds a feature's faces, not the whole mesh."""
 MAP_DEFINITION = "SolverGroupMap"
 

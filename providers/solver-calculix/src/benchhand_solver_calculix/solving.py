@@ -43,9 +43,11 @@ force's share there, since two loaded groups may share the nodes of an edge. Eac
 - a nonzero force that leaves every displacement or every stress at zero fails too.
 
 A solve that fails a check has the code ``fea.load_mismatch`` and neither value. One that passes has the largest
-displacement of any node and the largest von Mises stress over the nodes outside the zone. The two runs of one
-request give the same numbers: the deck is the same, byte for byte, and ccx runs on one thread with its direct
-solver.
+displacement of any node and the largest von Mises stress over the nodes outside the zone. Either way the output
+names the solve's identity, ``solvedSha256`` (``identity``), over the bytes of the mesh and the group map ``prepare``
+read and the material, held groups, forces and zone's distance the deck and the zone are made of, so the core can
+tell a reply to its own request from one to another. The two runs of one request give the same numbers: the deck is
+the same, byte for byte, and ccx runs on one thread with its direct solver.
 """
 
 from __future__ import annotations
@@ -78,6 +80,7 @@ from benchhand_solver_calculix.deck import (
     shares,
     volume_of,
 )
+from benchhand_solver_calculix.identity import solved_sha256
 from benchhand_solver_calculix.inputs import InputError, open_regular, read_regular
 from benchhand_solver_calculix.meshing import Refused
 from benchhand_solver_calculix.msh import MAX_MESH_BYTES, Msh, MshError, parse
@@ -148,18 +151,24 @@ class Problem:
     balance: Balance
     expected: Expected
     zone: Zone
+    solved_sha256: str
+    """The solve's identity (:func:`~benchhand_solver_calculix.identity.solved_sha256`), over the bytes of the mesh
+    and the group map this request read and the material, the held groups, the forces and the zone's distance its
+    deck and zone are made of."""
 
     @property
     def text(self) -> str:
         return self.deck.text
 
 
-def _read_mesh(request: dict[str, Any]) -> Msh:
+def _read_mesh(request: dict[str, Any]) -> tuple[Msh, str]:
+    """The mesh, read once, and the sha256 of the bytes it was read from."""
     body = read_regular(request["mesh"], MAX_MESH_BYTES, "the mesh")
-    if hashlib.sha256(body).hexdigest() != request["meshSha256"]:
+    digest = hashlib.sha256(body).hexdigest()
+    if digest != request["meshSha256"]:
         raise InputError("the mesh's sha256 is not the input's meshSha256")
     try:
-        return parse(body)
+        return parse(body), digest
     except MshError as error:
         raise InputError(f"the mesh can't be read: {error}") from None
 
@@ -174,7 +183,8 @@ def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return value
 
 
-def _read_map(request: dict[str, Any]) -> dict[str, Any]:
+def _read_map(request: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """The group map, read once, and the sha256 of the bytes it was read from."""
     body = read_regular(request["groupMap"], MAX_MAP_BYTES, "the group map")
     try:
         document = json.loads(body, object_pairs_hook=_object)
@@ -187,7 +197,7 @@ def _read_map(request: dict[str, Any]) -> dict[str, Any]:
         raise InputError(f"the group map breaks {GROUP_MAP} at {found[0].pointer or '/'}: {found[0].message}")
     if received["meshSha256"] != request["meshSha256"]:
         raise InputError("the group map is of another mesh: its meshSha256 is not the input's")
-    return received
+    return received, hashlib.sha256(body).hexdigest()
 
 
 def _groups(group_map: dict[str, Any], volume: Volume) -> dict[int, dict[str, Any]]:
@@ -302,9 +312,10 @@ def _loads(
 
 def prepare(request: dict[str, Any]) -> Problem:
     """The request's mesh, group map and deck. Raises :class:`InputError` or :class:`DeckError`."""
-    mesh = _read_mesh(request)
+    mesh, mesh_sha256 = _read_mesh(request)
     volume = volume_of(mesh)
-    groups = _groups(_read_map(request), volume)
+    group_map, map_sha256 = _read_map(request)
+    groups = _groups(group_map, volume)
     held_groups = _of_role(groups, request["held"], "held", "held")
     forces = request["forces"]
     loaded = _of_role(groups, [force["group"] for force in forces], "loaded", "forces")
@@ -332,6 +343,9 @@ def prepare(request: dict[str, Any]) -> Problem:
         balance=_balance(made, loads, held),
         expected=expected,
         zone=Zone(triangles, float(request["excludeMm"])),
+        solved_sha256=solved_sha256(
+            mesh_sha256, map_sha256, request["material"], request["held"], forces, request["excludeMm"]
+        ),
     )
 
 
@@ -399,6 +413,7 @@ def _read_back(problem: Problem, scratch: Path) -> Solved | Refused:
     outside = [node for node in nodes if not problem.zone.holds(problem.mesh.nodes[node])]
     stress = {node: von_mises(solved.stress[node]) for node in nodes}
     output: dict[str, Any] = {
+        "solvedSha256": problem.solved_sha256,
         "nodes": len(nodes),
         "forces": [
             {
@@ -418,7 +433,11 @@ def _read_back(problem: Problem, scratch: Path) -> Solved | Refused:
         return Solved({**output, "code": LOAD_MISMATCH}, mismatch)
     output["maxDisplacementMm"] = largest
     if outside:
-        output["maxVonMisesMpa"] = max(stress[node] for node in outside)
+        peak = max(stress[node] for node in outside)
+        output["maxVonMisesMpa"] = peak
+        output["peakClearanceMm"] = min(
+            problem.zone.clearance(problem.mesh.nodes[node]) for node in outside if stress[node] == peak
+        )
     return Solved(output, None)
 
 

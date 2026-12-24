@@ -403,7 +403,7 @@ Relationships in diagram 21:
 | KernelMassPropsOutput.values | composition via `parts` | KernelMassPropsOutput.values.parts | 0..5000 |
 | KernelMassPropsOutput | composition via `values` | KernelMassPropsOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
-| SolverMeshOutput | composition via `groups` | SolverGroupCount | 1..64 |
+| SolverMeshOutput | composition via `groups` | SolverGroupCount | 1..128 |
 | SolverMeshOutput | composition via `quality` | SolverMeshQuality | 0..1 |
 | SolverDensityInput | composition via `material` | SolverElasticMaterial | 1 |
 | SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
@@ -424,8 +424,8 @@ Relationships in diagram 22:
 | KernelMassPropsInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelMassPropsInput | composition via `densities` | KernelMassPropsInput.densities | 0..5000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelMassPropsInput | — |
-| SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..64 |
-| SolverGroupMap | composition via `groups` | SolverGroup | 1..64 |
+| SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..128 |
+| SolverGroupMap | composition via `groups` | SolverGroup | 1..128 |
 | SolverSolveInput | composition via `material` | SolverElasticMaterial | 1 |
 | SolverSolveInput | composition via `forces` | SolverSolveForce | 1..64 |
 
@@ -2212,7 +2212,7 @@ What a `solver/mesh` result carries in `output`. The counts let the core refuse 
 | `order` | `integer` | yes |  |
 | `nodes` | `integer` | yes | The nodes of the mesh |
 | `elements` | `integer` | yes | The volume elements of the mesh |
-| `groups` | `SolverGroupCount[1..64]` | yes | One count per requested group, in the request's order |
+| `groups` | `SolverGroupCount[1..128]` | yes | One count per requested group, in the request's order |
 | `quality` | `SolverMeshQuality` | no | The shape of the volume elements. Two runs of one request on one gmsh give the same counts, groups and quality |
 
 ### `SolverGroupCount`
@@ -2391,7 +2391,7 @@ What a `solver/mesh` request carries in `input`: one design space to mesh, with 
 | `features` | `AbsPath` | yes | The part's `features.json`, which resolves each feature id to faces |
 | `sizeMm` | `number` | yes | The target element size in mm |
 | `order` | `integer` | yes | The element order: 1 for linear tetrahedra, 2 for second-order ones |
-| `groups` | `SolverGroupRequest[1..64]` | yes | The groups to mark, one per feature and role. At least one |
+| `groups` | `SolverGroupRequest[1..128]` | yes | The groups to mark, one per feature and role. At least one, and at most 128: a load case may hold 64 features and load 64 more (`project/part` `LoadCase`) |
 | `mesh` | `AbsPath` | yes | Where the provider writes the mesh, as a gmsh MSH 4.1 ASCII file, under `outDir`. Its artifact role is `mesh` |
 | `groupMap` | `AbsPath` | yes | Where the provider writes the group map, a `SolverGroupMap` as JSON, under `outDir`. Its artifact role is `group-map` |
 
@@ -2416,7 +2416,7 @@ The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: w
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `meshSha256` | `Sha256` | yes | The digest of the mesh file the map belongs to |
-| `groups` | `SolverGroup[1..64]` | yes |  |
+| `groups` | `SolverGroup[1..128]` | yes |  |
 
 ### `SolverGroup`
 
@@ -2481,12 +2481,14 @@ What a `solver/solve` result carries in `output`: what one ccx run gave back, wh
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `ccxVersion` | `string` | yes | The CalculiX version that solved the deck |
+| `solvedSha256` | `Sha256` | no | The identity of what the provider solved: the sha256 of the ASCII line `benchhand.solver-solve/1` and a newline, then the 32 bytes of the sha256 of the mesh's bytes as it read them, the 32 bytes of the sha256 of the group map's bytes as it read them, `eMpa` and `nu`, the count of `held` and each held id, the count of `forces` and each force's group and its three components, and `excludeMm`. Each count and id is a 4-byte big-endian unsigned integer, each number an 8-byte big-endian IEEE 754 double, with -0 as 0. The core works it out from its own request and takes nothing from a reply whose identity isn't that one, so no reply stands for another mesh, group map, material, load or zone. A core that gets a reply without it can't tell what it solved, so it credits nothing from it |
 | `nodes` | `integer` | yes | The nodes of the mesh's volume elements, which the deck holds |
 | `code` | `SolverSolveCode = fea.load_mismatch` | no | Present only when the loads don't check |
 | `forces` | `SolverForceCheck[1..64]` | yes | One check per force, in the request's order |
 | `reactionN` | `SolverVec3` | yes | The sum of the forces ccx gives at the held nodes in N, which balances the deck's loads at the nodes that aren't held when the solve kept its loads |
 | `maxDisplacementMm` | `number` | no | The largest displacement of any node in mm |
 | `maxVonMisesMpa` | `number` | no | The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes |
+| `peakClearanceMm` | `number` | no | A lower bound in mm on the distance from the node of `maxVonMisesMpa` to the faces of the held and loaded groups: the least distance to the zone's flat triangles less each one's bound, never more than the true distance to the faces. Present only beside `maxVonMisesMpa`. The core reads it to tell a peak at the zone's edge, which a held face's singularity governs, from one inside the part (design-v8.7 §6, C-06) |
 | `nodesOutsideZone` | `integer` | yes | The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`) |
 
 ### `CliRunInput`
