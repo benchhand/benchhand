@@ -1521,7 +1521,7 @@ def test_the_package_check_is_the_steps_last_command_so_its_failure_fails_the_st
     `|| true`, pipe or `;` after it. Nothing after the step runs past its failure unless it names `always()`,
     `failure()` or `cancelled()`."""
     check = step(PYPI, "package-contents")
-    commands = [shlex.split(line) for line in check["run"].replace("\\\n", " ").splitlines() if line.strip()]
+    commands = [shlex.split(line) for line in check["run"].replace("\\\n", "").splitlines() if line.strip()]
 
     assert commands == [
         ["set", "-euo", "pipefail"],

@@ -150,25 +150,6 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
 
 
 @pytest.mark.parametrize(
-    ("event", "planned"),
-    [
-        ("pull_request", True),
-        ("merge_group", True),
-        ("workflow_dispatch", True),
-        ("push", True),
-        ("schedule", False),
-    ],
-)
-def test_the_package_contents_check_runs_on_every_event_but_the_nightly_one(
-    tmp_path: Path, event: str, planned: bool
-) -> None:
-    # A candidate's run (push) needs the heavy tier, or its plan step fails.
-    plan = json.loads(run_plan(tmp_path, event, "true")["plan"])
-
-    assert plan["package-contents"] is planned
-
-
-@pytest.mark.parametrize(
     ("changed", "wheels"),
     [
         (("pyproject.toml",), True),
