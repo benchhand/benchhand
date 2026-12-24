@@ -140,6 +140,24 @@ def test_a_corrupt_file_is_moved_aside_with_its_sidecars_and_its_lost_jobs_are_r
     assert job_ids(project) == []
 
 
+def test_sidecars_a_cut_short_move_left_behind_join_their_kept_copy(project: Path) -> None:
+    """A kill between the database's rename and its WAL's leaves the WAL without its database: the next open moves
+    it after the kept copy that lacks it, so that copy is whole again, and starts a fresh journal."""
+    folder = project / ".benchhand"
+    folder.mkdir()
+    (folder / "jobs.sqlite.corrupt-20261201T000000Z").write_bytes(TORN)
+    (folder / "jobs.sqlite-wal").write_bytes(b"the kept copy's WAL")
+    with closing(opened(project)) as journal:
+        assert journal.available
+        insert(journal, project, "job000000001")
+    assert (folder / "jobs.sqlite.corrupt-20261201T000000Z-wal").read_bytes() == b"the kept copy's WAL"
+    assert kept_copies(project) == [
+        "jobs.sqlite.corrupt-20261201T000000Z",
+        "jobs.sqlite.corrupt-20261201T000000Z-wal",
+    ]
+    assert job_ids(project) == ["job000000001"]
+
+
 def test_with_no_project_lock_to_take_a_torn_file_turns_the_journal_off_and_stays(project: Path) -> None:
     database(project).parent.mkdir()
     database(project).write_bytes(TORN)

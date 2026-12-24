@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 import sqlite3
 import stat
 import time
@@ -146,6 +147,8 @@ class JobsDatabaseFile:
                     raise JournalUnavailable(JournalOffReason.torn) from None
         except StorageBusyError:
             raise JournalBusy() from None
+        except OSError:  # a lock that can't be taken at all: the damaged file stays where it is
+            raise JournalUnavailable(JournalOffReason.torn) from None
 
 
 def _reset_finding(kept: str, held: bool | None) -> Finding:
@@ -377,8 +380,9 @@ def _move_aside(folder: Path) -> str:
     """Rename the database and each sidecar in `folder` to `jobs.sqlite.corrupt-<UTC stamp>`, each sidecar with its
     own suffix, and return that name. The database goes first, so a move cut short leaves sidecars without their
     file, which the next open moves after it, never a live file without its WAL. Nothing is deleted, and a name
-    already taken moves nothing more and leaves the journal off."""
-    kept = f"{DATABASE_NAME}.corrupt-{datetime.now(UTC).strftime(_KEPT_STAMP)}"
+    already taken moves nothing more and leaves the journal off. Sidecars left without their database go after the
+    newest kept copy that lacks them, so a copy whose move a kill cut short is whole again."""
+    kept = _kept_name(folder)
     for suffix in ("", *SIDECARS):
         source, target = folder / (DATABASE_NAME + suffix), folder / (kept + suffix)
         try:
@@ -390,6 +394,24 @@ def _move_aside(folder: Path) -> str:
     with suppress(OSError):
         sync_folder(folder)
     return kept
+
+
+def _kept_name(folder: Path) -> str:
+    """The kept name for what `folder` holds now: a fresh stamp while the database is there, else the newest kept
+    copy that has the database but lacks one of the sidecars present, or a fresh stamp when none does."""
+    fresh = f"{DATABASE_NAME}.corrupt-{datetime.now(UTC).strftime(_KEPT_STAMP)}"
+    if os.path.lexists(folder / DATABASE_NAME):
+        return fresh
+    present = [suffix for suffix in SIDECARS if os.path.lexists(folder / (DATABASE_NAME + suffix))]
+    stamped = re.compile(re.escape(DATABASE_NAME) + r"\.corrupt-\d{8}T\d{6}Z")
+    try:
+        copies = sorted((name for name in os.listdir(folder) if stamped.fullmatch(name)), reverse=True)
+    except OSError:
+        return fresh
+    for copy in copies:
+        if all(not os.path.lexists(folder / (copy + suffix)) for suffix in present):
+            return copy
+    return fresh
 
 
 def _rename_new(source: Path, target: Path) -> None:
