@@ -220,7 +220,9 @@ def test_a_relative_path_with_no_project_is_refused(roots: dict[str, Path], cont
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
-def test_a_fifo_with_no_writer_is_refused_without_blocking(roots: dict[str, Path], context: CallContext) -> None:
+def test_a_fifo_with_no_writer_is_refused_without_blocking(
+    roots: dict[str, Path], context: CallContext
+) -> None:
     os.mkfifo(roots["project"] / "pipe")
 
     # A blocking open waits for a writer forever, so a regression hangs this call and pytest-timeout fails the
