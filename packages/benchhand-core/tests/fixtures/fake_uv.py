@@ -20,6 +20,9 @@ the test's interpreter. The variables, each naming a command as ``venv``, ``pyth
   with uv's status 2 and message for no matching interpreter, and ``python install`` creates it and ends with
   status 0, running nothing; once it exists, ``python find`` runs the real one. With ``FAKE_UV_NOISE`` and
   ``FAKE_UV_HOLD`` naming ``python install``, that install writes its noise and sleeps before it creates the file.
+  A ``python find`` that ends with status 2 first creates ``<mark>.missed``, so a test that creates the mark itself
+  waits for that file: the command is logged before the mark is checked, so the log alone can't say the find has
+  missed.
 """
 
 from __future__ import annotations
@@ -73,6 +76,8 @@ def python_mark() -> None:
     if mark is None or os.path.exists(mark):
         return
     if NAME == "python find":
+        with open(mark + ".missed", "w", encoding="utf-8") as handle:
+            handle.write("missed\n")
         sys.stderr.write(f"error: No interpreter found for Python {ARGUMENTS[-1]} in managed installations\n")
         sys.exit(2)
     if NAME == "python install":

@@ -1030,8 +1030,10 @@ def test_build_that_waits_for_another_python_install_finds_its_python_and_instal
             resolving = pool.submit(
                 builder.resolve, request("synthpkg", lock=lock_for(wheels, "1.0")), install_python=True
             )
-            assert wait_until(lambda: fake_uv.commands() == ["python find"], WAIT_SECONDS)
-            mark.write_text("installed\n", encoding="utf-8")  # the other server's install
+            # the first find has missed (the fake logs a find before it checks the mark), so the build goes on to
+            # wait for the lock; only now does the other server's install finish
+            assert wait_until(lambda: mark.with_name(mark.name + ".missed").exists(), WAIT_SECONDS)
+            mark.write_text("installed\n", encoding="utf-8")
             assert holder.stdin is not None
             holder.stdin.close()
             resolved = resolving.result(WAIT_SECONDS)
