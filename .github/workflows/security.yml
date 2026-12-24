@@ -21,6 +21,8 @@ name: security
 #   backstop for a commit made without the hooks. On a pull request and a merge group, ci.yml's `lint` job scans only
 #   the new commits (`task secrets-range`, which also scans merge resolutions), so the part is off on a pull request.
 #   .gitleaks.toml and .gitleaksignore list the false positives.
+# - package-contents: off here. ci.yml's `package-contents` job runs it at `block`, so that the required `check` judges it
+#   on a pull request and in the merge queue.
 # - security (actionlint, the pin check, Scorecard, trivy, checkov): off, as before the fold. ci.yml's hooks already
 #   lint the workflows and their pins (`task lint-workflows`), and the repository has no Dockerfile, Kubernetes
 #   manifest or Terraform for the rest.
@@ -70,16 +72,3 @@ jobs:
         packages/benchhand-core/src/benchhand_core/providers/builtin/sheet-flatmat/requirements.txt
         packages/benchhand-core/src/benchhand_core/providers/builtin/solver-calculix/requirements.txt
         packages/benchhand-core/src/benchhand_core/providers/builtin/topopt-scikit/requirements.txt
-      # package-contents (ci-workflows docs/package-contents.md): `uv build` of each project below into a temporary
-      # directory, then a failure on any agent or tooling path (.pi/, .beads/, specs/, AGENTS.md, .github/, Taskfile.yml
-      # and the rest of the deny list) in an sdist or wheel. The root is the uv workspace (packages/*, providers/kernel,
-      # providers/freecad); the other three are the uv projects of their own that release.yml builds from their folders.
-      # It runs on every event, a pull request included, and takes about 13 s (10 projects, 20 archives, measured with
-      # `task package:contents`, which takes the same paths from Taskfile.yml). The same check guards release.yml's
-      # PyPI upload.
-      package-contents: block
-      package-contents-paths: |
-        .
-        providers/sheet-flatmat
-        providers/solver-calculix
-        providers/topopt-scikit

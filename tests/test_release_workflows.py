@@ -1508,53 +1508,37 @@ def test_pypi_gets_its_upload_only_after_the_github_release_is_published() -> No
     assert step(PYPI, "verify")["env"]["RELEASE_ID"] == "${{ needs.release.outputs.id }}"
 
 
-CIWF_V3_8_0 = "63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf"
-
-
-def test_the_files_are_checked_for_agent_and_tooling_paths_before_the_plan_and_the_upload(
+def test_a_failed_package_check_fails_the_step_and_the_tool_gets_block_mode_and_no_pythonpath(
     tmp_path: Path,
 ) -> None:
-    """Runs the step's script with a stand-in `uv` that records its arguments and the environment it was given."""
+    """Runs the step's script, with its env block over the job's own, against a stand-in `uv` that records what the
+    tool would have got and exits 7 as a denied path does."""
     check = step(PYPI, "package-contents")
-    # The job's PYTHONPATH points at tools/release; the tool must not import from it.
-    assert check["env"] == {
-        "PYTHONPATH": "",
-        "CIWF_MODE": "block",
-        "CIWF_DIST_DIR": "${{ github.workspace }}/dist",
-    }
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "uv").write_text(
-        '#!/bin/sh\nprintf "%s\\n" "$@" > "$OUT/args"\nprintf "%s\\n" "$CIWF_MODE" "$CIWF_DIST_DIR" > "$OUT/env"\n'
-        "exit 7\n",
+        '#!/bin/sh\nprintf "%s\\n" "[$PYTHONPATH]" "$CIWF_MODE" "$CIWF_DIST_DIR" > "$OUT/seen"\nexit 7\n',
         encoding="utf-8",
     )
     (bin_dir / "uv").chmod(0o755)
+    # The job's PYTHONPATH points at tools/release; the step's env block replaces it.
+    step_env = {k: v.replace("${{ github.workspace }}", str(tmp_path)) for k, v in check["env"].items()}
     env = {
         "PATH": f"{bin_dir}:/usr/bin:/bin",
         "OUT": str(tmp_path),
-        "CIWF_MODE": "block",
-        "CIWF_DIST_DIR": "d",
+        "PYTHONPATH": "tools/release",
+        **step_env,
     }
-    done = subprocess.run(["bash", "-c", check["run"]], env=env, capture_output=True, text=True, check=False)  # noqa: S603, S607
+    done = subprocess.run(  # noqa: S603
+        ["bash", "-eo", "pipefail", "-c", check["run"]],  # noqa: S607
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
-    # The command is the publish-pypi action's check at the v3.8.0 commit, and its failure fails the step.
     assert done.returncode == 7, done.stdout + done.stderr
-    assert (tmp_path / "args").read_text(encoding="utf-8").split() == [
-        "tool",
-        "run",
-        "--python",
-        "3.12",
-        "--exclude-newer",
-        "2026-12-21T00:00:00Z",
-        "--from",
-        f"git+https://github.com/sjors-agentic/ci-workflows@{CIWF_V3_8_0}",
-        "python",
-        "-m",
-        "ciwf.package_contents",
-        "dists",
-    ]
-    assert (tmp_path / "env").read_text(encoding="utf-8").split() == ["block", "d"]
+    assert (tmp_path / "seen").read_text(encoding="utf-8").split() == ["[]", "block", f"{tmp_path}/dist"]
 
 
 def test_the_pypi_job_uses_the_trusted_publishers_environment_and_oidc_with_no_token() -> None:

@@ -20,6 +20,17 @@ import taskfile_support
 ROOT = taskfile_support.ROOT
 TASK = shutil.which("task")
 COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+# What Task 3.55 prints while it loads a remote include, with its cache warm or cold (Taskfile.yml's two includes).
+LOADER = (
+    "checking cache for ",
+    "cache found",
+    "no cache found",
+    "downloading remote file: ",
+    "found remote file at ",
+    "caching ",
+    "failed to fetch remote file: ",
+    "task: dynamic variable: ",
+)
 DATA = "packages/benchhand-core/src/benchhand_core/flow/data"
 
 pytestmark = pytest.mark.skipif(TASK is None, reason="needs task")
@@ -68,11 +79,11 @@ def _dry(args: list[str], env: dict[str, str]) -> str:
         timeout=60,
     )
     assert done.returncode == 0, done.stderr
-    # Task loads its remote includes (hygiene, package) concurrently, so these lines come in any order. They say how
-    # a variable or an include was resolved, not what a task runs. Task colours them, so the colour codes go first.
-    loading = ("checking cache for ", "cache found", "task: dynamic variable: ")
+    # Task loads its remote includes (hygiene, package) concurrently, so what it says about them comes in any order,
+    # on stdout and on stderr: the cache lookups, the downloads of a cold cache and the dynamic variables each include
+    # sets. None of it says what a task runs. Task colours these lines, so the colour codes go first.
     plain = (COLOUR.sub("", line) for line in (done.stdout + done.stderr).splitlines())
-    return "\n".join(line for line in plain if not line.startswith(loading))
+    return "\n".join(line for line in plain if not line.startswith(LOADER))
 
 
 def _hostile_env() -> dict[str, str]:

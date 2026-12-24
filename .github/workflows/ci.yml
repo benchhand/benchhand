@@ -172,7 +172,7 @@ jobs:
             exit 1
           fi
           groups=$(seq -s, 1 "$SPLITS")
-          plan='{"lint":true,"hygiene":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"provider-conformance":'"$heavy"'}'
+          plan='{"lint":true,"hygiene":true,"package-contents":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"provider-conformance":'"$heavy"'}'
           echo "$plan"
           {
             echo "plan=$plan"
@@ -186,8 +186,8 @@ jobs:
   # Stays local: the shards need
   # the prototype checkout, Chrome and the coverage data steps below.
   # Each shard spends about 30 s on setup and 25 s on pytest's start-up, and the rest on its tests, so more shards
-  # shorten the run until that fixed part dominates. Eight shards in a run, with the three `lint` parts, `hygiene`, `shards`, `wheels`,
-  # `fuzz` and the control jobs, make a run of 15 to 17 jobs against the 20 concurrent jobs of the org (GitHub Free). The count is set once, in `changes`: the matrix below, the `shards` job and `check`'s coverage step all read it.
+  # shorten the run until that fixed part dominates. Eight shards in a run, with the three `lint` parts, `hygiene`, `package-contents`, `shards`, `wheels`,
+  # `fuzz` and the control jobs, make a run of 16 to 18 jobs against the 20 concurrent jobs of the org (GitHub Free). The count is set once, in `changes`: the matrix below, the `shards` job and `check`'s coverage step all read it.
   # pytest-split deals the tests out by the
   # durations committed in tests/.test_durations (`task test-durations` refreshes them; a test missing from the file
   # counts as an average one, so a stale file costs balance, never coverage of a test). Each shard runs its tests in
@@ -686,6 +686,32 @@ jobs:
         tools/celcheck/internal/contracts/**
         docs/contract/generated/**
 
+  # The package-contents check of the shared static-checks workflow (ci-workflows v3.8.0, docs/package-contents.md) at
+  # `block`, and no other part of it: `uv build` of each project below into a temporary directory, then a failure on
+  # any agent or tooling path (.pi/, .beads/, specs/, AGENTS.md, .github/, Taskfile.yml and the rest of the deny list) in
+  # an sdist or a wheel. It lives here, not in security.yml, so that it is a job `check` judges on a pull request and
+  # in the merge queue: security.yml has no `merge_group` trigger and its advisory scans are not part of the gate.
+  # The root is the uv workspace (packages/*, providers/kernel, providers/freecad); the other three are the uv projects
+  # of their own that release.yml builds from their folders. `task package:contents` takes the same paths from
+  # Taskfile.yml, and release.yml runs the same check on the files it uploads to PyPI.
+  package-contents:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['package-contents'] }}
+    uses: sjors-agentic/ci-workflows/.github/workflows/static-checks.yml@63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf # v3.8.0
+    permissions:
+      contents: read
+      actions: read # the called workflow declares it for its security part, which is off here
+    with:
+      supply-chain: false
+      security: false
+      secrets-scan: false
+      package-contents: block
+      package-contents-paths: |
+        .
+        providers/sheet-flatmat
+        providers/solver-calculix
+        providers/topopt-scikit
+
   # The context the `main` ruleset requires, and the gate of the run: the last step is the shared ci-gate
   # (ci-workflows v3.0.0, actions/ci-gate), so the context keeps the name `check` and the run needs no aggregator job
   # for the tests, no fast gate and no chained gate. It fails unless every job the plan selected passed and every job
@@ -695,7 +721,7 @@ jobs:
   # and the gate accepts its skipped heavy job, so `check` passes there without them. Stays local: no shared block
   # merges coverage.py data.
   check:
-    needs: [changes, lint, hygiene, test-shard, test-retry-plan, test-retry, shards, wheels, provider-conformance, fuzz]
+    needs: [changes, lint, hygiene, package-contents, test-shard, test-retry-plan, test-retry, shards, wheels, provider-conformance, fuzz]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
