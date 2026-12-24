@@ -21,6 +21,7 @@ from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.middleware import (
+    BoundProject,
     CallContext,
     CallState,
     Chain,
@@ -52,8 +53,8 @@ class SessionSlot:
     def binding(self) -> ProjectBinding | None:
         return self.current.binding()
 
-    def bind(self, folder: Path) -> ProjectBinding:
-        return self.current.bind(folder)
+    def bind(self, folder: Path, project: BoundProject | None = None) -> ProjectBinding:
+        return self.current.bind(folder, project)
 
     def accepts(self, folder: Path) -> bool:
         return self.current.accepts(folder)

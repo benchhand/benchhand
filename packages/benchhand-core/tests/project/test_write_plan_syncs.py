@@ -174,7 +174,7 @@ def test_a_ref_whose_sync_failed_once_in_place_is_synced_again_before_the_intent
     assert loose in events[: events.index("intent deleted")]
 
 
-def _linking_at_barrier(monkeypatch: pytest.MonkeyPatch, name: str, link: Callable[[], None]) -> None:
+def _linking_at_barrier(monkeypatch: pytest.MonkeyPatch, name: str, link: Callable[[], object]) -> None:
     """Run ``link`` when the replay's barrier for the ref ``name`` begins, after the replay looked the ref up."""
     real_sync_ref = plan.sync_ref
 
@@ -219,12 +219,12 @@ def test_a_ref_whose_folder_is_a_link_at_the_retry_barrier_fails_it_syncs_nothin
     folder = fixture.folder
     loose = _failed_ref_sync(fixture, monkeypatch, ref)
     moved: list[Path] = []
-    _linking_at_barrier(
+    synced = _recorded_syncs(monkeypatch)
+    _linking_at_barrier(  # what was synced before the move was inside, so only what is synced after it counts
         monkeypatch,
         ref(fixture),
-        lambda: moved.append(_moved_behind_link(loose.parent, tmp_path / "outside")),
+        lambda: (synced.clear(), moved.append(_moved_behind_link(loose.parent, tmp_path / "outside"))),
     )
-    synced = _recorded_syncs(monkeypatch)
 
     with pytest.raises(refs.RefSyncError):
         replay(site_at(folder), RESUME)
@@ -248,12 +248,12 @@ def test_a_packed_ref_whose_packed_refs_is_a_link_at_the_retry_barrier_fails_it_
     packed = store.common_dir / "packed-refs"
     assert packed.is_file() and not store.common_dir.joinpath(*_result_name(fixture).split("/")).exists()
     moved: list[Path] = []
-    _linking_at_barrier(
+    synced = _recorded_syncs(monkeypatch)
+    _linking_at_barrier(  # what was synced before the move was inside, so only what is synced after it counts
         monkeypatch,
         _result_name(fixture),
-        lambda: moved.append(_moved_behind_link(packed, tmp_path / "outside")),
+        lambda: (synced.clear(), moved.append(_moved_behind_link(packed, tmp_path / "outside"))),
     )
-    synced = _recorded_syncs(monkeypatch)
 
     with pytest.raises(refs.RefSyncError):
         replay(site_at(folder), RESUME)

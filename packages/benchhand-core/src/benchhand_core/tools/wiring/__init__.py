@@ -38,6 +38,7 @@ from benchhand_core.tools.wiring import (
     sdk,
     selection,
     version,
+    write,
 )
 from benchhand_core.tools.wiring.shared import built_factory
 
@@ -60,6 +61,7 @@ _AREAS: Final = (
     sdk,
     selection,
     version,
+    write,
 )
 """The area modules."""
 

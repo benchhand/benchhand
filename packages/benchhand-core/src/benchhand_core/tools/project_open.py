@@ -34,6 +34,7 @@ from benchhand_contracts.models.server.project_open_schema import ProjectOpenInp
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import (
     BindRefused,
+    BoundProject,
     CallState,
     Envelope,
     ProjectBinding,
@@ -130,11 +131,24 @@ def project_open_body(session: ProjectSession) -> ToolBody:
         if isinstance(opened, Refused):
             call.refused_folder = folder
             return _refused(opened)
-        if binding is None:
-            try:
-                binding = session.bind(folder)
-            except BindRefused:
-                return _session_bound(_UNBOUND_MESSAGE)
+        project = BoundProject(opened.project_id, opened.worktree_id)
+        if binding is not None:
+            return _payload(_recorded(session, binding, project), opened)
+        try:
+            binding = session.bind(folder, project)
+        except BindRefused:
+            return _session_bound(_UNBOUND_MESSAGE)
         return _payload(binding, opened)
 
     return body
+
+
+def _recorded(session: ProjectSession, binding: ProjectBinding, project: BoundProject) -> ProjectBinding:
+    """The session's binding once it records ``project``, what this open found in its folder, if it has none yet. A
+    session that takes no new binding keeps the one it has: the open itself is unchanged."""
+    if binding.project is not None:
+        return binding
+    try:
+        return session.bind(binding.root, project)
+    except BindRefused:
+        return binding

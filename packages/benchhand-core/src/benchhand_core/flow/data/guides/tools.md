@@ -58,7 +58,11 @@ Use it to show the user what changed between two saved versions, or between a sa
 
 ## version.restore
 
-Use it only when the user asks to go back to a saved version: it replaces the project's files with that version's. Benchhand drafts the files first, so nothing is lost. Pass a new `op_id`, made now; a retry with the same one returns the first reply, and `restore.aborted` means that restore was gone back on. When it gives `write.conflict` or `write.interrupted`, the restore stopped partway and its write plan blocks every benchhand write in this worktree. No tool or command of this release finishes it yet: tell the user which files it names, and that `benchhand recovered list` shows the files it moved aside.
+Use it only when the user asks to go back to a saved version: it replaces the project's files with that version's. Benchhand drafts the files first, so nothing is lost. Pass a new `op_id`, made now; a retry with the same one returns the first reply, and `restore.aborted` means that restore was gone back on. When it gives `write.conflict` or `write.interrupted`, the restore stopped partway and its write plan blocks every benchhand write in this worktree: finish it with `write.replay`, as its note says, and tell the user which files it names and that `benchhand recovered list` shows the files it moved aside.
+
+## write.replay
+
+Use it when a call gives `write.interrupted`, or a restore stopped with `write.conflict`: it finishes the interrupted write plan, and every benchhand write waits until then. Always pass `direction`. Pass `resume` by default, which finishes the write the interrupted call meant to make. Pass `abort` only when the user asked to go back on that write, or when `resume` is refused: `write.checkout_changed` says git switched branches since, and a `write.conflict` you can't clear names a file an editor changed. Leave `folder` out. On `write.conflict`, tell the user which file it names and ask them to move it aside or make it equal the start or the goal, then call again. `write.result_recorded` means the plan already stored its reply in the other direction, such as the user's abort: call again with the direction its message names, and never try to reverse it.
 
 ## record.validate
 

@@ -23,12 +23,20 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from benchhand_core.jobs.service import JobService
+
+
+@dataclass(frozen=True)
+class BoundProject:
+    """The project and worktree a session's folder held when the session bound it, as an open of it found them."""
+
+    project_id: str
+    worktree_id: str
 
 
 @dataclass(frozen=True)
@@ -40,6 +48,10 @@ class ProjectBinding:
     source: str
     """What bound it, in the vocabulary of ``project.open``'s payload ``source``: ``option``, ``root``,
     ``working_directory`` or ``project_open``. ``project.open``'s body checks it against that contract."""
+    project: BoundProject | None = None
+    """The project and worktree the folder held when the session bound it, once an open of it found them: at start
+    when the folder was already opened, else at the first ``project.open``. A mutator that resolves the folder again
+    and finds another project or worktree there is ``project.stale_open``. None until one is found."""
 
 
 class BindRefused(Exception):
@@ -59,10 +71,11 @@ class ProjectSession(Protocol):
         """The binding in force, or None while no project is bound."""
         ...
 
-    def bind(self, folder: Path) -> ProjectBinding:
+    def bind(self, folder: Path, project: BoundProject | None = None) -> ProjectBinding:
         """Bind the session to ``folder``, an absolute path, and return the binding in force. Raises ``BindRefused``
         when the session keeps another binding or takes none. That the folder holds a record is the caller's
-        check."""
+        check. ``project``, what an open of the folder found there, is recorded when the binding has none yet; one
+        already recorded stays."""
         ...
 
     def accepts(self, folder: Path) -> bool:
@@ -110,7 +123,8 @@ class OneShotSession:
     def binding(self) -> ProjectBinding | None:
         return self.start
 
-    def bind(self, folder: Path) -> ProjectBinding:
+    def bind(self, folder: Path, project: BoundProject | None = None) -> ProjectBinding:
+        del project  # a run of one command binds nothing after start
         if self.accepts(folder) and self.start is not None:
             return self.start
         raise BindRefused(self.start)
@@ -137,13 +151,15 @@ class ServerSession:
         with self._lock:
             return self._binding
 
-    def bind(self, folder: Path) -> ProjectBinding:
+    def bind(self, folder: Path, project: BoundProject | None = None) -> ProjectBinding:
         root = Path(os.path.realpath(folder))
         with self._lock:
             if self._binding is None:
-                self._binding = ProjectBinding(root, "project_open")
+                self._binding = ProjectBinding(root, "project_open", project)
             elif self._binding.root != root:
                 raise BindRefused(self._binding)
+            elif self._binding.project is None and project is not None:
+                self._binding = replace(self._binding, project=project)
             return self._binding
 
     def accepts(self, folder: Path) -> bool:

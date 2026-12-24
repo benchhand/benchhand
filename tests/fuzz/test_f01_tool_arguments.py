@@ -136,6 +136,9 @@ BUILT_SEED_RESULTS = {
     "version.save": ("error", ["project.old_layout"]),
     "version.seal": ("refused", ["chain.policy.stage_unknown"]),  # the seeded project records no stage
     "version.verify": ("error", ["version.not_sealed"]),
+    # With no folder, write.replay works on the call's project, the seeded one, and stops at the same inspection as
+    # the version tools. Its own cases run over MCP in packages/benchhand/tests/api/test_server_replay.py.
+    "write.replay": ("error", ["project.old_layout"]),
 }
 """The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp,
 no staged decision, no saved result and no sealed version, and on its edge's provider host, which finds the packaged

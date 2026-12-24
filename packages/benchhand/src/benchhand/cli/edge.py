@@ -66,6 +66,7 @@ from benchhand_core.config.load import (
     load_config,
 )
 from benchhand_core.middleware import (
+    BoundProject,
     CallContext,
     CallState,
     Chain,
@@ -90,6 +91,7 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.parse import ArgumentBounds, ArgumentsRefused, parse_arguments
 from benchhand_core.middleware.provenance import input_wire
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
+from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.providers import (
     InputRoots,
     ProviderFailure,
@@ -662,7 +664,19 @@ def _session(
             )
         return None, ServerSession()
     source = BindingSource.option if given is not None else BindingSource.working_directory
-    return project, ServerSession(ProjectBinding(Path(os.path.realpath(project)), source.value))
+    root = Path(os.path.realpath(project))
+    return project, ServerSession(ProjectBinding(root, source.value, _bound_project(root)))
+
+
+def _bound_project(root: Path) -> BoundProject | None:
+    """The project and worktree an earlier open recorded in ``root``, read with nothing written, which the server's
+    session keeps from start; None when no open recorded it yet, or the folder can't be read now, and the first
+    ``project.open`` records them."""
+    try:
+        opened = inspect_project(root)
+    except OSError:
+        return None
+    return BoundProject(opened.project_id, opened.worktree_id) if isinstance(opened, Opened) else None
 
 
 def build_edge(

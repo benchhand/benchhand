@@ -507,6 +507,19 @@ cli:
     source:
       kind: code
       ref: packages/benchhand/src/benchhand/cli/recovered.py#recovered_clear
+  - name: replay
+    capability: cli-app
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/replay.py#replay
+    phase: 3
+    mcp:
+      - write.replay
+    access: write
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/replay.py#replay
   - name: debug call
     capability: mcp-server
     status: built
