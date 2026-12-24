@@ -49,6 +49,8 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 from benchhand_contracts.models.flow.flow_schema import FlowGuides, FlowStages
 from benchhand_contracts.models.flow.gate_state_schema import GateState, State
 from benchhand_contracts.models.flow.guide_schema import (
+    Fidelity,
+    GuideCondition,
     GuideNoProjectPayload,
     GuideProjectPayload,
     GuideRequest,
@@ -173,6 +175,19 @@ class FlowState:
     jobs: Sequence[JobHandle] = ()
     items: Sequence[RecordItem] = ()
     item_actions: Sequence[ActionConcern] = ()
+    conditions: Sequence[GuideCondition] | None = None
+    """The advisory flow engine's evaluation of each condition out of the stage, None when no engine gave one."""
+    fidelity: Fidelity | None = None
+    """The form-check fidelity the fidelity rule list gives the stage, None when it gives none."""
+    flow_stage: str | None = None
+    """The stage the project's own flow is at when the shipped flow holds no stage of that id, such as
+    ``prototype``; ``stage`` is then the shipped stage whose guide fragment stands in. None when ``stage`` is the
+    project's stage itself."""
+
+    @property
+    def current(self) -> str:
+        """The id of the stage the project is at: ``flow_stage``, else ``stage``'s."""
+        return self.stage.value if self.flow_stage is None else self.flow_stage
 
 
 @dataclass(frozen=True)
@@ -249,7 +264,7 @@ def _with_project(
         if len(named) != 1:
             return _refused(request, _unit_refusal(unit, named), unit)
         item = named[0]
-    if request.stage is not None and request.stage != state.stage:
+    if request.stage is not None and request.stage.value != state.current:
         return _reference_guide(reader, stages, role, request.stage, unit)
     if unit is None or item is None:
         return _project(reader, stages, role, state, _whole(state))
@@ -302,6 +317,9 @@ def _project(reader: GuideReader, stages: FlowStages, role: str, state: FlowStat
         steps=steps,
         tools=tools,
         open_gates=view.open_gates,
+        flow_stage=state.flow_stage,
+        conditions=None if state.conditions is None else list(state.conditions),
+        fidelity=state.fidelity,
     )
     return _ok(payload, view.findings, view.next_actions)
 

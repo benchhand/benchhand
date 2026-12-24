@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/flow/advance.schema.json",
+  "title": "benchhand flow.advance arguments, provisional",
+  "description": "Provisional: the arguments of flow.advance. op_id is the call's id, a ULID; to is the stage to move to, which a transition out of the current stage must name. The object is closed. The payload is FlowAdvancePayload",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "op_id",
+    "to"
+  ],
+  "properties": {
+    "op_id": {
+      "description": "The call's id, a ULID",
+      "$ref": "../store/one-path-plan.schema.json#/$defs/OpUlid"
+    },
+    "to": {
+      "description": "The stage to move to",
+      "$ref": "../project/flow.schema.json#/$defs/FlowName"
+    }
+  },
+  "examples": [
+    {
+      "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+      "to": "concept"
+    }
+  ],
+  "$defs": {
+    "FlowAdvancePayload": {
+      "description": "What flow.advance returns: the stage it started at, the stage it moved to, and each condition of the transition it took, evaluated before the move. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "stage",
+        "conditions"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "../project/flow.schema.json#/$defs/FlowName"
+        },
+        "stage": {
+          "$ref": "../project/flow.schema.json#/$defs/FlowName"
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "$ref": "guide.schema.json#/$defs/GuideCondition"
+          }
+        }
+      },
+      "examples": [
+        {
+          "from": "specify",
+          "stage": "concept",
+          "conditions": [
+            {
+              "to": "concept",
+              "pointer": "/transitions/2/when/0",
+              "cel": "record.requirements.size() > 0",
+              "message": "no requirement is written yet",
+              "next": "record.edit(requirements.toml)",
+              "result": "fail"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

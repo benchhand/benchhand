@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/flow.advance.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/flow/advance.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand flow.advance arguments, provisional",
+  "description": "Provisional: the arguments of flow.advance. op_id is the call's id, a ULID; to is the stage to move to, which a transition out of the current stage must name. The object is closed. The payload is FlowAdvancePayload",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "op_id",
+    "to"
+  ],
+  "properties": {
+    "op_id": {
+      "description": "The call's id, a ULID",
+      "$ref": "#/$defs/store.one-path-plan.OpUlid"
+    },
+    "to": {
+      "description": "The stage to move to",
+      "$ref": "#/$defs/project.flow.FlowName"
+    }
+  },
+  "examples": [
+    {
+      "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+      "to": "concept"
+    }
+  ],
+  "$defs": {
+    "project.flow.FlowName": {
+      "description": "A stage id or rule-list name",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "store.one-path-plan.OpUlid": {
+      "description": "A ULID as benchhand makes one: 26 characters of Crockford's base32, the first at most 7",
+      "type": "string",
+      "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    }
+  }
+}

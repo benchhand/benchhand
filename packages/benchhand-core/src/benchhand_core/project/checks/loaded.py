@@ -3,12 +3,16 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """A project folder loaded for the save checks: every project file through its loader, with the optional ones that
-are absent read as empty. Nothing here writes (design-v8.7 §2, Representable or not)."""
+are absent read as empty. Nothing here writes (design-v8.7 §2, Representable or not). An optional folder that is
+absent holds nothing; one that exists and can't be listed is empty too, and :attr:`LoadedProject.unlisted` names it,
+so a reader that mustn't take that for an empty folder can tell the two apart."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+import errno
+import os
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +59,9 @@ class LoadedProject:
     flow: Loaded[FlowFile]
     assembly: Loaded[AssemblyFile]
     decisions: tuple[Loaded[DecisionFile], ...]
+    unlisted: Mapping[str, str] = field(default_factory=dict)
+    """Each optional folder, ``parts`` or ``decisions``, that exists and couldn't be listed, with the error's name,
+    such as ``EACCES``: what it holds isn't known, and it reads as empty above."""
 
     def files(self) -> Iterator[Loaded[Any]]:
         """Every loaded file, in a fixed order."""
@@ -73,33 +80,34 @@ class LoadedProject:
 
 def load_project(root: Path) -> LoadedProject:
     """The project folder ``root``, loaded. It never raises and never writes."""
+    unlisted: dict[str, str] = {}
+    parts = _names(root, PARTS_DIR, lambda entry: entry.is_dir(), unlisted)
+    decisions = _names(root, DECISIONS_DIR, lambda entry: entry.is_file() and entry.suffix == ".md", unlisted)
     return LoadedProject(
         root=root,
         settings=load_project_settings(root),
-        parts={pn: load_part(root, pn) for pn in _part_numbers(root)},
+        parts={pn: load_part(root, pn) for pn in parts},
         requirements=_optional(load_requirements(root), RequirementsFile),
         materials=_optional(load_materials(root), MaterialsFile),
         interfaces=_optional(load_interfaces(root), InterfacesFile),
         machines=_optional(load_machines(root), ProjectMachines),
         flow=_optional(load_flow(root), FlowFile),
         assembly=_optional(load_assembly(root), AssemblyFile),
-        decisions=tuple(load_decision(root, relative) for relative in _decision_files(root)),
+        decisions=tuple(load_decision(root, f"{DECISIONS_DIR}/{name}") for name in decisions),
+        unlisted=unlisted,
     )
 
 
-def _part_numbers(root: Path) -> list[str]:
-    return _names(root / PARTS_DIR, lambda entry: entry.is_dir())
-
-
-def _decision_files(root: Path) -> list[str]:
-    names = _names(root / DECISIONS_DIR, lambda entry: entry.is_file() and entry.suffix == ".md")
-    return [f"{DECISIONS_DIR}/{name}" for name in names]
-
-
-def _names(folder: Path, wanted: Callable[[Path], bool]) -> list[str]:
+def _names(root: Path, folder: str, wanted: Callable[[Path], bool], unlisted: dict[str, str]) -> list[str]:
+    """The names of the entries of ``root/folder`` that ``wanted`` keeps, sorted; none for a folder that doesn't
+    exist, and none for one that can't be listed, which ``unlisted`` then names with the error."""
     try:
-        return sorted(entry.name for entry in folder.iterdir() if wanted(entry))
-    except OSError:
+        return sorted(entry.name for entry in (root / folder).iterdir() if wanted(entry))
+    except OSError as failed:
+        # Only a folder that isn't there holds nothing; a link to nowhere is there, and can't be listed.
+        if isinstance(failed, FileNotFoundError) and not os.path.lexists(root / folder):
+            return []
+        unlisted[folder] = errno.errorcode.get(failed.errno or 0, type(failed).__name__)
         return []
 
 

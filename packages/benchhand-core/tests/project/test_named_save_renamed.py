@@ -14,17 +14,20 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pygit2
 import pytest
 from benchhand_contracts.models.store.tag_message_schema import VersionTagMessage
+from benchhand_core.guide.service import FlowState
 from benchhand_core.project import named_save
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.job import Job, open_job
 from benchhand_core.project.named_save import Saved, SaveRequest, save_version
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.tools.flow_guide import OpenProjectSource
+from benchhand_core.tools.ports import ProjectBinding, ProjectSession
 from git_support import git, plain_git
 
 from .save_support import BRACKET, World, branched, saved, stopped, tags, world
@@ -528,3 +531,68 @@ def test_an_old_version_never_builds_the_source_of_another_project_at_the_path_i
     manifest = json.loads((job.source / ".benchhand" / "version" / "manifest.json").read_bytes())
     assert (manifest["project_id"], manifest["project"]) == (own.project_id, "hw/a")
     assert job.project_id == own.project_id
+
+
+# ---- the save checks the flow engine reads after a rename (PR #1180 review r1, P1 #1) ----------------------------
+
+
+class _Bound:
+    """A session bound to one folder: ``flow.guide`` reads only its binding."""
+
+    def __init__(self, root: Path) -> None:
+        self._binding = ProjectBinding(root, "option")
+
+    def binding(self) -> ProjectBinding:
+        return self._binding
+
+
+def test_the_guide_reads_a_versions_save_checks_where_its_tag_found_it_never_another_projects(
+    tmp_path: Path,
+) -> None:
+    """Project B is saved at ``hw/b`` with every save check passing, then project A at ``hw/a`` with a part that
+    names no material, so its ``references`` check fails. A linked worktree moves B away and A to ``hw/b``. At
+    ``layout``, ``flow.guide``'s condition on the newest version's save checks reads A's, from ``hw/a`` where A's tag
+    found its manifest, so it fails: never B's, which pass at the path A holds now."""
+    other: World = branched(tmp_path, subfolder="hw/b")
+    b_version = _save(other.open(), other)
+    assert {check["status"] for check in _checks(other, b_version, "hw/b")} == {"pass"}
+    folder = other.root / "hw" / "a"
+    for path, text in BRACKET.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(text)
+    (folder / "benchhand.toml").write_text(
+        BRACKET["benchhand.toml"] + '\n[git]\ntag_prefix = "a"\nbranch = "always"\n'
+    )
+    part = folder / "parts" / "P-0001" / "part.toml"
+    part.write_text(part.read_text().replace('material = "petg"', 'material = "no-such-material"'))
+    own = open_project(folder, init=True, adopt_repository=True)
+    assert isinstance(own, Opened), own
+    other.git("add", "-A")
+    other.git("commit", "-qm", "a second project")
+    version = _save(own, other)
+    assert ("references", "fail") in {
+        (check["check"], check["status"]) for check in _checks(other, version, "hw/a")
+    }
+    linked = other.root.parent / "linked"
+    other.git("worktree", "add", "-q", "-b", "moved", str(linked))
+    git(linked, "mv", "hw/b", "hw/c")
+    git(linked, "mv", "hw/a", "hw/b")
+    config = linked / "hw" / "b" / "benchhand.toml"
+    config.write_text(config.read_text() + '\n[flow]\nstage = "layout"\n')
+    git(linked, "commit", "-qam", "move the projects")
+    moved = open_project(linked / "hw" / "b", adopt_repository=True)
+    assert isinstance(moved, Opened) and moved.project_id == own.project_id, moved
+
+    state = OpenProjectSource(cast(ProjectSession, _Bound(moved.folder))).read()
+
+    assert isinstance(state, FlowState), state
+    [saved_checks] = [each for each in state.conditions or () if each.cel.startswith("version.save_checks")]
+    assert (saved_checks.to, saved_checks.result.value) == ("parts", "fail")
+
+
+def _checks(bracket: World, version: Saved, folder: str) -> list[dict[str, Any]]:
+    """The save checks of ``version``'s commit at ``folder``."""
+    repo = pygit2.Repository(str(bracket.root))
+    listed = json.loads(_blob(repo, version.version_commit, f"{folder}/.benchhand/version/checks.json"))
+    assert isinstance(listed, list)
+    return listed

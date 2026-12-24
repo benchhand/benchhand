@@ -107,5 +107,5 @@ If the user says only "prototype", ask whether it is for fit and assembly, for a
 
 - `env.doctor`
 - `record.read`
-- `record.add_requirement`
+- `record.edit`
 - `record.write_decision`

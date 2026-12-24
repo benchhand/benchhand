@@ -8,7 +8,7 @@ SPDX-License-Identifier: MPL-2.0
 
 Goal: Get an independent mechanical review and an independent manufacturing review of the whole design, each with its verdict and its findings tied to the recorded requirements and the version-bound evidence.
 
-The lead dispatches two read-only units in parallel: a `cad-mech-reviewer` and a `cad-dfm-reviewer`. Neither waits for the other. They may start on the provisional analysis gate, while the full check of the analysis stage still runs. Read-only units do not count toward the limit of three writer units.
+The lead dispatches two read-only units in parallel: a `cad-mech-reviewer` and a `cad-dfm-reviewer`. Neither waits for the other. They may start while the full check of the analysis stage still runs. Read-only units do not count toward the limit of three writer units.
 
 ## Steps
 
@@ -16,7 +16,7 @@ The lead dispatches two read-only units in parallel: a `cad-mech-reviewer` and a
 2. Read each final report when it arrives. A report that says background work is still running is partial: wait for its final report.
 3. Keep the verdict of each reviewer, its findings and its evidence in the record, and do not edit or merge them. A verdict follows the shared verdict derivation of the design record. Do not map a severity to a verdict yourself.
 4. Separate the untested checks from the findings. Missing required evidence is untested. It is never a pass.
-5. When both verdicts are in, call `flow.transition` to move to the next stage. The flow refuses the move while a verdict is missing.
+5. When both verdicts are in, call `flow.advance` to move to the next stage.
 6. Reconcile each finding in the next stage. The lead owns the dispositions and the edits. A reviewer proposes, and the lead decides.
 
 Each gate cites the evidence, never a summary.
@@ -49,8 +49,9 @@ Report the version, each verdict with its scope, the number of findings by sever
 ## Tools
 
 - `record.read`
-- `record.add_evidence`
-- `flow.transition`
+- `record.edit`
+- `flow.advance`
+- `flow.loop_back`
 
 ## Mechanical review
 

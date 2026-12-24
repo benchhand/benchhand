@@ -137,6 +137,12 @@ OBLIGATION_NOT_DUE = "flow.obligation.not_due"
 OBLIGATION_CONCEPT_OVERLAY = "flow.obligation.concept_overlay"
 OBLIGATION_ACCEPTANCE_REFUSED = "flow.obligation.acceptance_refused"
 
+# flow/advisory.py, project/stage_moves.py: the advisory flow engine (design-v8.7 §5 Flow graph)
+CONDITION_UNMET = "flow.condition_unmet"
+NO_TRANSITION = "flow.no_transition"
+REASON_MISSING = "flow.reason_missing"
+NOT_EARLIER = "flow.not_earlier"
+
 # Every value is a plain string literal, never an f-string, a concatenation or a call.
 SUMMARIES: Mapping[str, str] = {
     NOT_YAML: "the file can't be read as YAML",
@@ -228,6 +234,10 @@ SUMMARIES: Mapping[str, str] = {
     OBLIGATION_NOT_DUE: "an obligation isn't due at this gate's stage, so this gate doesn't judge it",
     OBLIGATION_CONCEPT_OVERLAY: "an obligation rests on a concept overlay, which is no record geometry",
     OBLIGATION_ACCEPTANCE_REFUSED: "an accepted-not-verified row covers an obligation that doesn't read unknown",
+    CONDITION_UNMET: "a condition of a transition out of the current stage fails or is unknown; it only warns",
+    NO_TRANSITION: "no transition out of the current stage leads to the stage asked for",
+    REASON_MISSING: "a loop back needs a reason that isn't blank",
+    NOT_EARLIER: "a loop back goes only to a stage earlier in the flow than the current one",
 }
 
 

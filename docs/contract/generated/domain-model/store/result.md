@@ -64,7 +64,7 @@ No fields of its own.
 
 ### `PlanReply`
 
-The reply of a write plan that finished: the direction it finished in, to, the commit that \<W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot. decision is a decision retitle's reply
+The reply of a write plan that finished: the direction it finished in, to, the commit that \<W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot. decision is a decision retitle's reply, or the decision a flow loop back added; stage is a flow loop back's stage once it finished
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -72,7 +72,8 @@ The reply of a write plan that finished: the direction it finished in, to, the c
 | `to` | `string` | yes |  |
 | `recovered` | `RecoveredSlot[]` | yes |  |
 | `recovered_omitted` | `integer` | yes |  |
-| `decision` | `DecisionReply` | no | A decision retitle's reply in the direction the plan finished: the decision as the plan left it, so a retry returns it without reading the commits |
+| `decision` | `DecisionReply` | no | A decision retitle's reply in the direction the plan finished: the decision as the plan left it, so a retry returns it without reading the commits. For a flow loop back, the proposed decision it added, on resume only |
+| `stage` | `FlowName` | no | A flow loop back's stage in the direction the plan finished: the stage it moved to on resume, the one it started from on abort. Absent for another plan, and for a benchhand.toml with no [flow] stage, which means the first stage |
 
 ### `UndeterminedReply`
 

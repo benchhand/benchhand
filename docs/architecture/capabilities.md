@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 125 (70 planned, 49 proposed, 6 dropped). CLI commands: 38 (12 built, 12 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 126 (71 planned, 49 proposed, 6 dropped). CLI commands: 38 (12 built, 12 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -50,7 +50,7 @@ MCP tools: 125 (70 planned, 49 proposed, 6 dropped). CLI commands: 38 (12 built,
 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
-| [flow-engine](#flow-engine) | Flow engine | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core`, `flow` | 3 | 0 |
+| [flow-engine](#flow-engine) | Flow engine | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core`, `flow` | 4 | 0 |
 | [cel-rule-pipeline](#cel-rule-pipeline) | CEL rule pipeline | core | `containers.md:celTypes` | planned | baseline | `packages/benchhand-core`, `tools/celcheck`, `tools/gen` | 0 | 1 |
 | [rule-lists](#rule-lists) | Rule lists | core | `layers.md:flowDir` | planned | baseline | `flow` | 0 | 0 |
 | [gate-policy](#gate-policy) | Gate policy | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 2 |
@@ -537,14 +537,15 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `fea.stop_reaction` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `stop_reaction.py` | `stop_reaction.py` |
 | `fits.lookup` | [fits-calculators](#fits-calculators) | read | not yet defined | not yet defined | sync | none | P4 | planned | plan: `docs/design-plan.md#12-build-api-d7` | `fits.py` |
 | `fits.stackup` | [fits-calculators](#fits-calculators) | write | not yet defined | not yet defined | sync | none | P4 | planned | plan: `docs/design-plan.md#12-build-api-d7` | `stackup.py` |
-| `flow.advance` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | none | P3 | dropped | catalogue: `c7q.2, the stage CLI` | – |
+| `flow.advance` | [flow-engine](#flow-engine) | write | `flow/advance.schema.json` | `flow/advance.schema.json#/$defs/FlowAdvancePayload` | sync | none | P3 | planned | contract: `contracts/flow/advance.tsp#flowAdvanceTool` | – |
 | `flow.gate_packet` | [gate-packet](#gate-packet) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `the chat baseline of the human gate` | – |
 | `flow.guide` | [guide-service](#guide-service) | read | `flow/guide.schema.json` | `flow/guide.schema.json#/$defs/GuidePayload` | sync | none | P3 | planned | contract: `contracts/flow/guide.tsp#flowGuideTool` | – |
 | `flow.impact` | [change-impact](#change-impact) | read | `flow/impact.schema.json` | `record/change-impact.schema.json` | sync | none | P3 | planned | contract: `contracts/flow/impact.tsp#flowImpactTool` | `impact.py` |
+| `flow.loop_back` | [flow-engine](#flow-engine) | write | `flow/loop-back.schema.json` | `flow/loop-back.schema.json#/$defs/FlowLoopBackPayload` | sync | none | P3 | planned | contract: `contracts/flow/loop-back.tsp#flowLoopBackTool` | – |
 | `flow.migrate` | [flow-engine](#flow-engine) | write | `flow/migration.schema.json` | `flow/migration.schema.json#/$defs/MigrationResult` | sync | none | P3 | planned | contract: `contracts/flow/migration.tsp#flowMigrateTool` | – |
 | `flow.record_decision` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md#decided-2026-11-27-one-transition-tool` | – |
 | `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md#decided-2026-11-27-one-transition-tool` | – |
-| `flow.transition` | [flow-engine](#flow-engine) | write | `flow/flow.schema.json#/$defs/TransitionRequest` | not yet defined | sync | none | P3 | planned | contract: `docs/contract/flow.md#decided-2026-11-27-one-transition-tool` | – |
+| `flow.transition` | [flow-engine](#flow-engine) | write | `flow/flow.schema.json#/$defs/TransitionRequest` | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md#decided-2026-11-27-one-transition-tool` | – |
 | `jobs.cancel` | [job-service](#job-service) | write | `jobs/tools.schema.json#/$defs/JobCancelInput` | `jobs/job.schema.json#/$defs/JobHandle` | sync | none | P3 | planned | contract: `contracts/jobs/tools.tsp#jobsCancelTool` | – |
 | `jobs.result` | [job-service](#job-service) | read | `jobs/tools.schema.json#/$defs/JobResultInput` | `jobs/tools.schema.json#/$defs/JobResult` | sync | none | P3 | planned | contract: `contracts/jobs/tools.tsp#jobsResultTool` | – |
 | `jobs.start` | [job-service](#job-service) | write | `jobs/tools.schema.json#/$defs/JobStartInput` | `tool/descriptor.schema.json#/$defs/NoPayload` | job | none | P4 | planned | contract: `contracts/jobs/tools.tsp#jobsStartTool` | – |
@@ -781,7 +782,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (98)
+### Missing interfaces (97)
 
 #### Capabilities with no MCP tool (17)
 
@@ -807,7 +808,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 None.
 
-#### Tools with no contract (77)
+#### Tools with no contract (76)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -833,7 +834,6 @@ None.
 - `fits.lookup`: input and output
 - `fits.stackup`: input and output
 - `flow.gate_packet`: input and output
-- `flow.transition`: output
 - `jobs.strays`: input and output
 - `layout.from_concept`: input and output
 - `model.check`: input and output
@@ -1040,9 +1040,9 @@ None.
 
 #### Dropped tools (6)
 
-- `flow.advance` ([flow-engine](#flow-engine), catalogue): The owner dropped it on 2026-11-27 for flow.transition (docs/contract/flow.md#decided-2026-11-27-one-transition-tool). The interpreter is the normal writer of flow.stage; the prototype agent wrote it by hand.
 - `flow.record_decision` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, which records a human-gate decision as its approval (docs/contract/flow.md#decided-2026-11-27-one-transition-tool).
 - `flow.record_provisional` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, whose provisional step the engine records itself (docs/contract/flow.md#decided-2026-11-27-one-transition-tool). The envelope example names flow.transition since envelope/envelope 0.4.1 (spec 012, FR-003).
+- `flow.transition` ([flow-engine](#flow-engine), contract): v8's advisory flow (design-v8.7 §5 Flow graph; O3) has no gate to pass, so flow.advance and flow.loop_back move the stage instead. Its request was TransitionRequest (flow/flow 0.5.0, spec 012 FR-001 and FR-003).
 - `motion.check` ([motion-analysis](#motion-analysis), catalogue): Proposed for `motion.py check`, which doesn't exist at the pin; `motion.py plan` checks coverage, and motion.plan replaces it.
 - `recheck.diff` ([design-recheck](#design-recheck), catalogue): Proposed for `stamp.py diff`, which doesn't exist at the pin; stamp.py has flag-only modes, and `--verify --committed` goes to recheck.verify.
 - `record.migrate` ([record-migrate](#record-migrate), contract): owner 2026-11-27: no migration offered at first release
@@ -1329,7 +1329,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P2, planned, baseline
 - Owner: `packages/benchhand-core`, `flow`
 - Contracts: `flow/flow.schema.json`, `record/product.schema.json`, `common/cel.schema.json`
-- MCP tools: `flow.advance`, `flow.transition`, `flow.migrate`
+- MCP tools: `flow.advance`, `flow.loop_back`, `flow.transition`, `flow.migrate`
 - CLI: –
 - Depends on: [record-store](#record-store), [cel-rule-pipeline](#cel-rule-pipeline)
 - ADRs: ADR-0003, ADR-0014, ADR-0019, ADR-0020

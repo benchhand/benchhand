@@ -1,0 +1,92 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// flow.advance: move [flow] stage in benchhand.toml along a transition out of the current stage, whatever its
+// conditions say (design-v8.7 §5 Flow graph; O3; M3.8; bead bhn-ni4ib.38). The conditions only warn: the reply
+// lists each one as flow.guide evaluates it. A to that no transition from the current stage names is the one
+// refusal, flow.no_transition, a shape error and not a condition.
+
+import "@typespec/json-schema";
+import "../project/flow.tsp";
+import "../store/one-path-plan.tsp";
+import "../tool/descriptor.tsp";
+import "./guide.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/flow/advance/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `flow/advance.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §5 Flow graph; M3.8; bead `bhn-ni4ib.38`). Its root, `FlowAdvanceArguments`, holds the arguments of `flow.advance`: `op_id`, a ULID, and `to`, a stage id. It carries the `flowAdvanceTool` descriptor: access `write`, stage-gate class `none`, mode `sync`, phase 3, the v8 layout, and not read-only, not destructive, not idempotent, closed-world annotations. The payload, `FlowAdvancePayload`, holds `from`, the stage the call started at, `stage`, the stage it moved to, and `conditions`, each condition of the transition it took as `flow/guide`'s `GuideCondition`. The move is a one-path write of `benchhand.toml`. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
+namespace Flow.Advance;
+
+const flowAdvanceTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "flow.advance",
+  title: "Move to the next stage",
+  description: "Moves the project's stage, [flow] stage in benchhand.toml, along a transition out of the current stage to the stage to names, whatever the transition's conditions say: every condition only warns. The reply lists each condition of the transition as flow.guide evaluates it, and each one that fails or is unknown also comes as a flow.condition_unmet warning with its message and next action. A to that no transition from the current stage names is refused with flow.no_transition, and nothing is written. The write is a one-path write: a benchhand.toml an editor saved between the read and the install is write.conflict, and its bytes stay. Saves, builds and releases run at any stage; to go back to an earlier stage, use flow.loop_back.",
+  access: "write",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  phase: 3,
+  v8_layout: true,
+  annotations: #{
+    read_only: false,
+    destructive: false,
+    idempotent: false,
+    open_world: false,
+  },
+};
+
+/** Provisional: the arguments of flow.advance. op_id is the call's id, a ULID; to is the stage to move to, which a transition out of the current stage must name. The object is closed. The payload is FlowAdvancePayload */
+@summary("benchhand flow.advance arguments, provisional")
+@id("https://benchhand.dev/contracts/flow/advance.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+@extension("x-tool", flowAdvanceTool)
+@extension("x-tool-payload", FlowAdvancePayload)
+model FlowAdvanceArguments {
+  /** The call's id, a ULID */
+  op_id: Store.OnePathPlan.OpUlid;
+
+  /** The stage to move to */
+  to: global.Project.Flow.FlowName;
+}
+
+/** What flow.advance returns: the stage it started at, the stage it moved to, and each condition of the transition it took, evaluated before the move. The object is closed */
+model FlowAdvancePayload {
+  from: global.Project.Flow.FlowName;
+  stage: global.Project.Flow.FlowName;
+  conditions: global.Flow.Guide.GuideCondition[];
+}
+
+@@example(
+  FlowAdvanceArguments,
+  #{ op_id: "01JFZ8Q4K2M7N3P5R6S8T9V0WX", to: "concept" }
+);
+@@example(
+  FlowAdvancePayload,
+  #{
+    from: "specify",
+    stage: "concept",
+    conditions: #[
+      #{
+        to: "concept",
+        pointer: "/transitions/2/when/0",
+        cel: "record.requirements.size() > 0",
+        message: "no requirement is written yet",
+        next: "record.edit(requirements.toml)",
+        result: "fail",
+      }
+    ],
+  }
+);

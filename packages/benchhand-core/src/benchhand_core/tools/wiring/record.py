@@ -9,7 +9,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from benchhand_core.middleware.build import BodyFactory
+from benchhand_core.middleware.build import BodyFactory, RunInputs
+from benchhand_core.middleware.chain import ToolBody
 from benchhand_core.tools.record_approve_decision import record_approve_decision_body
 from benchhand_core.tools.record_edit import record_edit_body
 from benchhand_core.tools.record_read import record_read_body
@@ -23,11 +24,17 @@ _record_read = built_factory(record_read_body)
 _record_edit = built_factory(record_edit_body)
 """``record.edit``, the one-path write of one project file (design-v8.7 §5; bead bhn-gp6tx.17)."""
 
-_record_write_decision = built_factory(record_write_decision_body)
-"""``record.write_decision`` on the v8 layout (design-v8.7 §5 Decisions)."""
 
-_record_approve_decision = built_factory(record_approve_decision_body)
-"""``record.approve_decision``, the user's approval of a decision (design-v8.7 §5 Decisions, O18)."""
+def _record_write_decision(inputs: RunInputs) -> ToolBody:
+    """``record.write_decision`` on the v8 layout (design-v8.7 §5 Decisions), on the project the session bound."""
+    return built_factory(lambda: record_write_decision_body(inputs.session))(inputs)
+
+
+def _record_approve_decision(inputs: RunInputs) -> ToolBody:
+    """``record.approve_decision``, the user's approval of a decision (design-v8.7 §5 Decisions, O18), on the
+    project the session bound."""
+    return built_factory(lambda: record_approve_decision_body(inputs.session))(inputs)
+
 
 _record_validate = built_factory(record_validate_body)
 """Spec 007's ``record.validate`` body, which reads the packaged flow the record pins."""

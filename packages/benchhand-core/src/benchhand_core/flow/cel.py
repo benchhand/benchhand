@@ -148,6 +148,13 @@ class HostFlowCel:
             return None
         return self._host.eval(runnable, prepared).value
 
+    def reads(self, program: object) -> frozenset[str]:
+        """The scope variables that the checked ``program`` reads anywhere, such as ``record`` or ``build``, even in
+        an operand that ``||``, ``&&`` or ``?:`` may skip: the facts its value can depend on."""
+        if not isinstance(program, CheckedProgram):
+            raise TypeError("reads takes a program that check gave")
+        return variables_read(checked_tree(checked_payload(program)))
+
     def constant(self, scope: ScopeSlot, program: object) -> object | None:
         if not isinstance(program, CheckedProgram):
             raise TypeError("constant takes a program that check gave")

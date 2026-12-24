@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/flow.loop_back.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/flow/loop-back.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand flow.loop_back arguments, provisional",
+  "description": "Provisional: the arguments of flow.loop_back. op_id is the call's id, a ULID: a retry with it returns the first reply. stage is the stage to go back to, earlier in the flow than the current one. reason is why, one line, which the decision's body records. The object is closed. The payload is FlowLoopBackPayload",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "op_id",
+    "stage",
+    "reason"
+  ],
+  "properties": {
+    "op_id": {
+      "description": "The call's id, a ULID: a retry with the same op_id returns the first reply",
+      "$ref": "#/$defs/store.one-path-plan.OpUlid"
+    },
+    "stage": {
+      "description": "The stage to go back to",
+      "$ref": "#/$defs/project.flow.FlowName"
+    },
+    "reason": {
+      "description": "Why, one line. A reason of only spaces is refused with flow.reason_missing",
+      "type": "string",
+      "maxLength": 2000,
+      "not": {
+        "pattern": "[\\n\\r]"
+      }
+    }
+  },
+  "examples": [
+    {
+      "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+      "stage": "specify",
+      "reason": "The pivot needs a requirement for its travel"
+    }
+  ],
+  "$defs": {
+    "project.flow.FlowName": {
+      "description": "A stage id or rule-list name",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "store.one-path-plan.OpUlid": {
+      "description": "A ULID as benchhand makes one: 26 characters of Crockford's base32, the first at most 7",
+      "type": "string",
+      "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    }
+  }
+}

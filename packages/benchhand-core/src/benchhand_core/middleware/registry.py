@@ -360,6 +360,17 @@ def _flag_on(entry: ToolRegistryEntry, enabled: Collection[str]) -> bool:
     return flag is None or flag in enabled
 
 
+def v8_tool_names(folder: Traversable = REGISTRY_FOLDER) -> frozenset[str]:
+    """The names of the tools an agent may call on a v8 project: each one whose descriptor sets ``v8_layout``, as a
+    registry that serves only a v8 project lists them, less the admin tools, which the chain refuses off ``cli``.
+    Raises what loading the registry raises, such as ``RegistryRefused``."""
+    return frozenset(
+        entry.descriptor.name
+        for entry in _registry(folder).tools
+        if entry.descriptor.v8_layout is True and entry.descriptor.access is not Access.admin
+    )
+
+
 def _layout_admits(entry: ToolRegistryEntry, *, v8_only: bool) -> bool:
     """Whether a registry that serves only a v8 project holds ``entry``: every entry when it doesn't, else a tool
     that works on the v8 layout, or an admin tool, which the chain refuses off ``cli``."""

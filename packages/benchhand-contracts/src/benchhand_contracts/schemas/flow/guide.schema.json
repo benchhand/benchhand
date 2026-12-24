@@ -4,7 +4,7 @@
   "title": "benchhand guide request, provisional",
   "description": "Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source",
   "x-status": "provisional",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -85,13 +85,17 @@
       ],
       "properties": {
         "stage": {
-          "description": "The stage the guidance is for: the project's current stage for live guidance, the stage asked for when `reference` is true",
+          "description": "The stage the guidance is for: the project's current stage for live guidance, or the shipped stage whose guidance stands in for flow_stage; the stage asked for when `reference` is true",
           "$ref": "../record/common.schema.json#/$defs/stage"
         },
         "goal": {
           "description": "The stage's goal: the first paragraph of the lead fragment",
           "type": "string",
           "minLength": 1
+        },
+        "flow_stage": {
+          "description": "For live guidance of a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guidance stands in, and the conditions are those out of this stage. A request for any shipped stage gets reference guidance. Absent otherwise",
+          "$ref": "../project/flow.schema.json#/$defs/FlowName"
         },
         "role": {
           "description": "The role asked for, or lead",
@@ -129,6 +133,22 @@
           "items": {
             "$ref": "gate-state.schema.json"
           }
+        },
+        "conditions": {
+          "description": "Each condition of each transition out of the current stage, as this call evaluated it. Absent for reference guidance",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GuideCondition"
+          }
+        },
+        "fidelity": {
+          "description": "The form-check fidelity that the fidelity rule list gives the current stage. Absent for reference guidance",
+          "enum": [
+            "F0",
+            "F1",
+            "F2",
+            "F3"
+          ]
         }
       },
       "examples": [
@@ -153,6 +173,56 @@
           ]
         }
       ]
+    },
+    "GuideCondition": {
+      "description": "One condition of a transition out of the current stage, as one call evaluated it (design-v8.7 §5 Flow graph). result is pass, fail, or unknown when the condition reads a fact the project doesn't have yet, such as build before a build of the newest version exists, or its evaluation gave no value; reason says why. A fail or unknown condition comes with a flow.condition_unmet warning and never refuses anything. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "to",
+        "pointer",
+        "cel",
+        "message",
+        "next",
+        "result"
+      ],
+      "properties": {
+        "to": {
+          "description": "The stage the transition leads to",
+          "$ref": "../project/flow.schema.json#/$defs/FlowName"
+        },
+        "pointer": {
+          "description": "The condition's place in the flow it came from, /transitions/<n>/when/<m>: the project's flow.toml, or the shipped flow when flow.toml has no [[stages]]",
+          "type": "string",
+          "pattern": "^/transitions/[0-9]+/when/[0-9]+$"
+        },
+        "cel": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "description": "What the condition says while it fails or is unknown",
+          "type": "string",
+          "minLength": 1
+        },
+        "next": {
+          "description": "The action that meets it",
+          "type": "string",
+          "minLength": 1
+        },
+        "result": {
+          "enum": [
+            "pass",
+            "fail",
+            "unknown"
+          ]
+        },
+        "reason": {
+          "description": "Why the result is unknown: the absent fact it reads, or that the evaluation gave no value",
+          "type": "string",
+          "minLength": 1
+        }
+      }
     },
     "GuideNoProjectPayload": {
       "description": "The guide with no open project: the steps to open or start one (FR-020). It holds no stage, unit or open gates. The object is closed",

@@ -136,10 +136,12 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | Contract |
 |---|
 | [`flow/activation`](flow/activation.md) |
+| [`flow/advance`](flow/advance.md) |
 | [`flow/flow`](flow/flow.md) |
 | [`flow/gate-state`](flow/gate-state.md) |
 | [`flow/guide`](flow/guide.md) |
 | [`flow/impact`](flow/impact.md) |
+| [`flow/loop-back`](flow/loop-back.md) |
 | [`flow/migration`](flow/migration.md) |
 | [`flow/rules`](flow/rules.md) |
 | [`flow/view`](flow/view.md) |

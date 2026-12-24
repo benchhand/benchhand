@@ -90,6 +90,8 @@ NOT_CODES: dict[str, str] = {
     "flow.impact": "the name of a tool",
     "flow.transition": "the name of a tool",
     "flow.migrate": "the name of a tool",
+    "flow.advance": "the name of a tool",
+    "flow.loop_back": "the name of a tool",
     **{
         name: "a limit's name in the limit registry, its key in benchhand.toml's flow table (flow/limits.py)"
         for name in (
@@ -124,6 +126,12 @@ _LIST = "a message helper of this module, whose every return this test checks at
 _KIND = "a commitment kind of COMMITMENT_GATES or COMMITMENT_BINDINGS, or a rule-list kind"
 _RULE_LIST_KIND = "a RuleListKind member"
 SITE_ALLOWED: dict[str, dict[str, str]] = {
+    "flow/advisory.py:Condition.finding": {
+        "self.message": (
+            "a condition's own message, which the flow's author wrote in flow.toml as the text flow.guide gives while "
+            "it fails or is unknown (design-v8.7 section 5, Flow graph): the flow's text, no record value or engine text"
+        ),
+    },
     "flow/decision_request.py:_declared": {
         "step.gate": "a gate id, which the decision contract's pattern `^[a-z][a-z0-9_]*$` bounds",
         "edge": "the `from` and `to` Stage members of the recorded transition",
