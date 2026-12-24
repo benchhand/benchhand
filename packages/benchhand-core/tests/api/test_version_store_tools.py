@@ -330,7 +330,9 @@ def test_a_working_project_that_is_as_saved_has_no_change_and_no_bump(world: Wor
     assert (diff["changes"], diff["machines"], diff["reasons"], diff["bump"]) == ([], [], [], None)
 
 
-def test_after_an_unsaved_machine_edit_the_diff_against_working_shows_the_snapshot_field(world: World) -> None:
+def test_after_an_unsaved_machine_edit_the_diff_against_working_shows_the_snapshot_field(
+    world: World,
+) -> None:
     _ok(world.save("the first bracket"))
     edited = world.call("machine.edit", {"id": "h2d", "fields": {"hotend_max_c": 300}})
     assert edited["status"] == "ok", edited
