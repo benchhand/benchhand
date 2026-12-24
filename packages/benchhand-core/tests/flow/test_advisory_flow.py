@@ -126,9 +126,7 @@ def test_a_requirements_file_with_no_requirement_fails_its_condition_and_the_int
         ("concept", "fail"),
         ("concept", "pass"),
     ]
-    assert _unmet(guided) == [
-        ("warning", "no requirement is written yet", "record.edit(requirements.toml)")
-    ]
+    assert _unmet(guided) == [("warning", "no requirement is written yet", "record.edit(requirements.toml)")]
 
 
 def test_a_condition_that_reads_build_is_unknown_with_its_reason_never_met(
@@ -136,7 +134,9 @@ def test_a_condition_that_reads_build_is_unknown_with_its_reason_never_met(
 ) -> None:
     guided = _opened(run, tmp_path, "layout").call(GUIDE, {})
 
-    assert [(each["cel"][:13], each["result"], each.get("reason")) for each in guided["payload"]["conditions"]] == [
+    assert [
+        (each["cel"][:13], each["result"], each.get("reason")) for each in guided["payload"]["conditions"]
+    ] == [
         ("version.save_", "unknown", VERSION_UNKNOWN),
         ("build.checks.", "unknown", BUILD_UNKNOWN),
     ]
@@ -147,20 +147,28 @@ def test_a_condition_that_reads_build_is_unknown_with_its_reason_never_met(
 def _whole(project: Project, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """``tool``'s result on the CLI surface, which no MCP result bound cuts: the parts guide is longer than it."""
     context = CallContext(
-        project_root=project.folder, session_id="s", call_id="c", benchhand_version="0.0.0", surface=Surface.cli
+        project_root=project.folder,
+        session_id="s",
+        call_id="c",
+        benchhand_version="0.0.0",
+        surface=Surface.cli,
     )
     result = project.chain.call(tool, json.dumps(arguments).encode(), context)
     return result.model_dump(mode="json", exclude_none=True)
 
 
-def test_at_parts_the_guide_reports_f2_from_the_fidelity_list(run: tuple[Inputs, Any], tmp_path: Path) -> None:
+def test_at_parts_the_guide_reports_f2_from_the_fidelity_list(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
     guided = _whole(_opened(run, tmp_path, "parts"), GUIDE, {})
 
     assert guided["status"] == "ok", guided
     assert guided["payload"]["fidelity"] == "F2"
 
 
-def test_at_ground_the_guide_names_no_condition_and_fidelity_f0(run: tuple[Inputs, Any], tmp_path: Path) -> None:
+def test_at_ground_the_guide_names_no_condition_and_fidelity_f0(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
     guided = _opened(run, tmp_path).call(GUIDE, {})
 
     assert (guided["payload"]["stage"], guided["payload"]["conditions"], guided["payload"]["fidelity"]) == (
@@ -201,12 +209,18 @@ def test_advance_keeps_every_other_byte_of_benchhand_toml(emptied: Project) -> N
     )
 
 
-def test_advance_from_a_project_with_no_stage_adds_flow_stage(run: tuple[Inputs, Any], tmp_path: Path) -> None:
+def test_advance_from_a_project_with_no_stage_adds_flow_stage(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
     project = _opened(run, tmp_path)
 
     advanced = project.call(ADVANCE, {"op_id": new_ulid(), "to": "intent"})
 
-    assert (advanced["status"], advanced["payload"]["from"], _stage(project.folder)) == ("ok", "ground", "intent")
+    assert (advanced["status"], advanced["payload"]["from"], _stage(project.folder)) == (
+        "ok",
+        "ground",
+        "intent",
+    )
 
 
 @pytest.mark.parametrize("to", ["layout", "ground", "specify", "no_such_stage"])
@@ -259,7 +273,9 @@ def test_a_save_runs_at_any_stage_and_refuses_nothing_for_a_condition(
     assert not [code for code in codes(saved) if code.startswith("flow.")]
 
 
-def test_after_a_save_the_version_condition_reads_its_save_checks(run: tuple[Inputs, Any], tmp_path: Path) -> None:
+def test_after_a_save_the_version_condition_reads_its_save_checks(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
     project = _opened(run, tmp_path, "layout")
     saved = project.call("version.save", {"message": "first", "op_id": new_ulid()})
     assert saved["status"] == "ok", saved

@@ -96,7 +96,9 @@ def _decisions(folder: Path) -> list[str]:
 
 
 @pytest.mark.parametrize("point", [f"installed({DECISION})", f"installed({SETTINGS})"])
-def test_a_loop_back_killed_after_each_path_ends_with_both_files_at_one_side(folder: Path, point: str) -> None:
+def test_a_loop_back_killed_after_each_path_ends_with_both_files_at_one_side(
+    folder: Path, point: str
+) -> None:
     _killed_at(folder, point)
     resumed, aborted = copy(folder, "resume"), copy(folder, "abort")
     for each in (resumed, aborted):
@@ -109,6 +111,10 @@ def test_a_loop_back_killed_after_each_path_ends_with_both_files_at_one_side(fol
 
     assert isinstance(resume, Replayed) and resume.finished and resume.findings == ()
     assert isinstance(abort, Replayed) and abort.finished and abort.findings == ()
-    assert (_stage(resumed), _decisions(resumed), resume.stage) == ("specify", [Path(DECISION).name], "specify")
+    assert (_stage(resumed), _decisions(resumed), resume.stage) == (
+        "specify",
+        [Path(DECISION).name],
+        "specify",
+    )
     assert resume.decision is not None and resume.decision.status.value == "proposed"
     assert (_stage(aborted), _decisions(aborted), abort.stage) == ("layout", [], "layout")
