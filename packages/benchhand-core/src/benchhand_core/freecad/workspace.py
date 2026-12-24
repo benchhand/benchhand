@@ -160,7 +160,9 @@ provider, the protocol and contracts it speaks, and the SDK the part models impo
 INSTALLED_PROVIDERS: Mapping[str, InstalledProvider] = MappingProxyType(
     {
         f"kernel-{kernel}": InstalledProvider(
-            "benchhand-kernel", PurePosixPath("benchhand_kernel", kernel, "benchhand-provider.toml"), KERNEL_PINS
+            "benchhand-kernel",
+            PurePosixPath("benchhand_kernel", kernel, "benchhand-provider.toml"),
+            KERNEL_PINS,
         )
         for kernel in ("build123d", "cadquery")
     }
