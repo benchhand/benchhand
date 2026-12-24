@@ -111,7 +111,7 @@ export type Quantity1 = {
 };
 
 /**
- * Provisional: one part-cache entry. Its outputs and measurements.json are files of the entry's folder, each with the sha256 and size it had when it was stored; key is the sha256 of the RFC 8785 bytes of key_document. A reader goes by format first. The object is closed (design-v8.7 §9 Part cache)
+ * Provisional: one part-cache entry. Its outputs and measurements.json are files of the entry's folder, each with the sha256 and size it had when it was stored; key is the sha256 of the RFC 8785 bytes of key_document's typed form (store/part-key), and the outputs are exactly the roles key_document.outputs lists, each once. A reader goes by format first. The object is closed (design-v8.7 §9 Part cache)
  */
 export interface PartCacheEntry {
   format: "benchhand.part-cache-entry/1";
@@ -153,7 +153,7 @@ export interface PartCacheEntry {
   at: string;
 }
 /**
- * Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of its RFC 8785 bytes. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed
+ * Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as ["l", items], each integer as ["i", its decimal digits] and each other number as ["f", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed
  */
 export interface PartKeyDocument {
   schema: "benchhand.part-key/1";
@@ -183,16 +183,25 @@ export interface PartKeyDocument {
     [k: string]: unknown;
   };
   /**
-   * The sha256 of each staged [build.inputs] copy the part binds, by the model parameter it binds
+   * Each staged [build.inputs] copy the part binds, by the model parameter it binds: the file name the model gets and the sha256 of the staged bytes
    */
   inputs: {
-    /**
-     * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
-     */
-    [k: string]: string;
+    [k: string]: PartKeyInput;
   };
   /**
-   * The part's resolved material: its materials.toml entry with the part's process sub-table only, or the process plugin's built-in material; absent when neither names it
+   * The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, and the roles the process plugin plans
+   *
+   * @minItems 2
+   * @maxItems 32
+   *
+   * Items: A role a part's output is listed under, such as step or glb
+   *
+   * This interface was referenced by `PartKeyDocument`'s JSON-Schema
+   * via the `definition` "OutputRole".
+   */
+  outputs: [string, string, ...string[]];
+  /**
+   * The part's resolved material: its whole materials.toml entry, every process sub-table included, or the process plugin's built-in material; absent when neither names it
    */
   material?: {
     [k: string]: unknown;
@@ -220,7 +229,7 @@ export interface PartKeyDocument {
    */
   processes: {
     /**
-     * A version string: one to 64 characters, no whitespace
+     * A version string: one to 64 characters, no space, tab or line break
      *
      * This interface was referenced by `PartKeyDocument`'s JSON-Schema
      * via the `definition` "PluginVersion".
@@ -228,9 +237,25 @@ export interface PartKeyDocument {
     [k: string]: string;
   };
   /**
-   * A version string: one to 64 characters, no whitespace
+   * A version string: one to 64 characters, no space, tab or line break
    */
   benchhand_version: string;
+}
+/**
+ * One bound input of a part: the file name of the copy the model gets and the sha256 of the staged bytes. The object is closed
+ *
+ * This interface was referenced by `PartKeyDocument`'s JSON-Schema
+ * via the `definition` "PartKeyInput".
+ */
+export interface PartKeyInput {
+  /**
+   * The copy's file name, which the model sees: the staged file's name, no separator
+   */
+  name: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  sha256: string;
 }
 /**
  * One output of an entry: the role the kernel listed it under, its file name in the entry's folder, and the sha256 and size of its bytes. The object is closed

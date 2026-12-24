@@ -16,8 +16,12 @@ document: every input a kernel result of the part consumes.
   ``model``, ``step``, ``manufacture``, ``parameters``, ``inputs``, the part's own process hints (``[hints.fdm]``
   for an FDM part) and ``load_case``. ``title``, ``finish``, ``mass_target_g``, ``[drawing]`` and ``sourcing`` stay
   out: no kernel result reads them, and every check runs again in each build;
-- ``inputs``: the sha256 of each bound ``[build.inputs]`` copy, the font included, by its model parameter, as the
-  job hashed it when it staged the copy;
+- ``inputs``: each bound ``[build.inputs]`` copy, the font included, by its model parameter: the file name of the
+  copy the kernel's worker hands the model (the staged file's name) and the sha256 of the staged bytes, hashed now.
+  A staged copy that isn't a regular file below the source, or whose bytes aren't the ones its ref records, gives
+  the part no key, as dispatch would refuse it;
+- ``outputs``: the roles the part's entry holds: ``step`` and ``glb``, ``manufacture-step`` for a part with a
+  different manufacturing state, and the process plugin's planned roles, which the caller gives;
 - ``material``: the part's ``materials.toml`` entry, every sub-table of it, or the process plugin's built-in
   material when the file has no entry of that id;
 - ``machine``: the field values of the version's machine snapshot for the part's process,
@@ -30,10 +34,13 @@ document: every input a kernel result of the part consumes.
 The key never reads the version name, a commit, the tag message, the job directory, a time, another part's files,
 the assembly, ``flow.toml`` or ``spec.md``. A part whose runtime has no key, whose ``part.toml``, ``materials.toml`` or
 machine snapshot doesn't validate, or whose staged folder holds a link, has no key document: it is never reused
-(fail closed). :func:`part_key` is the sha256 of the document's RFC 8785 bytes."""
+(fail closed). :func:`part_key` is the sha256 of the RFC 8785 bytes of the document's typed form (:func:`typed`),
+so every distinction a model sees between two numbers, ``-0.0`` against ``0.0`` and ``3`` against ``3.0``, changes
+the key; a number that isn't finite gives the part no key."""
 
 from __future__ import annotations
 
+import math
 import os
 import stat
 from dataclasses import dataclass
@@ -51,15 +58,21 @@ from benchhand_core.machines.snapshot import SNAPSHOT_DIR
 from benchhand_core.middleware.digest import canonical_sha256, file_sha256
 from benchhand_core.process.plugin import ProcessPlugin
 from benchhand_core.project.load import load_materials, load_part, part_file
+from benchhand_core.storage.inside import sha256_regular
 
-__all__ = ["KEY_SCHEMA", "KeyInputs", "key_document", "part_key", "staged_files"]
+__all__ = ["KEY_SCHEMA", "KERNEL_ROLES", "KeyInputs", "key_document", "part_key", "staged_files", "typed"]
 
 KEY_SCHEMA: Final = "benchhand.part-key/1"
 PARTS_DIR: Final = "parts"
 LIB_DIR: Final = "lib"
 MATERIALS_FILE: Final = "materials.toml"
 LEFT_OUT_REQUEST_FIELDS: Final = frozenset({"model", "outputs", "inputs"})
-"""The request's paths. Every other field is keyed, a later one too; the bound inputs are keyed by their sha256."""
+"""The request's paths. Every other field is keyed, a later one too; the bound inputs are keyed by their file name
+and sha256, and the outputs by their roles."""
+KERNEL_ROLES: Final = ("glb", "step")
+"""The roles of the kernel's outputs every made part's entry holds, the STEP and its mesh (FR-058)."""
+MANUFACTURE_ROLE: Final = "manufacture-step"
+"""The role of the STEP of a part's different manufacturing state, as the kernel lists it."""
 CONSUMED_PART_FIELDS: Final = (
     "material",
     "process",
@@ -83,14 +96,16 @@ class _NoKey(Exception):
 @dataclass(frozen=True)
 class KeyInputs:
     """What the key reads besides the staged source: the kernel provider's runtime, the benchhand version, the part's
-    process plugin, or None when none runs for it, and the environment keys of the solver and the sheet provider,
-    given only for a part they serve."""
+    process plugin, or None when none runs for it, the environment keys of the solver and the sheet provider, given
+    only for a part they serve, and ``roles``, the output roles the process plugin plans for the part
+    (its ``required_outputs``), which the part's entry holds besides the kernel's."""
 
     runtime: Runtime
     benchhand_version: str
     plugin: ProcessPlugin | None = None
     solver: str | None = None
     sheet: str | None = None
+    roles: tuple[str, ...] = ()
 
 
 def key_document(source: Path, request: KernelPartRequest, given: KeyInputs) -> PartKeyDocument | None:
@@ -112,7 +127,8 @@ def key_document(source: Path, request: KernelPartRequest, given: KeyInputs) -> 
             "request": _request(request),
             "files": staged_files(source, request.pn),
             "part": _consumed(part),
-            "inputs": {name: ref.sha256 for name, ref in sorted((request.inputs or {}).items())},
+            "inputs": _bound_inputs(source, request),
+            "outputs": _roles(request, given.roles),
             "runtime": given.runtime.key,
             "processes": {} if plugin is None else {plugin.id: plugin.version},
             "benchhand_version": given.benchhand_version,
@@ -121,14 +137,39 @@ def key_document(source: Path, request: KernelPartRequest, given: KeyInputs) -> 
             **_present("solver", given.solver),
             **_present("sheet", given.sheet),
         }
-        return PartKeyDocument.model_validate(value)
-    except (_NoKey, ValidationError, OSError):
+        document = PartKeyDocument.model_validate(value)
+        part_key(document)
+    except (_NoKey, ValidationError, OSError, ValueError):
         return None
+    return document
 
 
 def part_key(document: PartKeyDocument) -> str:
-    """The part's key: the sha256 of the RFC 8785 bytes of its key document."""
-    return canonical_sha256(document.model_dump(mode="json", by_alias=True, exclude_none=True))
+    """The part's key: the sha256 of the RFC 8785 bytes of the typed form of its key document. ``ValueError`` for a
+    document that holds a number that isn't finite, which no key document of :func:`key_document` does. The
+    document is read as Python holds it: its JSON form writes every NaN and infinity of an open map as null, so
+    they would share one key."""
+    return canonical_sha256(typed(document.model_dump(mode="python", by_alias=True, exclude_none=True)))
+
+
+def typed(value: Any) -> Any:
+    """``value`` with each array written as ``["l", items]``, each integer as ``["i", its decimal digits]`` and each
+    other number as ``["f", its float.hex]``, every object and string as it is. RFC 8785 writes ``-0.0`` as ``0``
+    and ``3.0`` as ``3``; a model tells them apart, so the typed form keeps them apart, and no array of the value
+    can be read as a number. ``ValueError`` for a number that isn't finite."""
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return value
+    if isinstance(value, int):
+        return ["i", str(value)]
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("a key document holds a number that isn't finite")
+        return ["f", value.hex()]
+    if isinstance(value, dict):
+        return {name: typed(each) for name, each in value.items()}
+    if isinstance(value, list):
+        return ["l", [typed(each) for each in value]]
+    raise ValueError(f"a key document holds a {type(value).__name__}, which JSON doesn't write")
 
 
 def _present(name: str, value: object) -> dict[str, object]:
@@ -138,6 +179,31 @@ def _present(name: str, value: object) -> dict[str, object]:
 def _request(request: KernelPartRequest) -> dict[str, Any]:
     dumped = request.model_dump(mode="json", by_alias=True, exclude_none=True)
     return {name: value for name, value in dumped.items() if name not in LEFT_OUT_REQUEST_FIELDS}
+
+
+def _bound_inputs(source: Path, request: KernelPartRequest) -> dict[str, dict[str, str]]:
+    """Each bound input by its model parameter: the name of the copy the model gets, the staged file's name, and
+    the sha256 of the staged bytes, hashed now. ``_NoKey`` for a copy that isn't a regular file below ``source`` or
+    whose bytes aren't the ones its ref records: the kernel refuses such a copy, so no entry stands in for it."""
+    root = source.resolve()
+    found: dict[str, dict[str, str]] = {}
+    for name, ref in sorted((request.inputs or {}).items()):
+        path = Path(ref.path)
+        if not path.resolve().is_relative_to(root) or not stat.S_ISREG(os.lstat(path).st_mode):
+            raise _NoKey(name)
+        digest = sha256_regular(path)
+        if digest != ref.sha256:
+            raise _NoKey(name)
+        found[name] = {"name": path.name, "sha256": digest}
+    return found
+
+
+def _roles(request: KernelPartRequest, planned: tuple[str, ...]) -> list[str]:
+    """The output roles the part's entry holds, each once, in order: the kernel's and the process plugin's."""
+    roles = {*KERNEL_ROLES, *planned}
+    if request.manufacture is not None and request.outputs.manufacture_step is not None:
+        roles.add(MANUFACTURE_ROLE)
+    return sorted(roles)
 
 
 def _consumed(part: PartFile) -> dict[str, Any]:

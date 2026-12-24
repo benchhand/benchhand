@@ -2,10 +2,11 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// A made part's key document (design-v8.7 §9 Part cache; M3.9a, bead bhn-ni4ib.39). Its RFC 8785 bytes' sha256 is
-// the part's key in the part cache, <C>/part-cache/<key>/, and the receipt's parts rows will hold it whole, so the
-// key recomputes after an entry is evicted and on a host with no provider installed. It holds every input a kernel
-// result of the part consumes, read from the job's staged bytes, and never the version name, a path or a time.
+// A made part's key document (design-v8.7 §9 Part cache; M3.9a, bead bhn-ni4ib.39). The sha256 of the RFC 8785 bytes
+// of its typed form is the part's key in the part cache, <C>/part-cache/<key>/, and the receipt's parts rows will
+// hold it whole, so the key recomputes after an entry is evicted and on a host with no provider installed. It holds
+// every input a kernel result of the part consumes, read from the job's staged bytes, and never the version name,
+// a path or a time.
 
 import "@typespec/json-schema";
 import "../project/shared.tsp";
@@ -21,14 +22,14 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `store/part-key.schema.json` (version `0.1.0`) is provisional and new. Its root, `PartKeyDocument`, is a made part's key document, format `benchhand.part-key/1` in `schema` (design-v8.7 §9 Part cache; M3.9a, bead `bhn-ni4ib.39`). It holds the part number, the kernel request without its paths, the sha256 of each staged file under `parts/<PN>/` and `lib/` but `part.toml`, the consumed projection of `part.toml`, the sha256 of each bound `[build.inputs]` copy by parameter, the resolved material, the machine snapshot's field values, the kernel provider's environment key, the optional environment keys of the solver and the sheet provider, the process plugins' versions and the benchhand version. The sha256 of its RFC 8785 bytes is the part's key. Migration note: none, because the contract is new.
+        `store/part-key.schema.json` (version `0.1.0`) is provisional and new. Its root, `PartKeyDocument`, is a made part's key document, format `benchhand.part-key/1` in `schema` (design-v8.7 §9 Part cache; M3.9a, bead `bhn-ni4ib.39`). It holds the part number, the kernel request without its paths, the sha256 of each staged file under `parts/<PN>/` and `lib/` but `part.toml`, the consumed projection of `part.toml`, the file name and sha256 of each bound `[build.inputs]` copy by parameter, the output roles its entry holds, the resolved material, the machine snapshot's field values, the kernel provider's environment key, the optional environment keys of the solver and the sheet provider, the process plugins' versions and the benchhand version. The part's key is the sha256 of the RFC 8785 bytes of the document's typed form, in which each array is `["l", items]`, each integer `["i", decimal]` and each number with a fraction or exponent `["f", hex]` (Python's `float.hex`), so `-0.0` and `0.0`, and `3` and `3.0`, give different keys. Migration note: none, because the contract is new.
         """,
     }
   ]
 )
 namespace Store.PartKey;
 
-/** Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of its RFC 8785 bytes. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed */
+/** Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as ["l", items], each integer as ["i", its decimal digits] and each other number as ["f", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed */
 @summary("PartKeyDocument")
 @id("https://benchhand.dev/contracts/store/part-key.schema.json")
 @extension("x-version", "0.1.0")
@@ -49,11 +50,17 @@ model PartKeyDocument {
   @maxProperties(16)
   part: Record<unknown>;
 
-  /** The sha256 of each staged [build.inputs] copy the part binds, by the model parameter it binds */
+  /** Each staged [build.inputs] copy the part binds, by the model parameter it binds: the file name the model gets and the sha256 of the staged bytes */
   @maxProperties(1000)
-  inputs: Record<Provider.Protocol.Sha256>;
+  inputs: Record<PartKeyInput>;
 
-  /** The part's resolved material: its materials.toml entry with the part's process sub-table only, or the process plugin's built-in material; absent when neither names it */
+  /** The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, and the roles the process plugin plans */
+  @minItems(2)
+  @maxItems(32)
+  @uniqueItems
+  outputs: OutputRole[];
+
+  /** The part's resolved material: its whole materials.toml entry, every process sub-table included, or the process plugin's built-in material; absent when neither names it */
   @maxProperties(64)
   material?: Record<unknown>;
 
@@ -78,10 +85,26 @@ model PartKeyDocument {
   benchhand_version: PluginVersion;
 }
 
-/** A version string: one to 64 characters, no whitespace */
+/** One bound input of a part: the file name of the copy the model gets and the sha256 of the staged bytes. The object is closed */
+model PartKeyInput {
+  /** The copy's file name, which the model sees: the staged file's name, no separator */
+  @minLength(1)
+  @maxLength(255)
+  @pattern("^[^/\\u0000]+$")
+  name: string;
+
+  sha256: Provider.Protocol.Sha256;
+}
+
+/** A role a part's output is listed under, such as step or glb */
+@pattern("^[a-z][a-z0-9-]*$")
+@maxLength(64)
+scalar OutputRole extends string;
+
+/** A version string: one to 64 characters, no space, tab or line break */
 @minLength(1)
 @maxLength(64)
-@pattern("^\\S+$")
+@pattern("^[^ \\t\\n\\r]+$")
 scalar PluginVersion extends string;
 
 @@example(
@@ -105,7 +128,13 @@ scalar PluginVersion extends string;
       parameters: #{ cap_wall: 3.0 },
       hints: #{ orientation: "as-modelled" },
     },
-    inputs: #{},
+    inputs: #{
+      font_path: #{
+        name: "base-engraving.ttf",
+        sha256: "7d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e",
+      },
+    },
+    outputs: #["glb", "step"],
     material: #{
       name: "PETG",
       density_g_cm3: 1.27,

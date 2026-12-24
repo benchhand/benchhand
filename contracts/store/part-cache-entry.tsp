@@ -32,7 +32,7 @@ using TypeSpec.JsonSchema;
 )
 namespace Store.PartCacheEntry;
 
-/** Provisional: one part-cache entry. Its outputs and measurements.json are files of the entry's folder, each with the sha256 and size it had when it was stored; key is the sha256 of the RFC 8785 bytes of key_document. A reader goes by format first. The object is closed (design-v8.7 §9 Part cache) */
+/** Provisional: one part-cache entry. Its outputs and measurements.json are files of the entry's folder, each with the sha256 and size it had when it was stored; key is the sha256 of the RFC 8785 bytes of key_document's typed form (store/part-key), and the outputs are exactly the roles key_document.outputs lists, each once. A reader goes by format first. The object is closed (design-v8.7 §9 Part cache) */
 @summary("PartCacheEntry")
 @id("https://benchhand.dev/contracts/store/part-cache-entry.schema.json")
 @extension("x-version", "0.1.0")
@@ -111,6 +111,7 @@ model PartCacheMadeBy {
       },
       part: #{ material: "petg", process: "fdm", `model`: "model.py" },
       inputs: #{},
+      outputs: #["glb", "step"],
       runtime: "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
       processes: #{ fdm: "0.1.0" },
       benchhand_version: "0.9.0",
@@ -122,6 +123,12 @@ model PartCacheMadeBy {
         path: "outputs/part.step",
         sha256: "1a3c5e7f9b2d4f6a8c0e1b3d5f7a9c2e4f6b8d0a1c3e5f7b9d2a4c6e8f0b1d3e",
         size: 48211,
+      },
+      #{
+        role: "glb",
+        path: "outputs/part.glb",
+        sha256: "5d7f9b1e3a5c7e9f1b3d5a7c9e1f3b5d7a9c1e3f5b7d9a1c3e5f7b9d1a3c5e7f",
+        size: 20480,
       }
     ],
     measurements_sha256: "3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e3f5a7b9c1d3e5f",

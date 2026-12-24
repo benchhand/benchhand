@@ -8,9 +8,28 @@ from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 
 
+class PartKeyInput(ContractModel):
+    """
+    One bound input of a part: the file name of the copy the model gets and the sha256 of the staged bytes. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: Annotated[str, Field(max_length=255, min_length=1, pattern="^[^/\\u0000]+$")]
+    """
+    The copy's file name, which the model sees: the staged file's name, no separator
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+    """
+
+
 class PartKeyDocument(ContractModel):
     """
-    Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of its RFC 8785 bytes. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed
+    Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as ["l", items], each integer as ["i", its decimal digits] and each other number as ["f", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed
     """
 
     model_config = ConfigDict(
@@ -37,15 +56,20 @@ class PartKeyDocument(ContractModel):
     """
     The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs, the part's process hints and load_case
     """
-    inputs: Annotated[
-        dict[str, Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]], Field(max_length=1000)
+    inputs: Annotated[dict[str, PartKeyInput], Field(max_length=1000)]
+    """
+    Each staged [build.inputs] copy the part binds, by the model parameter it binds: the file name the model gets and the sha256 of the staged bytes
+    """
+    outputs: Annotated[
+        list[Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9-]*$")]],
+        Field(max_length=32, min_length=2),
     ]
     """
-    The sha256 of each staged [build.inputs] copy the part binds, by the model parameter it binds
+    The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, and the roles the process plugin plans
     """
     material: Annotated[dict[str, Any] | None, Field(max_length=64)] = None
     """
-    The part's resolved material: its materials.toml entry with the part's process sub-table only, or the process plugin's built-in material; absent when neither names it
+    The part's resolved material: its whole materials.toml entry, every process sub-table included, or the process plugin's built-in material; absent when neither names it
     """
     machine: Annotated[dict[str, Any] | None, Field(max_length=256)] = None
     """
@@ -64,13 +88,13 @@ class PartKeyDocument(ContractModel):
     The environment key of sheet-flatmat, for a sheet part
     """
     processes: Annotated[
-        dict[str, Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^\S+$")]],
+        dict[str, Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[^ \t\n\r]+$")]],
         Field(max_length=16),
     ]
     """
     The version of the part's process plugin, by its id
     """
-    benchhand_version: Annotated[str, Field(max_length=64, min_length=1, pattern="^\\S+$")]
+    benchhand_version: Annotated[str, Field(max_length=64, min_length=1, pattern="^[^ \\t\\n\\r]+$")]
     """
     The version of benchhand that wrote the request and converts the results
     """

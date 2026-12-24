@@ -65,7 +65,7 @@ class PartCacheOutput(ContractModel):
 
 class PartCacheEntry(ContractModel):
     """
-    Provisional: one part-cache entry. Its outputs and measurements.json are files of the entry's folder, each with the sha256 and size it had when it was stored; key is the sha256 of the RFC 8785 bytes of key_document. A reader goes by format first. The object is closed (design-v8.7 §9 Part cache)
+    Provisional: one part-cache entry. Its outputs and measurements.json are files of the entry's folder, each with the sha256 and size it had when it was stored; key is the sha256 of the RFC 8785 bytes of key_document's typed form (store/part-key), and the outputs are exactly the roles key_document.outputs lists, each once. A reader goes by format first. The object is closed (design-v8.7 §9 Part cache)
     """
 
     model_config = ConfigDict(

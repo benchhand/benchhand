@@ -417,10 +417,9 @@ def test_a_changed_assembler_wheel_misses_the_stored_assembly() -> None:
 
 
 def test_an_accessor_that_refuses_gives_no_key_and_nothing_is_reused(tmp_path: Path) -> None:
-    served: type[EnvironmentKeys] = (
+    _served: type[EnvironmentKeys] = (
         ProviderHost  # the type checker's proof that spec 010's host is the accessor
     )
-    assert served is ProviderHost
     refusing = FakeEnvironmentKeys({})
     unkeyed = runtime(PROVIDER, CODE, refusing)
     covered_key = part_key(_request(), FILES, _covered())

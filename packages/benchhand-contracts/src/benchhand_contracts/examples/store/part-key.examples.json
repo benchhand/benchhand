@@ -29,7 +29,16 @@
               "orientation": "as-modelled"
             }
           },
-          "inputs": {},
+          "inputs": {
+            "font_path": {
+              "name": "base-engraving.ttf",
+              "sha256": "7d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e"
+            }
+          },
+          "outputs": [
+            "glb",
+            "step"
+          ],
           "material": {
             "name": "PETG",
             "density_g_cm3": 1.27,
@@ -81,7 +90,16 @@
                 "orientation": "as-modelled"
               }
             },
-            "inputs": {},
+            "inputs": {
+              "font_path": {
+                "name": "base-engraving.ttf",
+                "sha256": "7d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e"
+              }
+            },
+            "outputs": [
+              "glb",
+              "step"
+            ],
             "material": {
               "name": "PETG",
               "density_g_cm3": 1.27,
@@ -133,7 +151,16 @@
                 "orientation": "as-modelled"
               }
             },
-            "inputs": {},
+            "inputs": {
+              "font_path": {
+                "name": "base-engraving.ttf",
+                "sha256": "7d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e"
+              }
+            },
+            "outputs": [
+              "glb",
+              "step"
+            ],
             "material": {
               "name": "PETG",
               "density_g_cm3": 1.27,
@@ -186,7 +213,16 @@
                 "orientation": "as-modelled"
               }
             },
-            "inputs": {},
+            "inputs": {
+              "font_path": {
+                "name": "base-engraving.ttf",
+                "sha256": "7d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e"
+              }
+            },
+            "outputs": [
+              "glb",
+              "step"
+            ],
             "material": {
               "name": "PETG",
               "density_g_cm3": 1.27,

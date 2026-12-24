@@ -271,7 +271,6 @@ packages/benchhand-core/tests/freecad/test_freecad_install.py::test_two_installe
 packages/benchhand-core/tests/freecad/test_freecad_lookup.py::test_a_read_past_the_probe_time_limit_keeps_the_limit_it_passed  # 1.0 s slowest of 1 case
 packages/benchhand-core/tests/freecad/test_freecad_lookup.py::test_timed_out_version_read_counts_as_unreadable  # 1.0 s slowest of 1 case
 packages/benchhand-core/tests/kernel/test_build.py::test_a_record_over_the_budget_returns_assembly_too_large_and_sends_no_provider_request  # 1.5 s slowest of 1 case
-packages/benchhand-core/tests/kernel/test_part_key.py::test_the_part_key_never_reads_the_version_name  # 2.2 s, four real saves of lamp-fdm, each materialised into a job; the queue, nightly and RC run it
 packages/benchhand-core/tests/middleware/test_cut_seam.py::test_a_pending_fallback_carries_the_largest_job_handle_whole_and_the_follow_up_call  # 4.7 s slowest of 1 case
 packages/benchhand-core/tests/middleware/test_cut_seam.py::test_a_pending_result_gets_a_fallback_with_its_job_and_the_follow_up_call  # 4.6 s slowest of 1 case
 packages/benchhand-core/tests/middleware/test_cut_seam.py::test_fallback_bytes_counts_every_part_at_its_largest  # 7.0 s slowest of 1 case

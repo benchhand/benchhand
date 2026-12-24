@@ -9,6 +9,7 @@ every byte it gives verifies against the sha256 and size its entry records; any 
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -32,6 +33,7 @@ from benchhand_core.kernel.part_cache import (
 )
 from benchhand_core.kernel.part_key import part_key
 from benchhand_core.project.store import Store, find_store
+from benchhand_core.storage.inside import LinkedFolderError
 
 ENTRY = "https://benchhand.dev/contracts/store/part-cache-entry.schema.json"
 PROJECT_ID = "01JH0000000000000000000000"
@@ -47,6 +49,7 @@ DOCUMENT: dict[str, Any] = {
     "files": {"parts/LMP-0004/model.py": "a" * 64},
     "part": {"material": "petg", "process": "fdm", "model": "model.py", "parameters": {"cap_wall": 3.0}},
     "inputs": {},
+    "outputs": ["glb", "step"],
     "runtime": "c" * 64,
     "processes": {"fdm": "0.1.0"},
     "benchhand_version": "0.9.0",
@@ -58,11 +61,11 @@ def _document(**changes: Any) -> PartKeyDocument:
 
 
 def _result(
-    document: PartKeyDocument | None = None, *, valid: bool = True, step: bytes = STEP
+    document: PartKeyDocument | None = None, *, valid: bool = True, step: bytes = STEP, glb: bytes = GLB
 ) -> KernelResult:
     return KernelResult(
         document=document or _document(),
-        outputs=(CachedOutput("step", "part.step", step), CachedOutput("glb", "part.glb", GLB)),
+        outputs=(CachedOutput("step", "part.step", step), CachedOutput("glb", "part.glb", glb)),
         measurements=MEASUREMENTS,
         readback_valid=valid,
         solids_match=True,
@@ -147,6 +150,32 @@ def _garble_entry(folder: Path) -> None:
     (folder / "entry.json").write_bytes(b"{not json")
 
 
+def _rewrite_entry(folder: Path, change: Callable[[dict[str, Any]], None]) -> None:
+    entry = json.loads((folder / "entry.json").read_bytes())
+    change(entry)
+    (folder / "entry.json").write_bytes(json.dumps(entry).encode())
+
+
+def _drop_step(folder: Path) -> None:
+    _rewrite_entry(
+        folder, lambda entry: entry.update(outputs=[r for r in entry["outputs"] if r["role"] != "step"])
+    )
+    (folder / "outputs/part.step").unlink()
+
+
+def _repeat_glb(folder: Path) -> None:
+    def change(entry: dict[str, Any]) -> None:
+        (glb,) = (row for row in entry["outputs"] if row["role"] == "glb")
+        entry["outputs"] = [glb, {**glb, "role": "step"}]
+
+    _rewrite_entry(folder, change)
+
+
+def _fifo_step(folder: Path) -> None:
+    (folder / "outputs/part.step").unlink()
+    os.mkfifo(folder / "outputs/part.step")
+
+
 def _swap_key_document(folder: Path) -> None:
     entry = json.loads((folder / "entry.json").read_bytes())
     entry["key_document"]["request"]["parameters"]["cap_wall"] = 3.2
@@ -161,6 +190,9 @@ DAMAGE: dict[str, Callable[[Path], None]] = {
     "an output replaced by a link to the same bytes": _link_step,
     "entry.json unreadable": _garble_entry,
     "entry.json of another key document": _swap_key_document,
+    "the STEP row and file removed, the GLB intact": _drop_step,
+    "the GLB listed again as the STEP": _repeat_glb,
+    "an output replaced by a FIFO": _fifo_step,
 }
 
 
@@ -212,3 +244,91 @@ def test_a_result_with_an_empty_output_is_refused_and_stores_nothing(cache: Part
     with pytest.raises(ValueError, match="no part-cache entry holds this result"):
         store(cache, _result(step=b""))
     assert not cache.folder.exists() or list(cache.folder.iterdir()) == []
+
+
+def test_a_linked_cache_root_is_refused_without_touching_its_target(cache: PartCache, tmp_path: Path) -> None:
+    key = part_key(_document())
+    target = tmp_path / "elsewhere"
+    (target / key).mkdir(parents=True)
+    (target / key / "keep.txt").write_bytes(b"not the cache's\n")
+    cache.folder.parent.mkdir(parents=True)
+    os.symlink(target, cache.folder)
+
+    found = lookup(cache, _document())
+    with pytest.raises(LinkedFolderError):
+        store(cache, _result())
+
+    assert isinstance(found, Miss)
+    assert found.finding is not None
+    assert found.finding.code == ENTRY_DAMAGED
+    assert sorted(str(each.relative_to(target)) for each in target.rglob("*")) == [key, f"{key}/keep.txt"]
+    assert (target / key / "keep.txt").read_bytes() == b"not the cache's\n"
+
+
+def test_signed_zero_parameter_change_misses_the_cache(cache: PartCache) -> None:
+    def offset(value: float) -> PartKeyDocument:
+        request = {**DOCUMENT["request"], "parameters": {"cap_wall": 3.0, "offset": value}}
+        return _document(request=request)
+
+    store(cache, _result(offset(-0.0)))
+
+    assert isinstance(lookup(cache, offset(-0.0)), Hit)
+    assert lookup(cache, offset(0.0)) == Miss()
+
+
+def test_an_integer_and_a_float_of_one_value_are_different_keys(cache: PartCache) -> None:
+    store(cache, _result(_document(part={**DOCUMENT["part"], "parameters": {"cap_wall": 3}})))
+
+    assert isinstance(lookup(cache, _document(part={**DOCUMENT["part"], "parameters": {"cap_wall": 3}})), Hit)
+    assert lookup(cache, _document()) == Miss()
+
+
+def _set(path: str, value: object) -> Callable[[dict[str, Any]], None]:
+    def change(entry: dict[str, Any]) -> None:
+        *parents, name = path.split(".")
+        at: Any = entry
+        for each in parents:
+            at = at[int(each)] if isinstance(at, list) else at[each]
+        at[name] = value
+
+    return change
+
+
+INVALID: dict[str, Callable[[dict[str, Any]], None]] = {
+    "readback.valid = 1": _set("readback.valid", 1),
+    'reusable = "true"': _set("reusable", "true"),
+    "size = true on a one-byte output": _set("outputs.1.size", True),
+    "key_document.material = null": _set("key_document.material", None),
+}
+
+
+@pytest.mark.parametrize("change", INVALID.values(), ids=INVALID.keys())
+def test_schema_invalid_cache_metadata_is_a_damaged_miss(
+    cache: PartCache, change: Callable[[dict[str, Any]], None]
+) -> None:
+    key = store(cache, _result(glb=b"g")).key
+    assert isinstance(lookup(cache, _document()), Hit)
+    _rewrite_entry(cache.folder / key, change)
+
+    found = lookup(cache, _document())
+
+    assert isinstance(found, Miss)
+    assert found.finding is not None
+    assert found.finding.code == ENTRY_DAMAGED
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_a_number_that_isnt_finite_has_no_key_and_misses(cache: PartCache, value: float) -> None:
+    unkeyed = _document(request={**DOCUMENT["request"], "parameters": {"cap_wall": value}})
+
+    with pytest.raises(ValueError, match="isn't finite"):
+        part_key(unkeyed)
+    assert lookup(cache, unkeyed) == Miss()
+
+
+def test_a_result_whose_outputs_arent_the_planned_roles_is_refused(cache: PartCache) -> None:
+    result = _result()
+    missing_glb = dataclasses.replace(result, outputs=result.outputs[:1])
+
+    with pytest.raises(ValueError, match="holds the roles glb, step"):
+        store(cache, missing_glb)

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/store/part-key.schema.json",
   "title": "PartKeyDocument",
-  "description": "Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of its RFC 8785 bytes. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed",
+  "description": "Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as [\"l\", items], each integer as [\"i\", its decimal digits] and each other number as [\"f\", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed",
   "x-status": "provisional",
   "x-version": "0.1.0",
   "type": "object",
@@ -14,6 +14,7 @@
     "files",
     "part",
     "inputs",
+    "outputs",
     "runtime",
     "processes",
     "benchhand_version"
@@ -44,15 +45,25 @@
       "maxProperties": 16
     },
     "inputs": {
-      "description": "The sha256 of each staged [build.inputs] copy the part binds, by the model parameter it binds",
+      "description": "Each staged [build.inputs] copy the part binds, by the model parameter it binds: the file name the model gets and the sha256 of the staged bytes",
       "type": "object",
       "additionalProperties": {
-        "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        "$ref": "#/$defs/PartKeyInput"
       },
       "maxProperties": 1000
     },
+    "outputs": {
+      "description": "The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, and the roles the process plugin plans",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/OutputRole"
+      }
+    },
     "material": {
-      "description": "The part's resolved material: its materials.toml entry with the part's process sub-table only, or the process plugin's built-in material; absent when neither names it",
+      "description": "The part's resolved material: its whole materials.toml entry, every process sub-table included, or the process plugin's built-in material; absent when neither names it",
       "type": "object",
       "maxProperties": 64
     },
@@ -112,7 +123,16 @@
           "orientation": "as-modelled"
         }
       },
-      "inputs": {},
+      "inputs": {
+        "font_path": {
+          "name": "base-engraving.ttf",
+          "sha256": "7d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e"
+        }
+      },
+      "outputs": [
+        "glb",
+        "step"
+      ],
       "material": {
         "name": "PETG",
         "density_g_cm3": 1.27,
@@ -136,12 +156,39 @@
     }
   ],
   "$defs": {
+    "PartKeyInput": {
+      "description": "One bound input of a part: the file name of the copy the model gets and the sha256 of the staged bytes. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256"
+      ],
+      "properties": {
+        "name": {
+          "description": "The copy's file name, which the model sees: the staged file's name, no separator",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "pattern": "^[^/\\u0000]+$"
+        },
+        "sha256": {
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        }
+      }
+    },
+    "OutputRole": {
+      "description": "A role a part's output is listed under, such as step or glb",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
     "PluginVersion": {
-      "description": "A version string: one to 64 characters, no whitespace",
+      "description": "A version string: one to 64 characters, no space, tab or line break",
       "type": "string",
       "minLength": 1,
       "maxLength": 64,
-      "pattern": "^\\S+$"
+      "pattern": "^[^ \\t\\n\\r]+$"
     }
   }
 }

@@ -11,8 +11,9 @@ kernel that builds it: the part's ``kernel``, else ``benchhand.toml``'s ``[build
 Each request carries:
 
 - **the parameters, exactly** (TOML is authoritative): each ``[parameters]`` value as the file holds it, a long
-  form ``{value, min, max}`` by its value. Nothing of the model's own ``PARAMS`` is added; the kernel fails a part
-  whose hooks read a name the request lacks with ``parameters.missing``;
+  form ``{value, min, max}`` by its value, in name order whatever the order of the file's lines. Nothing of the
+  model's own ``PARAMS`` is added; the kernel fails a part whose hooks read a name the request lacks with
+  ``parameters.missing``;
 - **the bound inputs**: each ``[inputs]`` binding by the model parameter, as the staged copy's path and the sha256
   the job hashed. The staged copy must be the file ``[build.inputs]`` names below this job's ``source``, so a ref
   of another job's staging is never sent under this job's recipe. A binding of ``font_path`` is the stage's pinned
@@ -236,8 +237,11 @@ def _bound(pn: str, part: PartFile, inputs: Mapping[str, StagedFile]) -> dict[st
 
 
 def _parameters(table: Mapping[str, Any]) -> dict[str, Any]:
-    """The parameters as the file holds them, each long form by its value."""
-    return {name: value["value"] if isinstance(value, dict) else value for name, value in table.items()}
+    """The parameters as the file holds them, each long form by its value, in name order: the model's hooks get
+    them in this order, so the order of the file's lines changes neither what a hook iterates nor the part's key."""
+    return {
+        name: value["value"] if isinstance(value, dict) else value for name, value in sorted(table.items())
+    }
 
 
 def _outputs(out: tuple[Path, bool], pn: str, manufacture: PartManufacture | None) -> dict[str, str]:

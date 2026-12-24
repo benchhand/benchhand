@@ -29,7 +29,7 @@ from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.project.job import Job, open_job
 from benchhand_core.project.load import load_part
-from project.save_support import World, saved, world
+from project.save_support import saved, world
 
 PART_KEY = "https://benchhand.dev/contracts/store/part-key.schema.json"
 LAMP_PARTS = ("LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010")
@@ -192,35 +192,77 @@ def test_a_machine_snapshot_that_doesnt_validate_gives_the_part_no_key(staged: P
     assert key_document(source, request, GIVEN) is None
 
 
-# ---- the version name, across saves --------------------------------------------------------------------------
+def _staged(path: Path) -> StagedFile:
+    return StagedFile(path, hashlib.sha256(path.read_bytes()).hexdigest())
 
 
-def _version_keys(lamp: World, version: str) -> dict[str, str]:
-    """Each lamp part's key, from a job directory of its own that ``version`` is materialised into."""
-    job = open_job(lamp.open(), version)
-    assert isinstance(job, Job), job
-    inputs = {name: StagedFile(each.path, each.sha256) for name, each in job.inputs.items()}
-    return {pn: _key(job.source, pn, inputs=inputs) for pn in LAMP_PARTS}
+def _with_profile(staged: Path, into: Path, name: str) -> tuple[Path, dict[str, StagedFile]]:
+    """A copy of ``staged`` whose LMP-0001 binds ``profile_path`` to the staged ``assets/<name>``, a ``[build.inputs]``
+    file the model gets a copy of by its own name, and the job's inputs."""
+    source = _copy(staged, into)
+    (source / "assets" / name).write_bytes(b"x,y\n0,0\n")
+    _edit(source / "benchhand.toml", f'font = "{FONT}"', f'font = "{FONT}"\nprofile = "assets/{name}"')
+    _edit(source / PART_TOML, 'font_path = "font"', 'font_path = "font"\nprofile_path = "profile"')
+    return source, {**_inputs(source), "profile": _staged(source / "assets" / name)}
 
 
-def test_the_part_key_never_reads_the_version_name(tmp_path: Path) -> None:
-    lamp = world(tmp_path, lamp=True)
-    head = lamp.folder / "parts/LMP-0004/part.toml"
-    saved(lamp.save("the lamp", version="0.1.0"))
-    first = _version_keys(lamp, "0.1.0")
-    _edit(head, "cap_wall = 3.0", "cap_wall = 3.2")
-    saved(lamp.save("a thicker cap", version="0.2.0"))
-    _edit(head, "cap_wall = 3.2", "cap_wall = 3.0")
-    saved(lamp.save("back to the first cap, under another message", version="0.3.0"))
+def test_renaming_a_bound_input_changes_the_key_when_the_model_sees_the_name(
+    staged: Path, tmp_path: Path
+) -> None:
+    csv, csv_inputs = _with_profile(staged, tmp_path / "csv", "profile.csv")
+    txt, txt_inputs = _with_profile(staged, tmp_path / "txt", "profile.txt")
 
-    assert _version_keys(lamp, "0.2.0")["LMP-0004"] != first["LMP-0004"]
-    assert _version_keys(lamp, "0.3.0") == first
+    document = key_document(txt, _request(txt, "LMP-0001", txt_inputs), GIVEN)
+    assert document is not None
+    assert (document.inputs["profile_path"].name, document.inputs["profile_path"].sha256) == (
+        "profile.txt",
+        txt_inputs["profile"].sha256,
+    )
+    assert _key(txt, inputs=txt_inputs) != _key(csv, inputs=csv_inputs)
 
-    (lamp.folder / "spec.md").write_text((lamp.folder / "spec.md").read_text() + "\nAnother line.\n")
-    (lamp.folder / "flow.toml").write_text((lamp.folder / "flow.toml").read_text() + "\n# another comment\n")
-    _edit(lamp.folder / "assembly.toml", 'pn = "LMP-0008"', 'pn = "LMP-0008"\nat = [1.0, 0.0, 0.0]')
-    _edit(lamp.folder / PART_TOML, 'title = "Base plate and pivot boss"', 'title = "Base plate"')
-    _edit(lamp.folder / PART_TOML, 'finish = "Deburr; no sharp edges"', 'finish = "Bead blasted"')
-    saved(lamp.save("unconsumed edits", version="0.4.0"))
 
-    assert _version_keys(lamp, "0.4.0") == first
+def test_a_staged_font_changed_after_planning_cannot_hit(staged: Path, tmp_path: Path) -> None:
+    source = _copy(staged, tmp_path)
+    request = _request(source, "LMP-0001")
+    assert key_document(source, request, GIVEN) is not None
+
+    (source / FONT).write_bytes((source / FONT).read_bytes() + b"\0")
+
+    assert key_document(source, request, GIVEN) is None
+
+
+def test_reordered_parameters_keep_the_key_and_the_model_iteration_order(
+    staged: Path, tmp_path: Path
+) -> None:
+    base = _copy(staged, tmp_path / "base")
+    reordered = _copy(staged, tmp_path / "reordered")
+    _edit(reordered / PART_TOML, "radius = 80.0\nheight = 16.0", "height = 16.0\nradius = 80.0")
+
+    sent = [
+        list(_request(source, "LMP-0001").model_dump(mode="json", exclude_none=True)["parameters"])
+        for source in (base, reordered)
+    ]
+
+    assert sent[0] == sent[1] == sorted(sent[0])
+    assert _key(reordered) == _key(base)
+
+
+def test_a_signed_zero_parameter_changes_the_key(staged: Path, tmp_path: Path) -> None:
+    positive = _copy(staged, tmp_path / "positive")
+    negative = _copy(staged, tmp_path / "negative")
+    _edit(negative / PART_TOML, "text_at = [0.0, -44.0]", "text_at = [-0.0, -44.0]")
+
+    assert _key(negative) != _key(positive)
+
+
+def test_the_part_key_never_reads_the_version_name(staged: Path, tmp_path: Path) -> None:
+    """The version name, its message and its time live only in the staged manifest: another version of the same
+    bytes, materialised into another job directory, gives every part the same key."""
+    first = _copy(staged, tmp_path / "job-a")
+    second = _copy(staged, tmp_path / "jobs/job-b")
+    manifest = second / ".benchhand/version/manifest.json"
+    value = json.loads(manifest.read_bytes())
+    value.update(version="0.3.0", message="back to the first cap", created_at="2027-01-01T00:00:00Z")
+    manifest.write_bytes(json.dumps(value).encode())
+
+    assert {pn: _key(second, pn) for pn in LAMP_PARTS} == {pn: _key(first, pn) for pn in LAMP_PARTS}
