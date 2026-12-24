@@ -266,12 +266,8 @@ def test_a_retitle_killed_after_its_result_is_interrupted_on_a_retry_before_the_
 
     early = project.write(**arguments)
 
-    assert (early["status"], early["findings"][0]["code"], early["findings"][0]["severity"]) == (
-        "refused",
-        "write.interrupted",
-        "error",
-    ), early
-    assert len(early["findings"]) == 1
+    found = [(finding["code"], finding["severity"]) for finding in early.get("findings", [])]
+    assert (early["status"], found) == ("refused", [("write.interrupted", "error")]), early
     assert (_head(project.folder), _intent(project.folder)) == (d, intent)
     assert _written(project.folder) == unchanged
     resumed = replay(site_at(project.folder), RESUME)
