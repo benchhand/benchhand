@@ -1,0 +1,29 @@
+{
+  "from": "v2",
+  "to": "v4",
+  "parts": [
+    {
+      "PN": "DLT-0003",
+      "change": "changed",
+      "params": [
+        {
+          "name": "hook_len_mm",
+          "from": 18,
+          "to": 19
+        }
+      ]
+    },
+    {
+      "PN": "DLT-0102",
+      "change": "added",
+      "params": []
+    }
+  ],
+  "record": [
+    {
+      "file": "hw/product.yaml",
+      "count": 0,
+      "changes": []
+    }
+  ]
+}

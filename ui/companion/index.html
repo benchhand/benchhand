@@ -1,0 +1,35 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+<html lang="en" data-style="kit">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>benchhand · companion</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/styles/kit.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#viewer" id="skip"></a>
+  <header class="band" id="band"></header>
+  <main class="workbench" id="main">
+    <section class="viewer-col" aria-labelledby="viewer-title">
+      <div class="viewer" id="viewer"></div>
+      <nav class="timeline" id="timeline" aria-labelledby="timeline-label"></nav>
+    </section>
+    <div class="panel-handle" id="panel-handle" role="separator" aria-orientation="vertical" aria-controls="panel" tabindex="0"></div>
+    <section class="panel" id="panel" aria-label="">
+      <div class="tabs" id="tabs" role="tablist"></div>
+      <div class="panel-body" id="panel-body" role="tabpanel" tabindex="0"></div>
+    </section>
+  </main>
+  <main class="page" id="page" hidden></main>
+  <div class="visually-hidden" id="announce" role="status" aria-live="polite"></div>
+</body>
+</html>

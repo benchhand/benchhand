@@ -1,0 +1,11 @@
+{
+  "id": "demo-latch",
+  "use_case": {
+    "purpose": {
+      "value": "Hold the toolbox lid shut and release it with one hand."
+    },
+    "users": {
+      "value": "The owner, at the bench, with one hand free."
+    }
+  }
+}

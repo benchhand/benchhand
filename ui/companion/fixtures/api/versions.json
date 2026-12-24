@@ -1,0 +1,267 @@
+{
+  "latest": "v6",
+  "versions": [
+    {
+      "label": "v1",
+      "number": 1,
+      "parts": [
+        "DLT-0001",
+        "DLT-0002",
+        "DLT-0003",
+        "DLT-0101",
+        "DLT-0901"
+      ],
+      "glb": null,
+      "gate_events": [],
+      "sealed": false,
+      "checks": [
+        {
+          "family": "cad",
+          "result": "pass",
+          "producer": "cad-model check",
+          "complete": true,
+          "outcomes": 10,
+          "findings": [],
+          "expected": 10,
+          "outcome_counts": {
+            "pass": 10
+          }
+        }
+      ]
+    },
+    {
+      "label": "v2",
+      "number": 2,
+      "parts": [
+        "DLT-0001",
+        "DLT-0002",
+        "DLT-0003",
+        "DLT-0004",
+        "DLT-0101",
+        "DLT-0901"
+      ],
+      "glb": "data/glb/v2.glb",
+      "gate_events": [],
+      "sealed": false,
+      "checks": [
+        {
+          "family": "cad",
+          "result": "pass",
+          "producer": "cad-model check",
+          "complete": true,
+          "outcomes": 12,
+          "findings": [],
+          "expected": 12,
+          "outcome_counts": {
+            "pass": 12
+          }
+        }
+      ]
+    },
+    {
+      "label": "v3",
+      "number": 3,
+      "parts": [
+        "DLT-0001",
+        "DLT-0002",
+        "DLT-0003",
+        "DLT-0004",
+        "DLT-0101",
+        "DLT-0901"
+      ],
+      "glb": null,
+      "gate_events": [],
+      "sealed": false,
+      "checks": [
+        {
+          "family": "cad",
+          "result": "unknown",
+          "producer": "cad-model check",
+          "complete": true,
+          "outcomes": 12,
+          "findings": [],
+          "expected": 12,
+          "outcome_counts": {
+            "pass": 10,
+            "unknown": 2
+          }
+        }
+      ]
+    },
+    {
+      "label": "v4",
+      "number": 4,
+      "parts": [
+        "DLT-0001",
+        "DLT-0002",
+        "DLT-0003",
+        "DLT-0004",
+        "DLT-0101",
+        "DLT-0102",
+        "DLT-0901"
+      ],
+      "glb": "data/glb/v4.glb",
+      "gate_events": [
+        {
+          "decision": "DR-003",
+          "gate": "layout",
+          "state": "approved",
+          "version": "v4"
+        }
+      ],
+      "sealed": false,
+      "checks": [
+        {
+          "family": "cad",
+          "result": "pass",
+          "producer": "cad-model check",
+          "complete": true,
+          "outcomes": 14,
+          "findings": [],
+          "expected": 14,
+          "outcome_counts": {
+            "pass": 14
+          }
+        },
+        {
+          "family": "assembly-access",
+          "result": "fail",
+          "producer": "cad-motion access.py",
+          "complete": true,
+          "outcomes": 35,
+          "findings": [
+            {
+              "id": "hook_insert_blocked",
+              "code": "assembly.part_path_blocked",
+              "severity": "critical",
+              "outcome": "fail",
+              "subject": {
+                "assembly_operation": "op-hook"
+              },
+              "uncertainty": "the hook meets the cover on its way to the pivot",
+              "consequence": "the hook can't be fitted after the cover",
+              "remedy": "fit the hook before the cover, or move the pivot 2 mm"
+            }
+          ],
+          "expected": 35,
+          "outcome_counts": {
+            "pass": 30,
+            "fail": 1,
+            "not_applicable": 4
+          }
+        }
+      ]
+    },
+    {
+      "label": "v5",
+      "number": 5,
+      "parts": [
+        "DLT-0001",
+        "DLT-0002",
+        "DLT-0003",
+        "DLT-0004",
+        "DLT-0101",
+        "DLT-0102",
+        "DLT-0901"
+      ],
+      "glb": null,
+      "gate_events": [],
+      "sealed": false,
+      "checks": [
+        {
+          "family": "cad",
+          "result": "pass",
+          "producer": "cad-model check",
+          "complete": true,
+          "outcomes": 14,
+          "findings": [],
+          "expected": 14,
+          "outcome_counts": {
+            "pass": 14
+          }
+        }
+      ]
+    },
+    {
+      "label": "v6",
+      "number": 6,
+      "parts": [
+        "DLT-0001",
+        "DLT-0002",
+        "DLT-0003",
+        "DLT-0004",
+        "DLT-0102",
+        "DLT-0901"
+      ],
+      "glb": "data/glb/v6.glb",
+      "gate_events": [],
+      "sealed": false,
+      "checks": [
+        {
+          "family": "cad",
+          "result": "pass",
+          "producer": "cad-model check",
+          "complete": true,
+          "outcomes": 13,
+          "findings": [],
+          "expected": 13,
+          "outcome_counts": {
+            "pass": 13
+          }
+        },
+        {
+          "family": "assembly-access",
+          "result": "fail",
+          "producer": "cad-motion access.py",
+          "complete": true,
+          "outcomes": 35,
+          "findings": [
+            {
+              "id": "hook_insert_blocked",
+              "code": "assembly.part_path_blocked",
+              "severity": "critical",
+              "outcome": "fail",
+              "subject": {
+                "assembly_operation": "op-hook"
+              },
+              "uncertainty": "the hook meets the cover on its way to the pivot",
+              "consequence": "the hook can't be fitted after the cover",
+              "remedy": "fit the hook before the cover, or move the pivot 2 mm"
+            },
+            {
+              "id": "spring_tool_unknown",
+              "code": "assembly.access_unknown",
+              "severity": "major",
+              "outcome": "unknown",
+              "subject": {
+                "assembly_operation": "op-spring"
+              },
+              "uncertainty": "tool 'needle-nose pliers' is a name only: its reach and envelope are unknown",
+              "consequence": "whether the spring reaches its seat is not established",
+              "remedy": "record the pliers' envelope solid, then rerun"
+            },
+            {
+              "id": "cover_path_unknown",
+              "code": "assembly.access_unknown",
+              "severity": "minor",
+              "outcome": "unknown",
+              "subject": {
+                "assembly_operation": "op-cover"
+              },
+              "uncertainty": "op-cover/part/cover: 2 segment(s) not proven clear",
+              "consequence": "whether the cover reaches its place is not established",
+              "remedy": "record the approach direction, then rerun"
+            }
+          ],
+          "expected": 35,
+          "outcome_counts": {
+            "pass": 28,
+            "fail": 1,
+            "unknown": 2,
+            "not_applicable": 4
+          }
+        }
+      ]
+    }
+  ]
+}

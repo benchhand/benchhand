@@ -1,0 +1,51 @@
+{
+  "build": [
+    {
+      "at": 0,
+      "type": "record.changed",
+      "data": {}
+    },
+    {
+      "at": 400,
+      "type": "build.started",
+      "data": {
+        "version": "v6"
+      }
+    },
+    {
+      "at": 900,
+      "type": "build.progress",
+      "data": {
+        "version": "v6",
+        "percent": 40,
+        "step": "kernel"
+      }
+    },
+    {
+      "at": 1400,
+      "type": "build.progress",
+      "data": {
+        "version": "v6",
+        "percent": 80,
+        "step": "checks"
+      }
+    },
+    {
+      "at": 1900,
+      "type": "job.finished",
+      "data": {
+        "kind": "check",
+        "family": "cad",
+        "version": "v6",
+        "result": "pass"
+      }
+    },
+    {
+      "at": 2200,
+      "type": "glb.released",
+      "data": {
+        "version": "v6"
+      }
+    }
+  ]
+}

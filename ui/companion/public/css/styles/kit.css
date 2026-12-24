@@ -1,0 +1,59 @@
+/* SPDX-FileCopyrightText: 2026 Sjors Robroek
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * The kit style's signature on top of app.css: drawn rules between regions, the kit-box stripe on the band,
+ * circled version numbers on the timeline, boxed part numbers, and part labels whose part number is boxed in the
+ * change colour. The character is in the linework and the two print colours, not in the type. Tokens only.
+ */
+
+/* The kit-box stripe: red over blue along the top of the band. */
+.band {
+  border-bottom: var(--kit-rule) solid var(--color-ink);
+  box-shadow: inset 0 var(--space-1) 0 var(--kit-red), inset 0 var(--space-2) 0 var(--kit-blue);
+  padding-top: calc(var(--space-2) + var(--space-2));
+}
+.product { text-transform: uppercase; letter-spacing: 0.06em; font-weight: var(--weight-bold); }
+.phase { border-top-width: 4px; }
+
+/* Drawn edges between regions. */
+.panel-handle { border-left-color: var(--color-ink); }
+.viewer-bar, .tabs { border-bottom: var(--kit-rule) solid var(--color-ink); }
+.timeline { border-top: var(--kit-rule) solid var(--color-ink); }
+.legend { border-color: var(--color-ink); }
+.tab[aria-selected="true"] { border-bottom-width: 4px; }
+.data th, .data td { border-bottom-color: var(--color-line); }
+.data thead th { border-bottom: var(--kit-rule) solid var(--color-ink); }
+
+/* Circled version numbers: the shown version filled, the compared one ringed in the accent. */
+.step { grid-template-rows: var(--size-version) var(--space-1) auto; row-gap: var(--space-1); color: var(--color-ink); border: 0; background: transparent; }
+.step-model { display: none; }
+.step-n {
+  grid-row: 1; display: grid; place-items: center; width: var(--size-version); height: var(--size-version);
+  border: 1.5px solid var(--color-ink); border-radius: var(--radius-pill); background: var(--color-surface);
+  font-size: var(--text-sm); font-weight: var(--weight-bold); font-variant-numeric: tabular-nums;
+  transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.step:not(.has-model) .step-n { border-style: dashed; border-color: var(--color-ink-muted); color: var(--color-ink-muted); }
+.step .step-result { grid-row: 3; }
+.step:hover { background: transparent; border-color: transparent; }
+.step:hover .step-n { background: var(--color-surface-2); box-shadow: 0 0 0 var(--line-1) var(--color-ink); }
+.step:focus-visible { outline: none; }
+.step:focus-visible .step-n { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.step[aria-checked="true"] { background: transparent; border-color: transparent; }
+.step[aria-checked="true"] .step-n { background: var(--color-ink); border: 1.5px solid var(--color-ink); color: var(--color-surface); }
+.step.is-base { border-color: transparent; }
+.step.is-base .step-n { box-shadow: 0 0 0 3px var(--color-surface), 0 0 0 5px var(--color-accent); }
+.step.is-pending .step-n { border-color: var(--color-accent); border-style: dashed; color: var(--color-accent); }
+
+/* Boxed part numbers. */
+.ref { border-color: var(--color-ink); text-decoration: none; font-weight: var(--weight-medium); }
+.ref:hover:not([aria-pressed="true"]) { background: var(--color-surface-2); }
+
+/* Part labels: black leader, the part number boxed in the change colour, one change per line under it. */
+.callout-line { stroke: var(--color-ink); }
+.callout-dot, .callout-arrow { fill: var(--color-ink); }
+.callout { border-width: var(--kit-rule); }
+.callout-pn { background: var(--color-changed); color: var(--color-accent-ink); }
+.callout.change-added .callout-pn { background: var(--color-added); }
+.callout.change-removed .callout-pn { background: var(--color-removed); }

@@ -1,0 +1,123 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// Boot: read the record, draw the band, the model, the timeline and the record column, then follow the live
+// stream. A released version moves the view when the owner is watching the newest model; otherwise the band
+// offers it and the view stays where the owner put it.
+
+import type { Version } from "./adapter/types";
+import { initBand } from "./band";
+import { copy } from "./copy";
+import { announce, bindTermEscape, byId, errorState, fill, h } from "./dom";
+import { connect, type LiveEvent, onConnection, onEvent, replayTarget } from "./events";
+import { initLayout } from "./layout";
+import { initPage } from "./page";
+import { initPanel } from "./panel";
+import { byLabel, loadRecord, previousModel, type RecordModel, versionOf, withModel } from "./record";
+import { readCompare, set, state, subscribe } from "./state";
+import { initTimeline, show } from "./timeline";
+import { drawViewer, initViewer } from "./viewer";
+
+let held: Version[] = [];
+const DEBUG = new URLSearchParams(location.search).has("debug");
+
+interface DebugWindow {
+  __bhEvents?: unknown[][];
+}
+
+function release(rec: RecordModel, label: string): void {
+  const v = held.find((x) => x.label === label);
+  if (v) {
+    rec.versions.push(v);
+    held = held.filter((x) => x !== v);
+  }
+  rec.latest = label;
+  set({ pending: null, versions: true });
+  if (state.follow) {
+    show(label);
+    announce(copy.live.announceRelease(label));
+  } else set({ ready: label });
+}
+
+function onLive(rec: RecordModel, e: LiveEvent): void {
+  if (DEBUG) {
+    const w = window as DebugWindow;
+    w.__bhEvents = w.__bhEvents ?? [];
+    w.__bhEvents.push([Math.round(performance.now()), e.type, e.data.version ?? "", state.version]);
+  }
+  const d = e.data;
+  const families: Record<string, string> = copy.checks.families;
+  const outcomes: Record<string, string> = copy.checks.outcome;
+  if (e.type === "build.started" && d.version) {
+    set({ pending: { version: d.version, percent: 0 } });
+    announce(copy.live.announceBuild(d.version));
+  } else if (e.type === "build.progress" && state.pending) {
+    set({ pending: { ...state.pending, percent: d.percent ?? 0, step: d.step } });
+  } else if (e.type === "glb.released" && d.version) {
+    release(rec, d.version);
+  } else if (e.type === "job.finished" && d.kind === "check" && d.family && d.version && d.result) {
+    announce(copy.live.checkDone(families[d.family] ?? d.family, d.version, outcomes[d.result] ?? d.result));
+  }
+}
+
+/** The replay builds a version the record already holds: start from the record as it stood before it. */
+async function holdReplayed(rec: RecordModel): Promise<void> {
+  const target = await replayTarget();
+  if (!target) return;
+  const n = versionOf(rec, target).number;
+  held = rec.versions.filter((v) => v.number >= n);
+  rec.versions = rec.versions.filter((v) => v.number < n);
+  rec.latest = rec.versions.at(-1)?.label ?? rec.latest;
+}
+
+async function boot(): Promise<void> {
+  // `?theme=dark` or `?theme=light` opens the page in that theme, as the band's switch would.
+  const theme = new URLSearchParams(location.search).get("theme");
+  if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+  bindTermEscape();
+  const rec = await loadRecord();
+  byId("skip").textContent = copy.skip;
+  byId("panel").setAttribute("aria-label", copy.tabs.label);
+  await holdReplayed(rec);
+  const start = withModel(rec).at(-1) ?? rec.versions.at(-1);
+  if (!start) throw new Error("the record holds no version");
+  // `?compare=none` or `?compare=v33` from the URL; otherwise the closest earlier version with a model.
+  const asked = readCompare();
+  const askedVersion = asked.base ? byLabel(rec, asked.base) : undefined;
+  const askedBase = askedVersion && askedVersion.number < start.number ? askedVersion.label : null;
+  Object.assign(state, {
+    version: start.label,
+    noCompare: !!asked.noCompare,
+    base: asked.noCompare ? null : (askedBase ?? previousModel(rec, start)?.label ?? null),
+  });
+  initBand(rec);
+  initViewer(rec);
+  initTimeline(rec);
+  initPanel(rec);
+  initPage(rec);
+  initLayout();
+  await drawViewer(true);
+  onConnection((c) => set({ connection: c }));
+  onEvent((e) => onLive(rec, e));
+  subscribe((_s, patch) => {
+    if (patch.follow && state.ready) {
+      const r = state.ready;
+      set({ ready: null });
+      show(r);
+    }
+  });
+  await connect();
+}
+
+boot().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : String(err);
+  fill(
+    byId("main"),
+    h(
+      "div.boot-error",
+      {},
+      errorState(copy.load.record, message, () => location.reload()),
+    ),
+  );
+});

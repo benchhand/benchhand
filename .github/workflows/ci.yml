@@ -700,6 +700,16 @@ jobs:
       - name: TypeScript types, the generated contract types included
         if: matrix.part == 'contracts'
         run: task typecheck-ui
+      - name: TypeScript lint and format
+        if: matrix.part == 'contracts'
+        run: task lint-ui
+      # Chromium for the companion page's browser tests (Playwright). The pool runner has sudo for its libraries.
+      - name: Chromium for the companion page tests
+        if: matrix.part == 'contracts'
+        run: pnpm --dir ui --filter @benchhand/companion exec playwright install --with-deps chromium
+      - name: Companion page tests
+        if: matrix.part == 'contracts'
+        run: task test-ui
       # The viewer bundle benchhand-core ships is committed; a source or lockfile change must come with a fresh one.
       - name: Viewer bundle is fresh
         if: matrix.part == 'contracts'

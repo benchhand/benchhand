@@ -1,0 +1,24 @@
+version = 1
+
+# IBM Plex Sans 400, 500 and 600 and IBM Plex Mono 400 and 500, latin subset, from @fontsource/ibm-plex-sans and
+# @fontsource/ibm-plex-mono 5.3.0, unmodified (licences: public/vendor/fonts/LICENSE-IBM-Plex-Sans, LICENSE-IBM-Plex-Mono).
+# The SIL Open Font License allows bundling and self-hosting the fonts with the page.
+[[annotations]]
+path = ["public/vendor/fonts/**"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2017 IBM Corp.", "2019 IBM Corp."]
+SPDX-License-Identifier = "OFL-1.1"
+
+# Lucide icons, vendored unmodified from lucide-static 0.468.0 (licence: public/vendor/lucide/LICENSE).
+[[annotations]]
+path = ["public/vendor/lucide/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2022 Lucide Contributors"
+SPDX-License-Identifier = "ISC"
+
+# The fixture models, written by scripts/make-fixtures.mjs: binary glTF and STL files cannot carry a header.
+[[annotations]]
+path = ["fixtures/data/**/*.glb", "fixtures/data/**/*.stl"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "MPL-2.0"

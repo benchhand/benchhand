@@ -93,7 +93,7 @@ tasks:
       - |
         set +e
         set -uo pipefail
-        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat provider-solver-calculix provider-topopt-scikit test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck reuse lint spell lint-toml lint-workflows dead-code complexity import-lint"
+        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat provider-solver-calculix provider-topopt-scikit test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck lint-ui test-ui reuse lint spell lint-toml lint-workflows dead-code complexity import-lint"
         # The tasks run side by side, so reuse must not see bytecode the tests write mid-scan: its ignore list
         # is read once at the start, and a .pyc created after it counts as an unlicensed file.
         export PYTHONDONTWRITEBYTECODE=1
@@ -531,6 +531,26 @@ tasks:
     desc: Type-check the TypeScript in ui/.
     cmds:
       - pnpm --dir ui typecheck
+
+  # The lint and format check of the TypeScript in ui/ (Biome, ui/biome.json).
+  lint-ui:
+    desc: Lint and format-check the TypeScript in ui/ (Biome).
+    cmds:
+      - pnpm --dir ui lint
+
+  # The companion page (M6.2a0, ui/companion): the record, the model and the checks of a build, read from fixtures
+  # until the record server serves them. The build is reproducible: its own test builds twice and compares.
+  companion:
+    desc: Build the companion page into ui/companion/dist, on its fixtures.
+    cmds:
+      - pnpm --dir ui --filter @benchhand/companion run build
+
+  # The companion page's browser tests: a smoke test in headless Chromium at 1440 px, and the build comparison.
+  # `pnpm --dir ui --filter @benchhand/companion exec playwright install chromium` fetches the browser once.
+  test-ui:
+    desc: The companion page's browser tests (Playwright, headless Chromium).
+    cmds:
+      - pnpm --dir ui test
 
   # The viewer page of a build (M4.2): ui/viewer's three.js bundle, which benchhand-core inlines into
   # viewer/index.html. The bundle is committed so a wheel needs no Node; `viewer-check` fails when it is stale.

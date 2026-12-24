@@ -1,0 +1,29 @@
+{
+  "decisions": [
+    {
+      "id": "DR-001",
+      "title": "INTENT gate: a latch for the toolbox lid",
+      "date": "2026-11-23",
+      "summary": "A printed latch holds the toolbox lid shut against the lid's own spring and releases with one hand.",
+      "refs": [
+        "REQ-001",
+        "REQ-002"
+      ]
+    },
+    {
+      "id": "DR-002",
+      "title": "VARIANT gate: B Cam latch",
+      "date": "2026-11-24",
+      "summary": "The cam latch carries the highest weighted score and needs no tool to fit.",
+      "refs": [
+        "REQ-002"
+      ]
+    },
+    {
+      "id": "DR-003",
+      "title": "LAYOUT gate: hook on the long side",
+      "date": "2026-11-27",
+      "summary": "The hook sits on the long side, where the lid's spring force is lowest."
+    }
+  ]
+}

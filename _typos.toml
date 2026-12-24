@@ -34,6 +34,8 @@ extend-exclude = [
   # A copy of the test project's record, kept verbatim (tests/record/test_bom_quantity_real_record.py).
   "packages/benchhand-core/tests/record/real_record_fixtures/",
   "tools/equiv/results/",
+  # Vendored fonts and icons of the companion page, kept as their authors wrote them (the font licence names a `wdth` axis).
+  "ui/companion/public/vendor/",
 ]
 
 [default]

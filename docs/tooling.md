@@ -63,6 +63,8 @@ Each check is defined once, as a task in `Taskfile.yml`. Each layer calls that t
 | Package contents (ci-workflows v3.8.0): no agent or tooling path (`.pi/`, `.beads/`, `specs/`, `AGENTS.md`, `.github/`, `Taskfile.yml`) in an sdist or wheel | `package:contents` | | | | CI `package-contents` job (the shared `static-checks.yml` with only this part on, at `block`), which `check` judges on a pull request and in the merge queue, and the `pypi` job of `release.yml` before the upload. No hook: it runs `uv build` for each of the ten projects, about 13 s |
 | Import contracts | `import-lint` | | A `.py` file or `pyproject.toml` | Yes | `lint` job, pre-push stage |
 | TypeScript types | `typecheck-ui` (in `typecheck`) | | | Yes | `lint` job |
+| TypeScript lint and format (Biome, `ui/biome.json`) | `lint-ui` | | | Yes | `lint` job |
+| The companion page: a smoke test in headless Chromium at 1440 px and a reproducible-build test (Playwright) | `test-ui` | | | Yes | `lint` job |
 | Contract format, compile, schema lint | `contracts-validate` | A contract or generated file | | In `contracts-check` | `lint` job, in `contracts-check` |
 | Contract drift and breaking changes | `contracts-check` | | | Yes | `lint` job |
 | Generated contracts match their sources | `contracts-drift-push` (a scratch generation) | | A change under `contracts/`, `tools/gen/`, `ui/shared/`, a pin, `flags.yaml` or a generated directory | | `lint` job, as `contracts-check`; `docs-site` and `release-docs` |
@@ -201,9 +203,9 @@ Why CI looked as if it didn't build or test:
 What CI doesn't run:
 
 - The site build and its link and `$id` checks, outside `docs-site.yml` and `release-docs.yml`.
-- A UI build: no package under `ui/` has a `build` script, so the type check is all there is.
+- A UI build in the wheel: `ui/companion` has a `build` script (`task companion`, into `ui/companion/dist`), and `test-ui` builds it, but nothing packages it into the wheel or mounts it in serve until M6.2a.
 - The viewer bundle: `ui/viewer` bundles three.js and its page script into `packages/benchhand-core/src/benchhand_core/viewer/viewer.js` (`task viewer`), committed so a wheel needs no Node. `task viewer-check`, in `task check`, fails when it is stale. Its test opens the page in Chrome through `ui/viewer/scripts/probe.mjs`, with `PUPPETEER_EXECUTABLE_PATH` as the mermaid tests use.
-- End-to-end tests: there are none yet (`docs/testing.md`).
+- End-to-end tests of the CLI and the serve: there are none yet (`docs/testing.md`). The companion page's two browser tests run on fixtures, with no server of the project.
 - The vulnerability audit as part of the gate: `security.yml` reports it on pull requests, nightly and on demand, outside `check`. The `task audit` step in the `lint` job reports on a pull request (`continue-on-error`) and fails the nightly and on-demand runs.
 - `issues-sync`, `contracts-equivalence` and `reference-changes`: these are on demand, and need private files, half an hour, or the network.
 - Any workflow for a branch other than `main` until it has a pull request.

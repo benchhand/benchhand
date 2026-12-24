@@ -1,0 +1,51 @@
+{
+  "subassemblies": [
+    {
+      "id": "latch",
+      "title": "Latch kit",
+      "parts": [
+        "DLT-0001",
+        "DLT-0002",
+        "DLT-0003",
+        "DLT-0004",
+        "DLT-0101",
+        "DLT-0102"
+      ]
+    },
+    {
+      "id": "customer-equipment",
+      "title": "Customer-furnished reference geometry (not supplied)",
+      "parts": [
+        "DLT-0901"
+      ]
+    }
+  ],
+  "occurrences": [
+    {
+      "id": "hook-1",
+      "PN": "DLT-0003"
+    },
+    {
+      "id": "spring-1",
+      "PN": "DLT-0102"
+    },
+    {
+      "id": "cover-1",
+      "PN": "DLT-0004"
+    }
+  ],
+  "operations": [
+    {
+      "id": "op-hook",
+      "part": "@hook-1"
+    },
+    {
+      "id": "op-spring",
+      "part": "@spring-1"
+    },
+    {
+      "id": "op-cover",
+      "part": "@cover-1"
+    }
+  ]
+}

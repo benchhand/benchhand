@@ -1,0 +1,72 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// A built copy of the page and a static server for it: what the tests open. The build goes to a scratch directory
+// the caller removes with `site.close()`.
+
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".glb": "model/gltf-binary",
+  ".woff2": "font/woff2",
+  ".stl": "model/stl",
+  ".md": "text/markdown",
+};
+
+/** Build the page into `outdir` with the build script, in its own process. */
+export async function buildInto(outdir: string): Promise<void> {
+  await run(process.execPath, [path.join(root, "scripts/build.mjs"), outdir]);
+}
+
+export async function scratchDir(): Promise<string> {
+  return mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "companion-"));
+}
+
+export interface Site {
+  url: string;
+  close: () => Promise<void>;
+}
+
+/** Build the page and serve it on a free port of the loopback interface. */
+export async function startSite(): Promise<Site> {
+  const dir = await scratchDir();
+  await buildInto(dir);
+  const server: Server = createServer((req, res) => {
+    const name = decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname);
+    const file = path.join(dir, name.endsWith("/") ? `${name}index.html` : name);
+    if (!file.startsWith(`${dir}${path.sep}`)) {
+      res.writeHead(403).end();
+      return;
+    }
+    readFile(file).then(
+      (body) =>
+        res.writeHead(200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream" }).end(body),
+      () => res.writeHead(404).end(),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}/`,
+    close: async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
