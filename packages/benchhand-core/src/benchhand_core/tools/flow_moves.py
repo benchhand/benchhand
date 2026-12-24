@@ -22,6 +22,7 @@ from benchhand_contracts.models.flow.advance_schema import FlowAdvanceArguments
 from benchhand_contracts.models.flow.loop_back_schema import FlowLoopBackArguments
 
 from benchhand_core.envelope.builder import ResultParts, build
+from benchhand_core.flow.advisory import BuildChecks
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
 from benchhand_core.project.decision_write import DecisionSite
@@ -77,8 +78,9 @@ def _failed(findings: Sequence[Finding]) -> Envelope:
     )
 
 
-def flow_advance_body(session: ProjectSession) -> ToolBody:
-    """The body of ``flow.advance`` over the call's open project, the one ``session`` bound."""
+def flow_advance_body(session: ProjectSession, builds: BuildChecks | None = None) -> ToolBody:
+    """The body of ``flow.advance`` over the call's open project, the one ``session`` bound, whose reply reads the
+    newest version's build with ``builds``."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -87,7 +89,7 @@ def flow_advance_body(session: ProjectSession) -> ToolBody:
         site = _site(call, session)
         if isinstance(site, Finding):
             return _failed([site])
-        return _answer(advance(site, arguments.op_id, arguments.to))
+        return _answer(advance(site, arguments.op_id, arguments.to, builds))
 
     return body
 

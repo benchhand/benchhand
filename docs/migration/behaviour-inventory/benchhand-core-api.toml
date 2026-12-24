@@ -123,6 +123,13 @@ slice = "M5.7b"
 reason = "new v8 test module, which reaches flow.migration_surface and contracts.provenance through middleware/test_build.py, which M5.7b edits: model.build of a saved lamp-fdm through a job, followed with jobs.status and read with jobs.result, through the shipped chain, a real job service and the provider host with a fake kernel/build (bhn-ni4ib.8)"
 
 [[module]]
+path = "packages/benchhand-core/tests/api/test_build_facts.py"
+disposition = "port"
+bead = "M5.7b"
+slice = "M5.7b"
+reason = "new v8 test module, which reaches flow.migration_surface and contracts.provenance through api/test_build_tools.py and middleware/test_build.py, which M5.7b edits: a flow condition over build reads the checks of the newest version's most recent model.build attempt, chosen from the job journal, through the shipped chain and a real job service, and is unknown when that attempt isn't credited, with no fallback to an older one (M3.8, bhn-ni4ib.9)"
+
+[[module]]
 path = "packages/benchhand-core/tests/api/test_jobs_tools_restart.py"
 disposition = "port"
 bead = "M5.7b"

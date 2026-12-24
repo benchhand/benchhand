@@ -30,7 +30,10 @@ def _kept_object(content: bytes) -> dict[str, Any]:
         kept = json.loads(
             content, parse_constant=_no_constant, parse_int=_kept_integer, parse_float=_finite_float
         )
-    except ValueError:  # not UTF-8, not JSON, or a constant JSON has no form for
+    except (
+        ValueError,
+        RecursionError,
+    ):  # not UTF-8, not JSON, a constant JSON has no form for, or nested too deep
         raise _Unreadable("isn't JSON") from None
     if not isinstance(kept, dict):
         raise _Unreadable("isn't a JSON object")

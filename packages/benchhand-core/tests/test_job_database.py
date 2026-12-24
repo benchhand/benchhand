@@ -77,7 +77,7 @@ def test_jobs_sqlite_opens_in_wal_mode_with_the_jobs_table(journal: JobJournal, 
     with closing(sqlite3.connect(database(project))) as connection:
         assert connection.execute("PRAGMA journal_mode").fetchone() == ("wal",)
         tables = connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'").fetchall()
-    assert tables == [("jobs",)]
+    assert sorted(tables) == [("job_admissions",), ("jobs",)]
     assert job_ids(project) == ["job000000001"]
     assert not (project / ".benchhand" / "state.sqlite").exists()
 
@@ -340,9 +340,10 @@ def test_jobs_the_state_database_holds_in_its_wal_are_handed_over_once_and_a_key
     assert _answers(project) == (first.job_id, "succeeded", kept, 0)
     with closing(sqlite3.connect(database(project))) as connection:
         assert connection.execute("SELECT job_id, claim_key FROM jobs").fetchall() == [(first.job_id, KEY)]
-        assert connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'").fetchall() == [
-            ("jobs",)
-        ]
+        tables = connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'").fetchall()
+        assert sorted(tables) == [("job_admissions",), ("jobs",)]
+        # A handed-off row has no admission order: it counts as admitted before every row that has one.
+        assert connection.execute("SELECT count(*) FROM job_admissions").fetchone() == (0,)
         assert connection.execute("PRAGMA user_version").fetchone() == (2,)
     assert _state_files(project) == before
 

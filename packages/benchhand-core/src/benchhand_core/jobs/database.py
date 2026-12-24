@@ -5,7 +5,8 @@
 """The jobs journal's own SQLite file, `.benchhand/jobs.sqlite` (design-v8.7 §13 `jobs/`, §19 INV-8, INV-11; M3.7).
 
 The journal no longer shares spec 003's state database: SQLite stays for jobs only (RC-15), in a file of its own that
-holds the `jobs` table alone. The rules of that database that the journal relies on move here with it:
+holds the `jobs` table and, beside it, the journal's `job_admissions`, the order it admitted the rows in, which the
+journal creates itself (journal.py). The rules of that database that the journal relies on move here with it:
 
 - **WAL.** The file is opened by its path in WAL mode, with `synchronous=FULL`, so a committed start survives a power
   cut too (spec 004 FR-004). Each journal write is one `BEGIN IMMEDIATE` transaction with a bounded busy wait
